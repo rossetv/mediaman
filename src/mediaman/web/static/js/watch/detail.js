@@ -103,6 +103,7 @@
   var trailerStuck = null;
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
   var ghost = null;    // a copy of the title just left, under the one taking its place as that fades in
+  var fadeIn = null;   // the sheet's own fade in over that copy
   var seq = 0;
   var pollTimer = null;
   var seasonTimer = null;
@@ -254,7 +255,7 @@
     dropGhost();
     if (!sheet.animate) return;
     var g = ghost = el('div', root.className);
-    g.classList.remove('is-entering', 'is-leaving', 'is-aside');
+    g.classList.remove('is-entering', 'is-leaving', 'is-aside', 'is-trailer', 'ttl--admin');
     g.classList.add('ttl--ghost');
     g.setAttribute('aria-hidden', 'true');
     g.inert = true;
@@ -266,7 +267,7 @@
     root.before(g);
     g.scrollTop = at;
     var ms = core.tokenMs(core.reduceMotion() ? '--dur-fast' : '--dur', 200);
-    sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
+    fadeIn = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
     // It holds while the new one comes, so what is behind both never shows through.
     g.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: ms }).onfinish = function () {
       if (ghost === g) dropGhost();
@@ -275,7 +276,9 @@
 
   function dropGhost() {
     if (ghost) ghost.remove();
+    if (fadeIn) fadeIn.cancel();
     ghost = null;
+    fadeIn = null;
   }
 
   /* ── Opening and closing ── */
@@ -556,6 +559,7 @@
     cur = c;
     c.ctrl = null;
     c.seasonLoading = null;
+    c.langs = null; // what it has may have changed while it was left: read once more
     closeTrailer(false);
     root.hidden = false;
     root.classList.remove('is-entering', 'is-leaving', 'is-trailer', 'ttl--admin');

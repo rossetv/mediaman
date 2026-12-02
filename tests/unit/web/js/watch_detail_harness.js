@@ -4745,7 +4745,7 @@ scenarios.crossFadeBetweenTitles = async () => {
   const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW } });
   const fades = [];
   Node.prototype.animate = function (frames, o) {
-    const a = { node: this, frames, duration: o && o.duration, onfinish: null };
+    const a = { node: this, frames, duration: o && o.duration, onfinish: null, cancel() {} };
     fades.push(a);
     return a;
   };
@@ -4773,6 +4773,56 @@ scenarios.crossFadeBetweenTitles = async () => {
   } finally {
     delete Node.prototype.animate;
   }
+};
+
+// Titles opened one over another mid-fade, then closed mid-fade: each fade-in of the sheet is
+// called off as the one after it starts or the sheet closes, and the copy left under the next
+// title shows neither the trailer nor the admin's look of the one it is a copy of.
+scenarios.crossFadeCalledOff = async () => {
+  const p = load({ admin: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL, '/api/watch/title/show-300': LIB_SHOW, '/api/watch/title/movie-120': LIB_MOVIE } });
+  const anims = [];
+  Node.prototype.animate = function (frames, o) {
+    const a = { node: this, frames, duration: o && o.duration, onfinish: null, cancelled: false, cancel() { this.cancelled = true; } };
+    anims.push(a);
+    return a;
+  };
+  try {
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="trailer"]'));
+    p.ttl().classList.add('ttl--admin');
+    const sheetFades = () => anims.filter((a) => a.node === p.q('.ttl__sheet') && a.frames[0].opacity === 0);
+    p.ctx.MMWatch.detail.open('show-300');
+    const g = p.doc.querySelector('.ttl--ghost');
+    const copy = { trailer: g.classList.contains('is-trailer'), admin: g.classList.contains('ttl--admin') };
+    await settle();
+    const first = sheetFades()[0];
+    p.ctx.MMWatch.detail.open('movie-120');
+    await settle();
+    const second = sheetFades()[1];
+    p.ctx.MMWatch.detail.close();
+    return { copy, firstOff: first.cancelled, secondOff: second.cancelled };
+  } finally {
+    delete Node.prototype.animate;
+  }
+};
+
+// A film's languages, read again when Back brings it back from the title opened over it.
+scenarios.languagesReadOnComeBack = async () => {
+  const tracks = '/api/watch/tracks/120';
+  const p = carried({ languages: true, routes: { [tracks]: { audio_tracks: [{ language: 'en' }], subtitle_tracks: [] }, '/api/watch/title/show-300': LIB_SHOW } });
+  p.ctx.MM.tracks = { create: () => ({ set() {}, openLanguages() {} }), langWords: (code) => ({ en: 'English' })[code] || code };
+  p.ctx.MMWatch.marks = { paint: () => {} };
+  const reads = () => p.gets.filter((g) => g === tracks).length;
+  p.draw();
+  p.detail.openDrawn();
+  await settle();
+  const opened = reads();
+  p.detail.open('show-300');
+  await settle();
+  p.ctx.history.back();
+  await settle();
+  return { opened, back: reads(), title: p.text('#ttl-title'), words: p.text('.lp-langs-words') };
 };
 
 scenarios[process.argv[2]]().then((out) => {
