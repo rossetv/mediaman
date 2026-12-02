@@ -219,6 +219,8 @@
     });
   }
 
+  /* Guarded like a keep, on the same flag, so an item never has two requests
+     in flight. */
   function undoKeep(id, undo, title) {
     if (_busy[id]) return;
     _busy[id] = 'undo';
@@ -235,8 +237,6 @@
     });
   }
 
-  /* Guarded like a keep, on the same flag, so an item never has two requests
-     in flight. */
   /* What a keep that failed says: one refused for too many, the server's words alone. */
   function failedWords(lead, err, why) {
     return err && err.status === 429 ? MM.api.messageOf(err, lead + why) : lead + why;

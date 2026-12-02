@@ -24,7 +24,7 @@ def _heads(groups) -> list[str]:
 def test_an_admin_sees_everybody_s_downloads_grouped_with_who_asked_and_the_speed() -> None:
     groups = _run("admin")["groups"]
     assert _heads(groups) == [
-        "Downloading218.4 MB/s",
+        "Downloading218.4\u00a0MB/s",
         "Importing1",
         "Needs attention1",
         "Waiting to download2",
@@ -252,7 +252,7 @@ def test_a_poll_that_fails_later_says_so_and_keeps_the_last_list() -> None:
     assert out["empty"] == {"words": "Can’t check downloads right now.", "heads": []}
     listed = out["listed"]
     assert listed["words"].startswith("Can’t check downloads right now.")
-    assert listed["heads"][0] == "Downloading218.4 MB/s"
+    assert listed["heads"][0] == "Downloading218.4\u00a0MB/s"
 
 
 def test_a_failed_asking_is_said_to_an_admin_and_a_viewer_alike() -> None:

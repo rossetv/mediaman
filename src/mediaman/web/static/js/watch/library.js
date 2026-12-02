@@ -77,7 +77,7 @@
       if (own && !marked) ['aria-pressed', 'title'].forEach(function (name) { b.setAttribute(name, own.getAttribute(name)); });
     });
     labels.delete(card);
-    card.querySelector('.watch-card__title').textContent = fresh.querySelector('.watch-card__title').textContent;
+    card.querySelector('.watch-card__title').replaceWith(fresh.querySelector('.watch-card__title'));
     card.querySelector('.watch-card__sub').replaceWith(fresh.querySelector('.watch-card__sub'));
     showWorking(card);
   }

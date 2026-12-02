@@ -7,11 +7,13 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/watch');
 // The rule of downloading.js the page shares, which a stand-in for its feed keeps.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, '../core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, '../downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 };
@@ -107,7 +109,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
       },
     },
   };
-  ctx.MM.downloading = Object.assign(downloading || {}, { importing });
+  ctx.MM.downloading = Object.assign(downloading || {}, { importing, label, left });
   ctx.window = ctx;
   vm.createContext(ctx);
   doc.body.appendChild(build(doc, ['header', { class: 'nav-glass wbar' },

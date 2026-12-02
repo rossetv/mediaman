@@ -237,7 +237,7 @@
       if (mine !== picks[setting]) return;
       if (wasValue !== null) check(view, attr, wasValue);
       if (after && after.undo) after.undo();
-      UIFeedback.error(MM.api.messageOf ? MM.api.messageOf(err, FAILED) : FAILED);
+      UIFeedback.error(MM.api.messageOf(err, FAILED));
     });
   }
 
@@ -308,7 +308,7 @@
         toastSaved();
       }, function (err) {
         drawSkip(was);
-        UIFeedback.error(MM.api.messageOf ? MM.api.messageOf(err, FAILED) : FAILED);
+        UIFeedback.error(MM.api.messageOf(err, FAILED));
       }).then(function () { skip.removeAttribute('aria-disabled'); });
     });
   }

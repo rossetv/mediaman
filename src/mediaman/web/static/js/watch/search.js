@@ -48,20 +48,8 @@
   var LENS = 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.5 15.5L20 20';
   var PAGE_PARAMS = { genre: null, type: null, sort: null, where: null, decade: null, person: null, all: null, like: null };
   var LIKE_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/;
-  var STATE_BADGES = {
-    queued: ['i-clock', 'Queued'],
-    needs_attention: ['i-triangle-exclamation', 'Needs attention'],
-    in_library: ['i-check', 'Ready'],
-    partial: ['i-check', 'Ready']
-  };
 
-  function dur(minutes) {
-    if (minutes >= 60) {
-      var rest = minutes % 60;
-      return Math.floor(minutes / 60) + ' h' + (rest ? ' ' + rest + ' min' : '');
-    }
-    return minutes + ' min';
-  }
+  var dur = window.MM.dom.minutes;
 
   function leavingText(days) {
     if (days < 0) return 'Leaving any day';
@@ -136,7 +124,7 @@
     }
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
-    poster.appendChild(posterTitle(item.title));
+    poster.appendChild(core.posterTitle(item.title));
     var badge = leavingBadge(item);
     if (badge) poster.appendChild(badge);
     if (item.progress_pct) {
@@ -222,8 +210,8 @@
     }
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
-    poster.appendChild(posterTitle(item.title));
-    [leavingBadge(item), plain ? null : stateBadge(item)].forEach(function (badge) {
+    poster.appendChild(core.posterTitle(item.title));
+    [leavingBadge(item), plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library)].forEach(function (badge) {
       if (badge) poster.appendChild(badge);
     });
     link.appendChild(poster);
@@ -238,41 +226,6 @@
 
   function kindLine(item) {
     return (item.kind === 'show' ? 'TV' : 'Movie') + (item.year ? ' · ' + item.year : '');
-  }
-
-  function stateBadge(item) {
-    var state = item.download_state;
-    if (item.in_library && state !== 'queued' && state !== 'downloading') state = 'in_library';
-    var icon;
-    var text;
-    var said = '';
-    var kind = state;
-    // All of it is in and still in the queue: the import is all that is left.
-    if (window.MM.downloading.importing(state, item.download_pct)) {
-      icon = 'i-arrow-down';
-      text = 'Importing';
-      kind = 'downloading';
-    } else if (state === 'downloading') {
-      icon = 'i-arrow-down';
-      if (typeof item.download_pct === 'number') {
-        said = 'Downloading ';
-        text = item.download_pct + '%';
-      } else {
-        text = 'Downloading';
-      }
-    } else if (STATE_BADGES[state]) {
-      icon = STATE_BADGES[state][0];
-      text = STATE_BADGES[state][1];
-      if (state === 'needs_attention') kind = 'queued';
-      else if (state !== 'queued') kind = 'in';
-    } else {
-      return null;
-    }
-    var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);
-    badge.appendChild(MM.dom.icon(icon));
-    if (said) badge.appendChild(el('span', 'sr-only', said));
-    badge.appendChild(document.createTextNode(text));
-    return badge;
   }
 
   /* ── Motion ── */
@@ -455,18 +408,6 @@
     head.appendChild(el('span', 'results-group__count'));
     setCount(head, count, of);
     return head;
-  }
-
-  /* A poster's title, a box for each word, as _watch_card.html draws it: a line breaks only
-     between words, and a word wider than the poster ends in an ellipsis. */
-  function posterTitle(text) {
-    var title = el('span', 'watch-card__title');
-    String(text || '').trim().split(/\s+/).forEach(function (word, i) {
-      if (!word) return;
-      if (i) title.appendChild(document.createTextNode(' '));
-      title.appendChild(el('span', 'watch-card__word', word));
-    });
-    return title;
   }
 
   /* A category's name inside a sentence: "action", "TV movie". */
@@ -2879,5 +2820,5 @@
     setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
-  window.MMWatch.search = { init: initSearch, card: libraryCard, posterTitle: posterTitle, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };
+  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };
 })();

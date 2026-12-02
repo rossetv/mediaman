@@ -553,7 +553,7 @@
       if (!lastRow) return;
       var at = momentOf(lastRow);
       more.appendChild(el('p', 'hx-end', filtered() || !at ? 'That is every match.' : dayName(at)[0] === 'Today' ? 'That is everything.' : 'That is everything, back to ' +
-        at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + '.'));
+        MM.dom.day(at) + '.'));
     }
 
     function countText() {

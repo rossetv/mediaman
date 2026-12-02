@@ -144,8 +144,8 @@ def test_the_team_list_shows_each_person_s_own_picture_as_decoration() -> None:
 
 def test_the_team_list_says_whose_plex_is_linked_and_offers_unlink_for_others_only() -> None:
     assert _run("plexLinks")["states"] == [
-        {"text": "Plex linked 1 Oct 2026", "unlink": None},
-        {"text": "Plex linked 12 Nov 2026", "unlink": "Unlink Plex"},
+        {"text": "Plex linked 1 Oct", "unlink": None},
+        {"text": "Plex linked 12 Nov", "unlink": "Unlink Plex"},
         None,
     ]
 
@@ -457,21 +457,21 @@ def test_an_admin_changes_someones_email_in_their_row() -> None:
         "value": " ann@x.example ",
         "msg": "Another user has this address.",
         "focused": True,
-        "sub": "old@x.example · joined 2 Jan 2026",
+        "sub": "old@x.example · joined 2 Jan",
     }
     assert out["clearedOnInput"] == ""
     assert out["cancelled"] == {"open": True, "msg": ""}
     assert out["sending"] == {"sent": 1, "open": True, "busy": "true"}
     assert out["saved"] == {
         "open": False,
-        "sub": "new@x.example · joined 2 Jan 2026",
+        "sub": "new@x.example · joined 2 Jan",
         "focused": True,
         "sent": ["/api/users/2/email", "ann@x.example"],
         "busy": None,
     }
     assert out["again"] == out["forgotten"] == "new@x.example"
     assert out["removed"] == {
-        "sub": "Joined 2 Jan 2026",
+        "sub": "Joined 2 Jan",
         "sent": ["/api/users/2/email", ""],
         "errors": [],
     }

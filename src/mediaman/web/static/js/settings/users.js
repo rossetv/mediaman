@@ -169,17 +169,14 @@
           email.title = user.email;
           sub.appendChild(email);
         }
-        sub.appendChild(make('span', 'usr-joined', (user.email ? ' · joined ' : 'Joined ') + dayOf(joined)));
+        sub.appendChild(make('span', 'usr-joined', (user.email ? ' · joined ' : 'Joined ') + MM.dom.day(joined)));
       }
 
-      function dayOf(date) {
-        return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      }
 
       // A badge; your own account is unlinked on Profile, anyone else's from their menu.
       function buildPlex(user) {
         var linked = new Date(user.plex_linked_at);
-        var words = isNaN(linked) ? 'Plex linked' : 'Plex linked ' + dayOf(linked);
+        var words = isNaN(linked) ? 'Plex linked' : 'Plex linked ' + MM.dom.day(linked);
         var el = make('span', 'usr-plex');
         el.title = words;
         el.appendChild(MM.dom.icon('i-plug'));

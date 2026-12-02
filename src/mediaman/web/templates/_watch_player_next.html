@@ -14,7 +14,7 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro upnext_card(next, show_href) -%}
+{% macro upnext_card(next) -%}
 {% if next %}
 {% set next_key = next.href.split("?")[0].split("/")[-1] %}
 <div class="player-card player-upnext" data-upnext role="dialog" aria-label="Next episode" hidden>
@@ -34,6 +34,6 @@
 {% if next_state is defined %}
 <div id="player" data-next='{{ next|tojson }}' data-next-state="{{ next_state }}">
   <div data-slot="next">{{ next_button(next, next_state) }}</div>
-  <div data-slot="upnext">{{ upnext_card(next, show_href) }}</div>
+  <div data-slot="upnext">{{ upnext_card(next) }}</div>
 </div>
 {% endif %}

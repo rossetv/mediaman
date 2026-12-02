@@ -569,10 +569,7 @@
     return b;
   }
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function orb(icon) {
     var node = el('span', 'ask__orb');
@@ -1180,7 +1177,6 @@
     canAsk: canAsk,
     autoOk: autoOk,
     shaped: shaped,
-    failing: failing,
     record: record,
     forget: forget,
     kept: kept,
@@ -1192,7 +1188,6 @@
     stop: stop,
     asking: asking,
     view: view,
-    dur: dur,
     similarOf: similarOf,
     lookSimilar: lookSimilar
   };

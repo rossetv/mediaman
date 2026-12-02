@@ -225,7 +225,7 @@
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
   TV.detail = {
-    node: node, button: button, Page: Page, strip: strip, ready: ready, card: card, titleCard: titleCard,
+    node: node, Page: Page, strip: strip, ready: ready, titleCard: titleCard,
     show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
     plural: plural,
   };
@@ -454,7 +454,7 @@
   }
 
   var STATES = {
-    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
+    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Looking for a copy',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
     finding_copy: 'Looking for a copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
   };
