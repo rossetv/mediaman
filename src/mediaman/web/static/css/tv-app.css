@@ -238,4 +238,9 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   html.is-app #s, html.is-app #o { -webkit-transition-delay: 0s, .15s; transition-delay: 0s, .15s; }
   .tvx-tip, .tvx-tip.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
   .tvx-toast, .tvx-toast.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
+  /* Over the player (tv.css), up at once as the controls come; a toast that shows keeps its place
+     as they go, and comes down once it is out of sight. */
+  html .tvx-toast { -webkit-transition: opacity .15s, visibility .15s, -webkit-transform 0s .15s; transition: opacity .15s, visibility .15s, transform 0s .15s; }
+  html .tvx-toast.on { -webkit-transition: opacity .15s, visibility .15s, -webkit-transform 0s 4s; transition: opacity .15s, visibility .15s, transform 0s 4s; }
+  html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
 }
