@@ -373,6 +373,10 @@ class TestScheduled:
         assert out["links"] == ["movie-1", "movie-2", "movie-3", None]
         assert out["name"] == "Keep Show, Season 2"
 
+    def test_a_row_links_its_title_by_the_title_s_readable_path(self):
+        hrefs = _run("scheduled")["hrefs"]
+        assert hrefs == ["/movie/film-1-1", "/movie/film-2-2", "/movie/show-3", None]
+
     def test_a_row_past_its_date_says_the_words_the_server_gave_it(self):
         said = ["Leaving any day", "Due, but a folder was missing"]
         assert _run("overdue") == {"plain": said, "dry": said, "off": said}

@@ -486,7 +486,8 @@ class TestWatchRows:
             "label": "Resume",
             "href": "/watch/play/522?resume=1&from=%2F",
         }
-        assert banner["episodes_href"] == "/watch/show/500?season=2"
+        assert banner["episodes_href"] == "/show/the-long-coast-500/season-2"
+        assert banner["href"] == "/show/the-long-coast-500"
         assert banner["progress_pct"] == 40
         assert banner["ref"] == "show-500"
 
@@ -501,7 +502,7 @@ class TestWatchRows:
         assert banner["line"] == 'Season 2 · Episode 1 · "Episode 521"'
         assert banner["line_short"] == "S2 · E1"
         assert banner["primary"] == {"label": "Play", "href": "/watch/play/521?from=%2F"}
-        assert banner["episodes_href"] == "/watch/show/500?season=2"
+        assert banner["episodes_href"] == "/show/the-long-coast-500/season-2"
         assert (banner["dismiss_ref"], banner["mark_key"]) == ("show-500", "521")
         assert banner["primary"]["href"] == card["href"]
         assert get("/", user="cian").json()["banner"]["title"] == "Glasshouse"
@@ -520,10 +521,14 @@ class TestWatchRows:
         ctx = get("/").json()
         banner, [card] = ctx["banner"], _rows(ctx)["Continue watching"]
         assert banner["ref"] == "movie-100"
+        assert banner["href"] == "/movie/brightwater-2024-100"
         assert banner["primary"] == {"label": "Resume", "href": card["href"]}
 
         dismiss(conn, "aoife", "100", NOW)
-        assert get("/").json()["banner"]["kicker"] == "Recently added"
+        banner = get("/").json()["banner"]
+        assert banner["kicker"] == "Recently added"
+        assert banner["href"].startswith(("/movie/", "/show/"))
+        assert banner["href"].endswith("-" + banner["ref"].partition("-")[2])
 
     def test_the_banner_uses_the_wide_backdrop_of_its_title(self, get, conn):
         assert get("/").json()["banner"]["backdrop_url"] == "/api/poster/101?kind=art"
@@ -765,7 +770,7 @@ class TestWatchRows:
 
         assert ctx["back_href"] == origin
         assert get("/watch/play/511?from=https%3A%2F%2Fevil.example").json()["back_href"] == (
-            "/watch/show/500?season=1"
+            "/show/the-long-coast-500/season-1"
         )
 
 
@@ -1490,7 +1495,8 @@ class TestPlayerPage:
         assert ctx["item"]["title"] == "The Long Coast"
         assert ctx["item"]["subtitle"] == "S1 · E2 · Episode 512"
         assert ctx["next"] == {"href": "/watch/play/521", "label": "S2 · E1 · Episode 521"}
-        assert ctx["show_href"] == ctx["back_href"] == "/watch/show/500?season=1"
+        assert ctx["show_href"] == "/watch/show/500?season=1"
+        assert ctx["back_href"] == "/show/the-long-coast-500/season-1"
         assert ctx["leaving"] == {"days": 4, "keep_id": "501", "season": 1}
 
     def test_next_episode_in_another_season_carries_that_season_as_the_origin(self, get):
