@@ -55,6 +55,10 @@ OPENAI_MODELS: tuple[str, ...] = ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra
 # retired model keeps working instead of sending OpenAI a model it has dropped.
 _DEFAULT_MODEL = "gpt-6.2-sol"
 
+# OpenAI's fast model, for search, where a person waits on the answer. Stored as "", search
+# uses the main model.
+_DEFAULT_SEARCH_MODEL = "gpt-6.1-terra"
+
 # The digest of the key OpenAI last refused, in memory only: a changed key is not refused.
 _refused_key: str | None = None
 _refused_at = 0.0
@@ -96,6 +100,19 @@ def get_openai_model(conn: sqlite3.Connection | None) -> str:
 
     model = get_string_setting(conn, "openai_model", default=_DEFAULT_MODEL)
     return model if model in OPENAI_MODELS else _DEFAULT_MODEL
+
+
+def get_search_model(conn: sqlite3.Connection | None) -> str:
+    """The model of search's answers and phrases: its own setting, or the main model's."""
+    if conn is None:
+        return _DEFAULT_SEARCH_MODEL
+    # Read as it is stored: the settings reader takes an empty value for one never set.
+    row = conn.execute("SELECT value FROM settings WHERE key = 'openai_search_model'").fetchone()
+    if row is None:
+        return _DEFAULT_SEARCH_MODEL
+    if row[0] == "":
+        return get_openai_model(conn)
+    return row[0] if row[0] in OPENAI_MODELS else _DEFAULT_SEARCH_MODEL
 
 
 def is_web_search_enabled(conn: sqlite3.Connection | None) -> bool:
@@ -386,7 +403,8 @@ def ask_openai(
 ) -> list[dict[str, object]]:
     """Send a prompt to the Responses API and parse the JSON array response.
 
-    *kind* names the call in the log line each call leaves; *effort* is the model's reasoning
+    *kind* names the call in the log line each call leaves; a call for picks goes to the main
+    model and any other to the search model. *effort* is the model's reasoning
     effort, its default when None. With *on_item* the answer is streamed, and *on_item* is
     given each item as soon as it has arrived, before the whole answer is read; with web
     search active nothing is given before the whole answer has been checked.
@@ -409,7 +427,7 @@ def ask_openai(
         raise OpenAIUnavailable(refused=True) from None
 
     web_search_active = use_web_search and is_web_search_enabled(conn)
-    model = get_openai_model(conn)
+    model = get_openai_model(conn) if kind == "picks" else get_search_model(conn)
 
     started = monotonic()
     usage: object = None

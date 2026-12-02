@@ -74,6 +74,7 @@
       mailgun_api_key:       v('mailgun_api_key'),
       openai_api_key:        v('openai_api_key'),
       openai_model:          v('openai_model'),
+      openai_search_model:   v('openai_search_model'),
       // As text: an emptied field is refused, where a 0 would switch the AI off.
       ai_questions_per_day:  v('ai_questions_per_day'),
       ai_everyone_per_day:   v('ai_everyone_per_day'),
