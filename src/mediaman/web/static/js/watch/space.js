@@ -104,7 +104,6 @@
     return plural(Math.floor(days / by[0]), by[1]) + ' ago';
   }
 
-
   function withSeason(title, season) {
     if (season === null || season === undefined) return title;
     var name = season === 0 ? 'Specials' : 'Season ' + season;
