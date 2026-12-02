@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -133,3 +134,127 @@ def test_a_failed_build_does_not_replace_a_good_view_and_is_tried_again_soon(mon
     _end_builds()
     assert asked[0] == tried + 1
     assert catalog.held_arr_view().is_current()
+
+
+class _Services:
+    """A Radarr and a Sonarr that can be taken down or out of the settings."""
+
+    def __init__(self, monkeypatch):
+        self.radarr_up = True
+        self.radarr_set_up = True
+        self.shows: list[dict] = []
+        down = SafeHTTPError(status_code=503, body_snippet="", url="http://radarr.invalid")
+
+        def get_movies():
+            if not self.radarr_up:
+                raise down
+            return [{"tmdbId": 7, "hasFile": False, "monitored": True}]
+
+        radarr = SimpleNamespace(get_movies=get_movies, get_queue=lambda: [])
+        sonarr = SimpleNamespace(get_series=lambda: list(self.shows), get_queue=lambda: [])
+        monkeypatch.setattr(
+            _arr.arr_build,
+            "build_radarr_from_db",
+            lambda *_: radarr if self.radarr_set_up else None,
+        )
+        monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: sonarr)
+        self.now = [1000.0]
+
+    def view(self):
+        view = catalog.arr_view(None, "k", clock=lambda: self.now[0])
+        _end_builds()
+        return view
+
+
+def test_a_radarr_that_gives_no_answer_keeps_its_state_but_not_sonarr_s_old_state(monkeypatch):
+    services = _Services(monkeypatch)
+    services.view()
+    services.radarr_up = False
+    services.shows.append({"tmdbId": 55, "tvdbId": 550, "seasons": []})
+    catalog.invalidate()
+
+    for _ in range(3):
+        services.view()
+        services.now[0] += _arr.RETRY_S + 1
+
+    held = catalog.held_arr_view()
+    assert held.sonarr_tracked(55)
+    assert held.state("movie", 7) == QUEUED
+
+
+def test_a_radarr_taken_out_of_the_settings_leaves_no_state_and_is_not_asked_again_and_again(
+    monkeypatch,
+):
+    services = _Services(monkeypatch)
+    services.view()
+    services.radarr_set_up = False
+    catalog.invalidate()
+    built = services.view()
+    services.now[0] += _arr.RETRY_S + 1
+
+    assert built.state("movie", 7) == (None, None)
+    assert not built.answers_for("movie")
+    assert services.view() is built
+
+
+def test_a_radarr_down_for_long_has_its_state_dropped_and_said_to_be_unanswered(monkeypatch):
+    services = _Services(monkeypatch)
+    services.view()
+    services.radarr_up = False
+
+    while services.now[0] < 1000.0 + _arr.OLD_S + _arr.TTL_S:
+        services.now[0] += _arr.RETRY_S + 1
+        services.view()
+
+    held = catalog.held_arr_view()
+    assert held.state("movie", 7) == (None, None)
+    assert not held.answers_for("movie")
+
+
+def test_pages_during_a_long_radarr_outage_wait_no_longer_than_for_any_retry(monkeypatch):
+    monkeypatch.setattr(_arr, "OLD_WAIT_S", 5.0)
+    waited: list[float | None] = []
+
+    class _Timed(Future):
+        def result(self, timeout=None):
+            waited.append(timeout)
+            return super().result(timeout)
+
+    monkeypatch.setattr(_arr, "Future", _Timed)
+    services = _Services(monkeypatch)
+    services.view()
+    services.radarr_up = False
+
+    while services.now[0] < 1000.0 + 2 * _arr.OLD_S:
+        services.now[0] += _arr.RETRY_S + 1
+        services.view()
+
+    assert max(waited[1:]) == _arr.RETRY_WAIT_S
+
+
+def test_a_build_that_breaks_after_reading_both_ends_the_wait_and_the_next_builds_again(
+    monkeypatch,
+):
+    services = _Services(monkeypatch)
+    ticks = [0]
+
+    def clock():
+        ticks[0] += 1
+        if ticks[0] == 2:
+            raise RuntimeError("the build breaks once both are read")
+        return services.now[0]
+
+    ended: list[BaseException] = []
+
+    def first():
+        try:
+            catalog.arr_view(None, "k", clock=clock)
+        except RuntimeError as exc:
+            ended.append(exc)
+
+    caller = threading.Thread(target=first, daemon=True)
+    caller.start()
+    caller.join(2)
+
+    assert len(ended) == 1
+    assert services.view().state("movie", 7) == QUEUED
