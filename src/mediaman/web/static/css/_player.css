@@ -57,6 +57,9 @@
 .player.is-idle .player-chrome :is(.player-back, .player-titles, .player-seek-row, .player-volume, .player-btn:not(.player-volume > *)) { opacity: 0; }
 .player.is-idle .player-chrome .player-pill { color: transparent; }
 .player.is-idle .player-chrome .player-pill::before { opacity: 0; }
+/* A pill's swell (core/swell.js) is its glass while it swells: it fades with it, each piece itself. */
+.player-chrome .swell > * { transition: opacity var(--dur-slow) var(--ease-out); }
+.player.is-idle .player-chrome .swell > * { opacity: 0; }
 /* The bars shade more of the picture than they hold; only what they hold takes a press. */
 .player-chrome,
 .player.is-idle .player-chrome > * { pointer-events: none; }
@@ -683,6 +686,9 @@
 .player-start:active { transform: scale(.94); background: var(--player-glass-hover); }
 .player-btn:active:not(:disabled) { transform: scale(.9); opacity: .7; }
 .player-pill:active { transform: scale(.96); }
+/* A swelled pill's glass is its swell, which shrinks with it. */
+.swell:has(+ .player-pill) { transition: scale var(--dur-fast) var(--ease-out); }
+.swell:has(+ .player-pill:active) { scale: .96; }
 .player-pill:active::before { background: var(--player-glass-hover); }
 .player-pill--primary:active::before { background: color-mix(in srgb, var(--t1) 80%, transparent); }
 .player-menu-item:active { background: var(--hair-strong); }
@@ -1116,7 +1122,8 @@
   /* Where the frame preview and the next-episode card come. */
   .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters { visibility: hidden; }
   .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters .player-pill { color: transparent; }
-  .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters .player-pill::before { opacity: 0; }
+  .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters .player-pill::before,
+  .player:not(.is-away):has(.player-bubble:not([hidden], .is-leaving), .player-upnext:not([hidden], .is-leaving), .player-rate:not([hidden], .is-leaving, .player-rate--beside)) .player-chapters .swell > * { opacity: 0; }
   /* It shows through any menu or sheet laid over it: it goes while one is open. */
   .player:has(.player-menu:not([hidden], [data-chapter-menu]), .player-av:not([hidden]), [aria-haspopup="dialog"][aria-expanded="true"]) .player-chapters { visibility: hidden; }
   .player-chapter-name { display: inline; max-width: min(200px, calc(100vw - 250px)); }
@@ -1201,7 +1208,8 @@
   .player-rate--beside { max-width: calc(100% - 200px); }
   .player:not(.is-away):has(.player-rate--beside:not([hidden], .is-leaving)) .player-chapters { visibility: hidden; }
   .player:not(.is-away):has(.player-rate--beside:not([hidden], .is-leaving)) .player-chapters .player-pill { color: transparent; }
-  .player:not(.is-away):has(.player-rate--beside:not([hidden], .is-leaving)) .player-chapters .player-pill::before { opacity: 0; }
+  .player:not(.is-away):has(.player-rate--beside:not([hidden], .is-leaving)) .player-chapters .player-pill::before,
+  .player:not(.is-away):has(.player-rate--beside:not([hidden], .is-leaving)) .player-chapters .swell > * { opacity: 0; }
   .player:has(.player-upnext:not([hidden], .is-leaving)) .player-rate--beside { visibility: hidden; }
 }
 @media (max-width: 659.98px) and (max-height: 599.98px) and (orientation: portrait) {
