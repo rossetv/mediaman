@@ -123,21 +123,19 @@ def test_after_a_film_a_row_that_came_late_keeps_what_it_showed() -> None:
     assert out["focused"] == "movie-101" and out["errors"] == []
 
 
-@pytest.mark.parametrize("how", ["at once", "late"])
-def test_home_after_a_film_shows_its_rows_as_they_are_now_and_moves_no_more(how: str) -> None:
+@pytest.mark.parametrize("how", ["at once", "late", "slow"])
+def test_home_after_a_film_shows_at_once_and_no_row_moves_as_a_row_comes_above(how: str) -> None:
     out = _run("settledAfterFilm", how)
-    # Continue watching came above the card played: Home shows once, already with it.
-    assert out["seen"] == ["Continue watching|Films translateY(-810px)"]
+    assert out["veiled"] == 0
+    # The focused row stands where it stood, Films alone showing; Continue watching came above it,
+    # out of sight.
+    assert out["seen"] == ["0 Films"]
+    assert out["heads"] == ["Continue watching", "Films"]
     assert out["top"] == "home" and out["focused"] == out["ref"] == "movie-104"
+    # Home's own transitions, of its drift against burn-in, are as they were.
     assert out["transition"] == ""
-    assert out["errors"] == []
-
-
-def test_home_shown_before_its_slow_read_after_a_film_gets_its_drift_back() -> None:
-    out = _run("settledAfterFilm", "slow")
-    assert out["seen"][-1] == "Continue watching|Films translateY(-810px)"
-    # The fade in done, Home's own transitions, of its drift against burn-in, are back.
-    assert out["transition"] == ""
+    # Up from there brings the row that came above.
+    assert out["upShows"] == ["Continue watching", "Films"] and out["upFocused"].startswith("movie-")
     assert out["errors"] == []
 
 

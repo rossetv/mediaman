@@ -28,10 +28,9 @@
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var MOVES = { left: 1, right: 1, up: 1, down: 1 };
-  // After a film, Home is kept out of sight and read once it has had READ_AFTER_MS to save where the
-  // film got to, shown as that read answers or after SETTLE_MS at most, and read once more after AGAIN_MS.
-  var READ_AFTER_MS = 1000, SETTLE_MS = 2000, AGAIN_MS = 6000;
-  var UNVEIL_MS = 200;
+  // After a film, Home is read once it has had READ_AFTER_MS to save where the film got to, and once
+  // more after AGAIN_MS.
+  var READ_AFTER_MS = 1000, AGAIN_MS = 6000;
   // Home open this long is read again, once nothing has been pressed for STILL_MS.
   var FRESH_MS = 180000, STILL_MS = 30000;
 
@@ -184,16 +183,21 @@
 
   /* ── the rows ── */
 
-  function scrollTo(h, at) {
-    if (h.rowAt === at) return;
+  /* `held`: row `at` stands on the first line, under the hero, with the rows above it out of sight:
+     rows came above the row on the first line, and it stays where it showed. It stays held until
+     the rows scroll to another. */
+  function scrollTo(h, at, held) {
+    var first = held || at === h.first ? at : 0;
+    if (h.rowAt === at && h.first === first) return;
     h.rowAt = at;
+    h.first = first;
     var top = 0;
     for (var i = 0; i < h.sections.length; i++) {
       if (i < at) top += TV.rows.height(h.sections[i]);
       h.sections[i].className = h.sections[i].className.replace(/ is-past/g, '') + (i < at ? ' is-past' : '');
     }
-    move(h.rows, 'translateY(' + (at ? TOP_LINE - FIRST_LINE - top : 0) + 'px)');
-    h.box.className = at ? 'tvh is-deep' : 'tvh';
+    move(h.rows, 'translateY(' + (at === first ? -top : TOP_LINE - FIRST_LINE - top) + 'px)');
+    h.box.className = at > first ? 'tvh is-deep' : 'tvh';
   }
   /* What `fn` moves of the rows happens at once: rows came or went under the focus, nobody moved it. */
   function still(h, fn) {
@@ -218,7 +222,7 @@
   function seen(h) {
     var now = TV.focus.current();
     if (!now || !h.el.contains(now)) return;
-    var at = rowOf(h, now), line = h.rowAt ? TOP_LINE : FIRST_LINE;
+    var at = rowOf(h, now), line = h.rowAt > h.first ? TOP_LINE : FIRST_LINE;
     for (var i = h.rowAt; i < at; i++) line += TV.rows.height(h.sections[i]);
     if (at === h.rowAt || (at > h.rowAt && line + TV.rows.height(h.sections[at]) <= STAGE_HEIGHT)) return;
     var cards = TV.rows.cards(h.sections[h.rowAt]), x = middle(now), best = cards[0], least = Infinity;
@@ -420,6 +424,8 @@
   function renewed(h, got) {
     var was = TV.focus.current(), mine = was && h.el.contains(was) ? was : null;
     var fromRow = mine ? rowOf(h, mine) : h.rowAt, byId = {}, i;
+    // The row on the first line, under the hero, stays there as rows come or go above it.
+    var onFirst = h.rowAt === h.first;
     var fromAt = mine ? indexIn(TV.rows.cards(h.sections[fromRow]), mine) : 0;
     for (i = 0; i < h.sections.length; i++) byId[h.sections[i].mmRow.id] = h.sections[i];
     var late = ordered(h, got), missing = [];
@@ -459,7 +465,7 @@
       }
       var now = TV.focus.current();
       h.rowAt = -1;
-      scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1));
+      scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1), onFirst);
     });
     wakeNear(h, h.rowAt);
     var same = h.heroCard && cardFor(next, h.heroCard.ref);
@@ -503,23 +509,6 @@
     });
   }
 
-  /* Home kept out of sight until it is read, so that rows coming or going never move it as it shows. */
-  function veil(h) {
-    var style = h.box.style;
-    style.webkitTransition = style.transition = 'none';
-    style.opacity = '0';
-    clearTimeout(h.veilTimer);
-    h.veilTimer = setTimeout(TV.safe(function () { unveil(h); }), SETTLE_MS);
-  }
-  function unveil(h) {
-    var style = h.box.style;
-    if (style.opacity !== '0') return;
-    clearTimeout(h.veilTimer);
-    style.webkitTransition = style.transition = 'opacity .2s cubic-bezier(.2, .8, .2, 1)';
-    style.opacity = '';
-    // Its own transition, of the drift against burn-in, comes back once the fade is over.
-    h.veilTimer = setTimeout(function () { style.webkitTransition = style.transition = ''; }, UNVEIL_MS);
-  }
   function holds(row) { return Boolean(row) && (row.pending === true || (Array.isArray(row.items) && row.items.length > 0)); }
 
   /* `again`: once more after a wait too long, the skeleton still up. */
@@ -618,8 +607,7 @@
       var h = home;
       if (!h) return;
       // The film goes before the app shows again: Home on top waits for its rows, the focus on its card.
-      if (h.sections.length && TV.screen.top() === 'home') veil(h);
-      setTimeout(TV.safe(function () { reread(h, function () { unveil(h); }); }), READ_AFTER_MS);
+      setTimeout(TV.safe(function () { reread(h); }), READ_AFTER_MS);
       setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS);
     }));
   }
@@ -633,7 +621,7 @@
       var h = {
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
-        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, veilTimer: null,
+        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, first: 0,
         empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
@@ -681,7 +669,6 @@
       clearTimeout(home.heroTimer);
       clearTimeout(home.freshTimer);
       clearTimeout(home.wakeTimer);
-      clearTimeout(home.veilTimer);
       home = null;
       stir();
     },
