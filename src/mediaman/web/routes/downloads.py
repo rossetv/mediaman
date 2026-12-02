@@ -22,6 +22,7 @@ from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.build import build_nzbget_from_db
 from mediaman.services.arr.fetcher._base import is_film_id
 from mediaman.services.arr.import_retry import try_again
@@ -286,7 +287,8 @@ def _page_payload(
     }
     # Radarr's years are asked for only when a film is among them.
     films = any(kind_of(item) == "movie" for item in page["recent"])
-    arr = catalog.arr_view(conn, secret_key) if films else None
+    with answer_within():
+        arr = catalog.arr_view(conn, secret_key) if films else None
     for item in page["recent"]:
         if not _in_library(conn, item, index, arr):
             item["readiness"] = "unknown"
@@ -459,6 +461,7 @@ def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str,
 
 
 @router.get("/api/downloads/coming-up")
+@answer_within()
 def downloads_coming_up(
     request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:

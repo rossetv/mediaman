@@ -9,7 +9,7 @@ from itertools import count
 
 import pytest
 
-from mediaman.services.arr import _sonarr_methods
+from mediaman.services.arr import _sonarr_methods, _transport
 from mediaman.services.arr._sonarr_methods import SeriesChange
 from mediaman.services.arr.base import ArrClient, ArrError, SearchUnanswered
 from mediaman.services.arr.spec import SONARR_SPEC
@@ -186,7 +186,8 @@ def test_only_a_change_somebody_waits_for_is_hurried(
     client, fake_http, fake_response, monkeypatch, change
 ):
     clock = count(0.0, 4.0)
-    monkeypatch.setattr(_sonarr_methods, "monotonic", lambda: next(clock))
+    for module in (_sonarr_methods, _transport):
+        monkeypatch.setattr(module, "monotonic", lambda: next(clock))
     timeouts = []
     held = Held(fake_response, s3=False)
 
@@ -208,8 +209,9 @@ def test_a_hung_sonarr_holds_a_series_for_a_short_time_in_all(
     client, fake_http, fake_response, monkeypatch
 ):
     clock = count(0.0, 4.0)
-    monkeypatch.setattr(_sonarr_methods, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(_sonarr_methods, "sleep", lambda _s: None)
+    for module in (_sonarr_methods, _transport):
+        monkeypatch.setattr(module, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(_transport, "sleep", lambda _s: None)
     timeouts = []
 
     def arr(method, url, **kwargs):
@@ -227,7 +229,7 @@ def test_a_hung_sonarr_holds_a_series_for_a_short_time_in_all(
 def test_a_read_that_failed_for_a_moment_is_tried_again(
     client, fake_http, fake_response, monkeypatch
 ):
-    monkeypatch.setattr(_sonarr_methods, "sleep", lambda _s: None)
+    monkeypatch.setattr(_transport, "sleep", lambda _s: None)
     held = Held(fake_response, s3=True)
     answers = iter([503])
 

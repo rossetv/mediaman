@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.services.arr import ArrConfigError
 from mediaman.services.arr.base import ArrClient, ArrUpstreamError, SeasonsNotListed
 from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError, disk_cache
@@ -1092,6 +1093,34 @@ class TestDownloadEndpoint:
         resp = self._refused_show(authed_client, mock_build_sonarr, error)
 
         assert resp.status_code == 502
+        assert "retry" not in resp.json()
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_service_set_up_wrong_tells_an_admin_and_offers_no_try_again(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = ArrConfigError("Sonarr has no root folder. Add one in Sonarr's settings.")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert "has no root folder" in resp.json()["error"]
+        assert resp.json()["retry"] is False
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_an_odd_answer_is_not_shown_to_an_admin_in_mediaman_s_own_words(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = ArrUpstreamError("Arr returned null for /api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert resp.json()["error"] == "Sonarr didn't take it."
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_refusal_for_asking_too_often_can_be_tried_again(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = SafeHTTPError(429, "slow down", "sonarr/api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
         assert "retry" not in resp.json()
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
