@@ -1337,6 +1337,19 @@ const scenarios = {
     return { library: [sub.textContent].concat(pieces(sub)), found: [line.textContent].concat(pieces(line)) };
   },
 
+  // The classes of cards a script gives buttons: an eye and More, then a thumb, an eye and More.
+  async builtTools() {
+    const p = load(watchPage([row('lib', [FILM()])]));
+    const core = p.ctx.MMWatch.core;
+    return [{ title: 'Bare', mark_kind: 'movie', mark_key: '1' }, { title: 'Rated', mark_kind: 'movie', mark_key: '2', tmdb_ref: 'tmdb-movie-2' }].map((item) => {
+      const card = p.doc.createElement('article');
+      card.className = 'watch-card';
+      core.addMarks(card, p.doc.createElement('span'), item);
+      core.addMore(card, item.title);
+      return card.className;
+    });
+  },
+
   // A film marked from its card, then Undo.
   async markFilm() {
     const p = load(watchPage([row('lib', [FILM()]), row('rec', [FILM(), card('movie/9', 'Other', 'Movie')])]));

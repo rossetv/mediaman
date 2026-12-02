@@ -432,6 +432,7 @@
     if (kind === 'thumb') tools.classList.add('has-thumb');
     tools.insertBefore(b, tools.firstChild);
     card.classList.add('has-tools');
+    card.classList.toggle('has-tool-row', !tools.classList.contains('has-thumb') && tools.children.length > 1);
     card.classList.toggle('has-three-tools', tools.children.length > 2);
     return b;
   }

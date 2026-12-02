@@ -213,6 +213,10 @@ def test_only_what_leaves_by_tomorrow_stands_out(days: int, now: bool) -> None:
         ({"tmdb_ref": "tmdb-movie-7"}, "watch-card has-tools"),
         ({"admin": {"key": 1}}, "watch-card has-tools"),
         (
+            {"mark_kind": "movie", "mark_key": 1, "admin": {"key": 1}},
+            "watch-card has-tools has-tool-row",
+        ),
+        (
             {
                 "tmdb_ref": "tmdb-movie-7",
                 "mark_kind": "episode",
@@ -229,6 +233,9 @@ def test_a_card_says_by_its_class_how_many_buttons_stand_under_it(over: dict, cl
     assert card and card[1] == classes
     shown = html.count('class="card-tool card-tool--')
     assert ("has-tools" in classes) == (shown > 0) and ("has-three-tools" in classes) == (shown > 2)
+    # With no thumb, a touch screen shows every button in a row, not the thumb alone.
+    thumb = "card-tool--thumb" in html
+    assert ("has-tool-row" in classes) == (not thumb and shown > 1)
 
 
 def test_keep_button_only_for_cards_with_a_keep_id() -> None:
