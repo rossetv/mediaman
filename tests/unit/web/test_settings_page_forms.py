@@ -135,3 +135,18 @@ def test_a_stored_model_outside_the_list_is_shown_not_swapped_for_the_first(
     assert re.search(
         r'<option value="gpt-5-retired" selected>gpt-5-retired \(no longer offered\)<', select
     )
+
+
+@pytest.mark.parametrize(("stored", "shown"), [(None, "gpt-6.1-terra"), ("", "")])
+def test_the_search_model_shows_the_fast_one_until_saved_as_the_main_ones(
+    app_factory, authed_client, conn, stored, shown
+):
+    from tests.helpers.factories import insert_settings
+
+    if stored is not None:
+        insert_settings(conn, openai_search_model=stored)
+    app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    html = authed_client(app, conn).get("/settings?pane=1").text
+
+    select = re.search(r'<select[^>]*id="openai_search_model".*?</select>', html, re.S).group(0)
+    assert re.findall(r'<option value="([^"]*)" selected>', select) == [shown]

@@ -105,6 +105,7 @@
 .ask__title { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font: 600 20px/1.25 var(--font-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .ask__asked,
 .ask__line { margin: 3px 0 0; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.ask__asked.is-held { min-height: 1lh; }
 .ask__asked { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; color: var(--t2); }
 /* The next step of the answer takes the place of the one before. */
 .ask__step { animation: watch-ask-step var(--dur) var(--ease-out) backwards; }
@@ -129,11 +130,14 @@
 .ask__skel { gap: 0; }
 .ask__skel .skel { background: var(--s2); }
 .ask__skel .skel::after { display: none; }
-.ask__skel .skel--line { width: 78%; height: 10px; margin-top: 11px; }
-.ask__skel .skel--line + .skel--line { width: 52%; margin-top: 7px; }
+/* A card's sub-line, then its why, line for line: 6px under the poster, 10px between. */
+.ask__skel .skel--line { height: 10px; font-size: 12px; line-height: 1.47; margin-block: calc((1lh - 10px) / 2); }
+.ask__skel .skel--line:nth-child(2) { width: 52%; margin-top: calc(6px + (1lh - 10px) / 2); }
+.ask__skel .skel--line:nth-child(n + 3) { width: 94%; line-height: 1.35; }
+.ask__skel .skel--line:nth-child(3) { margin-top: calc(10px + (1lh - 10px) / 2); }
+.ask__skel .skel--line:nth-child(4) { width: 70%; }
+.ask__skel .skel--line:nth-child(5) { display: none; width: 46%; }
 .is-waiting .ask__skel { opacity: .55; }
-/* Of outlines alone, one row stands, however many the width holds. */
-.ask__grid:not(:has(> :not(.ask__skel))) { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; }
 .is-thinking .ask__skel .skel--poster::after { content: ""; display: block; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--ai-a) 16%, transparent) 40%, color-mix(in srgb, var(--ai-b) 14%, transparent) 55%, transparent 75%); background-size: 250% 100%; transform: none; animation: watch-ask-shimmer 1.5s linear infinite; }
 .is-thinking .ask__skel:nth-child(2) .skel--poster::after { animation-delay: .09s; }
 .is-thinking .ask__skel:nth-child(3) .skel--poster::after { animation-delay: .18s; }
@@ -149,6 +153,7 @@
 @keyframes watch-ask-spark { from { opacity: 0; transform: scale(.4); } }
 
 .refine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 18px; }
+.refine.is-held { min-height: 40px; }
 .refine > small { margin-right: 4px; font-size: 13px; color: var(--t3); }
 /* As the panel's own ways to search. */
 .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: 14px; text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
@@ -202,7 +207,9 @@ a.chip { text-decoration: none; }
   .tn__list.has-prev { --watch-fade-l: 24px; }
   .tn__list.has-next { --watch-fade-r: 24px; }
   /* Two lines of its words and one under them: its height holds as Stop goes and they rewrap. */
-  .ask__row { gap: 10px; min-height: calc(1.4 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px); }
+  .ask__row { gap: 10px; min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px); }
+  /* With the "Because you like" chip under the words: its 10px and 33px picture and padding. */
+  .ask__row:has(.ask__because) { min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px + 10px + 33px + 8px); }
   .ask__title,
   .ordinary__title { font-size: 18px; }
   /* A way on as wide as a phone's line goes under the words, which keep the width to be read. */
@@ -210,6 +217,11 @@ a.chip { text-decoration: none; }
   .ask__row:has(> .chip) > .ask__words { flex-basis: calc(100% - 58px); }
   .ask__row > .chip { margin-left: 42px; }
   .ask .watch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; }
+  .ask__skel .skel--line:nth-child(n + 3) { font-size: 11.5px; }
+  .ask__skel .skel--line:nth-child(4) { width: 94%; }
+  .ask__skel .skel--line:nth-child(5) { display: block; }
+  .ask__asked.is-held { display: none; }
+  .refine.is-held { min-height: 38px; }
   .ask__off { flex-wrap: wrap; row-gap: 10px; }
   .ask__off > .ask__off-words { flex-basis: calc(100% - 44px); }
   .ask__off > :is(.chip, .ask__link) { margin-left: 44px; }
@@ -232,6 +244,7 @@ a.chip { text-decoration: none; }
   .refine > * { flex: none; }
   .refine > small { display: none; }
   .refine .chip { min-height: 36px; padding: 0 13px; font-size: 13.5px; }
+  .refine.is-held { min-height: 36px; }
 }
 @media (max-width: 419.98px) { .tn__seg > button { padding: 0; font-size: 12.5px; } }
 /* Too narrow for "All evening" on one line: "Evening" shows, and the whole is still read out. */
