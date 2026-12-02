@@ -33,7 +33,8 @@
 .space-meter:active { transform: scale(.97); }
 /* Its ring lies on the bar's island, inside its edge, so it takes the glass's ring colour. */
 .space-meter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
-.space-meter__skel { width: 128px; height: 8px; border-radius: var(--r-pill); background: var(--s3); }
+/* As wide as the bar and the figure it stands in for ("8.2 TB free"), so the bar does not shift as they come. */
+.space-meter__skel { width: calc(52px + 10px + 6.5em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
 .space-meter__bar {
   flex: none;
   width: 52px;
@@ -69,7 +70,7 @@
   .space-meter .space-meter__free { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .space-meter > .ico { flex: none; }
   .space-meter .space-meter__bar { flex-shrink: 99; width: 36px; min-width: 18px; } /* it gives way before the words */
-  .space-meter .space-meter__skel { width: 80px; }
+  .space-meter .space-meter__skel { width: calc(36px + 8px + 6.5em); }
 }
 /* Without room "1.2 TB free" is "1.2 TB", and then the bar alone; never a figure cut short. */
 .wbar.is-snug .space-meter__word { display: none; }
@@ -161,9 +162,10 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
   outline: 0;
   opacity: 0;
   transform: translateX(48px);
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  /* It leaves gathering speed, and comes in losing it. */
+  transition: opacity var(--dur) var(--ease-exit), transform var(--dur-slow) var(--ease-exit);
 }
-.space.is-open .space__panel { opacity: 1; transform: none; }
+.space.is-open .space__panel { opacity: 1; transform: none; transition-timing-function: var(--ease-out); }
 /* The keyboard's ring, light enough to stand out on the glass. */
 .space__panel :focus-visible { outline-color: var(--g-focus); }
 .space__grab { display: none; }
