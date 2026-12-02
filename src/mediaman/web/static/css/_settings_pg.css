@@ -280,7 +280,13 @@
   animation: stx-save-in var(--dur-slow) var(--ease-out);
 }
 @keyframes stx-save-in { from { transform: translateY(100%); opacity: 0; } }
-.stx-save:not(.on) { display: none; }
+/* Going, it slides down as the room it held is given back, so the page does not jump when it is gone. */
+@keyframes stx-save-out { to { transform: translateY(100%); opacity: 0; margin-bottom: calc(-1 * var(--save-bar, 0px)); } }
+.stx-save.is-leaving { animation: stx-save-out var(--dur) var(--ease-exit) forwards; pointer-events: none; }
+.stx-save:not(.on, .is-leaving) { display: none; }
+/* A refusal fades in rather than growing the bar in one frame. */
+@keyframes stx-save-note { from { opacity: 0; } }
+.stx-save.is-error #save-status { animation: stx-save-note var(--dur) var(--ease-out); }
 .stx-save__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
 .stx-save__text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
 .stx-save__text > b { font-weight: 600; color: var(--t1); }
@@ -298,7 +304,9 @@
 .stx-save.is-error #save-status { color: var(--danger-text); }
 @media (prefers-reduced-motion: reduce) {
   .stx-save { animation-name: fade-in-stx-save; animation-duration: var(--dur-fast) !important; }
+  .stx-save.is-leaving { animation-name: fade-out-stx-save; animation-duration: var(--dur-fast) !important; }
   @keyframes fade-in-stx-save { from { opacity: 0; } }
+  @keyframes fade-out-stx-save { to { opacity: 0; } }
 }
 /* Its dot in line with the list and its button with the sections' cards above it. */
 @media (min-width: 700px) {
@@ -370,6 +378,10 @@
   .setg-pg .setg-row select.inp,
   .setg-pg .setg-row input[type="time"].inp,
   .setg-pg .thresh-field .inp--num { min-height: 44px; }
+  /* iOS zooms a focused field under 16px; these out-weigh the 16px set for every field above. */
+  .setg-pg .setg-row select.inp,
+  .setg-pg .setg-row input[type="time"].inp,
+  .setg-pg .thresh-field .inp--num { font-size: 16px; }
   .setg-pg .inp-reveal::before { content: ""; position: absolute; inset: -9px -4px; }
   /* Helper-text links: the extra height goes below the line, not onto the input above. */
   .setg-pg .fld-sub a,
