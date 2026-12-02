@@ -478,8 +478,7 @@
   /* The pill's time left: "<1m", "12 min", "1 h 5 min". */
   function short(minutes) {
     if (minutes < 1) return '<1m';
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
+    return window.MM.dom.minutes(minutes);
   }
 
   var el = window.MM.dom.el;

@@ -136,10 +136,7 @@
 
   var plural = core.plural;
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function day(iso) {
     var d = new Date(iso);
@@ -2513,7 +2510,7 @@
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
       var stuck = held || trouble.state === 'needs_attention';
-      var status = statusLine(stuck ? trouble.fixing || 'Needs attention' : 'Finding another copy',
+      var status = statusLine(stuck ? trouble.fixing || window.MM.downloading.label.needs_attention : window.MM.downloading.label.finding_copy,
         stuck ? 'i-triangle-exclamation' : 'i-magnifying-glass', 'ttl__status--warn');
       status.setAttribute('role', 'status');
       status.setAttribute('tabindex', '-1');
@@ -2549,7 +2546,7 @@
         asking.setAttribute('data-ttl-asking', '');
         return;
       }
-      actions.appendChild(looked ? statePill('dl-state--queued', withSeasons('Looking for a copy', d), 'i-magnifying-glass')
+      actions.appendChild(looked ? statePill('dl-state--queued', withSeasons(window.MM.downloading.label.searching, d), 'i-magnifying-glass')
         : statePill('dl-state--queued', withSeasons('Queued', d), 'i-clock'));
       followNote(under, !looked ? 'Waiting for a download slot. '
         : looked.state === 'stuck' ? window.MMWatch.downloading.line(looked) + '. ' : '');
@@ -2692,8 +2689,8 @@
     function lead(text, after) { return after ? text + ' · ' + after : text; }
     if (held(s)) return { name: 'held', icon: 'i-check', text: 'Ready to watch' };
     if (s.status === 'downloading') return { name: 'coming', icon: 'i-arrow-down', text: 'Downloading' };
-    if (s.status === 'needs_attention') return { name: 'queued', icon: 'i-triangle-exclamation', text: 'Needs attention' };
-    if (s.status === 'finding_copy') return { name: 'queued', icon: 'i-magnifying-glass', text: 'Finding another copy' };
+    if (s.status === 'needs_attention') return { name: 'queued', icon: 'i-triangle-exclamation', text: window.MM.downloading.label.needs_attention };
+    if (s.status === 'finding_copy') return { name: 'queued', icon: 'i-magnifying-glass', text: window.MM.downloading.label.finding_copy };
     if (s.status === 'queued') return { name: 'queued', icon: 'i-clock', text: 'Queued' };
     if (s.status === 'asked') return { name: 'queued', icon: 'i-clock', text: 'Asked for' };
     if (s.status === 'partly_held') {

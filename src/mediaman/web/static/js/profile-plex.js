@@ -60,12 +60,6 @@
 
   function byId(id) { return document.getElementById(id); }
 
-  function when(iso) {
-    var at = new Date(iso);
-    /* Safari puts "at" between a date and its time made in one. */
-    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' +
-      at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  }
 
   /* Opened by the press itself, before the server has answered, or a pop-up blocker stops it. */
   function openTab() {
@@ -375,7 +369,7 @@
       movedAt = iso;
       eased(function () {
         byId('plex-moved').hidden = !iso;
-        if (iso) byId('plex-moved-when').textContent = when(iso);
+        if (iso) byId('plex-moved-when').textContent = MM.dom.dayTime(iso);
       });
     }
 
@@ -385,11 +379,11 @@
         byId('plex-done-name').textContent = link.name;
         byId('plex-done').hidden = !justLinked;
         byId('plex-linked').hidden = byId('plex-linked-when').hidden = justLinked;
-        byId('plex-since').textContent = when(link.linked_at);
+        byId('plex-since').textContent = MM.dom.dayTime(link.linked_at);
         byId('plex-read').textContent = link.reading
           ? 'Reading your plays…'
           : link.last_read_at
-            ? 'Plays last read ' + when(link.last_read_at) + '.'
+            ? 'Plays last read ' + MM.dom.dayTime(link.last_read_at) + '.'
             : 'Your plays will be read after the next scan.';
         show('linked', quiet);
       });

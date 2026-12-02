@@ -25,8 +25,8 @@
 {%- endset -%}
 {%- if not s.readable -%}
 {%- set unset = stats.show_storage and not s.disks -%}
-{%- set text = "Storage" if not stats.show_storage else "No library paths" if unset else "Can’t read storage" -%}
-<button type="button" class="space-meter{% if text != 'Storage' %} space-meter--off{% endif %}" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-label="{{ text if text == 'Storage' else 'No library paths. Storage' if unset else 'Storage: the disks can’t be read' }}{{ said }}">
+{%- set text = "Storage" if not stats.show_storage else "Not set up" if unset else "Can’t read storage" -%}
+<button type="button" class="space-meter{% if text != 'Storage' %} space-meter--off{% endif %}" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-label="{{ text if text == 'Storage' else 'Storage, not set up' if unset else 'Storage: the disks can’t be read' }}{{ said }}">
 {{- icon("i-hard-drive") -}}
 <span class="space-meter__free">{{ text if text == "Storage" or unset else "Can’t read" }}{% if not unset and text != "Storage" %}<span class="space-meter__word"> storage</span>{% endif %}</span>
 {{- marks -}}

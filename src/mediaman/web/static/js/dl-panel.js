@@ -29,6 +29,7 @@
 
   var el = window.MM.dom.el;
   var icon = window.MM.dom.icon;
+  var LABEL = window.MM.downloading.label;
 
   // Only an address of this site: what an answer says is opened as a link.
   function safe(href) {
@@ -37,13 +38,6 @@
 
   function importing(item) {
     return window.MM.downloading ? window.MM.downloading.importing(item.state, item.progress) : item.state === 'almost_ready';
-  }
-
-  /* "<1m left", "20 min left", "1 h 5 min left", as the pill and the row say it. */
-  function left(minutes) {
-    if (minutes < 1) return '<1m left';
-    if (minutes < 60) return minutes + ' min left';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' left';
   }
 
   /* "2.8 of 4.4 GB"; "" when the size is not known. */
@@ -96,20 +90,20 @@
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
     if (state === 'needs_attention' && searchingSoon(item)) return ['attention', 'Searching again soon', admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
-      if (admin) return ['attention', item.attention || 'Needs attention', item.fixing || item.attention_hint || item.stopped || ''];
+      if (admin) return ['attention', item.attention || LABEL.needs_attention, item.fixing || item.attention_hint || item.stopped || ''];
       return ['attention', item.fixing || ADMIN_FIX, ''];
     }
     if (importing(item)) return ['importing', 'Moving into your library', ''];
     if (state === 'downloading') {
-      var time = typeof item.minutes_left === 'number' ? left(item.minutes_left) : '';
+      var time = typeof item.minutes_left === 'number' ? window.MM.downloading.left(item.minutes_left) : '';
       return ['downloading', [time, sizeOf(item)].filter(Boolean).join(' · ') || 'Downloading', '', (item.progress || 0) + '%'];
     }
     if (state === 'queued') return ['waiting', ['Waiting its turn', sizeOf(item) && String(item.size_total)].filter(Boolean).join(' · '), ''];
     if (state === 'paused') return ['waiting', item.state_label || 'Paused', ''];
-    if (state === 'finding_copy') return ['waiting', 'Finding another copy', '', '', true];
+    if (state === 'finding_copy') return ['waiting', LABEL.finding_copy, '', '', true];
     if (state === 'searching' || state === 'stuck') {
       var hint = String(item.search_hint || item.line || '').split(' · ')[0];
-      return ['waiting', 'Looking for a copy' + (hint ? ' · ' + hint.charAt(0).toLowerCase() + hint.slice(1) : ''), '', '', true];
+      return ['waiting', LABEL.searching + (hint ? ' · ' + hint.charAt(0).toLowerCase() + hint.slice(1) : ''), '', '', true];
     }
     return null;
   }
@@ -382,9 +376,9 @@
       var say = sayOf(item);
       if (say) groups[say[0]].push([item, say]);
     });
-    var rate = admin && page && page.rate > 0 ? (page.rate / 1048576).toFixed(1) + ' MB/s' : '';
+    var rate = admin && page && page.rate > 0 ? window.MM.dom.rate(page.rate) : '';
     var any = false;
-    [['ready', 'Ready'], ['downloading', 'Downloading', rate], ['importing', 'Importing'], ['attention', 'Needs attention'], ['waiting', 'Waiting to download']].forEach(function (g) {
+    [['ready', 'Ready'], ['downloading', 'Downloading', rate], ['importing', 'Importing'], ['attention', LABEL.needs_attention], ['waiting', 'Waiting to download']].forEach(function (g) {
       var rows = groups[g[0]];
       if (!rows.length) return;
       any = true;

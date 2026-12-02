@@ -1832,7 +1832,7 @@ def test_a_film_that_ends_on_a_page_that_came_by_a_link_stays_in_the_app(tmp_pat
     assert out == {"through": 0, "at": "/watch/movie/7"}
 
 
-LOST = {"text": "Can't reach mediaman. Check your connection.", "button": "Try again"}
+LOST = {"text": "Can’t reach mediaman. Check your connection.", "button": "Try again"}
 BUSY = "The server is busy right now. Try again in a moment."
 NOTICE_LOST = "Connection lost. Trying again…"
 STOPPED = {"text": "The video stopped loading.", "button": "Try again"}
@@ -2171,7 +2171,7 @@ def test_a_start_that_is_never_answered_ends_in_a_message_and_its_late_answer_is
     # Till then it is only said to take too long, and goes on.
     assert out["early"] == {"text": START_SLOW, "button": "Try again"}
     assert out["loading"] is False
-    assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
+    assert out["message"] == {"text": "Can’t play this right now.", "button": "Try again"}
     assert out["after"] == {"streams": 0, "message": None, "stopped": True}
 
 
@@ -4087,7 +4087,7 @@ def test_the_defaults_open_beside_the_player_so_that_it_goes_on_playing(markup):
 
 def test_plex_out_of_reach_is_still_said_with_try_again(markup):
     out = run(markup, "refused_unreachable", saved={"mediaman.watch.quality": "1080p-8000"})
-    assert out["message"] == {"text": "Can't reach Plex right now.", "button": "Try again"}
+    assert out["message"] == {"text": "Can’t reach Plex right now.", "button": "Try again"}
 
 
 def test_subtitles_in_another_language_are_found_searched_for_and_added_to_play(markup):
@@ -4273,7 +4273,7 @@ def test_a_refused_start_played_on_a_tv_asks_for_no_press_there_and_the_place_on
 
 def test_a_start_whose_segments_the_server_keeps_failing_says_it_cannot_play_within_seconds(markup):
     out = run(markup, "segments_fail")
-    assert out["message"] == {"text": "Can't play this right now.", "button": "Try again"}
+    assert out["message"] == {"text": "Can’t play this right now.", "button": "Try again"}
     assert out["cardAt"] <= 15000
 
 

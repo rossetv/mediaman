@@ -12,11 +12,13 @@ Node.prototype.click = function () { click(this.ownerDocument, this); };
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares, which a stand-in for its feed keeps.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 
 // The summary's overall of what still downloads, as the server makes it, where a scenario gives none:
 // here an even mean of the listed, a viewer's own alone, with the time of the last to finish.
@@ -68,7 +70,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   }
   if (downloading) {
     const subscribe = downloading.subscribe;
-    win.MM.downloading = { importing, ...downloading };
+    win.MM.downloading = { importing, label, left, ...downloading };
     if (subscribe) win.MM.downloading.subscribe = (fn) => subscribe.call(downloading, (state) => fn(withOverall(state, extra.admin)));
   }
   // The panel's stand-in: what it was opened on, and whether it still is.

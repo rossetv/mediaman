@@ -79,14 +79,7 @@
   function known(v) { return typeof v === 'number' && isFinite(v); }
   var plural = core.plural;
 
-  function rate(b) {
-    if (!known(b)) return '—';
-    var mb = b / KIB / KIB;
-    if (mb >= 1000) return (mb / KIB).toFixed(2) + ' GB/s';
-    if (mb >= 100) return Math.round(mb) + ' MB/s';
-    if (mb >= 1) return mb.toFixed(1).replace(/\.0$/, '') + ' MB/s';
-    return Math.round(b / KIB) + ' KB/s';
-  }
+  var rate = window.MM.dom.rate;
   function bytes(b) {
     if (!known(b)) return '—';
     var gb = b / KIB / KIB / KIB;
@@ -107,7 +100,7 @@
     if (mb >= 1000) return +(mb / KIB).toFixed(1) + '\u00a0GB/s';
     return mb < 1 ? Math.round(b / KIB) + '\u00a0KB/s' : +mb.toFixed(1) + '\u00a0MB/s';
   }
-  /* "1 h 5 min", "2 h", "40 min": as the rest of mediaman writes a time. */
+  /* "1 h 5 min", "2 h", "40 min", with no line break inside a figure. */
   function hoursMinutes(minutes) {
     if (minutes < 60) return minutes + '\u00a0min';
     var rest = minutes % 60;

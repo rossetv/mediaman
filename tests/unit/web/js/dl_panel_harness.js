@@ -9,11 +9,13 @@ const vm = require('vm');
 const { makeDocument, build, click, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 // Monday 30 November 2026 at noon.
 const NOW = Date.UTC(2026, 10, 30, 12);
 
@@ -34,7 +36,7 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   };
   win.MM = {
     dom: { icon: () => doc.createElement('svg') },
-    downloading: { importing, last: () => strip, subscribe: (fn) => { heard.push(fn); } },
+    downloading: { importing, label, left, last: () => strip, subscribe: (fn) => { heard.push(fn); } },
     api: {
       // An answer may be worked out at the time it is asked for, or held back as a promise.
       get: (url) => {
@@ -57,6 +59,10 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   const icon = win.MM.dom.icon;
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   win.MM.dom.icon = icon;
+  // The real labels and wording, with what the strip says and who hears it still the test's.
+  const stub = win.MM.downloading;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), ctx);
+  Object.assign(win.MM.downloading, { last: stub.last, subscribe: stub.subscribe });
   vm.runInContext(fs.readFileSync(path.join(JS, 'dl-panel.js'), 'utf8'), ctx);
   const list = doc.getElementById('list');
   const text = (n, sel) => { const x = n.querySelector(sel); return x ? x.textContent : null; };

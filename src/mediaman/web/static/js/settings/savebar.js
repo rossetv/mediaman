@@ -26,7 +26,6 @@
  * Exposes:
  *   MM.settings.savebar.init({ getPayload, refreshOverviewHero })
  *   MM.settings.savebar.markDirty()
- *   MM.settings.savebar.markClean()
  *   MM.settings.savebar.isEdited(el)   — el differs, or may differ, from what was last saved
  *   MM.settings.savebar.isDirty()      — the bar is up: Settings holds edits not saved
  *   MM.settings.savebar.discardNow()   — puts back what was last saved, without asking
@@ -979,7 +978,6 @@
   MM.settings.savebar = {
     init: init,
     markDirty: markDirty,
-    markClean: markClean,
     isEdited: isEdited,
     isDirty: isDirty,
     discardNow: function () { discardNow(); },

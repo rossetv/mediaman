@@ -10,11 +10,13 @@ const { Node, makeDocument, build, settle } = require('./fake_dom');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 const NOON = Date.UTC(2026, 10, 25, 12);
 
 Object.defineProperty(Node.prototype, 'hidden', {
@@ -58,7 +60,7 @@ function load(answer, opts = {}) {
     MMWatch: {},
   };
   ctx.window = ctx;
-  ctx.MM.downloading = { importing };
+  ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   ['core/dom.js', 'watch/core.js'].forEach(run);

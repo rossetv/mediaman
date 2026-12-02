@@ -11,7 +11,62 @@
   function toArray(list) { return Array.prototype.slice.call(list); }
 
   /* "1 season", "3 seasons": *many* is the word for more than one, where it is not *one* and an s. */
-  function plural(n, one, many) { return n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : many || one + 's'); }
+  function plural(n, one, many) { n = Number(n || 0); return n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : many || one + 's'); }
+
+  /* A poster's title, a box for each word, as _watch_card.html draws it: a line breaks only
+     between words, and a word wider than the poster ends in an ellipsis. */
+  function posterTitle(text) {
+    var title = el('span', 'watch-card__title');
+    String(text || '').trim().split(/\s+/).forEach(function (word, i) {
+      if (!word) return;
+      if (i) title.appendChild(document.createTextNode(' '));
+      title.appendChild(el('span', 'watch-card__word', word));
+    });
+    return title;
+  }
+
+  /* The download state on a poster, or null when the title can be downloaded. *inLibrary* counts
+     as Ready where nothing is downloading or wrong with it. */
+  function stateBadge(state, pct, inLibrary) {
+    var look;
+    var kind;
+    var text;
+    var said = '';
+    // All of it is in and still in the queue: the import is all that is left.
+    if (window.MM.downloading.importing(state, pct)) {
+      look = 'i-arrow-down';
+      kind = 'downloading';
+      text = 'Importing';
+    } else if (state === 'downloading') {
+      look = 'i-arrow-down';
+      kind = 'downloading';
+      if (typeof pct === 'number') {
+        said = 'Downloading ';
+        text = pct + '%';
+      } else {
+        text = 'Downloading';
+      }
+    } else if (state === 'queued') {
+      look = 'i-clock';
+      kind = 'queued';
+      text = window.MM.downloading.label.queued;
+    } else if (state === 'needs_attention') {
+      look = 'i-triangle-exclamation';
+      kind = 'queued';
+      text = window.MM.downloading.label.needs_attention;
+    } else if (inLibrary || state === 'in_library' || state === 'partial') {
+      look = 'i-check';
+      kind = 'in';
+      text = 'Ready';
+    } else {
+      return null;
+    }
+    var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);
+    badge.appendChild(window.MM.dom.icon(look));
+    if (said) badge.appendChild(el('span', 'sr-only', said));
+    badge.appendChild(document.createTextNode(text));
+    return badge;
+  }
 
   var copies = 0;
 
@@ -713,6 +768,8 @@
     sparkle: sparkle,
     toArray: toArray,
     plural: plural,
+    posterTitle: posterTitle,
+    stateBadge: stateBadge,
     copy: copy,
     safePath: safePath,
     posterAt: posterAt,

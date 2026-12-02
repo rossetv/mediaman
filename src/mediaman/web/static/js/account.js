@@ -97,7 +97,7 @@
     var row = document.getElementById('account-open-password');
     var changed = document.getElementById('account-password-changed');
     if (changed) {
-      changed.textContent = dayOf(changed.getAttribute('datetime'));
+      changed.textContent = MM.dom.day(changed.getAttribute('datetime'));
       if (row) rowSays(row, 'Changed ' + changed.textContent);
     }
     // Its script did not load: the rest of the pane works without it.
@@ -281,14 +281,6 @@
     };
   }
 
-  function when(iso) {
-    var at = new Date(iso);
-    var day = { day: 'numeric', month: 'short' };
-    if (at.getFullYear() !== new Date(Date.now()).getFullYear()) day.year = 'numeric';
-    // Safari puts "at" between a date and its time made in one.
-    return at.toLocaleDateString('en-GB', day) + ', ' +
-      at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  }
 
   function deviceIcon(label) {
     if (/ on (iPhone|Android)$/.test(label)) return 'i-phone';
@@ -319,7 +311,7 @@
 
     function keyOf(s) { return s.current ? 'here' : s.public_id || s.created_at; }
 
-    function nameOf(s) { return s.device_label || 'Signed in ' + when(s.created_at); }
+    function nameOf(s) { return s.device_label || 'Signed in ' + MM.dom.dayTime(s.created_at); }
 
     function fill(row, s) {
       row.className = s.current ? 'dev here' : 'dev';
@@ -340,7 +332,7 @@
       // One line each, so every row stacks them, with a Sign out button beside it or none.
       function date(words, iso) {
         var line = dates.appendChild(el('div', '', words + ' '));
-        line.appendChild(el('span', 'dev-date', when(iso)));
+        line.appendChild(el('span', 'dev-date', MM.dom.dayTime(iso)));
       }
       date('Last active', s.last_used_at || s.created_at);
       if (s.device_label) date('Signed in', s.created_at);
@@ -468,23 +460,6 @@
     };
   }
 
-  function seenWhen(iso) {
-    var at = new Date(iso);
-    var today = new Date(Date.now());
-    today.setHours(0, 0, 0, 0);
-    var days = Math.ceil((today - at) / 864e5);
-    var time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    if (days <= 0) return 'today, ' + time;
-    if (days < 7) return at.toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + time;
-    return dayOf(iso);
-  }
-
-  function dayOf(iso) {
-    var at = new Date(iso);
-    var day = { day: 'numeric', month: 'short' };
-    if (at.getFullYear() !== new Date(Date.now()).getFullYear()) day.year = 'numeric';
-    return at.toLocaleDateString('en-GB', day);
-  }
 
   /* The person's TVs and, for an admin, everyone else's. A list with no TV is not shown. `told` runs as
      the person's own change. Returns the function that loads them afresh, with how many of their own
@@ -512,12 +487,12 @@
     }
 
     function stateOf(tv) {
-      var seen = tv.on ? 'On now' : tv.last_seen_at ? 'Last seen ' + seenWhen(tv.last_seen_at) : 'Not seen yet';
+      var seen = tv.on ? 'On now' : tv.last_seen_at ? 'Last seen ' + MM.dom.lately(tv.last_seen_at) : 'Not seen yet';
       var theirs = others && others.contains(tv.row);
       var withThem = othersOn(tv);
       if (theirs && withThem.length) return seen + '. Paired with ' + namesOf(withThem) + '.';
       if (withThem.length) return seen + '. Shared with ' + namesOf(withThem) + '.';
-      return seen + '. Paired' + (theirs ? ' by ' + tv.owner : '') + ' ' + dayOf(tv.paired_at) + '.';
+      return seen + '. Paired' + (theirs ? ' by ' + tv.owner : '') + ' ' + MM.dom.day(tv.paired_at) + '.';
     }
 
     function action(words, kind, tv, run) {

@@ -22,7 +22,7 @@
   var COUNTS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
   var HIDDEN = 'mm.watch.no-tonight'; // where a device once kept, with the account's mark, that Tonight was hidden
 
-  function dur(minutes) { return window.MMWatch.ask.dur(minutes); }
+  var dur = window.MM.dom.minutes;
 
   /* What a card says under its poster: which episode, and how long it runs or has left. */
   function sub(item) {

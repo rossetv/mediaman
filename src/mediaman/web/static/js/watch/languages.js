@@ -226,7 +226,7 @@
       if (c.status !== 'downloading' || c.minutes_left == null) return '';
       var m = c.minutes_left;
       if (m < 1) return ' · <1m left';
-      return ' · about ' + (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : '')) + ' left';
+      return ' · about ' + window.MM.dom.minutes(m) + ' left';
     }
 
     function service() { return episode() ? 'Sonarr' : 'Radarr'; }
