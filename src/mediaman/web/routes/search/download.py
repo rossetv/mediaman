@@ -32,6 +32,7 @@ from mediaman.web.auth.password_hash import get_user_email as _get_user_email
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
+from mediaman.web.routes._ids import ID_MAX
 from mediaman.web.routes.download.confirm import drop_arr_cache
 from mediaman.web.routes.search._seasons import (
     SeasonPicks,
@@ -128,7 +129,7 @@ class _DownloadRequest(SeasonPicks):
     """
 
     media_type: Literal["movie", "tv"]
-    tmdb_id: int = Field(ge=1)
+    tmdb_id: int = Field(ge=1, le=ID_MAX)
     title: str = Field(max_length=256)
 
 
