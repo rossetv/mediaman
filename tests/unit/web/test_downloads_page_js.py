@@ -264,5 +264,5 @@ def test_the_downloads_api_says_a_viewers_outage_once(app_factory, conn) -> None
         answer = client.get("/api/downloads")
     body = answer.json()
     assert body["subtitle"] == ""
-    assert body["outage"] == "Downloads aren't available"
+    assert body["outage"] == "Downloads aren’t available"
     assert "Radarr" not in answer.text

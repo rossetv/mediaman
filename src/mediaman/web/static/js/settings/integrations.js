@@ -140,7 +140,7 @@
     checks.forEach(function (c, idx) {
       var run = begin(c.service);
       if (!c.fields.every(valueOf)) {
-        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not configured');
+        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not set up');
         return;
       }
       MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');

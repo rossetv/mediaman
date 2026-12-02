@@ -61,7 +61,7 @@
       : state === 'almost_ready' ? 'Importing'
       : state === 'downloading' ? (ep.progress || 0) + '%'
       : state === 'queued' ? 'Queued'
-      : state === 'needs_attention' ? 'Needs attention' : 'Searching');
+      : state === 'needs_attention' ? 'Needs attention' : 'Looking for a copy');
   }
 
   /* The list is rebuilt when the set of episodes has changed and patched

@@ -3622,7 +3622,7 @@
         if (window.UIFeedback) window.UIFeedback.toast('Keep undone' + (keepTitle ? ' for ' + keepTitle : '') + '.', { variant: 'info' });
       }).catch(function (err) {
         undoing = false;
-        var msg = MM.api.messageOf(err, 'Could not undo. It stays kept for ' + days + ' days.');
+        var msg = MM.api.messageOf(err, 'Couldn’t undo. It stays kept for ' + days + ' days.');
         if (window.UIFeedback) window.UIFeedback.error(msg);
       });
     };

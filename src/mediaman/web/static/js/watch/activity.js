@@ -1453,7 +1453,7 @@
       again.askedAt = performance.now();
       tick();
     });
-    add(s, el('b', '', 'Activity could not be loaded'), el('span', '', 'Check the connection and try again.'), again);
+    add(s, el('b', '', 'Couldn’t load activity'), el('span', '', 'Check the connection and try again.'), again);
     pane.append(s);
     built = false;
   }

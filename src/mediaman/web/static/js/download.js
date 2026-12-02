@@ -233,7 +233,7 @@
       stuck.hidden = !held;
       if (held) MM.dom.setText(stuck, stuckWords(data));
     }
-    var second = { queued: 'Queued', finding_copy: 'Finding another copy' }[data.state] || 'Searching';
+    var second = { queued: 'Queued', finding_copy: 'Finding another copy' }[data.state] || 'Looking for a copy';
     MM.dom.setText(steps.children[1].querySelector('span'), second);
     var third = data.state === 'almost_ready' ? (data.state_label || 'Almost ready')
       : data.state === 'needs_attention' ? data.fixing || 'Needs attention' : 'Downloading';

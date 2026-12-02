@@ -425,7 +425,7 @@ def test_a_season_asked_ahead_comes_in_without_drawing_over_the_season_chosen_si
 
 def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
     out = _title("seasonFails")
-    assert out["failed"]["said"].startswith("This season could not be loaded.")
+    assert out["failed"]["said"].startswith("Couldn’t load this season.")
     assert out["failed"]["focus"] == {"text": "Season 2", "shown": True}
     assert out["down"] == {"text": "Try again", "shown": True}
     # Pressed, the row says it is loading and the focus goes back to the season's tab.
