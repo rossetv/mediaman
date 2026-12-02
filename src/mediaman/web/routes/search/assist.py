@@ -15,6 +15,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -63,6 +64,7 @@ _ACCOUNT_HEADER = "X-Assist-Account"
 _OWNED_CHIP = "Only in your library"
 # Plays worth making phrases from, when nothing was searched for.
 _MIN_PLAYS = 3
+_STOP_POLL_S = 0.25
 _TMDB_TIMEOUT_S = 5.0
 _LIKE_REF_RE = re.compile(r"^(movie|show)-([0-9]{1,18})$|^tmdb-(movie|tv)-([0-9]{1,10})$")
 _PUNCT_RE = re.compile(r"[^\w\s']+")
@@ -387,6 +389,23 @@ def api_set_history(body: _HistoryBody, username: str = Depends(get_current_user
     )
 
 
+def _stop_check(conn: sqlite3.Connection, user_id: int, run_id: int) -> Callable[[], bool]:
+    """Whether the run was ended. Asked once per streamed token, so the database is read at most
+    every _STOP_POLL_S; Stop still takes hold within that."""
+    last = -_STOP_POLL_S
+    ended = False
+
+    def stopped() -> bool:
+        nonlocal last, ended
+        now = time.monotonic()
+        if not ended and now - last >= _STOP_POLL_S:
+            last = now
+            ended = repo.run_status(conn, user_id, run_id, now_utc()) != "running"
+        return ended
+
+    return stopped
+
+
 def _start_thread(
     request: Request,
     user_id: int,
@@ -404,10 +423,7 @@ def _start_thread(
             logger.warning("search assist: the database could not be opened", exc_info=True)
             return
         try:
-            work(
-                conn,
-                lambda: repo.run_status(conn, user_id, run_id, now_utc()) != "running",
-            )
+            work(conn, _stop_check(conn, user_id, run_id))
         except Exception:  # rationale: background job runner; the run is recorded as failed
             logger.exception("search assist: a run failed")
         finally:
