@@ -280,9 +280,9 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__pill.player-pill { flex: none; padding: 0 16px; }
 /* Quality says what plays, in figures of one width, so the pill keeps its size as it changes. */
 .tv-rem__q > span { font-variant-numeric: tabular-nums; }
-/* On a phone the tracks pill names the audio alone, with the player's CC mark while subtitles are
-   on: the row holds three pills. */
-@media (max-width: 699.98px) {
+/* On a phone, upright or on its side, the tracks pill names the audio alone, with the player's CC
+   mark while subtitles are on: the row holds three pills. */
+@media (max-width: 699.98px), (max-height: 520px) {
   .tv-rem .player-av-more { display: none; }
   .tv-rem .player-av-btn:has(.player-av-more:not(:empty))::after { content: "CC"; }
 }
@@ -680,6 +680,8 @@ html.has-ttl.has-tv-mini .ttl { padding-bottom: calc(82px + max(16px, env(safe-a
 /* On its side there is room for the words and the buttons only. */
 @media (max-height: 520px) {
   .tv-mini__pic, .tv-mini .tv-mini__other { display: none; }
+  /* Room inside the key's ring, which the picture gave before. */
+  .tv-mini__open { padding-inline: 8px; }
 }
 /* A short phone in landscape: the mini player leaves the right for its buttons. */
 @media (max-height: 520px) and (max-width: 699.98px) {

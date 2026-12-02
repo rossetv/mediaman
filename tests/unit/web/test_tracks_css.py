@@ -43,3 +43,11 @@ def test_the_tv_remotes_tracks_pill_on_a_phone_marks_subtitles_on_as_the_players
     assert style(remote, "_tv_remote.css", phone)["content"] == '"CC"'
     # One badge, drawn by the player's sheet: each place says only when it shows.
     assert style(".player-av-btn::after", "_player.css")["border-radius"] == "4px"
+
+
+def test_the_tv_remotes_tracks_pill_on_a_phone_on_its_side_names_the_audio_alone() -> None:
+    # The pills share half the card there, as narrow a row as a phone held upright.
+    side = "(max-height: 520px)"
+    remote = ".tv-rem .player-av-btn:has(.player-av-more:not(:empty))::after"
+    assert style(".tv-rem .player-av-more", "_tv_remote.css", side)["display"] == "none"
+    assert style(remote, "_tv_remote.css", side)["content"] == '"CC"'
