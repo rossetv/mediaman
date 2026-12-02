@@ -24,6 +24,7 @@ from mediaman.core.time import now_iso
 from mediaman.scanner import repository
 from mediaman.scanner.repository.scheduled_actions import has_pending_unmonitors
 from mediaman.services.arr.base import ArrError
+from mediaman.services.arr.build import arr_key_unreadable
 from mediaman.services.arr.build import (
     build_plex_from_db as _build_plex,
 )
@@ -541,6 +542,7 @@ def run_scan_from_db(
 
     sonarr_client = _build_sonarr(conn, secret_key)
     radarr_client = _build_radarr(conn, secret_key)
+    clients = {"Radarr": radarr_client, "Sonarr": sonarr_client}
 
     min_age = get_day_setting(conn, "min_age_days", default=DAY_SETTING_DEFAULTS["min_age_days"])
     inactivity = get_day_setting(
@@ -563,11 +565,31 @@ def run_scan_from_db(
         dry_run=dry_run,
         sonarr_client=sonarr_client,
         radarr_client=radarr_client,
+        unusable_arrs=_unreadable_keys(conn, secret_key, clients),
         unreadable_limits=left_out,
     )
     return _say_what_was_left_out(
         conn, engine.run_scan(), lib_ids, lib_titles, unreadable_limits, ticked
     )
+
+
+def _unreadable_keys(
+    conn: sqlite3.Connection, secret_key: str, clients: dict[str, ArrClient | None]
+) -> set[str]:
+    """Name each service of *clients* built as not set up whose saved API key cannot be read."""
+    unreadable = {
+        service
+        for service, client in clients.items()
+        if client is None and arr_key_unreadable(conn, service.lower(), secret_key)
+    }
+    for service in unreadable:
+        logger.warning(
+            "The %s API key cannot be decrypted (was MEDIAMAN_SECRET_KEY changed?) — "
+            "%s is not told of deletions until it is saved again",
+            service,
+            service,
+        )
+    return unreadable
 
 
 def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
@@ -587,6 +609,7 @@ def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
         except Exception:
             logger.exception("Building the %s client failed — sync unaffected", service)
             turn.unusable.add(service)
+    turn.unusable |= _unreadable_keys(conn, secret_key, clients)
     radarr, sonarr = clients.get("Radarr"), clients.get("Sonarr")
     try:
         unmonitor_deleted(conn, radarr_client=radarr, sonarr_client=sonarr, turn=turn)

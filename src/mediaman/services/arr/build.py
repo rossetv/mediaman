@@ -39,6 +39,23 @@ def _read_arr_credentials(
     return url, key
 
 
+def arr_key_unreadable(conn: sqlite3.Connection, service: str, secret_key: str) -> bool:
+    """Whether *service* has its URL and an API key saved, but the key cannot be decrypted.
+
+    A secret key changed since the API key was saved, or a backup restored under
+    another, does this. ``build_*_from_db`` then returns None, as for a service
+    that is not set up, yet the service is set up and may act on its own.
+    """
+    if not get_string_setting(conn, f"{service}_url"):
+        return False
+    saved = conn.execute(
+        "SELECT value FROM settings WHERE key = ?", (f"{service}_api_key",)
+    ).fetchone()
+    return bool(saved and saved[0]) and not get_string_setting(
+        conn, f"{service}_api_key", secret_key=secret_key
+    )
+
+
 def build_radarr_from_db(conn: sqlite3.Connection, secret_key: str) -> ArrClient | None:
     creds = _read_arr_credentials(conn, "radarr", secret_key)
     if creds is None:
