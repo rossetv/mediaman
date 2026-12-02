@@ -1528,7 +1528,7 @@ def _following(
     label = episode_label(following.season_index, following.index)
     return {
         "href": play_href(following.rating_key, origin=_origin_for(origin, following)),
-        "label": f"{label} — {following.title}" if following.title else label,
+        "label": f"{label} · {following.title}" if following.title else label,
     }, "next"
 
 
@@ -1588,7 +1588,7 @@ def play_page(
         )
         pending = lib.pending_deletion(conn, libraries, season_id) if season_id else None
         title = item.grandparent_title or listed.title
-        subtitle = f"{episode_label(item.parent_index, item.index)} — {item.title}"
+        subtitle = f"{episode_label(item.parent_index, item.index)} · {item.title}"
         # The player reads the show's key from the end of this address.
         show_href = f"/watch/show/{show_key}"
         if item.parent_index is not None:
