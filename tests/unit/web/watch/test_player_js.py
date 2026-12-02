@@ -4057,6 +4057,12 @@ def test_the_foot_says_what_the_defaults_gave_this_title(markup, defaults, foot)
     assert run(markup, "tracks_foot", plays=defaults) == foot + "Change"
 
 
+def test_audio_plex_does_not_confirm_is_not_named_after_the_first_track(markup):
+    out = run(markup, "tracks_audio_unconfirmed")
+    assert out["label"] == "Audio and subtitles: audio, subtitles off"
+    assert "English" not in out["text"]
+
+
 def test_no_language_to_get_is_ticked_before_one_is_picked(markup):
     out = run(markup, "languages_untouched")
     for mode in ("audio", "subtitles"):
@@ -4451,11 +4457,15 @@ def test_back_on_the_swap_card_leaves_the_player(markup):
     assert run(markup, "another_copy_back", saved=_SAVED)["href"] == "/watch/show/77"
 
 
-def test_original_picked_turns_off_burned_signs_and_songs_and_says_how_to_have_them(markup):
+def test_original_picked_turns_off_burned_signs_and_songs_for_this_play_and_says_how_to_have_them(
+    markup,
+):
     out = run(markup, "original_forced_off", saved={"mediaman.watch.quality": None})
     assert out["before"] == ["Original turns off the Signs & songs subtitles."]
-    assert out["puts"] == [{"subtitle": "off"}]
-    assert out["starts"] == ["original", "original"]
+    # Off for this play alone: nothing is kept for the show.
+    assert out["puts"] == []
+    assert out["starts"] == [["original", None], ["original", "off"]]
+    assert out["back"] == [["1080p-8000", None]]
     assert out["notes"] == [
         "Signs & songs subtitles are off with Original; turn them on for 1080p."
     ]

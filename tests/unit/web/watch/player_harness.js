@@ -1804,6 +1804,16 @@ const scenarios = {
     return chooserState(p).foot;
   },
 
+  /* Plex does not say which audio track plays: what the Audio & subtitles button says. */
+  async tracks_audio_unconfirmed(p) {
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { audio: null }));
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 30);
+    await settle();
+    const btn = p.q('[data-tracks]').querySelector('[data-av-btn]');
+    return { text: btn.textContent, label: btn.getAttribute('aria-label') };
+  },
+
   /* The languages to get, opened for audio and for subtitles before anything is picked in them. */
   async languages_untouched(p) {
     await languagesOpen(p);
@@ -9078,9 +9088,18 @@ Object.assign(scenarios, {
     await streamPlays(p, 600);
     await settle();
     out.puts = p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url) && c.body).map((c) => c.body);
-    out.starts = p.starts();
+    const bodies = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    out.starts = bodies();
     out.notes = menuState(p).notes;
     out.saved = p.storage['mediaman.watch.quality'] || null;
+    // Back on a converted quality, the forced subtitle is asked for again.
+    p.replies.push(answer('1080p-8000', FORCED_BURNED));
+    click(p.q('[data-quality="1080p-8000"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    out.back = bodies().slice(out.starts.length);
     return out;
   },
 

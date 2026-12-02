@@ -17,7 +17,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import asdict, dataclass, replace
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from xml.etree.ElementTree import Element
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
@@ -192,6 +192,8 @@ class _WatchStartRequest(_StartRequest):
     decodes: DecodesIn | None = None
     #: Whether the player draws a text subtitle itself, from the answer's ``subtitle_vtt``.
     text_subtitles: bool = False
+    #: "off" plays no subtitle for this start alone; what is kept for the title stays as it is.
+    subtitle: Literal["off"] | None = None
 
 
 class _ProgressRequest(BaseModel):
@@ -544,6 +546,7 @@ def _start(
             body.rating_key,
             reads_text=body.text_subtitles,
             draws_text=body.text_subtitles,
+            subtitle=body.subtitle,
         )
         if plan is None:
             return respond_err("not_found", status=404)

@@ -95,7 +95,7 @@
 
   /* What plays, in words. */
   function describe(state) {
-    var audio = find(state.audio_tracks, state.audio) || (state.audio_tracks || [])[0] || null;
+    var audio = find(state.audio_tracks, state.audio);
     return {
       audio: audio ? audioText(audio) : null,
       subtitle: subtitleText(state.subtitle ? find(state.subtitle_tracks, state.subtitle) : null),
