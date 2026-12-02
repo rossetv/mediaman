@@ -212,6 +212,24 @@ class TestScanPlexFailure:
         assert "log" not in body["reason"]
 
 
+class TestScanStatusRunning:
+    def test_a_running_scan_says_how_long_ago_it_began(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from datetime import datetime, timedelta
+
+        began = (datetime.now(UTC) - timedelta(seconds=95)).isoformat()
+        conn.execute(
+            "INSERT INTO scan_runs (started_at, status, heartbeat_at) VALUES (?, 'running', ?)",
+            (began, datetime.now(UTC).isoformat()),
+        )
+        conn.commit()
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["running"] is True
+        assert 95 <= body["elapsed_seconds"] <= 100
+
+
 class TestScanSkippedNoPlex:
     def test_status_reports_skip_reason(self, app_factory, authed_client, conn, db_path):
         import threading
@@ -334,8 +352,9 @@ class TestScanStatus:
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
         start_scan_run(conn)
-        resp = client.get("/api/scan/status")
-        assert resp.json() == {"running": True}
+        body = client.get("/api/scan/status").json()
+        assert body["running"] is True
+        assert body["elapsed_seconds"] in (0, 1)
 
 
 class TestClearScheduled:
