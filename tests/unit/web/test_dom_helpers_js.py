@@ -23,7 +23,14 @@ def test_a_length_of_time_reads_in_minutes_then_hours_and_minutes():
 
 
 def test_a_speed_drops_a_whole_number_s_point_zero_and_has_none_for_a_missing_figure():
-    assert _out()["rate"] == ["—", "850\u00a0KB/s", "3\u00a0MB/s", "3\u00a0MB/s", "250\u00a0MB/s", "1.25\u00a0GB/s"]
+    assert _out()["rate"] == [
+        "—",
+        "850\u00a0KB/s",
+        "3\u00a0MB/s",
+        "3\u00a0MB/s",
+        "250\u00a0MB/s",
+        "1.25\u00a0GB/s",
+    ]
 
 
 def test_a_day_names_its_year_only_when_it_is_not_this_one():
