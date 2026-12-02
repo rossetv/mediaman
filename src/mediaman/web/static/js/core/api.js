@@ -130,7 +130,7 @@
       (window.location.hash || '');
   }
 
-  var NETWORK_MESSAGE = 'Could not reach mediaman. Check your connection and try again.';
+  var NETWORK_MESSAGE = 'Couldn’t reach mediaman. Check your connection and try again.';
 
   function request(method, endpoint, body, options) {
     options = options || {};

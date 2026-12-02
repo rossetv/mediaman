@@ -45,7 +45,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
     ['button', { id: 'account-row-email', 'data-you-go': 'profile/email' }, value], ['span', { id: 'account-head-email' }],
     ['button', { id: 'account-open-password', 'data-you-go': 'profile/password' }, value],
     ['button', { id: 'account-row-devices', 'data-you-go': 'profile/devices' }, value],
-    ['form', { id: 'account-logout' }, ['button', { type: 'submit' }, 'Log out']],
+    ['form', { id: 'account-logout' }, ['button', { type: 'submit' }, 'Sign out']],
     ['main', { id: 'main-content' },
       ['div', { id: 'account-password-sub' }, ...(changed ? [['time', { id: 'account-password-changed', datetime: changed }, 'long ago']] : []), ['span', {}, 'It signs out the others.']],
       ['div', { id: 'stage' },
@@ -873,7 +873,7 @@ const scenarios = {
     out.removed = await save('');
     return out;
   },
-  // Log out is asked first, and only a yes sends the form: by nav.js's log-out, which folds the pane away
+  // Sign out is asked first, and only a yes sends the form: by nav.js's log-out, which folds the pane away
   async logout() {
     const run = async (yes, leaving = false) => {
       const p = page({ get: () => Promise.resolve({ sessions: [] }) }, { yes });

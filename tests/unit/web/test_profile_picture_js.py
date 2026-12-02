@@ -121,8 +121,8 @@ def test_a_photo_is_sent_as_it_is_and_shown_at_once() -> None:
     [
         ("refused", "Too small."),
         ("proxy", "That photo is too big. Choose a smaller one."),
-        ("broken", "Could not save your picture. Try again."),
-        ("offline", "Could not reach mediaman. Check your connection and try again."),
+        ("broken", "Couldn’t save your picture. Try again."),
+        ("offline", "Couldn’t reach mediaman. Check your connection and try again."),
     ],
 )
 def test_a_photo_that_was_not_saved_says_why_and_can_be_tried_again(case, words) -> None:
@@ -183,7 +183,7 @@ def test_an_answer_that_names_no_picture_is_not_taken_for_a_saved_one() -> None:
         _run("notJson")
         == [
             {
-                "error": "Could not save your picture. Try again.",
+                "error": "Couldn’t save your picture. Try again.",
                 "told": [],
                 "toasts": [],
                 "head": "/d2",

@@ -50,7 +50,7 @@
     var days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
     if (days <= 0) return 'today, ' + time;
     if (days < 7) return at.toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + time;
-    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   }
 
   function seen(tv) {
@@ -70,7 +70,7 @@
     if (hours < 24) return 'seen ' + hours + (hours === 1 ? ' hour' : ' hours') + ' ago';
     if (days < 2) return 'seen a day ago';
     if (days < 30) return 'seen ' + days + ' days ago';
-    return 'seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+    return 'seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   }
 
   function onDot(tv) {

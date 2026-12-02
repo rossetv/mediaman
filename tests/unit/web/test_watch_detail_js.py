@@ -333,7 +333,7 @@ def test_escape_handled_by_an_open_keep_menu_leaves_the_overlay_open() -> None:
 
 def test_a_failed_load_says_so_with_try_again_and_close() -> None:
     out = _run("loadFails")
-    assert out["failed"] == {"line": "Couldn't load details", "buttons": ["Try again", "Close"]}
+    assert out["failed"] == {"line": "Couldn’t load details", "buttons": ["Try again", "Close"]}
     assert out["retried"]["text"] == "Download"
 
 
@@ -482,7 +482,7 @@ def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again(
 
 def test_a_download_the_arr_refused_outright_names_it_and_offers_no_try_again() -> None:
     assert _run("downloadRefused") == {
-        "text": "Couldn't add Meridian: Radarr didn't take it.",
+        "text": "Couldn’t add Meridian: Radarr didn't take it.",
         "retry": False,
     }
 
@@ -809,7 +809,7 @@ def test_an_answer_that_is_no_success_is_brought_into_view() -> None:
     assert out["still"] == [["ttl__error", "nearest", "auto"]]
     assert out["asked"] == []
     assert out["download"] == [["ttl__error", "nearest", "smooth"]]
-    assert out["lost"] == "Couldn't add Hollow Pines: No answer came.Try again"
+    assert out["lost"] == "Couldn’t add Hollow Pines: No answer came.Try again"
 
 
 def test_the_error_keeps_its_room_while_what_failed_is_asked_for_again() -> None:
@@ -1876,7 +1876,7 @@ def test_a_drawn_page_that_cannot_be_had_keeps_what_its_preview_said_and_can_be_
 ):
     out = _run("drawnThenFailed")
     assert out["failed"] == {
-        "line": "Couldn't load details",
+        "line": "Couldn’t load details",
         "words": "A survey crew maps a drifting station.",
         "play": "Play",
         "skels": 0,

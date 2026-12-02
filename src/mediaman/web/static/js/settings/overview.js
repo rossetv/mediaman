@@ -82,7 +82,7 @@
     }
 
     function renderUnconfigured() {
-      big.textContent = 'Not configured';
+      big.textContent = 'Not set up';
       bar.replaceChildren();
       chips.replaceChildren();
       addNote('Set library paths under Libraries & Paths to populate this view.');

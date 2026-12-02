@@ -109,7 +109,7 @@
         window.UIFeedback.confirm({
           title: 'Remove ' + s.email + '?',
           body: s.active
-            ? 'They stop getting the newsletter. You can add them again later.'
+            ? 'They stop getting the weekly email. You can add them again later.'
             : 'They have unsubscribed. Removing them forgets that, so the address could be added again.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger',
@@ -134,7 +134,7 @@
               btn.textContent = 'Remove';
               btn.setAttribute('aria-label', 'Remove: ' + s.email);
               if (keepFocus) btn.focus({ preventScroll: true });
-              window.UIFeedback.error(MM.api.messageOf(err, "Couldn't remove subscriber."));
+              window.UIFeedback.error(MM.api.messageOf(err, "Couldn’t remove subscriber."));
             });
         });
       }
@@ -186,7 +186,7 @@
             });
           })
           .catch(function (err) {
-            addSubError(MM.api.messageOf(err, "Couldn't add subscriber."));
+            addSubError(MM.api.messageOf(err, "Couldn’t add subscriber."));
           })
           .then(function () {
             addingSubscriber = false;
@@ -458,9 +458,9 @@
         if (asking) return;
         asking = true;
         window.UIFeedback.confirm({
-          title: 'Send the newsletter to ' + recipients.length + (recipients.length === 1 ? ' person?' : ' people?'),
-          body: 'It goes out now. The scheduled newsletter is still sent as usual.',
-          confirmLabel: 'Send newsletter',
+          title: 'Send the weekly email to ' + recipients.length + (recipients.length === 1 ? ' person?' : ' people?'),
+          body: 'It goes out now. The scheduled weekly email is still sent as usual.',
+          confirmLabel: 'Send weekly email',
         }).then(function (ok) {
           asking = false;
           if (ok) sendNewsletter(recipients);
@@ -476,21 +476,21 @@
           .then(function (data) {
             enableConfirm();
             if (data.sent_to === 0) {
-              btnConfirmNL.textContent = 'Send newsletter';
+              btnConfirmNL.textContent = 'Send weekly email';
               answer(data.message || 'Nothing to send', 'ok');
             } else if (data.failed) {
-              btnConfirmNL.textContent = 'Send newsletter';
+              btnConfirmNL.textContent = 'Send weekly email';
               answer('Sent to ' + data.sent_to + ' of ' + (data.sent_to + data.failed) + ' (' + data.failed + ' failed)', 'err');
             } else {
               btnConfirmNL.textContent = 'Sent ✓';
               answer('Sent to ' + data.sent_to + ' recipient' + (data.sent_to !== 1 ? 's' : ''), 'ok');
-              setTimeout(function () { btnConfirmNL.textContent = 'Send newsletter'; }, 2400);
+              setTimeout(function () { btnConfirmNL.textContent = 'Send weekly email'; }, 2400);
             }
           })
           .catch(function (err) {
             enableConfirm();
-            btnConfirmNL.textContent = 'Send newsletter';
-            var said = MM.api.messageOf(err, "Couldn't send. Try again.");
+            btnConfirmNL.textContent = 'Send weekly email';
+            var said = MM.api.messageOf(err, "Couldn’t send. Try again.");
             // The note above the buttons already says it: say it once, where it was.
             if (said === setupNeeds()) clearStatus(); else answer(said, 'err');
             noteBaseUrl();

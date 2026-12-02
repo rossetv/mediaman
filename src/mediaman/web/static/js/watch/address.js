@@ -41,7 +41,7 @@
   var KEY_MS = 500; // focus this soon after a key was moved by it
   var TAKES = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'click', 'keydown']; // the person takes over
 
-  var SITE = ' \u00B7 Mediaman';
+  var SITE = ' \u00B7 mediaman';
   var pageTitle = document.title; // what the tab says with nothing open
   var layers = []; // lowest first
   var values = {}; // what each open layer is open at, by name

@@ -17,7 +17,7 @@ function makeTab(url) {
 /* Load the page in *tab* with the layers the Watch page has. */
 function open(tab, opts = {}) {
   const doc = makeDocument();
-  doc.title = 'Watch \u00B7 Mediaman';
+  doc.title = 'Watch \u00B7 mediaman';
   const listeners = {};
   const timers = [];
   const log = [];

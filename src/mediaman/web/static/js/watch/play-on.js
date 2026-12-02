@@ -187,7 +187,7 @@
       new Date(at.getFullYear(), at.getMonth(), at.getDate())) / DAY_MS);
     if (days <= 0) return 'Last seen today, ' + time;
     if (days < 7) return 'Last seen ' + at.toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + time;
-    return 'Last seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+    return 'Last seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   }
 
   function about(tv) {

@@ -1474,7 +1474,7 @@
     box.setAttribute('role', 'alert');
     box.appendChild(icon('i-circle-exclamation'));
     var dayUsed = !!err && err.status === 429 && err.error === 'title_day_limit';
-    box.appendChild(el('p', 'ttl__failed-line', dayUsed ? "Today's lookups are used up" : "Couldn't load details"));
+    box.appendChild(el('p', 'ttl__failed-line', dayUsed ? "Today’s lookups are used up" : "Couldn’t load details"));
     var why = dayUsed ? backAt(err.data && err.data.retry_after)
       : err && err.status === 404 ? 'This title is not available any more.'
       : err && err.status === 429 ? 'Too many lookups for now. Try again in a while.'
@@ -2656,7 +2656,7 @@
   /* Only for a pick being downloaded, and only to a person the server says it
      will email. */
   function emailHint(d) {
-    return note("You can close this — you'll get an email when " +
+    return note("You can close this — you’ll get an email when " +
       (d.kind === 'movie' ? 'the movie' : 'the show') + " is ready.", 'i-envelope');
   }
 
@@ -3370,7 +3370,7 @@
         askAgain(c).then(function () { redrawActions(ref); }).catch(function () {});
         return;
       }
-      k.error = "Couldn't add " + title + ': ' + (err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'Something went wrong.'));
+      k.error = "Couldn’t add " + title + ': ' + (err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'Something went wrong.'));
       // The Arr refused the request itself: the same press would be refused again.
       k.errorFinal = refusedOutright(err);
       redrawActions(ref);
@@ -3831,9 +3831,9 @@
       });
     }).catch(function (err) {
       var status = err && err.status;
-      c.shareMsg = status === 422 ? "This pick can't be shared: it has no TMDB id."
+      c.shareMsg = status === 422 ? "This pick can’t be shared: it has no TMDB id."
         : status === 503 ? 'Set the public address in Settings before sharing links.'
-        : "Couldn't make a share link. Try again.";
+        : "Couldn’t make a share link. Try again.";
       setShare(c, null);
       redrawActions(c.ref);
       if (c === cur && isOpen) statusEl.textContent = c.shareMsg;
@@ -4368,7 +4368,7 @@
       seasonWaits(sec.querySelector('.ttl__season'), false);
       var err = el('p', 'ttl__error');
       err.setAttribute('role', 'alert');
-      err.appendChild(el('span', '', 'Could not load ' + seasonName(s) + '.'));
+      err.appendChild(el('span', '', 'Couldn’t load ' + seasonName(s) + '.'));
       var again = button('ttl__retry', 'Try again');
       again.addEventListener('click', function () {
         var pill = body.querySelector('.ttl__seasonsec .watch-pill[data-season="' + s.number + '"]');
@@ -4475,7 +4475,7 @@
       line.appendChild(el('span', '', 'No scan has seen this title yet.'));
       return line;
     }
-    line.appendChild(el('span', '', cur.facts ? "Couldn't load the facts again; these may be old." : "Couldn't load the library facts."));
+    line.appendChild(el('span', '', cur.facts ? "Couldn’t load the facts again; these may be old." : "Couldn’t load the library facts."));
     var again = button('ttl__retry', 'Try again');
     again.setAttribute('data-ttl-act', 'facts-retry');
     again.addEventListener('click', function () {
