@@ -59,7 +59,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: false } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
+  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: false } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   // The observers stand in by name: a test calls what they were handed, as the browser would.
   const observed = [];
@@ -575,6 +575,39 @@ const scenarios = {
     // with nothing of theirs on its way, and so no pill, it stays open all the same
     tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [] });
     const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { search: '?dl=10' });
+    return { open: p.$('dl-pop').hasAttribute('open'), address: p.replaced, other: q.$('dl-pop').hasAttribute('open') };
+  },
+  // The Profile pane's Downloads row shuts the pane, and the panel opens once it is gone.
+  dlFromPane() {
+    const pane = { closed: 0, close() { pane.closed += 1; } };
+    const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
+    p.$('you').classList.add('is-open');
+    p.click('dl-link');
+    const out = { closed: pane.closed, openAtOnce: p.$('dl-pop').hasAttribute('open') };
+    p.$('you').classList.remove('is-open');
+    p.fire('mm:you-hidden', null);
+    out.openAfter = p.$('dl-pop').hasAttribute('open');
+    p.fire('mm:you-hidden', null);
+    out.panels = p.panel.opened.length;
+    return out;
+  },
+  // A link out to a new tab leaves the panel open; one that goes on in this tab closes it.
+  dlLinks() {
+    const p = page(false, { subscribe() {} });
+    const list = p.$('pop-list');
+    list.appendChild(build(p.doc, ['a', { id: 'out', href: 'http://radarr.lan/movie/x', target: '_blank' }, 'View']));
+    list.appendChild(build(p.doc, ['a', { id: 'here', href: '/' }, 'Open']));
+    p.click('dl-link');
+    p.click('out');
+    const out = { afterOut: p.$('dl-pop').hasAttribute('open') };
+    p.click('here');
+    out.afterHere = p.$('dl-pop').hasAttribute('open');
+    return out;
+  },
+  // /downloads opens the panel as the page loads, and the address becomes the page's own.
+  dlPath() {
+    const p = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads', search: '?view=list' });
+    const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads-old' });
     return { open: p.$('dl-pop').hasAttribute('open'), address: p.replaced, other: q.$('dl-pop').hasAttribute('open') };
   },
   // One of this person's own seen on its way and now ready: the chip says so for a while, and a
