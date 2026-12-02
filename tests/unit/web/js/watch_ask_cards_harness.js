@@ -249,6 +249,36 @@ const scenarios = {
     out.at31 = line();
     return out;
   },
+  // What holds the answer's place while the AI looks, and what the answer then fills.
+  async held() {
+    const p = load();
+    await settle();
+    const long = 'a quiet thriller with sharp dialogue that builds dread';
+    await p.ask(long);
+    await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
+    const view = () => {
+      const row = p.doc.querySelector('.ask .ask__row');
+      const kids = row.parentNode.children;
+      const hold = p.doc.querySelector('.ask .refine');
+      const asked = p.doc.querySelector('.ask .ask__asked');
+      const skel = p.doc.querySelector('.ask .ask__skel');
+      return {
+        refines: p.doc.querySelectorAll('.ask .refine').length,
+        held: hold ? hold.classList.contains('is-held') : null,
+        hiddenFromReaders: hold ? hold.getAttribute('aria-hidden') : null,
+        order: kids.map((k) => k.classList.contains('refine') ? 'refine' : k.classList.contains('ask__row') ? 'row' : k.classList.contains('ask__body') ? 'body' : 'other'),
+        askedHeld: asked.classList.contains('is-held') && !asked.hidden,
+        askedText: asked.textContent,
+        lines: skel ? skel.children.map((c) => c.className) : null,
+      };
+    };
+    const out = { thinking: view() };
+    await p.poll({ status: 'done', heading: 'Thrillers with dread', owned: [card(1, true)], others: [], chips: ['Funnier'], instead: [], lead: 'owned' });
+    out.answer = view();
+    const asked = p.doc.querySelector('.ask .ask__asked');
+    out.answer.askedHeld = asked.classList.contains('is-held');
+    return out;
+  },
   // A title changing on the page redraws only the answer that holds it.
   async titleChanged() {
     const p = load();

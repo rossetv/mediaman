@@ -735,8 +735,8 @@
     var node = el('div', 'watch-card watch-card--skel ask__skel');
     node.setAttribute('aria-hidden', 'true');
     node.appendChild(el('span', 'skel skel--poster'));
-    node.appendChild(el('span', 'skel skel--line'));
-    node.appendChild(el('span', 'skel skel--line'));
+    // The card's sub-line, then its why: two lines, or three on a phone.
+    for (var i = 0; i < 4; i++) node.appendChild(el('span', 'skel skel--line'));
     return node;
   }
 
@@ -804,6 +804,9 @@
     var inside = host.appendChild(el('div', 'ask__in'));
     var v = { host: host, item: null, draw: draw, row: row, show: show, hide: hide };
     var can = opts.can || {};
+    // An empty row of the chips' height: the answer's own chips take its place when they come.
+    var held = el('div', 'refine is-held');
+    held.setAttribute('aria-hidden', 'true');
     var drawn = null; // what *inside* holds: { item, phase, shape, part, grid, head, ... }
     views.push(v);
 
@@ -812,6 +815,7 @@
     function fill(item, phase, nodes, part, head) {
       var had = inside.contains(document.activeElement);
       nodes = nodes.filter(Boolean);
+      if (part && (phase === 'thinking' || phase === 'new')) nodes.splice(1, 0, held);
       core.toArray(inside.children).forEach(function (node) { if (nodes.indexOf(node) < 0) node.remove(); });
       nodes.forEach(function (node, i) {
         var at = inside.children[i] || null;
@@ -933,8 +937,11 @@
       h.kicker.textContent = KICKERS[phase] || 'AI';
       h.title.textContent = titleOf(item, phase);
       var asked = phase === 'answer' && item.kind === 'ask' && item.heading && item.value.length > LONG_Q ? '“' + item.value + '”' : '';
+      // While it looks, the line the answer will name the question on keeps its room.
+      var holds = phase !== 'answer' && item.kind === 'ask' && item.value.length > LONG_Q;
       h.asked.textContent = asked;
-      h.asked.hidden = !asked;
+      h.asked.hidden = !asked && !holds;
+      h.asked.classList.toggle('is-held', !asked && holds);
       setLine(h, lineOf(item, phase));
       var like = named(item);
       if (like && !h.words.querySelector('.ask__because')) h.words.appendChild(because(like));
@@ -1009,7 +1016,7 @@
       if (item.waiting) return 'Finishing your last question first…';
       var stage = item.stage || 'taste';
       var text = stage === 'taste' && !(state && state.records) ? 'Reading your question…' : STAGES[stage] || STAGES.taste;
-      return item.slow ? text + ' This one is taking longer than usual.' : text;
+      return item.slow ? 'This one is taking longer than usual.' : text;
     }
 
     /* The step it is at, in place of the one before. */
