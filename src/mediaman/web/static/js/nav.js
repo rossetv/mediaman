@@ -31,6 +31,10 @@
     target.scrollIntoView();
   });
 
+  // A shared page's pill swells round the pointer as the bar's islands do (core/swell.js).
+  var sharePill = document.querySelector('.share-bar .btn');
+  if (sharePill && window.MM.swell) window.MM.swell.attach(sharePill);
+
   // The page says when the focus is in a bar that stays in sight, whose scroll padding would
   // scroll the page for it (_watch_search.css, _history.css).
   var BARS = '.nav-glass, .hx-tools, .watch-all__head';
