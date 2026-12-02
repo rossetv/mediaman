@@ -481,6 +481,19 @@ class TestStreamedAnswer:
             ask_openai("p", conn, on_item=lambda _item: None)
         assert raised.value.refused is False
 
+    def test_a_line_after_the_answer_that_is_not_an_event_does_not_lose_it(
+        self, conn, monkeypatch
+    ):
+        events = _streamed(json.dumps({"items": ITEMS}))
+
+        def post(_path, *, on_event=None, **_kw):
+            for event in events:
+                on_event(json.dumps(event))
+            on_event("[DONE]")
+
+        monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", post)
+        assert ask_openai("p", conn, on_item=lambda _item: None) == ITEMS
+
     def test_a_stream_cut_off_before_its_end_is_no_answer(self, conn, monkeypatch):
         self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS}))[:-1], [])
         with pytest.raises(OpenAIUnavailable):
