@@ -2395,7 +2395,8 @@ const scenarios = {
   },
   // The same, with Back pressed before the code has come: the TV stays on its idle page, and the
   // code that comes late is ended on the server and not asked after.
-  async anotherPersonBackEarly() {
+  // `then`: 'unpair', Unpair this TV is pressed after Back, still before the code comes.
+  async anotherPersonBackEarly(then) {
     const t = tv({ kept: 'old' });
     t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready());
     t.answers.code = [200, { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 }, 0, 2000];
@@ -2405,9 +2406,14 @@ const scenarios = {
     t.key(OK);
     await t.step(300);
     t.key(BACK);
+    if (then === 'unpair') {
+      await t.step(100);
+      t.key(RIGHT);
+      t.key(OK);
+    }
     await t.step(10000);
     return {
-      code: t.says().includes('482 916'), idle: t.says().includes('is ready'),
+      code: t.says().includes('482 916'), idle: t.says().includes(then === 'unpair' ? 'Unpair this TV?' : 'is ready'),
       dropped: t.paths('code/drop').map((c) => c.token),
       polled: t.sent.filter((c) => c.path === 'poll' && c.token === 'fresh').length,
     };
@@ -2959,7 +2965,8 @@ const scenarios = {
     await t.step(10000);
     return { boot, later: t.html() };
   },
-  async bootHasNoButtons() {
+  // The code for another person shown, a film comes and goes, and then this TV is unpaired.
+  async codeUnderFilm() {
     const t = tv({ kept: 'old' });
     t.now = null;
     t.answers.poll = (c) => (c.token === 'fresh' ? { ok: true, state: 'pairing', expires_in_s: 290, poll_ms: 2000 } : ready({ play: t.now }));
@@ -2968,17 +2975,21 @@ const scenarios = {
     t.answers.code = { ok: true, code: '482916', token: 'fresh', expires_in_s: 300 };
     t.key(OK);
     await t.step(500);
-    // A film comes and goes over the code, which stays good, and leaves the TV on its idle page.
+    // A film comes over the code, which stays good while it plays, and then goes, leaving the TV on
+    // its idle page.
+    t.answers['code/drop'] = { ok: true };
     t.now = film();
     await t.step(1500);
+    const during = t.paths('code/drop').length;
     t.now = null;
     await t.step(1500);
+    const dropped = t.paths('code/drop').map((c) => c.token);
     t.answers.poll = (c) => (c.token === 'fresh' ? undefined : GONE);
     await t.step(1500);
     const said = t.says();
     t.key(OK);
     await t.step(200);
-    return { said, asked: t.paths('code').length };
+    return { said, asked: t.paths('code').length, during, dropped };
   },
   // a browser that loads nothing, or no more than what it must, before it plays
   async pausedWithNothingLoaded(events) {
