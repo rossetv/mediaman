@@ -2125,6 +2125,22 @@ const scenarios = {
     await p.pass(13000);
     return { held, card: p.card(), toasts: p.toasts };
   },
+  /* Stop pressed while the remote holds a play through a restart, refused as the server has nothing
+     playing yet; the TV then picks itself up (*title*: the one stopped, or another started meanwhile). */
+  async restartStopped(title) {
+    const p = await page({ tvs: [aTv({ boot: 'a' })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(1100);
+    p.api.refuseNext = ['not_playing'];
+    await p.press('[data-stop]', { detail: 1 });
+    await p.pass(3000);
+    const held = { bar: p.bar().shown, card: p.card(), toasts: p.toasts.slice(), undos: p.undos.length };
+    p.api.tvs[0].play = aPlay({ play_id: 'r1', position_s: 1400, rating_key: title === 'other' ? '9005' : '9001' });
+    await p.pass(20000);
+    return { held, sent: p.sent(), plays: p.api.tvs[0].play && p.api.tvs[0].play.play_id, bar: p.bar(), card: p.card(), toasts: p.toasts };
+  },
   /* The TV picks itself up after a restart just before Continue watching is pressed on the card:
      the remote follows it, and nothing is started over it. */
   async restartedPickedUp() {

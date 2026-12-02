@@ -631,6 +631,23 @@ def test_a_press_refused_while_a_restart_is_held_keeps_holding_and_then_says_res
     assert out["toasts"] == []
 
 
+def test_stop_pressed_while_a_restart_is_held_stops_the_tv_once_it_picks_itself_up() -> None:
+    out = _run("restartStopped", "same")
+    assert out["held"]["bar"] is False and out["held"]["card"] is None
+    # No Undo: the restart forgot the play, so the server could not give it back.
+    assert out["held"]["undos"] == 0
+    assert out["sent"][1:] == [{"kind": "stop", "play_id": "r1"}]
+    assert out["plays"] is None
+    assert out["bar"]["shown"] is False and out["card"] is None
+    assert len(out["toasts"]) == 1
+
+
+def test_a_stop_held_through_a_restart_leaves_alone_another_title_started_since() -> None:
+    out = _run("restartStopped", "other")
+    assert out["sent"] == [{"kind": "stop", "play_id": "p1"}]
+    assert out["plays"] == "r1"
+
+
 def test_continue_watching_after_a_restart_follows_a_tv_that_picked_itself_up() -> None:
     out = _run("restartedPickedUp")
     assert out["card"] == "mediaman restarted"
