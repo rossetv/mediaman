@@ -54,6 +54,7 @@
   var CALL_OFF_MS = 10000; // that a TV which was starting is waited for
   var RESTART_HOLD_MS = 12000; // that a TV is shown carrying on through a restart of mediaman, before it is said
   var RESUME_MS = 1800000; // that the server starts a play lost in a restart again (RESUME_WINDOW_SECONDS)
+  var STOP_LATER_MS = 60000; // that a Stop pressed through a restart waits for the TV to pick the play up
   var STEP_MS = 1000;
   var EXIT_MS = 250;
   var LEAVE_MS = 150; // --dur-fast
@@ -173,7 +174,7 @@
   var gone = null; // how the play ended that was shown: {reason, last, tv}
   var seen = null; // the play last shown, {play_id, rating_key, ...}
   var restarted = null; // mediaman was heard to have restarted under the play shown: {id, at}, of its TV
-  var stopLater = null; // a Stop pressed before the TV picked up a play lost in a restart: {id, key}
+  var stopLater = null; // a Stop pressed before the TV picked up a play lost in a restart: {id, key, until}
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
   var leaving = null; // a stop of this page under way: what it is for
   var fails = 0;
@@ -291,6 +292,7 @@
   /* How long ago mediaman restarted under what the TV shown played; Infinity where it has not. */
   function sinceRestart() { return restarted ? now() - restarted.at : Infinity; }
   function holdsRestart() { return sinceRestart() < RESTART_HOLD_MS; }
+  function waitsToStop() { return !!stopLater && now() < stopLater.until; }
 
   function hear(heard, sentAt) {
     if (sentAt < heardAt) return; // an answer overtaken by a later one
@@ -302,11 +304,12 @@
     var p = tv.play;
     // Another TV shown has nothing of the restart to wait for.
     if (restarted && restarted.id !== tv.id) restarted = null;
+    if (stopLater && !waitsToStop()) stopLater = null;
     if (p && stopLater && stopLater.id === tv.id) {
       var stopped = stopLater;
       stopLater = null;
       // The play the person stopped, picked up again: stopped once more, and never shown.
-      if (p.rating_key === stopped.key && p.mine !== false && !starting[tv.id] && sinceRestart() < RESUME_MS) {
+      if (p.rating_key === stopped.key && p.mine !== false && !starting[tv.id]) {
         tv.play = null;
         post({ kind: 'stop', play_id: p.play_id }).then(null, function () { tick(); });
         return;
@@ -708,7 +711,7 @@
     if (asking || ended) return;
     if (!(isOpen || hasBar)) return;
     // A TV whose play mediaman lost in a restart is watched for picking it up again.
-    var resuming = sinceRestart() < RESUME_MS;
+    var resuming = sinceRestart() < RESUME_MS || waitsToStop();
     var idle = !play() && !resuming && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
     // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
     if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
@@ -806,11 +809,11 @@
   }
 
   /* A press refused while a play is held through a restart was of the play mediaman lost: the hold
-     goes on, as the TV soon picks it up. Only an unpairing is news then. */
+     goes on, as the TV soon picks it up. Only a TV no longer the person's is news then. */
   function heldThrough(err) {
     var d = err.data || {};
     var unpaired = err.status === 410 && UNPAIRED.indexOf(d.reason || err.error) !== -1;
-    return holdsRestart() && !unpaired && (err.status === 404 || err.status === 410 || PASSING.indexOf(err.error) !== -1);
+    return holdsRestart() && !unpaired && (err.status === 410 || PASSING.indexOf(err.error) !== -1);
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
@@ -1007,12 +1010,15 @@
       done(data.tv && data.tv.last);
     }, function (err) {
       leaving = null;
-      // Nothing plays yet as the TV picks itself up after a restart: stopped once it has.
-      if (err.error === 'not_playing' && holdsRestart() && tv && tv.id === was.id) {
-        stopLater = { id: was.id, key: p.rating_key };
+      // Nothing plays yet as the TV picks itself up after a restart, or it has just picked itself
+      // up: the server keeps it from going on, and the page stops what it may have begun.
+      var held = PASSING.indexOf(err.error) !== -1 && holdsRestart() && tv && tv.id === was.id;
+      if (held) {
+        stopLater = { id: was.id, key: p.rating_key, until: now() + STOP_LATER_MS };
+        restarted = null;
         tv.play = null;
       }
-      if (err.error === 'not_playing') done(null);
+      if (held || err.error === 'not_playing') done(null);
       else refuse(err);
       render();
     });
@@ -2610,7 +2616,7 @@
     var key = { n: 1, N: 1, p: -1, P: -1 }[e.key];
     if (key) { e.preventDefault(); stepTo(key); return; }
     if (e.key === 'm' || e.key === 'M') { e.preventDefault(); mute(); return; }
-    if (e.key === '?') { e.preventDefault(); openMenu('more', els.more); return; }
+    if (e.key === '?' && !els.more.hidden) { e.preventDefault(); openMenu('more', els.more); return; }
     var step = { ArrowLeft: -BACK_S, ArrowRight: FWD_S }[e.key];
     if (e.target === els.seek) {
       if (step === undefined) step = { ArrowDown: -BACK_S, ArrowUp: BACK_S, PageDown: -60, PageUp: 60, Home: -Infinity, End: Infinity }[e.key];
