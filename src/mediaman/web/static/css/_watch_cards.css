@@ -169,15 +169,15 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 /* Clear of the levels, which stand over the poster's right 49px. */
 .card-over__name {
   width: calc(100cqi - 58px);
-  padding: 0 0 6px 5px;
+  /* The gap stands outside the clamp, or the clipped box would show the top of a fifth line. */
+  margin-bottom: 6px;
+  padding-left: 5px;
   color: var(--t1);
   /* As small as a word of seven letters still fits on the card of a 3-column phone grid. */
   font-size: clamp(10px, 9cqi, 14px);
   font-weight: 700;
   line-height: 1.15;
   text-shadow: 0 1px 6px color-mix(in srgb, var(--scrim) 60%, transparent);
-  /* At words; only a word wider than the line is broken. */
-  overflow-wrap: break-word;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -186,6 +186,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
+/* Lines break only between words; a word wider than the line ends in an ellipsis, never split. */
+.card-over__word { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
 .is-lifted > .card-over:not([inert]) .card-over__name { opacity: 1; transition-delay: 60ms; }
 .card-over__b:focus-visible { outline: none; }
 .card-over__b:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: 1px; }
