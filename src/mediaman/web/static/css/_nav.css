@@ -183,7 +183,7 @@
 
 /* The item lit at the island's end, inside its edge: under a pointer, the keyboard or a press, and
    while what it opens lies below the bar (not a phone's sheet, nor the pane Watch opens over it).
-   The island swells round it as it lights (.nav-swell, below). */
+   The island swells round it as it lights (core/swell.js). */
 .profile-btn::before,
 .space-meter::before,
 .dl-chip::before {
@@ -228,46 +228,12 @@
   .profile-btn:focus-visible .profile-ava { transform: none; }
 }
 
-/* The island swelling round its lit item (nav.js sets where: --ix, --iy, --iw, --ih the island,
-   --bx, --by, --bw, --bh the swell, in the bar). Over the island, it draws one outline round both,
-   and the island gives up its own; where the swell passes the island's edge, it takes the island's
-   tint and, cut to that part alone so no glass lies over glass, its blur. It casts no shadow: the
-   island's is the one. */
-.nav-swell { position: absolute; z-index: 3; inset: 0; pointer-events: none; visibility: hidden; }
-.nav-glass.is-swelled > .nav-swell { visibility: visible; }
-.nav-glass.is-swelled > .nav-end { border-color: transparent; box-shadow: var(--g-shadow); }
-.nav-swell__shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.nav-swell__fill { flood-color: var(--isle); }
-.nav-swell__edge { flood-color: var(--isle-edge); }
-.nav-swell__lit { flood-color: var(--isle-lit); }
-.nav-swell__sheen { flood-color: color-mix(in srgb, var(--isle-lit) 27%, transparent); }
-.nav-swell__cap { position: absolute; left: 0; top: 0; overflow: hidden; }
-.nav-swell__cap > span {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--bw);
-  height: var(--bh);
-  border-radius: var(--r-pill);
-  -webkit-backdrop-filter: var(--isle-blur);
-  backdrop-filter: var(--isle-blur);
-}
-.nav-swell__cap--top { width: var(--bw); height: max(0px, var(--iy) - var(--by)); transform: translate(var(--bx), var(--by)); }
-.nav-swell__cap--bottom { width: var(--bw); height: max(0px, var(--by) + var(--bh) - var(--iy) - var(--ih)); transform: translate(var(--bx), calc(var(--iy) + var(--ih))); }
-.nav-swell__cap--bottom > span { transform: translateY(calc(var(--by) - var(--iy) - var(--ih))); }
-/* The side pieces reach into the island's box by its radius, for the corners its rounded ends leave
-   there, and leave out the end itself (--ex, the middle of its round, in the swell). */
-.nav-swell__cap--left,
-.nav-swell__cap--right { height: var(--ih); --r: calc(var(--ih) / 2); }
-.nav-swell__cap--left > span,
-.nav-swell__cap--right > span {
-  -webkit-mask: radial-gradient(circle at var(--ex) calc(var(--iy) + var(--r) - var(--by)), transparent calc(var(--r) - 0.5px), #000 calc(var(--r) + 0.5px));
-  mask: radial-gradient(circle at var(--ex) calc(var(--iy) + var(--r) - var(--by)), transparent calc(var(--r) - 0.5px), #000 calc(var(--r) + 0.5px));
-}
-.nav-swell__cap--left { width: max(0px, var(--ix) + var(--r) - var(--bx)); transform: translate(var(--bx), var(--iy)); }
-.nav-swell__cap--left > span { --ex: calc(var(--ix) + var(--r) - var(--bx)); transform: translateY(calc(var(--by) - var(--iy))); }
-.nav-swell__cap--right { width: max(0px, var(--bx) + var(--bw) - var(--ix) - var(--iw) + var(--r)); transform: translate(calc(var(--ix) + var(--iw) - var(--r)), var(--iy)); }
-.nav-swell__cap--right > span { --ex: calc(var(--ix) + var(--iw) - var(--r) - var(--bx)); transform: translate(calc(var(--bx) - var(--ix) - var(--iw) + var(--r)), calc(var(--by) - var(--iy))); }
+/* An island swelling (core/swell.js, _swell.css) gives the swell's outline its own rim and lit top. */
+.nav-end.is-swelled,
+.nav-back.is-swelled { border-color: transparent; box-shadow: var(--g-shadow); }
+.nav-glass .brand.is-swelled::before { border-color: transparent; box-shadow: var(--g-shadow); }
+.nav-glass:not(.is-scrolled) .brand.is-swelled::before { box-shadow: none; }
+.nav-glass.wbar .watch-search.is-swelled::before { border-color: transparent; box-shadow: var(--g-shadow); }
 
 /* Initials on one of six colours, each with at least 4.5:1 under the white letters. */
 .avatar {

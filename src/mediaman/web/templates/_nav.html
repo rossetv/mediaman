@@ -65,35 +65,6 @@
     {{ icon("i-chevron-down") }}
   </button>
   </div>
-  {# The island at the end swelling round its lit item (nav.js): the island's glass where the swell
-     passes its edge, then one outline round both. The blur and the cut of its alpha merge the
-     island (red) and the swell (blue) into one shape; the island's own glass fills inside it. #}
-  <div class="nav-swell" aria-hidden="true">
-    <span class="nav-swell__cap nav-swell__cap--top"><span></span></span>
-    <span class="nav-swell__cap nav-swell__cap--bottom"><span></span></span>
-    <span class="nav-swell__cap nav-swell__cap--left"><span></span></span>
-    <span class="nav-swell__cap nav-swell__cap--right"><span></span></span>
-    <svg class="nav-swell__shape" focusable="false">
-      <filter id="nav-swell" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-        <feGaussianBlur in="SourceGraphic" stdDeviation="4.5" result="soft"/>
-        <feColorMatrix in="soft" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 30 -14" result="shape"/>
-        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="isle"/>
-        <feComposite in="shape" in2="isle" operator="out" result="past"/>
-        <feMorphology in="shape" operator="erode" radius="1" result="inner"/>
-        <feComposite in="shape" in2="inner" operator="out" result="rim"/>
-        <feOffset in="shape" dy="2" result="shape-down"/>
-        <feComposite in="rim" in2="shape-down" operator="out" result="rim-top"/>
-        <feOffset in="inner" dy="1" result="inner-down"/>
-        <feComposite in="inner" in2="inner-down" operator="out" result="sheen"/>
-        <feFlood class="nav-swell__fill"/><feComposite in2="past" operator="in" result="fill"/>
-        <feFlood class="nav-swell__sheen"/><feComposite in2="sheen" operator="in" result="sheen-lit"/>
-        <feFlood class="nav-swell__edge"/><feComposite in2="rim" operator="in" result="edge"/>
-        <feFlood class="nav-swell__lit"/><feComposite in2="rim-top" operator="in" result="lit"/>
-        <feMerge><feMergeNode in="fill"/><feMergeNode in="sheen-lit"/><feMergeNode in="edge"/><feMergeNode in="lit"/></feMerge>
-      </filter>
-      <g filter="url(#nav-swell)"><rect class="nav-swell__blob" fill="#00f"/><rect class="nav-swell__isle" fill="#f00"/></g>
-    </svg>
-  </div>
 </header>
 
 {# What the download pill opens: as glass under the bar on desktop and a bottom sheet on phones.

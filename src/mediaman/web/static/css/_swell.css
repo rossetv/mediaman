@@ -1,0 +1,34 @@
+/* An island's liquid swell (core/swell.js): a layer moved over the island, with --m of room round
+   it, the island --iw by --ih inside. Its outline takes the island's fill, rim and lit top
+   (--swell-fill, --swell-edge, --swell-lit), and the glass under it the island's blur
+   (--swell-blur), cut to where the swell passes the island's edge, so no glass lies over glass.
+   It casts no shadow: the island's is the one. */
+.swell { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; visibility: hidden; }
+.swell.is-on { visibility: visible; }
+.swell__shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.swell__fill { flood-color: var(--swell-fill); }
+.swell__edge { flood-color: var(--swell-edge); }
+.swell__lit { flood-color: var(--swell-lit); }
+.swell__sheen { flood-color: color-mix(in srgb, var(--swell-lit) 27%, transparent); }
+/* The swell (--px, --py, --pw, --ph, from the script) less the island: a mask alone, as Chromium
+   leaves a backdrop's mask out where the element has a clip-path too. The island's three pieces
+   are cut from the swell's three below them. */
+.swell__glass {
+  --r: calc(var(--ih) / 2);
+  --c: calc(var(--m) + var(--r));
+  --pr: calc(var(--ph) / 2);
+  --pc: calc(var(--py) + var(--pr));
+  position: absolute;
+  inset: 0;
+  -webkit-backdrop-filter: var(--swell-blur);
+  backdrop-filter: var(--swell-blur);
+  -webkit-mask:
+    radial-gradient(circle at var(--c) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
+    linear-gradient(#000, #000) var(--c) var(--m) / max(0px, var(--iw) - 2 * var(--r)) var(--ih) no-repeat,
+    radial-gradient(circle at calc(var(--m) + var(--iw) - var(--r)) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
+    radial-gradient(circle at calc(var(--px) + var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px)),
+    linear-gradient(#000, #000) calc(var(--px) + var(--pr)) var(--py) / max(0px, var(--pw) - 2 * var(--pr)) var(--ph) no-repeat,
+    radial-gradient(circle at calc(var(--px) + var(--pw) - var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px));
+  -webkit-mask-composite: destination-out, destination-out, destination-out, source-over, source-over, source-over;
+}
+@media (forced-colors: active) { .swell { display: none; } }
