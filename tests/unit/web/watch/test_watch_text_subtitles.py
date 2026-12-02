@@ -129,6 +129,24 @@ def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(
     assert answer["original_why"] == "image_subtitles"
 
 
+def test_an_image_subtitle_plex_would_not_burn_in_is_not_blamed_for_the_original_withheld(
+    alice, plex, film, ffmpeg, monkeypatch
+):
+    asked = plex.request
+
+    def request(method, url, *, params=None, **kwargs):
+        # Plex ignores the subtitle it was asked to burn in.
+        params = {k: v for k, v in (params or {}).items() if k != "subtitleStreamID"}
+        return asked(method, url, params=params, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+
+    answer = _play(alice, FORCED_PGS, plex)
+
+    assert (answer["subtitle"], answer["subtitle_burned"]) == (None, False)
+    assert answer["original_why"] is None
+
+
 def test_a_player_that_draws_no_subtitles_has_a_text_one_burned_as_before(
     alice, plex, film, ffmpeg
 ):

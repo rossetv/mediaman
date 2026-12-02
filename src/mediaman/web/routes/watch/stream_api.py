@@ -580,6 +580,7 @@ def _start(
         playable = rows if original or copy is not None else without_original(rows)
         # Said so that the person knows how to have it; a sort the browser kept as failing is
         # also said by ``original_failed``, and was learned from a picture it could not play.
+        burned_why = "subtitle_unreadable" if plan.unreadable else "image_subtitles"
         original_why = (
             None
             if original or copy is not None
@@ -592,7 +593,7 @@ def _start(
                 decodes,
                 level=plan.levels,
                 unburned=could or could_copy is not None or could_fail is not None,
-                burned_why="subtitle_unreadable" if plan.unreadable else "image_subtitles",
+                burned_why=burned_why,
                 mp4_first=True,
             )
         )
@@ -630,6 +631,9 @@ def _start(
             logger.warning("watch.stream: Plex would not play the tracks picked")
             pick = Pick(selected(plan.audio), None)
             stream_id = start(Pick(None, None))
+            # Nothing is burned in now: that no longer keeps the original from playing.
+            if original_why == burned_why:
+                original_why = None
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
     except StreamReplaced as exc:
