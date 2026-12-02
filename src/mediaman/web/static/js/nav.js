@@ -667,20 +667,16 @@
       e.preventDefault();
       if (popOpen()) closePop(false);
       // Opened under the Profile pane it would show nothing: the pane goes first, then the panel.
-      // The pane may ask about unsaved changes first; a press or a key anywhere but on that
-      // question's answer means it was kept open, and the panel is no longer wanted.
+      // Kept open over unsaved changes, it opens no panel when it shuts later.
       if (pane && window.MM.you && pane.classList.contains('is-open')) {
-        var later = function () { forget(); openPop(link); };
-        var kept = function (ev) { if (!(ev.target && ev.target.closest && ev.target.closest('.ui-confirm-overlay'))) forget(); };
-        var forget = function () {
+        var later = function () {
           document.removeEventListener('mm:you-hidden', later);
-          document.removeEventListener('pointerdown', kept, true);
-          document.removeEventListener('keydown', kept, true);
+          openPop(link);
         };
         document.addEventListener('mm:you-hidden', later);
-        document.addEventListener('pointerdown', kept, true);
-        document.addEventListener('keydown', kept, true);
-        window.MM.you.close();
+        window.MM.you.close().then(function (goes) {
+          if (!goes) document.removeEventListener('mm:you-hidden', later);
+        });
         return;
       }
       openPop(link);

@@ -3,7 +3,7 @@
  *   MM.you.shown(group)          whether the pane is open on that group: profile, history or settings
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
  *   MM.you.go(path, {replace})   opens the pane at a path, or steps to it, as one entry of the history
- *   MM.you.close()
+ *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
  *   MM.you.guard(group, {dirty(from, to), discard(), title, body})
  *                                asked before every way out of a view of the group; *to* is the
  *                                path it goes to, null when the pane closes or the page is left
@@ -639,9 +639,12 @@
     });
   }
 
+  /* A Promise of whether the pane goes: false when it was already shut or the person kept editing. */
   function close() {
-    if (!openNow) return;
-    then(ask(null), function () { address.close('you'); });
+    if (!openNow) return Promise.resolve(false);
+    var answer = ask(null);
+    then(answer, function () { address.close('you'); });
+    return Promise.resolve(answer);
   }
 
   /* Up goes back, where the entry before is where it leads; else it takes this entry's place. */
