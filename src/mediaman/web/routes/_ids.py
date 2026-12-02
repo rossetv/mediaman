@@ -6,6 +6,9 @@ from typing import Annotated
 
 from fastapi import Path
 
-#: A row id from the address: 1 up to the largest whole number SQLite takes, so an id past it
-#: is refused as malformed rather than failing when it is bound.
-RowId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+#: The largest whole number SQLite takes: an id past it is refused as malformed rather than
+#: failing when it is bound.
+ID_MAX = 2**63 - 1
+
+#: A row id from the address.
+RowId = Annotated[int, Path(ge=1, le=ID_MAX)]

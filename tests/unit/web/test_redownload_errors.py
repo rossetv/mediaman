@@ -448,3 +448,21 @@ def test_season_0_is_answered_and_audited_as_specials(app_factory, authed_client
     assert on_disk["error"] == "Specials of 'Severance' already exist in Sonarr"
     audits = conn.execute("SELECT detail FROM audit_log WHERE action = 're_downloaded'").fetchall()
     assert {a["detail"] for a in audits} == {"Re-downloaded specials of 'Severance' by admin"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"title": "Dune", "tmdb_id": 2**63},
+        {"title": "Severance", "tvdb_id": 2**63, "season_number": 1},
+    ],
+)
+def test_an_id_too_big_to_store_is_refused_before_an_arr_is_asked(
+    app_factory, authed_client, conn, body
+):
+    client = _client(app_factory, authed_client, conn)
+    with patch(RADARR) as radarr, patch(SONARR) as sonarr:
+        resp = client.post("/api/media/redownload", json=body)
+    assert resp.status_code == 422
+    radarr.assert_not_called()
+    sonarr.assert_not_called()
