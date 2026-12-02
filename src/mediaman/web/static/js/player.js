@@ -5801,6 +5801,8 @@
         audio: data.audio !== undefined ? data.audio || null : askedFor,
         subtitle: data.subtitle !== undefined ? data.subtitle || null : sub,
       };
+      // Original's signs and songs stay off for this play, whatever the new audio's language has.
+      if (what === 'audio' && !away && signsOffFor === item.rating_key && asked() === 'original') mine.want.subtitle = null;
       if (sameTracks(mine.want, mine.before)) {
         trackSwitch = null;
         chooser.changing(false);
