@@ -5,6 +5,7 @@ the time an answer may take; a personal answer keeps no title the person played,
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 
@@ -432,3 +433,48 @@ def test_a_chip_that_may_not_be_shown_is_logged(model, monkeypatch, caplog):
     with caplog.at_level("INFO", logger=answers.__name__):
         assert _answer()["chips"] == ["Funnier"]
     assert "A chip far too long" in caplog.text
+
+
+def _stepping_clock(step):
+    """A clock that moves *step* seconds each time it is read, and counts its reads."""
+    reads = [0]
+
+    def clock():
+        reads[0] += 1
+        return reads[0] * step
+
+    return clock, reads
+
+
+def test_a_stop_read_from_the_runs_own_database_does_not_break_the_checks(model, monkeypatch):
+    # A connection may be used only in the thread that made it, as the run's own is.
+    own = sqlite3.connect(":memory:")
+    own.execute("CREATE TABLE run (stopped INTEGER)")
+    own.execute("INSERT INTO run VALUES (0)")
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    clock, _reads = _stepping_clock(0.5)
+
+    found = _answer(
+        stopped=lambda: own.execute("SELECT stopped FROM run").fetchone()[0] == 1, clock=clock
+    )
+
+    assert [t["title"] for t in found["titles"]] == NAMES
+
+
+def test_a_check_that_breaks_is_one_that_failed_and_the_wait_does_not_spin(
+    model, monkeypatch, caplog
+):
+    def check(item, at):
+        if at == 0:
+            raise KeyError("id")
+        return _found(item, at + 1)
+
+    _check_with(monkeypatch, check)
+    clock, reads = _stepping_clock(0.01)
+    with caplog.at_level("WARNING", logger=answers.__name__):
+        found = _answer(clock=clock)
+
+    assert [t["title"] for t in found["titles"]] == NAMES[1:]
+    # Waiting on checks that have all ended would read the clock thousands of times.
+    assert reads[0] < 200
+    assert "KeyError" in caplog.text

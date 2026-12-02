@@ -221,6 +221,7 @@ class _Checks:
         found_so_far: Callable[[list[AnswerTitle]], None],
     ) -> None:
         self._client, self._question, self._taste = client, question, taste
+        # *stopped* may read the run's own database connection: it is called in its thread only.
         self._clock, self._stopped, self._found_so_far = clock, stopped, found_so_far
         self._pool = (
             ThreadPoolExecutor(max_workers=CHECKERS, thread_name_prefix="assist-check")
@@ -230,10 +231,12 @@ class _Checks:
         self._lock = threading.Lock()
         self._taken: set[str] = set()
         self._checked: dict[int, AnswerTitle] = {}
-        self._going: set[Future[AnswerTitle | None]] = set()
+        self._going: set[Future[None]] = set()
+        self._waiting: list[tuple[int, dict[str, object]]] = []
         self.failures = 0
         self.ends_at = math.inf
-        self._closed = False
+        #: Set by the run's own thread: the run's stop can be read only there.
+        self.stop = threading.Event()
 
     def take(self, item: dict[str, object]) -> None:
         """Begin the check of *item*, when it is a title not taken before and there is room."""
@@ -246,55 +249,68 @@ class _Checks:
             return
         at = len(self._taken)
         self._taken.add(named)
-        if self._pool is not None:
-            future = self._pool.submit(self._check, item)
+        if self._pool is None:
+            self._check(at, item)
+            return
+        self._waiting.append((at, item))
+        self.start()
+
+    def start(self) -> None:
+        """Begin the checks waiting, while fewer than *CHECKERS* are going. Only the run's own
+        thread begins one, so none begins after it has seen a stop."""
+        if self._pool is None or self.stop.is_set():
+            return
+        if self._waiting and self._stopped():
+            self.stop.set()
+            return
+        while self._waiting and len(self.going()) < CHECKERS:
+            at, item = self._waiting.pop(0)
             with self._lock:
-                self._going.add(future)
-            future.add_done_callback(lambda done: self._ended(at, done))
-            return
-        done: Future[AnswerTitle | None] = Future()
-        try:
-            done.set_result(self._check(item))
-        except Exception as exc:  # rationale: raised again where the result is read
-            done.set_exception(exc)
-        self._ended(at, done)
+                self._going.add(self._pool.submit(self._check, at, item))
 
-    def _check(self, item: dict[str, object]) -> AnswerTitle | None:
+    def _check(self, at: int, item: dict[str, object]) -> None:
+        """Check *item* and keep what TMDB found: its future ends only once that is kept."""
         # A check that waited its turn past a stop asks TMDB nothing.
-        return None if self._stopped() else _checked(self._client, item, self._question)
-
-    def _ended(self, at: int, future: Future[AnswerTitle | None]) -> None:
-        if future.cancelled():
+        if self.stop.is_set():
             return
-        failed = False
         try:
-            title = future.result()
+            title = _checked(self._client, item, self._question)
         except (SafeHTTPError, requests.RequestException, ValueError, TmdbUnavailable):
-            title, failed = None, True
-        keep = title is not None and not _skipped(title, self._question)
-        if title is not None and keep:
-            reason, lead = _honest(title["reason"], self._taste)
-            title["reason"], title["reason_lead"] = reason, lead
-            keep = bool(reason)
+            self._failed()
+            return
+        except Exception:
+            logger.exception("Search answer check of a title broke")
+            self._failed()
+            return
+        if title is None or _skipped(title, self._question):
+            return
+        reason, lead = _honest(title["reason"], self._taste)
+        if not reason:
+            return
+        title["reason"], title["reason_lead"] = reason, lead
         with self._lock:
-            self._going.discard(future)
-            if self._closed:
-                return
-            # Counted as checks end, so the first two to fail end it, whichever they are.
-            self.failures += failed
-            if title is None or not keep:
-                return
-            self._checked[at] = title
-            self._found_so_far(_in_order(self._checked))
+            if not self.stop.is_set():
+                self._checked[at] = title
+                self._found_so_far(_in_order(self._checked))
 
-    def going(self) -> set[Future[AnswerTitle | None]]:
+    def _failed(self) -> None:
+        # Counted as checks end, so the first two to fail end it, whichever they are.
         with self._lock:
+            self.failures += 1
+
+    def going(self) -> set[Future[None]]:
+        """The checks not yet ended, however each ended."""
+        with self._lock:
+            self._going = {f for f in self._going if not f.done()}
             return set(self._going)
+
+    def waiting(self) -> bool:
+        return bool(self._waiting)
 
     def close(self) -> list[AnswerTitle]:
         """The titles found so far; a check still running ends on its own, and counts no more."""
+        self.stop.set()
         with self._lock:
-            self._closed = True
             titles = _in_order(self._checked)
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
@@ -328,6 +344,7 @@ def make_answer(
 
     def heard(item: dict[str, object]) -> None:
         if stopped():
+            checks.stop.set()
             raise _Stopped
         checks.take(item)
 
@@ -345,10 +362,15 @@ def make_answer(
         # What was not given while the answer came, such as all of it with web search on.
         for item in items:
             checks.take(item)
-        while (going := checks.going()) and checks.failures < _FAILURES_MAX:
+        while checks.failures < _FAILURES_MAX:
             if stopped():
+                checks.stop.set()
                 return None
             if clock() >= checks.ends_at:
+                break
+            checks.start()
+            going = checks.going()
+            if not going and not checks.waiting():
                 break
             timeout = min(_POLL_S, max(0.0, checks.ends_at - clock()))
             wait(going, timeout=timeout, return_when=FIRST_COMPLETED)
