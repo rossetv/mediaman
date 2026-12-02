@@ -481,9 +481,7 @@ class TestStreamedAnswer:
             ask_openai("p", conn, on_item=lambda _item: None)
         assert raised.value.refused is False
 
-    def test_a_line_after_the_answer_that_is_not_an_event_does_not_lose_it(
-        self, conn, monkeypatch
-    ):
+    def test_a_line_after_the_answer_that_is_not_an_event_does_not_lose_it(self, conn, monkeypatch):
         events = _streamed(json.dumps({"items": ITEMS}))
 
         def post(_path, *, on_event=None, **_kw):
@@ -529,6 +527,44 @@ class TestReasoningEffort:
         assert "reasoning" not in second
 
 
+class TestSearchModel:
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch, conn):
+        monkeypatch.setattr(client_mod, "_refused_key", None)
+        insert_settings(conn, openai_api_key="sk-test", openai_model="gpt-6.2-astra")
+
+    def _models(self, conn, fake_http, fake_response, setting):
+        """The model each kind of call is sent to, with the search model set to *setting*."""
+        if setting is not None:
+            _put(conn, "openai_search_model", setting)
+        kinds = ("picks", "answer", "phrases")
+        for _ in kinds:
+            fake_http.queue("POST", fake_response(json_data=_answer([])))
+        for kind in kinds:
+            ask_openai("p", conn, kind=kind, effort=None if kind == "picks" else "low")
+        return dict(
+            zip(kinds, (kw["json"]["model"] for _m, _u, kw in fake_http.calls), strict=True)
+        )
+
+    @pytest.mark.parametrize(
+        ("setting", "search"),
+        [
+            (None, "gpt-6.1-terra"),
+            ("gpt-6-luna", "gpt-6-luna"),
+            ("", "gpt-6.2-astra"),
+            ("gpt-5.5", "gpt-6.1-terra"),
+        ],
+    )
+    def test_search_calls_use_the_search_model_and_picks_the_main_one(
+        self, conn, fake_http, fake_response, setting, search
+    ):
+        assert self._models(conn, fake_http, fake_response, setting) == {
+            "picks": "gpt-6.2-astra",
+            "answer": search,
+            "phrases": search,
+        }
+
+
 def test_each_call_logs_its_kind_model_time_and_tokens_but_not_the_prompt(
     conn, monkeypatch, caplog
 ):
@@ -540,7 +576,7 @@ def test_each_call_logs_its_kind_model_time_and_tokens_but_not_the_prompt(
 
     [line] = [r.getMessage() for r in caplog.records if "kind=answer" in r.getMessage()]
     for fact in (
-        f"model={_DEFAULT_MODEL}",
+        "model=gpt-6.1-terra",
         "seconds=",
         "input=1200",
         "output=900",
