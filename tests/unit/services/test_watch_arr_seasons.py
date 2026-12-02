@@ -277,7 +277,8 @@ def test_a_radarr_that_hangs_again_holds_up_no_page(monkeypatch):
         return catalog.arr_view(None, "k", clock=lambda: now[0])
 
     view()
-    now[0] += 20
+    # A Radarr that gave no answer is left alone for seconds, not for as long as a view is held.
+    now[0] += 4
     view()
     assert sonarr.movies == 1
     sonarr.radarr_hangs, sonarr.waited_out = threading.Event(), False
