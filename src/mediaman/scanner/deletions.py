@@ -657,7 +657,7 @@ def _unmonitor_movie(row: DeletionRow, client: ArrClient) -> int | str:
     if not entry or not isinstance(entry.get("id"), int):
         return _no_entry(True)
     if entry.get("tmdbId") != tmdb_id:
-        return "Radarr's entry is a different movie (TMDB id differs)"
+        return "Radarr’s entry is a different movie (TMDB id differs)"
     index = build_arr_index([entry], [])
     radarr_id = next(
         (
@@ -668,14 +668,14 @@ def _unmonitor_movie(row: DeletionRow, client: ArrClient) -> int | str:
         None,
     )
     if radarr_id is None:
-        return "Radarr's folder for this movie is not the one Plex used"
+        return "Radarr’s folder for this movie is not the one Plex used"
     # A second copy (a 4K library, say) can share the id and the folder name;
     # unmonitoring its entry would stop Radarr upgrading the copy that was kept.
     movie_file = entry.get("movieFile")
     if movie_file is not None or entry.get("hasFile"):
         key = _arr_file_key(movie_file)
         if key is None or key not in _removed_file_keys(row):
-            return "Radarr's file for this movie is not one mediaman deleted"
+            return "Radarr’s file for this movie is not one mediaman deleted"
     client.unmonitor_movie(radarr_id)
     return radarr_id
 
@@ -687,14 +687,14 @@ def _unmonitor_season(row: DeletionRow, client: ArrClient) -> int | str:
         return "Plex has no TVDB id for this show"
     season = row.season_number
     if season is None:
-        return "mediaman does not know this season's number"
+        return "mediaman does not know this season’s number"
     series = _lookup_entry(
         row.sonarr_id, client.get_series_by_id, client.get_series_by_tvdb, tvdb_id
     )
     if not series or not isinstance(series.get("id"), int):
         return _no_entry(False)
     if series.get("tvdbId") != tvdb_id:
-        return "Sonarr's entry is a different show (TVDB id differs)"
+        return "Sonarr’s entry is a different show (TVDB id differs)"
     index = build_arr_index([], [series])
     ref = index.series.get(tvdb_id)
     if ref is None or season not in ref.seasons:
@@ -713,7 +713,7 @@ def _unmonitor_season(row: DeletionRow, client: ArrClient) -> int | str:
         None,
     )
     if sonarr_id is None:
-        return "Sonarr's folder for this show is not the one Plex used"
+        return "Sonarr’s folder for this show is not the one Plex used"
     # Sonarr still lists the removed files until its own rescan; any other
     # file in the season is a copy that was kept.
     removed = _removed_file_keys(row)
