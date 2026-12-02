@@ -518,7 +518,7 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .setg-pg .usr-menu-item .ico { flex: none; width: 15px; font-size: 13px; color: var(--t3); }
-.setg-pg .usr-menu-item:focus-visible { background: var(--s3); outline: none; }
+.setg-pg .usr-menu-item:focus-visible { background: var(--s3); outline-offset: -2px; }
 @media (hover: hover) {
   .setg-pg .usr-menu-item:hover { background: var(--s3); outline: none; }
 }
