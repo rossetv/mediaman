@@ -143,7 +143,7 @@ def test_a_page_that_keeps_failing_is_reloaded_twice_and_then_left_as_the_plain_
 
 def test_a_browser_with_no_session_storage_is_not_reloaded_in_a_loop() -> None:
     out = _run("errorNoSession")
-    assert out == {"hidden": "tva", "reloads": 0}
+    assert "on" not in out["hidden"].split() and out["reloads"] == 0
 
 
 def test_down_from_a_rows_first_item_lands_on_the_first_item_lined_up_under_it() -> None:

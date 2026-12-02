@@ -2512,7 +2512,7 @@
     waiting(name);
     if (name !== shown) {
       shown = name;
-      rootClass('tv-page', name !== 'idle');
+      pageUp(name !== 'idle');
       if (play) keepEntry();
       hook('mode', name);
       if (name === 'idle') { backInApp(); fetchHlsSoon(); }
@@ -2608,6 +2608,14 @@
   function drain() {
     var node = document.getElementById('ndr');
     if (node) node.style.webkitAnimationDuration = node.style.animationDuration = upLine.left + 's';
+  }
+
+  /* The app's screens leave the page once the app has faded out over this page's screen (tv-app.css). */
+  var APP_FADE_MS = 150, pageTimer = null;
+  function pageUp(on) {
+    clearTimeout(pageTimer);
+    if (on) pageTimer = setTimeout(function () { rootClass('tv-page', true); }, APP_FADE_MS);
+    else rootClass('tv-page', false);
   }
 
   /* A class on the page's root, on or off. tv-page: one of this page's own screens is up, rather

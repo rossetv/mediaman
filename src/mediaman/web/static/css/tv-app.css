@@ -8,8 +8,11 @@
 .tva { position: absolute; left: 0; top: 0; z-index: 2; width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; visibility: hidden;
   font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 30px; }
 .tva.on { visibility: visible; -webkit-animation: tvx-fade .25s cubic-bezier(.2, .8, .2, 1) both; animation: tvx-fade .25s cubic-bezier(.2, .8, .2, 1) both; }
-/* tv.js's idle screen, under the app, can take no focus while it is hidden: once the app has faded in over it. */
-html.is-app #s, html.is-app #o { visibility: hidden; -webkit-transition: visibility 0s .25s; transition: visibility 0s .25s; }
+/* Going, it fades out over tv.js's screen, which shows under it at once. */
+.tva.is-gone { -webkit-animation: tva-out .15s linear both; animation: tva-out .15s linear both; }
+/* tv.js's screen under the app as it comes fades out fast, so that its words never show through the
+   app's; it can take no focus once hidden. */
+html.is-app #s, html.is-app #o { visibility: hidden; opacity: 0; -webkit-transition: opacity .06s linear, visibility 0s .25s; transition: opacity .06s linear, visibility 0s .25s; }
 html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
 
 .tva-stage, .tvx { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; -webkit-transform-origin: 0 0; transform-origin: 0 0; }
@@ -174,6 +177,8 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 
 @-webkit-keyframes tvx-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes tvx-fade { from { opacity: 0; } to { opacity: 1; } }
+@-webkit-keyframes tva-out { from { visibility: visible; opacity: 1; } to { visibility: hidden; opacity: 0; } }
+@keyframes tva-out { from { visibility: visible; opacity: 1; } to { visibility: hidden; opacity: 0; } }
 
 /* ── a title with no art ── */
 
@@ -230,7 +235,7 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   .tvx-dim, .tvx-dim.is-out { -webkit-transition-duration: .15s; transition-duration: .15s; }
   .tvx-dim.is-in .tvx-dlg { -webkit-transform: none; transform: none; }
   .tva.on { -webkit-animation-duration: .15s; animation-duration: .15s; }
-  html.is-app #s, html.is-app #o { -webkit-transition-delay: .15s; transition-delay: .15s; }
+  html.is-app #s, html.is-app #o { -webkit-transition-delay: 0s, .15s; transition-delay: 0s, .15s; }
   .tvx-tip, .tvx-tip.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
   .tvx-toast, .tvx-toast.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
 }
