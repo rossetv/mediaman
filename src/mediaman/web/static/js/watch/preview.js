@@ -502,9 +502,16 @@
     p.timer = setTimeout(fn, ms + SLACK_MS);
   }
 
-  /* The folded look: how the final box is moved, shrunk and cut to be the card. */
-  function fold(p) {
-    var r = posterOf(p.link).getBoundingClientRect();
+  /* The folded look: how the final box is moved, shrunk and cut to be the card.
+     Opening starts on the card as it shows, lifted; closing ends on it once it has settled back, unscaled. */
+  function fold(p, settled) {
+    var poster = posterOf(p.link);
+    var r = poster.getBoundingClientRect();
+    if (settled && poster.offsetWidth && poster.offsetHeight) {
+      var cx = r.left + r.width / 2;
+      var cy = r.top + r.height / 2;
+      r = { left: cx - poster.offsetWidth / 2, top: cy - poster.offsetHeight / 2, width: poster.offsetWidth, height: poster.offsetHeight };
+    }
     var s = Math.max(r.width / p.w, r.height / p.h);
     var ix = (p.w - r.width / s) / 2;
     var iy = (p.h - r.height / s) / 2;
@@ -547,7 +554,7 @@
     if (how === 'fade') p.n.classList.add('is-fading');
     else if (how === 'hand') p.n.classList.add('is-handed');
     else {
-      fold(p);
+      fold(p, true);
       p.n.classList.remove('is-open');
       closing = p;
     }
@@ -989,7 +996,7 @@
   var ATTENTION = 'Needs attention';
 
   function pill(text) {
-    var b = button('watch-btn--grey pv__state', text, text === ATTENTION ? 'i-triangle-exclamation' : /^In /.test(text) ? 'i-check' : 'i-clock');
+    var b = button('watch-btn--grey pv__state', text, text === ATTENTION ? 'i-triangle-exclamation' : text === 'Ready to watch' || text === 'Already added' ? 'i-circle-check' : 'i-clock');
     b.setAttribute('aria-disabled', 'true');
     return b;
   }
