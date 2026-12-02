@@ -648,6 +648,9 @@
     var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus) && popOpener === chip));
     if (!on && popOpener === chip) closePop(false);
     if (had) button.focus({ preventScroll: true });
+    // Opening here, not drawn open by the server: start from a set width, so the open eases from 0 and
+    // the rule that sizes a server-opened slot to its chip stays out of it.
+    if (on && !chipSlot.classList.contains('is-on')) chipSlot.style.width = '0px';
     chipSlot.classList.toggle('is-on', on);
     chip.tabIndex = on ? 0 : -1;
     if (on) {
