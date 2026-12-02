@@ -11,7 +11,7 @@
   function toArray(list) { return Array.prototype.slice.call(list); }
 
   /* "1 season", "3 seasons": *many* is the word for more than one, where it is not *one* and an s. */
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  function plural(n, one, many) { return n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : many || one + 's'); }
 
   var copies = 0;
 
