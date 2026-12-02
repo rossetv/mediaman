@@ -174,7 +174,7 @@
       {%- if item.poster_url %}{% set sized = item.poster_url.startswith('/api/poster/') and '?' not in item.poster_url %}
       <img src="{{ item.poster_url }}{{ '?w=200' if sized }}"{% if sized %} srcset="{{ item.poster_url }}?w=200 1x, {{ item.poster_url }}?w=480 2x"{% endif %} alt="" loading="lazy" decoding="async" data-broken-on-error>{% endif %}
       {{ scores(item) }}
-      <span class="watch-card__title">{{ item.title }}</span>
+      <span class="watch-card__title">{% for word in item.title.split() %}{% if not loop.first %} {% endif %}<span class="watch-card__word">{{ word }}</span>{% endfor %}</span>
       {% if item.leaving_days is not none %}{{ leaving_badge(item.leaving_days, item.leaving_season) }}{% endif %}
       {{ state_badge(item) }}
       {% if item.watched %}{{ watched_badge() }}{% endif %}

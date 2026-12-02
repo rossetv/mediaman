@@ -187,7 +187,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 /* Lines break only between words; a word wider than the line ends in an ellipsis, never split. */
-.card-over__word { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.card-over__word,
+.watch-card__word { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
 .is-lifted > .card-over:not([inert]) .card-over__name { opacity: 1; transition-delay: 60ms; }
 .card-over__b:focus-visible { outline: none; }
 .card-over__b:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: 1px; }
@@ -317,13 +318,8 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   /* The levels, and a level's name, lie over the poster's words where they reach, which give way rather than peek out round them, and keep their place (watch/card-tools.js). */
   .is-lifted > .watch-card__link .watch-card__poster > .is-covered { opacity: 0; transition-delay: 0s; }
   /* The title wraps clear of the levels, which stand over the poster's right 49px, so the card
-     still says what it is; a long word breaks at a syllable. */
-  .is-lifted > .watch-card__link .watch-card__poster > .watch-card__title {
-    padding-right: calc(55px - var(--card-pad));
-    hyphenate-limit-chars: 6 3 3;
-    -webkit-hyphenate-limit-before: 3;
-    -webkit-hyphenate-limit-after: 3;
-  }
+     still says what it is. */
+  .is-lifted > .watch-card__link .watch-card__poster > .watch-card__title { padding-right: calc(55px - var(--card-pad)); }
 }
 @media (hover: none), (pointer: coarse) {
   /* Over the buttons of the cards above it, and the closing levels of another. */
