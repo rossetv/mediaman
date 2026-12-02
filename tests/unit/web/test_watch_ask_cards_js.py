@@ -147,3 +147,28 @@ def test_a_title_changing_redraws_only_the_answer_that_holds_it() -> None:
     out = _run("titleChanged")
     assert out["other"] == 0
     assert out["held"] > 0
+
+
+def test_the_heading_line_and_chip_row_keep_their_place_while_the_answer_is_looked_for() -> None:
+    out = _run("held")
+    thinking, answer = out["thinking"], out["answer"]
+    # An empty row of the chips' height stands between the heading and the titles ...
+    assert thinking["order"] == ["row", "refine", "body"]
+    assert thinking["held"] is True
+    assert thinking["hiddenFromReaders"] == "true"
+    # ... and so does the line that names the question once the AI has put a heading over it.
+    assert thinking["askedHeld"] is True
+    assert thinking["askedText"] == ""
+    # The answer's own chips take that place; nothing is left of the held row.
+    assert answer["order"][:2] == ["row", "refine"]
+    assert answer["refines"] == 1
+    assert answer["held"] is False
+    assert answer["askedText"].startswith("\u201ca quiet thriller")
+
+
+def test_an_outline_has_the_lines_a_card_has_under_its_poster() -> None:
+    lines = _run("held")["thinking"]["lines"]
+    # A poster, the sub-line, and the why: three lines on a phone, which wider cards trim to two.
+    assert lines[0] == "skel skel--poster"
+    assert len(lines) == 5
+    assert all(line == "skel skel--line" for line in lines[1:])
