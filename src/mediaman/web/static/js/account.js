@@ -949,11 +949,15 @@
     initAi();
     initLogout();
 
+    // The first view shown comes with the lists just read above.
+    var fresh = true;
     document.addEventListener('mm:you-shown', function (e) {
       if (!e.detail || e.detail.group !== 'profile') return;
+      var justRead = fresh;
+      fresh = false;
       if (e.detail.view === 'profile') tiles();
       else if (e.detail.view === 'profile/password') password.opened();
-      else if (e.detail.view === 'profile/devices') {
+      else if (e.detail.view === 'profile/devices' && !justRead) {
         // A device signed in or a TV paired since is in the lists.
         sessions.load();
         tvs.load();

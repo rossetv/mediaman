@@ -12,8 +12,6 @@
   container-type: inline-size;
 }
 .you[hidden] { display: none; }
-/* While it closes, a tap goes through to the button under it, which opens it again. */
-.you:not(.is-open) { pointer-events: none; }
 /* A plain dim, light enough that the panel's glass has the page to show. */
 .you__veil {
   position: absolute; inset: 0;

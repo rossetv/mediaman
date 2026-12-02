@@ -53,6 +53,7 @@
   var backLabel = root.querySelector('.you__back-label');
   var title = root.querySelector('.you__title');
   var veil = root.querySelector('.you__veil');
+  var profileBtn = document.querySelector('.profile-btn');
   var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   var wideMq = window.matchMedia('(min-width: 1000px)');
   var phone = window.matchMedia('(max-width: 699.98px)');
@@ -513,7 +514,10 @@
       root.removeAttribute('data-wait');
     }
     if (over && over.animate) {
-      over.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: curve('--ease-out') }).onfinish = done;
+      var how = { duration: FADE_MS, easing: curve('--ease-out') };
+      var skeleton = root.querySelector('.you__wait');
+      if (skeleton) skeleton.animate([{ opacity: 1 }, { opacity: 0 }], how);
+      over.animate([{ opacity: 0 }, { opacity: 1 }], how).onfinish = done;
     } else {
       done();
     }
@@ -697,6 +701,14 @@
   root.addEventListener('pointerdown', function (e) { pressedIn = panel.contains(e.target); });
   root.addEventListener('click', function (e) {
     var t = e.target;
+    // Closing, the pane still takes the tap, so none goes through to the page; only the profile
+    // button, which is under it, gets it, to open the pane again.
+    if (!openNow) {
+      e.preventDefault();
+      var at = profileBtn && profileBtn.getBoundingClientRect();
+      if (at && e.clientX >= at.left && e.clientX <= at.right && e.clientY >= at.top && e.clientY <= at.bottom) profileBtn.click();
+      return;
+    }
     var dragged = pressedIn;
     pressedIn = false;
     // A drag that began in the panel and ended on the veil closes nothing.
@@ -763,7 +775,6 @@
 
   // The pointer nearing the profile button, or a press or the focus on it, fetches Profile ahead:
   // only then, so a page that never opens it asks for nothing.
-  var profileBtn = document.querySelector('.profile-btn');
   if (profileBtn) {
     ['pointerenter', 'pointerdown', 'focus'].forEach(function (type) {
       profileBtn.addEventListener(type, function () { prefetch('profile'); });

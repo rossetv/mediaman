@@ -169,11 +169,11 @@
   var picks = { known: false, running: false, nextAt: null, hasKey: false, on: false };
   var picksTimer = null;
 
-  /* "14 h" or "25 min": how long until *iso*. */
+  /* "14 h" or "75 min": how long until *iso*; minutes below two hours, so it never reads shorter than it is. */
   function waitText(iso) {
     var minutes = Math.ceil((new Date(iso).getTime() - Date.now()) / 60000);
     if (!(minutes > 0)) return '';
-    return (minutes >= 60 ? Math.round(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
+    return (minutes >= 120 ? Math.round(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
   }
 
   function picksButton() { return document.getElementById('btn-refresh-picks'); }

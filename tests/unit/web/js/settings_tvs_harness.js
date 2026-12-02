@@ -22,7 +22,7 @@ Node.prototype.select = function () {};
 const PAIRED = { id: 1, kind: 'page', name: 'Living room', owner: 'maren', on: true };
 const DEN = { id: 2, kind: 'page', name: 'Den', owner: 'tobias', on: false };
 
-async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) {
+async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date, shownOnly = false) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' }, ['div', { id: 'tv-list-wrap' }]]));
   const heard = [];
@@ -60,6 +60,8 @@ async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) 
   Object.assign(ctx.MM.settings.rows, rowStubs);
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'tvs.js'), 'utf8'), ctx);
   ctx.MM.settings.tvs.init();
+  // The section's first showing is what reads the list.
+  if (!shownOnly) heard.forEach((f) => f({ detail: { group: 'settings', view: 'settings/tvs' } }));
   await settle();
   // A button by its words, or by its tooltip where it shows an icon instead.
   const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words || b.getAttribute('title') === words);
@@ -121,6 +123,14 @@ const scenarios = {
     p.shown('settings/tvs');
     await settle();
     return { first, elsewhere, opened: names() };
+  },
+  // Starting it asks for nothing: the first showing of the section reads the list, once.
+  async firstOpen() {
+    const p = await page({}, [PAIRED], true, Date, true);
+    const started = p.calls.length;
+    p.shown('settings/tvs');
+    await settle();
+    return { started, opened: p.calls.map((c) => c.slice(0, 2).join(' ')) };
   },
   async empty() { return (await page({}, [])).list.textContent; },
   async unloaded() {

@@ -64,10 +64,12 @@ const scenarios = {
     out.over = p.look();
     return out;
   },
-  // Just over an hour is an hour, not two.
+  // Under two hours it is said in minutes, never as a shorter hour than the wait.
   async hour() {
     const text = async (minutes) => (await load({ status: { status: 'idle', next_available_at: inHours(minutes / 60) } })).look().text;
-    return { sixtyOne: await text(61), ninetyOne: await text(91), fiftyNine: await text(59) };
+    const out = {};
+    for (const m of [59, 61, 89, 119, 121]) out[m] = await text(m);
+    return out;
   },
   async done() {
     const p = await load();

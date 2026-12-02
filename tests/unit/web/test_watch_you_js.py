@@ -254,6 +254,7 @@ def test_the_first_open_fades_the_view_in_over_the_skeleton_and_drops_it_when_do
     for how in ("full", "calm"):
         assert out[how]["before"] is True
         assert out[how]["fade"] == [[[0, 1], 150]], how
+        assert out[how]["goes"] == [[[1, 0], 150]], how
         assert out[how]["during"] == [True, "profile", True], how
         assert out[how]["after"] == [False, None], how
 
@@ -445,3 +446,12 @@ def test_close_answers_whether_the_pane_went_or_was_kept_for_unsaved_changes() -
     out = _run("closeAnswers")
     assert (out["kept"], out["discarded"], out["clean"], out["shut"]) == (False, True, True, False)
     assert out["at"] == "/"
+
+
+def test_a_tap_on_the_closing_pane_is_swallowed_and_one_on_the_profile_button_opens_it_again() -> (
+    None
+):
+    out = _run("tapWhileClosing")
+    assert out["away"] == [True, 0]
+    assert out["onPanel"] is True
+    assert out["button"] == [True, 1]

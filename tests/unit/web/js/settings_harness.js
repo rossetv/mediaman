@@ -410,6 +410,37 @@ const scenarios = {
     return told;
   },
 
+  // A refusal that wraps the bar to more lines eases its height; under reduced motion it does not.
+  async saveBarEases() {
+    const out = {};
+    for (const calm of [false, true]) {
+      const h = build();
+      const page = h.add('div', { className: 'setg-pg' });
+      const bar = h.add('div', { id: 'setg-savebar' });
+      const input = h.add('input', { id: 'plex_url', value: 'http://a', type: 'text' }, page);
+      h.ctx.MM.api = {};
+      h.doc.documentElement.style = { setProperty() {} };
+      const changed = [];
+      h.ctx.MutationObserver = function (fn) { this.observe = () => changed.push(fn); };
+      h.ctx.matchMedia = () => ({ matches: calm });
+      h.ctx.getComputedStyle = () => ({ getPropertyValue: (k) => ({ '--dur': '.2s', '--ease-out': ' ease-out' })[k] });
+      const eased = [];
+      bar.animate = (frames, opts) => { const a = { frames, opts }; eased.push(a); return a; };
+      h.load('settings/savebar.js');
+      h.ctx.MM.settings.savebar.init({});
+      bar.offsetHeight = 69;
+      input.value = 'http://b'; input.fire('input');
+      changed.forEach((fn) => fn());
+      bar.offsetHeight = 79;
+      changed.forEach((fn) => fn());
+      // while that one runs, further changes do not start another
+      bar.offsetHeight = 74;
+      changed.forEach((fn) => fn());
+      out[calm ? 'calm' : 'full'] = eased.map((a) => [a.frames.map((f) => f.height), a.opts.duration, a.opts.easing]);
+    }
+    return out;
+  },
+
   // Edits held elsewhere on the Watch page still count once Settings has loaded, in either order.
   async unsavedTogether() {
     const h = build();
