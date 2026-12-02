@@ -945,6 +945,9 @@ def test_categories_that_fail_say_so_and_try_again_asks_once_more() -> None:
     out = _run("categoriesRetried")
     assert out["line"] == "Couldn’t load the categories just now."
     assert out["option"] == "option"  # the arrows reach it, and Return presses it
+    # Said once: the sheet drawn again keeps the line, no longer an alert to say again.
+    assert out["alert"] == "alert"
+    assert out["kept"] == [True, True, None]
     assert out["reached"] is True
     assert out["waiting"] == [0, True]
     assert out["tiles"] is True
