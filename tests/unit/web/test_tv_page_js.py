@@ -1197,3 +1197,9 @@ def test_steps_back_and_on_grow_as_they_are_held_and_start_at_10_s_again_after_a
     assert out["again"] == [10]
     # OK held on Back 10 steps on, as the remote's own keys do.
     assert out["held"] == [-10, -10, -10, -30]
+
+
+def test_a_next_episode_offered_late_leaves_the_ring_on_stop_and_ok_stops() -> None:
+    out = _run("lateNext")
+    assert out["before"] == out["after"] == "Stop"
+    assert out["asks"] == ["stop"]

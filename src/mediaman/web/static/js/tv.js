@@ -2469,10 +2469,16 @@
     var name = which(), from = shown;
     if (name === 'idle' && !parsed && app()) { idleHeld = true; return; }
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
+    var heldAction = buttons[focus] && buttons[focus][1];
     var html = PAGES[name]();
     if (html !== drawn) {
       var kept = name === shown ? focus : (name === 'next' && !endsAt) || (name === 'credits' && !upCard.until) ? 1 : FOCUS[name] || 0;
-      if (FOCUS[name] && FOCUS[shown]) kept = focus;
+      if (FOCUS[name] && FOCUS[shown]) {
+        kept = focus;
+        // A button come or gone beside it (Next episode, as the server learns of one) leaves the
+        // ring on the same action, so that OK does what was in focus.
+        for (var b = 0; b < buttons.length; b++) if (buttons[b][1] === heldAction) kept = b;
+      }
       var before = document.getElementById('ov');
       var was = before ? before.className : '';
       var pausedLine = name === 'play' && shown === 'pause' && document.getElementById('pz');
