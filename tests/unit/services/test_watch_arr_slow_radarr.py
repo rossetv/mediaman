@@ -1,0 +1,135 @@
+"""A Radarr slower than a page's limit: its state is built behind the pages and stays on them."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+
+from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr._transport import answer_within
+from mediaman.services.arr.base import ArrClient
+from mediaman.services.arr.spec import RADARR_SPEC
+from mediaman.services.infra import SafeHTTPError
+from mediaman.services.watch_catalog import _arr
+
+PAGE_S = 0.3
+# Longer than a page waits, as a big library is.
+MOVIES_S = 0.6
+# What a page may take over its limit to answer.
+SLACK_S = 0.2
+QUEUED = ("queued", 0)
+
+
+class _SlowRadarr(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path.startswith("/api/v3/movie"):
+            time.sleep(MOVIES_S)
+            body: object = [{"tmdbId": 7, "hasFile": False, "monitored": True}]
+        else:
+            body = {"records": [], "totalRecords": 0}
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+@pytest.fixture
+def slow_radarr(monkeypatch):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SlowRadarr)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(
+        _arr.arr_build, "build_radarr_from_db", lambda *_: ArrClient(RADARR_SPEC, url, "k")
+    )
+    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    yield
+    _end_builds()
+    server.shutdown()
+    server.server_close()
+
+
+def _end_builds():
+    for thread in threading.enumerate():
+        if thread.name == "watch-arr":
+            thread.join(5)
+
+
+def _page(now, seconds=PAGE_S):
+    started = time.monotonic()
+    with answer_within(seconds):
+        view = catalog.arr_view(None, "k", clock=lambda: now[0])
+    return view, time.monotonic() - started
+
+
+def test_a_radarr_slower_than_a_page_keeps_its_state_on_every_page_after_the_first(slow_radarr):
+    now = [1000.0]
+    _view, took = _page(now)
+    assert took < PAGE_S + SLACK_S
+    _end_builds()
+
+    for _ in range(2):
+        now[0] += _arr.TTL_S + 1
+        for _ in range(3):
+            view, took = _page(now)
+            assert view.state("movie", 7) == QUEUED
+            assert view.answers_for("movie")
+            assert took < PAGE_S + SLACK_S
+        _end_builds()
+
+
+def test_a_longer_caller_joining_a_page_s_build_is_not_cut_short_by_it(slow_radarr):
+    now = [1000.0]
+    joined: list[object] = []
+    owner = threading.Thread(target=lambda: _page(now), daemon=True)
+    owner.start()
+    time.sleep(0.05)
+    joiner = threading.Thread(target=lambda: joined.append(_page(now, 5.0)[0]), daemon=True)
+    joiner.start()
+    owner.join(5)
+    joiner.join(5)
+
+    assert joined[0].state("movie", 7) == QUEUED
+
+
+def test_a_failed_build_does_not_replace_a_good_view_and_is_tried_again_soon(monkeypatch):
+    up, asked = [True], [0]
+
+    def get_movies():
+        asked[0] += 1
+        if not up[0]:
+            raise SafeHTTPError(status_code=503, body_snippet="", url="http://radarr.invalid")
+        return [{"tmdbId": 7, "hasFile": False, "monitored": True}]
+
+    radarr = SimpleNamespace(get_movies=get_movies, get_queue=lambda: [])
+    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_: radarr)
+    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    now = [1000.0]
+
+    def view():
+        return catalog.arr_view(None, "k", clock=lambda: now[0])
+
+    view()
+    up[0] = False
+    now[0] += _arr.TTL_S + 1
+    for _ in range(2):
+        assert view().state("movie", 7) == QUEUED
+        _end_builds()
+        assert catalog.held_arr_view().state("movie", 7) == QUEUED
+
+    up[0] = True
+    tried = asked[0]
+    now[0] += _arr.RETRY_S + 1
+    view()
+    _end_builds()
+    assert asked[0] == tried + 1
+    assert catalog.held_arr_view().is_current()

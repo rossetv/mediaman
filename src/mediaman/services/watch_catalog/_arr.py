@@ -3,9 +3,10 @@
 Both libraries are pulled whole on each build, which is too slow to repeat on every
 discover row, search and title open. A download started from Watch calls
 ``invalidate()`` so the next answer shows it queued rather than the held state.
-A service that cannot be reached counts as empty: its titles carry no download state.
-A Sonarr that gave no answer is asked again sooner, alone. While a service gives none, the view is
-built behind the pages, which are given what is held.
+A service that cannot be reached counts as empty: its titles carry no download state, unless a
+view held before had them, which then stands. A service that gave no answer is asked again sooner,
+Sonarr alone. Views are built behind the pages, without a page's time limit, and a page that cannot
+wait for one is given the last one built.
 """
 
 from __future__ import annotations
@@ -219,17 +220,19 @@ def arr_view(
     clock: Callable[[], float] = time.monotonic,
     wait_s: float | None = None,
 ) -> ArrView:
-    """The held view, or one built now. With *wait_s* a view not there by then goes on being
-    built in the background, and an empty one that answers for neither service comes back; one
-    is built there at a time, however often the view is dropped meanwhile. While a service gives
-    no answer it is asked there too, and what is held comes back without *wait_s* when it is slow."""
-    late = ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+    """The held view, or one built now in the background. A caller waits for it no longer than
+    *wait_s* nor the time ``answer_within`` set, then is given the view last built, or an empty one
+    that answers for neither service. With *wait_s* one is built at a time, however often the view
+    is dropped meanwhile. A held view past its time is built anew behind the pages, which wait
+    for it no longer than ``RETRY_WAIT_S`` and are given the held one meanwhile."""
     with _lock:
         held, now = _memo.get("arr"), clock()
         if held is not None and now < held.again:
             return held.view
-        if held is not None and not held.lacks_an_answer():
-            held = None
+        last = held or _memo.get("last")
+        late = (
+            last.view if last else ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+        )
         old = held is not None and wait_s is None and now >= held.until + OLD_S
         if held is not None and wait_s is None:
             late, wait_s = held.view, RETRY_WAIT_S
@@ -247,21 +250,19 @@ def arr_view(
             wait_s = max(RETRY_WAIT_S, began + OLD_WAIT_S - now)
     if owner:
         try:
-            # Built here: the connection is this thread's own.
-            if held is not None and held.until <= now:
+            # The clients are made here: the connection is this thread's own.
+            if held is not None and (held.until <= now or "radarr" not in held.view.answering):
                 held = None
             radarr = None if held else _client(arr_build.build_radarr_from_db, conn, secret_key)
             sonarr = _client(arr_build.build_sonarr_from_db, conn, secret_key)
             args = (future, generation, radarr, sonarr, clock, held)
-            if wait_s is None:
-                _build(*args)
-            else:
-                threading.Thread(target=_build, args=args, name="watch-arr", daemon=True).start()
+            # A new thread is outside the page's time limit, so a slow library is still read whole.
+            threading.Thread(target=_build, args=args, name="watch-arr", daemon=True).start()
         except BaseException as exc:
             _failed(future, generation, exc)
+    waits = [s for s in (wait_s, time_left()) if s is not None]
     try:
-        # A page's own time for Radarr and Sonarr also bounds waiting on a build begun elsewhere.
-        return future.result(time_left() if wait_s is None else wait_s)
+        return future.result(min(waits) if waits else None)
     except TimeoutError:
         return late
 
@@ -289,7 +290,6 @@ def _build(
             sonarr = _sonarr(sonarr_client)
         else:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-sonarr") as pool:
-                # A page's time for Radarr and Sonarr holds for both.
                 sonarr_read = pool.submit(contextvars.copy_context().run, _sonarr, sonarr_client)
                 radarr, radarr_answered = _radarr(radarr_client)
                 sonarr = sonarr_read.result()
@@ -308,15 +308,21 @@ def _build(
     set_up = (("radarr", radarr_set_up), ("sonarr", sonarr_client is not None))
     not_set_up = frozenset(name for name, ok in set_up if not ok)
     view = ArrView(caches, answering, not_set_up, generation, sonarr.queue, sonarr.odd_shows)
-    known = "sonarr" in answering | not_set_up
+    whole = {"radarr", "sonarr"} <= answering | not_set_up
     with _lock:
         if _building.get(generation, (None,))[0] is future:
             del _building[generation]
             if _generation[0] == generation:
                 now = clock()
-                until = max(held.until, now + RETRY_S) if held else now + TTL_S
-                _memo["arr"] = _Held(view, until, until if known else now + RETRY_S)
-                _memo.pop("last", None)
+                before = _memo.get("arr") or _memo.get("last")
+                if before is not None and not before.view.answering <= answering:
+                    # A service that answered before gave none: what it gave stands meanwhile.
+                    view = before.view
+                    _memo["arr"] = _Held(view, min(before.until, now), now + RETRY_S)
+                else:
+                    until = max(held.until, now + RETRY_S) if held else now + TTL_S
+                    _memo["arr"] = _Held(view, until, until if whole else now + RETRY_S)
+                    _memo.pop("last", None)
     future.set_result(view)
 
 
