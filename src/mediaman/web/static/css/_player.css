@@ -1570,7 +1570,29 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .player-av-state { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; transition: opacity var(--dur-fast) var(--ease-out); }
 .player-av-btn.is-changing .player-av-state { opacity: 0; }
 .player-top .player-av-wrap { display: none; }
-@media (max-width: 1199.98px) { .player-av-more { display: none; } }
+/* Under 1200 px the bar has no room to name the subtitles: a CC mark says they are on, its own
+   piece of the pill so a cut-short name never takes it. Off leaves .player-av-more empty. */
+@media (max-width: 1199.98px) {
+  .player-av-more { display: none; }
+  :is(.player-top, .player-controls) .player-av-btn:has(.player-av-more:not(:empty))::after {
+    content: "CC";
+    flex: none;
+    margin-left: -2px;
+    padding: 2px 4px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: .03em;
+    opacity: .85;
+  }
+}
+/* A phone on its side has the room. */
+@media (min-width: 800px) and (max-height: 520px) and (orientation: landscape) {
+  .player-av-more { display: inline; }
+  :is(.player-top, .player-controls) .player-av-btn:has(.player-av-more:not(:empty))::after { content: none; }
+}
 @media (max-width: 600px) and (orientation: portrait) {
   .player:not(.is-away) .player-top .player-av-wrap { display: block; position: static; }
   .player:not(.is-away) .player-controls .player-av-wrap { display: none; }
