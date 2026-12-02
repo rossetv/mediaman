@@ -343,11 +343,9 @@ class SettingsUpdate(BaseModel):
             import zoneinfo
 
             zoneinfo.ZoneInfo(v)
-        except KeyError as exc:
-            # ZoneInfoNotFoundError is a subclass of KeyError; catching
-            # KeyError alone covers both the "zone not found" case and the
-            # underlying dict-lookup failure inside the zoneinfo machinery.
-            raise ValueError(f"scan_timezone {v!r} is not a valid IANA timezone") from exc
+        # A name too long for a file name fails with OSError, not "not found".
+        except (KeyError, ValueError, OSError) as exc:
+            raise ValueError("scan_timezone is not a valid IANA timezone") from exc
         return v
 
     @field_validator("library_sync_interval", mode="before")
