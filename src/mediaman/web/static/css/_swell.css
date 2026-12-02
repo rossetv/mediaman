@@ -1,9 +1,9 @@
 /* An island's liquid swell (core/swell.js): a layer moved under the island's contents, with --m of
-   room round it, the island --iw by --ih inside and the swell at --px, --py, --pw by --ph. While it
-   swells (is-swelled) the island draws nothing of its own and the layer draws it all, so the swell
-   is the island's own glass: its shadow (--swell-shadow, round the swell), its blur (--swell-blur)
-   over both, and their one outline in its fill, rim and lit top (--swell-fill, --swell-edge,
-   --swell-lit). Gone, it takes no room. */
+   room round it (the swell's reach), the island --iw by --ih inside and the swell at --px, --py,
+   --pw by --ph. While it swells (is-swelled) the island draws nothing of its own and the layer
+   draws it all, so the swell is the island's own glass: its shadow (--swell-shadow, round the
+   swell), its blur (--swell-blur) over both, and their one outline in its fill, rim and lit top
+   (--swell-fill, --swell-edge, --swell-lit). Gone, it takes no room. */
 .swell { position: absolute; left: 0; top: 0; pointer-events: none; visibility: hidden; }
 .swell.is-on { visibility: visible; }
 /* At once both ways: the island's own fades would show it under or beside the layer (swell-calm, as
@@ -25,33 +25,31 @@
 .swell__edge { flood-color: var(--swell-edge); }
 .swell__lit { flood-color: var(--swell-lit); }
 .swell__sheen { flood-color: color-mix(in srgb, var(--swell-lit) 27%, transparent); }
-/* The island and the swell, in a box no larger than the swell's reach (6px round the island), as a
-   blur over the layer's whole box would draw in what lies past the screen's edge. A mask alone, as
-   Chromium leaves a backdrop's mask out where the element has a clip-path too. */
+/* The island and the swell, over the layer's box, which is no larger than the swell's reach: a blur
+   over more would draw in what lies past the screen's edge. A mask alone, as Chromium leaves a
+   backdrop's mask out where the element has a clip-path too. */
 .swell__glass {
-  --o: calc(var(--m) - 6px);
   --r: calc(var(--ih) / 2);
-  --c: calc(6px + var(--r));
-  --x: calc(var(--px) - var(--o));
+  --c: calc(var(--m) + var(--r));
   --pr: calc(var(--ph) / 2);
-  --pc: calc(var(--py) - var(--o) + var(--pr));
+  --pc: calc(var(--py) + var(--pr));
   position: absolute;
-  inset: var(--o);
+  inset: 0;
   -webkit-backdrop-filter: var(--swell-blur);
   backdrop-filter: var(--swell-blur);
   -webkit-mask:
     radial-gradient(circle at var(--c) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
-    linear-gradient(#000, #000) var(--c) 6px / max(0px, var(--iw) - 2 * var(--r)) var(--ih) no-repeat,
-    radial-gradient(circle at calc(6px + var(--iw) - var(--r)) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
-    radial-gradient(circle at calc(var(--x) + var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px)),
-    linear-gradient(#000, #000) calc(var(--x) + var(--pr)) calc(var(--py) - var(--o)) / max(0px, var(--pw) - 2 * var(--pr)) var(--ph) no-repeat,
-    radial-gradient(circle at calc(var(--x) + var(--pw) - var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px));
+    linear-gradient(#000, #000) var(--c) var(--m) / max(0px, var(--iw) - 2 * var(--r)) var(--ih) no-repeat,
+    radial-gradient(circle at calc(var(--m) + var(--iw) - var(--r)) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
+    radial-gradient(circle at calc(var(--px) + var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px)),
+    linear-gradient(#000, #000) calc(var(--px) + var(--pr)) var(--py) / max(0px, var(--pw) - 2 * var(--pr)) var(--ph) no-repeat,
+    radial-gradient(circle at calc(var(--px) + var(--pw) - var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px));
   mask:
     radial-gradient(circle at var(--c) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
-    linear-gradient(#000, #000) var(--c) 6px / max(0px, var(--iw) - 2 * var(--r)) var(--ih) no-repeat,
-    radial-gradient(circle at calc(6px + var(--iw) - var(--r)) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
-    radial-gradient(circle at calc(var(--x) + var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px)),
-    linear-gradient(#000, #000) calc(var(--x) + var(--pr)) calc(var(--py) - var(--o)) / max(0px, var(--pw) - 2 * var(--pr)) var(--ph) no-repeat,
-    radial-gradient(circle at calc(var(--x) + var(--pw) - var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px));
+    linear-gradient(#000, #000) var(--c) var(--m) / max(0px, var(--iw) - 2 * var(--r)) var(--ih) no-repeat,
+    radial-gradient(circle at calc(var(--m) + var(--iw) - var(--r)) var(--c), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px)),
+    radial-gradient(circle at calc(var(--px) + var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px)),
+    linear-gradient(#000, #000) calc(var(--px) + var(--pr)) var(--py) / max(0px, var(--pw) - 2 * var(--pr)) var(--ph) no-repeat,
+    radial-gradient(circle at calc(var(--px) + var(--pw) - var(--pr)) var(--pc), #000 calc(var(--pr) - .5px), transparent calc(var(--pr) + .5px));
 }
 @media (forced-colors: active) { .swell { display: none; } }
