@@ -26,14 +26,20 @@ const window = {
   },
   setTimeout: (fn, ms) => timers.push({ fn, ms }),
 };
+// A sheet made in script, as the browser would take it: what it holds is kept to be read back.
+class CSSStyleSheet { replaceSync(text) { this.text = text; } }
 const document = {
+  adoptedStyleSheets: [],
   documentElement: html,
   addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready.push(fn); },
 };
-const ctx = vm.createContext({ window, document, Date: { now: () => NOW }, JSON, Array });
+const ctx = vm.createContext({ window, document, Date: { now: () => NOW }, JSON, Array, CSSStyleSheet });
 vm.runInContext(fs.readFileSync(path.join(JS, 'watch/arrive.js'), 'utf8'), ctx);
 
-const out = { painted: [...classes], props: { ...props }, left: Object.keys(store) };
+const out = {
+  painted: [...classes], props: { ...props }, left: Object.keys(store),
+  sheets: document.adoptedStyleSheets.map((sheet) => sheet.text),
+};
 ready.forEach((fn) => fn());
 out.playedMs = timers.map((t) => t.ms);
 timers.forEach((t) => t.fn());

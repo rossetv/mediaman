@@ -327,7 +327,11 @@
   function init() {
     wrap = document.getElementById('tv-list-wrap');
     if (!wrap) return;
-    load();
+    // The list is read each time the section is opened: a TV paired since is in it.
+    document.addEventListener('mm:you-shown', function (e) {
+      var d = e.detail || {};
+      if (d.group === 'settings' && d.view === 'settings/tvs') load();
+    });
   }
 
   MM.settings.tvs = { init: init };

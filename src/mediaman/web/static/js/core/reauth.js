@@ -5,7 +5,7 @@
  * Public surface (global MM.reauth):
  *
  *   MM.reauth.openModal({ onSubmit, onCancel, title, descText, confirmLabel, confirmVariant })
- *       Open the centred modal, "Re-authenticate to save" unless worded otherwise. onSubmit(pw)
+ *       Open the centred modal, "Confirm it’s you" unless worded otherwise. onSubmit(pw)
  *       returns Promise<{ok, error?}>; resolving ok=true closes the
  *       modal, ok=false surfaces the error inline and keeps it open.
  *       onCancel runs on Cancel / Escape / backdrop click. confirmVariant
@@ -80,7 +80,7 @@
     var title = document.createElement('h2');
     title.className = 'reauth-title';
     title.id = 'reauth-title';
-    title.textContent = opts.title || 'Re-authenticate to save';
+    title.textContent = opts.title || 'Confirm it’s you';
     sheet.appendChild(title);
 
     var desc = document.createElement('p');

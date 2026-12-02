@@ -133,3 +133,16 @@ def test_a_persons_chip_is_as_roomy_after_its_name_as_after_its_unpair() -> None
     assert px(with_x["padding-right"]) == px(plain["padding"].split()[3])
     # A name alone stands clear of the round end.
     assert px(plain["padding"].split()[1]) >= 8
+
+
+def test_the_tv_list_is_fetched_once_on_the_first_open_and_not_when_the_script_starts() -> None:
+    assert _run("firstOpen") == {"started": 0, "opened": ["GET /api/tvs/all"]}
+
+
+def test_the_tv_list_is_read_again_each_time_the_section_is_opened() -> None:
+    out = _run("reread")
+    assert out == {
+        "first": ["Living room"],
+        "elsewhere": ["Living room"],
+        "opened": ["Living room", "Den"],
+    }

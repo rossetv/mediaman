@@ -22,10 +22,11 @@ Node.prototype.select = function () {};
 const PAIRED = { id: 1, kind: 'page', name: 'Living room', owner: 'maren', on: true };
 const DEN = { id: 2, kind: 'page', name: 'Den', owner: 'tobias', on: false };
 
-async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) {
+async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date, shownOnly = false) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' }, ['div', { id: 'tv-list-wrap' }]]));
-  doc.addEventListener = () => {};
+  const heard = [];
+  doc.addEventListener = (type, fn) => { if (type === 'mm:you-shown') heard.push(fn); };
   const calls = [];
   const call = (method) => (url, body) => {
     calls.push([method, url].concat(body ? [body] : []));
@@ -59,6 +60,8 @@ async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) 
   Object.assign(ctx.MM.settings.rows, rowStubs);
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'tvs.js'), 'utf8'), ctx);
   ctx.MM.settings.tvs.init();
+  // The section's first showing is what reads the list.
+  if (!shownOnly) heard.forEach((f) => f({ detail: { group: 'settings', view: 'settings/tvs' } }));
   await settle();
   // A button by its words, or by its tooltip where it shows an icon instead.
   const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words || b.getAttribute('title') === words);
@@ -66,6 +69,7 @@ async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date) 
   return {
     dropped,
     went,
+    shown: (view) => heard.forEach((f) => f({ detail: { group: 'settings', view } })),
     doc, calls, said, row,
     press: async (root, words) => { click(doc, within(root, words)); await settle(); },
     button: within,
@@ -106,6 +110,27 @@ const scenarios = {
       const s = li.querySelector('.tv-seen');
       return s ? [s.textContent, s.getAttribute('aria-hidden')] : null;
     });
+  },
+  async reread() {
+    const answers = {};
+    const p = await page(answers, [PAIRED]);
+    const names = () => p.doc.querySelectorAll('.tv-lbl').map((n) => n.textContent);
+    const first = names();
+    answers['GET /api/tvs/all'] = { tvs: [PAIRED, DEN] };
+    p.shown('settings/users');
+    await settle();
+    const elsewhere = names();
+    p.shown('settings/tvs');
+    await settle();
+    return { first, elsewhere, opened: names() };
+  },
+  // Starting it asks for nothing: the first showing of the section reads the list, once.
+  async firstOpen() {
+    const p = await page({}, [PAIRED], true, Date, true);
+    const started = p.calls.length;
+    p.shown('settings/tvs');
+    await settle();
+    return { started, opened: p.calls.map((c) => c.slice(0, 2).join(' ')) };
   },
   async empty() { return (await page({}, [])).list.textContent; },
   async unloaded() {

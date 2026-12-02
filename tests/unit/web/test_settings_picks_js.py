@@ -42,6 +42,17 @@ def test_the_wait_is_on_the_button_until_it_is_over() -> None:
     assert (out["posts"], out["over"]) == (0, READY)
 
 
+def test_a_wait_under_two_hours_is_said_in_minutes_and_longer_ones_in_rounded_hours() -> None:
+    out = _run("hour")
+    assert out == {
+        "59": "Refresh shared picks in 59\u00a0min",
+        "61": "Refresh shared picks in 61\u00a0min",
+        "89": "Refresh shared picks in 89\u00a0min",
+        "119": "Refresh shared picks in 119\u00a0min",
+        "121": "Refresh shared picks in 2\u00a0h",
+    }
+
+
 def test_a_refresh_is_followed_to_its_end_and_starts_the_wait() -> None:
     out = _run("done")
     assert out["ready"] == READY

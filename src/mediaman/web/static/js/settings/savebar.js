@@ -30,6 +30,7 @@
  *   MM.settings.savebar.isEdited(el)   — el differs, or may differ, from what was last saved
  *   MM.settings.savebar.isDirty()      — the bar is up: Settings holds edits not saved
  *   MM.settings.savebar.discardNow()   — puts back what was last saved, without asking
+ *   MM.settings.savebar.save(fromKeyboard) — the bar's Save, for a button elsewhere that saves the same edits
  *
  * `getPayload` is the function general.js exposes as collectSettings();
  * keeping the contract narrow lets the file render unit-friendly without
@@ -45,6 +46,7 @@
 
   var onEdit = function () {};
   var discardNow = function () {};
+  var saveNow = function () {};
 
   // Settings stays in the page once the pane has loaded it; its listeners on the document
   // answer only while it is on show.
@@ -59,8 +61,21 @@
   function paintTests() {
     if (MM.settings.integrations) MM.settings.integrations.paintTests();
   }
+  // A bar taken away slides down first, and is gone once that is done; the timer is for a page
+  // whose animations do not run, such as a tab out of view.
+  var leaveTimer = null;
+  function endLeaving() {
+    clearTimeout(leaveTimer);
+    savebar.classList.remove('is-leaving');
+  }
   function showBar(on) {
+    var was = savebar.classList.contains('on');
     savebar.classList.toggle('on', on);
+    if (on) endLeaving();
+    else if (was) {
+      savebar.classList.add('is-leaving');
+      leaveTimer = setTimeout(endLeaving, 400);
+    }
     tellPage();
   }
 
@@ -74,6 +89,29 @@
     } else root.removeAttribute('data-save-bar');
   }
   function markClean() { if (savebar) showBar(false); }
+
+  // A refusal wraps the bar to more lines: its edge eases to the new height, not in one frame.
+  // Told of the change before it is drawn (a resize observer is told after, and easing from there
+  // loops it). Under reduced motion it is left to the text's fade.
+  var barHeight = 0;
+  var growing = null;
+  function easeHeight() {
+    var from = barHeight;
+    var to = barHeight = savebar.offsetHeight;
+    if (growing) return;
+    if (!from || !to || from === to || !savebar.animate || !savebar.classList.contains('on')) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var tokens = window.getComputedStyle(document.documentElement);
+    var mine = growing = savebar.animate(
+      [{ height: from + 'px', overflowY: 'clip' }, { height: to + 'px', overflowY: 'clip' }],
+      { duration: parseFloat(tokens.getPropertyValue('--dur')) * 1000, easing: tokens.getPropertyValue('--ease-out').trim() }
+    );
+    mine.onfinish = mine.oncancel = function () {
+      if (growing !== mine) return;
+      growing = null;
+      barHeight = savebar.offsetHeight;
+    };
+  }
 
   // The last settings control the user edited, so focus lost to the hiding
   // bar can go back to where they were working.
@@ -538,11 +576,11 @@
   function showRefused(data) {
     stopKeepingClear();
     var field = markRefused(data && data.detail)[0];
-    if (!field) return;
+    if (!field) return false;
     field.focus({ preventScroll: true });
     var row = field.closest('.setg-row') || field;
     var scroller = row.closest('.stx__body') || window;
-    if (!savebar || !window.ResizeObserver) { row.scrollIntoView({ block: 'nearest' }); return; }
+    if (!savebar || !window.ResizeObserver) { row.scrollIntoView({ block: 'nearest' }); return true; }
     // The bar takes a frame or more to settle around the error, and the page's room for it lags behind,
     // so the row follows the bar's real top until the person moves on their own.
     var shown = false;
@@ -559,6 +597,7 @@
     PERSON_MOVES.forEach(function (t) { document.addEventListener(t, stop, true); });
     stopKeepingClear = stop;
     observer.observe(savebar, { box: 'border-box' });
+    return true;
   }
 
   function isDirty() { return !!savebar && savebar.classList.contains('on'); }
@@ -568,9 +607,14 @@
     var refreshOverviewHero = (opts && opts.refreshOverviewHero) || function () {};
 
     savebar = document.getElementById('setg-savebar');
+    if (savebar) savebar.addEventListener('animationend', function (e) {
+      if (e.target === savebar && !savebar.classList.contains('on')) endLeaving();
+    });
     document.addEventListener('mm:you-shown', tellPage);
     document.addEventListener('mm:you-hidden', tellPage);
-    // A refusal wraps the bar to more lines.
+    if (savebar && window.MutationObserver) {
+      new window.MutationObserver(easeHeight).observe(savebar, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
     if (savebar && window.ResizeObserver) new window.ResizeObserver(tellPage).observe(savebar);
     // An expired session must not redirect away from edits that are not saved, here or
     // elsewhere on the page; a second start takes the place of the first, not wraps it.
@@ -625,6 +669,15 @@
         saveBtn.classList.add('btn--danger');
         saveBtn.textContent = 'Try again';
       }
+    }
+
+    // A refusal of fields is mended in the fields: Save, not Try again, until they are edited.
+    function refuse(msg, data) {
+      setSaveError(msg);
+      if (!showRefused(data) || !saveBtn) return;
+      saveBtn.classList.remove('btn--danger');
+      saveBtn.classList.add('btn--primary');
+      saveBtn.textContent = SAVE_LABEL;
     }
 
     function clearSaveError() {
@@ -722,16 +775,16 @@
       if (!saveBtn) return;
       var emptied = emptiedRequired();
       if (emptied.length) {
-        setSaveError(inWords(emptied.map(function (el) { return fieldLabel(el.id); })) + ' can’t be left empty.');
-        showRefused({ detail: emptied.map(function (el) {
-          return { loc: ['body', el.id], text: fieldLabel(el.id) + ' can’t be left empty.' };
-        }) });
+        refuse(inWords(emptied.map(function (el) { return fieldLabel(el.id); })) + ' can’t be left empty.', {
+          detail: emptied.map(function (el) {
+            return { loc: ['body', el.id], text: fieldLabel(el.id) + ' can’t be left empty.' };
+          }),
+        });
         return;
       }
       var outside = outOfRange();
       if (outside.length) {
-        setSaveError(summariseSaveError({ detail: outside }, 422));
-        showRefused({ detail: outside });
+        refuse(summariseSaveError({ detail: outside }, 422), { detail: outside });
         return;
       }
       if (putBackMasks()) {
@@ -776,6 +829,18 @@
       });
     }
 
+    // While the password is asked for, the bar says so rather than that it is saving.
+    function putSettings(payload) {
+      saveBtn.textContent = 'Saving…';
+      return MM.api.put('/api/settings', payload).catch(function (err) {
+        if (err && err.status === 403 && err.data && err.data.reauth_required) {
+          saveBtn.textContent = SAVE_LABEL;
+          if (statusEl) statusEl.textContent = 'Confirm it’s you to save.';
+        }
+        throw err;
+      });
+    }
+
     // Routes through MM.reauth.run() so CSRF headers, credentials, and the reauth-modal
     // flow are applied consistently. With `done` the server has it all; of `kept`, which the person
     // put back, it has what it had.
@@ -788,8 +853,8 @@
       if ('plex_libraries' in payload) payload.plex_libraries_base = saved.disk.libs;
 
       (done ? Promise.resolve({ status: 'saved' }) : MM.reauth.run(function () {
-        return MM.api.put('/api/settings', payload);
-      }))
+        return putSettings(payload);
+      }, { title: 'Confirm it’s you' }))
         .then(function (data) {
           saving = false;
           var ignored = (data.ignored || []).filter(function (k) { return k !== 'status'; });
@@ -833,7 +898,7 @@
           // dismisses the modal — show a polite message rather than a server
           // error. All other rejections are APIError instances from MM.api.
           if (err && err.error === 'reauth_cancelled') {
-            setSaveError('Save cancelled — re-authentication required.');
+            setSaveError('Not saved. Confirm it’s you to save.');
             reenable(hadFocus);
             return;
           }
@@ -845,8 +910,7 @@
           if (err && err.status) {
             // Reconstruct a minimal data envelope so summariseSaveError can
             // read detail / error fields that MM.api.APIError already parsed.
-            setSaveError(summariseSaveError(err.data || {}, err.status));
-            showRefused(err.data);
+            refuse(summariseSaveError(err.data || {}, err.status), err.data);
           } else {
             // Status 0 is a request with no answer; its message is the
             // shared network wording.
@@ -888,6 +952,8 @@
       });
     }
 
+    saveNow = function (fromKeyboard) { if (saveBtn && !saveBtn.disabled) runSave(fromKeyboard); };
+
     // The pane's own question has been asked before this is called.
     discardNow = function () {
       if (saving) return;
@@ -917,5 +983,6 @@
     isEdited: isEdited,
     isDirty: isDirty,
     discardNow: function () { discardNow(); },
+    save: function (fromKeyboard) { saveNow(fromKeyboard); },
   };
 })();

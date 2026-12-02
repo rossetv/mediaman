@@ -487,8 +487,14 @@ def test_a_tv_is_renamed_in_its_row_and_a_failure_keeps_what_was_typed() -> None
 def test_a_tv_shared_with_others_is_left_not_unpaired() -> None:
     out = _run("tvLeave")
     assert out["words"][1] == ["Leave", "Leave: Den"]
-    assert out["sent"] == ["/api/tvs/1"] and out["asked"] == 0
+    assert out["sent"] == ["/api/tvs/1"] and out["asked"] == ["Leave Den?"]
     assert out["toasts"] == ["You left Den. bob can still play on it."]
+
+
+def test_one_s_own_tv_is_unpaired_or_left_only_after_a_yes() -> None:
+    out = _run("tvOwnNo")
+    assert out["sent"] == [] and out["rows"] == 2
+    assert out["asked"] == [["Unpair Den?", "Unpair"], ["Leave Loft?", "Leave"]]
 
 
 def test_leaving_a_tv_as_your_film_plays_says_it_stopped_and_your_place_is_saved() -> None:
@@ -506,7 +512,11 @@ def test_an_unpaired_tv_leaves_the_list_and_the_last_takes_the_section_with_it()
     assert out["failed"] == [2, ["error: Could not unpair it. Try again."]]
     assert out["one"] == [1, False, ["Unpaired. That TV now says it was signed out."]]
     assert out["sent"] == ["/api/tvs/1", "/api/tvs/1", "/api/tvs/2"]
-    assert out["last"] == [0, True] and out["asked"] == 0
+    assert out["last"] == [0, True] and [a[0] for a in out["asked"]] == [
+        "Unpair A?",
+        "Unpair A?",
+        "Unpair B?",
+    ]
     # the bar of what plays on a TV lets it go at once, and only once it is unpaired
     assert out["kept"] == 0 and out["dropped"] == [1, 2]
 
@@ -615,3 +625,15 @@ def test_save_waits_for_the_rules_and_a_press_before_says_what_is_missing() -> N
 
 def test_opening_the_password_view_puts_the_cursor_in_its_first_field() -> None:
     assert _run("passwordFocus") == ["account-open-password", "account-old-password"]
+
+
+def test_opened_straight_on_devices_the_lists_are_not_read_twice() -> None:
+    out = _run("devicesFirst")
+    assert out["first"] == 0
+    assert out["again"] == 2
+
+
+def test_the_sign_ins_and_tvs_are_read_again_each_time_the_devices_view_shows() -> None:
+    out = _run("devicesShown")
+    assert out["hub"] == out["first"]
+    assert sorted(out["devices"]) == ["/api/tvs", "/api/users/sessions"]

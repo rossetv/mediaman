@@ -410,6 +410,37 @@ const scenarios = {
     return told;
   },
 
+  // A refusal that wraps the bar to more lines eases its height; under reduced motion it does not.
+  async saveBarEases() {
+    const out = {};
+    for (const calm of [false, true]) {
+      const h = build();
+      const page = h.add('div', { className: 'setg-pg' });
+      const bar = h.add('div', { id: 'setg-savebar' });
+      const input = h.add('input', { id: 'plex_url', value: 'http://a', type: 'text' }, page);
+      h.ctx.MM.api = {};
+      h.doc.documentElement.style = { setProperty() {} };
+      const changed = [];
+      h.ctx.MutationObserver = function (fn) { this.observe = () => changed.push(fn); };
+      h.ctx.matchMedia = () => ({ matches: calm });
+      h.ctx.getComputedStyle = () => ({ getPropertyValue: (k) => ({ '--dur': '.2s', '--ease-out': ' ease-out' })[k] });
+      const eased = [];
+      bar.animate = (frames, opts) => { const a = { frames, opts }; eased.push(a); return a; };
+      h.load('settings/savebar.js');
+      h.ctx.MM.settings.savebar.init({});
+      bar.offsetHeight = 69;
+      input.value = 'http://b'; input.fire('input');
+      changed.forEach((fn) => fn());
+      bar.offsetHeight = 79;
+      changed.forEach((fn) => fn());
+      // while that one runs, further changes do not start another
+      bar.offsetHeight = 74;
+      changed.forEach((fn) => fn());
+      out[calm ? 'calm' : 'full'] = eased.map((a) => [a.frames.map((f) => f.height), a.opts.duration, a.opts.easing]);
+    }
+    return out;
+  },
+
   // Edits held elsewhere on the Watch page still count once Settings has loaded, in either order.
   async unsavedTogether() {
     const h = build();
@@ -497,6 +528,111 @@ const scenarios = {
       focus: h.doc.activeElement && h.doc.activeElement.id,
       roomAboveBar: bar.getBoundingClientRect().top - row.place.bottom,
     };
+  },
+
+  // While the password is asked for the bar does not say it is saving; backing out leaves a Save that works.
+  async reauthWait() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    const save = h.add('button', { id: 'btn-save', className: 'btn btn--primary' }, bar);
+    h.add('button', { id: 'btn-discard' }, bar);
+    const status = h.add('span', { id: 'save-status' }, bar);
+    const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
+    const look = () => ({ text: save.textContent, disabled: save.disabled, status: status.textContent });
+    const asked = [];
+    h.ctx.MM.api = { put: () => Promise.reject({ status: 403, data: { reauth_required: true } }), messageOf: () => 'x' };
+    h.ctx.MM.reauth = { run: (f, words) => f().catch((err) => { asked.push([look(), words]); throw { error: 'reauth_cancelled', err }; }) };
+    h.load('settings/savebar.js');
+    h.ctx.MM.settings.savebar.init({});
+    input.value = 'new'; input.fire('input');
+    save.fire('click');
+    await h.flush();
+    return { asked, cancelled: look(), again: save.classList.contains('btn--danger') };
+  },
+
+  // A refusal of fields is mended in the fields, so the button says Save and not Try again.
+  async refusedButton() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    const save = h.add('button', { id: 'btn-save', className: 'btn btn--primary' }, bar);
+    h.add('button', { id: 'btn-discard' }, bar);
+    h.add('span', { id: 'save-status' }, bar);
+    const row = h.add('div', { className: 'setg-row' }, page);
+    const input = h.add('input', { id: 'min_age_days', value: '5', type: 'number' }, row);
+    input.setAttribute('min', '1'); input.setAttribute('max', '365');
+    let fail = { status: 500, data: {} };
+    h.ctx.MM.api = { put: () => Promise.reject(fail), messageOf: () => 'Could not reach the server.' };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.load('settings/savebar.js');
+    h.ctx.MM.settings.savebar.init({});
+    const look = () => ({ text: save.textContent, danger: save.classList.contains('btn--danger') });
+    input.value = '0'; input.fire('input');
+    save.fire('click');
+    const outOfRange = look();
+    input.value = '7'; input.fire('input');
+    save.fire('click');
+    await h.flush();
+    return { outOfRange, serverFault: look() };
+  },
+
+  // The bar slides away and is hidden once that is over, not in one frame; a keyboard press is told from a pointer's.
+  async barLeaves() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    h.add('button', { id: 'btn-save' }, bar);
+    const discard = h.add('button', { id: 'btn-discard' }, bar);
+    h.add('span', { id: 'save-status' }, bar);
+    const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
+    h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
+    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.load('settings/savebar.js');
+    h.ctx.MM.settings.savebar.init({});
+    const look = () => ({ on: bar.classList.contains('on'), leaving: bar.classList.contains('is-leaving') });
+    const edit = (v) => { input.value = v; input.fire('input'); };
+    edit('new');
+    const shown = look();
+    discard.fire('click');
+    await h.flush();
+    const discarded = look();
+    bar.fire('animationend', { target: bar });
+    const gone = look();
+    edit('again');
+    const back = look();
+    // discarded again and nothing ends the animation: the timer does
+    discard.fire('click');
+    await h.flush();
+    h.drain();
+    const timed = look();
+    return { shown, discarded, gone, back, timed };
+  },
+
+  // Save from a button outside the bar returns the focus to the edit only for a key press: a touch would raise the keyboard.
+  async saveFrom() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    h.add('button', { id: 'btn-save' }, bar);
+    h.add('button', { id: 'btn-discard' }, bar);
+    h.add('span', { id: 'save-status' }, bar);
+    const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
+    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.load('settings/savebar.js');
+    h.ctx.MM.settings.savebar.init({});
+    const out = {};
+    for (const [name, fromKeyboard] of [['pointer', false], ['keyboard', true]]) {
+      input.value = name; input.fire('input');
+      h.body.focus();
+      h.ctx.MM.settings.savebar.save(fromKeyboard);
+      await h.flush();
+      h.drain();
+      out[name] = h.doc.activeElement === input;
+    }
+    return out;
   },
 
   // The settings a save sends.
@@ -1173,6 +1309,40 @@ const scenarios = {
     out.next = h.doc.activeElement === next;
     void email;
     return out;
+  },
+
+  // A refused or empty Add is told under the field, which is marked invalid until it is edited.
+  async newsletterAddRefused() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.add('div', { id: 'subscriber-list' });
+    const row = h.add('div', { className: 'sub-add' });
+    const add = h.add('button', { id: 'btn-add-subscriber' }, row);
+    const email = h.add('input', { id: 'new-subscriber-email', value: '' }, row);
+    h.add('div', { id: 'newsletter-send-panel', hidden: true });
+    let refuse = true;
+    const toasts = [];
+    h.ctx.MM.api = {
+      get: () => Promise.resolve({ subscribers: [] }),
+      postForm: () => (refuse ? Promise.reject({ status: 409 }) : Promise.resolve({})),
+      messageOf: () => 'That address is already on the list.',
+    };
+    h.ctx.UIFeedback = { error: (m) => toasts.push(m), success() {}, confirm: () => Promise.resolve(true) };
+    h.ctx.MM.settings.newsletter.init();
+    await h.flush();
+    const state = () => {
+      const note = h.body.querySelector('.fld-sub.is-err');
+      return { note: note && note.textContent, invalid: email.getAttribute('aria-invalid'), described: !!email.getAttribute('aria-describedby') };
+    };
+    add.fire('click');
+    const empty = state();
+    email.value = 'dup@x';
+    add.fire('click');
+    await h.flush();
+    const refused = state();
+    email.fire('input');
+    const edited = state();
+    return { empty, refused, edited, toasts };
   },
 
   // A field the server refuses is named by its label, in a plain sentence.
