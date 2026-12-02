@@ -40,3 +40,10 @@ def test_the_small_bar_s_focus_ring_stands_clear_of_its_words_where_the_picture_
     ring = style(".tv-mini__open:focus-visible", "_tv_remote.css")
     room = px(style(".tv-mini__open", "_tv_remote.css", side)["padding-inline"])
     assert room - px(ring["outline-offset"]) >= 6
+
+
+def test_the_remote_on_a_phone_on_its_side_is_a_solid_sheet_as_it_is_upright() -> None:
+    # Where a browser draws the glass without its blur, the page's words would read through it.
+    glass = style(".tv-rem__glass", "_tv_remote.css", "(max-height: 500px) and (pointer: coarse)")
+    assert glass["background"] == "rgb(var(--g-tint))"
+    assert glass["backdrop-filter"] == glass["-webkit-backdrop-filter"] == "none"
