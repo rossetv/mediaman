@@ -129,6 +129,23 @@ def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(
     assert answer["original_why"] == "image_subtitles"
 
 
+def test_subtitles_off_for_one_start_play_the_original_and_keep_nothing(alice, plex, film, ffmpeg):
+    answer = _play(alice, FORCED_PGS, plex, subtitle="off")
+
+    assert _plays_original(answer)
+    assert (answer["subtitle"], answer["subtitle_burned"]) == (None, False)
+    # The next start, of this or the next episode, has its forced subtitle again.
+    again = _play(alice, FORCED_PGS, plex)
+    assert (again["subtitle"], again["subtitle_burned"]) == ("32", True)
+
+
+def test_a_start_names_no_subtitle_but_off(alice):
+    resp = alice.post(
+        "/api/watch/stream", json={"rating_key": "400", "quality": "original", "subtitle": "32"}
+    )
+    assert resp.status_code == 422
+
+
 def test_an_image_subtitle_plex_would_not_burn_in_is_not_blamed_for_the_original_withheld(
     alice, plex, film, ffmpeg, monkeypatch
 ):

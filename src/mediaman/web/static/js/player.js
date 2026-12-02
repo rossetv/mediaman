@@ -488,6 +488,7 @@
   var audioGood = null;
   var given = null;          // the tracks it can be given and has, as its start said
   var tracks = null;         // the title's tracks and those that play, as the last start said (watch/tracks.js)
+  var signsOffFor = null;    // the title whose burned signs and songs Original turned off, for this play
   var askedTracks = null;    // the title whose kept choice and defaults were asked for
   var trackSwitch = null;    // a change of tracks on its way: {what, before, want}
   var trackHold = false;     // the picture is held for it: the play button stays as it was
@@ -863,6 +864,8 @@
       originalFailed = offered = null;
     }
     var signsOff = value === 'original' && !!forcedBurned();
+    if (signsOff) signsOffFor = item.rating_key;
+    else if (value !== 'original') signsOffFor = null;
     var same = !again && !signsOff && value === quality && !override;
     pressedPlay();
     /* Even the same one: a saved choice the server does not know may stand in its place. */
@@ -891,7 +894,6 @@
       return;
     }
     if (stopped === playHere || hereGeneration === generation) playHere();
-    else if (signsOff) pickTracks({ subtitle: 'off' });
     else restartStream(true);
   }
 
@@ -1562,6 +1564,7 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (!away) body.decodes = decodes();
+    if (!away && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
     if (!away && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
@@ -5772,6 +5775,8 @@
   /* A pick in the chooser: kept for the title, then the stream starts again where it is, with it. */
   function pickTracks(change) {
     if (!tracks) return;
+    // Subtitles picked are the person's own, kept for the title.
+    if (change.audio === undefined) signsOffFor = null;
     var key = tracks.key;
     if (trackSwitch || switching || !streamId) {
       /* Made while the stream starts again: it follows once that has started, for this title. */
