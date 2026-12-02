@@ -600,6 +600,8 @@ def _start(
                 mp4_first=True,
             )
         )
+        # Whether the burned subtitle alone keeps the original from playing.
+        burn_withholds = original_why == burned_why
         quality = resolve_quality(playable, body.quality)
 
         def start(chosen: Pick) -> str:
@@ -635,7 +637,7 @@ def _start(
             pick = Pick(selected(plan.audio), None)
             stream_id = start(Pick(None, None))
             # Nothing is burned in now: that no longer keeps the original from playing.
-            if original_why == burned_why:
+            if burn_withholds:
                 original_why = None
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
