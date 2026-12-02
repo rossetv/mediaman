@@ -27,21 +27,38 @@ def _peaks(values: list[float]) -> int:
     )
 
 
-def test_the_swell_follows_the_pointer_across_the_island_without_a_jump() -> None:
+def test_the_swell_wraps_the_whole_item_the_pointer_is_on() -> None:
+    # Items 0-60, 100-260 and 260-300, in a swell 50 tall that rises 5 past each end.
+    at = dict(zip(range(-20, 321), _run("aim")["at"], strict=True))
+    for p in (0, 30, 60):
+        assert at[p] == {"x": 30, "w": 70}
+    # Along a wide item it holds on its middle, as wide as all of it.
+    for p in (100, 110, 180, 250, 260):
+        assert at[p] == {"x": 180, "w": 170}
+    for p in (261, 300):
+        assert at[p] == {"x": 280, "w": 50}
+    # Past the island's ends it stays round the end items.
+    assert at[-20] == at[0]
+    assert at[320] == at[300]
+
+
+def test_across_a_gap_the_swell_eases_to_the_next_item_and_never_back() -> None:
     out = _run("aim")
-    mids = [a["x"] for a in out["at"]]
-    widths = [a["w"] for a in out["at"]]
-    # A pixel of the pointer never moves the swell by much more, nor ever back.
-    assert max(abs(b - a) for a, b in pairwise(mids)) < 1.6
-    assert max(abs(b - a) for a, b in pairwise(widths)) < 1.6
+    gap = out["at"][20 + 60 : 20 + 101]
+    mids = [a["x"] for a in gap]
+    widths = [a["w"] for a in gap]
+    assert mids[0] == 30 and mids[-1] == 180
     assert all(b >= a for a, b in pairwise(mids))
-    # Over a narrow item it rests on its middle; along a wide one it is under the pointer.
-    at = dict(zip(range(-20, 321), out["at"], strict=True))
-    assert at[30]["x"] == 30
-    assert at[180]["x"] == 180
-    # Past the island's ends it stays over the end items.
-    assert at[-20]["x"] == at[0]["x"] == 30
-    assert at[320]["x"] == 280
+    # No pixel of the pointer in the gap moves it by much more than its share of the way.
+    assert max(b - a for a, b in pairwise(mids)) < 150 / 40 * 1.5
+    assert max(abs(b - a) for a, b in pairwise(widths)) < 100 / 40 * 1.5
+
+
+def test_a_wide_item_under_the_pointer_is_wrapped_end_to_end_on_the_page() -> None:
+    rest = _run("wide")["rest"]
+    # The middle item runs 100-260: the drawn swell takes all of it and its rise each side.
+    assert abs(rest["mid"] - 180) < 0.1
+    assert rest["left"] <= 95.01 and rest["right"] >= 264.99
 
 
 def test_the_swell_flows_to_a_new_place_with_one_small_overshoot_and_rests() -> None:
@@ -106,6 +123,15 @@ def test_it_drains_back_into_the_island_about_as_slowly_as_it_rose() -> None:
     draining = sum(1 for s in out["sink"] if s["on"] and s["tall"] > 40)
     assert draining >= rising * 0.8
     assert draining * 1000 / 60 <= 160
+
+
+def test_a_lone_pill_s_swell_sinks_back_as_the_same_pill_never_a_narrower_one() -> None:
+    out = _run("pill")
+    assert out["rise"][-1]["tall"] > 40
+    # Standing out past the island's edge (40 tall), it is never narrower than the island (300).
+    standing = [s for s in out["sink"] if s["on"] and s["tall"] > 40]
+    assert len(standing) >= 3
+    assert all(s["right"] - s["left"] >= 300 for s in standing)
 
 
 def test_a_finger_s_press_lights_its_item_briefly_and_lets_go() -> None:

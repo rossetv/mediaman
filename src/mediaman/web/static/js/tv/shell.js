@@ -229,6 +229,73 @@
     for (var i = 0; i < items.length; i++) if (el.contains(items[i])) return items[i];
     return null;
   }
+  /* The focus on the tabs, drawn as one white shape that flows from tab to tab (tv-app.css). Two
+     pills of one size make it, the lead quicker, so it draws out as it goes and its ends stay round;
+     each sets off from where it is drawn, so a move made mid-flow turns back without a jump. Each
+     pill is drawn in three layers, its ring's blue, its ring's black and its white, and each layer
+     lies over both pills' layers below it, so the ring runs round the two as one.
+     Measured on the stage, which tv.js scales. With no MutationObserver each tab draws its own. */
+  function glide(tabs) {
+    if (!tabs || !window.MutationObserver) return;
+    var shape = document.createElement('span');
+    shape.className = 'tva-glide';
+    shape.setAttribute('aria-hidden', 'true');
+    var pills = [[], []];
+    var kinds = ['tva-gl-ring', 'tva-gl-ring is-lead', 'tva-gl-gap', 'tva-gl-gap is-lead', 'tva-gl-fill', 'tva-gl-fill is-lead'];
+    for (var i = 0; i < kinds.length; i++) {
+      var part = shape.appendChild(document.createElement('span'));
+      part.className = kinds[i];
+      pills[i % 2].push(part);
+    }
+    tabs.insertBefore(shape, tabs.firstChild);
+    tabs.className += ' has-glide';
+    var on = false;
+
+    // Where a pill is drawn now, mid-flow or not: its centre and its size.
+    function pose(node) {
+      var look = window.getComputedStyle(node);
+      var m = /matrix\(([^)]*)\)/.exec(look.transform || look.webkitTransform || '');
+      var v = m ? m[1].split(',') : [1, 0, 0, 1, 0, 0];
+      var w = node.offsetWidth, h = node.offsetHeight;
+      return { x: Number(v[4]) + w / 2, y: Number(v[5]) + h / 2, w: Number(v[0]) * w, h: Number(v[3]) * h };
+    }
+    function put(pill, w, h, x, y, sx, sy) {
+      var move = 'translate(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px) scale(' + sx.toFixed(4) + ',' + sy.toFixed(4) + ')';
+      for (var j = 0; j < pill.length; j++) {
+        pill[j].style.width = w + 'px';
+        pill[j].style.height = h + 'px';
+        pill[j].style.webkitTransform = pill[j].style.transform = move;
+      }
+    }
+    function follow() {
+      var at = tabs.querySelector('.tva-tab.is-f');
+      if (!at || !at.offsetWidth) {
+        // It fades where it stands.
+        if (on) shape.className = 'tva-glide';
+        on = false;
+        return;
+      }
+      // It grows as the focused tab does, which under reduced motion it does not, nor does it flow.
+      var look = window.getComputedStyle(pills[1][0]);
+      var grow = parseFloat(look.transitionDuration || look.webkitTransitionDuration) > 0 ? 1.06 : 1;
+      var w = at.offsetWidth, h = at.offsetHeight;
+      // A nudge at the bar's end moves the tab: the shape goes with it.
+      var nudge = /translate\((-?[\d.]+)px, *(-?[\d.]+)px\)/.exec(at.style.transform || at.style.webkitTransform || '');
+      var x = at.offsetLeft + (nudge ? Number(nudge[1]) : 0), y = at.offsetTop + (nudge ? Number(nudge[2]) : 0);
+      // Coming to the tabs it rises from a little under the tab; on them each pill flows on from where it is.
+      var from = [];
+      for (var k = 0; k < pills.length; k++) from.push(on ? pose(pills[k][0]) : { x: x + w / 2, y: y + h / 2, w: w * grow * 0.9, h: h * grow * 0.9 });
+      shape.className = 'tva-glide is-set' + (on ? ' is-on' : '');
+      for (k = 0; k < pills.length; k++) put(pills[k], w, h, from[k].x - w / 2, from[k].y - h / 2, from[k].w / w, from[k].h / h);
+      void shape.offsetWidth;
+      shape.className = 'tva-glide is-on';
+      for (k = 0; k < pills.length; k++) put(pills[k], w, h, x, y, grow, grow);
+      on = true;
+    }
+    var watch = new window.MutationObserver(TV.safe(follow));
+    var each = tabs.querySelectorAll('.tva-tab');
+    for (var n = 0; n < each.length; n++) watch.observe(each[n], { attributes: true, attributeFilter: ['class', 'style'] });
+  }
   function tab(id, lit) {
     var node = document.getElementById(id);
     // The focus's own class stays: the tab may hold the focus as it is lit or put out.
@@ -737,6 +804,7 @@
     go('tva-search', function () { if (screens.search && TV.screen.top() !== 'search') push('search'); });
     go('tva-me', function () { if (TV.people && TV.people.menu) TV.people.menu(); });
     TV.focus.row(bar, { entry: entryTab });
+    glide(bar.querySelector('.tva-tabs'));
     document.addEventListener('keydown', TV.safe(onKey), true);
     document.addEventListener('keyup', TV.safe(function (e) {
       // A keyup with no keydown before it (a browser may send it first) says nothing of the keys.

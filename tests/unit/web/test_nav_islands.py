@@ -264,11 +264,15 @@ def test_a_tap_on_the_phone_search_s_backdrop_does_not_reach_the_page() -> None:
     assert "pointer-events: auto" in backdrop
 
 
-def test_on_a_phone_the_downloads_sheet_is_solid_over_a_plain_dim() -> None:
-    # A see-through tint whose blur is not drawn lets the page's words read through the sheet's.
-    panel = style(".dl-pop__panel", "_nav.css", PHONE)
-    assert panel["background"] == "var(--g-opaque)"
-    assert panel["backdrop-filter"] == panel["-webkit-backdrop-filter"] == "none"
+def test_the_downloads_panel_is_solid_and_on_a_phone_a_sheet_that_slides_from_the_foot() -> None:
+    # A see-through tint whose blur is not drawn lets the page's words read through the panel's.
+    assert style(".dl-pop__panel", "_nav.css")["background"] == "var(--g-opaque)"
+    sheet = style(".dl-pop__panel", "_nav.css", PHONE)
+    assert "background" not in sheet
+    # It slides, as the Profile and Storage sheets do: it does not fade.
+    assert sheet["opacity"] == "1"
+    assert sheet["transform"] == "translateY(calc(100% + 8px))"
+    assert style(".dl-pop[open] .dl-pop__panel", "_nav.css", PHONE)["transform"] == "none"
     assert style(".dl-pop[open]", "_nav.css", PHONE)["background-color"] == "var(--g-dim)"
 
 

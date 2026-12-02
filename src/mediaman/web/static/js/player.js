@@ -4103,6 +4103,16 @@
     slot.textContent = '';
     while (from && from.firstChild) slot.appendChild(from.firstChild);
     if (hadFocus) (slot.querySelector('a') || els.play).focus();
+    swellPills(slot);
+  }
+
+  /* Each pill of the controls swells round the pointer, as the remote's do (core/swell.js). Their
+     glass fades with the controls (_player.css), and nothing of it keeps them up. */
+  function swellPills(scope) {
+    if (!MM.swell) return;
+    scope.querySelectorAll('.player-chrome .player-pill').forEach(function (pill) {
+      MM.swell.attach(pill, { skin: '::before' });
+    });
   }
 
   /* Play the next episode here, or open its page when that cannot be done.
@@ -5643,6 +5653,7 @@
     pick: pickTracks,
     loud: pickLoud,
   }) : null;
+  swellPills(root);
 
   /* Reduce loud sounds: the server levels the sound of each stream it starts for a person who
      has it on, so it is the same here, on a TV and on a Chromecast. A change starts the stream

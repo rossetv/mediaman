@@ -309,6 +309,11 @@ def test_it_asks_often_only_while_something_moves(out) -> None:
     assert (pace["busy"], pace["idle"], pace["stuck"]) == (6, 2, 2)
 
 
+def test_it_slows_down_once_everything_is_ready(out) -> None:
+    # Only what is on its way is asked about every few seconds; a ready title is not.
+    assert out["pace"]["ready"] == out["pace"]["idle"]
+
+
 def test_it_backs_off_when_it_fails_and_ends_when_refused(out) -> None:
     assert out["pace"]["refused"] == 0
     assert out["pace"]["failing"] <= 12

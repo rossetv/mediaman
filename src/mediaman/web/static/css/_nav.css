@@ -290,6 +290,9 @@
   transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
               opacity var(--dur) var(--ease-out), clip-path 0s linear var(--dur);
 }
+/* Drawn open by the server, before nav.js has put a pixel width on it: as wide as the chip from the
+   first frame, so the bar does not shift when the script arrives. */
+.dl-chip-slot.is-on:not([style]) { width: auto; }
 .dl-chip {
   position: relative;
   isolation: isolate;
@@ -411,9 +414,8 @@
   max-height: calc(100vh - var(--nav-h) - 16px);
   max-height: calc(100dvh - var(--nav-h) - 16px);
   opacity: 0;
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
+  /* Solid: where blur is weak or missing, the page's words read through a tint. */
+  background: var(--g-opaque);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: var(--r-lg);
@@ -716,20 +718,19 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     justify-content: center;
     transform: none;
     padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
-    transition: background-color var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+    transition: background-color var(--dur-slow) var(--ease-exit), visibility 0s linear var(--dur-slow);
   }
   .dl-pop[open] { background-color: var(--g-dim); transition: background-color var(--dur) var(--ease-out); }
+  /* The sheet slides from the foot and back, as the Profile and Storage sheets do; it does not fade. */
   .dl-pop__panel {
     width: 100%;
     max-width: 520px;
     max-height: calc(100dvh - 24px);
-    transform: translateY(24px);
-    transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+    opacity: 1;
+    transform: translateY(calc(100% + 8px));
+    transition: transform var(--dur-slow) var(--ease-exit);
   }
-  .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
-  /* Solid, as the other sheets on a phone are: a tint whose blur is not drawn lets the page's
-     words read through its own. */
-  .dl-pop__panel { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur-slow) var(--ease-out); }
   .dl-pop__head { padding: 16px 12px 6px 20px; }
   .dl-pop__title { font-size: 20px; }
   .dl-pop__sub { font-size: 13px; }

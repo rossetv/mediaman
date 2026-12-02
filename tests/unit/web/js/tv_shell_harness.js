@@ -8,8 +8,9 @@ const TICKER = "TV.screen.add('ticker', { draw: function (el) { rowOf(el, ['x1',
 
 // A TV's page opened, as one after another on the same TV share `kept` (its local storage) and
 // `session` (its session storage, where the browser has one).
-async function opened({ kept: stored = null, session = null, script = '' } = {}) {
+async function opened({ kept: stored = null, session = null, script = '', setup = null } = {}) {
   const t = tv({ kept: 'tok', app: { script: SCREENS + script } });
+  if (setup) setup(t);
   if (stored) Object.assign(t.store, stored);
   if (session) t.win.sessionStorage = session;
   t.answers.poll = () => ready({ play: t.now || null });
@@ -436,6 +437,44 @@ scenarios.backWhileGoing = async () => {
   t.key(BACK);
   await t.step(400);
   return { was, looks, top: t.win.TV.screen.top(), focused: t.focused(), errors: t.errors };
+};
+
+// The focus on the tabs, drawn by one shape that flows: up into the bar onto Home, right to Search,
+// down out of the bar. A MutationObserver told of each change once the key is handled, as a
+// browser's is; a computed style that reads what was last set, as one at rest does. `calm`: reduced
+// motion, where nothing has a transition.
+scenarios.tabGlide = async (calm) => {
+  const told = [];
+  const t = await opened({
+    setup(t) {
+      t.win.MutationObserver = function (fn) { told.push(fn); this.observe = () => {}; };
+      t.win.getComputedStyle = (el) => {
+        const m = /translate\((-?[\d.]+)px,(-?[\d.]+)px\) scale\(([\d.]+),([\d.]+)\)/.exec(el.style.transform || '');
+        return { transform: m ? `matrix(${m[3]}, 0, 0, ${m[4]}, ${m[1]}, ${m[2]})` : 'none', transitionDuration: calm ? '0s' : '0.34s' };
+      };
+    },
+  });
+  const boxes = { 'tva-home': [8, 146], 'tva-search': [160, 170] };
+  Object.keys(boxes).forEach((id) => Object.defineProperties(t.appDoc.getElementById(id), {
+    offsetLeft: { value: boxes[id][0] }, offsetTop: { value: 8 }, offsetWidth: { value: boxes[id][1] }, offsetHeight: { value: 60 },
+  }));
+  const shape = t.appDoc.querySelector('.tva-glide');
+  const parts = shape.children;
+  // Every place each part is set to, and the width it has then.
+  const sets = parts.map(() => []);
+  parts.forEach((part, i) => {
+    Object.defineProperties(part, { offsetWidth: { get: () => parseFloat(part.style.width) || 0 }, offsetHeight: { get: () => parseFloat(part.style.height) || 0 } });
+    let now = '';
+    Object.defineProperty(part.style, 'transform', { get: () => now, set(v) { now = v; sets[i].push(part.style.width + ' ' + v); } });
+  });
+  const press = async (key) => { t.key(key); await t.step(20); told.forEach((fn) => fn([])); };
+  const seen = [];
+  for (const key of [UP, RIGHT, DOWN]) {
+    sets.forEach((s) => { s.length = 0; });
+    await press(key);
+    seen.push({ focused: t.focused(), shape: shape.className, sets: sets.map((s) => s.slice()) });
+  }
+  return { seen, tabs: t.appDoc.querySelector('.tva-tabs').className, errors: t.errors };
 };
 
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {

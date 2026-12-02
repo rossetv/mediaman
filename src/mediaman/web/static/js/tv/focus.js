@@ -159,11 +159,19 @@
      heard, and there is nothing further. Its own transform is kept under the nudge. */
   var BUMP_PX = 12, BUMP_MS = 120;
   var SHIFT = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  function glides(look) {
+    var props = (look.transitionProperty || look.webkitTransitionProperty || 'all').split(',');
+    var times = (look.transitionDuration || look.webkitTransitionDuration || '0s').split(',');
+    for (var i = 0; i < props.length; i++) {
+      var prop = props[i].replace(/\s/g, '');
+      if ((prop === 'all' || /transform$/.test(prop)) && parseFloat(times[i % times.length]) > 0) return true;
+    }
+    return false;
+  }
   function bump(item, dir) {
     var look = window.getComputedStyle && window.getComputedStyle(item);
-    // Under reduced motion it has no transition, and would jump: it stays still.
-    var slow = look && parseFloat(look.transitionDuration || look.webkitTransitionDuration) > 0;
-    if (!slow) return;
+    // Under reduced motion its transform has no transition, and would jump: it stays still.
+    if (!look || !glides(look)) return;
     // While a nudge is pending the computed transform holds it: the look under it is the one kept.
     if (item.mmBump === undefined || item.mmOwn === undefined) item.mmOwn = look.transform || look.webkitTransform;
     var own = item.mmOwn;

@@ -201,7 +201,9 @@ def test_the_download_chip_is_an_icon_named_by_its_label_that_opens_a_named_list
     controlled = re.search(r'aria-controls="([^"]+)"', chip.group(0)).group(1)
     pop = re.search(rf'<div class="dl-pop" id="{controlled}"[^>]*>', html).group(0)
     assert 'role="dialog"' in pop and "inert" in pop
-    assert re.search(r'id="dl-pop-title">Your downloads<', html)
+    title = re.search(r'<(\w+) class="dl-pop__title" id="dl-pop-title">Your downloads<', html)
+    # The panel is named by it, but it is no heading: it would come before the page's own h1.
+    assert title and not re.fullmatch(r"h[1-6]", title.group(1))
     assert "profile-ring" not in html and "profile-count" not in html
 
 

@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 HARNESS = Path(__file__).parent / "js" / "ui_feedback_harness.js"
 
 
@@ -113,7 +115,10 @@ def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_o
         "phone": ["b", "c"],
         "phoneUndo": ["2 Undo", "3 Undo"],
         "undoStays": ["1 Undo", "b"],
-        "errorStays": ["1 Undo", "2 Undo"],
+        # an error goes last: the oldest Undo is dropped before it, and plain ones before that
+        "errorStays": ["Error", "2 Undo"],
+        "errorLast": ["Error", "b"],
+        "errorOverUndo": ["Error", "a"],
     }
 
 
@@ -158,3 +163,36 @@ def test_a_toast_held_hidden_waits_and_gets_its_full_time_once_shown() -> None:
         "waits": [4000, 4000],
         "after": [False, False],
     }
+
+
+def test_the_toasts_that_stay_slide_to_their_new_place_and_a_leaving_one_fades_where_it_stood() -> (
+    None
+):
+    out = _run("slides")
+    # the older one is carried from where it was (30px up) over 180ms on the page's ease
+    assert out["entry"] == [["a", ["0 30px", "0 0"], 180, "ease-x"]]
+    # the newest leaves: out of the flow at its own width, and the older one slides back
+    assert out["pinned"] == ["absolute", "0px", "20px", "0"]
+    assert out["leaving"] is True and out["kept"] == ""
+    assert out["afterLeave"] == [["a", ["0 -30px", "0 0"]]]
+
+
+@pytest.mark.parametrize("scenario", ["leavingStill", "leavingStillReduced"])
+def test_a_leaving_toast_stays_where_it_stood_as_others_come_and_go_in_a_bottom_anchored_stack(
+    scenario,
+) -> None:
+    out = _run(scenario)
+    assert len(set(out["tops"])) == 1, out["tops"]
+
+
+def test_under_reduced_motion_the_stack_changes_without_a_slide() -> None:
+    assert _run("slidesReduced") == {"moved": 0, "pinned": "absolute"}
+
+
+def test_a_toast_pushed_out_by_the_height_budget_leaves_the_flow_and_nothing_is_hidden_to_measure() -> (
+    None
+):
+    out = _run("pushedOut")
+    assert out["live"] == ["b", "c"]
+    assert out["leavingPinned"] == "absolute"
+    assert out["display"] == ["", ""] and out["host"] == ""
