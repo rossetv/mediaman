@@ -695,6 +695,9 @@ class TestScan:
     def test_finished_in_counts_from_the_scans_own_start_when_it_was_already_running(self):
         assert _run("scanFinishedInFromRealStart") == "Finished in 42s"
 
+    def test_a_running_scan_that_ends_before_the_first_look_counts_from_its_own_start(self):
+        assert _run("scanFinishedBeforeFirstPoll") == "Finished in 41s"
+
     def test_the_clock_starts_at_one_second_when_the_start_is_slow_to_answer(self):
         said = "Scanning libraries"
         assert _run("scanClockSlowStart") == [f"{said}, 1s", f"{said}, 2s"]
