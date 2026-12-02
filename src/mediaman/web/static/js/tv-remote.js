@@ -1833,6 +1833,11 @@
     return !clear(a) ? a : !clear(b) ? b : 'rgba(255, 255, 255, 0.08)';
   }
   function glassPaint(glass) { return { backgroundColor: glass.backgroundColor, borderColor: glass.borderColor, boxShadow: glass.boxShadow }; }
+  /* The card's words cut to the pill's box, *pr*, within the card's own, *fr*. */
+  function cutToPill(pr, fr) {
+    var cut = function (v) { return Math.max(0, v).toFixed(1) + 'px'; };
+    return 'inset(' + [pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left].map(cut).join(' ') + ' round ' + pr.height / 2 + 'px)';
+  }
   function unlit(shadow) { return (shadow || 'none').replace(/rgba?\([^)]*\)/g, 'rgba(0, 0, 0, 0)'); }
 
   /* Beside the middle of its pill, inside the remote's card where it fits there; from the pill's top
@@ -1849,10 +1854,14 @@
     s.width = g.width + 'px';
     s.left = Math.max(lo, Math.min(hi - g.width, pr.left + pr.width / 2 - g.width / 2)) + 'px';
     s.maxHeight = '';
-    var down = g.down || (g.card.offsetHeight || 0) > over && under > over;
-    s.maxHeight = (down ? under : over) + 'px';
-    s.top = down ? pr.top + 'px' : 'auto';
-    s.bottom = down ? 'auto' : global.innerHeight - pr.bottom + 'px';
+    var tall = g.card.offsetHeight || 0;
+    var down = g.down || tall > over && under > over;
+    // Fitting neither over nor under its pill, as on a phone held sideways, it has the remote's height.
+    var whole = tall > Math.max(over, under);
+    var top = Math.max(12, sheet.top + 8);
+    s.maxHeight = (whole ? global.innerHeight - 12 - top : down ? under : over) + 'px';
+    s.top = whole ? top + 'px' : down ? pr.top + 'px' : 'auto';
+    s.bottom = down || whole ? 'auto' : global.innerHeight - pr.bottom + 'px';
     return pr;
   }
 
@@ -1877,10 +1886,11 @@
     root.appendChild(veil);
     card.classList.add('tv-card');
     card.classList.remove('is-leaving');
-    var g = grown = { pill: pill, card: card, veil: veil, width: o.width, down: !!o.down, runs: [] };
+    var g = grown = { pill: pill, card: card, veil: veil, width: o.width, down: !!o.down, runs: [], at: now(), settle: calm() ? CARD_FADE_MS : CARD_IN_MS };
     var pr = placeCard(g);
     var ghost = !calm() && typeof card.animate === 'function' ? ghostOf(pill, pr) : null;
-    pill.style.opacity = '0';
+    // Under reduced motion the card only fades over it: the pill stays, rather than blink out.
+    if (!calm()) pill.style.opacity = '0';
     if (typeof card.animate !== 'function') return;
     if (calm()) {
       g.runs = [veil, card].map(function (el) { return el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_FADE_MS, easing: 'ease-out' }); });
@@ -1900,7 +1910,6 @@
     card.classList.add('is-bare');
     g.shape = shape;
     g.ghost = ghost;
-    var cut = function (v) { return Math.max(0, v).toFixed(1) + 'px'; };
     card.style.transformOrigin = pr.left + pr.width / 2 - fr.left + 'px ' + (pr.top + pr.height / 2 - fr.top) + 'px';
     var pillPaint = { backgroundColor: fillOf(pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) };
     g.runs = [
@@ -1917,13 +1926,22 @@
       ], { duration: CARD_IN_MS }),
       // The words come early, so they are cut to the glass as it grows, never past its edge.
       card.animate([
-        { clipPath: 'inset(' + [pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left].map(cut).join(' ') + ' round ' + pr.height / 2 + 'px)' },
+        { clipPath: cutToPill(pr, fr) },
         { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' },
       ], { duration: CARD_IN_MS, easing: springCurve() }),
       veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_IN_MS * 0.6, easing: 'ease-out' }),
     ];
     g.timer = setTimeout(function () { grownIn(g); }, CARD_IN_MS);
   }
+
+  /* A press begun as a card grew over its own pill was a second tap of that pill: the row now under
+     the finger is left alone. A click with no press (keys, screen readers) has detail 0 and acts. */
+  root.addEventListener('click', function (e) {
+    var g = grown;
+    if (!g || !e.detail || !g.card.contains(e.target) || pressedAt >= g.at + g.settle) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
 
   /* Grown: the card draws its own glass again. */
   function grownIn(g) {
@@ -1983,6 +2001,9 @@
         { backgroundColor: fillOf(g.pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) }],
       { duration: CARD_OUT_MS, fill: 'forwards' }),
       card.animate([{ transform: 'none' }, { opacity: 0, transform: 'scale(.96)', offset: 0.35 }, { opacity: 0, transform: 'scale(.96)' }], { duration: CARD_OUT_MS, fill: 'forwards' }),
+      // As it opens: the words fade within the glass, never past its shrinking edge.
+      card.animate([{ clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' }, { clipPath: cutToPill(pr, card.getBoundingClientRect()) }],
+        { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),
       g.ghost.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: CARD_OUT_MS, fill: 'forwards' }),
       g.veil.animate(fade, { duration: CARD_OUT_MS, easing: 'ease-out', fill: 'forwards' }),
     ];
