@@ -13,13 +13,15 @@
 {%- set s = stats.storage -%}
 {%- set leaving = stats.scheduled.leaving -%}
 {%- set roots = stats.unavailable_roots|length -%}
+{#- A service whose key was saved again since the scan is not paused: the next scan uses the key. #}
+{%- set paused = stats.arr_unreachable|reject("in", stats.arr_key_saved or [])|list or stats.arr_unplaced -%}
 {%- set marks -%}
-{%- if roots or stats.arr_unreachable or stats.arr_unplaced %}{{ icon("i-triangle-exclamation", "space-meter__warn") }}{% endif -%}
+{%- if roots or paused %}{{ icon("i-triangle-exclamation", "space-meter__warn") }}{% endif -%}
 {%- if stats.deletions_off or stats.dry_run %}{{ icon("i-circle-info", "space-meter__info") }}{% endif -%}
 {%- endset -%}
 {%- set said -%}
 {%- if roots == 1 %}, a folder is missing{% elif roots %}, {{ roots }} folders are missing{% endif -%}
-{%- if stats.arr_unreachable or stats.arr_unplaced %}, deletions are paused{% endif -%}
+{%- if paused %}, deletions are paused{% endif -%}
 {%- if stats.deletions_off %}, deletions are off{% elif stats.dry_run %}, a dry run is on{% endif -%}
 {%- if leaving %}. {{ leaving }} title{{ "" if leaving == 1 else "s" }} scheduled for deletion{% endif -%}
 {%- endset -%}

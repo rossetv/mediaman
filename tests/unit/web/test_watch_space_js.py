@@ -728,9 +728,9 @@ class TestScan:
     @pytest.mark.parametrize(
         ("end", "label", "said", "link"),
         [
-            ("skipped", "Scan now", "Scan skipped: Plex is not configured", "/settings"),
+            ("skipped", "Scan now", "Scan skipped: Plex is not set up", "/settings"),
             ("error", "Retry scan", "Scan failed: see the server log for details", None),
-            ("notStarted", "Retry scan", "Couldn't start the scan. Too many scan triggers", None),
+            ("notStarted", "Retry scan", "Couldn’t start the scan. Too many scan triggers", None),
             ("lost", "Retry scan", "Lost track of the scan. Refresh to check its status.", None),
         ],
     )
@@ -776,9 +776,9 @@ class TestScan:
                 "",
             ),
             ("stale", "Scan finished in Ns. Refresh the page to see the results.", "success"),
-            ("skipped", "Scan skipped: Plex is not configured", ""),
+            ("skipped", "Scan skipped: Plex is not set up", ""),
             ("error", "Scan failed: see the server log", "error"),
-            ("notStarted", "Couldn't start the scan. Too many scan triggers", "error"),
+            ("notStarted", "Couldn’t start the scan. Too many scan triggers", "error"),
             ("lost", "Lost track of the scan. Refresh to check its status.", "error"),
         ],
     )
@@ -826,7 +826,7 @@ class TestDeleted:
     def test_a_failed_one_says_why_and_can_be_pressed_again(self):
         out = _run("redownloadFails")
         assert (out["text"], out["enabled"]) == ("Radarr is not set up", True)
-        assert out["toast"]["message"] == "Couldn't re-download. Radarr is not set up"
+        assert out["toast"]["message"] == "Couldn’t re-download. Radarr is not set up"
 
     def test_nothing_deleted_yet_says_so(self):
         assert "No deletion history yet" in _run("noDeleted")
