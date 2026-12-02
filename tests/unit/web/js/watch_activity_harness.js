@@ -626,6 +626,19 @@ const scenarios = {
     return seen;
   },
 
+  // The scale at the top of the CPU and memory graphs, for a quiet, a middling and a busy server.
+  async stackScales() {
+    const out = [];
+    for (const [cpu, mem] of [[5, 10], [35, 30], [95, 90]]) {
+      const pts = [];
+      for (let i = 0; i < 31; i++) { const x = point(NOW - 60 + i * 2, 100 * MB, cpu); x.mem_pct = mem; pts.push(x); }
+      const p = await page({ live: { point: pts[30], live: pts } });
+      await p.open();
+      out.push(p.doc.querySelectorAll('#space-activity .act-res').map((card) => card.querySelector('.act-scale--top').textContent));
+    }
+    return out;
+  },
+
   // With Up not known, no Up scale is shown.
   async noUp() {
     const pts = [];

@@ -199,6 +199,9 @@
   // Steps under 1 MB are whole KB, and none is 1 MB: its half would read "512 KB/s". From
   // there on whole GB, or a half, so no scale reads "1000 MB/s".
   var RATE_STEPS = [500 / KIB, 2, 5, 10, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, KIB, 1.5 * KIB, 2 * KIB, 3 * KIB, 4 * KIB].map(function (x) { return x * MB; });
+  // Whole steps, so the larger graph's four divisions read whole too.
+  var CPU_STEPS = [20, 40, 60, 80, 100];
+  var MEM_STEPS = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024].map(function (x) { return x * GIB; });
   var UP_STEPS = [50 / KIB, 100 / KIB, 250 / KIB, 500 / KIB, 1, 2, 5, 10, 25, 50, 100, 250, 500, 750, KIB, 2 * KIB].map(function (x) { return x * MB; });
   // How far apart time labels may be: the seconds of Live need more room than "14:00".
   var TICKS = [10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400];
@@ -410,6 +413,8 @@
       });
       var yTotal = function (p) { return y(m.total(p)); };
       this.path('total', this.gStack, 'act-ln act-ln--total').setAttribute('d', pathOf(runsOf(done, m.total, m.gap), x, yTotal));
+      if (!fresh) this.rescale(this.gStack, this.max, m.max, h);
+      this.max = m.max;
       this.marks = [{ cls: '', get: m.total, y: yTotal }];
       var parts = this.opts.big ? 4 : 2;
       lines = [];
@@ -667,7 +672,13 @@
       return { id: a.id, cls: 'act-c--' + a.id, get: function (p) { return app(p, a.id, i); } };
     }).concat([{ id: 'else', cls: 'act-c--other', get: function (p) { return elseOf(p, i); } }]);
     m.total = function (p) { return whole(p, i); };
-    m.max = i === 0 ? 100 : memTotal() || 100;
+    // The scale is the peak in the window, rounded up and held under what there is, so a quiet
+    // server is not drawn as a line on the floor.
+    var hi = highest(m.seen, m.total);
+    var peak = hi ? m.total(hi) : 0;
+    var cap = i === 0 ? 100 : memTotal();
+    var nice = niceMax(peak, i === 1 && cap ? MEM_STEPS : CPU_STEPS);
+    m.max = cap ? Math.min(cap, nice) : nice;
     return m;
   }
 
@@ -888,6 +899,8 @@
     add(n, fig, of);
     add(head, el('span', 'act-res__name', name), n);
     var chart = new Chart(i === 0 ? 'cpu' : 'mem', 'stack', { tip: stackTip, said: say });
+    chart.top = el('span', 'act-scale act-scale--top');
+    chart.box.append(chart.top);
     var grow0 = expandable(chart, name + ' by app');
     var bar = el('div', 'act-bar');
     bar.setAttribute('aria-hidden', 'true');
@@ -1341,6 +1354,10 @@
       ch.draw(m);
       ch.note(wait || c, !wait && !!c);
       said[k] = wait ? wait.replace(/…$/, '') + '.' : summary(m) + (c ? ' ' + c + '.' : '');
+      if (ch.top) {
+        setText(ch.top, k === 'mem' && memTotal() ? gbTick(m.max) : pct(m.max));
+        ch.top.hidden = !!wait;
+      }
       if (k === 'net') {
         setText(N.netMax, scaleRate(m.max));
         setText(N.upMax, scaleRate(m.upMax));
@@ -1555,7 +1572,7 @@
   }
 
   /* Memory up the side of a grown graph, all in GB so its foot reads 0 GB. */
-  function gbTick(b) { var g = b / GIB; return (g >= 10 || g === 0 ? Math.round(g) : g.toFixed(1)) + '\u00a0GB'; }
+  function gbTick(b) { var g = b / GIB; return (g >= 10 || g === Math.round(g) ? Math.round(g) : g.toFixed(1)) + '\u00a0GB'; }
 
   function axisTicks(max, fmt, n) {
     var out = [];
