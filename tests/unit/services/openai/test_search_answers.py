@@ -5,6 +5,7 @@ the time an answer may take; a personal answer keeps no title the person played,
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 
@@ -36,10 +37,11 @@ def _found(item, tmdb_id):
 
 @pytest.fixture
 def model(monkeypatch):
-    sent: dict[str, object] = {"items": [_item(n) for n in NAMES], "prompts": []}
+    sent: dict[str, object] = {"items": [_item(n) for n in NAMES], "prompts": [], "asked": []}
 
-    def ask(prompt, conn, *, secret_key):
+    def ask(prompt, conn, *, secret_key, **kw):
         sent["prompts"].append(prompt)
+        sent["asked"].append(kw)
         return sent["items"]
 
     monkeypatch.setattr(answers, "ask_openai", ask)
@@ -173,6 +175,50 @@ def test_two_failed_checks_end_it_and_with_no_title_it_is_a_failure(model, monke
     assert started == [0, 1]
 
 
+def test_a_down_tmdb_ends_the_run_while_the_model_is_still_answering(model, monkeypatch):
+    monkeypatch.setattr(answers, "CHECKERS", 1)
+    streamed = []
+
+    def ask(prompt, conn, *, on_item, on_event, **kw):
+        for item in model["items"]:
+            on_event()
+            streamed.append(item)
+            on_item(item)
+        return model["items"]
+
+    monkeypatch.setattr(answers, "ask_openai", ask)
+
+    def check(item, at):
+        raise answers.TmdbUnavailable("down")
+
+    _check_with(monkeypatch, check)
+    assert _answer() is None
+    assert len(streamed) == 2
+
+
+def test_a_stop_is_seen_at_any_event_not_only_when_a_title_arrives(model, monkeypatch):
+    stop = threading.Event()
+
+    def ask(prompt, conn, *, on_event, **kw):
+        on_event()
+        stop.set()
+        on_event()
+        raise AssertionError("the call went on after the stop")
+
+    monkeypatch.setattr(answers, "ask_openai", ask)
+    assert _answer(stopped=stop.is_set) is None
+
+
+def test_an_answer_with_titles_but_no_chips_or_heading_says_so_in_the_log(
+    model, monkeypatch, caplog
+):
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    model["items"] = [_item("Film 0")]
+    with caplog.at_level("INFO", logger=answers.logger.name):
+        _answer()
+    assert any("no chips" in r.getMessage() for r in caplog.records)
+
+
 def test_what_the_person_played_is_left_out(model, monkeypatch):
     _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
     found = _answer(Question(text="films I would like", skip=frozenset({("movie", 2)})))
@@ -250,7 +296,7 @@ def test_the_lead_kept_is_given_with_the_whole_reason(model, monkeypatch, reason
     assert title["reason"].startswith(lead or "") and title["reason"].endswith(reason[-8:])
 
 
-def test_forty_titles_are_asked_for_and_thirty_six_kept(model, monkeypatch):
+def test_twenty_four_titles_are_asked_for_with_short_reasons_and_no_more_kept(model, monkeypatch):
     monkeypatch.setattr(answers, "CHECKERS", 1)
     names = [f"Film {n}" for n in range(50)]
     model["items"] = [_item(n) for n in names]
@@ -261,18 +307,19 @@ def test_forty_titles_are_asked_for_and_thirty_six_kept(model, monkeypatch):
         return _found(item, names.index(item["title"]) + 1)
 
     monkeypatch.setattr(answers, "_checked", check)
-    assert [t["title"] for t in _answer()["titles"]] == names[:36]
-    assert "up to 40 titles" in model["prompts"][0]
+    assert [t["title"] for t in _answer()["titles"]] == names[:24]
+    assert "up to 24 titles" in model["prompts"][0]
+    assert "at most 90 characters" in model["prompts"][0]
 
-    # Five of the first forty not real: the rest of the forty are kept, and none past them asked.
+    # Five of the first 24 not real: the rest of the 24 are kept, and none past them asked.
     checked.clear()
     monkeypatch.setattr(
         answers,
         "_checked",
         lambda client, item, q: None if names.index(item["title"]) < 5 else check(client, item, q),
     )
-    assert [t["title"] for t in _answer()["titles"]] == names[5:40]
-    assert checked == names[5:40]
+    assert [t["title"] for t in _answer()["titles"]] == names[5:24]
+    assert checked == names[5:24]
 
 
 def test_with_no_taste_sent_no_because_you_liked_is_kept(model, monkeypatch):
@@ -360,3 +407,118 @@ def test_a_question_that_names_a_title_sends_both_and_asks_for_more_like_it(mode
     before, data = _block(model["prompts"][-1])
     assert (data["question"], data["title"], data["year"]) == ("similar to alibi", ["Alibi"], 2019)
     assert '"title"' in before and '"question"' in before
+
+
+def _streaming(model, monkeypatch, during):
+    """A model that gives its items one by one, calling *during* after each, before it ends."""
+
+    def ask(prompt, conn, *, secret_key, on_item, **kw):
+        model["asked"].append(kw)
+        for at, item in enumerate(model["items"]):
+            on_item(item)
+            during(at)
+        return model["items"]
+
+    monkeypatch.setattr(answers, "ask_openai", ask)
+
+
+def test_titles_are_checked_and_shown_while_the_model_is_still_answering(model, monkeypatch):
+    shown = threading.Event()
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    seen_while_answering: list[int] = []
+
+    def during(at):
+        # The first title is checked and shown before the model has given its second.
+        if at == 0:
+            assert shown.wait(5)
+            seen_while_answering.append(at)
+
+    _streaming(model, monkeypatch, during)
+    found = _answer(found_so_far=lambda titles: shown.set())
+
+    assert seen_while_answering == [0]
+    assert [t["title"] for t in found["titles"]] == NAMES
+
+
+def test_each_title_is_checked_once_though_the_whole_answer_names_it_again(model, monkeypatch):
+    monkeypatch.setattr(answers, "CHECKERS", 1)
+    checked: list[str] = []
+
+    def check(item, at):
+        checked.append(item["title"])
+        return _found(item, at + 1)
+
+    _check_with(monkeypatch, check)
+    _streaming(model, monkeypatch, lambda at: None)
+    assert [t["title"] for t in _answer()["titles"]] == NAMES
+    assert checked == NAMES
+
+
+def test_a_stop_while_the_model_answers_ends_it_with_nothing(model, monkeypatch):
+    stop = threading.Event()
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    _streaming(model, monkeypatch, lambda at: stop.set() if at == 2 else None)
+    assert _answer(stopped=stop.is_set) is None
+
+
+def test_the_model_is_asked_to_think_briefly(model, monkeypatch):
+    _check_with(monkeypatch, lambda item, at: None)
+    _answer()
+    assert model["asked"][-1]["effort"] == "low"
+
+
+def test_a_chip_that_may_not_be_shown_is_logged(model, monkeypatch, caplog):
+    model["items"] = [
+        _item(NAMES[0]),
+        {"kind": "chip", "text": "Funnier"},
+        {"kind": "chip", "text": "A chip far too long to be shown on the page"},
+    ]
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    with caplog.at_level("INFO", logger=answers.__name__):
+        assert _answer()["chips"] == ["Funnier"]
+    assert "A chip far too long" in caplog.text
+
+
+def _stepping_clock(step):
+    """A clock that moves *step* seconds each time it is read, and counts its reads."""
+    reads = [0]
+
+    def clock():
+        reads[0] += 1
+        return reads[0] * step
+
+    return clock, reads
+
+
+def test_a_stop_read_from_the_runs_own_database_does_not_break_the_checks(model, monkeypatch):
+    # A connection may be used only in the thread that made it, as the run's own is.
+    own = sqlite3.connect(":memory:")
+    own.execute("CREATE TABLE run (stopped INTEGER)")
+    own.execute("INSERT INTO run VALUES (0)")
+    _check_with(monkeypatch, lambda item, at: _found(item, at + 1))
+    clock, _reads = _stepping_clock(0.5)
+
+    found = _answer(
+        stopped=lambda: own.execute("SELECT stopped FROM run").fetchone()[0] == 1, clock=clock
+    )
+
+    assert [t["title"] for t in found["titles"]] == NAMES
+
+
+def test_a_check_that_breaks_is_one_that_failed_and_the_wait_does_not_spin(
+    model, monkeypatch, caplog
+):
+    def check(item, at):
+        if at == 0:
+            raise KeyError("id")
+        return _found(item, at + 1)
+
+    _check_with(monkeypatch, check)
+    clock, reads = _stepping_clock(0.01)
+    with caplog.at_level("WARNING", logger=answers.__name__):
+        found = _answer(clock=clock)
+
+    assert [t["title"] for t in found["titles"]] == NAMES[1:]
+    # Waiting on checks that have all ended would read the clock thousands of times.
+    assert reads[0] < 200
+    assert "KeyError" in caplog.text

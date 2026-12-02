@@ -672,6 +672,16 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         resp = client.put("/api/settings", json={"openai_model": "gpt-evil"})
         assert resp.status_code == 422
 
+    @pytest.mark.parametrize(("value", "status"), [("gpt-evil", 422), ("", 200)])
+    def test_put_takes_the_search_model_only_from_the_allowlist_or_empty(
+        self, app_factory, authed_client, conn, value, status
+    ):
+        client = _client(app_factory, authed_client, conn)
+        resp = client.put("/api/settings", json={"openai_search_model": value})
+        assert resp.status_code == status
+        if status == 200:
+            assert client.get("/api/settings").json().get("openai_search_model") == ""
+
     def test_put_with_only_model_change_preserves_existing_api_key(
         self, app_factory, authed_client, conn
     ):

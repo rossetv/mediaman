@@ -29,7 +29,7 @@ from mediaman.services.infra.http.client._request import (
 )
 from mediaman.services.infra.http.dns_pinning import ensure_hook_installed, pin
 from mediaman.services.infra.http.retry import _RETRY_BACKOFFS, dispatch_loop
-from mediaman.services.infra.http.streaming import _read_capped
+from mediaman.services.infra.http.streaming import _read_capped, _read_events
 from mediaman.services.infra.url_safety import resolve_safe_outbound_url
 
 
@@ -134,6 +134,7 @@ class SafeHTTPClient:
         jitter_strategy: Literal["fixed", "full"] = "fixed",
         retryable_statuses: frozenset[int] | None = None,
         retry_transport_error: Callable[[Exception], bool] | None = None,
+        on_event: Callable[[str], None] | None = None,
     ) -> requests.Response:
         """Perform an SSRF-checked POST; no retries unless ``retry=True``.
 
@@ -141,6 +142,10 @@ class SafeHTTPClient:
         thread through to ``dispatch_loop`` so retry-heavy callers (e.g. the
         mailgun POST path) can opt into full-jitter backoff and a narrower
         retry policy without rolling their own retry primitive.
+
+        With *on_event*, a successful answer must be a server-sent event stream:
+        *on_event* is given each event's data as it arrives, and the response
+        returned holds no body.
         """
         return self._request(
             "POST",
@@ -157,6 +162,7 @@ class SafeHTTPClient:
             jitter_strategy=jitter_strategy,
             retryable_statuses=retryable_statuses,
             retry_transport_error=retry_transport_error,
+            on_event=on_event,
         )
 
     def put(
@@ -243,6 +249,7 @@ class SafeHTTPClient:
         jitter_strategy: Literal["fixed", "full"] = "fixed",
         retryable_statuses: frozenset[int] | None = None,
         retry_transport_error: Callable[[Exception], bool] | None = None,
+        on_event: Callable[[str], None] | None = None,
     ) -> requests.Response:
         """Dispatch a single HTTP call with all the safety machinery.
 
@@ -258,6 +265,8 @@ class SafeHTTPClient:
             expected_content_type: When set, the response's ``Content-Type``
                 header must start with this value (case-insensitive,
                 parameter-stripped).  A mismatch raises ``SafeHTTPError``.
+            on_event: When set, a 2xx body is read as server-sent events, each
+                event's data given to it as it arrives.
         """
         ensure_hook_installed()
         url = self._resolve_url(path_or_url)
@@ -292,6 +301,8 @@ class SafeHTTPClient:
             )
 
         def _read_fn(response: requests.Response) -> bytes:
+            if on_event is not None and 200 <= response.status_code < 300:
+                return _read_events(response, cap, on_event)
             return _read_capped(response, cap, expected_content_type=expected_content_type)
 
         ctx = pin(hostname, pinned_ips) if (hostname and pinned_ips) else contextlib.nullcontext()

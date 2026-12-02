@@ -112,6 +112,7 @@ _ADDED_COLUMNS = (
     ("media_items", "episode_keys", "TEXT"),
     ("media_items", "year", "INTEGER"),
     ("watch_progress", "seen_at", "TEXT"),
+    ("watch_progress", "marked_at", "TEXT"),
     ("suggestions", "backdrop_url", "TEXT"),
     ("scheduled_actions", "removed_files", "TEXT"),
     ("admin_users", "role", "TEXT NOT NULL DEFAULT 'admin'"),
@@ -216,6 +217,14 @@ def _fill_first_listed(conn: sqlite3.Connection) -> None:
     )
 
 
+def _fill_marked_at(conn: sqlite3.Connection) -> None:
+    """Take a row that only holds a mark, stored before marks were dated, as marked when seen."""
+    conn.execute(
+        "UPDATE watch_progress SET marked_at = seen_at"
+        " WHERE marked_at IS NULL AND seen_at IS NOT NULL AND updated_at <= '1971'"
+    )
+
+
 def _fill_tried_at(conn: sqlite3.Connection) -> None:
     """Give each download retry stored without the time its last try began the time held of its
     try running, else now, so a later import still gives its tries back."""
@@ -274,6 +283,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _add_missing_columns(conn)
         conn.executescript(_ADDED_INDEXES)
         _fill_first_listed(conn)
+        _fill_marked_at(conn)
         _fill_tried_at(conn)
         _fill_session_ids(conn)
         _take_over_plays(conn)

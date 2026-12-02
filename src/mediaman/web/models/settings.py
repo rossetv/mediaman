@@ -157,6 +157,8 @@ class SettingsUpdate(BaseModel):
     openai_web_search_enabled: bool | None = None
     # Allowlisted model identifier; validated by ``validate_openai_model``.
     openai_model: Annotated[str | None, Field(max_length=32)] = None
+    # The same allowlist, or "" for the main model.
+    openai_search_model: Annotated[str | None, Field(max_length=32)] = None
     ai_questions_per_day: int | None = None
     ai_everyone_per_day: int | None = None
 
@@ -291,7 +293,7 @@ class SettingsUpdate(BaseModel):
             validate_scan_time(v)
         return v
 
-    @field_validator("openai_model", mode="before")
+    @field_validator("openai_model", "openai_search_model", mode="before")
     @classmethod
     def validate_openai_model(cls, v: object) -> object:
         """Restrict ``openai_model`` to the allowlisted identifiers.
@@ -304,12 +306,12 @@ class SettingsUpdate(BaseModel):
         if v is None or v == "":
             return v
         if not isinstance(v, str):
-            raise ValueError("openai_model must be a string")
+            raise ValueError("the model must be a string")
         _reject_crlf(v)
         from mediaman.services.openai.client import OPENAI_MODELS
 
         if v not in OPENAI_MODELS:
-            raise ValueError(f"openai_model must be one of {list(OPENAI_MODELS)}")
+            raise ValueError(f"the model must be one of {list(OPENAI_MODELS)}")
         return v
 
     @field_validator("import_fix_folder", mode="before")

@@ -26,7 +26,9 @@ Return one JSON object and nothing else: {{"items":[{{"phrase":"..."}}]}}"""
 
 def make_phrases(conn: sqlite3.Connection, taste: Taste, *, secret_key: str) -> list[str]:
     """Up to six phrases from *taste*; [] when the model gave too few that may be shown."""
-    items = call_openai(data_block({**taste.fields()}) + "\n" + _RULES, conn, secret_key=secret_key)
+    prompt = data_block({**taste.fields()}) + "\n" + _RULES
+    # Short phrases need little thought, and a long one keeps the person waiting.
+    items = call_openai(prompt, conn, secret_key=secret_key, kind="phrases", effort="low")
     searched = {s.casefold() for s in taste.searches}
     found: dict[str, str] = {}
     for item in items:

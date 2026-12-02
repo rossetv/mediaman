@@ -196,16 +196,13 @@ def phrases_due(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
 
 
 def taste_stamp(conn: sqlite3.Connection, user_id: int, username: str) -> str:
-    """What changes when the person's taste does: a play that counts, a mark, or a rating. A saved
-    position alone changes nothing of it: plays are counted, as every save while playing moves
-    their times."""
+    """What changes when the person says what they think of a title: a rating or a mark. A play
+    changes nothing of it, so an answer is still there when they come back from playing."""
     row = conn.execute(
         "SELECT (SELECT MAX(updated_at) FROM user_ratings WHERE user_id = :id),"
         " (SELECT COUNT(*) FROM user_ratings WHERE user_id = :id),"
-        " (SELECT COUNT(*) FROM watch_progress WHERE username = :name"
-        " AND (credited_at IS NOT NULL OR seen_at IS NOT NULL OR watched = 1)),"
-        " (SELECT COUNT(*) FROM plex_plays WHERE username = :name),"
-        " (SELECT COUNT(*) FROM played_titles WHERE username = :name),"
+        # Only a mark sets marked_at, so playing a marked title leaves the count as it was.
+        " (SELECT COUNT(*) FROM watch_progress WHERE username = :name AND marked_at IS NOT NULL),"
         " (SELECT COUNT(*) FROM user_seen_titles WHERE user_id = :id)",
         {"id": user_id, "name": username},
     ).fetchone()
