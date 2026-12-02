@@ -34,18 +34,24 @@ def test_a_dialog_gives_the_focus_back_to_its_button_as_drawn_since_or_to_the_ti
     assert _run("redrawn") == [["admin-delete", True], ["ttl-title", True]]
 
 
+def _deleted(tmdb: str, path: str) -> dict:
+    return {"taken": ["own", "continue"], "at": "other", "badges": 0, "links": [[tmdb, path]] * 2}
+
+
 def test_a_title_deleted_from_its_page_leaves_the_rows_and_its_other_cards_say_not_in_library() -> (
     None
 ):
-    def want(tmdb: str) -> dict:
-        return {
-            "taken": ["own", "continue"],
-            "at": "other",
-            "badges": 0,
-            "links": [[tmdb, f"/#title={tmdb}"]] * 2,
-        }
+    assert _run("deleted") == {
+        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-tmdb77"),
+        "show-300": _deleted("tmdb-tv-77", "/show/glass-coast-tmdb77"),
+    }
 
-    assert _run("deleted") == {"movie-120": want("tmdb-movie-77"), "show-300": want("tmdb-tv-77")}
+
+def test_a_deleted_title_s_cards_are_found_by_the_title_their_path_names() -> None:
+    assert _run("deletedByPath") == {
+        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-tmdb77"),
+        "show-300": _deleted("tmdb-tv-77", "/show/glass-coast-tmdb77"),
+    }
 
 
 def test_a_title_deleted_after_it_was_closed_leaves_the_page_and_forward_says_it_is_gone() -> None:

@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from mediaman.core.title_path import title_path
 from mediaman.services.arr.state import ACTION_DOWNLOADING, ACTION_QUEUED
 from mediaman.services.media_meta.tmdb import vote_of
 
@@ -31,12 +32,14 @@ def tmdb_image_url(path: object, size: str) -> str | None:
     return f"/api/watch/img/tmdb/{size}/{name}" if _IMAGE_NAME_RE.fullmatch(name) else None
 
 
-def library_href(library_ref: str | None) -> str | None:
-    """The no-script page of a library title ref ("movie-<key>" or "show-<key>")."""
-    if library_ref is None:
+def library_href(
+    library_ref: str | None, title: str = "", *, year: int | None = None, season: int | None = None
+) -> str | None:
+    """The address of a library title ref ("movie-<key>" or "show-<key>"), named by *title*."""
+    if library_ref is None or not library_ref.startswith(("movie-", "show-")):
         return None
-    kind, _, key = library_ref.partition("-")
-    return f"/watch/{kind}/{key}" if kind in ("movie", "show") else None
+    path = title_path(library_ref, title, year=year, season=season)
+    return None if path == "/" else path
 
 
 def discover_card(
@@ -52,6 +55,7 @@ def discover_card(
     download_pct: int | None,
 ) -> dict[str, object]:
     """One card of a discover row, a TMDB search result or a recommendation."""
+    path = title_path(ref, title, year=year, kind=kind)
     return {
         "ref": ref,
         "kind": kind,
@@ -61,7 +65,7 @@ def discover_card(
         "rating": rating,
         "in_library": library_ref is not None,
         "library_ref": library_ref,
-        "href": library_href(library_ref),
+        "href": library_href(library_ref, title, year=year) or (None if path == "/" else path),
         "download_state": download_state,
         "download_pct": (
             download_pct if download_state in (ACTION_QUEUED, ACTION_DOWNLOADING) else None

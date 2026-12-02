@@ -495,7 +495,7 @@ def downloads_coming_up(
                 ),
                 _COMING_DRAWN_WIDTH,
             ),
-            "href": catalog.library_href(ref) or f"/#title={ref}",
+            "href": catalog.library_href(ref, coming.title) or f"/#title={ref}",
             "mine": mine,
         }
         if admin:

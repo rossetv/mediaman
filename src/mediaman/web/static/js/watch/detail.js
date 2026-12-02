@@ -833,7 +833,6 @@
   /* The title left the library: its cards and banner go from the library's rows, and those
      of what can be had lead to it there. The focus goes on from what it was on. */
   function drop(ref) {
-    var path = '/watch/' + ref.replace('-', '/');
     function was(c) { return c && (c.ref === ref || c.openedAs === ref); }
     Object.keys(kept).forEach(function (key) { if (was(kept[key])) delete kept[key]; });
     var mine = was(cur) ? cur : null;
@@ -870,15 +869,15 @@
       var link = card.querySelector('.watch-card__link');
       if (!link || root.contains(card) || card.classList.contains('is-kept') || card.classList.contains('is-gone')) return;
       var own = link.getAttribute('data-title-ref');
-      if (own !== ref && card.getAttribute('data-dismiss-ref') !== ref &&
-          (link.getAttribute('href') || '').split('?')[0] !== path) return;
+      if (own !== ref && card.getAttribute('data-dismiss-ref') !== ref && libraryRef(link.getAttribute('href')) !== ref) return;
       var tmdb = link.getAttribute('data-tmdb-id');
       var there = /^tmdb-/.test(own || '') ? own
         : tmdb ? (/^movie-/.test(ref) ? 'tmdb-movie-' : 'tmdb-tv-') + tmdb : null;
       if (link.hasAttribute('data-in-library') && there) {
         link.removeAttribute('data-in-library');
         link.setAttribute('data-title-ref', there);
-        link.setAttribute('href', '/#title=' + there);
+        address.name(there, cardTitle(link));
+        link.setAttribute('href', address.path('/#title=' + there));
         toArray(card.querySelectorAll('.watch-badge--in, .watch-badge--leaving')).forEach(function (b) { b.remove(); });
         return;
       }
@@ -894,6 +893,15 @@
       mine.origin = null;
       mine.fallback = core.spareFocus();
     }
+  }
+
+  /* The library title ("movie-<key>", "show-<key>") a link's address names, in its path or its
+     old forms; a card the library holds may open as its TMDB title, and is found by this. */
+  function libraryRef(href) {
+    var old = /^\/watch\/(movie|show)\/([0-9]{1,18})(?:\?|$)/.exec(href || '');
+    if (old) return old[1] + '-' + old[2];
+    var at = href ? /#title=((?:movie|show)-[0-9]{1,18})(?:&|$)/.exec(address.plain(href)) : null;
+    return at ? at[1] : null;
   }
 
   /* Out of the search results: its group's heading counts one fewer, and goes with the last. */
@@ -4771,7 +4779,7 @@
   }
 
   function openCard(card) {
-    var season = /[?&]season=([0-9]{1,4})(?:&|$)/.exec(card.getAttribute('href') || '');
+    var season = /(?:[?&]season=|\/season-)([0-9]{1,4})(?:[&?#]|$)/.exec(card.getAttribute('href') || '');
     open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
       why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
   }
