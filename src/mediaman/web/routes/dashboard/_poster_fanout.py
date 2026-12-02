@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from functools import lru_cache
 
@@ -19,6 +20,19 @@ logger = logging.getLogger(__name__)
 # so the page still renders promptly.
 _POSTER_FANOUT_BUDGET_SECONDS = 6.0
 _POSTER_FANOUT_WORKERS = 4
+
+
+# A title's poster, as TMDB last answered, by title: found or not. A deleted title's poster does not
+# change, so the Storage page asks TMDB once and not on every open. A failed look-up is not kept.
+_POSTER_CACHE_SECONDS = 6 * 3600.0
+_POSTER_CACHE_MAX = 500
+_poster_cache: dict[str, tuple[float, str]] = {}
+
+
+def _remember(title: str, url: str) -> None:
+    if len(_poster_cache) >= _POSTER_CACHE_MAX:
+        _poster_cache.pop(next(iter(_poster_cache)))
+    _poster_cache[title] = (time.monotonic() + _POSTER_CACHE_SECONDS, url)
 
 
 @lru_cache(maxsize=1)
@@ -59,18 +73,26 @@ def _fill_tmdb_posters(
     for idx, title in needed:
         unique_titles.setdefault(title, []).append(idx)
 
+    now = time.monotonic()
+    for title in list(unique_titles):
+        kept = _poster_cache.get(title)
+        if kept and kept[0] > now:
+            if kept[1]:
+                for idx in unique_titles[title]:
+                    items[idx]["poster_url"] = kept[1]
+            del unique_titles[title]
+
     if not unique_titles:
         return
 
-    def _lookup(title: str) -> tuple[str, str]:
+    def _lookup(title: str) -> tuple[str, str | None]:
+        """Return the title and its poster URL: "" when TMDB has none, None when it could not say."""
         try:
             best = client.search_multi(title)
         except (SafeHTTPError, requests.RequestException, ValueError):
             logger.debug("dashboard.poster_lookup_failed title=%r", title, exc_info=True)
-            return title, ""
-        if best:
-            return title, tmdb_image_url(best.get("poster_path"), "w92") or ""
-        return title, ""
+            return title, None
+        return title, (tmdb_image_url(best.get("poster_path"), "w92") or "" if best else "")
 
     pool = _get_poster_executor()
     futures = {pool.submit(_lookup, title): title for title in unique_titles}
@@ -80,6 +102,9 @@ def _fill_tmdb_posters(
                 title, url = fut.result()
             except (SafeHTTPError, requests.RequestException, ValueError, CancelledError):
                 continue
+            if url is None:
+                continue
+            _remember(title, url)
             if not url:
                 continue
             for idx in unique_titles.get(title, []):

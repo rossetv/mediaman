@@ -8,7 +8,9 @@ from unittest.mock import MagicMock, patch
 from mediaman.web.routes.dashboard import _poster_fanout
 
 
-def _run(search, titles, budget):
+def _run(search, titles, budget, *, fresh=True):
+    if fresh:
+        _poster_fanout._poster_cache.clear()
     items: list[dict[str, object]] = [{} for _ in titles]
     client = MagicMock()
     client.search_multi.side_effect = search
@@ -61,3 +63,43 @@ def test_a_poster_path_that_is_not_a_tmdb_file_leaves_no_poster():
     items, _ = _run(lambda _t: {"poster_path": "https://evil.example/p.jpg"}, ["a"], 1.0)
 
     assert "poster_url" not in items[0]
+
+
+def test_a_title_looked_up_once_is_not_asked_of_tmdb_again():
+    asked: list[str] = []
+
+    def found(title):
+        asked.append(title)
+        return {"poster_path": "/p.jpg"}
+
+    first, _ = _run(found, ["a"], 1.0)
+    second, _ = _run(found, ["a"], 1.0, fresh=False)
+
+    assert asked == ["a"]
+    assert second[0]["poster_url"] == first[0]["poster_url"]
+
+
+def test_a_title_tmdb_has_no_poster_for_is_not_asked_again_either():
+    asked: list[str] = []
+
+    def none(title):
+        asked.append(title)
+
+    _run(none, ["a"], 1.0)
+    items, _ = _run(none, ["a"], 1.0, fresh=False)
+
+    assert asked == ["a"]
+    assert "poster_url" not in items[0]
+
+
+def test_a_failed_lookup_is_tried_again_next_time():
+    asked: list[str] = []
+
+    def down(title):
+        asked.append(title)
+        raise ValueError("bad reply")
+
+    _run(down, ["a"], 1.0)
+    _run(down, ["a"], 1.0, fresh=False)
+
+    assert asked == ["a", "a"]
