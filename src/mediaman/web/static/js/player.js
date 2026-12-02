@@ -2652,14 +2652,16 @@
   });
   onVideo('seeking', function () {
     /* A jump from where it played; hls.js only nudges. */
-    if (lastTime !== null && Math.abs(video.currentTime - lastTime) > 2) noteActivity();
+    var jumped = lastTime !== null && Math.abs(video.currentTime - lastTime) > 2;
+    if (jumped) noteActivity();
     lastTime = null;
     stopRolling();
     /* What is wanted now may not be what was refused. */
     noneSince = null;
     showNotice();
-    /* A message over a video that can be played is about its end. */
-    if (streamId && !starting) {
+    /* A message over a video that can be played is about its end; a nudge over a stalled one is
+       not the person's, and leaves the card that the video stopped loading up. */
+    if (streamId && !starting && !(lost && lost.stuck && !jumped)) {
       if (lost && lost.over) {
         lost.at = Date.now();
         goOnTrying();
@@ -4243,7 +4245,15 @@
   function playingNow() { return swapping ? wantPlaying : !(video.paused || video.ended); }
 
   onMediaAction('play', function () { if (!playingNow()) togglePlay(true); });
-  onMediaAction('pause', function () { if (playingNow()) togglePlay(true); });
+  onMediaAction('pause', function () {
+    /* The system's Pause, as when another app takes the sound, is no answer to a card. */
+    if (shown(els.message)) {
+      wantPlaying = false;
+      video.pause();
+    } else if (playingNow()) {
+      togglePlay(true);
+    }
+  });
   onMediaAction('seekbackward', function (d) { skip(-((d && d.seekOffset) || SKIP_S)); });
   onMediaAction('seekforward', function (d) { skip((d && d.seekOffset) || SKIP_S); });
   onMediaAction('seekto', function (d) {
