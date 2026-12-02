@@ -4242,7 +4242,7 @@
 
   /* An episode shows its show's poster. */
   function posterSrc() {
-    var key = showHref ? showHref.split('?')[0].split('/').pop() : item.rating_key;
+    var key = item.show_key || item.rating_key;
     return '/api/poster/' + encodeURIComponent(key);
   }
 

@@ -43,15 +43,23 @@ EPISODE = {
         "title": "The Long Coast",
         "subtitle": "S2 · E4",
         "duration_s": 3000.0,
+        "show_key": "77",
     },
     "start_s": 0,
     "back_href": "/watch/show/77",
-    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide"},
-    "show_href": "/watch/show/77",
+    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide", "show_key": "77"},
+    "show_href": "/show/the-long-coast-77/season-2",
     "leaving": None,
     "qualities": quality_rows(
         PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
     ),
+}
+MOVIE = {
+    **EPISODE,
+    "item": {**EPISODE["item"], "show_key": None},
+    "next": None,
+    "show_href": None,
+    "back_href": "/watch/movie/501",
 }
 
 
@@ -1286,10 +1294,11 @@ def _episode(n: int, **changes: Any) -> dict[str, Any]:
             "title": "The Long Coast",
             "subtitle": f"S2 · E{n}",
             "duration_s": 2700.0 + n,
+            "show_key": "77",
         },
-        "next": {"href": f"/watch/play/{501 + n}", "label": f"S2 · E{n + 1}"},
+        "next": {"href": f"/watch/play/{501 + n}", "label": f"S2 · E{n + 1}", "show_key": "77"},
         "back_href": f"/watch/show/77?season={n}",
-        "show_href": f"/watch/show/77?season={n}",
+        "show_href": "/show/the-long-coast-77/season-2",
         **changes,
     }
 
@@ -1596,7 +1605,7 @@ def test_continue_watching_goes_on_in_place(markup, season):
 def test_it_asks_when_nobody_was_there_for_two_hours_and_escape_goes_to_the_details(markup):
     out = run(markup, "ask_hours")
     assert (out["atEnd"], out["afterCountdown"]) == (False, True)
-    assert out["href"] == "/watch/show/77"
+    assert out["href"] == "/show/the-long-coast-77/season-2"
 
 
 def test_a_stream_that_drops_and_comes_back_is_no_sign_of_somebody(markup):
@@ -1746,7 +1755,7 @@ def test_a_menu_fades_at_the_ends_that_have_more(markup):
 def test_the_autoplay_choice_is_kept_and_a_film_has_none(markup, tmp_path_factory):
     out = run(markup, "autoplay_saved", saved={"mediaman.watch.autoplay": "false"})
     assert out == {"checked": "false"}
-    film = _markup(tmp_path_factory, {**EPISODE, "next": None, "show_href": None})
+    film = _markup(tmp_path_factory, MOVIE)
     assert run(film, "autoplay_film") == {"row": False}
 
 
@@ -1818,7 +1827,7 @@ def test_back_after_the_next_episode_steps_through_unless_it_leads_to_another_se
 
 
 def test_a_film_that_ends_on_a_page_that_came_by_a_link_stays_in_the_app(tmp_path_factory) -> None:
-    film = {**EPISODE, "next": None, "show_href": None, "back_href": "/watch/movie/7"}
+    film = {**MOVIE, "back_href": "/watch/movie/7"}
     out = run(_markup(tmp_path_factory, film), "endOfDeepLink")
     assert out == {"through": 0, "at": "/watch/movie/7"}
 
@@ -2436,9 +2445,6 @@ def test_sound_dragged_to_nothing_comes_back_as_loud_as_it_was(markup):
     assert out["saved"]["mediaman.watch.volume"] == "0.7"
     assert out["back"] == {"volume": 0.7, "muted": False, "slider": 0.7, "name": "Mute"}
     assert out["up"] == {"volume": 0.4, "muted": False, "slider": 0.4, "name": "Mute"}
-
-
-MOVIE = {**EPISODE, "next": None, "show_href": None, "back_href": "/watch/movie/501"}
 
 
 @pytest.fixture(scope="module")
