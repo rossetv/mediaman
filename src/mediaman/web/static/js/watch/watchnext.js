@@ -331,7 +331,7 @@
     });
     if (first) note.toggleAttribute('hidden', data.personal !== false || !fresh.length);
     place(fresh, false);
-    if (fresh.length) said.textContent = fresh.length + ' more titles loaded.';
+    if (fresh.length) said.textContent = core.plural(fresh.length, 'more title') + ' loaded.';
     if (data.failed === true) {
       // TMDB failed: more may come, once asked again.
       if (button) removeSkels();
