@@ -210,6 +210,33 @@ class TestMarks:
         assert _seen(users, "e1", "e2", "e3") == ["e1"]
         assert [c.progress.rating_key for c in continue_watching(users, "aoife")] == ["e1"]
 
+    def test_only_a_mark_dates_marked_at_and_unmarking_or_undoing_moves_it(self, users):
+        def marked(*keys):
+            return {
+                r[0]: r[1]
+                for r in users.execute("SELECT rating_key, marked_at FROM watch_progress")
+                if r[0] in keys
+            }
+
+        _save(users, rating_key="played", position=600.0)
+        assert marked("played") == {"played": None}
+
+        changes = _mark(users, "played", "fresh", now=NOON + timedelta(hours=1))
+        stamp = (NOON + timedelta(hours=1)).isoformat()
+        assert marked("played", "fresh") == {"played": stamp, "fresh": stamp}
+
+        _save(users, rating_key="fresh", position=100.0, now=NOON + timedelta(hours=2))
+        assert marked("fresh") == {"fresh": stamp}
+
+        restore_marks(users, "aoife", changes)
+        assert marked("played") == {"played": None}
+
+        _mark(users, "fresh2", now=NOON)
+        undo = unmark_watched(users, "aoife", "movie", "fresh2")
+        assert marked("fresh2") == {"fresh2": None}
+        restore_marks(users, "aoife", undo)
+        assert marked("fresh2") == {"fresh2": NOON.isoformat()}
+
     def test_undoing_an_unmark_brings_the_place_back(self, users):
         _save(users, position=5900.0)
         before = _rows(users)
