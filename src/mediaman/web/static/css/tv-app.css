@@ -112,9 +112,14 @@ html.tv-still.is-app, html.tv-still.is-app * { cursor: none; }
    drawn as the ring's blue, the ring's black and the white, each over both pills' layers below it,
    under the tabs' words. */
 .tva-tabs.has-glide { position: relative; }
+/* A tab's word turns as the shape's edge crosses it, grey while it is half over it, so no part of
+   the word is ever white on the white: dark as the lead reaches it, light once the trail has left. */
 .tva-tabs.has-glide .tva-tab { position: relative;
-  -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1), color .2s cubic-bezier(.2, .8, .2, 1);
-  transition: transform .2s cubic-bezier(.2, .8, .2, 1), color .2s cubic-bezier(.2, .8, .2, 1); }
+  -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1), color .12s linear .03s;
+  transition: transform .2s cubic-bezier(.2, .8, .2, 1), color .12s linear .03s; }
+.tva-tabs.has-glide .tva-tab.is-f {
+  -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1), color .09s linear;
+  transition: transform .2s cubic-bezier(.2, .8, .2, 1), color .09s linear; }
 .tva-tabs.has-glide .tva-tab.is-f { background: none; box-shadow: none; }
 .tva-glide { position: absolute; left: 0; top: 0; opacity: 0; -webkit-transition: opacity .2s cubic-bezier(.2, .8, .2, 1); transition: opacity .2s cubic-bezier(.2, .8, .2, 1); }
 .tva-glide.is-on { opacity: 1; }
@@ -254,8 +259,8 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   .tv-scr.is-out { -webkit-transition: opacity .1s linear; transition: opacity .1s linear; }
   .tva .is-f, .tvx .is-f, .tvx .is-kept { -webkit-transform: none; transform: none; }
   .tva [data-f], .tvx [data-f] { -webkit-transition: none; transition: none; }
-  /* The tabs' focus lights where it goes, without flowing there. */
-  .tva-tabs.has-glide .tva-tab { -webkit-transition: color .15s; transition: color .15s; }
+  /* The tabs' focus lights where it goes, without flowing there, and the words turn with it. */
+  .tva-tabs.has-glide .tva-tab, .tva-tabs.has-glide .tva-tab.is-f { -webkit-transition: none; transition: none; }
   .tva-glide .tva-gl-ring, .tva-glide .tva-gl-gap, .tva-glide .tva-gl-fill { -webkit-transition: none; transition: none; }
   .tva-glide { -webkit-transition-duration: .15s; transition-duration: .15s; }
   .tvx-dim, .tvx-dim.is-out { -webkit-transition-duration: .15s; transition-duration: .15s; }
