@@ -634,9 +634,36 @@ def test_a_title_radarr_no_longer_lists_once_it_answers_is_said_to_be_safe(conn,
     _told_later(conn, root, radarr)
 
     (detail,) = conn.execute(
-        "SELECT detail FROM audit_log WHERE action = 'delete_unmonitored'"
+        "SELECT detail FROM audit_log WHERE action = 'delete_unlisted'"
     ).fetchone()
     assert "will not download it again" in detail
+    assert _late_unmonitors(conn) == []
+
+
+def test_a_radarr_removed_before_it_answered_is_not_said_to_have_answered(conn, root, monkeypatch):
+    _told_later(conn, root, _radarr(root), lambda: _sync(conn, monkeypatch, None))
+
+    assert not conn.execute("SELECT 1 FROM pending_unmonitors").fetchone()
+    assert _skips(conn) == ["m1"]
+    assert not conn.execute(
+        "SELECT 1 FROM audit_log WHERE action IN ('delete_unmonitored', 'delete_unlisted')"
+    ).fetchone()
+
+
+def test_a_warning_worded_by_an_older_version_is_still_closed_once_radarr_answers(
+    conn, root, monkeypatch
+):
+    radarr = _radarr(root)
+
+    _told_later(
+        conn,
+        root,
+        radarr,
+        lambda: monkeypatch.setattr(deletions, "_not_told_yet", lambda row: "reworded"),
+    )
+
+    assert _unmonitored(radarr) == [1]
+    assert _late_unmonitors(conn) == ["m1"]
 
 
 def test_a_title_unmonitored_at_once_has_no_late_line(conn, root):

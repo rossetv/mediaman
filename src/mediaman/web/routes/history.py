@@ -131,6 +131,7 @@ ACTION_BADGE_CLASS = {
     "media_missing": "badge-action-scanned",
     "unmonitor_skipped": "badge-action-scanned",
     "delete_unmonitored": "badge-action-scanned",
+    "delete_unlisted": "badge-action-scanned",
     "library_left_out": "badge-action-deleted",
     "library_disk_unread": "badge-action-deleted",
 }
@@ -153,6 +154,7 @@ ACTION_LABELS = {
     "media_missing": "media missing",
     "unmonitor_skipped": "unmonitor skipped",
     "delete_unmonitored": "unmonitored",
+    "delete_unlisted": "no longer listed",
     "library_left_out": "library not scanned",
     "library_disk_unread": "library scanned anyway",
     "delete_root_unavailable": "delete root unavailable",
