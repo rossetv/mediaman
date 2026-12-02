@@ -2165,6 +2165,8 @@
 
   var avWrap = $('[data-av]');
   var chooser = MM.tracks ? MM.tracks.create({ wraps: [avWrap], opening: openTracks, closed: underTracks, pick: pickTracks, loud: pickLoud }) : null;
+  // Each settings pill swells round the pointer, as the top bar's islands do (core/swell.js).
+  if (MM.swell) MM.dom.qa('.tv-rem__tools .player-pill', root).forEach(function (pill) { MM.swell.attach(pill, { skin: '::before' }); });
 
   /* While it is open what is under it is out of reach, as under the remote's menus. */
   function underTracks(open) {
