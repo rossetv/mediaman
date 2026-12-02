@@ -2410,3 +2410,13 @@ def test_only_the_latest_fifty_titles_heard_of_keep_their_download_state() -> No
     out = _run("downloadStatesCapped")
     assert out["fewer"] != out["more"]
     assert out["more"] == "Download"
+
+
+def test_a_title_just_queued_keeps_its_state_however_many_titles_are_heard_of_after() -> None:
+    assert _run("downloadStatesCapped")["justQueued"] == "Queued"
+
+
+def test_a_card_poster_loading_late_does_not_settle_the_title_before_its_own_picture() -> None:
+    out = _run("growStandInLoadsLate")
+    assert out["waiting"] is None
+    assert out["come"] is not None
