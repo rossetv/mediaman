@@ -320,6 +320,53 @@
     scrolled();
   }
 
+  // Each island swells round what the pointer is on (core/swell.js): the brand, the way back to
+  // Watch or the search field while it is shut, and at the end the item under a mouse, else the
+  // keyboard's, else one whose panel is open below the bar. Never under a sheet or the pane over
+  // the bar, as the page goes, or while the search field has the focus.
+  if (bar && window.MM.swell && window.MutationObserver) swellIn();
+
+  function swellIn() {
+    var html = document.documentElement;
+    var end = bar.querySelector('.nav-end');
+    var search = bar.querySelector('.watch-search');
+    function barred() {
+      var focus = document.activeElement;
+      return html.classList.contains('is-leaving') || html.classList.contains('has-nav-sheet') ||
+        (pane && pane.classList.contains('is-open')) || !!(focus && focus.closest && focus.closest('.watch-search'));
+    }
+    var swells = [];
+    var brand = bar.querySelector('.brand');
+    if (brand) swells.push(window.MM.swell.attach(brand, { skin: '::before', barred: barred }));
+    var back = bar.querySelector('.nav-back');
+    if (back) swells.push(window.MM.swell.attach(back, { barred: barred }));
+    if (search) {
+      swells.push(window.MM.swell.attach(search, {
+        skin: '::before',
+        barred: function () { return barred() || search.classList.contains('is-open'); },
+      }));
+    }
+    if (end) {
+      swells.push(window.MM.swell.attach(end, {
+        // A chip whose slot has closed is no longer in the island.
+        items: function () {
+          return Array.prototype.filter.call(end.querySelectorAll('.space-meter, .dl-chip, .profile-btn'), function (item) {
+            return !item.closest('.dl-chip-slot:not(.is-on)');
+          });
+        },
+        held: function () { return phone.matches ? null : end.querySelector('[aria-expanded="true"]'); },
+        barred: barred,
+      }));
+    }
+    function update() { swells.forEach(function (s) { s.update(); }); }
+    var watch = new window.MutationObserver(update);
+    if (end) watch.observe(end, { attributes: true, subtree: true, attributeFilter: ['aria-expanded', 'class'] });
+    if (search) watch.observe(search, { attributes: true, attributeFilter: ['class'] });
+    watch.observe(html, { attributes: true, attributeFilter: ['class'] });
+    if (pane) watch.observe(pane, { attributes: true, attributeFilter: ['class'] });
+    if (phone.addEventListener) phone.addEventListener('change', update);
+  }
+
   var button = document.querySelector('.profile-btn');
   var name = button.getAttribute('aria-label');
   if (pane) {
@@ -485,7 +532,11 @@
     pop.addEventListener('click', function (e) {
       // The sheet's dim is the box round its panel.
       if (e.target === pop || (e.target.closest && e.target.closest('.dl-pop__close'))) closePop(true);
-      else if (e.target.closest && e.target.closest('a')) closePop(false);
+      else {
+        // A link out to another tab leaves the panel as it is.
+        var followed = e.target.closest && e.target.closest('a');
+        if (followed && followed.getAttribute('target') !== '_blank') closePop(false);
+      }
     });
     // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens the panel over the page.
     document.addEventListener('click', function (e) {
@@ -493,6 +544,19 @@
       if (!link || pop.contains(link) || !plainClick(e)) return;
       e.preventDefault();
       if (popOpen()) closePop(false);
+      // Opened under the Profile pane it would show nothing: the pane goes first, then the panel.
+      // Kept open over unsaved changes, it opens no panel when it shuts later.
+      if (pane && window.MM.you && pane.classList.contains('is-open')) {
+        var later = function () {
+          document.removeEventListener('mm:you-hidden', later);
+          openPop(link);
+        };
+        document.addEventListener('mm:you-hidden', later);
+        window.MM.you.close().then(function (goes) {
+          if (!goes) document.removeEventListener('mm:you-hidden', later);
+        });
+        return;
+      }
       openPop(link);
     });
     document.addEventListener('pointerdown', function (e) {
@@ -510,12 +574,13 @@
     phone.addEventListener('change', function () { closePop(false); });
     // Back brings the page as it was left; the first showing may be one that opened it.
     window.addEventListener('pageshow', function (e) { if (e.persisted) closePop(false); });
-    // The old address of Downloads opens the panel, and leaves the address as the page's own.
-    var asked = /[?&]dl=1(&|$)/.test(window.location.search || '');
+    // The old address of Downloads, /?dl=1, and its own, /downloads, open the panel, and leave the address as the page's own.
+    var onPath = window.location.pathname === '/downloads';
+    var asked = onPath || /[?&]dl=1(&|$)/.test(window.location.search || '');
     if (asked) {
       if (window.history && window.history.replaceState) {
         var rest = (window.location.search || '').slice(1).split('&').filter(function (p) { return p && p !== 'dl=1'; }).join('&');
-        window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + (window.location.hash || ''));
+        window.history.replaceState(window.history.state, '', (onPath ? '/' : window.location.pathname) + (rest ? '?' + rest : '') + (window.location.hash || ''));
       }
       openPop(null);
     }

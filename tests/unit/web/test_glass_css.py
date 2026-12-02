@@ -205,13 +205,25 @@ def test_signing_in_and_out_never_fades_an_element_whose_glass_is_its_before() -
     assert checked
 
 
+GLASS_FILLS = ("var(--g-thin)", "var(--g-regular)", "rgb(var(--g-tint) / max(.94, var(--g-a)))")
+
+
+def _pane_glass(value: str) -> str:
+    """The Profile pane's glass where *value* names it: thicker at the top, over one of the glass fills."""
+    if value != "var(--you-glass)":
+        return value
+    glass = style(".you", YOU)["--you-glass"]
+    top, _, base = glass.rpartition("), ")
+    assert top.startswith("linear-gradient(") and "var(--g-thick)" in top, glass
+    return base
+
+
 @pytest.mark.parametrize(("selector", "sheet", "fill"), SURFACES)
 def test_a_menu_and_a_toast_are_glass_with_the_same_filter_in_every_engine(
     selector: str, sheet: str, fill: str
 ) -> None:
     drawn = style(selector, sheet)
-    solid = "rgb(var(--g-tint) / max(.94, var(--g-a)))"
-    assert drawn[fill] in ("var(--g-thin)", "var(--g-regular)", solid)
+    assert _pane_glass(drawn[fill]) in GLASS_FILLS
     # Safari reads only the prefixed one; a different value would be another material there.
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "var(--g-filter)"
     assert drawn["border-top-color"] == "var(--g-lit)"
@@ -507,7 +519,9 @@ def test_a_panel_and_the_keep_menu_fade_their_own_glass(glass: str, shown: str, 
 def test_while_the_pane_changes_width_its_frame_carries_the_glass_once() -> None:
     assert style(".you.is-sizing .you__panel::before", YOU)["visibility"] == "hidden"
     fill = style(".you__frame-fill", YOU)
-    assert fill["background"] == "var(--g-regular)"
+    # The same glass as the pane's own, top and all, so the step neither lightens nor darkens it.
+    assert fill["background"] == style(".you__panel::before", YOU)["background"]
+    assert _pane_glass(fill["background"]) == "var(--g-regular)"
     assert fill["backdrop-filter"] == fill["-webkit-backdrop-filter"] == "var(--g-filter)"
     # The shadow is the shade's alone, outside the glass's clip, scaled from the side that stays:
     # on the fill it would be clipped and drawn twice, and scaled from the left it would part from

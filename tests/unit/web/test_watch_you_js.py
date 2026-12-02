@@ -423,3 +423,9 @@ def test_on_a_phone_the_open_pane_marks_the_page_for_the_bar_under_it() -> None:
         "back": False,
         "wide": False,
     }
+
+
+def test_close_answers_whether_the_pane_went_or_was_kept_for_unsaved_changes() -> None:
+    out = _run("closeAnswers")
+    assert (out["kept"], out["discarded"], out["clean"], out["shut"]) == (False, True, True, False)
+    assert out["at"] == "/"

@@ -33,17 +33,16 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 /* Where the skip link goes. */
 #main-content { scroll-margin-top: calc(var(--nav-h) - var(--bar-clear, 0px)); }
 
-/* The field stands in the middle and grows over the page: a little under the pointer, wide
-   and tall with the focus. It is drawn at its full size and cut down to the one it has:
+/* The field stands in the middle and grows over the page, wide and tall with the focus; under
+   the pointer its island swells as the bar's others do (core/swell.js). It is drawn at its full size and cut down to the one it has:
    --dl, --dr and --db are what is cut off its left, right and bottom. */
 .wbar .watch-search {
   --ph: 44px;
   --grow: 16px;
   --bl: calc((var(--wopen) - var(--wshut)) / 2);
   --br: var(--bl);
-  --sx: 0px;
-  --dl: max(0px, var(--bl) - var(--sx));
-  --dr: max(0px, var(--br) - var(--sx));
+  --dl: var(--bl);
+  --dr: var(--br);
   --db: var(--grow);
   --dy: calc((var(--grow) - var(--db)) / 2);
   position: absolute;
@@ -57,7 +56,6 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
   border-radius: 28px;
   pointer-events: none;
 }
-@media (hover: hover) { .wbar .watch-search:hover { --sx: 12px; --db: calc(var(--grow) - 4px); } }
 @media (min-width: 1100px) { .wbar .watch-search.is-open { --bl: 0px; --br: 0px; } }
 .wbar .watch-search.is-focus { --db: 0px; }
 .watch-search:focus-within { outline: none; }
@@ -216,7 +214,6 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
     --grow: 0px;
     --bl: 0px;
     --br: 0px;
-    --sx: 0px;
     position: relative;
     flex: none;
     left: auto;

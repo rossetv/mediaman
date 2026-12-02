@@ -107,7 +107,7 @@ def test_the_bar_draws_no_row_of_its_own_and_lets_a_press_between_its_islands_th
     assert "pointer-events: auto" in _of(".nav-glass > *", _outside(css))
 
 
-def test_on_a_phone_the_whole_bar_takes_glass_once_scrolled_and_is_clear_at_the_top() -> None:
+def test_on_a_phone_the_whole_bar_turns_solid_once_scrolled_and_is_clear_at_the_top() -> None:
     phone = _inside(_css(NAV), PHONE)
     layer = _of(".nav-glass::before", phone)
     # The islands' blur, so it is calmed with theirs under a sheet over the whole screen.
@@ -116,9 +116,9 @@ def test_on_a_phone_the_whole_bar_takes_glass_once_scrolled_and_is_clear_at_the_
     assert "opacity: 0" in layer and "pointer-events: none" in layer
     assert "transition: opacity var(--dur) var(--ease-out)" in layer
     assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
-    # The glass tokens, whose own fallbacks turn it solid where no blur is drawn, in every engine.
     assert "-webkit-backdrop-filter: var(--isle-blur)" in layer
-    assert "background: var(--isle)" in layer
+    # Wholly opaque, so no heading passing under it reads through at all.
+    assert "background: var(--g-opaque)" in layer
     # Drawn by a layer of its own: on the bar, a blur would hold what is fixed in it.
     assert "backdrop-filter" not in _of(".nav-glass", phone)
 

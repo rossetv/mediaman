@@ -82,7 +82,8 @@
 .explore-grid.is-held .watch-badge--in { display: none; }
 
 /* The filters go sideways where they do not fit. */
-.explore-filters { display: flex; gap: 12px; margin: 0 calc(-1 * var(--pad)) 24px; padding: 3px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
+/* Room above and below for a bar's swell (core/swell.js), which scrolls and is cut with the row. */
+.explore-filters { position: relative; display: flex; gap: 12px; margin: -5px calc(-1 * var(--pad)) 19px; padding: 8px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
 .explore-filters::-webkit-scrollbar { display: none; }
 .explore-seg { position: relative; display: flex; flex: none; padding: 0 3px; border-radius: var(--r-pill); background: var(--s2); }
 .explore-seg__item { position: relative; height: 44px; padding: 0 16px; border-radius: var(--r-pill); color: var(--t2); font-size: 14px; font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }

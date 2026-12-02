@@ -19,6 +19,8 @@
   align-items: center;
   gap: 16px;
   padding: env(safe-area-inset-top, 0px) var(--pad) 0;
+  /* Nothing in it, an island's swell at the screen's edge among them, makes the page wider. */
+  overflow-x: clip;
   pointer-events: none;
 }
 .nav-glass > * { pointer-events: auto; }
@@ -181,30 +183,28 @@
 .profile-btn > .ico { font-size: 10px; transition: transform var(--dur) var(--ease-out); }
 .profile-btn[aria-expanded="true"] > .ico { transform: rotate(180deg); }
 
-/* A lens of glass grows round the profile button, the storage meter and the download chip under a
-   pointer or the keyboard, and a little past the island's edge, on the search field's spring where
-   it is loaded (_watch_search.css). It grows by a transform, so nothing beside it moves. */
+/* The item lit at the island's end, inside its edge: under a pointer, the keyboard or a press, and
+   while what it opens lies below the bar (not a phone's sheet, nor the pane Watch opens over it).
+   The island swells round it as it lights (core/swell.js). */
 .profile-btn::before,
 .space-meter::before,
 .dl-chip::before {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -5px;
+  inset: 0;
   border-radius: var(--r-pill);
-  background: radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--t1) 16%, transparent), transparent 75%), color-mix(in srgb, var(--isle), var(--t1) 12%);
-  border: 1px solid color-mix(in srgb, var(--t1) 16%, transparent);
-  border-top-color: color-mix(in srgb, var(--t1) 34%, transparent);
-  box-shadow: var(--g-inset), var(--g-shadow);
+  background: radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--t1) 13%, transparent), transparent 75%), color-mix(in srgb, var(--t1) 6%, transparent);
   opacity: 0;
-  transform: scale(.84, .8);
   pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  transition: opacity var(--dur) var(--ease-out);
 }
-.profile-btn[aria-expanded="true"]::before,
 .profile-btn:active::before,
-.space-meter[aria-expanded="true"]::before,
-.space-meter:active::before { opacity: 1; transform: none; }
+.space-meter:active::before { opacity: 1; }
+@media (min-width: 700px) {
+  .nav-glass:not(.wbar) .profile-btn[aria-expanded="true"]::before,
+  .space-meter[aria-expanded="true"]::before { opacity: 1; }
+}
 .profile-ava { transition: transform var(--dur-slow) var(--ease-out); }
 @media (hover: hover) {
   .profile-btn:hover { color: var(--t1); }
@@ -213,7 +213,7 @@
   .profile-btn:hover::before,
   .profile-btn:focus-visible::before,
   .space-meter:hover::before,
-  .space-meter:focus-visible::before { opacity: 1; transform: none; }
+  .space-meter:focus-visible::before { opacity: 1; }
   /* The picture's edge lit. */
   .profile-btn:hover .avatar { outline-color: color-mix(in srgb, var(--t1) 45%, transparent); }
   /* The picture comes forward; the chevron points down. */
@@ -310,14 +310,14 @@
 }
 .dl-chip[aria-expanded="true"],
 .dl-chip.is-ready { color: var(--t1); }
-.dl-chip[aria-expanded="true"]::before,
-.dl-chip:active::before { opacity: 1; transform: none; }
+.dl-chip:active::before { opacity: 1; }
+@media (min-width: 700px) { .dl-chip[aria-expanded="true"]::before { opacity: 1; } }
 .dl-chip:active { transform: scale(.97); }
 .dl-chip:focus-visible { outline-offset: -2px; border-radius: var(--r-pill); }
 @media (hover: hover) {
   .dl-chip:hover { color: var(--t1); }
   .dl-chip:hover::before,
-  .dl-chip:focus-visible::before { opacity: 1; transform: none; }
+  .dl-chip:focus-visible::before { opacity: 1; }
 }
 .dl-chip__icon { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
 .dl-chip.is-ready .dl-chip__icon { display: none; }
@@ -505,6 +505,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
    light runs under them. */
 .dl-pop__row { position: relative; }
 .dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 56px; }
+.dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 96px; }
 .dl-pop__acts { position: absolute; top: 50%; right: 12px; display: flex; gap: 6px; transform: translateY(-50%); }
 .dl-pop__act {
   position: relative;
@@ -740,6 +741,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__hint,
   .dl-pop__who { font-size: 13px; }
   .dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 64px; }
+  .dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 114px; }
   .dl-pop__act { min-width: 44px; height: 44px; font-size: 14px; }
   .dl-pop__act > .ico { font-size: 15px; }
   /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room
@@ -766,7 +768,6 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
   .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
   .dl-chip,
-  .dl-chip::before,
   .dl-chip:active,
   .dl-pop,
   .dl-pop[open],
@@ -781,9 +782,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__act:active { transform: none; }
   .dl-pop__act.is-armed { animation: none; }
   .nav-glass .brand { transition: none; }
-  /* The pill still lights, but nothing grows. */
-  .profile-btn::before,
-  .space-meter::before,
+  /* The item still lights, but nothing grows. */
   .profile-btn:focus-visible .profile-ava { transform: none; }
   .profile-menu,
   .profile-panel,
@@ -882,16 +881,16 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 /* Phones: the brand, then round islands to press. */
 @media (max-width: 699.98px) {
   .nav-glass { gap: 8px; }
-  /* Once the page moves, what scrolls passes close under the islands' words: the whole bar takes
-     the glass, so nothing reads through between or behind them; at the top it is clear again. It
-     is drawn by a layer of its own, as the bar itself holds what is fixed in it. It takes the
-     islands' glass tokens, so it turns solid where they do, and their blur, calmed with theirs. */
+  /* Once the page moves, what scrolls passes close under the islands' words: the whole bar turns
+     solid, so no heading reads through between or behind them, even blurred; at the top it is
+     clear again. It is drawn by a layer of its own, as the bar itself holds what is fixed in it,
+     and takes the islands' blur, calmed with theirs. */
   .nav-glass::before {
     content: "";
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--isle);
+    background: var(--g-opaque);
     -webkit-backdrop-filter: var(--isle-blur);
     backdrop-filter: var(--isle-blur);
     border-bottom: 1px solid var(--g-edge);
