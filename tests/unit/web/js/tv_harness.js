@@ -3787,12 +3787,13 @@ async function onSearch(answers = {}) {
   await t.step(400);
   t.field = () => t.appDoc.querySelector('.tv-search input');
   t.searches = () => t.sent.filter((c) => c.path.indexOf('app/search') === 0).map((c) => c.path);
-  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].map((n) => n.textContent);
+  // What shows: not what is fading out where it stood.
+  t.text = (sel) => [...t.appDoc.querySelectorAll(sel)].filter((n) => !n.closest('.is-leaving')).map((n) => n.textContent);
   t.go = async (...keys) => { for (const k of keys) { t.key(k); await t.step(20); } };
   t.input = async (value) => { t.field().value = value; t.field().listeners.input.forEach((fn) => fn({})); await t.step(5); };
   t.focusedText = () => { const f = t.win.TV.focus.current(); return f && (f.tagName === 'INPUT' ? 'field' : (f.querySelector('.tv-sc-t') || f).textContent); };
   t.note = () => { const n = t.appDoc.querySelector('.tv-s-note'); return n.getAttribute('hidden') === null ? n.textContent : ''; };
-  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr')].map((n) => n.classList.contains('is-stale'));
+  t.stale = () => [...t.appDoc.querySelectorAll('.tv-sr:not(.is-leaving)')].map((n) => n.classList.contains('is-stale'));
   return t;
 }
 const slow = (data, ms) => [200, data, null, ms];

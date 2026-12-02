@@ -3,7 +3,7 @@
 
 .tv-s-left { position: absolute; left: 96px; top: 172px; width: 690px; }
 .tv-s-right { position: absolute; left: 860px; right: 0; top: 160px; bottom: 0; overflow: hidden; }
-.tv-s-results { padding: 12px 0 0 24px;
+.tv-s-results { position: relative; padding: 12px 0 0 24px;
   -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 
 /* ── the field ── */
@@ -56,7 +56,11 @@
 /* Found for other words: dimmed till this search's answer comes. */
 .tv-s-results > .is-stale { opacity: .4; }
 .tv-s-results > .is-past { opacity: 0; }
-.tv-s-note { margin: 0 96px 30px 0; font-size: 30px; line-height: 1.35; color: rgba(255, 255, 255, .74); }
+/* What a new answer replaces fades where it stood, out of the flow, as the new rows rise in. */
+.tv-s-results > .is-leaving { position: absolute; left: 24px; right: 0; pointer-events: none;
+  -webkit-animation: tv-leave .25s cubic-bezier(.4, 0, 1, 1) forwards; animation: tv-leave .25s cubic-bezier(.4, 0, 1, 1) forwards; }
+.tv-s-note { margin: 0 96px 30px 0; font-size: 30px; line-height: 1.35; color: rgba(255, 255, 255, .74);
+  -webkit-animation: tvx-fade .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvx-fade .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 .tv-sr { margin-bottom: 26px; -webkit-animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tv-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 .tv-sr-h { margin: 0 0 18px; font-size: 40px; font-weight: 700; }
 .tv-sr-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
@@ -78,6 +82,8 @@
 
 @-webkit-keyframes tv-rise { from { opacity: 0; -webkit-transform: translateY(24px); } to { opacity: 1; -webkit-transform: none; } }
 @keyframes tv-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@-webkit-keyframes tv-leave { to { opacity: 0; } }
+@keyframes tv-leave { to { opacity: 0; } }
 @-webkit-keyframes tv-think { 50% { opacity: .5; } }
 @keyframes tv-think { 50% { opacity: .5; } }
 
@@ -93,6 +99,8 @@
 @media (prefers-reduced-motion: reduce) {
   .tv-s-results, .tv-s-results > *, .tv-sr-track, .tv-sc-pic { -webkit-transition: none; transition: none; }
   .tv-sr { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
+  .tv-s-results > .is-leaving { -webkit-animation-duration: .15s; animation-duration: .15s; }
+  .tv-s-note { -webkit-animation-duration: .15s; animation-duration: .15s; }
   .tva .tv-k.is-f, .tva .tv-sc.is-f .tv-sc-pic, .tva .tv-ask.is-f, .tva .tv-s-field input.is-f, .tv-k:active { -webkit-transform: none; transform: none; }
   .tv-ask.is-busy .tv-ask-lead { -webkit-animation: none; animation: none; }
 }

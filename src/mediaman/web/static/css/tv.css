@@ -31,6 +31,9 @@ html.tv-page .tva { display: none; }
 .in > div { -webkit-animation: in .5s cubic-bezier(.2, .8, .2, 1); animation: in .5s cubic-bezier(.2, .8, .2, 1); }
 #o > div { -webkit-animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; animation: fade .4s cubic-bezier(.4, 0, 1, 1) forwards; }
 #o .mid, #o .code, #o > .up, #o .ov > div { -webkit-animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; animation: out .25s cubic-bezier(.2, .8, .2, 1) forwards; }
+/* The pairing code's words go before what comes after it is seen: its brand and its heading sit
+   elsewhere than the next page's, and two together read as a double exposure. */
+#o .code { -webkit-animation-duration: .12s; animation-duration: .12s; }
 /* The still-watching card is placed by its transform: it fades alone. */
 #o .stl .mid { -webkit-animation-name: fade; animation-name: fade; }
 @-webkit-keyframes in { from { opacity: 0; } }

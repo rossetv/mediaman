@@ -130,3 +130,33 @@ def test_a_search_that_found_nothing_says_so_where_the_film_database_answered() 
 def test_up_from_any_card_of_the_first_results_row_goes_to_the_search_tab() -> None:
     out = _run("upFromRow")
     assert out["cards"] == 3 and out["where"] == [True, True, True]
+
+
+def test_new_words_keep_the_last_note_dimmed_till_the_answer_replaces_it() -> None:
+    out = _run("noteHeld")
+    said = "Nothing found for “zzz”."
+    assert out["first"] == {"text": said, "stale": False}
+    assert out["waiting"] == {"text": said, "stale": True}
+    assert out["answered"] == {"text": "Nothing found for “zzzz”.", "stale": False}
+    assert out["ghosts"] == 0
+
+
+def test_a_note_the_answer_does_not_replace_fades_out_as_a_copy_where_it_stood() -> None:
+    out = _run("noteFades")
+    assert out["nothing"]["text"] == "Nothing found for “zzz”."
+    assert out["going"] == {"note": {"text": "", "stale": False}, "ghost": "Nothing found for “zzz”.", "top": "0px"}
+    assert out["after"] == 1 and out["errors"] == []
+
+
+def test_rows_an_answer_replaces_fade_out_where_they_stood_and_cannot_be_reached() -> None:
+    out = _run("rowsFade")
+    assert out["going"] == {"count": 1, "reach": [0], "shown": ["Abd"], "kept": True}
+    assert out["after"] == 1 and out["gone"] is True
+    assert out["errors"] == []
+
+
+def test_the_librarys_nothing_with_the_whole_answer_still_to_come_keeps_the_dimmed_note() -> None:
+    out = _run("noteBlink")
+    assert out["near"] == {"text": "Nothing found for “zzz”.", "stale": True}
+    assert out["ghosts"] == 0
+    assert out["answered"] == {"text": "Nothing found for “zzzz”.", "stale": False}

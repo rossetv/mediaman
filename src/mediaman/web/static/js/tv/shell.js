@@ -289,6 +289,9 @@
     if (gone.def && gone.def.leave) gone.def.leave(gone.el);
     if (now || !node.parentNode) { if (node.parentNode) node.parentNode.removeChild(node); }
     else {
+      // What the focus was on stays lit as the layer goes, though the focus has left it.
+      var lit = gone.layer && TV.focus.current();
+      if (lit && gone.layer.contains(lit)) lit.className += ' is-kept';
       node.className += ' is-out';
       setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, DUR_MS);
     }
@@ -366,7 +369,11 @@
     if (backs > 0) { waiting.push(function () { TV.layer(el, opts); }); return; }
     // One that comes late, as an answer to a press, once the app has given the TV up, is not shown.
     if (left || window.MMTV.mode() !== 'idle') return;
+    // Drawn once in its first state, then let go to its resting one, which its CSS moves to as a transition.
+    el.className += ' is-in';
     over.appendChild(el);
+    void el.offsetWidth;
+    el.className = el.className.replace(' is-in', '');
     levels.push({ layer: el, key: opts.key, was: TV.focus.current() });
     entry();
     rescope();
