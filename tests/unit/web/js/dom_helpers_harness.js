@@ -19,6 +19,8 @@ const plural = ctx.MMWatch.core.plural;
 console.log(JSON.stringify({
   minutes: [0, 40, 60, 65, 120].map(dom.minutes),
   rate: [undefined, 850 * 1024, 3 * 1048576, 3.04 * 1048576, 250 * 1048576, 1280 * 1048576].map(dom.rate),
+  leaving: [-1, 0, 1, 5].map(dom.leavingText),
+  leavingShort: [-1, 0, 1, 5].map(dom.leavingShortText),
   day: ['2026-03-03T10:00:00Z', '2025-03-03T10:00:00Z'].map(dom.day),
   dayTime: dom.dayTime('2026-03-03T10:05:00Z'),
   lately: ['2026-12-02T09:30:00Z', '2026-11-30T09:30:00Z', '2026-11-20T09:30:00Z', 'nope'].map(dom.lately),

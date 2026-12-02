@@ -43,9 +43,9 @@ def _item(n: int, state: str, percent: int) -> dict[str, object]:
         ("almost_ready", 100, "importing"),
         ("queued", 0, "queued"),
         ("needs_attention", 0, "needs_attention"),
-        ("stuck", 0, "needs_attention"),
+        ("stuck", 0, "stuck"),
         ("searching", 0, "searching"),
-        ("finding_copy", 0, "searching"),
+        ("finding_copy", 0, "finding_copy"),
         ("ready", 100, None),
     ],
 )
@@ -67,6 +67,8 @@ _SAID = [
     "Needs attention",
     "Looking for a copy",
     "Wanted",
+    "Looking for a copy",
+    "Finding another copy",
     None,
 ]
 
@@ -80,7 +82,7 @@ def _js(scenario: str):
 def test_each_card_on_its_way_is_dimmed_and_says_what_it_is_doing() -> None:
     out = _js("home")
     assert out["said"] == _SAID
-    assert out["dimmed"] == [True, True, True, True, True, True, False]
+    assert out["dimmed"] == [True] * 8 + [False]
     assert out["errors"] == []
 
 
