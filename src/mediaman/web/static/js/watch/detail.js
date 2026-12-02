@@ -331,9 +331,10 @@
       : [{ transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, 0) }, { clipPath: inSight(0, 0), offset: 0.15 }, inCard(box)];
     morph = [
       sheet.animate(frames, { duration: SHRINK_MS, easing: core.token('--ease-push', 'ease-out'), fill: 'forwards' }),
-      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.6 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
+      // Bare glass over the card the moment its words are gone would read as a blank card: it fades as they go.
+      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.25 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
     ].concat(wordParts().map(function (n, i) {
-      return n.animate([{ opacity: said[i] }, { opacity: 0 }], { duration: SHRINK_MS * 0.3, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
+      return n.animate([{ opacity: said[i] }, { opacity: 0 }], { duration: SHRINK_MS * 0.25, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
     }));
     return afterMorph(SHRINK_MS, done);
   }
@@ -365,8 +366,19 @@
     dropGhost();
     stopMorph();
     if (!sheet.animate) return;
+    var g = ghostOf();
+    var ms = core.tokenMs(core.reduceMotion() ? '--dur-fast' : '--dur', 200);
+    fadeIn = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
+    // It holds while the new one comes, so what is behind both never shows through.
+    g.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: ms }).onfinish = function () {
+      if (ghost === g) dropGhost();
+    };
+  }
+
+  /* A still copy of the open title, under it, as *ghost*. */
+  function ghostOf() {
     var g = ghost = el('div', root.className);
-    g.classList.remove('is-entering', 'is-leaving', 'is-aside', 'is-trailer', 'ttl--admin');
+    g.classList.remove('is-entering', 'is-leaving', 'is-aside', 'is-trailer', 'ttl--admin', 'is-growing', 'is-shrinking', 'is-solid');
     g.classList.add('ttl--ghost');
     g.setAttribute('aria-hidden', 'true');
     g.inert = true;
@@ -377,10 +389,27 @@
     var at = root.scrollTop;
     root.before(g);
     g.scrollTop = at;
-    var ms = core.tokenMs(core.reduceMotion() ? '--dur-fast' : '--dur', 200);
-    fadeIn = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
-    // It holds while the new one comes, so what is behind both never shows through.
-    g.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: ms }).onfinish = function () {
+    return g;
+  }
+
+  /* A title still growing gives way to one growing out of another card: a still copy of it, as far as it has
+     got, fades out under the new one, so the page under both never shows bare. */
+  function giveWay() {
+    dropGhost();
+    var now = getComputedStyle(sheet);
+    var said = wordParts().map(function (n) { return getComputedStyle(n).opacity; });
+    var g = ghostOf();
+    var copy = g.firstChild;
+    copy.style.transformOrigin = '0 0';
+    copy.style.transform = now.transform;
+    copy.style.clipPath = now.clipPath;
+    copy.style.opacity = now.opacity;
+    copy.style.animation = 'none';
+    ['.ttl__bar', '.ttl__head', '.ttl__body'].forEach(function (sel, i) {
+      var n = copy.querySelector(sel);
+      if (n) n.style.opacity = said[i];
+    });
+    g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: core.tokenMs('--dur-fast', 150), easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }).onfinish = function () {
       if (ghost === g) dropGhost();
     };
   }
@@ -449,7 +478,7 @@
     var box = (!wasOpen || morph) && opts.grow !== false && canMorph() ? cardBox(opts.origin) : null;
     closeDialogs();
     if (wasOpen && box) {
-      dropGhost();
+      giveWay();
       stopMorph();
     }
     if (wasOpen) {

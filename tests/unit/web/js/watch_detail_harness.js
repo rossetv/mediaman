@@ -4933,8 +4933,15 @@ scenarios.growInterrupted = async () => {
     const first = p.moves()[0];
     await openCard(p, 'show-300');
     const second = p.moves()[1];
-    out.swapped = { title: p.text('#ttl-title'), firstOff: first.cancelled, ghost: !!p.doc.querySelector('.ttl--ghost'),
+    // The first, as it had got to, fades out under the second.
+    const ghost = p.doc.querySelector('.ttl--ghost');
+    const copy = ghost && ghost.querySelector('.ttl__sheet');
+    const away = ghost && p.anims.find((a) => a.node === ghost);
+    out.swapped = { title: p.text('#ttl-title'), firstOff: first.cancelled,
+      ghost: ghost && { transform: copy.style.transform, clip: copy.style.clipPath, to: away && away.frames[away.frames.length - 1].opacity, ms: away && away.o.duration },
       from: second && second.frames[0].transform, growing: p.ttl().classList.contains('is-growing') };
+    if (away) away.onfinish();
+    out.swapped.gone = !p.doc.querySelector('.ttl--ghost');
   } finally { p.end(); }
   p = growing();
   try {
