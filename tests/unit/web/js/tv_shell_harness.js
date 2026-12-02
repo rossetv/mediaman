@@ -422,6 +422,22 @@ scenarios.liftedChips = async () => {
   return { at, errors: t.errors };
 };
 
+// Back pressed while the screen under is still fading out from a push: each look it is given from then.
+scenarios.backWhileGoing = async () => {
+  const t = await opened();
+  await t.go(RIGHT);
+  t.key(OK);
+  await t.step(20);
+  const home = t.appDoc.getElementById('tva-screens').children[0];
+  const was = home.className;
+  const looks = [];
+  let now = home.className;
+  Object.defineProperty(home, 'className', { get: () => now, set(v) { now = v; looks.push(v); } });
+  t.key(BACK);
+  await t.step(400);
+  return { was, looks, top: t.win.TV.screen.top(), focused: t.focused(), errors: t.errors };
+};
+
 scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => {
   process.stdout.write(JSON.stringify(out));
 }, (e) => { console.error(e); process.exit(1); });

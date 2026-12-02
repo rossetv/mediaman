@@ -29,6 +29,7 @@ _OPEN = {
     ("GET", "/unsubscribe"),
     ("POST", "/unsubscribe"),
     ("POST", "/api/tv/device/code"),
+    ("POST", "/api/tv/device/code/drop"),
     ("POST", "/api/tv/device/poll"),
     ("POST", "/api/tv/device/ask"),
     ("POST", "/api/tv/device/unpair"),

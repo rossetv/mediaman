@@ -362,6 +362,8 @@
       asking = false;
       if (status === 200) {
         heard();
+        // Left before it came, by Back, Unpair or a film: it is not shown, and not left to pair anyone.
+        if (token && mode !== 'code') { send('code/drop', got.token, {}, 15000, function () {}); show(); return; }
         var old = pending;
         var fresh = pending = { token: got.token, code: got.code, until: now() + got.expires_in_s * 1000, ranOut: Boolean(ranOut) };
         waitUntil = 0;
@@ -758,7 +760,14 @@
     var was = play;
     play = next;
     if (!next) {
-      if (was) { unload(); dropLettered(); if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle'; hook('end', was); }
+      if (was) {
+        unload(); dropLettered();
+        if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle';
+        // A code for pairing another person, good while a film played over it, is not left behind
+        // once that film ends on the idle page.
+        if (mode === 'idle' && token && pending) { send('code/drop', pending.token, {}, 15000, function () {}); pending = null; }
+        hook('end', was);
+      }
       asked = null;
       retriesOver();
       return;
@@ -1686,8 +1695,8 @@
         if (frames()) { copyPlays(); surroundFailed(); }
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
-      if (counted - (play.played_s || 0) > 60) { breaks = 0; }
-      if (counted - countedAtLoad > 60) starvedAgain = false;
+      // A minute played since the stream was last loaded anew forgives the breaks before it.
+      if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
@@ -2469,10 +2478,16 @@
     var name = which(), from = shown;
     if (name === 'idle' && !parsed && app()) { idleHeld = true; return; }
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
+    var heldAction = buttons[focus] && buttons[focus][1];
     var html = PAGES[name]();
     if (html !== drawn) {
       var kept = name === shown ? focus : (name === 'next' && !endsAt) || (name === 'credits' && !upCard.until) ? 1 : FOCUS[name] || 0;
-      if (FOCUS[name] && FOCUS[shown]) kept = focus;
+      if (FOCUS[name] && FOCUS[shown]) {
+        kept = focus;
+        // A button come or gone beside it (Next episode, as the server learns of one) leaves the
+        // ring on the same action, so that OK does what was in focus.
+        for (var b = 0; b < buttons.length; b++) if (buttons[b][1] === heldAction) kept = b;
+      }
       var before = document.getElementById('ov');
       var was = before ? before.className : '';
       var pausedLine = name === 'play' && shown === 'pause' && document.getElementById('pz');
@@ -2595,12 +2610,21 @@
     if (node) node.style.webkitAnimationDuration = node.style.animationDuration = upLine.left + 's';
   }
 
-  /* Whether one of this page's own screens is up, rather than the idle one the app covers: the
-     app's screens are taken out of the page meanwhile, so that a weak TV draws only the film. */
-  function pageUp(up) {
+  /* The app's screens leave the page once the app has faded out over this page's screen (tv-app.css). */
+  var APP_FADE_MS = 150, pageTimer = null;
+  function pageUp(on) {
+    clearTimeout(pageTimer);
+    if (on) pageTimer = setTimeout(function () { rootClass('tv-page', true); }, APP_FADE_MS);
+    else rootClass('tv-page', false);
+  }
+
+  /* A class on the page's root, on or off. tv-page: one of this page's own screens is up, rather
+     than the idle one the app covers: the app's screens are taken out of the page meanwhile, so
+     that a weak TV draws only the film. */
+  function rootClass(name, on) {
     if (!root) return;
-    var classes = (' ' + (root.className || '') + ' ').replace(' tv-page ', ' ').replace(/^\s+|\s+$/g, '');
-    var want = up ? (classes ? classes + ' ' : '') + 'tv-page' : classes;
+    var classes = (' ' + (root.className || '') + ' ').replace(' ' + name + ' ', ' ').replace(/^\s+|\s+$/g, '');
+    var want = on ? (classes ? classes + ' ' : '') + name : classes;
     if (root.className !== want) root.className = want;
   }
 
@@ -2641,6 +2665,8 @@
     var node = document.getElementById('ov');
     // The panel is over the controls: they go while it is open, so that none shows through it.
     if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (shown === 'pause' ? ' paused' : '') + (tipping ? ' seeking' : '') + (panel ? ' tk-on' : '');
+    // A toast over the player sits above its controls while they show (tv.css).
+    rootClass('tv-ctl', Boolean(node) && !(hidden && shown === 'play') && !panel);
     placeCues();
   }
 
@@ -2732,7 +2758,11 @@
       newCode(false);
     }
     else if (what === 'a') { begin(); }
-    else if (what === 'i') { mode = token ? 'idle' : mode; }
+    else if (what === 'i') {
+      // A code left behind would still pair whoever typed it for its five minutes.
+      if (token && pending) { send('code/drop', pending.token, {}, 15000, function () {}); pending = null; }
+      mode = token ? 'idle' : mode;
+    }
     else if (what === 'u') mode = 'unpair';
     else if (what === 'o') {
       var old = token;
