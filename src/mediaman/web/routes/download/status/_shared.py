@@ -5,7 +5,6 @@ the database.
 from __future__ import annotations
 
 from mediaman.core.format import minutes_left, time_left
-from mediaman.services.arr.fetcher._base import clamp_progress
 
 
 def _timeleft_seconds(timeleft: object) -> int | None:
@@ -65,7 +64,3 @@ def _safe_int(value: object) -> int:
             return 0
         return n if n > 0 else 0
     return 0
-
-
-# The one reckoning of a download's progress, so the title, the page and the mail agree.
-_safe_progress = clamp_progress
