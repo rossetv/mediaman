@@ -47,8 +47,9 @@
   {% block nav_end %}{% endblock %}
   {# A viewer's only while one of their own requests downloads or is looked for; an admin's always
      (nav.js). How far along and how long is left beside the icon; its label and tooltip give the
-     rest. The dot: one needs attention. #}
-  <span class="dl-chip-slot">
+     rest. The dot: one needs attention. An admin's is drawn open from the first frame, so the bar
+     does not shift as the page loads. #}
+  <span class="dl-chip-slot{% if not is_viewer %} is-on{% endif %}">
     <button type="button" class="dl-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="dl-pop" tabindex="-1">
       <span class="dl-chip__icon" aria-hidden="true">
         <svg class="dl-chip__ring" viewBox="0 0 24 24" focusable="false"><circle class="dl-chip__track" cx="12" cy="12" r="10.5"/><circle class="dl-chip__fill" cx="12" cy="12" r="10.5" pathLength="100"/></svg>
