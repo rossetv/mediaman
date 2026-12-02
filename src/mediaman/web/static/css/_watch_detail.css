@@ -72,6 +72,12 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-leaving > * { pointer-events: none; }
 .ttl.is-leaving + .ttl__dim { animation: ttl-fade-out var(--dur) var(--ease-out) both; }
 .ttl.is-leaving .ttl__sheet { animation: ttl-sheet-out var(--dur) var(--ease-out) both; }
+/* Growing out of its card or shrinking back into it (watch/detail.js moves it), it takes presses on itself
+   alone: a card beside it opens its own title. Its way across the page scrolls nothing sideways. */
+.ttl:is(.is-growing, .is-shrinking) { pointer-events: none; overflow-x: hidden; }
+.ttl.is-growing > .ttl__sheet { pointer-events: auto; }
+.ttl.is-entering.is-growing .ttl__sheet,
+.ttl.is-leaving.is-shrinking .ttl__sheet { animation: none; }
 /* Another page takes the place of what is under it: it steps back, and returns the way it went. */
 .ttl.is-aside { pointer-events: none; }
 .ttl.is-aside .ttl__sheet { transform: translateY(14px) scale(.97); opacity: 0; }

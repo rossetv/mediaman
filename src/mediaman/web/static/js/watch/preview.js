@@ -1070,7 +1070,7 @@
       p.link.click(); // its row knows where its card leads: the detail stays, with this title or the next
       return;
     }
-    watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why });
+    watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why, grow: false });
     if (detailOpen()) handOver(p);
   }
 
