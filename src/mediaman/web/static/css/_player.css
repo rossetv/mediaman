@@ -412,20 +412,28 @@
 .player.is-idle .player-skip.is-quiet,
 .player:has([aria-expanded="true"]) .player-skip,
 .player:has(.player-bubble:not([hidden], .is-leaving)) .player-skip { opacity: 0; visibility: hidden; }
-/* Counting down to a skip: the pill fills from its left as the seconds go, and is the Cancel, so
-   the skip glyph goes. Set from the video's own time, a pause holds it. */
-.player-skip-fill {
+/* Counting down to a skip: a line along the pill's foot fills from its left as the seconds go, and
+   the pill is the Cancel, so the skip glyph goes. Set from the video's own time, a pause holds it.
+   Under the words, it never runs through them. */
+.player-skip-fill,
+.player-upnext-fill {
   position: absolute;
-  inset: 4px 0;
-  z-index: -1;
-  border-radius: var(--r-pill);
+  left: 18px;
+  right: 18px;
+  bottom: 7px;
+  height: 3px;
+  border-radius: 2px;
   overflow: hidden;
 }
+.player-skip-fill { background: color-mix(in srgb, var(--bg) 14%, transparent); }
+.player-skip:not(.is-counting) .player-skip-fill,
+.player-upnext:not(.is-counting) .player-upnext-fill { display: none; }
 .player-skip-fill::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
   transform: scaleX(var(--skip-done, 0));
   transform-origin: left;
   transition: transform var(--dur-slow) var(--ease-out);
@@ -433,20 +441,14 @@
 .player-skip.is-counting { font-variant-numeric: tabular-nums; }
 .player-skip.is-counting .ico { display: none; }
 
-/* "Play now" fills as the next-episode countdown runs out. The clip keeps
-   the pill's round ends while the bar inside it scales; light, over the glass of a quiet pill. */
-.player-upnext-fill {
-  position: absolute;
-  inset: 4px 0;
-  z-index: -1;
-  border-radius: var(--r-pill);
-  overflow: hidden;
-}
+/* "Play now" has the same line, light on its glass, filling as the next-episode countdown runs out. */
+.player-upnext-fill { background: color-mix(in srgb, var(--t1) 16%, transparent); }
 .player-upnext-fill::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--t1) 16%, transparent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--t1) 85%, transparent);
   transform: scaleX(0);
   transform-origin: left;
 }
@@ -1267,10 +1269,11 @@
 
 /* What only tells of the stream, as that the original was converted, stands over the controls
    in the middle, where the picture is not covered; every other toast keeps the app's place. With a
-   menu, the chooser or the shortcuts open over the controls, it keeps the app's place too. */
+   menu, the chooser or the shortcuts open over the controls, it keeps the app's place too. It stands
+   over the skip button's row, which a narrow window brings under it. */
 html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.player-notice) {
   top: auto;
-  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 118px);
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 160px);
   left: 50%;
   right: auto;
   transform: translateX(-50%);
