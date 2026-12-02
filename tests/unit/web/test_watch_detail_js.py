@@ -2332,3 +2332,81 @@ def test_a_press_while_a_title_grows_is_answered_at_once() -> None:
         "shrinking": True,
         "growing": False,
     }
+
+
+def test_a_press_while_a_title_moves_opens_only_a_card_and_reaches_nothing_else() -> None:
+    out = _run("pressWhileGrowing")
+    # Over the card beside it, it opens that card's title, grown from that card.
+    assert out["card"] == {
+        "title": "Brightwater",
+        "at": "#title=show-300",
+        "prevented": True,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+    }
+    # On the page behind (a Keep button), the dim or the moving sheet's Close: nothing happens.
+    assert out["elsewhere"] == {
+        "title": "Meridian",
+        "open": True,
+        "at": "#title=tmdb-movie-77",
+        "menu": False,
+    }
+    assert out["settled"] == {"leaving": True}
+    # Shrinking, a card pressed opens its own title, grown from it.
+    assert out["shrinking"] == {
+        "title": "Brightwater",
+        "hidden": False,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+    }
+
+
+def test_a_growing_title_shows_its_words_only_over_whole_glass() -> None:
+    out = _run("growWordsAfterGlass")
+    grow = out["grow"]
+    assert grow["glassWhole"] <= 80
+    assert grow["words"] == 3
+    assert grow["wordsHidden"] == [0, 0, 0]
+    assert grow["wordsStart"] >= grow["glassWhole"]
+    assert grow["solid"] is True
+    shrink = out["shrink"]
+    assert shrink["words"] == 3
+    assert shrink["wordsGone"] <= shrink["glassFrom"]
+
+
+def test_a_title_is_cut_by_the_screen_as_it_grows_and_shrinks() -> None:
+    out = _run("growCutByTheScreen")
+    # Loading, 300 tall at 40 on a 900 screen: its cut reaches the screen's foot and a fifth past it.
+    assert out["grown"] == "rect(-48px 1028px 1040px -48px round 60px)"
+    # Scrolled 181 deep: only what is on the screen, from its top edge, flat and square to the page.
+    assert out["shrink"] == {
+        "transformOrigin": "0 0",
+        "transform": "none",
+        "clipPath": "rect(181px 1028px 1081px -48px round 60px)",
+    }
+
+
+def test_a_title_stepping_aside_for_another_page_never_shrinks() -> None:
+    assert _run("growAsideStepsBack") == {"moved": 1, "aside": True, "shrinking": False}
+
+
+def test_a_title_opened_from_inside_another_fades_rather_than_shrink_into_its_card() -> None:
+    out = _run("growNotIntoAnothersCard")
+    assert out == {"moved": 1, "leaving": True, "shrinking": False, "focus": True}
+
+
+def test_a_slow_title_grows_with_its_cards_poster_till_its_own_picture_comes() -> None:
+    out = _run("growWithTheCardsPoster")
+    card = "/api/poster/77?w=300"
+    assert out["growing"] == {"art": None, "fill": card, "poster": card, "loaded": False}
+    assert out["skel"] is True
+    assert out["come"]["art"] is not None
+    assert (out["come"]["fill"], out["come"]["poster"], out["come"]["loaded"]) == (None, None, True)
+
+
+def test_a_title_opened_from_a_suggestion_row_fades_in() -> None:
+    assert _run("growNotFromARow") == {"moved": 0, "entering": True}
+
+
+def test_only_the_latest_fifty_titles_heard_of_keep_their_download_state() -> None:
+    out = _run("downloadStatesCapped")
+    assert out["fewer"] != out["more"]
+    assert out["more"] == "Download"

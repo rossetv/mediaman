@@ -72,10 +72,12 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-leaving > * { pointer-events: none; }
 .ttl.is-leaving + .ttl__dim { animation: ttl-fade-out var(--dur) var(--ease-out) both; }
 .ttl.is-leaving .ttl__sheet { animation: ttl-sheet-out var(--dur) var(--ease-out) both; }
-/* Growing out of its card or shrinking back into it (watch/detail.js moves it), it takes presses on itself
-   alone: a card beside it opens its own title. Its way across the page scrolls nothing sideways. */
-.ttl:is(.is-growing, .is-shrinking) { pointer-events: none; overflow-x: hidden; }
-.ttl.is-growing > .ttl__sheet { pointer-events: auto; }
+/* Growing out of its card or shrinking back into it (watch/detail.js moves it), it holds every press, so none
+   reaches the page; it lets one on a card through to the card. Its glass, once whole, is pressed where it is
+   drawn, and those under it are not. Its way across the page scrolls nothing sideways. */
+.ttl:is(.is-growing, .is-shrinking) { overflow-x: hidden; }
+.ttl:is(.is-growing, .is-shrinking) > * { pointer-events: none; }
+.ttl:is(.is-growing.is-solid, .is-shrinking) > .ttl__sheet { pointer-events: auto; }
 .ttl.is-entering.is-growing .ttl__sheet,
 .ttl.is-leaving.is-shrinking .ttl__sheet { animation: none; }
 /* Another page takes the place of what is under it: it steps back, and returns the way it went. */
@@ -1158,6 +1160,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .dl-progress .watch-bar--banner::-moz-progress-bar { background: Highlight; }
   .dl-state__fill::-webkit-progress-value { background: Highlight; }
   .dl-state__fill::-moz-progress-bar { background: Highlight; }
+  .dl-state--downloading { border: 1px solid CanvasText; }
 }
 
 /* Reduced motion: the overlay still fades in and out, without moving. */

@@ -17,6 +17,13 @@ Object.defineProperty(Node.prototype, 'hidden', {
   get() { return this.hasAttribute('hidden'); },
   set(v) { if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); },
 });
+/* Listeners taken in the capture phase, for presses that run them as a browser does (press). */
+const capturing = new WeakSet();
+const addListener = Node.prototype.addEventListener;
+Node.prototype.addEventListener = function (t, fn, o) {
+  if (o === true || (o && o.capture)) capturing.add(fn);
+  addListener.call(this, t, fn);
+};
 Node.prototype.removeEventListener = function (t, fn) {
   this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn);
 };
@@ -137,6 +144,11 @@ class APIError extends Error {
 
 function load(opts = {}) {
   const doc = makeDocument();
+  const docAdd = doc.addEventListener;
+  doc.addEventListener = (t, fn, o) => {
+    if (o === true || (o && o.capture)) capturing.add(fn);
+    docAdd(t, fn);
+  };
   const toasts = [];
   const timers = [];
   const gets = [];
@@ -4845,9 +4857,14 @@ function growing(opts = {}) {
     const link = this.parentNode && this.parentNode.getAttribute && this.parentNode.getAttribute('data-title-ref');
     const b = this.classList.contains('watch-card__poster') && boxes[link];
     if (b) return { ...b, right: b.left + b.width, bottom: b.top + b.height };
-    if (this.classList.contains('ttl__sheet')) return { left: 150, top: 40, width: 980, height: 1500, right: 1130, bottom: 1540 };
+    const s = p.sheet;
+    if (this.classList.contains('ttl__sheet')) return { ...s, right: s.left + s.width, bottom: s.top + s.height };
     return { top: 0, bottom: 20, left: 0, right: 20, width: 20, height: 20 };
   };
+  p.sheet = { left: 150, top: 40, width: 980, height: 1500 };
+  // What is under a point, topmost first: the overlay, then what a scenario puts there.
+  p.under = [];
+  p.doc.elementsFromPoint = () => [p.ttl()].concat(p.under);
   p.moves = () => anims.filter((a) => a.node === p.q('.ttl__sheet') && a.frames.some((f) => f.transform !== undefined));
   p.end = () => { delete Node.prototype.animate; delete Node.prototype.getBoundingClientRect; };
   p.run();
@@ -4930,6 +4947,190 @@ scenarios.growInterrupted = async () => {
       shrinking: p.ttl().classList.contains('is-shrinking'), growing: p.ttl().classList.contains('is-growing') };
   } finally { p.end(); }
   return out;
+};
+
+/* A click at *x*,*y* on *target* as a browser runs it: the listeners that capture from the document down,
+   then those that bubble back up, until one stops it. */
+function press(p, target, x = 300, y = 590) {
+  const e = { type: 'click', target, button: 0, detail: 1, clientX: x, clientY: y, defaultPrevented: false, stopped: false,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+  const up = [];
+  for (let a = target; a && a !== p.doc; a = a.parentNode) up.push(a);
+  const run = (listeners, capture) => {
+    (listeners.click || []).filter((fn) => capturing.has(fn) === capture).forEach((fn) => { if (!e.stopped) fn(e); });
+  };
+  [p.doc].concat(up.slice().reverse()).forEach((n) => run(n.listeners, true));
+  up.concat(p.doc).forEach((n) => run(n.listeners, false));
+  return e;
+}
+
+// While a title grows or shrinks, a press on a card in sight opens that card's title, grown from it; any other
+// press, on the moving page or beside it, does nothing; once it has settled, its own buttons answer.
+scenarios.pressWhileGrowing = async () => {
+  const out = {};
+  let p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.under = [p.doc.querySelector('[data-title-ref="show-300"] .watch-card__poster')];
+    const e = press(p, p.ttl());
+    await settle();
+    const regrow = p.moves()[1];
+    out.card = { title: p.text('#ttl-title'), at: p.loc.hash, prevented: e.defaultPrevented, from: regrow && regrow.frames[0].transform };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.under = [p.doc.querySelector('.watch-keep')];
+    const keepMenu = p.doc.getElementById('watch-keep-menu');
+    press(p, p.ttl());
+    press(p, p.q('[data-ttl-close]'));
+    press(p, p.q('.ttl__close'));
+    await settle();
+    out.elsewhere = { title: p.text('#ttl-title'), open: !p.ttl().hidden && !p.ttl().classList.contains('is-leaving'), at: p.loc.hash, menu: !keepMenu.hidden };
+    p.moves()[0].onfinish();
+    press(p, p.q('.ttl__close'));
+    await settle();
+    out.settled = { leaving: p.ttl().classList.contains('is-leaving') };
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.ctx.history.back();
+    await settle();
+    p.under = [p.doc.querySelector('[data-title-ref="show-300"] .watch-card__poster')];
+    press(p, p.ttl());
+    await settle();
+    const regrow = p.moves()[2];
+    out.shrinking = { title: p.text('#ttl-title'), hidden: p.ttl().hidden, from: regrow && regrow.frames[0].transform };
+  } finally { p.end(); }
+  return out;
+};
+
+// The sheet's glass is whole early in the grow and its words come only once it is, so they never lie over the
+// page's own; going back, its words go first and the glass last.
+scenarios.growWordsAfterGlass = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    const sheet = p.q('.ttl__sheet');
+    const parts = ['.ttl__bar', '.ttl__head', '.ttl__body'].map((s) => p.q(s));
+    const fades = (from) => p.anims.slice(from).filter((a) => a.frames[0].opacity !== undefined);
+    // When each is whole, or gone: the end of its last change.
+    const at = (a) => {
+      const f = a.frames;
+      const last = f.findIndex((x, i) => i > 0 && f.slice(i).every((y) => y.opacity === f[f.length - 1].opacity));
+      return (a.o.delay || 0) + a.o.duration * (f[last].offset ?? (last === f.length - 1 ? 1 : 0));
+    };
+    const glass = fades(0).find((a) => a.node === sheet);
+    const words = fades(0).filter((a) => parts.includes(a.node));
+    const grow = { glassWhole: at(glass), words: words.length, wordsHidden: words.map((a) => a.frames[0].opacity),
+      wordsStart: Math.min(...words.map((a) => (a.o.delay || 0))) };
+    if (glass.onfinish) glass.onfinish();
+    grow.solid = p.ttl().classList.contains('is-solid');
+    p.moves()[0].onfinish();
+    const before = p.anims.length;
+    p.ctx.history.back();
+    await settle();
+    const gone = fades(before).filter((a) => parts.includes(a.node));
+    const fade = fades(before).find((a) => a.node === sheet);
+    const held = fade.frames.filter((f) => Number(f.opacity) > 0).pop();
+    return { grow, shrink: { words: gone.length, wordsGone: Math.max(...gone.map(at)), glassFrom: (held.offset ?? 0) * fade.o.duration } };
+  } finally { p.end(); }
+};
+
+// The sheet's cut is set by the screen, not by the sheet as tall as it was at the start: a short sheet still
+// loading grows to its full cut, and one scrolled deep shrinks from what is on the screen alone.
+scenarios.growCutByTheScreen = async () => {
+  const out = {};
+  let p = growing();
+  try {
+    p.sheet.height = 300;
+    await openCard(p, 'tmdb-movie-77');
+    const grow = p.moves()[0];
+    out.grown = grow.frames[grow.frames.length - 1].clipPath;
+  } finally { p.end(); }
+  p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.sheet.top = -181;
+    p.ctx.history.back();
+    await settle();
+    const shrink = p.moves()[1];
+    out.shrink = shrink.frames[0];
+  } finally { p.end(); }
+  return out;
+};
+
+// A title that steps aside for another page goes as it always did: it never shrinks into its card.
+scenarios.growAsideStepsBack = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.ctx.MMWatch.explore.openPerson({ person_id: 9002 });
+    await settle();
+    return { moved: p.moves().length, aside: p.ttl().classList.contains('is-aside'), shrinking: p.ttl().classList.contains('is-shrinking') };
+  } finally { p.end(); }
+};
+
+// A title opened from inside another, with no card of its own, fades as it closes: it does not shrink into the
+// card the first came from, though the focus goes back to that card.
+scenarios.growNotIntoAnothersCard = async () => {
+  const p = growing();
+  try {
+    await openCard(p, 'tmdb-movie-77');
+    p.moves()[0].onfinish();
+    p.ctx.MMWatch.detail.open('show-300');
+    await settle();
+    click(p.doc, p.q('.ttl__close'));
+    await settle();
+    return { moved: p.moves().length, leaving: p.ttl().classList.contains('is-leaving'), shrinking: p.ttl().classList.contains('is-shrinking'),
+      focus: p.doc.activeElement === p.doc.querySelector('[data-title-ref="tmdb-movie-77"]') };
+  } finally { p.end(); }
+};
+
+// A title slow to come grows with its card's poster in the hero, which stays till a picture of its own is in.
+scenarios.growWithTheCardsPoster = async () => {
+  let answer;
+  const p = growing({ routes: { '/api/watch/title/tmdb-movie-77': () => new Promise((r) => { answer = r; }) } });
+  try {
+    const img = build(p.doc, ['img', { src: '/api/poster/77?w=300' }]);
+    Object.assign(img, { complete: true, naturalWidth: 300 });
+    p.doc.querySelector('[data-title-ref="tmdb-movie-77"] .watch-card__poster').appendChild(img);
+    await openCard(p, 'tmdb-movie-77');
+    const growing = hero(p);
+    answer(JSON.parse(JSON.stringify(MOVIE_DL)));
+    await settle();
+    return { growing, skel: p.q('[data-ttl-part="hero-skel"]').hidden, come: hero(p) };
+  } finally { p.end(); }
+};
+
+// A search suggestion row, a strip of words, is no card to grow out of: its title fades in and out as before.
+scenarios.growNotFromARow = async () => {
+  const p = growing();
+  try {
+    const row = build(p.doc, ['button', { class: 'watch-suggestion', 'data-title-ref': 'show-300' }, ['span', { class: 'watch-suggestion__text' }, 'Brightwater']]);
+    p.doc.querySelector('.watch-rows').appendChild(row);
+    click(p.doc, row);
+    await settle();
+    return { moved: p.moves().length, entering: p.ttl().classList.contains('is-entering') };
+  } finally { p.end(); }
+};
+
+// What the page knows of a title's download outlives the title, for the latest fifty titles it heard of.
+scenarios.downloadStatesCapped = async () => {
+  const run = async (others) => {
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL } });
+    p.run();
+    const tell = (ref) => p.doc.dispatchEvent({ type: 'mm:title-changed', detail: { ref, download_state: 'queued' } });
+    tell('tmdb-movie-77');
+    for (let n = 1; n <= others; n += 1) tell('tmdb-movie-' + (1000 + n));
+    await openCard(p, 'tmdb-movie-77');
+    return primary(p) && primary(p).text;
+  };
+  return { fewer: await run(49), more: await run(50) };
 };
 
 scenarios[process.argv[2]]().then((out) => {

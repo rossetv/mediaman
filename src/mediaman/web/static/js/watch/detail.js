@@ -62,6 +62,7 @@
   var GROW_MS = 400;
   var SHRINK_MS = 360;
   var SHADE_PX = 48; // past the sheet's edges, so its shadow is not cut as it lands
+  var SOLID_MS = 60;  // the growing sheet's glass is whole by then, over the page's words, and its own come after
 
   var sheet = root.querySelector('.ttl__sheet');
   var bar = root.querySelector('.ttl__bar');
@@ -258,10 +259,12 @@
     return !!sheet.animate && !core.reduceMotion() && !!window.CSS && CSS.supports('clip-path', 'rect(0px 1px 1px 0px round 1px)');
   }
 
-  /* The box of the card *origin*, its poster where it has one, while it is on the screen; else null. */
+  /* The box of the poster of the card *origin*, while it is on the screen; else null. A row of words (a search
+     suggestion) has none to grow out of. */
   function cardBox(origin) {
     if (!origin || !origin.hasAttribute || !origin.hasAttribute('data-title-ref') || !document.body.contains(origin) || origin.closest('.is-leaving')) return null;
-    var from = origin.querySelector('.watch-card__poster') || origin;
+    var from = origin.querySelector('.watch-card__poster');
+    if (!from) return null;
     var r = from.getBoundingClientRect();
     var x = r.left + r.width / 2;
     var y = r.top + r.height / 2;
@@ -282,44 +285,56 @@
     };
   }
 
-  /* What of the sheet is in sight, *out* px past those of its edges that are; an edge out of sight is cut a fifth
-     of the screen past it, so that cut stays out of sight while the sheet still grows. */
-  function inSight(out) {
+  /* What of the sheet is on the screen, *out* px past those of its edges that are, and *past* px past the
+     screen's top and foot: the screen's, not the sheet's, which grows as its content comes. */
+  function inSight(out, past) {
     var s = sheet.getBoundingClientRect();
     var round = parseFloat(getComputedStyle(sheet).borderTopLeftRadius) || 0;
-    var past = window.innerHeight / 5;
     var top = Math.max(-out, -s.top - past);
-    var bottom = Math.min(s.height + out, window.innerHeight - s.top + past);
+    var bottom = window.innerHeight - s.top + past;
     return 'rect(' + top + 'px ' + (s.width + out) + 'px ' + bottom + 'px ' + -out + 'px round ' + (round + out) + 'px)';
   }
+
+  /* What carries the sheet's words: they show only over its whole glass, never over the page's. */
+  function wordParts() { return [bar, head, body]; }
 
   function grow(box) {
     root.classList.add('is-growing');
     var from = inCard(box);
+    // Cut a fifth of the screen past its top and foot, so that cut stays out of sight while it still moves.
+    var past = window.innerHeight / 5;
+    var glass = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SOLID_MS });
+    var words = { duration: core.tokenMs('--dur-fast', 150), delay: SOLID_MS, easing: core.token('--ease-out', 'ease-out'), fill: 'backwards' };
     morph = [
       // Its edges reach the sheet's a little before it settles, then let its shadow out.
-      sheet.animate([from, { clipPath: inSight(0), offset: 0.85 }, { transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX) }],
+      sheet.animate([from, { clipPath: inSight(0, past), offset: 0.85 }, { transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, past) }],
         { duration: GROW_MS, easing: core.token('--ease-spring', '') || core.token('--ease-out', 'ease-out') }),
-      // Over the card at first, it is whole by the middle of the way.
-      sheet.animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 1 }], { duration: GROW_MS })
-    ];
+      glass
+    ].concat(wordParts().map(function (n) { return n.animate([{ opacity: 0 }, { opacity: 1 }], words); }));
+    var mine = morph;
+    // Whole, it takes presses where it is drawn, over the cards under it.
+    glass.onfinish = function () { if (morph === mine) root.classList.add('is-solid'); };
     afterMorph(GROW_MS, function () {});
   }
 
-  /* Shrink into the card's box *box*, from where a grow still under way has got to; then *done*. */
+  /* Shrink into the card's box *box*, from where a grow still under way has got to; then *done*. Its words go
+     first, its glass last, as the card shows through. */
   function shrink(box, done) {
     var now = morph && getComputedStyle(sheet);
     var from = now ? { transformOrigin: '0 0', transform: now.transform, clipPath: now.clipPath } : null;
     var seen = now ? Number(now.opacity) : 1;
+    var said = wordParts().map(function (n) { return morph ? Number(getComputedStyle(n).opacity) : 1; });
     stopMorph();
     root.classList.add('is-shrinking');
+    // Cut at the screen's edges: only what is on it goes into the card.
     var frames = from ? [from, inCard(box)]
-      : [{ clipPath: inSight(SHADE_PX) }, { clipPath: inSight(0), offset: 0.15 }, inCard(box)];
+      : [{ transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, 0) }, { clipPath: inSight(0, 0), offset: 0.15 }, inCard(box)];
     morph = [
       sheet.animate(frames, { duration: SHRINK_MS, easing: core.token('--ease-push', 'ease-out'), fill: 'forwards' }),
-      // Whole till it is nearly the card's size, then the card shows through it.
-      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.5 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
-    ];
+      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.6 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
+    ].concat(wordParts().map(function (n, i) {
+      return n.animate([{ opacity: said[i] }, { opacity: 0 }], { duration: SHRINK_MS * 0.3, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
+    }));
     return afterMorph(SHRINK_MS, done);
   }
 
@@ -341,7 +356,7 @@
   function stopMorph() {
     if (morph) morph.forEach(function (a) { a.cancel(); });
     morph = null;
-    root.classList.remove('is-growing', 'is-shrinking');
+    root.classList.remove('is-growing', 'is-shrinking', 'is-solid');
   }
 
   /* One title takes another's place in the open sheet: the new one fades in over a still copy of
@@ -451,6 +466,7 @@
     }
     closeTrailer(false);
     renderLoading();
+    if (box) standIn(cur.origin);
     if (!wasOpen) show(cur.origin, box);
     else if (box) grow(box);
     // The overlay is the scroller and keeps its offset across closes.
@@ -463,6 +479,7 @@
     return {
       ref: ref,
       origin: opts.origin || origin,
+      card: opts.origin || null, // its own, that it shrinks back into: not the one of the title it was opened from
       // Not out yet, so Radarr or Sonarr only waits for it: true, false, null while asked, undefined till then.
       soon: undefined,
       title: opts.title || '',
@@ -644,6 +661,7 @@
   function letGo() {
     Object.keys(kept).map(function (ref) { return kept[ref]; }).concat(cur || []).forEach(function (c) {
       if (c.origin && !document.body.contains(c.origin)) c.origin = null;
+      if (c.card && !document.body.contains(c.card)) c.card = null;
     });
   }
 
@@ -758,7 +776,7 @@
     if (inSheet && !inSheet.classList.contains('is-on')) to = core.spareFocus();
     var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
     // Back into the card it came from, where that is in sight; one pulled down goes on down.
-    var box = !aside && !flicked && to && to === origin && canMorph() ? cardBox(origin) : null;
+    var box = !aside && !flicked && to && to === cur.card && canMorph() ? cardBox(to) : null;
     if (!box) stopMorph();
     var after = function () {
       leaving = null;
@@ -1587,11 +1605,12 @@
 
   /* ── The hero's picture ── */
 
-  function clearPictures() {
+  /* *standing*: a card's poster standing in stays. */
+  function clearPictures(standing) {
     pictures = '';
     trying = false;
     onSettled = null;
-    [art, fill, poster].forEach(function (img) {
+    (standing ? [art] : [art, fill, poster]).forEach(function (img) {
       hide(img, true);
       img.onload = img.onerror = null;
       img.removeAttribute('src');
@@ -1637,14 +1656,27 @@
     onSettled = go;
   }
 
-  /* The first picture that loads and is wide, else the poster as a poster. */
+  /* The poster of the card *card*, loaded already, in the hero of the title growing out of it, till the title's
+     own pictures come. */
+  function standIn(card) {
+    var img = card.querySelector('.watch-card__poster img');
+    var src = img && img.complete && img.naturalWidth && !img.hasAttribute('data-broken') && (img.currentSrc || img.getAttribute('src'));
+    if (src) showPoster(src);
+  }
+
+  /* The first picture that loads and is wide, else the poster as a poster. A card's poster standing in
+     stays till one is on show. */
   function showPictures(d) {
     var wide = widePictures(d);
     var last = safePath(d.poster_url);
     var wanted = wide.concat(last || '').join(' ');
+    var standing = !pictures && !poster.hidden;
     if (wanted === pictures) {
       // None at all: nothing will come to take the skeleton's place.
-      if (!wanted) hide(heroSkel, true);
+      if (!wanted) {
+        if (standing) clearPictures();
+        hide(heroSkel, true);
+      }
       return;
     }
     // The one on show is still the first of them.
@@ -1652,10 +1684,10 @@
       pictures = wanted;
       return;
     }
-    clearPictures();
+    clearPictures(standing);
     pictures = wanted;
     trying = true;
-    hide(heroSkel, false);
+    hide(heroSkel, standing);
     tryNext();
 
     function tryNext() {
@@ -1665,7 +1697,7 @@
       art.onload = function () {
         // Loaded but marked: no wide picture (broken-poster.js).
         if (art.hasAttribute('data-broken')) { tryNext(); return; }
-        hide(heroSkel, true);
+        [heroSkel, fill, poster].forEach(function (n) { hide(n, true); });
         art.classList.add('is-loaded');
         pictureSettled();
       };
@@ -1679,7 +1711,12 @@
   function showPoster(src) {
     hide(art, true);
     hide(heroSkel, true);
-    if (!src) { pictureSettled(); return; }
+    if (!src) {
+      hide(fill, true);
+      hide(poster, true);
+      pictureSettled();
+      return;
+    }
     var left = 2;
     function done() { if (!--left) pictureSettled(); }
     [fill, poster].forEach(function (img) {
@@ -2292,9 +2329,14 @@
 
   /* ── Download ── */
 
+  /* The latest KEPT_MOST are known, the one asked of last the latest. */
   function stateOf(ref) {
-    if (!known[ref]) known[ref] = { state: null, pct: null, sizeDone: '', sizeTotal: '', eta: '', busy: false, error: null, sentAt: 0, tracked: false, title: null, kind: null, year: null };
-    return known[ref];
+    var k = known[ref] || { state: null, pct: null, sizeDone: '', sizeTotal: '', eta: '', busy: false, error: null, sentAt: 0, tracked: false, title: null, kind: null, year: null };
+    delete known[ref];
+    known[ref] = k;
+    var refs = Object.keys(known);
+    if (refs.length > KEPT_MOST) delete known[refs[0]];
+    return k;
   }
 
   /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
@@ -4685,22 +4727,40 @@
     return caption ? caption.textContent.trim() : '';
   }
 
-  document.addEventListener('click', function (e) {
-    var t = e.target;
-    if (!t || !t.closest || e.defaultPrevented) return;
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    var card = t.closest('[data-title-ref]');
-    if (!card || root.contains(card)) return;
+  /* The card of the page that a press on *t* opens the title of, or null. */
+  function cardPressed(t) {
+    var card = t && t.closest && t.closest('[data-title-ref]');
+    if (!card || root.contains(card) || !REF_RE.test(card.getAttribute('data-title-ref'))) return null;
     // A control inside the card (Keep) does its own thing.
     var control = t.closest('button, input, select, textarea, [data-watch-keep]');
-    if (control && control !== card && card.contains(control)) return;
-    var ref = card.getAttribute('data-title-ref');
-    if (!REF_RE.test(ref)) return;
-    e.preventDefault();
+    return control && control !== card && card.contains(control) ? null : card;
+  }
+
+  function openCard(card) {
     var season = /[?&]season=([0-9]{1,4})(?:&|$)/.exec(card.getAttribute('href') || '');
-    open(ref, { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'), why: card.getAttribute('data-ai-why'),
-      season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
+    open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
+      why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var card = cardPressed(e.target);
+    if (!card) return;
+    e.preventDefault();
+    openCard(card);
   });
+
+  /* While the sheet grows or shrinks, a press on it or beside it does nothing and reaches nothing under it, but
+     for one on a card in sight, under the glass while that is still clear: that card's title grows in its place. */
+  root.addEventListener('click', function (e) {
+    if (!morph) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (sheet.contains(e.target) || !document.elementsFromPoint) return;
+    var under = document.elementsFromPoint(e.clientX, e.clientY).filter(function (n) { return !root.contains(n); })[0];
+    var card = cardPressed(under);
+    if (card) openCard(card);
+  }, true);
 
   /* ── Pulled down ── */
 
