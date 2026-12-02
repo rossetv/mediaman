@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from unittest.mock import MagicMock, patch
 
@@ -103,3 +104,31 @@ def test_a_failed_lookup_is_tried_again_next_time():
     _run(down, ["a"], 1.0, fresh=False)
 
     assert asked == ["a", "a"]
+
+
+def test_a_full_cache_takes_titles_from_many_requests_at_once():
+    _poster_fanout._poster_cache.clear()
+    errors: list[BaseException] = []
+    start = threading.Barrier(8)
+
+    def remember(n):
+        start.wait()
+        try:
+            for i in range(3000):
+                _poster_fanout._remember(f"{n}-{i}", "")
+        except Exception as exc:
+            errors.append(exc)
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=remember, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(interval)
+
+    assert errors == []
+    assert len(_poster_fanout._poster_cache) <= _poster_fanout._POSTER_CACHE_MAX

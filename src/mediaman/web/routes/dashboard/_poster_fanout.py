@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from functools import lru_cache
@@ -27,12 +28,15 @@ _POSTER_FANOUT_WORKERS = 4
 _POSTER_CACHE_SECONDS = 6 * 3600.0
 _POSTER_CACHE_MAX = 500
 _poster_cache: dict[str, tuple[float, str]] = {}
+# Requests fill the cache at once, from the pool's threads.
+_poster_cache_lock = threading.Lock()
 
 
 def _remember(title: str, url: str) -> None:
-    if len(_poster_cache) >= _POSTER_CACHE_MAX:
-        _poster_cache.pop(next(iter(_poster_cache)))
-    _poster_cache[title] = (time.monotonic() + _POSTER_CACHE_SECONDS, url)
+    with _poster_cache_lock:
+        if len(_poster_cache) >= _POSTER_CACHE_MAX:
+            _poster_cache.pop(next(iter(_poster_cache)), None)
+        _poster_cache[title] = (time.monotonic() + _POSTER_CACHE_SECONDS, url)
 
 
 @lru_cache(maxsize=1)
