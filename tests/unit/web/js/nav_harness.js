@@ -603,7 +603,7 @@ const scenarios = {
   },
   // The Profile pane's Downloads row shuts the pane, and the panel opens once it is gone.
   dlFromPane() {
-    const pane = { closed: 0, close() { pane.closed += 1; } };
+    const pane = { closed: 0, close() { pane.closed += 1; return Promise.resolve(true); } };
     const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
     p.$('you').classList.add('is-open');
     p.click('dl-link');
@@ -615,22 +615,14 @@ const scenarios = {
     out.panels = p.panel.opened.length;
     return out;
   },
-  // The pane asks first about unsaved changes. Kept (a press on Keep editing, then back in the pane),
-  // a later close opens no panel; let go (a press on Discard alone), it opens once the pane is gone.
-  dlFromPaneAsked({ kept = true } = {}) {
-    const pane = { close() {} };
+  // The pane asks first about unsaved changes. Kept (Keep editing), a later close with no press or
+  // key opens no panel; let go (Discard), the panel opens once the pane is gone.
+  async dlFromPaneAsked({ kept = true } = {}) {
+    const pane = { close: () => Promise.resolve(!kept) };
     const p = page(false, null, false, pane, {}, 'robin', undefined, false, { admin: true });
     p.$('you').classList.add('is-open');
-    p.$('you').appendChild(build(p.doc, ['input', { id: 'field' }]));
     p.click('dl-link');
-    const asked = build(p.doc, ['div', { class: 'ui-confirm-overlay' }, ['button', { id: 'keep' }], ['button', { id: 'discard' }]]);
-    p.doc.body.appendChild(asked);
-    p.fire('pointerdown', p.$(kept ? 'keep' : 'discard'));
-    asked.remove();
-    if (kept) {
-      p.fire('pointerdown', p.$('field'));
-      p.fire('keydown', p.$('field'), { key: 'Escape' });
-    }
+    await null;
     p.$('you').classList.remove('is-open');
     p.fire('mm:you-hidden', null);
     return { open: p.$('dl-pop').hasAttribute('open') };

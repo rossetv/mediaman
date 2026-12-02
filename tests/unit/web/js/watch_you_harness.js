@@ -261,6 +261,22 @@ const scenarios = {
     return { asked, kept, discarded: { at: p.at(), title: p.title(), discarded: state.discarded } };
   },
 
+  // What close() answers: false when Keep editing keeps the pane, true once it goes, false when shut.
+  async closeAnswers() {
+    const { p } = await dirtyEmail();
+    const kept = p.you.close();
+    await p.answer(false);
+    const discarded = p.you.close();
+    await p.answer(true);
+    const plain = open('/');
+    plain.you.go('profile');
+    await plain.settle();
+    const clean = plain.you.close();
+    await plain.settle();
+    const shut = plain.you.close();
+    return { kept: await kept, discarded: await discarded, clean: await clean, shut: await shut, at: p.at() };
+  },
+
   async everyWayOut() {
     const { p, state } = await dirtyEmail({ phone: true });
     const ways = {
