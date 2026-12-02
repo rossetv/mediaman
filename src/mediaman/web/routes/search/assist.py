@@ -44,7 +44,7 @@ from mediaman.web.repository.recommended import fetch_recommendations, group_int
 from mediaman.web.repository.seen_titles import PersonMarks, person_marks
 from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
-from mediaman.web.routes._ids import RowId
+from mediaman.web.routes._ids import TMDB_ID_MAX, RowId
 from mediaman.web.routes.watch.card_marks import CardMarks, card_marks, marked, scored, tmdb_ref
 from mediaman.web.routes.watch.catalog_api import _arr, held_fields
 from mediaman.web.routes.watch.pages import (
@@ -118,7 +118,7 @@ class _NamedTitle(BaseModel):
     """The title a question names, as the page found it."""
 
     model_config = ConfigDict(extra="forbid")
-    tmdb_id: Annotated[int, Field(ge=1, le=9_999_999_999)]
+    tmdb_id: Annotated[int, Field(ge=1, le=TMDB_ID_MAX)]
     kind: Literal["movie", "tv", "show"]
     title: Annotated[str, Field(min_length=1, max_length=repo.PHRASE_MAX)]
 

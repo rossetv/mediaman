@@ -785,6 +785,11 @@ def _tmdb_tv_payload():
 
 
 class TestDetailEndpoint:
+    def test_an_id_past_any_tmdb_id_is_refused_before_tmdb_is_asked(self, authed_client, fake_http):
+        resp = authed_client.get("/api/search/detail/movie/10000000000")
+        assert resp.status_code == 422
+        assert fake_http.calls == []
+
     @patch("mediaman.web.routes.search.detail.fetch_ratings", return_value={})
     def test_an_adult_title_is_not_found(self, _ratings, authed_client, fake_http, fake_response):
         fake_http.default(fake_response(json_data=_tmdb_movie_payload() | {"adult": True}))
