@@ -171,9 +171,10 @@
   function say(s, text) {
     var note = s.note;
     if (!text && note.getAttribute('hidden') === null) {
+      var top = note.offsetTop || 0;
       var copy = element('p', note.className, note.textContent);
       s.right.insertBefore(copy, note);
-      leave(copy, note.offsetTop || 0);
+      leave(copy, top);
     }
     note.classList.remove('is-stale');
     note.textContent = text || '';

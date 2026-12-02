@@ -236,12 +236,16 @@ const scenarios = {
     await t.input('zzz');
     await t.step(800);
     const nothing = t.noteState();
+    // Laid out as one line each, as the results' children stand.
+    const note = t.appDoc.querySelector('.tv-s-note');
+    Object.defineProperty(note, 'offsetTop', { get() { return Array.from(this.parentNode.children).indexOf(this) * 40; } });
+    const stood = note.offsetTop + 'px';
     await t.input('abc');
     await t.step(50);
     const ghost = t.appDoc.querySelector('.tv-s-note.is-leaving');
     const going = { note: t.noteState(), ghost: ghost && ghost.textContent, top: ghost && ghost.style.top };
     await t.step(300);
-    return { nothing, going, after: t.appDoc.querySelectorAll('.tv-s-note').length, errors: t.errors };
+    return { nothing, going, stood, after: t.appDoc.querySelectorAll('.tv-s-note').length, errors: t.errors };
   },
   // Rows an answer replaces fade out where they stood, out of the focus's reach, and are gone after.
   async rowsFade() {
