@@ -19,6 +19,8 @@
   align-items: center;
   gap: 16px;
   padding: env(safe-area-inset-top, 0px) var(--pad) 0;
+  /* Nothing in it, an island's swell at the screen's edge among them, makes the page wider. */
+  overflow-x: clip;
   pointer-events: none;
 }
 .nav-glass > * { pointer-events: auto; }
@@ -227,13 +229,6 @@
   .profile-btn > .ico { display: none; }
   .profile-btn:focus-visible .profile-ava { transform: none; }
 }
-
-/* An island swelling (core/swell.js, _swell.css) gives the swell's outline its own rim and lit top. */
-.nav-end.is-swelled,
-.nav-back.is-swelled { border-color: transparent; box-shadow: var(--g-shadow); }
-.nav-glass .brand.is-swelled::before { border-color: transparent; box-shadow: var(--g-shadow); }
-.nav-glass:not(.is-scrolled) .brand.is-swelled::before { box-shadow: none; }
-.nav-glass.wbar .watch-search.is-swelled::before { border-color: transparent; box-shadow: var(--g-shadow); }
 
 /* Initials on one of six colours, each with at least 4.5:1 under the white letters. */
 .avatar {
@@ -895,7 +890,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: var(--g-solid);
+    background: var(--g-opaque);
     -webkit-backdrop-filter: var(--isle-blur);
     backdrop-filter: var(--isle-blur);
     border-bottom: 1px solid var(--g-edge);
