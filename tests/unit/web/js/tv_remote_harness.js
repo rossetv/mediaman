@@ -1602,7 +1602,7 @@ const scenarios = {
   },
   async failed() {
     const out = {};
-    for (const error of ['unplayable_dolby_vision_5', 'unreachable', 'cut_off', 'not_coming', 'tv']) {
+    for (const error of ['unplayable_dolby_vision_5', 'unreachable', 'cut_off', 'not_coming', 'tv', 'track_unavailable']) {
       const p = await page();
       await p.open();
       p.api.tvs[0].play = aPlay({ state: 'failed', error });
@@ -2047,13 +2047,14 @@ const scenarios = {
     p.api.tvs[0].play.position_s = 1268;
     await p.pass(1000);
     Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
-    await p.pass(1100);
+    // Said once the TV has not picked itself up for a while.
+    await p.pass(13000);
     const card = [p.card(), p.$('[data-card-line]').textContent];
     click(p.doc, p.$('[data-card-actions]').querySelectorAll('button').find((b) => b.textContent === 'Continue watching'));
     await settle();
     const q = await page({ tvs: [aTv({ boot: 'a' })] });
     Object.assign(q.api.tvs[0], { play: null, boot: 'b' });
-    await q.pass(5100);
+    await q.pass(20100);
     const out = { card, sent: p.sent(), bar: q.bar().shown, toasts: q.toasts };
     const same = await page({ tvs: [aTv({ boot: 'a' })] });
     Object.assign(same.api.tvs[0], { play: null });
@@ -2062,6 +2063,52 @@ const scenarios = {
     Object.assign(both.api.tvs[0], { play: null, boot: 'b', last: { ...aPlay(), reason: 'lost' } });
     await both.pass(5100);
     return { ...out, same: same.toasts, both: both.bar().says };
+  },
+  /* mediaman restarts under a play and the TV picks itself up a moment later, or only after a
+     minute: the remote and the bar show it carrying on, and nothing is started over it. */
+  async restartResumes() {
+    const out = {};
+    for (const open of [true, false]) {
+      for (const after of [1000, 60000]) {
+        const p = await page({ tvs: [aTv({ boot: 'a' })] });
+        if (open) await p.open();
+        await p.pass(5100);
+        Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+        await p.pass(5100);
+        const held = { card: p.card(), bar: p.bar().says };
+        await p.pass(after);
+        const waited = { card: p.card(), toasts: p.toasts.slice() };
+        p.api.tvs[0].play = aPlay({ play_id: 'r1', position_s: 1400 });
+        await p.pass(6000);
+        out[(open ? 'open' : 'bar') + after] = {
+          held, waited, card: p.card(), bar: p.bar(), at: p.at(), toasts: p.toasts, sent: p.sent(),
+          playShown: open ? !p.$('[data-play]').closest('[data-ctl]').classList.contains('has-panel') : null,
+        };
+      }
+    }
+    return out;
+  },
+  // Continue watching after a restart plays it as it played: autoplay and subtitles as they were.
+  async restartedAgain() {
+    const p = await page({ tvs: [aTv({ boot: 'a', play: aPlay({ autoplay: false, subtitle: 'off' }) })] });
+    await p.open();
+    await p.pass(1000);
+    Object.assign(p.api.tvs[0], { play: null, boot: 'b' });
+    await p.pass(15000);
+    await p.pressText('Continue watching');
+    const { position_s: at, ...rest } = p.sent()[0];
+    return { ...rest, at };
+  },
+  // A pressed round button gives, and comes back once its ring has spread.
+  async pressReturns() {
+    const p = await page();
+    await p.open();
+    const btn = p.$('[data-play]');
+    const remote = p.$('#tv-remote');
+    remote.listeners.pointerdown.forEach((fn) => fn({ target: btn, pointerType: 'touch' }));
+    const down = btn.classList.contains('is-pressed');
+    (remote.listeners.animationend || []).forEach((fn) => fn({ target: btn, animationName: 'tv-press' }));
+    return { down, after: btn.classList.contains('is-pressed') };
   },
   async openEnded() {
     const marked = (p) => p.doc.querySelectorAll('#tv-remote [data-modal-focus]').filter((n) => !n.hidden).map((n) => n.textContent.trim() || n.getAttribute('aria-label'));
