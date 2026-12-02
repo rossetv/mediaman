@@ -479,6 +479,17 @@ def test_on_a_phone_each_pick_comes_just_before_its_button(
     ]
 
 
+def test_a_section_of_one_pick_gives_it_the_whole_row(env: Environment) -> None:
+    html = env.get_template("newsletter.html").render(**_picks_context(1))
+
+    rows = _pick_rows(html)
+    assert len(rows) == 1
+    (card,) = _cells(rows[0])
+    assert "Pick 0" in card
+    assert card.count('/download/d1"') == 1
+    assert "gap" not in rows[0]
+
+
 def test_a_pick_without_a_poster_shows_its_first_letter_above_its_name(env: Environment) -> None:
     ctx = _picks_context(1)
     ctx["this_week_items"][0] |= {"title": "Dune", "poster_url": ""}
@@ -493,7 +504,7 @@ def test_a_pick_without_a_poster_shows_its_first_letter_above_its_name(env: Envi
 def test_where_a_pick_stands_is_quiet_words_not_a_coloured_button(
     env: Environment, state: str
 ) -> None:
-    ctx = _picks_context(1)
+    ctx = _picks_context(2)
     ctx["this_week_items"][0]["download_state"] = state
 
     html = env.get_template("newsletter.html").render(**ctx)
