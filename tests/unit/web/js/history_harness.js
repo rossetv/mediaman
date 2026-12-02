@@ -908,7 +908,7 @@ const scenarios = {
   kindArrowsReduced: () => scenarios.kindArrows(true),
   /* A 400px row of three 140px pills, the last past its end: the kind picked is scrolled clear of
      the arrows (or, with none, of the fade), and the row keeps its place as its pills are drawn again. */
-  kindPicked: (opts) => {
+  kindPicked: async (opts) => {
     const { reduced, arrows = true, search = '' } = opts || {};
     const rect = Node.prototype.getBoundingClientRect;
     Node.prototype.getBoundingClientRect = function () {
@@ -922,16 +922,27 @@ const scenarios = {
     const scrolled = [];
     g.scrollBy = (o) => scrolled.push(o);
     h.root.querySelectorAll('.hx-kinds-arrow').forEach((b) => Object.defineProperty(b, 'offsetWidth', { get: () => (arrows ? 32 : 0) }));
+    const counted = { options: [{ value: 'kept', label: 'Kept', count: 4 }, { value: 'plays', label: 'Plays', count: 2 }] };
+    // The counts widen the pills, so the row moves once they are in, and only then.
+    const pick = async (v) => {
+      h.pick('action', v);
+      const early = scrolled.splice(0);
+      h.asked[h.asked.length - 1].resolve(page([8], null));
+      await settle();
+      h.kinds[h.kinds.length - 1].resolve(counted);
+      await settle();
+      return { early, then: scrolled.splice(0) };
+    };
     if (search) {
+      h.kinds[0].resolve(counted);
+      await settle();
+      const hidden = scrolled.splice(0);
       h.show(true);
-      return { scrolled };
+      return { hidden, scrolled };
     }
     g.scrollLeft = 50;
-    h.pick('action', 'plays');
-    const out = { scrolled: scrolled.splice(0), kept: g.scrollLeft };
-    h.pick('action', 'kept');
-    out.inView = scrolled;
-    return out;
+    const plays = await pick('plays');
+    return { early: plays.early, scrolled: plays.then, kept: g.scrollLeft, inView: (await pick('kept')).then };
   },
   kindPickedReduced: () => scenarios.kindPicked({ reduced: true }),
   kindPickedTouch: () => scenarios.kindPicked({ arrows: false }),

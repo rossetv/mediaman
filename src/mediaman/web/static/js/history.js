@@ -893,7 +893,8 @@
       groupsBox.scrollLeft = left;
       fillKinds();
       kindEnds();
-      showPicked(true);
+      // Counts still to come widen the pills: the row moves once, as they come.
+      if (counted()) showPicked(true);
       if (had) focusChip('action');
     }
 
@@ -910,8 +911,10 @@
       if (by) groupsBox.scrollBy({ left: Math.round(by), behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
     }
 
+    function counted() { return !!kindCounts && kindCounts.question === query(); }
+
     function fillKinds() {
-      if (!kindCounts || kindCounts.question !== query()) return;
+      if (!counted()) return;
       kindCounts.options.forEach(function (o) {
         var pill = MM.dom.findByAttr(groupsBox, 'data-group', o.value);
         var small = pill && pill.querySelector('small');
@@ -933,7 +936,9 @@
         kindCounts = { question: question, options: res.options };
         fillKinds();
         showPicked(true);
-      }, function () {});
+      }, function () {
+        if (me === kindsAsked) showPicked(true);
+      });
     }
 
     function chips() {
@@ -1473,7 +1478,7 @@
       bindScroll();
       follow();
       near();
-      showPicked(false);
+      if (counted()) showPicked(false);
     });
     document.addEventListener('mm:you-hidden', function (e) {
       if (e.detail && e.detail.group === 'history') closeMenu(false);
