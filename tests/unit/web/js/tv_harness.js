@@ -3446,6 +3446,22 @@ const scenarios = {
     }
     return { asks: asks(t).map((a) => a.what), says: t.says(), reloads };
   },
+  // The player's controls up, the ring moved onto Stop, and then the server says there is a next
+  // episode: the ring stays on Stop, and OK on it stops what plays.
+  async lateNext() {
+    const t = await playing({}, 3000);
+    const label = () => { const m = t.html().match(new RegExp('id="' + t.held() + '">(.*?)</button>')); return m && m[1].replace(/<[^>]+>/g, ''); };
+    t.key(RIGHT);
+    for (let i = 0; i < 8; i += 1) t.key(RIGHT);
+    await t.step(100);
+    const before = label();
+    t.now = { ...t.now, next: NEXT };
+    await t.step(1500);
+    const after = label();
+    t.key(OK);
+    await t.step(1500);
+    return { before, after, asks: asks(t).map((a) => a.what) };
+  },
   // A picture that freezes with no error, and freezes again each time its stream is loaded anew
   // and comes, as where a browser cannot play it on from some point; Plex answers throughout.
   // `what`: 'original', or 'converted'.
