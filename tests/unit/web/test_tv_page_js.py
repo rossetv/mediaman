@@ -655,7 +655,10 @@ def test_a_browser_that_wants_a_key_first_says_so_and_plays_at_it() -> None:
 def test_a_key_first_brings_the_controls_back_and_then_works_them() -> None:
     out = _run("keys")
     assert (out["wakes"], out["pauses"], out["back"]) == ([], ["pause"], 10)
-    assert out["ask"] == {"play_id": "p1", "what": "stop"}
+    ask = out["ask"]
+    assert (ask["play_id"], ask["what"]) == ("p1", "stop")
+    # The stop says where the film was, which the last poll may be seconds behind.
+    assert (ask["report"]["state"], ask["report"]["position_s"]) == ("paused", out["stoppedAt"])
     assert out["active"] is True
 
 
