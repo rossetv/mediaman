@@ -209,9 +209,12 @@
 
   function busy(tv, who) {
     var by = who && who.by;
+    // Those who watch it together are named as one.
+    var all = by ? [by].concat(who.together || []) : [];
+    var names = all.length < 3 ? all.join(' and ') : all[0] + ' and ' + (all.length - 1) + ' others';
     return {
       id: idOf(tv),
-      title: by ? by + ' is watching ' + (who.title || 'something') : 'Someone is watching on this TV',
+      title: by ? names + (all.length > 1 ? ' are' : ' is') + ' watching ' + (who.title || 'something') : 'Someone is watching on this TV',
       line: [by ? 'Play yours instead? Their place is kept, and they can go back to it from their phone.'
         : 'Playing here stops what they’re watching.'],
       take: function () { startTv(tv, true); },

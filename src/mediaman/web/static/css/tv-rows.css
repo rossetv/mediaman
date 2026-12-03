@@ -94,6 +94,10 @@
 .tvc-with img, .tvh-with img { width: 30px; height: 30px; margin: -3px 9px 0 0; border-radius: 50%; vertical-align: middle; }
 .tvc-with.is-plain { padding-left: 16px; }
 .tvc-w .tvc-with { max-width: 396px; }
+/* The app's glass where the TV knows it: its tint and its lit edge, with no blur over what scrolls. */
+@supports (--a: 0) {
+  .tvc-with { line-height: 38px; background: rgba(28, 28, 32, .78); border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-pill); }
+}
 .tvh-with:before { content: '\00b7'; margin: 0 14px; }
 .tvh-with img { margin: -4px 10px 0 0; }
 

@@ -208,7 +208,6 @@ SECURITY_EVENT_LABELS = {
     "tv.play_replaced": "Played over someone else’s title on a TV",
     "tv.together": "Began watching a title together on a TV",
     "tv.together_ended": "Stopped watching a title together on a TV",
-    "tv.together_copied": "Gave earlier episodes to someone watching together",
     "tv.app.play": "Played from a TV",
     "tv.app.viewer": "Picked as who is watching on a TV",
     "tv.app.keep": "Kept from a TV",

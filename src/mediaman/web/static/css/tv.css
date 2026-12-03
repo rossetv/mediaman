@@ -394,6 +394,15 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .av--s:before { width: 56px; height: 56px; line-height: 56px; font-size: 28px; }
 .av--s img { left: 4px; top: 4px; width: 56px; height: 56px; }
 .who { line-height: 68px; color: #dedee0; }
+/* Several who watch it together: each face over the edge of the one before, as one group. */
+.who .av--s + .av--s { margin-left: -36px; }
+.who .av--s { background: #2e2e33; }
+/* Over a film that plays: who watches it, under its title, where there are several. */
+.ov .wg { margin-top: 14px; font-size: 30px; line-height: 52px; color: #e6e6e6; color: rgba(255, 255, 255, .9); text-shadow: 0 1px 12px rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov .wg .av--s { width: 52px; height: 52px; padding: 2px; margin: 0 14px 0 0; }
+.ov .wg .av--s + .av--s { margin-left: -26px; }
+.ov .wg .av--s:before { width: 44px; height: 44px; line-height: 44px; font-size: 20px; }
+.ov .wg .av--s img { left: 2px; top: 2px; width: 44px; height: 44px; }
 @media (prefers-reduced-motion: reduce) {
   html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
   #fr.fr-dark { -webkit-animation: none; animation: none; }

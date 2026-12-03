@@ -50,11 +50,6 @@ def _with(person, tv_id, name, on=True, play_id=None):
     return person.post(f"/api/tvs/{tv_id}/together", json=body)
 
 
-def _copy(person, tv_id, name):
-    body = {"play_id": _tv_of(person, tv_id)["play"]["play_id"], "person": name}
-    return person.post(f"/api/tvs/{tv_id}/together/copy", json=body)
-
-
 def _place(conn, name, key="101"):
     row = get_progress(conn, name, [key]).get(key)
     return None if row is None else row.position_s
@@ -216,7 +211,7 @@ def test_someone_else_on_the_tv_can_say_they_watch_it_too(tv, shared, amy, bob, 
     assert _tv_of(bob, shared)["play"]["joined"] is False
     answer = _with(bob, shared, "bob")
     assert answer.status_code == 200, answer.text
-    assert (answer.json()["tv"]["play"]["joined"], answer.json()["offer"]) == (True, False)
+    assert answer.json()["tv"]["play"]["joined"] is True
     assert _tv_of(amy, shared)["play"]["together"] == ["bob"]
     assert _place(conn, "bob") == 70
 
@@ -324,82 +319,67 @@ def test_ending_it_for_one_who_does_not_watch_it_with_them_ends_nothing_of_their
     assert _events(conn) == before
 
 
-# ── earlier episodes ──
+# ── from then on only ──
 
 
-def _seen(conn, name, *keys):
-    targets = [MarkTarget(key, "8", "9", 2880) for key in keys]
-    mark_watched(conn, name, targets, now_utc())
-
-
-def test_whoever_started_a_show_is_offered_to_give_its_earlier_episodes_and_gives_them(
-    tv, shared, amy, bob, conn
-):
-    _seen(conn, "amy", "501", "502")
+def test_nothing_either_saw_before_is_given_to_the_other_nor_can_be(tv, shared, amy, bob, conn):
+    """What a person saw alone stays theirs: nobody puts history into another's account."""
+    seen = [MarkTarget(key, "8", "9", 2880) for key in ("501", "502")]
+    mark_watched(conn, "amy", seen, now_utc())
     _play(amy, shared, "503")
     tv.poll("playing", 600, 600)
-    assert _with(amy, shared, "bob").json()["offer"] is True
-    assert get_progress(conn, "bob", ["501", "502"]) == {}
-    answer = _copy(amy, shared, "bob")
-    assert answer.status_code == 200 and "copied" not in answer.json()
-    theirs = get_progress(conn, "bob", ["501", "502", "503"])
-    assert [(key, row.watched, row.played) for key, row in sorted(theirs.items())] == [
-        ("501", True, False),
-        ("502", True, False),
-        ("503", False, True),
-    ]
-    credited = (
-        "SELECT count(*) FROM watch_progress WHERE username = 'bob' AND credited_at IS NOT NULL"
-    )
-    assert conn.execute(credited).fetchone()[0] == 0
+    answer = _with(amy, shared, "bob")
+    assert sorted(answer.json()) == ["ok", "tv"]
+    assert sorted(get_progress(conn, "bob", ["501", "502", "503"])) == ["503"]
+    body = {"play_id": _tv_of(amy, shared)["play"]["play_id"], "person": "bob"}
+    assert amy.post(f"/api/tvs/{shared}/together/copy", json=body).status_code in (404, 405)
+    assert sorted(get_progress(conn, "bob", ["501", "502", "503"])) == ["503"]
 
 
-def test_nothing_is_offered_with_nothing_to_give_nor_of_a_film(tv, shared, amy, bob, conn):
-    _play(amy, shared, "503")
-    assert _with(amy, shared, "bob").json()["offer"] is False
-    _command(amy, shared, "stop")
+# ── whose play it is, as one ──
+
+
+def test_the_tv_is_told_everyone_who_watches_what_plays_on_it(tv, shared, amy, bob, person):
+    tv.pair(person("cat"))
     _play(amy, shared)
-    assert _with(amy, shared, "bob").json()["offer"] is False
-    assert _copy(amy, shared, "bob").status_code == 404
-
-
-def test_neither_the_offer_nor_the_gift_tells_what_the_other_has_seen(tv, shared, amy, bob, conn):
-    """What Bob has seen is not Amy's to learn by offering him hers, one episode at a time."""
-    _seen(conn, "amy", "501", "502")
-    _play(amy, shared, "503")
-    unseen = _with(amy, shared, "bob").json()["offer"], _copy(amy, shared, "bob").json()
-    _with(amy, shared, "bob", on=False)
-    # Now Bob has seen them all.
-    seen = _with(amy, shared, "bob").json()["offer"], _copy(amy, shared, "bob").json()
-    assert unseen == seen == (True, seen[1])
-
-
-def test_nobody_takes_anothers_earlier_episodes(tv, shared, amy, bob, conn):
-    _seen(conn, "amy", "501", "502")
-    _play(amy, shared, "503")
-    assert _with(bob, shared, "bob").json()["offer"] is False
-    assert _copy(bob, shared, "bob").status_code == 403
-    assert _copy(bob, shared, "amy").status_code == 404
-    assert get_progress(conn, "bob", ["501", "502"]) == {}
-
-
-def test_earlier_episodes_go_only_to_someone_who_watches_it_too(tv, shared, amy, bob, conn):
-    _seen(conn, "amy", "501")
-    _play(amy, shared, "503")
-    assert _copy(amy, shared, "bob").status_code == 404
-    assert get_progress(conn, "bob", ["501"]) == {}
-
-
-def test_an_episode_the_other_is_part_way_through_keeps_its_place(tv, shared, amy, bob, conn):
-    _seen(conn, "amy", "501", "502")
-    _play(bob, shared, "502")
-    tv.poll("playing", 300, 300)
-    _command(bob, shared, "stop")
-    _play(amy, shared, "503")
+    play = tv.poll()["play"]
+    assert (play["by"], play["together"]) == ("amy", [])
+    # Whom it is asked of is for its person's remote, not the TV.
+    assert "asks" not in play
     _with(amy, shared, "bob")
-    assert _copy(amy, shared, "bob").status_code == 200
-    row = get_progress(conn, "bob", ["502"])["502"]
-    assert (row.position_s, row.watched) == (300, True)
+    assert tv.poll()["play"]["together"] == ["bob"]
+    _with(amy, shared, "cat")
+    assert tv.poll()["play"]["together"] == ["bob", "cat"]
+    _with(amy, shared, "bob", on=False)
+    assert tv.poll()["play"]["together"] == ["cat"]
+
+
+def test_one_who_does_not_watch_it_is_told_all_who_do_and_one_who_does_the_others(
+    tv, shared, amy, bob, person
+):
+    cat = person("cat")
+    tv.pair(cat)
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    theirs = _tv_of(cat, shared)["play"]
+    assert (theirs["by"], theirs["together"], theirs["joined"]) == ("amy", ["bob"], False)
+    his = _tv_of(bob, shared)["play"]
+    assert (his["by"], his["together"], his["joined"]) == ("amy", [], True)
+
+
+def test_playing_over_what_several_watch_names_them_all_but_the_one_who_asks(
+    tv, shared, amy, bob, person
+):
+    cat = person("cat")
+    tv.pair(cat)
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    asked = _play(cat, shared, "102").json()
+    assert (asked["error"], asked["by"], asked["together"]) == ("in_use", "amy", ["bob"])
+    # One of them who plays something else is told of the rest alone.
+    asked = _play(bob, shared, "102").json()
+    assert (asked["error"], asked["by"], asked["together"]) == ("in_use", "amy", [])
 
 
 # ── what the remote is told ──
@@ -441,16 +421,13 @@ def test_the_episode_that_follows_by_itself_asks_nothing_and_is_watched_together
 
 
 def test_each_change_is_written_to_history_once(tv, shared, amy, bob, conn):
-    _seen(conn, "amy", "501")
     _play(amy, shared, "503")
     _with(amy, shared, "bob")
     _with(amy, shared, "bob")
-    _copy(amy, shared, "bob")
     _with(bob, shared, "bob", on=False)
     _with(bob, shared, "bob", on=False)
     assert _events(conn) == [
         ("sec:tv.together", "amy"),
-        ("sec:tv.together_copied", "amy"),
         ("sec:tv.together_ended", "bob"),
     ]
 
