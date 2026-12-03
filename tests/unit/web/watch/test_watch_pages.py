@@ -1226,6 +1226,13 @@ class TestShowTitle:
 
         assert season["watched"] is False
 
+    def test_an_episode_plex_has_no_still_for_is_given_no_picture_address(self, title, plex):
+        plex.episodes["501"][0] = replace(plex.episodes["501"][0], thumb=None)
+
+        body = title("/api/watch/title/show-500").json()
+
+        assert [e["thumb_url"] for e in body["episodes"]] == [None, "/api/watch/thumb/512?w=360"]
+
     def test_episode_states_and_resume_of_the_episode_in_progress(self, title, conn):
         _play(
             conn,
