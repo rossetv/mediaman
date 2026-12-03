@@ -418,7 +418,8 @@
       var go = s.go;
       button(row, go.label, go.left, function () { play(s, go.key, null); }, 'is-pri');
       if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
-    } else if (d.in_library && d.plex_error) {
+    } else if (d.in_library && d.plex_error === 'unreachable') {
+      // Only Plex not answering can change by asking again.
       button(row, 'Try again', '', function () { retry(s, this); }, 'is-pri');
     }
     var picks = pickable(s);
@@ -488,9 +489,16 @@
     return '';
   }
 
+  /* Why a library title has no Play, by what Plex answered, as the web's title page says it. */
+  var PLEX_SAYS = {
+    unreachable: 'Plex is not answering, so this can’t play now.',
+    not_set_up: 'Plex isn’t set up yet, so this can’t be played.',
+    gone: 'This is not in the library any more.',
+  };
+
   function noteOf(s) {
     var d = s.data, going = leavingShown(s);
-    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this can’t play now.';
+    if (!s.go && d.in_library && d.plex_error) return PLEX_SAYS[d.plex_error] || PLEX_SAYS.unreachable;
     var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
     if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
