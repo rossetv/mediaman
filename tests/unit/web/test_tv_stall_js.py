@@ -112,6 +112,15 @@ def test_a_restart_that_plays_on_shows_its_film_under_the_pill_till_it_has_playe
     assert out["after"] == {"at": 7960, "pill": "nw", "frame": ""}
 
 
+def test_ok_as_a_film_comes_back_from_a_long_wait_for_plex_does_not_stop_it() -> None:
+    out = _run("cutLongRecovers")
+    assert out["long"]
+    assert "stop" not in out["asks"] and out["src"] and not out["paused"]
+    # As over any film that plays: its controls come up, the wait's page is gone, the pill stays.
+    assert (out["screen"], out["controls"], out["wait"]) == ("play", "ov", False)
+    assert out["pill"] == "nw on"
+
+
 @pytest.mark.parametrize("when", ["shown", "frozen"])
 def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_not_kept(
     when,

@@ -3567,6 +3567,36 @@ const scenarios = {
       after: seen[seen.length - 1],
     };
   },
+  // A film Plex stopped sending whose stream comes to nothing past the long wait's minute, so its
+  // Stop shows; then it plays on, and OK is pressed within the pill's last seconds.
+  async cutLongRecovers() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    let plays = 1;
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = () => { t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4', start_s: 100 }); return { ok: true }; };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    fail();
+    const load = () => { t.video.error = null; t.video.stuck = t.video.paused = false; t.video.fire('loadedmetadata'); t.video.fire('playing'); };
+    // The stream loaded anew comes to nothing past the minute that darkens the wait.
+    await t.step(63000);
+    const long = t.html().includes('>Stop</button>');
+    load();
+    await t.step(2000);
+    t.key(OK);
+    await t.step(1000);
+    return {
+      long, asks: t.paths('ask').map((c) => c.body.what), src: t.video.attrs.src || null,
+      paused: t.video.paused, wait: t.html().includes('id="wl"'), screen: t.win.MMTV.mode(), controls: t.ov(), pill: t.node('nw').className,
+    };
+  },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     t.answers.poll = () => ready({ play: t.now });
