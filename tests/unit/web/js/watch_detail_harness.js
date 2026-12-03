@@ -1945,12 +1945,54 @@ const scenarios = {
   async downloadRefused() {
     const refused = new APIError(502, 'arr_failed', "Radarr didn't take it.");
     refused.data.retry = false;
+    const p = load({ admin: true, routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': refused } });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return { text: p.text('.ttl__error'), retry: !!p.q('[data-ttl-act="retry"]') };
+  },
+
+  // A viewer asking for seasons is not told which service failed, and a refusal that would come again offers no try again.
+  async seasonsFailForViewer() {
+    const run = async (retry) => {
+      const err = new APIError(502, 'arr_failed', "Sonarr didn't take it.");
+      if (retry === false) err.data.retry = false;
+      const p = load({ routes: { '/api/watch/title/tmdb-tv-90': asked('tmdb-tv-90', {}) }, posted: { '/api/search/download': err } });
+      p.run();
+      p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
+      await settle();
+      click(p.doc, p.q('.season-chip[data-season="4"]'));
+      click(p.doc, p.q('[data-ttl-act="ask-seasons"]'));
+      await settle();
+      return { said: p.text('.season-pick__out'), retry: !!p.q('[data-ttl-act="ask-again"]') };
+    };
+    return { again: await run(true), final: await run(false) };
+  },
+
+  // A viewer whose add is refused for good is told so, and is offered no try again.
+  async downloadRefusedForViewer() {
+    const refused = new APIError(502, 'arr_failed', "Radarr didn't take it.");
+    refused.data.retry = false;
     const p = load({ routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL }, posted: { '/api/search/download': refused } });
     p.run();
     await openCard(p, 'tmdb-movie-77');
     click(p.doc, p.q('[data-ttl-act="primary"]'));
     await settle();
     return { text: p.text('.ttl__error'), retry: !!p.q('[data-ttl-act="retry"]') };
+  },
+
+  // A viewer is told the title was not added and to try later, not which service failed.
+  async downloadFailsForViewer() {
+    const p = load({
+      routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL },
+      posted: { '/api/search/download': new APIError(502, 'arr_failed', "Radarr didn't take it.") },
+    });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return p.text('.ttl__error');
   },
 
   // The Arr says the title is already there: no error, no Try again, busy until the title's own reply
@@ -2308,7 +2350,7 @@ const scenarios = {
   // Asking is refused for all, with each season's result, or fails with none.
   async seasonsRefused() {
     const run = async (err) => {
-      const p = load({ routes: { '/api/watch/title/tmdb-tv-90': asked('tmdb-tv-90', {}) }, posted: { '/api/search/download': err } });
+      const p = load({ admin: true, routes: { '/api/watch/title/tmdb-tv-90': asked('tmdb-tv-90', {}) }, posted: { '/api/search/download': err } });
       p.run();
       p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
       await settle();
@@ -2347,7 +2389,7 @@ const scenarios = {
   // Asking when the answer is lost, when it is a duplicate, and when the server itself could not note it.
   async seasonsUnsure() {
     const run = async (err, reads) => {
-      const p = load({ routes: { '/api/watch/title/tmdb-tv-90': asked('tmdb-tv-90', {}) }, posted: { '/api/search/download': err } });
+      const p = load({ admin: true, routes: { '/api/watch/title/tmdb-tv-90': asked('tmdb-tv-90', {}) }, posted: { '/api/search/download': err } });
       p.run();
       p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
       await settle();
