@@ -61,13 +61,16 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
     assert out["says"].startswith(said)
 
 
-def test_a_stream_that_never_comes_though_plex_started_it_each_time_says_it_never_came() -> None:
+def test_a_film_whose_starts_again_never_come_says_it_stopped_coming() -> None:
     out = _run("hlsFails", "again")
     # Plex's, it is started again till its three minutes are up, every play in turn.
     assert [ask["play_id"] for ask in out["asks"]][:3] == ["p1", "p2", "p3"]
-    # Plex answered every start, and nothing of the last came: the TV says so, not that Plex was out
-    # of reach or that the TV could not open the picture.
-    assert "couldn’t get it from Plex" in out["says"]
+    # It played before Plex stopped sending it: it stopped coming, not that it never started, nor
+    # that Plex was out of reach or that the TV could not open the picture.
+    assert (
+        "This stopped coming" in out["says"]
+        and "couldn’t get the rest of it from Plex" in out["says"]
+    )
     assert "reach Plex" not in out["says"] and "open the picture" not in out["says"]
 
 
@@ -146,7 +149,17 @@ def test_plex_failing_every_segment_is_tried_again_for_three_minutes_before_the_
         w.startswith("Plex stopped sending the picture") for w in out["words"]
     )
     assert "Try again" not in out["said"]["minute"] and "Try again" not in out["said"]["late"]
-    assert out["ended"]
+    # A film that played: it stopped coming, not that it did not start.
+    assert out["ended"] and "This stopped coming" in out["said"]["end"]
+    # Started again no faster than one ask in 5 s, further apart as it goes on.
+    assert out["gaps"] and min(out["gaps"]) >= 5000 and max(out["gaps"]) >= 20000
+
+
+def test_a_film_stopped_while_plex_is_waited_for_tells_mediaman_where_it_got_to() -> None:
+    out = _run("cutStop")
+    assert out["long"] and ["paused", out["at"]] in out["told"]
+    # Told once its stop is answered, so that a title beneath shows Resume at that place.
+    assert out["ended"] == [1]
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])
