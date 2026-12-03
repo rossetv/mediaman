@@ -595,7 +595,9 @@
   .hist-body .btn { position: relative; }
   .hist-body .btn::after { content: ""; position: absolute; inset: -4px 0; }
   .hx-group, .hx-chip { min-height: 44px; }
-  .hx-chip > button { min-height: 42px; }
+  .hx-chip > button { position: relative; min-height: 42px; }
+  /* Out over the chip's own 1px rim, so the whole outline answers a tap. */
+  .hx-chip > button::after { content: ""; position: absolute; inset: -1px 0; }
   .hx-chip__clear { width: 44px; }
 }
 

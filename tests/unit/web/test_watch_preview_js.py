@@ -211,6 +211,12 @@ def test_a_download_that_fails_can_be_tried_again_and_one_already_there_cannot()
     }
 
 
+def test_a_viewer_is_told_a_failed_add_without_the_service_that_failed() -> None:
+    out = _run("downloadFailsToast")
+    assert out["viewer"] == ["Couldn’t add Salt. Try again later."]
+    assert out["admin"] != out["viewer"]
+
+
 def test_one_season_downloads_from_here_and_a_choice_of_seasons_opens_the_detail() -> None:
     out = _run("downloadShow")
     assert out["one"][0][1]["search_seasons"] == [2]

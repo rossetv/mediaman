@@ -251,3 +251,9 @@ def test_no_rule_for_a_floored_chip_s_own_classes_wipes_the_floor(floored: str, 
         and (_specificity(selector), pos) > (weight, where)
     ]
     assert not wiping, wiping
+
+
+def test_a_filter_chip_button_answers_a_tap_over_the_chip_s_own_rim() -> None:
+    rim = style(".hx-chip > button::after", "_history.css", "(pointer: coarse)")
+    assert rim["position"] == "absolute"
+    assert rim["inset"] == "-1px 0"
