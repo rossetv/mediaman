@@ -3561,7 +3561,8 @@ const scenarios = {
       await t.step(40);
       seen.push({ at: i * 40, pill: t.node('nw').className, frame: t.node('fr').className });
     }
-    const flowing = seen.filter((s) => s.at >= 1500 && s.at < 4500);
+    // Its plays of a moment before count towards the five seconds that free the film of the pill.
+    const flowing = seen.filter((s) => s.at >= 1500 && s.at < 3500);
     return {
       frozen: flowing.filter((s) => s.frame === 'on').length,
       pill: [...new Set(flowing.map((s) => s.pill))],
@@ -3840,6 +3841,71 @@ const scenarios = {
   // A film that played until Plex stopped sending it. hls.js gives up on a segment only after
   // some 35 s of its own retries, and each start again by itself is a new play: what it says as
   // it waits, and where it stands three minutes on.
+  // mediaman restarts as the film plays: its stream breaks, and the next poll is answered by the
+  // new run, which goes on with it. What the pill says, every 200 ms for 10 s.
+  async restartBlip() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    let run = 'b1';
+    t.answers.poll = () => ready({ play: t.now, boot: run });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    t.video.stuck = true;
+    await t.step(2000);
+    run = 'b2';
+    t.video.error = { code: 2 };
+    t.video.fire('error');
+    const said = new Set();
+    for (let i = 0; i < 50; i += 1) {
+      if (i === 10) { t.video.error = null; t.video.stuck = t.video.paused = false; t.video.fire('loadedmetadata'); t.video.fire('playing'); }
+      await t.step(200);
+      if (t.node('nw').className === 'nw on') said.add(t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    }
+    return { said: [...said] };
+  },
+  // Plex stops sending a film that played, and each stream of it, by hls.js, breaks only after half
+  // a minute of its own retries: when the TV asks for it again over three minutes.
+  async slowBreaks() {
+    const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    const made = [];
+    class Hls {
+      constructor() { this.on_ = {}; made.push(this); }
+      on(e, fn) { this.on_[e] = fn; }
+      loadSource() {}
+      attachMedia(v) { v.attrs.src = 'blob:hls'; t.win.setTimeout(() => this.on_.parsed && this.on_.parsed('parsed', {}), 10); }
+      destroy() {}
+      fail() { this.on_.error('error', { fatal: true, type: 'network' }); }
+    }
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    t.win.MediaSource = { isTypeSupported: () => true };
+    let plays = 1;
+    const asked = [];
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = () => {
+      asked.push(t.win.Date.now());
+      t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4' });
+      return { ok: true };
+    };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    t.video.stuck = true;
+    const from = t.win.Date.now();
+    for (let at = 0; at < 170000; at += 30000) {
+      made[made.length - 1].fail();
+      await t.step(30000);
+    }
+    return { asked: asked.map((at) => Math.round((at - from) / 1000)) };
+  },
   async hlsCut() {
     const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
     const made = [];
