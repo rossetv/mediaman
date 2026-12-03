@@ -31,6 +31,8 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var PILL_OUT_MS = 600;     // as long as tv.css's fade of the wait's pill
+  var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
   var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
@@ -1571,7 +1573,6 @@
   }
   function begun() {
     begunOf = play && play.play_id;
-    cutAt = 0;
     retriesOver();
     if (!ready) begunThere = false;
     triesAnew();
@@ -1719,6 +1720,8 @@
       // A minute played since the stream was last loaded anew forgives the breaks before it.
       if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
+      // A restart that plays a moment and fails again is the same wait for Plex.
+      if (cutAt && counted - countedAtLoad > CUT_OVER_S) cutAt = 0;
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }
@@ -2531,6 +2534,7 @@
       if (name === 'next' || name === 'credits') drain();
     }
     waiting(name);
+    corner();
     if (name !== shown) {
       shown = name;
       pageUp(name !== 'idle');
@@ -2599,9 +2603,23 @@
     var said = words ? '<b class="ec"><i></i></b><span class="nwt"><span>' + words[0] + '</span>' + (words[1] && '<span class="nws">' + words[1] + '</span>') + '</span>' : pillSaid;
     // Drawn again only as its words change, so that a reader says them once.
     if (said !== pillSaid) pill.innerHTML = pillSaid = said;
+    if (look === 'nw on') pillGone = Infinity;
+    else if (pill.className === 'nw on') pillGone = now() + (calm() ? 0 : PILL_OUT_MS);
     if (pill.className === look) return;
     pill.className = look;
     room();
+  }
+  /* The wait's pill stands in the corner of the controls' title: the title shows only once the
+     pill has gone. */
+  var pillGone = 0;          // when the pill is off the screen, Infinity while it shows
+  function corner() {
+    var top = document.getElementById('tp');
+    if (!top) return;
+    var clear = now() >= pillGone;
+    // Gone at once, as a title drawn anew would otherwise fade from where the pill is; back with a fade.
+    top.style.transition = clear && !calm() ? 'opacity .25s cubic-bezier(.2, .8, .2, 1)' : 'none';
+    top.style.opacity = clear ? '' : '0';
+    if (!clear && pillGone !== Infinity) setTimeout(corner, pillGone - now());
   }
   function still() {
     var frame = document.getElementById('fr');

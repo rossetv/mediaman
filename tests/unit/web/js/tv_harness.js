@@ -3278,6 +3278,24 @@ const scenarios = {
   },
   // A Stop to a mediaman rolled back to before a Stop said where it stopped, which refuses what
   // it does not know: it is asked again without that, and the film stops.
+  // The controls up as the film falters, long enough for the wait's pill, then plays on: the
+  // opacity of the controls' title, which stands where the pill comes, at each.
+  async waitOverTitle() {
+    const t = await playing();
+    await t.step(5000);
+    t.key(UP);
+    await t.step(300);
+    const shown = (t.style('tp') || {}).opacity || '';
+    t.video.stuck = true;
+    await t.step(4000);
+    const waiting = { pill: t.node('nw').className, words: t.text('nw') };
+    t.video.stuck = false;
+    // The film moves on: the controls are drawn again as the pill fades.
+    await t.step(500);
+    const fading = { pill: t.node('nw').className, title: (t.style('tp') || {}).opacity || '' };
+    await t.step(1000);
+    return { shown, waiting, fading, after: (t.style('tp') || {}).opacity || '' };
+  },
   async stopRolledBack() {
     const t = await playing();
     await t.step(5000);
@@ -3445,6 +3463,38 @@ const scenarios = {
     await t.step(1500);
     const reports = t.paths('poll').map((c) => c.body.report).filter(Boolean);
     return { errors: reports.map((r) => r.error).filter(Boolean), kept: t.store['mm-tv-failed'] || null, says: t.says() };
+  },
+  // As nativeCut, but its restart plays a moment before Plex fails it again: what it says then.
+  async nativeCutBlip() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    for (let i = 0; i < 3; i += 1) {
+      t.video.error = null;
+      t.video.fire('loadedmetadata');
+      fail();
+      await t.step(1500);
+    }
+    t.now = film({ play_id: 'p2', copied: 'hevc-mp4', start_s: 100 });
+    await t.step(1500);
+    t.video.error = null;
+    t.video.stuck = false;
+    t.video.paused = false;
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(1000);
+    t.video.stuck = true;
+    await t.step(4000);
+    return { says: t.says(), pill: t.text('nw'), top: (t.style('tp') || {}).opacity };
   },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
