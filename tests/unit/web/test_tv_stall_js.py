@@ -28,7 +28,8 @@ def test_a_stream_lost_in_a_wait_is_started_again_from_its_place_and_its_format_
     # Asked once, playing on from where it was, with nothing said of what this TV decodes.
     assert out["asked"] == [{"play_id": "p1", "what": "again", "paused": False}]
     assert 100 <= out["start"] < 102 and out["src"]
-    assert out["waiting"] == out["says"] == "Waiting for the network"
+    said = "Plex stopped sending the picture Your place is kept. Trying again by itself."
+    assert out["waiting"] == out["says"] == said
 
 
 def test_a_stream_lost_in_a_wait_that_cannot_reach_plex_says_so() -> None:
@@ -43,7 +44,7 @@ def test_a_wait_with_plex_out_of_reach_says_so_and_goes_on_trying_until_it_start
     assert "Trying again by itself" in out["down"]
     assert (out["again"], out["back"]) == (2, 3)
     assert "error" not in out["reports"] and out["src"]
-    assert out["says"].startswith("Waiting for the network")
+    assert out["says"].startswith("Plex stopped sending the picture")
 
 
 @pytest.mark.parametrize("plex", ["network", "down"])
@@ -54,7 +55,7 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
     assert out["moving"] == "playing"
     assert out["asks"] == [{"play_id": "p1", "what": "again", "paused": False}]
     assert "error" not in out["reports"] and out["kept"] is None
-    said = "Waiting for the network" if plex == "network" else "mediaman couldn’t reach Plex"
+    said = "Plex stopped sending the picture" if plex == "network" else "mediaman couldn’t reach Plex"
     assert out["says"].startswith(said)
 
 
@@ -65,6 +66,26 @@ def test_a_stream_that_never_comes_though_plex_started_it_each_time_says_it_neve
     # of reach or that the TV could not open the picture.
     assert "couldn’t get it from Plex" in out["says"]
     assert "reach Plex" not in out["says"] and "open the picture" not in out["says"]
+
+
+def test_a_film_plex_stopped_sending_says_so_while_it_tries_again_and_gives_up_in_time() -> None:
+    out = _run("hlsCut")
+    assert out["early"].startswith("Plex stopped sending the picture")
+    assert "Trying again by itself" in out["early"]
+    # Its new stream has not played yet, but it is the same film going on, not a start.
+    assert out["restarted"].startswith("Plex stopped sending the picture")
+    assert "is starting it" not in out["restarted"]
+    assert out["error"] and "open the picture" not in out["late"]
+    assert ">Try again<" in out["html"] and ">Back<" in out["html"]
+    # Tried again by hand, it is still Plex that is waited for, never this TV's picture.
+    assert out["retried"].startswith("Plex stopped sending the picture")
+    assert out["blamed"] is None
+
+
+def test_a_film_plex_stopped_sending_is_never_blamed_on_the_tv_as_it_starts_again() -> None:
+    out = _run("nativeCut")
+    assert out["kept"] is None and "tv" not in out["errors"]
+    assert out["says"].startswith("Plex stopped sending the picture")
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])

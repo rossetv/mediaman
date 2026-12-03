@@ -3405,6 +3405,36 @@ const scenarios = {
   // browser pauses it and says its format failed (4), and each stream loaded again fails too.
   // `how` is what the server answers as it is asked to start it again; 'plain' a converted film;
   // 'down', Plex out of reach for a while, the play left as it was.
+  // A film the TV plays itself that Plex stopped sending, started again by itself: the new
+  // stream's first segment fails too, which such a player says as it says a format it cannot play.
+  async nativeCut() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    for (let i = 0; i < 3; i += 1) {
+      t.video.error = null;
+      t.video.fire('loadedmetadata');
+      fail();
+      await t.step(1500);
+    }
+    t.now = film({ play_id: 'p2', copied: 'hevc-mp4', start_s: 100 });
+    await t.step(1500);
+    t.video.error = null;
+    t.video.fire('loadedmetadata');
+    fail();
+    await t.step(1500);
+    const reports = t.paths('poll').map((c) => c.body.report).filter(Boolean);
+    return { errors: reports.map((r) => r.error).filter(Boolean), kept: t.store['mm-tv-failed'] || null, says: t.says() };
+  },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     t.answers.poll = () => ready({ play: t.now });
@@ -3508,6 +3538,66 @@ const scenarios = {
       moving, asks: asks(t), says: t.says(), kept: t.store['mm-tv-failed'] || null,
       reports: [...new Set(t.paths('poll').map((c) => c.body.report && c.body.report.state).filter(Boolean))],
     };
+  },
+  // A film that played until Plex stopped sending it. hls.js gives up on a segment only after
+  // some 35 s of its own retries, and each start again by itself is a new play: what it says as
+  // it waits, and where it stands three minutes on.
+  async hlsCut() {
+    const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+    const made = [];
+    class Hls {
+      constructor() { this.on_ = {}; made.push(this); }
+      on(e, fn) { this.on_[e] = fn; }
+      loadSource() {}
+      attachMedia(v) { v.attrs.src = 'blob:hls'; t.win.setTimeout(() => this.on_.parsed && this.on_.parsed('parsed', {}), 10); }
+      destroy() {}
+      // A segment mediaman answers 502, as it does one Plex fails.
+      fail() { this.on_.error('error', { fatal: true, type: 'network', response: { code: 502 } }); }
+    }
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    t.win.MediaSource = { isTypeSupported: () => true };
+    let plays = 1;
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = () => {
+      t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4' });
+      return { ok: true };
+    };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    const failing = async (ms) => {
+      made[made.length - 1].fail();
+      t.video.stuck = true;
+      await t.step(ms);
+    };
+    await failing(20000);
+    const early = t.says();
+    await t.step(15000);
+    await failing(35000);
+    // The third failure has it started again, as a new play that has not played yet.
+    await failing(20000);
+    const restarted = t.says();
+    await t.step(15000);
+    await failing(35000);
+    await failing(35000);
+    // Three minutes from the first failure.
+    await failing(10000);
+    const report = t.last('poll').body.report;
+    t.now = { ...t.now, state: 'failed', error: report.error || 'tv', url: null };
+    await t.step(1500);
+    const late = t.says(), html = t.html();
+    // Try again, pressed, into a stream Plex still does not send.
+    t.key(OK);
+    await t.step(1500);
+    await failing(36000);
+    await failing(36000);
+    const retried = t.says();
+    return { early, restarted, error: report.error || null, late, html, retried, blamed: t.last('poll').body.report.error || null };
   },
   // A film whose stream drops `blips` times, each a network error it recovers from by loading the
   // stream anew, and plays on for `gap` seconds between them; the server echoes back what the TV

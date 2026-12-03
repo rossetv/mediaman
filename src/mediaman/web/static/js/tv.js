@@ -31,6 +31,7 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
@@ -760,6 +761,7 @@
     var was = play;
     play = next;
     if (!next) {
+      cutAt = 0;
       if (was) {
         unload(); dropLettered();
         if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle';
@@ -777,6 +779,7 @@
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
       if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
+      if (!was || was.rating_key !== next.rating_key) cutAt = 0;
       unload();
       rouse();
       asked = null;
@@ -1087,8 +1090,9 @@
     var code = video.error && video.error.code;
     if (code === 3) return true;
     // A native player says the same of segments that stopped coming: a format that played here, as
-    // it waited, or before a break, or with its picture shown, was refused for its network.
-    var played = stalled || breaks || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0);
+    // it waited, or before a break, or before Plex stopped sending it, or with its picture shown,
+    // was refused for its network.
+    var played = stalled || breaks || cutAt || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0);
     return code === 4 && (ready || described === loaded) && !played;
   }
 
@@ -1522,12 +1526,15 @@
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
   var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
+  var cutAt = 0;             // when Plex stopped sending a film that had played, through its starts again by itself
   function broke(decoded) {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
     netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
+    // mediaman answers as its stream stops: it is Plex that stopped sending it.
+    if (netBroke && !cutAt && begunOf === play.play_id) cutAt = now();
     if (breaks > 2 && netBroke && (tries < 2 || waitWhy)) {
       tries += 1;
       place = from;
@@ -1561,6 +1568,7 @@
   }
   function begun() {
     begunOf = play && play.play_id;
+    cutAt = 0;
     retriesOver();
     if (!ready) begunThere = false;
     triesAnew();
@@ -1652,6 +1660,14 @@
   function tick() {
     var at = now(), since = Math.min(2000, Math.max(0, at - lastTick));
     lastTick = at;
+    // hls.js asks for a segment again for half a minute before it gives up, and each start again
+    // by itself has three of those: past this long, the film is said to have stopped coming.
+    if (cutAt && play && loaded === play.play_id && !broken && asked !== play.play_id && at - cutAt > CUT_MS) {
+      broken = true;
+      cutOffOf = play.play_id;
+      tell();
+      show();
+    }
     if (loaded && overAt === null && !broken && !reloadDue) {
       var time = video.currentTime;
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
@@ -2454,7 +2470,7 @@
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
-      var lost = breaks && netBroke && begunOf === play.play_id;
+      var lost = (breaks && netBroke && begunOf === play.play_id) || cutAt;
       if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
       if (stalled && (faltering() || shown === 'buf') && !landingQuiet()) return 'buf';
@@ -2539,6 +2555,7 @@
   function waitWords() {
     if (pickingUp && !away) return resumingFrom ? ['mediaman restarted', 'Picking up ' + esc(endedWith.title) + ' where you were.'] : ['Picking up ' + esc(endedWith.title) + ' where you were.', ''];
     if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
+    if (cutAt && !away) return ['Plex stopped sending the picture', 'Your place is kept. Trying again by itself.'];
     if (!away) return ['Waiting for the network', ''];
     return ['Waiting for the network', offline() ? 'Trying again by itself.' : 'mediaman isn&rsquo;t answering yet. Trying again by itself.'];
   }
@@ -2780,7 +2797,8 @@
     else if (what === 'k') { if (upCard) upCard.until = 0; ask('next'); }
     else if (what === 'w') watchCredits();
     else if (what === 'c') ask('cancel');
-    else if (what === 'r') { tries = 0; ask('again'); }
+    // Tried again by hand, a film Plex stopped sending has its wait for Plex begin anew.
+    else if (what === 'r') { tries = 0; if (cutAt) cutAt = now(); ask('again'); }
     else if (what === 's') ask('stop');
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }
