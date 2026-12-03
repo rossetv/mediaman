@@ -68,7 +68,6 @@ _PROFILE_IDS = [
     "plex-retry-stop",
     "plex-read",
     "plex-unlink",
-    "plex-done",
     "plex-moved",
     "plex-moved-dismiss",
     "plex-signout-note",

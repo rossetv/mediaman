@@ -2,6 +2,7 @@
 
 import re
 
+from tests.unit.web._css import px, style
 from tests.unit.web.test_watch_css import SHEET, _of
 
 REMOTE = SHEET.parent / "_tv_remote.css"
@@ -31,3 +32,18 @@ def test_the_remote_s_small_action_button_has_a_hit_area_of_a_finger() -> None:
 def test_the_slow_connection_dot_is_the_colour_of_the_words_beside_it() -> None:
     assert "var(--g-warning-text)" in _of(".tv-dot.is-warn", None, REMOTE)
     assert "var(--g-warning-text)" in _of(".tv-rem__say.is-warn", None, REMOTE)
+
+
+def test_the_small_bar_s_focus_ring_stands_clear_of_its_words_where_the_picture_is_hidden() -> None:
+    side = "(max-height: 520px)"
+    assert style(".tv-mini__pic", "_tv_remote.css", side)["display"] == "none"
+    ring = style(".tv-mini__open:focus-visible", "_tv_remote.css")
+    room = px(style(".tv-mini__open", "_tv_remote.css", side)["padding-inline"])
+    assert room - px(ring["outline-offset"]) >= 6
+
+
+def test_the_remote_on_a_phone_on_its_side_is_a_solid_sheet_as_it_is_upright() -> None:
+    # Where a browser draws the glass without its blur, the page's words would read through it.
+    glass = style(".tv-rem__glass", "_tv_remote.css", "(max-height: 500px) and (pointer: coarse)")
+    assert glass["background"] == "rgb(var(--g-tint))"
+    assert glass["backdrop-filter"] == glass["-webkit-backdrop-filter"] == "none"
