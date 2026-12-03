@@ -283,14 +283,15 @@
     loginUrl: loginUrl,
 
     /* The app's own message for a failure, or ``fallback``. Only a JSON body
-     * that set ``message`` counts: otherwise the error holds a status line
-     * or a bare code, which vary by proxy and mean nothing to a person. A
-     * lost connection keeps its own sentence. */
+     * that set ``message`` (or the framework's plain-string ``detail``)
+     * counts: otherwise the error holds a status line or a bare code, which
+     * vary by proxy and mean nothing to a person. A validation list is never
+     * shown. A lost connection keeps its own sentence. */
     messageOf: function (err, fallback) {
       if (!(err instanceof APIError)) return fallback;
       if (err.error === 'network_error') return err.message;
-      var msg = err.data && err.data.message;
-      return (typeof msg === 'string' && msg) ? msg : fallback;
+      var said = err.data && (err.data.message || err.data.detail);
+      return (typeof said === 'string' && said) ? said : fallback;
     },
 
     get: function (endpoint, options) {
