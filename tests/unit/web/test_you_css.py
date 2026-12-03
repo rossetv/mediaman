@@ -190,3 +190,12 @@ def test_a_press_lights_on_a_desktop_too_as_it_comes_after_the_hover_rule() -> N
 def test_a_pane_on_its_way_out_still_takes_the_taps_so_none_reach_the_page_behind() -> None:
     assert "pointer-events" not in style(".you", "_you.css")
     assert ".you:not(.is-open) {" not in (CSS_DIR / "_you.css").read_text()
+
+
+def test_a_long_pane_title_ellipsizes_and_never_squeezes_the_back_label() -> None:
+    bar = style(".you__bar", "_you.css")["grid-template-columns"]
+    assert bar.startswith("minmax(max-content,") or bar.startswith("minmax(max-content ,")
+    assert "minmax(0, auto)" in bar
+    title = style(".you__title", "_you.css")
+    assert title["overflow"] == "hidden"
+    assert title["text-overflow"] == "ellipsis"
