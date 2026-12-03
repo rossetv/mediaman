@@ -34,6 +34,7 @@
   var PILL_OUT_MS = 600;     // as long as tv.css's fade of the wait's pill
   var CUT_GAP_MS = 5000;     // a film Plex stopped sending is started again at once, then this later, then twice as long,
   var CUT_GAP_MAX_MS = 30000; // up to this: well inside mediaman's limit on what a TV asks
+  var LONG_HOLD_S = 2;       // played this long, a film back from a long wait for Plex shows under its pill
   var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
   var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
@@ -1548,6 +1549,7 @@
      what came. */
   var netBroke = false;      // whether every break counted was of the stream's coming
   var begunOf = null;        // the play whose picture has played
+  var begunKey = null;       // and its title
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
   var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
@@ -1621,6 +1623,7 @@
   }
   function begun() {
     begunOf = play && play.play_id;
+    begunKey = play && play.rating_key;
     // It plays again: no start again is waited for.
     clearTimeout(againTimer);
     againTimer = null;
@@ -2512,12 +2515,17 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = WHY[play.error], title = STOPPED[play.error] || 'This can&rsquo;t play here';
+      var why = WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
       return page(middle(title, retrying() ? RETRYING : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
   var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start' };
+  /* Plex out of reach: a wait while the TV tries again by itself, then as the film went. */
+  function plexTitle() {
+    if (retrying()) return 'Waiting for Plex';
+    return begunKey === play.rating_key ? STOPPED.cut_off : STOPPED.not_coming;
+  }
 
   function faltering() { return now() - falteredAt >= NET_GRACE_MS; }
 
@@ -2631,7 +2639,8 @@
     clearTimeout(waitTimer);
     if (name === 'buf') {
       // A restart that plays shows its film, live and undimmed, under the pill: no still, no Stop.
-      if (cutAt && ready && !stalled) {
+      // The long wait's page, with its Stop, is held through a start again that plays a moment.
+      if (cutAt && ready && !stalled && !(waitLong && counted - countedAtLoad < LONG_HOLD_S)) {
         if (frame && frame.className === 'on') frame.className = '';
         if (waitLong) {
           waitLong = false;
