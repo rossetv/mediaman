@@ -135,6 +135,17 @@
 
   /* ── Motion ── */
 
+  /* What a viewer is told when the server could not add a title: never which service it was, and a
+     try again only where one could work. Null for an admin, who is told the reason, and for any answer
+     that is not the server's failing. */
+  function viewerRefusal(err) {
+    var node = document.getElementById('watch-page-data');
+    var admin = false;
+    try { admin = !!(node && JSON.parse(node.textContent).is_admin); } catch (e) { admin = false; }
+    if (admin || !err || !(err.status >= 500)) return null;
+    return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
+  }
+
   function reduceMotion() {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
@@ -775,6 +786,7 @@
     posterAt: posterAt,
     cardPoster: cardPoster,
     toast: toast,
+    viewerRefusal: viewerRefusal,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,
     token: token,

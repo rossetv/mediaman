@@ -31,3 +31,10 @@ def test_the_keyboard_ring_on_a_row_is_drawn_inside_the_group_that_clips_it() ->
         style(".yo-group > .yo-row:last-child", "_profile.css")["border-bottom-right-radius"]
         == "inherit"
     )
+
+
+def test_the_clear_button_is_reached_from_44px_though_it_is_drawn_shorter() -> None:
+    mini = style(".yo-mini", "_profile.css")
+    assert mini["position"] == "relative"
+    assert px(mini["min-height"]) < 44
+    assert "44px" in style(".yo-mini::after", "_profile.css")["inset"]
