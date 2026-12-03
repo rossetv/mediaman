@@ -24,13 +24,15 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
+from mediaman.core.audit import log_audit
 from mediaman.core.time import now_iso
 from mediaman.scanner import repository
-from mediaman.scanner._eligibility import is_inactive
+from mediaman.scanner._eligibility import is_inactive, is_old_enough
 from mediaman.scanner.fetch import FetchedLibrary, PlexItemFetch
 from mediaman.scanner.phases.evaluate import evaluate_item
 from mediaman.scanner.phases.upsert import schedule_deletion as _phase_schedule_deletion
 from mediaman.scanner.phases.upsert import upsert_item as _phase_upsert_item
+from mediaman.scanner.repository.rekeyed import delete_unclaimed
 from mediaman.scanner.repository.watch_credit import last_watched_by_media_item
 
 if TYPE_CHECKING:
@@ -93,7 +95,7 @@ def item_savepoint(conn: sqlite3.Connection) -> Iterator[None]:
 
 
 class ScanDecision(enum.Enum):
-    """The three explicit outcomes of evaluating one scanned item.
+    """The explicit outcomes of evaluating one scanned item.
 
     Explicit members, rather than strings or ``None``, so a guard skip, an
     evaluator skip and a schedule can never be confused.
@@ -103,9 +105,12 @@ class ScanDecision(enum.Enum):
       before the evaluator ran, or the same files are kept under another key.
     * SKIP_EVAL — the evaluator declined (too new, watched
       recently, or an evaluator early-skip such as a kept show).
+    * UNSCHEDULE — the item is already scheduled, but its date is now known
+      to be too new; cancel its deletion.
     """
 
     SCHEDULE = "schedule"
+    UNSCHEDULE = "unschedule"
     SKIP_GUARD = "skip_guard"
     SKIP_EVAL = "skip_eval"
 
@@ -130,7 +135,7 @@ class _GuardSets:
 def _build_guard_sets(conn: sqlite3.Connection, media_ids: list[str]) -> _GuardSets:
     """Batch-load the guard sets and mediaman play credits for a library.
 
-    Two ``IN (...)`` queries instead of one repository.is_protected and
+    Three ``IN (...)`` queries instead of one repository.is_protected and
     repository.is_already_scheduled round trip per item. The active-ness
     rules in the two repository helpers match the per-item predicates
     byte-for-byte.
@@ -200,6 +205,8 @@ def evaluate_items(
             if decision is ScanDecision.SCHEDULE:
                 _apply_scan_decision(engine, media_id, summary, guards)
             else:
+                if decision is ScanDecision.UNSCHEDULE:
+                    _unschedule(engine, media_id, str(f.item.get("title") or media_id))
                 # SKIP_GUARD (protected / already scheduled) or SKIP_EVAL
                 # (too new / watched recently / kept show) — count and move on.
                 summary["skipped"] += 1
@@ -232,6 +239,16 @@ def _counting_item_errors(
         )
 
 
+def _date_unknown(engine: ScanEngine, f: PlexItemFetch) -> bool:
+    """Return True when *f*'s Radarr/Sonarr date was not read; note it when its own is missing."""
+    path = f.item.get("file_path") or ""
+    movie = f.media_type == "movie"
+    if engine._arr_cache.held(path, movie=movie):
+        service = "Radarr" if movie else "Sonarr"
+        engine._held[service][f.item["plex_rating_key"]] = str(f.item.get("title") or "untitled")
+    return engine._arr_cache.date_unknown(path, movie=movie)
+
+
 def _evaluate_scan_item(
     engine: ScanEngine,
     f: PlexItemFetch,
@@ -254,7 +271,12 @@ def _evaluate_scan_item(
     stored ``last_watched_at`` is a floor for it, so a watch whose play is gone
     (its viewer deleted) or was of another key of the title still keeps the
     item. It is read only for an item that would else be scheduled. One that
-    shares its place with a key whose history could not be fetched waits for it.
+    shares its place with a key whose history could not be fetched waits for it,
+    and so does one whose Radarr/Sonarr date this scan could not read.
+
+    One already scheduled is checked again for its date alone: a season given a
+    new episode since is ScanDecision.UNSCHEDULE. One whose date this scan could
+    not read stays scheduled, and its deletion waits for a scan that reads it.
     """
     conn = engine._conn
     item = f.item
@@ -262,6 +284,11 @@ def _evaluate_scan_item(
     if media_id in guards.protected:
         return media_id, ScanDecision.SKIP_GUARD
     if media_id in guards.already_scheduled:
+        if _date_unknown(engine, f):
+            return media_id, ScanDecision.SKIP_GUARD
+        added_at = engine._resolve_added_at(cast(dict[str, object], item))
+        if not is_old_enough(added_at, engine._min_age_days):
+            return media_id, ScanDecision.UNSCHEDULE
         return media_id, ScanDecision.SKIP_GUARD
 
     f = with_mediaman_play(f, guards.credited)
@@ -269,6 +296,8 @@ def _evaluate_scan_item(
     if evaluate_fn(f, added_at, f.watch_history) != "schedule_deletion":
         return media_id, ScanDecision.SKIP_EVAL
     if (item.get("file_path"), item.get("season_number")) in engine._skipped_places:
+        return media_id, ScanDecision.SKIP_EVAL
+    if _date_unknown(engine, f):
         return media_id, ScanDecision.SKIP_EVAL
     if repository.is_kept_under_another_key(conn, media_id):
         return media_id, ScanDecision.SKIP_GUARD
@@ -315,6 +344,33 @@ def _apply_scan_decision(
     )
     guards.already_scheduled.add(media_id)
     summary["scheduled"] += 1
+
+
+def _unschedule(engine: ScanEngine, media_id: str, title: str) -> None:
+    """Cancel the scheduled deletion of *media_id*, but for one being carried out.
+
+    The next scan that finds it old enough schedules it again, with a new notice.
+    """
+    if engine._dry_run:
+        return
+    if not delete_unclaimed(
+        engine._conn,
+        "media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0",
+        (media_id,),
+    ):
+        return
+    logger.info(
+        "Cancelled the scheduled deletion of %s (media_id=%s): its date is now too new",
+        title,
+        media_id,
+    )
+    log_audit(
+        engine._conn,
+        media_id,
+        "delete_refused",
+        f"Not deleted: {title} — it is newer than its scheduled deletion allows, so the "
+        "deletion is cancelled and the next scan decides",
+    )
 
 
 def _note_skipped(engine: ScanEngine, fetched: FetchedLibrary) -> None:

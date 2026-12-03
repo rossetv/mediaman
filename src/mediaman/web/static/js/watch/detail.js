@@ -40,6 +40,7 @@
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
   var COPIED_MS = 2000;
+  var KEPT_MOST = 50; // titles left that Back brings back as they were left
   /* How long a title waits for its picture, which settles the hero's height, for why it is a pick and for whether it can be rated. */
   var PICTURE_WAIT_MS = 400;
   var SEASON_WAIT_MS = 1500;
@@ -57,6 +58,11 @@
   var TRAILER_LOAD_MS = 12000;
   var LISTEN_MS = 250;
   var EXIT_FALLBACK = 80; // past an animation's own length, for one that never ends
+  /* A title grows out of the card that opened it, and shrinks back into it, as the remote's cards do from their pills. */
+  var GROW_MS = 400;
+  var SHRINK_MS = 360;
+  var SHADE_PX = 48; // past the sheet's edges, so its shadow is not cut as it lands
+  var SOLID_MS = 60;  // the growing sheet's glass is whole by then, over the page's words, and its own come after
 
   var sheet = root.querySelector('.ttl__sheet');
   var bar = root.querySelector('.ttl__bar');
@@ -91,19 +97,22 @@
   var aheadRefusedAt = -Infinity;
   var telling = false; // this page is saying what it knows of a title
   var isOpen = false;
-  var kept = {};       // the titles left, by ref, as they were left
+  var kept = {};       // the titles left, by ref, as they were left: the latest KEPT_MOST, oldest first
   var closedAt = 0;
   var leaving = null;  // the close still animating, finished early by a new open
   var pictures = '';   // the addresses the hero shows or is trying
   var trying = false;  // the hero's picture is not known yet
   var onSettled = null;
   var trailerLeftAt = 0;
+  var cameBack = null; // the title Back or Forward has just brought back, while the address settles
   var trailerStuck = null;
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
+  var ghost = null;    // a copy of the title just left, under the one taking its place as that fades in
+  var fadeIn = null;   // the sheet's own fade in over that copy
+  var morph = null;    // the sheet growing out of its card or shrinking into it: its animations
   var seq = 0;
   var pollTimer = null;
   var seasonTimer = null;
-  var shareTimer = null;
   /* What this page knows of a title's download, by ref: it outlives the
      overlay, so a title reopened mid-download still shows its state. */
   var known = {};
@@ -125,12 +134,9 @@
     return s;
   }
 
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var plural = core.plural;
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function day(iso) {
     var d = new Date(iso);
@@ -246,6 +252,172 @@
       Math.round(r.top + r.height / 2 - s.top) + 'px';
   }
 
+  function canMorph() {
+    return !!sheet.animate && !core.reduceMotion() && !!window.CSS && CSS.supports('clip-path', 'rect(0px 1px 1px 0px round 1px)');
+  }
+
+  /* The box of the poster of the card *origin*, while it is on the screen; else null. A row of words (a search
+     suggestion) has none to grow out of. */
+  function cardBox(origin) {
+    if (!origin || !origin.hasAttribute || !origin.hasAttribute('data-title-ref') || !document.body.contains(origin) || origin.closest('.is-leaving')) return null;
+    var from = origin.querySelector('.watch-card__poster');
+    if (!from) return null;
+    var r = from.getBoundingClientRect();
+    var x = r.left + r.width / 2;
+    var y = r.top + r.height / 2;
+    if (!(r.width > 0 && r.height > 0) || x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
+    return { left: r.left, top: r.top, width: r.width, height: r.height, round: parseFloat(getComputedStyle(from).borderTopLeftRadius) || 0 };
+  }
+
+  /* The sheet drawn in the card's box *c*: the top left of what of it is in sight, where its title is, cut to the
+     card's shape and scaled to it. */
+  function inCard(c) {
+    var s = sheet.getBoundingClientRect();
+    var top = Math.max(0, -s.top);
+    var k = Math.max(c.width / s.width, c.height / (Math.min(s.bottom, window.innerHeight) - Math.max(s.top, 0)));
+    return {
+      transformOrigin: '0 0',
+      transform: 'translate(' + (c.left - s.left) + 'px, ' + (c.top - s.top - k * top) + 'px) scale(' + k + ')',
+      clipPath: 'rect(' + top + 'px ' + c.width / k + 'px ' + (top + c.height / k) + 'px 0px round ' + c.round / k + 'px)'
+    };
+  }
+
+  /* What of the sheet is on the screen, *out* px past those of its edges that are, and *past* px past the
+     screen's top and foot: the screen's, not the sheet's, which grows as its content comes. */
+  function inSight(out, past) {
+    var s = sheet.getBoundingClientRect();
+    var round = parseFloat(getComputedStyle(sheet).borderTopLeftRadius) || 0;
+    var top = Math.max(-out, -s.top - past);
+    var bottom = window.innerHeight - s.top + past;
+    return 'rect(' + top + 'px ' + (s.width + out) + 'px ' + bottom + 'px ' + -out + 'px round ' + (round + out) + 'px)';
+  }
+
+  /* What carries the sheet's words: they show only over its whole glass, never over the page's. */
+  function wordParts() { return [bar, head, body]; }
+
+  function grow(box) {
+    root.classList.add('is-growing');
+    var from = inCard(box);
+    // Cut a fifth of the screen past its top and foot, so that cut stays out of sight while it still moves.
+    var past = window.innerHeight / 5;
+    var glass = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SOLID_MS });
+    var words = { duration: core.tokenMs('--dur-fast', 150), delay: SOLID_MS, easing: core.token('--ease-out', 'ease-out'), fill: 'backwards' };
+    morph = [
+      // Its edges reach the sheet's a little before it settles, then let its shadow out.
+      sheet.animate([from, { clipPath: inSight(0, past), offset: 0.85 }, { transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, past) }],
+        { duration: GROW_MS, easing: core.token('--ease-spring', '') || core.token('--ease-out', 'ease-out') }),
+      glass
+    ].concat(wordParts().map(function (n) { return n.animate([{ opacity: 0 }, { opacity: 1 }], words); }));
+    var mine = morph;
+    // Whole, it takes presses where it is drawn, over the cards under it.
+    glass.onfinish = function () { if (morph === mine) root.classList.add('is-solid'); };
+    afterMorph(GROW_MS, function () {});
+  }
+
+  /* Shrink into the card's box *box*, from where a grow still under way has got to; then *done*. Its words go
+     first, its glass last, as the card shows through. */
+  function shrink(box, done) {
+    var now = morph && getComputedStyle(sheet);
+    var from = now ? { transformOrigin: '0 0', transform: now.transform, clipPath: now.clipPath } : null;
+    var seen = now ? Number(now.opacity) : 1;
+    var said = wordParts().map(function (n) { return morph ? Number(getComputedStyle(n).opacity) : 1; });
+    stopMorph();
+    root.classList.add('is-shrinking');
+    // Cut at the screen's edges: only what is on it goes into the card.
+    var frames = from ? [from, inCard(box)]
+      : [{ transformOrigin: '0 0', transform: 'none', clipPath: inSight(SHADE_PX, 0) }, { clipPath: inSight(0, 0), offset: 0.15 }, inCard(box)];
+    morph = [
+      sheet.animate(frames, { duration: SHRINK_MS, easing: core.token('--ease-push', 'ease-out'), fill: 'forwards' }),
+      // Bare glass over the card the moment its words are gone would read as a blank card: it fades as they go.
+      sheet.animate([{ opacity: seen }, { opacity: seen, offset: 0.25 }, { opacity: 0 }], { duration: SHRINK_MS, fill: 'forwards' })
+    ].concat(wordParts().map(function (n, i) {
+      return n.animate([{ opacity: said[i] }, { opacity: 0 }], { duration: SHRINK_MS * 0.25, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
+    }));
+    return afterMorph(SHRINK_MS, done);
+  }
+
+  /* Run *fn* once the motion begun ends, or is ended early by the function returned. */
+  function afterMorph(ms, fn) {
+    var mine = morph;
+    var done = false;
+    function go() {
+      if (done) return;
+      done = true;
+      if (morph === mine) stopMorph();
+      fn();
+    }
+    mine[0].onfinish = go;
+    setTimeout(go, ms + EXIT_FALLBACK);
+    return go;
+  }
+
+  function stopMorph() {
+    if (morph) morph.forEach(function (a) { a.cancel(); });
+    morph = null;
+    root.classList.remove('is-growing', 'is-shrinking', 'is-solid');
+  }
+
+  /* One title takes another's place in the open sheet: the new one fades in over a still copy of
+     the old, which goes once it is covered, so the page neither cuts nor shows the dim between. */
+  function crossFade() {
+    dropGhost();
+    stopMorph();
+    if (!sheet.animate) return;
+    var g = ghostOf();
+    var ms = core.tokenMs(core.reduceMotion() ? '--dur-fast' : '--dur', 200);
+    fadeIn = sheet.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: core.token('--ease-out', 'ease-out') });
+    // It holds while the new one comes, so what is behind both never shows through.
+    g.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: ms }).onfinish = function () {
+      if (ghost === g) dropGhost();
+    };
+  }
+
+  /* A still copy of the open title, under it, as *ghost*. */
+  function ghostOf() {
+    var g = ghost = el('div', root.className);
+    g.classList.remove('is-entering', 'is-leaving', 'is-aside', 'is-trailer', 'ttl--admin', 'is-growing', 'is-shrinking', 'is-solid');
+    g.classList.add('ttl--ghost');
+    g.setAttribute('aria-hidden', 'true');
+    g.inert = true;
+    var copy = sheet.cloneNode(true);
+    toArray(copy.querySelectorAll('iframe, video')).forEach(function (n) { n.remove(); });
+    toArray(copy.querySelectorAll('[id]')).forEach(function (n) { n.removeAttribute('id'); });
+    g.appendChild(copy);
+    var at = root.scrollTop;
+    root.before(g);
+    g.scrollTop = at;
+    return g;
+  }
+
+  /* A title still growing gives way to one growing out of another card: a still copy of it, as far as it has
+     got, fades out under the new one, so the page under both never shows bare. */
+  function giveWay() {
+    dropGhost();
+    var now = getComputedStyle(sheet);
+    var said = wordParts().map(function (n) { return getComputedStyle(n).opacity; });
+    var g = ghostOf();
+    var copy = g.firstChild;
+    copy.style.transformOrigin = '0 0';
+    copy.style.transform = now.transform;
+    copy.style.clipPath = now.clipPath;
+    copy.style.opacity = now.opacity;
+    copy.style.animation = 'none';
+    ['.ttl__bar', '.ttl__head', '.ttl__body'].forEach(function (sel, i) {
+      var n = copy.querySelector(sel);
+      if (n) n.style.opacity = said[i];
+    });
+    g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: core.tokenMs('--dur-fast', 150), easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }).onfinish = function () {
+      if (ghost === g) dropGhost();
+    };
+  }
+
+  function dropGhost() {
+    if (ghost) ghost.remove();
+    if (fadeIn) fadeIn.cancel();
+    ghost = null;
+    fadeIn = null;
+  }
+
   /* ── Opening and closing ── */
 
   function lockPage(on) {
@@ -275,12 +447,13 @@
     lockPage(true);
   }
 
-  function show(origin) {
+  function show(origin, box) {
     unveil();
     MM.inertPage.hold(root, cardHolders);
     isOpen = true;
     growFrom(origin);
     root.classList.add('is-entering');
+    if (box) grow(box);
     var ms = Math.max(core.tokenMs('--dur-slow', 250), core.tokenMs('--dur', 200));
     afterAnimation(sheet, ms, function () { root.classList.remove('is-entering'); });
   }
@@ -288,7 +461,8 @@
   /* Open the title *ref*. opts: origin (the card), title (what the card
      already knows), pick (the AI pick it was listed as, when *ref* is the
      library's), why (what an AI that picked it in a search said of it), push (add a history entry),
-     atEpisodes (show its episodes), season (the number of the season it opens on, if not the show's own choice). */
+     atEpisodes (show its episodes), season (the number of the season it opens on, if not the show's own choice),
+     grow (false: whoever opens it moves it in itself). */
   function open(ref, opts) {
     opts = opts || {};
     if (!REF_RE.test(ref)) return;
@@ -297,8 +471,18 @@
     if (leaving) leaving();
     letGo();
     var wasOpen = isOpen;
+    // A card pressed beside a title still growing grows its own in its place.
+    var box = (!wasOpen || morph) && opts.grow !== false && canMorph() ? cardBox(opts.origin) : null;
     closeDialogs();
-    if (wasOpen) keepPlace();
+    if (wasOpen && box) {
+      giveWay();
+      stopMorph();
+    }
+    if (wasOpen) {
+      if (!box) crossFade();
+      keepPlace();
+      if (cur.ctrl) cur.ctrl.abort();
+    }
     stopPolling();
     dropRatings();
     cur = titleOf(ref, opts, wasOpen && cur ? cur.origin : null);
@@ -308,7 +492,9 @@
     }
     closeTrailer(false);
     renderLoading();
-    if (!wasOpen) show(cur.origin);
+    if (box) standIn(cur.origin);
+    if (!wasOpen) show(cur.origin, box);
+    else if (box) grow(box);
     // The overlay is the scroller and keeps its offset across closes.
     root.scrollTop = 0;
     titleEl.focus({ preventScroll: true });
@@ -319,6 +505,7 @@
     return {
       ref: ref,
       origin: opts.origin || origin,
+      card: opts.origin || null, // its own, that it shrinks back into: not the one of the title it was opened from
       // Not out yet, so Radarr or Sonarr only waits for it: true, false, null while asked, undefined till then.
       soon: undefined,
       title: opts.title || '',
@@ -355,6 +542,7 @@
       shareUrl: null,
       shareMsg: null,
       shareState: null,  // null, 'busy' or 'copied'
+      shareTimer: null,  // till 'copied' goes back to null
       justAdded: false,
       addedNow: false,
       movedAt: 0,
@@ -489,13 +677,17 @@
     cur.at = root.scrollTop;
     cur.focus = focusKey();
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
+    delete kept[cur.ref];
     kept[cur.ref] = cur;
+    var refs = Object.keys(kept);
+    if (refs.length > KEPT_MOST) delete kept[refs[0]];
   }
 
   /* A card off the page takes no focus, and would keep all it stood among. */
   function letGo() {
     Object.keys(kept).map(function (ref) { return kept[ref]; }).concat(cur || []).forEach(function (c) {
       if (c.origin && !document.body.contains(c.origin)) c.origin = null;
+      if (c.card && !document.body.contains(c.card)) c.card = null;
     });
   }
 
@@ -506,13 +698,17 @@
     isOpen = true;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();
-    if (wasOpen) keepPlace();
+    if (wasOpen) {
+      crossFade();
+      keepPlace();
+    }
     if (cur && cur.ctrl) cur.ctrl.abort();
     stopPolling();
     dropRatings();
     cur = c;
     c.ctrl = null;
     c.seasonLoading = null;
+    c.langs = null; // what it has may have changed while it was left: read once more
     closeTrailer(false);
     root.hidden = false;
     root.classList.remove('is-entering', 'is-leaving', 'is-trailer', 'ttl--admin');
@@ -537,6 +733,9 @@
     else titleEl.focus({ preventScroll: true });
     refresh(true);
     if (pollable()) schedulePoll(0);
+    if (c.data && c.data.download && c.data.download.answered === false && !c.arrQuiet) askLate(c);
+    cameBack = c;
+    Promise.resolve().then(function () { cameBack = null; });
   }
 
   /* What shrinks or grows does it about the middle of what is in sight. */
@@ -574,6 +773,7 @@
      Back will bring back. */
   function close(aside) {
     if (!isOpen) return;
+    dropGhost();
     closeDialogs();
     dropPicture();
     keepPlace();
@@ -595,24 +795,30 @@
       lockPage(false);
     }
     root.classList.add(aside ? 'is-aside' : 'is-leaving');
-    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
-    leaving = afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), function () {
-      leaving = null;
-      if (isOpen) return;
-      // Set here, where it costs nothing, not where a page is drawn.
-      root.scrollTop = 0;
-      shut();
-    });
     var to = aside ? null : origin && document.body.contains(origin) && !origin.closest('.is-leaving') ? origin
       : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs));
     // A card of the search sheet, shut now, takes no focus: the spare does, as for the sheet's own picks.
     var inSheet = to && to.closest && to.closest('.watch-sheet');
     if (inSheet && !inSheet.classList.contains('is-on')) to = core.spareFocus();
+    var flicked = parseFloat(sheet.style.getPropertyValue('--pull-ms'));
+    // Back into the card it came from, where that is in sight; one pulled down goes on down.
+    var box = !aside && !flicked && to && to === cur.card && canMorph() ? cardBox(to) : null;
+    if (!box) stopMorph();
+    var after = function () {
+      leaving = null;
+      if (isOpen) return;
+      // Set here, where it costs nothing, not where a page is drawn.
+      root.scrollTop = 0;
+      shut();
+    };
+    leaving = box ? shrink(box, after)
+      : afterAnimation(sheet, aside ? core.tokenMs('--dur-slow', 250) : flicked || core.tokenMs('--dur', 200), after);
     if (to && document.body.contains(to)) to.focus({ preventScroll: true });
     else if (root.contains(document.activeElement)) document.activeElement.blur();
   }
 
   function shut() {
+    stopMorph();
     root.hidden = true;
     unpull();
     root.classList.remove('is-leaving', 'is-aside', 'ttl--admin');
@@ -624,7 +830,6 @@
   /* The title left the library: its cards and banner go from the library's rows, and those
      of what can be had lead to it there. The focus goes on from what it was on. */
   function drop(ref) {
-    var path = '/watch/' + ref.replace('-', '/');
     function was(c) { return c && (c.ref === ref || c.openedAs === ref); }
     Object.keys(kept).forEach(function (key) { if (was(kept[key])) delete kept[key]; });
     var mine = was(cur) ? cur : null;
@@ -661,15 +866,15 @@
       var link = card.querySelector('.watch-card__link');
       if (!link || root.contains(card) || card.classList.contains('is-kept') || card.classList.contains('is-gone')) return;
       var own = link.getAttribute('data-title-ref');
-      if (own !== ref && card.getAttribute('data-dismiss-ref') !== ref &&
-          (link.getAttribute('href') || '').split('?')[0] !== path) return;
+      if (own !== ref && card.getAttribute('data-dismiss-ref') !== ref && libraryRef(link.getAttribute('href')) !== ref) return;
       var tmdb = link.getAttribute('data-tmdb-id');
       var there = /^tmdb-/.test(own || '') ? own
         : tmdb ? (/^movie-/.test(ref) ? 'tmdb-movie-' : 'tmdb-tv-') + tmdb : null;
       if (link.hasAttribute('data-in-library') && there) {
         link.removeAttribute('data-in-library');
         link.setAttribute('data-title-ref', there);
-        link.setAttribute('href', '/#title=' + there);
+        address.name(there, cardTitle(link), mine && mine.data && mine.data.year);
+        link.setAttribute('href', address.path('/#title=' + there));
         toArray(card.querySelectorAll('.watch-badge--in, .watch-badge--leaving')).forEach(function (b) { b.remove(); });
         return;
       }
@@ -685,6 +890,15 @@
       mine.origin = null;
       mine.fallback = core.spareFocus();
     }
+  }
+
+  /* The library title ("movie-<key>", "show-<key>") a link's address names, in its path or its
+     old forms; a card the library holds may open as its TMDB title, and is found by this. */
+  function libraryRef(href) {
+    var old = /^\/watch\/(movie|show)\/([0-9]{1,18})(?:\?|$)/.exec(href || '');
+    if (old) return old[1] + '-' + old[2];
+    var at = href ? /#title=((?:movie|show)-[0-9]{1,18})(?:&|$)/.exec(address.plain(href)) : null;
+    return at ? at[1] : null;
   }
 
   /* Out of the search results: its group's heading counts one fewer, and goes with the last. */
@@ -778,7 +992,7 @@
   function comeLate(c, s, got) {
     if (c !== cur || !isOpen || c.pressed || !body.querySelector('.ttl__seasonsec')) return;
     var active = document.activeElement;
-    if (active && active.closest && active.closest('.ttl__season, .ttl__season-mark')) return;
+    if (active && active.closest && active.closest('.ttl__season')) return;
     var now = numbered(c.data, s.number);
     if (!now) return;
     var left = leavingNow();
@@ -934,6 +1148,10 @@
   /* A title drawn in full asks for nothing until it is open. */
   function settleDrawn() {
     askRatings(cur);
+    if (cur.readLangs) {
+      cur.readLangs();
+      cur.readLangs = null;
+    }
     var slot = body.querySelector('[data-ttl-part="films"]');
     if (slot) {
       var had = body.children.length;
@@ -1046,8 +1264,9 @@
     var c = cur;
     if (!c || !isOpen || !c.data) return;
     var asks = c.asks;
+    var marks = c.marksAsked;
     get(apiUrl(c.ref)).then(function (data) {
-      if (c !== cur || !isOpen) return;
+      if (c !== cur || !isOpen || marks !== c.marksAsked) return; // a mark's own answer is newer
       if (asks !== c.asks) { refresh(quiet); return; } // seasons were asked for meanwhile
       if (data.library_ref && data.library_ref !== c.ref && REF_RE.test(data.library_ref)) {
         c.justAdded = true;
@@ -1252,7 +1471,7 @@
     box.setAttribute('role', 'alert');
     box.appendChild(icon('i-circle-exclamation'));
     var dayUsed = !!err && err.status === 429 && err.error === 'title_day_limit';
-    box.appendChild(el('p', 'ttl__failed-line', dayUsed ? "Today's lookups are used up" : "Couldn't load details"));
+    box.appendChild(el('p', 'ttl__failed-line', dayUsed ? "Today’s lookups are used up" : "Couldn’t load details"));
     var why = dayUsed ? backAt(err.data && err.data.retry_after)
       : err && err.status === 404 ? 'This title is not available any more.'
       : err && err.status === 429 ? 'Too many lookups for now. Try again in a while.'
@@ -1317,40 +1536,84 @@
     var words = el('span', 'lp-langs-words');
     var add = button('ttl__retry lp-langs-add', 'Add a language');
     add.setAttribute('aria-haspopup', 'dialog');
+    var again = button('ttl__retry lp-langs-again', 'Try again');
+    again.hidden = true;
     line.appendChild(el('span', 'ttl__credit-label', 'Languages'));
     line.appendChild(words);
     line.appendChild(add);
+    line.appendChild(again);
     var chooser = window.MM.tracks.create({ wraps: [], host: root, pick: pick });
+    var c = cur;
     function show(data) {
+      c.langs = { key: key, data: data };
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
-      var names = function (list, skip) {
-        var out = [];
-        (list || []).forEach(function (t) { var n = !t[skip] && window.MM.tracks.langWords(t.language); if (n && out.indexOf(n) < 0) out.push(n); });
-        return window.MM.languages.andList(out);
-      };
-      var audio = names(data.audio_tracks, 'commentary');
-      var subs = names(data.subtitle_tracks, 'forced');
-      words.textContent = (audio ? audio + ' audio' : 'Audio') + ' · ' + (subs ? subs + ' subtitles' : 'no subtitles');
-      line.hidden = false;
+      var has = window.MM.languages.summary(data);
+      var said = (has.audio || 'audio language not marked') + ' · ' + has.subtitles;
+      // Its last word never wraps to a line of its own.
+      words.textContent = said.charAt(0).toUpperCase() + said.slice(1).replace(/ (\S+)$/, '\u00a0$1');
+      shown(false);
     }
-    function read() { window.MM.api.get(url).then(show, function () { /* the page stands without it */ }); }
+    /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
+    function failed(err) {
+      if (err && err.status === 404) {
+        var hadFocus = document.activeElement === again;
+        line.hidden = true;
+        c.langsSaid = null;
+        if (hadFocus) titleEl.focus({ preventScroll: true });
+        return;
+      }
+      words.textContent = 'Couldn’t load the languages.';
+      shown(true);
+    }
+    function shown(isFailed) {
+      var hadFocus = document.activeElement === again;
+      line.classList.toggle('is-failed', isFailed);
+      add.hidden = isFailed;
+      again.hidden = !isFailed;
+      line.hidden = false;
+      c.langsSaid = { words: words.textContent, failed: isFailed };
+      if (hadFocus && !isFailed) add.focus({ preventScroll: true });
+    }
+    var reading = false;
+    function read() {
+      if (reading) return;
+      reading = true;
+      window.MM.api.get(url).then(function (data) { reading = false; show(data); }, function (err) { reading = false; failed(err); });
+    }
+    function refused() {
+      if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
+    }
     /* A language already on the film, or subtitles just added: kept as this person's choice. */
     function pick(change) {
       var body = change.audio !== undefined ? { audio: change.audio } : { subtitle: change.subtitle };
-      if (change.reset) { window.MM.api.delete(url).then(show, function () {}); return; }
+      if (change.reset) { window.MM.api.delete(url).then(show, refused); return; }
       window.MM.api.put(url, body).then(function (data) {
         show(data);
         if (window.UIFeedback && !change.added) window.UIFeedback.success(window.MM.tracks.said(change.audio !== undefined ? 'audio' : 'subtitle', Object.assign({ title: title }, data)));
-      }, function () {
-        if (window.UIFeedback) window.UIFeedback.error('Couldn’t keep that choice. Try again.');
-      });
+      }, refused);
     }
+    again.addEventListener('click', function (e) {
+      e.stopPropagation();
+      read();
+    });
     add.addEventListener('click', function (e) {
       e.stopPropagation();
       chooser.openLanguages(add, e.detail === 0);
     });
-    read();
+    // Read once while the title is open (Plex is asked for each), and not while it is only drawn.
+    c.readLangs = null;
+    if (c.langs && c.langs.key === key) {
+      show(c.langs.data);
+      return line;
+    }
+    // Drawn again, it says what it said until it is read anew, so nothing under it moves.
+    if (c.langsSaid) {
+      words.textContent = c.langsSaid.words;
+      shown(c.langsSaid.failed);
+    }
+    if (drawn) c.readLangs = read;
+    else read();
     return line;
   }
 
@@ -1376,13 +1639,16 @@
 
   /* ── The hero's picture ── */
 
-  function clearPictures() {
+  /* *standing*: a card's poster standing in stays. */
+  function clearPictures(standing) {
     pictures = '';
     trying = false;
     onSettled = null;
     [art, fill, poster].forEach(function (img) {
-      hide(img, true);
+      // One standing in that loads late settles nothing: the title's own pictures are waited for.
       img.onload = img.onerror = null;
+      if (standing && img !== art) return;
+      hide(img, true);
       img.removeAttribute('src');
       img.removeAttribute('data-broken');
       img.classList.remove('is-loaded');
@@ -1391,7 +1657,8 @@
 
   function ownPicture(ref) {
     var key = /^(?:movie|show)-([0-9]+)$/.exec(ref || '');
-    return key && '/api/poster/' + key[1] + '?kind=art';
+    // The width the banner's srcset picks, so the picture it already holds is the one reused.
+    return key && '/api/poster/' + key[1] + '?kind=art&w=' + (window.innerWidth * (window.devicePixelRatio || 1) > 1280 ? 1920 : 1280);
   }
 
   /* Wide pictures to try in turn. For a title in the library the first is the
@@ -1425,21 +1692,38 @@
     onSettled = go;
   }
 
-  /* The first picture that loads and is wide, else the poster as a poster. */
+  /* The poster of the card *card*, loaded already, in the hero of the title growing out of it, till the title's
+     own pictures come. */
+  function standIn(card) {
+    var img = card.querySelector('.watch-card__poster img');
+    var src = img && img.complete && img.naturalWidth && !img.hasAttribute('data-broken') && (img.currentSrc || img.getAttribute('src'));
+    if (src) showPoster(src);
+  }
+
+  /* The first picture that loads and is wide, else the poster as a poster. A card's poster standing in
+     stays till one is on show. */
   function showPictures(d) {
     var wide = widePictures(d);
     var last = safePath(d.poster_url);
     var wanted = wide.concat(last || '').join(' ');
-    if (wanted === pictures) return;
+    var standing = !pictures && !poster.hidden;
+    if (wanted === pictures) {
+      // None at all: nothing will come to take the skeleton's place.
+      if (!wanted) {
+        if (standing) clearPictures();
+        hide(heroSkel, true);
+      }
+      return;
+    }
     // The one on show is still the first of them.
     if (!trying && !art.hidden && art.getAttribute('src') === wide[0]) {
       pictures = wanted;
       return;
     }
-    clearPictures();
+    clearPictures(standing);
     pictures = wanted;
     trying = true;
-    hide(heroSkel, false);
+    hide(heroSkel, standing);
     tryNext();
 
     function tryNext() {
@@ -1449,7 +1733,7 @@
       art.onload = function () {
         // Loaded but marked: no wide picture (broken-poster.js).
         if (art.hasAttribute('data-broken')) { tryNext(); return; }
-        hide(heroSkel, true);
+        [heroSkel, fill, poster].forEach(function (n) { hide(n, true); });
         art.classList.add('is-loaded');
         pictureSettled();
       };
@@ -1463,7 +1747,12 @@
   function showPoster(src) {
     hide(art, true);
     hide(heroSkel, true);
-    if (!src) { pictureSettled(); return; }
+    if (!src) {
+      hide(fill, true);
+      hide(poster, true);
+      pictureSettled();
+      return;
+    }
     var left = 2;
     function done() { if (!--left) pictureSettled(); }
     [fill, poster].forEach(function (img) {
@@ -1480,6 +1769,10 @@
     var name = d.title || cur.title;
     titleEl.textContent = name;
     titleEl.classList.toggle('ttl__title--long', name.length > 40);
+    // With no picture, the hero stands in as the title's cards do.
+    hero.setAttribute('data-tint', core.tint(name));
+    if (core.isTv(d)) hero.setAttribute('data-tv', '');
+    else hero.removeAttribute('data-tv');
     taglineEl.textContent = d.tagline || '';
     metaEl.textContent = '';
     metaParts(d).forEach(function (p) { metaEl.appendChild(el('span', '', p)); });
@@ -1793,12 +2086,15 @@
     if (like) actions.appendChild(like);
     var trailer = trailerButton(d);
     if (trailer) actions.appendChild(trailer);
-    var mark = titleMark(d);
-    if (mark) actions.appendChild(mark);
     var keep = keepButton(d);
     if (keep) actions.appendChild(keep);
     var share = shareButton();
     if (share) actions.appendChild(share);
+    // Round, beside the first button after Play, as Play on a TV is beside Play.
+    var mark = titleMark(d);
+    var beside = like || trailer || keep || share;
+    if (mark && beside) beside.after(mark);
+    else if (mark) actions.appendChild(mark);
     if (cur.shareMsg) under.appendChild(note(cur.shareMsg));
     if (cur.shareUrl) under.appendChild(shareField(cur.shareUrl));
   }
@@ -1859,10 +2155,25 @@
     var byId = d.download && d.download.tmdb_id ? 'tmdb-' + (d.kind === 'movie' ? 'movie-' : 'tv-') + d.download.tmdb_id : '';
     var ref = [d.library_ref, d.ref, cur.ref, d.tmdb_ref, byId].filter(function (r) { return search.canLike && search.canLike(r); })[0];
     if (!ref) return null;
-    var b = button('btn btn--lg watch-btn--grey', 'Find more like this', 'i-sparkles');
+    var b = button('btn btn--lg ttl__like', 'Find more like this', 'i-sparkles');
     b.setAttribute('data-ttl-act', 'like');
     b.addEventListener('click', function () { search.like(ref, d.title || cur.title, d.poster_url); });
+    b.addEventListener('pointerenter', function () { twinkle(b); });
+    b.addEventListener('focus', function () { if (b.matches(':focus-visible')) twinkle(b); });
+    // Once as a title opens, not each time its buttons are drawn again.
+    if (likeTwinkled !== cur) {
+      likeTwinkled = cur;
+      b.classList.add('is-twinkle');
+    }
     return b;
+  }
+
+  var likeTwinkled = null; // the title opened it last twinkled for
+
+  function twinkle(b) {
+    b.classList.remove('is-twinkle');
+    void b.offsetWidth; // so that it starts again
+    b.classList.add('is-twinkle');
   }
 
   // It may come to be known after the title has opened.
@@ -1890,28 +2201,81 @@
   function titleMark(d) {
     var mark = core.markOf(d);
     if (!mark || d.plex_error === 'gone') return null; // Plex refuses a mark of what it no longer has
-    var b = core.markButton('btn btn--lg watch-btn--grey', mark, d.watched, d.title || cur.title,
-      d.kind === 'movie' ? 'Mark as watched' : 'Mark show as watched');
-    b.setAttribute('data-ttl-act', 'mark');
-    return b;
+    return markAgain('mark', mark, d.watched, function () {
+      return core.markButton(mark, d.watched, d.title || cur.title, d.kind === 'movie' ? 'Mark as watched' : 'Mark show as watched');
+    });
   }
 
-  function seasonMark(s) {
+  function seasonMark(s, episodes) {
     var mark = s && core.markOf({ mark_kind: 'season', mark_key: s.key });
     if (!mark) return null;
-    var b = core.markButton('btn watch-btn--grey ttl__season-mark', mark, s.watched, seasonName(s), 'Mark season as watched');
+    var b = markAgain('mark-season', mark, s.watched, function () { return core.markWords(mark, s.watched, seasonName(s), episodes); });
     b.setAttribute('data-mark-ref', markRef());
-    b.setAttribute('data-ttl-act', 'mark-season');
     return b;
   }
 
   function episodeMark(e) {
     var mark = core.markOf({ mark_kind: 'episode', mark_key: e.key });
     if (!mark) return null;
-    var b = core.markToggle(mark, e.watched, e.title || 'Episode ' + e.number);
+    var b = markAgain('mark-' + e.key, mark, e.watched, function () { return core.markToggle(mark, e.watched, e.title || 'Episode ' + e.number); });
     b.setAttribute('data-mark-ref', markRef());
-    b.setAttribute('data-ttl-act', 'mark-' + e.key);
     return b;
+  }
+
+  /* While the page is drawn anew after a mark, a mark already on it is taken into it, not made
+     again: the one just pressed goes on as it was, and the rest change as a pressed one does
+     once the page stands (turnMarks). */
+  function markAgain(act, mark, watched, make) {
+    var b = cur.keptMarks && cur.keptMarks[act];
+    if (b && b.getAttribute('data-mark-toggle') === mark) {
+      delete cur.keptMarks[act];
+      cur.turns.push([b, !!watched]);
+    } else b = make();
+    b.setAttribute('data-ttl-act', act);
+    return b;
+  }
+
+  /* Down the page, one a moment after another. */
+  var TURN_STEP_MS = 28;
+  var TURN_STEPS = 12;
+
+  function turnMarks(turns) {
+    var due = turns.filter(function (t) { return (t[0].getAttribute('aria-pressed') === 'true') !== t[1] && !onItsWay(t[0]); });
+    if (!due.length) return;
+    void root.offsetWidth; // each as it stood, for it to change from
+    due.forEach(function (t, i) {
+      t[0].style.setProperty('--delay', Math.min(i, TURN_STEPS) * TURN_STEP_MS + 'ms');
+      t[0].setAttribute('aria-pressed', t[1] ? 'true' : 'false');
+      if (t[1]) t[0].classList.add('is-popped');
+    });
+  }
+
+  /* A mark whose change, or a change of what covers it, is still on its way already shows what it
+     will be; an answer to an earlier one does not know of it yet. */
+  function onItsWay(b) {
+    return toArray(root.querySelectorAll('.mk[aria-busy="true"]')).some(function (m) {
+      return m === b || m.classList.contains('mk-title') || (m.classList.contains('mk-season') && m.closest('.ttl__season').contains(b));
+    });
+  }
+
+  /* What a mark still on its way changed beside it, drawn anew from an answer that does not know
+     of it yet: the rows follow their episodes' marks, and the pills a busy show or season mark. */
+  function besideOnItsWay() {
+    toArray(root.querySelectorAll('.mk-ep')).forEach(function (b) {
+      var row = b.closest('.watch-eprow');
+      if (row) core.rowWatched(row, b.getAttribute('aria-pressed') === 'true');
+    });
+    toArray(root.querySelectorAll('.mk[aria-busy="true"]')).forEach(function (b) {
+      core.pillsOf(b).forEach(function (p) { core.pillWatched(p, b.getAttribute('aria-pressed') === 'true'); });
+    });
+  }
+
+  /* Once what the marks are drawing is drawn: drawn anew sooner, the one just pressed would jump
+     to its end. */
+  function marksDrawn() {
+    return Promise.all(toArray(root.querySelectorAll('.mk')).reduce(function (all, b) {
+      return all.concat(b.getAnimations ? b.getAnimations({ subtree: true }) : []);
+    }, []).map(function (a) { return a.finished.catch(function () {}); }));
   }
 
   /* A mark changes what Play plays and what the seasons and episodes say. The season on
@@ -1920,16 +2284,33 @@
     var asked = ++c.marksAsked;
     var season = c.season;
     var asks = c.asks;
-    Promise.all([get(apiUrl(c.ref)), season === null ? null : get(apiUrl(c.ref) + '/season/' + encodeURIComponent(season))])
+    Promise.all([get(apiUrl(c.ref)), season === null ? null : get(apiUrl(c.ref) + '/season/' + encodeURIComponent(season)), marksDrawn()])
       .then(function (got) {
         if (c !== cur || !isOpen || asked !== c.marksAsked) return;
         if (asks !== c.asks) { reloadMarks(c); return; } // seasons were asked for meanwhile
         keepStates(allSeasons(c.data), got[0]);
         c.data = got[0];
-        if (got[1] && c.season === season) takeEpisodes(c, got[1]);
+        if (got[1] && c.season === season) {
+          takeEpisodes(c, got[1]);
+          // The title's answer knows a season it did not read only as the last scan counted it.
+          var shown = numbered(c.data, season);
+          if (shown) {
+            shown.key = got[1].key;
+            shown.watched = got[1].watched;
+          }
+        }
         var key = focusKey();
-        if (byAct(key)) holdStill(function () { return byAct(key); }, function () { renderContent(false); });
-        else renderContent(false);
+        c.keptMarks = {};
+        c.turns = [];
+        toArray(root.querySelectorAll('.mk[data-ttl-act]')).forEach(function (b) { c.keptMarks[b.getAttribute('data-ttl-act')] = b; });
+        try {
+          if (byAct(key)) holdStill(function () { return byAct(key); }, function () { renderContent(false); });
+          else renderContent(false);
+        } finally {
+          c.keptMarks = null;
+        }
+        turnMarks(c.turns);
+        besideOnItsWay();
         if (core.markOf(c.data)) window.MMWatch.marks.paint(core.markOf(c.data), c.data.watched);
       }).catch(function () {});
   }
@@ -1984,9 +2365,17 @@
 
   /* ── Download ── */
 
+  /* The latest KEPT_MOST are known, the one asked of last the latest. */
   function stateOf(ref) {
-    if (!known[ref]) known[ref] = { state: null, pct: null, sizeDone: '', sizeTotal: '', eta: '', busy: false, error: null, sentAt: 0, tracked: false, title: null, kind: null, year: null };
-    return known[ref];
+    var k = known[ref] || { state: null, pct: null, sizeDone: '', sizeTotal: '', eta: '', busy: false, error: null, sentAt: 0, tracked: false, title: null, kind: null, year: null };
+    delete known[ref];
+    known[ref] = k;
+    var refs = Object.keys(known);
+    if (refs.length <= KEPT_MOST) return k;
+    // The oldest goes, but for one being sent, just sent or followed: it would offer its Download again.
+    var spare = refs.filter(function (r) { var o = known[r]; return r !== ref && !o.busy && !o.tracked && !inGrace(o); })[0];
+    if (spare) delete known[spare];
+    return k;
   }
 
   /* A whole percent, 100 only once all of it is in: 99.5 still says Downloading 99%. */
@@ -2121,7 +2510,7 @@
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
       var stuck = held || trouble.state === 'needs_attention';
-      var status = statusLine(stuck ? trouble.fixing || 'Needs attention' : 'Finding another copy',
+      var status = statusLine(stuck ? trouble.fixing || window.MM.downloading.label.needs_attention : window.MM.downloading.label.finding_copy,
         stuck ? 'i-triangle-exclamation' : 'i-magnifying-glass', 'ttl__status--warn');
       status.setAttribute('role', 'status');
       status.setAttribute('tabindex', '-1');
@@ -2149,14 +2538,15 @@
         return;
       }
       if (!looked && cur.soon === null && !inGrace(k)) {
-        // Queued would be the wrong word for a title not out yet; this holds the focus till it is known.
-        var asking = actions.appendChild(el('span'));
+        // Queued would be the wrong word for a title not out yet; this holds the focus till it is
+        // known, and the place of the pill that most often comes.
+        var asking = actions.appendChild(el('span', 'skel skel--pill ttl__asking'));
         asking.setAttribute('tabindex', '-1');
         asking.setAttribute('data-ttl-act', 'primary');
         asking.setAttribute('data-ttl-asking', '');
         return;
       }
-      actions.appendChild(looked ? statePill('dl-state--queued', withSeasons('Looking for a copy', d), 'i-magnifying-glass')
+      actions.appendChild(looked ? statePill('dl-state--queued', withSeasons(window.MM.downloading.label.searching, d), 'i-magnifying-glass')
         : statePill('dl-state--queued', withSeasons('Queued', d), 'i-clock'));
       followNote(under, !looked ? 'Waiting for a download slot. '
         : looked.state === 'stuck' ? window.MMWatch.downloading.line(looked) + '. ' : '');
@@ -2168,18 +2558,16 @@
       // All of it is in and still in the queue: the import is all that is left.
       var importing = pct >= 100;
       var said = importing ? 'Importing' : 'Downloading ' + pct + '%';
-      actions.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
-      var box = el('div', 'dl-progress');
-      var bar = el('progress', 'watch-bar watch-bar--banner');
+      // One block across the row: the pill fills as it comes in, its figures under it.
+      var box = actions.appendChild(el('div', 'dl-progress'));
+      var pill = box.appendChild(statePill('dl-state--downloading', withSeasons(said, d), null, true));
+      var bar = pill.insertBefore(el('progress', 'dl-state__fill'), pill.firstChild);
       bar.max = 100;
       bar.value = pct;
       bar.setAttribute('aria-label', 'Download progress');
-      box.appendChild(bar);
-      var line = el('div', 'dl-progress__line');
+      var line = box.appendChild(el('div', 'dl-progress__line'));
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
-      box.appendChild(line);
-      under.appendChild(box);
       followNote(under, '');
       if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
       return;
@@ -2265,7 +2653,7 @@
   /* Only for a pick being downloaded, and only to a person the server says it
      will email. */
   function emailHint(d) {
-    return note("You can close this — you'll get an email when " +
+    return note("You can close this — you’ll get an email when " +
       (d.kind === 'movie' ? 'the movie' : 'the show') + " is ready.", 'i-envelope');
   }
 
@@ -2301,8 +2689,8 @@
     function lead(text, after) { return after ? text + ' · ' + after : text; }
     if (held(s)) return { name: 'held', icon: 'i-check', text: 'Ready to watch' };
     if (s.status === 'downloading') return { name: 'coming', icon: 'i-arrow-down', text: 'Downloading' };
-    if (s.status === 'needs_attention') return { name: 'queued', icon: 'i-triangle-exclamation', text: 'Needs attention' };
-    if (s.status === 'finding_copy') return { name: 'queued', icon: 'i-magnifying-glass', text: 'Finding another copy' };
+    if (s.status === 'needs_attention') return { name: 'queued', icon: 'i-triangle-exclamation', text: window.MM.downloading.label.needs_attention };
+    if (s.status === 'finding_copy') return { name: 'queued', icon: 'i-magnifying-glass', text: window.MM.downloading.label.finding_copy };
     if (s.status === 'queued') return { name: 'queued', icon: 'i-clock', text: 'Queued' };
     if (s.status === 'asked') return { name: 'queued', icon: 'i-clock', text: 'Asked for' };
     if (s.status === 'partly_held') {
@@ -2355,7 +2743,8 @@
         sec.querySelector('#ttl-pick-label').focus({ preventScroll: true });
         root.scrollTo({ top: sheet.offsetTop + sec.offsetTop - bar.offsetHeight - 8, behavior: core.reduceMotion() ? 'auto' : 'smooth' });
       });
-      core.fadeIn(line.appendChild(link));
+      line.querySelector('.ttl__season-facts').after(link);
+      core.fadeIn(link);
     }
     link.textContent = listedName(cur.data);
   }
@@ -2738,12 +3127,23 @@
         return;
       }
       var said = err && err.data && err.data.seasons;
-      tookSeasons(c, numbers, said, err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'That didn’t work.'), false, refusedOutright(err));
+      tookSeasons(c, numbers, said, failedAsking(err), false, refusedOutright(err));
     });
   }
 
-  /* The Arr refused the request itself: asking the same again would be refused again. */
-  function refusedOutright(err) { return !!(err && err.data && err.data.retry === false); }
+  /* Why seasons were not asked for: a viewer is not told which service failed. */
+  function failedAsking(err) {
+    var why = err && err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, '');
+    return 'Couldn’t add those.' + (why ? ' ' + why : '');
+  }
+
+  /* The Arr refused the request itself, or the server answered 4xx (a 429 aside): asking the same
+     again would be refused again. */
+  function refusedOutright(err) {
+    if (!err) return false;
+    if (err.data && err.data.retry === false) return true;
+    return err.status >= 400 && err.status < 500 && err.status !== 429;
+  }
 
   /* What came of asking for *numbers*: each season's own result, or, without one, *ok* for all.
      *final*: the refusal would come again, so it is not offered again. */
@@ -2953,7 +3353,7 @@
         k.busy = false;
         k.tracked = true;
         redrawActions(ref);
-        tookSeasons(c, ticked, each, MM.api.messageOf(err, 'That didn’t work.'), false);
+        tookSeasons(c, ticked, each, MM.api.messageOf(err, 'That didn’t work.'), false, refusedOutright(err));
         return;
       }
       // 409: the Arr already has it, so trying again can only fail again. The
@@ -2978,7 +3378,9 @@
         askAgain(c).then(function () { redrawActions(ref); }).catch(function () {});
         return;
       }
-      k.error = "Couldn't add " + title + ': ' + (err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'Something went wrong.'));
+      // A viewer is not told which service failed.
+      var why = err && err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
+      k.error = 'Couldn’t add ' + title + '. ' + why;
       // The Arr refused the request itself: the same press would be refused again.
       k.errorFinal = refusedOutright(err);
       redrawActions(ref);
@@ -3105,24 +3507,25 @@
   }
 
   /* The open title's first answer came before the Arr's: what it knows of the download comes
-     on one more, unless a Download pressed meanwhile has said more. */
-  function askLate(c, n) {
+     on one more, unless a Download pressed meanwhile has said more. Begun again when the title
+     comes back, as one left meanwhile asks no more. */
+  function askLate(c, n, run) {
     n = n || 0;
-    c.askedLate = true;
+    run = run || (c.askedLate = (c.askedLate || 0) + 1);
     var ref = c.ref;
     var k = stateOf(ref);
     var sent = k.sentAt;
     var unpressed = function () { return k.sentAt === sent; };
     var next = function (data) {
-      if (data && !(data.download && data.download.answered === false)) return;
-      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1);
+      if (run !== c.askedLate || (data && !(data.download && data.download.answered === false))) return;
+      if (n + 1 < ARR_LATE_ASKS) return askLate(c, n + 1, run);
       // Given up on: Download is offered, and pressing it says what fails.
       if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       c.arrQuiet = true;
       redrawActions(ref);
     };
     setTimeout(function () {
-      if (c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
+      if (run !== c.askedLate || c !== cur || !isOpen || c.ref !== ref || !unpressed()) return;
       askAgain(c, unpressed).then(next, function () { next(); });
     }, ARR_LATE_MS * Math.pow(2, n));
   }
@@ -3131,8 +3534,9 @@
   function askAgain(c, still) {
     var ref = c.ref;
     var asks = c.asks;
+    var marks = c.marksAsked;
     return get(apiUrl(ref)).then(function (data) {
-      if (c !== cur || !isOpen || c.ref !== ref || asks !== c.asks || (still && !still())) return;
+      if (c !== cur || !isOpen || c.ref !== ref || asks !== c.asks || marks !== c.marksAsked || (still && !still())) return;
       var waited = !!c.data && !!c.data.download && c.data.download.answered === false && !!data.download && data.download.answered !== false;
       var moved = takeReply(ref, data);
       if (moved || waited) {
@@ -3413,7 +3817,7 @@
   function share() {
     var c = cur;
     if (!c || c.shareState === 'busy') return;
-    clearTimeout(shareTimer);
+    clearTimeout(c.shareTimer);
     var stale = c.shareMsg || c.shareUrl;
     c.shareMsg = null;
     c.shareUrl = null;
@@ -3426,7 +3830,7 @@
         ? navigator.clipboard.writeText(url) : Promise.reject(new Error('no clipboard'));
       return copy.then(function () {
         setShare(c, 'copied');
-        shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
+        c.shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
       }, function () {
         c.shareUrl = url;
         setShare(c, null);
@@ -3437,9 +3841,9 @@
       });
     }).catch(function (err) {
       var status = err && err.status;
-      c.shareMsg = status === 422 ? "This pick can't be shared: it has no TMDB id."
+      c.shareMsg = status === 422 ? "This pick can’t be shared: it has no TMDB id."
         : status === 503 ? 'Set the public address in Settings before sharing links.'
-        : "Couldn't make a share link. Try again.";
+        : "Couldn’t make a share link. Try again.";
       setShare(c, null);
       redrawActions(c.ref);
       if (c === cur && isOpen) statusEl.textContent = c.shareMsg;
@@ -3492,8 +3896,7 @@
     var begun = e.state === 'in_progress';
     var name = e.title || 'Episode ' + e.number;
     var li = el('li', 'watch-eprow');
-    var a = el('a', 'watch-ep' + (begun ? ' watch-ep--in-progress' : '') + (next ? ' watch-ep--next' : '') +
-      (e.watched ? ' watch-ep--watched' : ''));
+    var a = el('a', 'watch-ep' + (begun ? ' watch-ep--in-progress' : '') + (next ? ' watch-ep--next' : ''));
     a.setAttribute('href', safePath(e.href) || '#');
     a.appendChild(el('span', 'watch-ep__num', String(e.number)));
     var thumb = el('span', 'watch-ep__thumb');
@@ -3506,11 +3909,6 @@
       img.setAttribute('src', src);
       img.setAttribute('data-broken-on-error', '');
       thumb.appendChild(img);
-    }
-    if (e.watched) {
-      var tick = el('span', 'watch-ep__tick');
-      tick.appendChild(icon('i-check'));
-      thumb.appendChild(tick);
     }
     var play = el('span', 'watch-ep__play');
     play.appendChild(icon('i-play'));
@@ -3529,12 +3927,11 @@
         next ? (begun ? 'Continue' : 'Next up') : 'In progress'));
       text.appendChild(el('span', 'sr-only', ', '));
     }
-    var title = el('span', 'watch-ep__title', name);
-    if (e.watched) title.appendChild(el('span', 'sr-only', ', watched'));
-    text.appendChild(title);
+    text.appendChild(el('span', 'watch-ep__title', name));
     text.appendChild(episodeFacts(el('span', 'watch-ep__meta'), e));
     a.appendChild(text);
     li.appendChild(a);
+    core.rowWatched(li, !!e.watched);
     describe(li, e);
     var mark = episodeMark(e);
     if (mark) li.appendChild(mark);
@@ -3617,6 +4014,8 @@
     var box = el('div', 'ttl__season-about');
     var line = el('div', 'ttl__season-line');
     line.appendChild(el('p', 'ttl__season-facts', seasonFacts(about, episodes)));
+    var mark = seasonMark(s, episodes.length);
+    if (mark) line.appendChild(mark);
     box.appendChild(line);
     sayOfSeason(box, about, name);
     panel.appendChild(box);
@@ -3800,24 +4199,23 @@
       cur.chosen = false;
     }
     if (cur.seasonLoading && !numbered(d, cur.seasonLoading.number)) cur.seasonLoading = null;
-    var mark = seasonMark(shown);
-    if (mark) head.appendChild(mark);
     var pressed = cur.seasonLoading ? cur.seasonLoading.number : cur.season;
     if (d.seasons.length > 1) {
       var nav = el('div', 'watch-seasons');
       nav.classList.add('watch-row__scroll');
-      nav.setAttribute('role', 'group');
+      nav.setAttribute('role', 'toolbar');
       nav.setAttribute('aria-label', 'Seasons');
+      nav.addEventListener('keydown', pillKeys);
       d.seasons.forEach(function (s) {
         var pill = button('watch-pill', seasonName(s));
         var on = s.number === pressed;
         pill.classList.toggle('on', on);
         pill.setAttribute('aria-pressed', on ? 'true' : 'false');
+        pill.tabIndex = on ? 0 : -1;
         pill.setAttribute('data-season', String(s.number));
-        if (s.watched) {
-          pill.setAttribute('aria-label', seasonName(s) + ', watched');
-          pill.appendChild(icon('i-eye', 'watch-pill__mark'));
-        }
+        var mark = core.markOf({ mark_kind: 'season', mark_key: s.key });
+        if (mark) pill.setAttribute('data-season-mark', mark);
+        core.pillWatched(pill, !!s.watched);
         pill.setAttribute('data-ttl-act', 'pill-' + s.number);
         pill.addEventListener('click', function () { pickSeason(s); });
         nav.appendChild(pill);
@@ -3843,8 +4241,26 @@
     if (window.MMWatch.rows) window.MMWatch.rows.init(line.parentNode);
   }
 
-  function showPill(line, behavior) {
-    var pill = line.querySelector('[aria-pressed="true"]');
+  /* The pills are one Tab stop, the pressed one's at first; the arrows, Home and End move the focus
+     along them and the stop with it, and Enter or Space picks. */
+  function pillKeys(e) {
+    var line = e.target.closest('.watch-seasons');
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !line) return;
+    var pills = toArray(line.querySelectorAll('.watch-pill'));
+    var i = pills.indexOf(e.target);
+    var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1
+      : e.key === 'Home' ? 0 : e.key === 'End' ? pills.length - 1 : null;
+    if (i < 0 || to === null) return;
+    e.preventDefault();
+    var pill = pills[Math.max(0, Math.min(to, pills.length - 1))];
+    pills.forEach(function (p) { p.tabIndex = p === pill ? 0 : -1; });
+    pill.focus({ preventScroll: true });
+    showPill(line, core.reduceMotion() ? 'auto' : 'smooth', pill);
+  }
+
+  /* *pill*: the one to show, the pressed one if not given. */
+  function showPill(line, behavior, pill) {
+    pill = pill || line.querySelector('[aria-pressed="true"]');
     if (!pill) return;
     var left = pill.offsetLeft - (line.scrollLeft || 0);
     if (left >= 0 && left + pill.offsetWidth <= line.clientWidth) return;
@@ -3856,6 +4272,7 @@
       var on = Number(p.getAttribute('data-season')) === number;
       p.classList.toggle('on', on);
       p.setAttribute('aria-pressed', on ? 'true' : 'false');
+      p.tabIndex = on ? 0 : -1;
     });
   }
 
@@ -3863,17 +4280,28 @@
      scrolls as far as that moved, and where it cannot, room is left at the page's end, or
      above the seasons. */
   function holdStill(find, change) {
-    var from = find().getBoundingClientRect().top;
+    var from = flowTop(find());
     change();
     body.style.marginBottom = '';
     leaveRoom(0);
     var node = find();
-    var moved = node ? node.getBoundingClientRect().top - from : 0;
+    var moved = node ? flowTop(node) - from : 0;
     if (!moved) return;
     if (moved > 0) body.style.marginBottom = moved + 'px';
     var was = root.scrollTop;
     root.scrollTop += moved;
     leaveRoom(root.scrollTop - was - moved);
+  }
+
+  /* Where *node* stands but for what lifts it on a hover: a row drawn anew under the pointer is
+     lifted again only once the browser finds the pointer over it. */
+  function flowTop(node) {
+    var top = node.getBoundingClientRect().top;
+    for (var n = node; n && n.nodeType === 1 && n !== root; n = n.parentNode) {
+      var m = /^matrix(3d)?\((.*)\)$/.exec(getComputedStyle(n).transform || '');
+      if (m) top -= parseFloat(m[2].split(',')[m[1] ? 13 : 5]);
+    }
+    return top;
   }
 
   function leaveRoom(px) {
@@ -3919,9 +4347,6 @@
         redrawActions(c.ref);
         if (hasFacts(c)) renderFacts(false);
       }
-      var oldMark = sec.querySelector('.ttl__season-mark');
-      var mark = seasonMark(s);
-      if (oldMark && mark) oldMark.replaceWith(mark);
     });
     askWords(c);
   }
@@ -3953,7 +4378,7 @@
       seasonWaits(sec.querySelector('.ttl__season'), false);
       var err = el('p', 'ttl__error');
       err.setAttribute('role', 'alert');
-      err.appendChild(el('span', '', 'Could not load ' + seasonName(s) + '.'));
+      err.appendChild(el('span', '', 'Couldn’t load ' + seasonName(s) + '.'));
       var again = button('ttl__retry', 'Try again');
       again.addEventListener('click', function () {
         var pill = body.querySelector('.ttl__seasonsec .watch-pill[data-season="' + s.number + '"]');
@@ -4060,7 +4485,7 @@
       line.appendChild(el('span', '', 'No scan has seen this title yet.'));
       return line;
     }
-    line.appendChild(el('span', '', cur.facts ? "Couldn't load the facts again; these may be old." : "Couldn't load the library facts."));
+    line.appendChild(el('span', '', cur.facts ? "Couldn’t load the facts again; these may be old." : "Couldn’t load the library facts."));
     var again = button('ttl__retry', 'Try again');
     again.setAttribute('data-ttl-act', 'facts-retry');
     again.addEventListener('click', function () {
@@ -4088,8 +4513,9 @@
       trigger.setAttribute('data-ttl-act', 'admin-keep');
       trigger.setAttribute('aria-haspopup', 'menu');
       trigger.setAttribute('aria-expanded', 'false');
-      if (f.keep && f.keep.state !== 'none') trigger.appendChild(icon('i-check'));
-      trigger.appendChild(document.createTextNode(f.keep && f.keep.state !== 'none' ? 'Kept' : 'Keep'));
+      trigger.classList.toggle('is-kept', kept);
+      if (kept) trigger.appendChild(icon('i-check'));
+      trigger.appendChild(document.createTextNode(kept ? 'Kept' : 'Keep'));
       trigger.appendChild(icon('i-chevron-down', 'watch-keep__chev'));
       var menu = el('div', 'ttl-facts__menu');
       menu.setAttribute('role', 'menu');
@@ -4107,7 +4533,7 @@
           });
           menu.appendChild(item);
         });
-      if (f.keep && f.keep.state !== 'none' && api.removeKeep) {
+      if (kept && api.removeKeep) {
         var remove = button('watch-keep-menu__item', 'Remove keep');
         remove.setAttribute('role', 'menuitem');
         remove.setAttribute('tabindex', '-1');
@@ -4173,12 +4599,48 @@
 
   function menuItems(menu) { return toArray(menu.querySelectorAll('[role="menuitem"]')); }
 
+  /* Over the facts, the menu reaches up to the edge between two rows, or above the panel's label,
+     so that no row shows cut in half; with no such edge above its own top it opens under the buttons.
+     Whichever way fits on the screen wins: under the buttons when its top would be above the screen
+     or under the bar, over them when under would run off the screen's foot or past the sheet's end. */
+  function placeAdminMenu(menu) {
+    menu.style.minHeight = '';
+    menu.classList.remove('is-below');
+    var panel = menu.closest('.ttl-facts');
+    var foot = menu.parentNode.closest('.ttl-facts__foot');
+    if (!panel || !foot) return;
+    var at = foot.getBoundingClientRect();
+    var bottom = at.top - 8;
+    var top = bottom - menu.offsetHeight;
+    var edge = null;
+    toArray(panel.querySelectorAll('.ttl-facts__eyebrow, .ttl-facts__list > dt')).forEach(function (row) {
+      var rowTop = row.getBoundingClientRect().top - 4;
+      if (rowTop <= top && (edge === null || rowTop > edge)) edge = rowTop;
+    });
+    var view = root.getBoundingClientRect();
+    var viewTop = view.top + (parseFloat(getComputedStyle(root).scrollPaddingTop) || 0);
+    var viewBottom = Math.min(view.bottom, window.innerHeight);
+    var belowEnd = at.bottom + 8 + menu.offsetHeight;
+    var upFits = (edge === null ? top : edge) >= viewTop;
+    var belowFits = belowEnd <= viewBottom;
+    var sheet = menu.closest('.ttl__sheet');
+    var reachable = !sheet || belowEnd <= sheet.getBoundingClientRect().bottom;
+    var below = edge === null ? belowFits || (!upFits && reachable) : !upFits && belowFits;
+    if (below) menu.classList.add('is-below');
+    else if (edge !== null) menu.style.minHeight = (bottom - edge) + 'px';
+  }
+
   function openAdminMenu(trigger, menu) {
     adminMenu = { trigger: trigger, menu: menu };
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
+    // Pressed by a key, it may have been scrolled off the screen; at once, as the menu is placed by
+    // where it then stands.
+    trigger.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    placeAdminMenu(menu);
     void menu.offsetWidth; // start the entrance from the closed look
     menu.classList.add('is-open');
+    menu.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
     var first = menuItems(menu)[0];
     if (first) first.focus({ preventScroll: true });
   }
@@ -4317,22 +4779,40 @@
     return caption ? caption.textContent.trim() : '';
   }
 
-  document.addEventListener('click', function (e) {
-    var t = e.target;
-    if (!t || !t.closest || e.defaultPrevented) return;
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    var card = t.closest('[data-title-ref]');
-    if (!card || root.contains(card)) return;
+  /* The card of the page that a press on *t* opens the title of, or null. */
+  function cardPressed(t) {
+    var card = t && t.closest && t.closest('[data-title-ref]');
+    if (!card || root.contains(card) || !REF_RE.test(card.getAttribute('data-title-ref'))) return null;
     // A control inside the card (Keep) does its own thing.
     var control = t.closest('button, input, select, textarea, [data-watch-keep]');
-    if (control && control !== card && card.contains(control)) return;
-    var ref = card.getAttribute('data-title-ref');
-    if (!REF_RE.test(ref)) return;
+    return control && control !== card && card.contains(control) ? null : card;
+  }
+
+  function openCard(card) {
+    var season = /(?:[?&]season=|^\/show\/[^/?#]+\/season-)([0-9]{1,4})(?:[&?#]|$)/.exec(card.getAttribute('href') || '');
+    open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
+      why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var card = cardPressed(e.target);
+    if (!card) return;
     e.preventDefault();
-    var season = /[?&]season=([0-9]{1,4})(?:&|$)/.exec(card.getAttribute('href') || '');
-    open(ref, { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'), why: card.getAttribute('data-ai-why'),
-      season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });
+    openCard(card);
   });
+
+  /* While the sheet grows or shrinks, a press on it or beside it does nothing and reaches nothing under it, but
+     for one on a card in sight, under the glass while that is still clear: that card's title grows in its place. */
+  root.addEventListener('click', function (e) {
+    if (!morph) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (sheet.contains(e.target) || !document.elementsFromPoint) return;
+    var under = document.elementsFromPoint(e.clientX, e.clientY).filter(function (n) { return !root.contains(n); })[0];
+    var card = cardPressed(under);
+    if (card) openCard(card);
+  }, true);
 
   /* ── Pulled down ── */
 
@@ -4344,7 +4824,7 @@
     handles: [root.querySelector('.ttl__grab')],
     area: root,
     // Not over a trailer, which Close leaves first.
-    on: function () { return isOpen && !wide() && !trailerOn() && !root.classList.contains('is-leaving') && !(root.scrollTop > 0); },
+    on: function () { return isOpen && !morph && !wide() && !trailerOn() && !root.classList.contains('is-leaving') && !(root.scrollTop > 0); },
     top: function (node) { return sheet.contains(node) ? root : null; },
     close: requestClose,
     hold: true
@@ -4401,7 +4881,8 @@
     params: [],
     read: function (here) { return here.entry === 'trailer' && hashRef() ? 'on' : null; },
     open: function (value, how) {
-      if (how === 'start' || !cur || !cur.data) address.back('trailer');
+      // A title come back to from another starts without it, as one opened does.
+      if (how === 'start' || !cur || !cur.data || cameBack === cur) address.back('trailer');
       else openTrailer();
     },
     close: function (how) { closeTrailer(how === 'pop' && !!hashRef()); }
@@ -4413,7 +4894,8 @@
   window.MMWatch.detail = {
     open: function (ref, opts) {
       opts = opts || {};
-      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, push: true });
+      open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, why: opts.why,
+        season: opts.season, atEpisodes: opts.atEpisodes, grow: opts.grow, push: true });
     },
     close: requestClose,
     ahead: askAhead,

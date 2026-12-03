@@ -31,6 +31,14 @@ def client():
     def api_secret(word: str = Body(embed=True)):
         return {}
 
+    @app.post("/api/named")
+    def api_named(names: dict[str, int]):
+        return {}
+
+    @app.post("/api/keep/{token}")
+    def api_keep(token: str, word: str = Body(embed=True)):
+        return {}
+
     @app.post("/api/stored")
     def api_stored(word: str = Body(embed=True)):
         word.encode("utf-8")
@@ -82,6 +90,37 @@ def test_a_refused_body_names_the_field_and_not_what_was_sent(client):
     assert "hunter2" not in resp.text
 
 
+def test_a_refused_body_logs_the_route_and_field_but_not_the_value(client, caplog):
+    with caplog.at_level("INFO"):
+        client.post("/api/secret", json={"word": ["hunter2"]})
+
+    assert "/api/secret" in caplog.text
+    assert "word" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
+def test_a_body_key_with_a_line_break_cannot_forge_a_log_line(client, caplog):
+    with caplog.at_level("INFO", logger="mediaman.web.error_pages"):
+        client.post("/api/named", json={"x\nFORGED 200 line\r": "no"})
+
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.endswith("error_pages"))
+    assert "422 on /api/named" in text
+    assert "FORGED" in text
+    assert "\n" not in text
+    assert "\r" not in text
+
+
+@pytest.mark.parametrize("token", ["LIVEKEEPTOKEN123", "x%0aFAKE 200 line"])
+def test_a_refused_body_logs_the_route_template_not_the_token_in_the_path(client, caplog, token):
+    with caplog.at_level("INFO", logger="mediaman.web.error_pages"):
+        client.post(f"/api/keep/{token}", json={"word": ["a"]})
+
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.endswith("error_pages"))
+    assert "/api/keep/{token}" in text
+    assert token not in text
+    assert "\nFAKE" not in text
+
+
 def test_text_sent_with_no_utf8_form_is_a_bad_request(client):
     resp = client.post(
         "/api/stored",
@@ -124,6 +163,7 @@ def test_a_crash_shows_the_styled_page_and_no_internals(client):
 
     assert resp.status_code == 500
     assert "Something went wrong" in resp.text
+    assert "mediaman hit a problem" in resp.text
     assert "secret internals" not in resp.text
     assert "RuntimeError" not in resp.text
     assert "mediaman.db" not in resp.text

@@ -1,13 +1,17 @@
 """Error type for ``SafeHTTPClient``.
 
-Holds the ``SafeHTTPError`` type and the helper that scrubs query strings
-from the URL it reports. Re-exported from the package and from ``mediaman.services.infra``, which
+Holds the ``SafeHTTPError`` type, the helper that scrubs query strings
+from the URL it reports, and ``no_answer``, which tells a server that never answered from one
+that answered with an error. Re-exported from the package and from ``mediaman.services.infra``, which
 most callers import it from.
 """
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlparse
+
+import requests
 
 from mediaman.core.format import log_snippet
 
@@ -45,3 +49,19 @@ class SafeHTTPError(Exception):
         self.body_snippet = body_snippet
         self.url = _safe_url(url)
         super().__init__(f"HTTP {status_code} from {self.url}: {log_snippet(body_snippet, 120)}")
+
+
+# The retry loop reports a transport failure as a status-0 SafeHTTPError whose snippet names
+# the requests exception it gave up on.
+_NO_ANSWER_SNIPPET = re.compile(
+    r"transport error: (ConnectionError|ConnectTimeout|ReadTimeout|Timeout)$"
+)
+
+
+def no_answer(exc: BaseException) -> bool:
+    """True when *exc* means the server never answered, or not in time: the connection failed
+    or timed out, or no reply came before the read timeout. Takes a requests exception or the
+    ``SafeHTTPError`` the client reports one as."""
+    if isinstance(exc, SafeHTTPError):
+        return exc.status_code == 0 and _NO_ANSWER_SNIPPET.match(exc.body_snippet) is not None
+    return isinstance(exc, requests.ConnectionError | requests.Timeout)

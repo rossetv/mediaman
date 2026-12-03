@@ -1,69 +1,69 @@
-{# Integrations — 9 external services and the server's size, one card each, all via c.service_card.
+{# Integrations — the external services, one card each, all via c.service_card.
    `fields` is a list-of-lists describing the form rows; see _components.html
    for the schema. Secret fields use inp_secret (masked with "****" server-side).
    `sub` strings may contain inline HTML (e.g. links) — never feed user input. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-integrations", "Integrations", "External services Mediaman talks to") %}
+{% call c.setg_block("setg-integrations", "Integrations", "External services mediaman talks to") %}
 
-  {{ c.service_card("plex", "P", "plex", "Plex",
+  {{ c.service_card("plex", "Plex",
       "Media server connection for library scanning and watch history.",
       fields=[
         [
           {"kind": "text", "id": "plex_url", "label": "Plex URL",
-           "sub": "Internal address Mediaman uses to reach Plex (container-to-container).",
+           "sub": "Internal address mediaman uses to reach Plex.",
            "placeholder": "http://plex:32400", "narrow": True},
         ],
         [
-          {"kind": "secret", "id": "plex_token", "label": "Plex Token",
+          {"kind": "secret", "id": "plex_token", "label": "Plex token",
            "sub": "Found in Plex settings or Preferences.xml.",
            "placeholder": "Your X-Plex-Token"},
         ],
       ],
       settings=settings) }}
 
-  {{ c.service_card("sonarr", "S", "sonarr", "Sonarr",
+  {{ c.service_card("sonarr", "Sonarr",
       "TV show management — used for unmonitoring and re-downloading.",
       fields=[
         [
           {"kind": "text", "id": "sonarr_url", "label": "Sonarr URL",
-           "sub": "Used by Mediaman to reach Sonarr.",
+           "sub": "Used by mediaman to reach Sonarr.",
            "placeholder": "http://sonarr:8989"},
           {"kind": "text", "id": "sonarr_public_url", "label": "Public URL",
-           "sub": "External URL for &quot;View in Sonarr&quot; links.",
+           "sub": "External URL for “View in Sonarr” links.",
            "placeholder": "https://sonarr.example.com", "optional": True},
         ],
         [
-          {"kind": "secret", "id": "sonarr_api_key", "label": "API Key",
+          {"kind": "secret", "id": "sonarr_api_key", "label": "API key",
            "placeholder": "Sonarr API key"},
         ],
       ],
       settings=settings) }}
 
-  {{ c.service_card("radarr", "R", "radarr", "Radarr",
+  {{ c.service_card("radarr", "Radarr",
       "Movie management — used for unmonitoring and re-downloading.",
       fields=[
         [
           {"kind": "text", "id": "radarr_url", "label": "Radarr URL",
-           "sub": "Used by Mediaman to reach Radarr.",
+           "sub": "Used by mediaman to reach Radarr.",
            "placeholder": "http://radarr:7878"},
           {"kind": "text", "id": "radarr_public_url", "label": "Public URL",
-           "sub": "External URL for &quot;View in Radarr&quot; links.",
+           "sub": "External URL for “View in Radarr” links.",
            "placeholder": "https://radarr.example.com", "optional": True},
         ],
         [
-          {"kind": "secret", "id": "radarr_api_key", "label": "API Key",
+          {"kind": "secret", "id": "radarr_api_key", "label": "API key",
            "placeholder": "Radarr API key"},
         ],
       ],
       settings=settings) }}
 
-  {{ c.service_card("nzbget", "N", "nzbget", "NZBGet",
+  {{ c.service_card("nzbget", "NZBGet",
       "Download client for re-downloading deleted media.",
       fields=[
         [
           {"kind": "text", "id": "nzbget_url", "label": "NZBGet URL",
-           "sub": "Used by Mediaman to reach NZBGet.",
+           "sub": "Used by mediaman to reach NZBGet.",
            "placeholder": "http://nzbget:6789"},
         ],
         [
@@ -75,8 +75,8 @@
       ],
       settings=settings) }}
 
-  {{ c.service_card("docker", "D", "nzbget", "Docker",
-      "Optional. Each app's CPU and memory on Activity, through a read-only socket proxy.",
+  {{ c.service_card("docker", "Docker",
+      "Optional. Each app’s CPU and memory on Activity, through a read-only socket proxy.",
       fields=[
         [
           {"kind": "text", "id": "docker_proxy_url", "label": "Docker proxy URL",
@@ -86,32 +86,17 @@
       ],
       settings=settings) }}
 
-  {{ c.service_card("server", "S", "nzbget", "Server",
-      "Optional. The size of the machine Plex and the apps run on, for Activity.",
+  {{ c.service_card("mailgun", "Email (Mailgun)",
+      "Weekly email delivery and deletion notices.",
       fields=[
         [
-          {"kind": "text", "id": "server_memory_gb", "label": "Server memory in GB",
-           "sub": "Plex gives the memory in use only as a share. With the server's size, Activity shows it in GB, with each app's.",
-           "placeholder": "16"},
-          {"kind": "text", "id": "server_cores", "label": "Server cores",
-           "sub": "Shown beside the size on Activity, and each app's CPU is then counted as a share of the server's cores.",
-           "placeholder": "10"},
-        ],
-      ],
-      include_test=false,
-      settings=settings) }}
-
-  {{ c.service_card("mailgun", "M", "mailgun", "Email (Mailgun)",
-      "Newsletter delivery for deletion notifications.",
-      fields=[
-        [
-          {"kind": "text", "id": "mailgun_domain", "label": "Mailgun Domain",
+          {"kind": "text", "id": "mailgun_domain", "label": "Mailgun domain",
            "placeholder": "mg.example.com"},
-          {"kind": "text", "id": "mailgun_from_address", "label": "From Address",
+          {"kind": "text", "id": "mailgun_from_address", "label": "From address",
            "placeholder": "mediaman@example.com"},
         ],
         [
-          {"kind": "secret", "id": "mailgun_api_key", "label": "Mailgun API Key",
+          {"kind": "secret", "id": "mailgun_api_key", "label": "Mailgun API key",
            "placeholder": "key-…"},
         ],
       ],
@@ -134,15 +119,18 @@
     {% endcall %}
   </div>
   {% endset %}
-  {{ c.service_card("openai", "AI", "openai", "OpenAI",
+  {# A search model saved empty is the main one; never saved, the fast one. #}
+  {{ c.service_card("openai", "OpenAI",
       "Powers AI media recommendations.",
       fields=[
         [
-          {"kind": "secret", "id": "openai_api_key", "label": "API Key",
+          {"kind": "secret", "id": "openai_api_key", "label": "API key",
            "sub": "From <a href=\"https://platform.openai.com/api-keys\" target=\"_blank\" rel=\"noopener\">platform.openai.com/api-keys</a>.",
            "placeholder": "sk-…"},
+        ],
+        [
           {"kind": "select", "id": "openai_model", "label": "Model",
-           "sub": "Used for every OpenAI call. Astra is the most capable; Terra and Luna are cheaper and faster.",
+           "sub": "Used for picks, and for search unless it has its own. Astra is the most capable; Terra and Luna are cheaper and faster.",
            "default": "gpt-6.2-sol",
            "options": [
              {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol"},
@@ -153,11 +141,24 @@
                 if settings and settings.openai_model
                 and settings.openai_model not in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
                 else [])},
+          {"kind": "select", "id": "openai_search_model", "label": "Search model",
+           "sub": "Answers and suggested phrases in search, where a faster model answers sooner.",
+           "default": "" if settings and settings.openai_search_model == "" else "gpt-6.1-terra",
+           "options": [
+             {"value": "", "label": "Same as Model"},
+             {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol"},
+             {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra"},
+             {"value": "gpt-6.1-terra", "label": "GPT-6.1 Terra"},
+             {"value": "gpt-6-luna", "label": "GPT-6 Luna"},
+           ] + ([{"value": settings.openai_search_model, "label": settings.openai_search_model ~ " (no longer offered)"}]
+                if settings and settings.openai_search_model
+                and settings.openai_search_model not in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+                else [])},
         ],
       ],
       settings=settings, extra=openai_extra) }}
 
-  {{ c.service_card("tmdb", "T", "tmdb", "TMDB",
+  {{ c.service_card("tmdb", "TMDB",
       "Search, rows, title pages and collections on Watch.",
       fields=[
         [
@@ -168,11 +169,11 @@
       ],
       settings=settings) }}
 
-  {{ c.service_card("omdb", "O", "omdb", "OMDB",
+  {{ c.service_card("omdb", "OMDB",
       "Rotten Tomatoes ratings for media recommendations.",
       fields=[
         [
-          {"kind": "secret", "id": "omdb_api_key", "label": "API Key",
+          {"kind": "secret", "id": "omdb_api_key", "label": "API key",
            "sub": "Free key from <a href=\"https://www.omdbapi.com/apikey.aspx\" target=\"_blank\" rel=\"noopener\">omdbapi.com</a>.",
            "placeholder": "OMDb API key"},
         ],

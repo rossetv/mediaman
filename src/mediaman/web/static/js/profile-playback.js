@@ -215,22 +215,29 @@
     held = { audio_lang: data.audio_lang || null, subtitle_lang: data.subtitle_lang || null };
   }
 
+  // The latest pick of each setting; the answer to an earlier one, come late, is let go.
+  var picks = {};
+
   /* Checks *row* at once; the answer keeps it, or puts back what was checked. */
   function save(view, attr, row, body, after) {
+    var setting = Object.keys(body)[0];
+    var mine = picks[setting] = (picks[setting] || 0) + 1;
     var was = pickRows(view).filter(function (r) { return r.getAttribute('aria-checked') === 'true'; })[0];
     var wasValue = was ? was.getAttribute(attr) : null;
     check(view, attr, row.getAttribute(attr));
     row.classList.add('is-picked');
     if (after) after.now();
     return MM.api.put(URL_, body).then(function (data) {
+      if (mine !== picks[setting]) return;
       take(data);
       showValues();
       toastSaved();
       if (after && after.saved) after.saved();
     }, function (err) {
+      if (mine !== picks[setting]) return;
       if (wasValue !== null) check(view, attr, wasValue);
       if (after && after.undo) after.undo();
-      UIFeedback.error(MM.api.messageOf ? MM.api.messageOf(err, FAILED) : FAILED);
+      UIFeedback.error(MM.api.messageOf(err, FAILED));
     });
   }
 
@@ -301,7 +308,7 @@
         toastSaved();
       }, function (err) {
         drawSkip(was);
-        UIFeedback.error(MM.api.messageOf ? MM.api.messageOf(err, FAILED) : FAILED);
+        UIFeedback.error(MM.api.messageOf(err, FAILED));
       }).then(function () { skip.removeAttribute('aria-disabled'); });
     });
   }

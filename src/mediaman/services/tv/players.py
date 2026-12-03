@@ -238,6 +238,10 @@ class _Tv:
     #: Original was picked for it: the sort it is to forget it keeps as failing, "" for every
     #: sort, till it says it has; None when it is to forget none.
     forget_failed: str | None = None
+    #: Starts under way that have not begun a play yet, by their id: the lost play each is a start
+    #: of, if any; and those a Stop has called off.
+    starts: dict[int, str | None] = field(default_factory=dict)
+    called_off: set[int] = field(default_factory=set)
 
 
 class Players:
@@ -608,6 +612,21 @@ class Players:
         with self._lock:
             return self._current(self._tv(token_hash), play_id)
 
+    def starting(self, token_hash: str, resumed: str | None) -> int:
+        """Note a start under way on the TV, of the lost play *resumed* if given; its id, for
+        ``begin`` and ``started``."""
+        with self._lock:
+            start = next(self._ids)
+            self._tv(token_hash).starts[start] = resumed
+            return start
+
+    def started(self, token_hash: str, start: int) -> None:
+        """The start is over, begun or not."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            tv.starts.pop(start, None)
+            tv.called_off.discard(start)
+
     def begin(
         self,
         token_hash: str,
@@ -617,22 +636,34 @@ class Players:
         after: str | None = None,
         by_itself: bool = False,
         pressed: bool = True,
+        start: int | None = None,
     ) -> int:
         """Have *play* take the place of what plays, and return the command's id.
 
         Raises ``TvOff`` where the TV does not answer, and ``Stale`` where *over* is named and no
-        longer plays, or *after* is named and is not the play that ended last with nothing since.
+        longer plays, or *after* is named and is not the play that ended last with nothing since,
+        or a Stop has called off the *start* it is the play of.
         """
         with self._lock:
             tv = self._tv(token_hash)
+            if start in tv.called_off:
+                raise Stale("a stop called the start off")
             if not self._answers(tv):
                 raise TvOff("the TV does not answer")
             if over is not None and (tv.play is None or tv.play.id != over):
                 raise Stale("something else plays")
             if after is not None and (tv.play is not None or tv.last_id != after):
                 raise Stale("something has started since")
-            if tv.play is not None:
-                was = tv.play
+            # A start again from where what it replaces had got to is there already: should it never
+            # load, a stop or a TV gone quiet still leaves that place.
+            was = tv.play
+            play.placed = (
+                was is not None
+                and was.rating_key == play.rating_key
+                and (was.placed or was.sought is not None)
+                and play.start_s == was.place_s
+            )
+            if was is not None:
                 if was.rating_key == play.rating_key:
                     play.played_s = max(play.played_s, was.played_s)
                 if was.user == play.user:
@@ -661,6 +692,31 @@ class Players:
                 return False
             play.state, play.stream_id, play.url, play.tracks = "loading", stream_id, url, tracks
             return True
+
+    def retrack(
+        self,
+        token_hash: str,
+        play_id: str,
+        stream_id: str,
+        choice: Choice,
+        tracks: Mapping[str, Any],
+    ) -> int:
+        """Give *play_id* *choice* and *tracks* over the stream it plays, and return the id of the
+        command its TV acks the change with.
+
+        Raises ``Stale`` where another play, or another stream of it, plays now, and ``TvOff``
+        where the TV does not answer.
+        """
+        with self._lock:
+            tv = self._tv(token_hash)
+            play = self._current(tv, play_id)
+            if play.stream_id != stream_id:
+                raise Stale("another stream plays")
+            if not self._answers(tv):
+                raise TvOff("the TV does not answer")
+            play.choice, play.tracks = choice, tracks
+            tv.sitting, tv.active_at = 0, self._clock()
+            return self._command(tv, "load")
 
     def failed(self, token_hash: str, play_id: str, error: str) -> None:
         with self._lock:
@@ -740,9 +796,19 @@ class Players:
             return command_id
 
     def stop(self, token_hash: str, play_id: str | None = None, by: str | None = None) -> int:
+        """Stop what plays, and call off the starts under way that would play it: all of them, or,
+        with *play_id*, those of that play lost in a restart. A play started again in its place
+        is that play too.
+
+        Raises as ``current`` does where *play_id* is not what plays; the starts are called off
+        even so, since such a stop may come before the start it is for has begun.
+        """
         with self._lock:
             tv = self._tv(token_hash)
-            if play_id is not None:
+            tv.called_off.update(
+                start for start, lost in tv.starts.items() if play_id is None or lost == play_id
+            )
+            if play_id is not None and not (tv.play is not None and tv.play.resumed == play_id):
                 self._current(tv, play_id)
             self._close(tv, "stopped", by)
             return self._command(tv, "stop")

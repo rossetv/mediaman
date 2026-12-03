@@ -78,6 +78,7 @@ class Media {
   play(_, ok, fail) { this._do('play', () => this.say('PLAYING'), ok, fail); }
   stop(_, ok, fail) { this._do('stop', () => this.say('IDLE', { idleReason: 'CANCELLED' }), ok, fail); }
   pause(_, ok, fail) { this._do('pause', () => this.say('PAUSED'), ok, fail); }
+  editTracksInfo(request, ok, fail) { this._do('tracks ' + request.activeTrackIds.join(','), () => {}, ok, fail); }
   seek(request, ok, fail) {
     this._do('seek ' + request.currentTime, () => { this.currentTime = request.currentTime; this.at = this.tv.clock.now(); this.say(this.playerState); }, ok, fail);
   }
@@ -109,11 +110,13 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     setMute(m) { tv.calls.push('mute ' + m); tv.muted = m; return Promise.resolve(); }
     endSession(stop) { tv.ended.push(stop); context.over('stopped'); }
     loadMedia(request) {
-      tv.loads.push({ url: request.media.contentId, type: request.media.contentType, at: request.currentTime, autoplay: request.autoplay, title: request.media.metadata.title, line: request.media.metadata.subtitle, keys: Object.keys(request).sort(), info: Object.keys(request.media).sort(), images: (request.media.metadata.images || []).map((i) => i.url), metadata: Object.assign({ kind: request.media.metadata.constructor.name }, request.media.metadata, { images: undefined }) });
+      tv.loads.push({ url: request.media.contentId, type: request.media.contentType, at: request.currentTime, autoplay: request.autoplay, title: request.media.metadata.title, line: request.media.metadata.subtitle, keys: Object.keys(request).sort(), info: Object.keys(request.media).sort(), images: (request.media.metadata.images || []).map((i) => i.url), metadata: Object.assign({ kind: request.media.metadata.constructor.name }, request.media.metadata, { images: undefined }), tracks: request.media.tracks, active: request.activeTrackIds });
       if (tv.answers === 'late') return new Promise((resolve) => { tv.answer = resolve; });
       if (tv.answers === 'never') return new Promise(() => {});
       if (!tv.answers) return Promise.reject('load_media_failed');
       const m = new Media(tv, request);
+      // The receiver lists the tracks a master playlist's groups hold as its own.
+      if (tv.listed && /master\.m3u8$/.test(request.media.contentId)) m.media = Object.assign({}, m.media, { tracks: tv.listed });
       if (tv.forgetful) m.media = Object.assign({}, m.media, { customData: undefined });
       tv.media.forEach((old) => old.say('IDLE', { idleReason: 'INTERRUPTED' }));
       tv.media = [m];
@@ -174,6 +177,10 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
         TvShowMediaMetadata: class TvShowMediaMetadata {},
         MovieMediaMetadata: class MovieMediaMetadata {},
         LoadRequest: class { constructor(media) { this.media = media; } },
+        Track: class { constructor(id, type) { this.trackId = id; this.type = type; } },
+        TrackType: { TEXT: 'TEXT' },
+        TextTrackType: { SUBTITLES: 'SUBTITLES' },
+        EditTracksInfoRequest: class { constructor(ids) { this.activeTrackIds = ids; } },
         SeekRequest: class {},
       },
     };
@@ -209,7 +216,12 @@ async function open(world, { player = false, playOn = true, sdk = 'good', chrome
     setTimeout: (fn, ms) => own(clock.setTimeout(fn, ms)), setInterval: (fn, ms) => own(clock.setInterval(fn, ms)), clearTimeout: clock.clear, clearInterval: clock.clear,
     addEventListener: (type, fn) => { page.listeners[type] = fn; },
     DOMParser: class { parseFromString(html) { const at = JSON.parse(html); return { getElementById: () => at && { getAttribute: (n) => (n in at ? at[n] : null) } }; } },
-    fetch: (url) => { page.fetched.push(url); const at = (page.pages || {})[url]; return Promise.resolve({ ok: !!at, redirected: false, text: () => Promise.resolve(JSON.stringify(at || null)) }); },
+    fetch: (url) => {
+      page.fetched.push(url);
+      const at = (page.pages || {})[url];
+      const answer = { ok: !!at, redirected: false, text: () => Promise.resolve(JSON.stringify(at || null)) };
+      return page.pageWait ? page.pageWait.then(() => answer) : Promise.resolve(answer);
+    },
     MM: { api: { post: (url, body, opts) => {
       page.posts.push([url, body]);
       if (page.hangs === url) return new Promise((_, reject) => { opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
@@ -264,7 +276,7 @@ async function casting(w, more) {
   page.take = () => page.events.splice(0);
   return page;
 }
-const places = (page) => page.posts.map(([url, body]) => [url.replace('/api/watch/', ''), body.position_s, body.played_s]);
+const places = (page) => page.posts.map(([url, body = {}]) => [url.replace('/api/watch/', ''), body.position_s, body.played_s]);
 const refused = (promise) => promise.then(() => 'taken', (err) => ({ code: err.code, says: !!err.say }));
 
 const scenarios = {
@@ -276,6 +288,14 @@ const scenarios = {
     page.way.look();
     await settle();
     return { before, scripts: page.scripts, there: page.way.available(), changes: page.changes > 0, options: page.options };
+  },
+  // Once the page is idle, Google's script is there before the sheet opens.
+  async idle() {
+    const w = world();
+    const page = await open(w, { player: true });
+    const before = page.scripts.slice();
+    await w.clock.advance(5000);
+    return { before, scripts: page.scripts, there: page.way.available() };
   },
   // A script that failed once, and then comes.
   async retries() {
@@ -618,7 +638,7 @@ const scenarios = {
   // What the TV shows beside the picture, for a film, an episode with a name and one without a season.
   async metadata() {
     const out = {};
-    for (const line of ['2021', 'S2 · E3 — A — b', 'E7']) {
+    for (const line of ['2021', 'S2 · E3 — A — b', 'S2 · E3 · A · b', 'E7']) {
       const w = world();
       await casting(w, { title: { rating_key: '5', title: 'Orchard', subtitle: line } });
       const load = w.tv.loads[0];
@@ -1285,7 +1305,7 @@ const scenarios = {
     page.play.leave();
     const now = page.sender.now();
     const films = {};
-    for (const line of ['2021', 'E7', 'S2 · E3 — A — b']) {
+    for (const line of ['2021', 'E7', 'S2 · E3 — A — b', 'S2 · E3 · A · b']) {
       const f = world();
       const q = await casting(f, { title: { rating_key: '5', title: 'T', subtitle: line } });
       q.play.leave();
@@ -1334,6 +1354,52 @@ const scenarios = {
     }
     return out;
   },
+  // The next episode's stream is asked for while its page is still on its way, and one opened
+  // for a page that never comes is stopped.
+  async slowPage() {
+    const out = {};
+    for (const comes of [true, false]) {
+      const w = world();
+      const page = await casting(w);
+      page.play.keep({ quality: 'best', next: { rating_key: '102', label: 'S1 · E5' } });
+      page.play.leave();
+      await w.clock.advance(10000);
+      page.replies['/api/cast/stream'] = () => Promise.resolve({ stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, markers: [], chapters: [] });
+      page.pages = comes ? { '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E5' }), 'data-start-s': '0' } } : {};
+      let arrive;
+      page.pageWait = new Promise((resolve) => { arrive = resolve; });
+      page.posts.length = 0;
+      const going = refused(page.sender.start({ next: true }));
+      await w.clock.advance(300);
+      const asked = page.posts.map(([url]) => url);
+      arrive();
+      await settle();
+      if (w.tv.media[1]) w.tv.media[1].say('PLAYING');
+      out[comes ? 'comes' : 'never'] = { asked, answer: await going, stopped: page.posts.filter(([url]) => url.endsWith('/st2/stop')).length };
+    }
+    return out;
+  },
+  // Next pressed again before the page of the first press came: one stream is asked for.
+  async rapidNext() {
+    const w = world();
+    const page = await casting(w);
+    page.play.keep({ quality: 'best', next: { rating_key: '102', label: 'S1 · E5' } });
+    page.play.leave();
+    await w.clock.advance(10000);
+    page.replies['/api/cast/stream'] = () => Promise.resolve({ stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, markers: [], chapters: [] });
+    page.pages = { '/watch/play/102': { 'data-item': JSON.stringify({ rating_key: '102', title: 'Glass Orchard', subtitle: 'S1 · E5' }), 'data-start-s': '0' } };
+    let arrive;
+    page.pageWait = new Promise((resolve) => { arrive = resolve; });
+    page.posts.length = 0;
+    const one = refused(page.sender.start({ next: true }));
+    await w.clock.advance(100);
+    const two = refused(page.sender.start({ next: true }));
+    await w.clock.advance(2000);
+    arrive();
+    await settle();
+    if (w.tv.media[1]) w.tv.media[1].say('PLAYING');
+    return { asked: page.posts.filter(([url]) => url === '/api/cast/stream').length, one: await one, two: await two };
+  },
   // Another stream of it, with no player.
   async other() {
     const out = {};
@@ -1352,7 +1418,8 @@ const scenarios = {
       page.posts.length = 0;
       const going = refused(page.sender.start(change));
       const during = page.sender.now() && [page.sender.now().state, page.sender.now().id, page.sender.now().title];
-      await settle();
+      // An episode's stream is asked for once presses settle.
+      await w.clock.advance(300);
       if (w.tv.media[0]) w.tv.media[0].say(more && more.paused ? 'PAUSED' : 'PLAYING');
       const answer = await going;
       const now = page.sender.now();
@@ -1381,7 +1448,9 @@ const scenarios = {
     p.play.leave();
     p.pages = n.page.pages;
     p.replies['/api/cast/stream'] = (body) => { out.track = [body.rating_key, 'subtitle' in body]; return Promise.reject({ error: 'x' }); };
-    await refused(p.sender.start({ next: true }));
+    const tracked = refused(p.sender.start({ next: true }));
+    await own.clock.advance(300);
+    await tracked;
     await run('noPage', (page) => { page.pages = {}; }, { next: true });
     await run('refused', (page) => { page.replies['/api/cast/stream'] = { error: 'rate_limited', status: 429 }; }, { quality: 'low' });
     // Refused, and the stream that played is gone with it: the old one is opened again.
@@ -1403,6 +1472,88 @@ const scenarios = {
     await run('noPrevious', (page) => { page.play.keep({ quality: 'best', subtitle: 'off', next: { rating_key: '102', label: 'S1 · E5' }, previous: null }); }, { previous: true });
     await run('lost', (page) => { page.context.over('disconnected'); }, { quality: 'low' });
     return out;
+  },
+  // Text subtitles go to the TV as tracks of their own, and are turned on or off there.
+  async textTracks() {
+    const w = world();
+    const page = await casting(w);
+    page.play.keep({ quality: 'best', subtitle: '31', given: { subtitle: '31' }, next: null });
+    page.play.leave();
+    await w.clock.advance(10000);
+    const texts = ['33', '34'];
+    page.replies['/api/cast/stream'] = (body) => Promise.resolve({
+      stream_id: 'st2', url: '/api/cast/ticket2/index.m3u8', duration_s: 2000, subtitle: body.subtitle, subtitle_burned: !texts.includes(body.subtitle),
+      subtitle_vtt: texts.includes(body.subtitle) ? '/api/cast/ticket2/subtitles/' + body.subtitle + '.vtt' : null, text_subtitles: texts,
+      subtitle_tracks: [{ id: '31', label: 'English' }, { id: '33', label: 'English (SRT)', language: 'en' }, { id: '34', label: 'Polski (SRT)', language: 'pl' }],
+      markers: [], chapters: [],
+    });
+    const step = async (change) => {
+      page.posts.length = 0;
+      w.tv.calls.length = 0;
+      const loads = w.tv.loads.length;
+      const answer = await refused(page.sender.start(change));
+      if (w.tv.media[0] && w.tv.loads.length > loads) w.tv.media[0].say('PLAYING');
+      await settle();
+      const load = w.tv.loads.length > loads ? w.tv.loads[w.tv.loads.length - 1] : null;
+      return {
+        answer, asked: page.posts.filter(([url]) => url === '/api/cast/stream').map(([, b]) => [b.subtitle, b.text_tracks]),
+        load: load && { tracks: (load.tracks || []).map((t) => [t.trackId, t.type, t.subtype, t.trackContentId, t.trackContentType, t.name, t.language]), active: load.active },
+        calls: w.tv.calls.slice(), shown: page.sender.now().subtitle_id, state: page.sender.now().state,
+      };
+    };
+    const out = {};
+    // From a subtitle burned into the picture, the stream is started again.
+    out.burnedToText = await step({ subtitle: '33' });
+    out.textToText = await step({ subtitle: '34' });
+    out.off = await step({ subtitle: 'off' });
+    out.on = await step({ subtitle: '33' });
+    // One that is not a track of the TV's, such as a picture subtitle, starts another stream.
+    out.notATrack = await step({ subtitle: '31' });
+    out.toTrackAgain = await step({ subtitle: '34' });
+    w.tv.refuses = true;
+    out.refused = await step({ subtitle: '33' });
+    return out;
+  },
+  // Subtitles read in windows come with the stream's master playlist, as a group the TV lists.
+  async groupTracks() {
+    const run = async (listed) => {
+      const w = world();
+      const page = await casting(w);
+      page.play.keep({ quality: 'best', subtitle: '31', given: { subtitle: '31' }, next: null });
+      page.play.leave();
+      await w.clock.advance(10000);
+      const ticket = (n) => '/api/cast/ticket' + n + '/';
+      let n = 1;
+      page.replies['/api/cast/stream'] = (body) => {
+        n += 1;
+        return Promise.resolve({
+          stream_id: 'st' + n, url: ticket(n) + 'index.m3u8', master_url: ticket(n) + 'master.m3u8', duration_s: 2000,
+          quality: body.quality, subtitle: body.subtitle, subtitle_burned: !body.text_tracks,
+          subtitle_vtt: body.text_tracks ? ticket(n) + 'subtitles/' + body.subtitle + '.vtt' : null,
+          text_subtitles: body.text_tracks ? ['35', '36'] : [], text_subtitles_windowed: body.text_tracks ? ['35'] : [],
+          subtitle_tracks: [{ id: '35', label: 'English' }, { id: '36', label: 'Polski (SRT)' }], markers: [], chapters: [],
+        });
+      };
+      w.tv.listed = listed && ((url) => [7, 8].map((id, i) => ({ trackId: id, type: 'TEXT', trackContentId: url + 'subtitles/' + ['35', '36'][i] + '.m3u8' })));
+      const step = async (change) => {
+        page.posts.length = 0;
+        w.tv.calls.length = 0;
+        const loads = w.tv.loads.length;
+        if (listed) w.tv.listed = w.tv.listed.call ? w.tv.listed('https://media.example' + ticket(n + 1)) : w.tv.listed;
+        const answer = await refused(page.sender.start(change));
+        await settle();
+        if (w.tv.media[0] && w.tv.loads.length > loads) w.tv.media[0].say('PLAYING');
+        await settle();
+        return {
+          answer, asked: page.posts.filter(([url]) => url === '/api/cast/stream').map(([, b]) => [b.subtitle, b.text_tracks]),
+          loads: w.tv.loads.slice(loads).map((l) => [l.url, (l.tracks || []).length]),
+          stopped: page.posts.filter(([url]) => /\/stop$/.test(url)).map(([url]) => url.split('/')[4]),
+          calls: w.tv.calls.slice(), shown: page.sender.now().subtitle_id, state: page.sender.now().state,
+        };
+      };
+      return { on: await step({ subtitle: '35' }), other: await step({ subtitle: '36' }), off: await step({ subtitle: 'off' }) };
+    };
+    return { listed: await run(true), unlisted: await run(false) };
   },
   // A refused change whose old stream is opened again, and what the person does meanwhile.
   async reopening() {
@@ -1862,6 +2013,15 @@ const scenarios = {
     t.w.tv.media[0].say('PLAYING');
     out.counted = { counted, stopped, later, record, then: look(t.page), ended: t.w.tv.ended, streams: places(t.page).length };
 
+    // The moment the count runs out, the next episode's stream is asked for: no press to settle.
+    t = await make();
+    await t.end();
+    out.askedAfter = null;
+    for (let ms = 100; ms <= 11000 && out.askedAfter === null; ms += 100) {
+      await t.w.clock.advance(100);
+      if (t.page.posts.some(([url]) => url === '/api/cast/stream')) out.askedAfter = ms;
+    }
+
     t = await make();
     await t.end();
     t.page.sender.cancel();
@@ -1869,7 +2029,7 @@ const scenarios = {
     await t.w.clock.advance(60000);
     out.cancelled = { cancelled, still: look(t.page), loads: t.w.tv.loads.length };
     t.page.sender.start({ next: true });
-    await settle();
+    await t.w.clock.advance(300);
     out.cancelled.pressed = t.w.tv.loads.length;
 
     t = await make(false);

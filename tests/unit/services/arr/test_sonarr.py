@@ -130,7 +130,7 @@ class TestArrClientSonarr:
     def test_unmonitor_season_retries_on_concurrent_modification(
         self, client, fake_http, fake_response
     ):
-        """If the PUT fails (e.g. 409), a fresh GET + retry succeeds."""
+        """If the PUT fails with a 503, a fresh GET + retry succeeds."""
         # Round 1: GET says monitored=True, PUT fails (server-side concurrent edit).
         fake_http.queue(
             "GET",
@@ -142,7 +142,7 @@ class TestArrClientSonarr:
                 }
             ),
         )
-        fake_http.queue("PUT", fake_response(status=409, text="conflict"))
+        fake_http.queue("PUT", fake_response(status=503, text="down"))
         # Round 2: GET still says monitored=True (PUT will now succeed).
         fake_http.queue(
             "GET",
@@ -183,7 +183,7 @@ class TestArrClientSonarr:
                 }
             ),
         )
-        fake_http.queue("PUT", fake_response(status=409, text="conflict"))
+        fake_http.queue("PUT", fake_response(status=503, text="down"))
         # Re-GET: another writer set it to False.
         fake_http.queue(
             "GET",
@@ -199,6 +199,114 @@ class TestArrClientSonarr:
         client.unmonitor_season(series_id=1, season_number=2, max_retries=3)
         # Only the original (failed) PUT — no clobbering retry.
         assert len(_calls(fake_http, "PUT")) == 1
+
+    @staticmethod
+    def _season_two(fake_http, fake_response):
+        fake_http.queue(
+            "GET",
+            fake_response(
+                json_data={
+                    "id": 1,
+                    "title": "X",
+                    "seasons": [{"seasonNumber": 2, "monitored": True}],
+                }
+            ),
+        )
+
+    def test_unmonitor_season_does_not_retry_a_refusal(self, client, fake_http, fake_response):
+        self._season_two(fake_http, fake_response)
+        fake_http.queue("PUT", fake_response(status=409, text="conflict"))
+
+        with pytest.raises(SafeHTTPError) as refused:
+            client.unmonitor_season(series_id=1, season_number=2, max_retries=3)
+
+        assert refused.value.status_code == 409
+        assert len(_calls(fake_http, "PUT")) == 1
+
+    def test_unmonitor_season_pauses_longer_before_each_retry_and_raises_the_last_failure(
+        self, client, fake_http, fake_response, monkeypatch
+    ):
+        pauses = []
+        monkeypatch.setattr("mediaman.services.arr._transport.sleep", pauses.append)
+        for _ in range(3):
+            self._season_two(fake_http, fake_response)
+            fake_http.queue("PUT", fake_response(status=503, text="down"))
+
+        with pytest.raises(SafeHTTPError) as down:
+            client.unmonitor_season(series_id=1, season_number=2, max_retries=3)
+
+        assert down.value.status_code == 503
+        assert len(_calls(fake_http, "PUT")) == 3
+        assert len(pauses) == 2 and 0 < pauses[0] < pauses[1]
+
+    def test_unmonitor_seasons_reads_once_and_writes_once_for_all_of_them(
+        self, client, fake_http, fake_response
+    ):
+        fake_http.queue(
+            "GET",
+            fake_response(
+                json_data={
+                    "id": 1,
+                    "title": "X",
+                    "seasons": [{"seasonNumber": n, "monitored": True} for n in (1, 2, 3)],
+                }
+            ),
+        )
+        fake_http.queue("PUT", fake_response(status=202, content=b""))
+
+        client.unmonitor_seasons(1, [1, 3])
+
+        assert len(_calls(fake_http, "GET")) == 1
+        (put,) = _calls(fake_http, "PUT")
+        assert {s["seasonNumber"]: s["monitored"] for s in put[2]["json"]["seasons"]} == {
+            1: False,
+            2: True,
+            3: False,
+        }
+
+    def test_unmonitor_seasons_clears_lone_episodes_only_of_seasons_already_off(
+        self, client, fake_http, fake_response
+    ):
+        fake_http.queue(
+            "GET",
+            fake_response(
+                json_data={
+                    "id": 1,
+                    "seasons": [
+                        {"seasonNumber": 1, "monitored": True},
+                        {"seasonNumber": 2, "monitored": False},
+                        {"seasonNumber": 3, "monitored": False},
+                    ],
+                }
+            ),
+        )
+        fake_http.queue("PUT", fake_response(status=202, content=b""))
+        fake_http.queue(
+            "GET",
+            fake_response(
+                json_data=[
+                    {"id": 10, "seasonNumber": 1, "monitored": True},
+                    {"id": 20, "seasonNumber": 2, "monitored": True},
+                    {"id": 21, "seasonNumber": 2, "monitored": False},
+                    {"id": 30, "seasonNumber": 3, "monitored": True},
+                    {"id": 40, "seasonNumber": 4, "monitored": True},
+                ]
+            ),
+        )
+        fake_http.queue("PUT", fake_response(status=202, content=b""))
+
+        client.unmonitor_seasons(1, [1, 2, 3])
+
+        gets = _calls(fake_http, "GET")
+        assert len(gets) == 2
+        assert "/api/v3/episode?seriesId=1" in gets[1][1]
+        series_put, episodes_put = _calls(fake_http, "PUT")
+        assert "/api/v3/episode/monitor" in episodes_put[1]
+        assert episodes_put[2]["json"] == {"episodeIds": [20, 30], "monitored": False}
+
+    def test_unmonitor_with_no_attempts_allowed_is_refused(self, client):
+        with pytest.raises(ValueError):
+            client.unmonitor_season(series_id=1, season_number=2, max_retries=0)
 
     def test_remonitor_season(self, client, fake_http, fake_response):
         fake_http.queue(
@@ -411,7 +519,7 @@ class TestArrClientSonarr:
         with pytest.raises(ArrUpstreamError):
             read(client)
 
-    @pytest.mark.parametrize("read", ["get_queue", "get_missing_series"])
+    @pytest.mark.parametrize("read", ["get_queue", "get_missing_episodes"])
     @pytest.mark.parametrize(
         "answer",
         [
@@ -461,14 +569,14 @@ class TestArrClientSonarr:
     def test_add_series_raises_when_no_root_folder(self, client, fake_http, fake_response):
         """Empty rootfolder list fails loudly instead of inventing /tv."""
         fake_http.queue("GET", fake_response(json_data=[]))
-        with pytest.raises(ArrConfigError, match="no root folders configured"):
+        with pytest.raises(ArrConfigError, match="has no root folder"):
             client.add_series(tvdb_id=1, title="Test")
 
     def test_add_series_raises_when_no_quality_profile(self, client, fake_http, fake_response):
         """Empty qualityprofile list fails loudly rather than picking id=4."""
         fake_http.queue("GET", fake_response(json_data=[{"path": "/tv"}]))
         fake_http.queue("GET", fake_response(json_data=[]))
-        with pytest.raises(ArrConfigError, match="no quality profiles configured"):
+        with pytest.raises(ArrConfigError, match="has no quality profile"):
             client.add_series(tvdb_id=1, title="Test")
 
     def test_add_series_rejects_non_positive_tvdb_id(self, client, fake_http):
@@ -565,6 +673,10 @@ class TestGetSeriesByTvdb:
         fake_http.queue("GET", fake_response(json_data=[]))
         assert client.get_series_by_tvdb(81189) is None
 
+    def test_ignores_a_row_for_another_tvdb_id(self, client, fake_http, fake_response):
+        fake_http.queue("GET", fake_response(json_data=[{"id": 7, "tvdbId": 5}]))
+        assert client.get_series_by_tvdb(81189) is None
+
 
 class TestGetEpisodeFiles:
     def test_lists_the_series_episode_files(self, client, fake_http, fake_response):
@@ -623,9 +735,9 @@ class TestAddSeriesWithSeasons:
     @pytest.mark.parametrize(
         ("listed", "picked", "message"),
         [
-            ([1], [1, 2], "Season 2 isn't in Sonarr's listing."),
-            ([], [1, 2], "Seasons 1 and 2 aren't in Sonarr's listing."),
-            ([1], [2, 3, 4], "Seasons 2, 3 and 4 aren't in Sonarr's listing."),
+            ([1], [1, 2], "Season 2 isn’t in Sonarr’s listing."),
+            ([], [1, 2], "Seasons 1 and 2 aren’t in Sonarr’s listing."),
+            ([1], [2, 3, 4], "Seasons 2, 3 and 4 aren’t in Sonarr’s listing."),
         ],
     )
     def test_a_picked_season_the_lookup_omits_adds_nothing(
@@ -730,11 +842,11 @@ class TestGetMissingSeries:
         fake_http.queue("GET", fake_response(json_data=page_one))
         fake_http.queue("GET", fake_response(json_data=page_two))
 
-        out = client.get_missing_series()
+        out = client.get_missing_episodes()
 
-        assert out == {1: "A", 2: "B", 3: "C"}
+        assert {sid: title for sid, (title, _ids) in out.items()} == {1: "A", 2: "B", 3: "C"}
 
     def test_empty_response_short_circuits(self, client, fake_http, fake_response):
         fake_http.queue("GET", fake_response(json_data={"records": [], "totalRecords": 0}))
-        assert client.get_missing_series() == {}
+        assert client.get_missing_episodes() == {}
         assert len(_calls(fake_http, "GET")) == 1

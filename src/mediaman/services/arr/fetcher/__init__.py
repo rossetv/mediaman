@@ -13,6 +13,7 @@ work.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
 import threading
@@ -135,7 +136,13 @@ def fetch_arr_queue_result(
             reads.append(
                 (
                     name,
-                    pool.submit(fetch, polled, on_failure=partial(failures.append, name)),
+                    pool.submit(
+                        # Keeps its caller's time for Radarr and Sonarr (see ``answer_within``).
+                        contextvars.copy_context().run,
+                        fetch,
+                        polled,
+                        on_failure=partial(failures.append, name),
+                    ),
                     failures,
                 )
             )

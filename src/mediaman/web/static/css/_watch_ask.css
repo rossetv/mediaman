@@ -11,7 +11,10 @@
 .txt { position: relative; flex: none; border-radius: var(--r-xxs); color: var(--accent-text); font-size: 13px; font-weight: 500; }
 /* 44px to press without making the line taller. */
 .txt::after { content: ""; position: absolute; inset: -14px -8px; }
-.txt:is(:hover, .is-picked) { color: var(--accent-hi); }
+.txt.is-picked { color: var(--accent-hi); }
+@media (hover: hover) {
+  .txt:hover { color: var(--accent-hi); }
+}
 .txt[aria-busy="true"] { opacity: .6; }
 .watch-try { max-width: 100%; line-height: 1.25; text-align: left; }
 .watch-try > .ico { flex: none; }
@@ -37,13 +40,18 @@
 .tn__head > b { font-size: 15px; font-weight: 600; }
 /* Hide: 44px to press, standing out into the box's padding so the title's line keeps its height. */
 .tn__x { grid-area: 1 / 2; display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px 0; border-radius: 50%; color: var(--t3); font-size: 15px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.tn__x:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .tn__x:hover { background: var(--s3); color: var(--t1); }
+}
 .tn__x.is-picked { color: var(--t1); }
 .tn__seg { grid-column: 1 / -1; justify-self: start; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); padding: 3px; border-radius: 22px; background: var(--rgba-overlay-sm); }
 .tn__seg > i { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 5); border-radius: 19px; background: var(--s5); opacity: 0; transition: transform var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .tn__seg > button { position: relative; min-width: 72px; min-height: 38px; padding: 0 10px; border-radius: 19px; color: var(--t2); font-size: 13px; font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
 .tn__seg > button::after { content: ""; position: absolute; inset: -3.5px 0; }
-.tn__seg > button:is([aria-checked="true"], :hover, .is-picked) { color: var(--t1); }
+.tn__seg > button:is([aria-checked="true"], .is-picked) { color: var(--t1); }
+@media (hover: hover) {
+  .tn__seg > button:hover { color: var(--t1); }
+}
 .tn__out { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
 .tn.is-on > .tn__out { grid-template-rows: 1fr; }
 .tn__out > div { min-height: 0; margin: 0 -4px; padding: 0 4px; overflow: hidden; }
@@ -76,7 +84,10 @@
 
 /* The title all that is typed names, before what the AI makes of it. */
 .ask-top { display: flex; align-items: center; gap: 16px; max-width: 640px; padding: 10px 16px 10px 10px; border-radius: var(--r-lg); background: var(--s1); color: inherit; text-decoration: none; transition: background-color var(--dur-fast) var(--ease-out); animation: watch-ask-rise var(--dur-slow) var(--ease-out) backwards; }
-.ask-top:is(:hover, .is-picked) { background: var(--s3); }
+.ask-top.is-picked { background: var(--s3); }
+@media (hover: hover) {
+  .ask-top:hover { background: var(--s3); }
+}
 .ask-top.is-picked { outline: 1.5px solid var(--g-focus); outline-offset: -1.5px; }
 .ask-top > .watch-mini { flex: none; width: 64px; height: 96px; border-radius: var(--r-sm); }
 .ask-top__words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
@@ -94,6 +105,7 @@
 .ask__title { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font: 600 20px/1.25 var(--font-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .ask__asked,
 .ask__line { margin: 3px 0 0; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.ask__asked.is-held { min-height: 1lh; }
 .ask__asked { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; color: var(--t2); }
 /* The next step of the answer takes the place of the one before. */
 .ask__step { animation: watch-ask-step var(--dur) var(--ease-out) backwards; }
@@ -103,7 +115,8 @@
 .ask__because > b { overflow: hidden; font-weight: 600; color: var(--t1); text-overflow: ellipsis; white-space: nowrap; }
 .ask__because-pic { position: relative; flex: none; width: 22px; height: 33px; overflow: hidden; border-radius: 4px; background: var(--s4); }
 .ask__because-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.ask__because-pic > img[data-broken] { display: none; }
+/* Only a failed picture hides: one coming back late (data-broken="coming") fades in. */
+.ask__because-pic > img[data-broken=""] { display: none; }
 .ask__row > .txt { margin-top: 4px; padding: 4px 2px; }
 .ask__row > .chip { flex: none; }
 
@@ -117,11 +130,14 @@
 .ask__skel { gap: 0; }
 .ask__skel .skel { background: var(--s2); }
 .ask__skel .skel::after { display: none; }
-.ask__skel .skel--line { width: 78%; height: 10px; margin-top: 11px; }
-.ask__skel .skel--line + .skel--line { width: 52%; margin-top: 7px; }
+/* A card's sub-line, then its why, line for line: 6px under the poster, 10px between. */
+.ask__skel .skel--line { height: 10px; font-size: 12px; line-height: 1.47; margin-block: calc((1lh - 10px) / 2); }
+.ask__skel .skel--line:nth-child(2) { width: 52%; margin-top: calc(6px + (1lh - 10px) / 2); }
+.ask__skel .skel--line:nth-child(n + 3) { width: 94%; line-height: 1.35; }
+.ask__skel .skel--line:nth-child(3) { margin-top: calc(10px + (1lh - 10px) / 2); }
+.ask__skel .skel--line:nth-child(4) { width: 70%; }
+.ask__skel .skel--line:nth-child(5) { display: none; width: 46%; }
 .is-waiting .ask__skel { opacity: .55; }
-/* Of outlines alone, one row stands, however many the width holds. */
-.ask__grid:not(:has(> :not(.ask__skel))) { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; }
 .is-thinking .ask__skel .skel--poster::after { content: ""; display: block; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--ai-a) 16%, transparent) 40%, color-mix(in srgb, var(--ai-b) 14%, transparent) 55%, transparent 75%); background-size: 250% 100%; transform: none; animation: watch-ask-shimmer 1.5s linear infinite; }
 .is-thinking .ask__skel:nth-child(2) .skel--poster::after { animation-delay: .09s; }
 .is-thinking .ask__skel:nth-child(3) .skel--poster::after { animation-delay: .18s; }
@@ -137,12 +153,15 @@
 @keyframes watch-ask-spark { from { opacity: 0; transform: scale(.4); } }
 
 .refine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 18px; }
+.refine.is-held { min-height: 40px; }
 .refine > small { margin-right: 4px; font-size: 13px; color: var(--t3); }
 /* As the panel's own ways to search. */
 .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: 14px; text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .refine .chip { min-height: 40px; padding: 0 15px; white-space: nowrap; }
 a.chip { text-decoration: none; }
-.chip:hover { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .chip:hover { background: var(--s4); color: var(--t1); }
+}
 .chip:active { transform: scale(.97); }
 .chip.is-picked { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .chip[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--rgba-accent-bg); color: var(--t1); }
@@ -163,7 +182,9 @@ a.chip { text-decoration: none; }
 .ask__off-words > b { display: block; font-size: 15px; font-weight: 600; }
 .ask__off-words > span { display: block; margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--t3); }
 .ask__link { position: relative; flex: none; padding: 4px 2px; border-radius: var(--r-xxs); color: var(--accent-text); font-size: 13px; font-weight: 500; text-decoration: none; }
-.ask__link:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .ask__link:hover { color: var(--accent-hi); }
+}
 .ask__off > .chip { flex: none; }
 
 /* What parts the answer from the titles that only have the words. */
@@ -186,7 +207,9 @@ a.chip { text-decoration: none; }
   .tn__list.has-prev { --watch-fade-l: 24px; }
   .tn__list.has-next { --watch-fade-r: 24px; }
   /* Two lines of its words and one under them: its height holds as Stop goes and they rewrap. */
-  .ask__row { gap: 10px; min-height: calc(1.4 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px); }
+  .ask__row { gap: 10px; min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px); }
+  /* With the "Because you like" chip under the words: its 10px and 33px picture and padding. */
+  .ask__row:has(.ask__because) { min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px + 10px + 33px + 8px); }
   .ask__title,
   .ordinary__title { font-size: 18px; }
   /* A way on as wide as a phone's line goes under the words, which keep the width to be read. */
@@ -194,6 +217,11 @@ a.chip { text-decoration: none; }
   .ask__row:has(> .chip) > .ask__words { flex-basis: calc(100% - 58px); }
   .ask__row > .chip { margin-left: 42px; }
   .ask .watch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; }
+  .ask__skel .skel--line:nth-child(n + 3) { font-size: 11.5px; }
+  .ask__skel .skel--line:nth-child(4) { width: 94%; }
+  .ask__skel .skel--line:nth-child(5) { display: block; }
+  .ask__asked.is-held { display: none; }
+  .refine.is-held { min-height: 38px; }
   .ask__off { flex-wrap: wrap; row-gap: 10px; }
   .ask__off > .ask__off-words { flex-basis: calc(100% - 44px); }
   .ask__off > :is(.chip, .ask__link) { margin-left: 44px; }
@@ -216,6 +244,7 @@ a.chip { text-decoration: none; }
   .refine > * { flex: none; }
   .refine > small { display: none; }
   .refine .chip { min-height: 36px; padding: 0 13px; font-size: 13.5px; }
+  .refine.is-held { min-height: 36px; }
 }
 @media (max-width: 419.98px) { .tn__seg > button { padding: 0; font-size: 12.5px; } }
 /* Too narrow for "All evening" on one line: "Evening" shows, and the whole is still read out. */

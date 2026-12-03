@@ -7,14 +7,16 @@ import json
 import re
 from pathlib import Path
 
+import jinja2
+
 from tests.helpers.node_batch import run_node
 
 STATIC = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "static"
 HARNESS = Path(__file__).parent / "js" / "watch_browse_harness.js"
 
 
-def _run(scenario: str) -> dict:
-    result = run_node(HARNESS, scenario)
+def _run(scenario: str, *args: str) -> dict:
+    result = run_node(HARNESS, scenario, *args)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -30,7 +32,7 @@ def test_cards_open_by_title_ref_keep_a_link_and_drop_a_bad_ref() -> None:
     out = _run("loaded")
     assert out["refs"] == ["movie-11", "tmdb-movie-2", "tmdb-tv-3", "tmdb-movie-4"]
     assert out["hrefs"][0] == "/watch/movie/11"
-    assert out["hrefs"][1] == "/#title=tmdb-movie-2"
+    assert out["hrefs"][1] == "/movie/title-tmdb-movie-2-2024-tmdb2"
 
 
 def test_each_card_carries_its_kind_for_the_detail_to_show_while_loading() -> None:
@@ -39,7 +41,7 @@ def test_each_card_carries_its_kind_for_the_detail_to_show_while_loading() -> No
 
 
 def test_a_title_from_the_server_is_text_never_markup() -> None:
-    assert _run("loaded")["hostileTitle"] == [3]
+    assert _run("loaded")["hostileTitle"] == 0
 
 
 def test_rows_added_after_load_get_the_row_arrows_once() -> None:
@@ -514,6 +516,22 @@ def test_posters_far_off_the_screen_are_unloaded_and_come_back() -> None:
     assert (out["back"], out["cards"]) == (poster, 100)
 
 
+def test_a_library_poster_far_off_the_screen_drops_its_widths_and_gets_them_back() -> None:
+    out = _run("farPosters", "own")
+    widths = "/api/poster/1?w=200 1x, /api/poster/1?w=480 2x"
+    assert out["atStart"] == [widths, None]
+    assert out["atEnd"] == [None, widths]
+    assert out["back"] == widths
+
+
+def test_a_library_poster_in_a_row_is_asked_for_at_card_size_for_the_screen() -> None:
+    assert _run("cardPosters") == [
+        ["/api/poster/1?w=200", "/api/poster/1?w=200 1x, /api/poster/1?w=480 2x"],
+        ["/api/poster/2?w=200", None],
+        ["/api/watch/img/tmdb/w342/a.jpg", None],
+    ]
+
+
 def test_the_picks_go_on_to_older_batches_from_the_one_the_row_starts_at() -> None:
     out = _run("olderPicks")
     # rec-10 is rec-7 again and rec-13 rec-9; the batch between them is gone.
@@ -576,20 +594,20 @@ def test_a_discover_card_is_rated_and_marked_by_the_library_s_title_or_tmdb_s_an
     assert _run("discoverMarks") == [
         ["movie/11", True, ["Mark as watched"], None, False],
         [None, False, [], None, False],
-        ["tmdb-movie-4", True, ["Rate Title tmdb-movie-4", "Mark as watched"], "-2", False],
+        ["tmdb-movie-4", True, ["Mark as watched", "Rate Title tmdb-movie-4"], "-2", False],
         [None, False, [], None, False],
     ]
 
 
-def test_the_buttons_of_a_card_are_one_tab_stop() -> None:
+def test_the_buttons_of_a_card_are_one_tab_stop_the_first_drawn() -> None:
     assert _run("cardStop") == [None, "-1"]
 
 
 def test_a_pick_has_its_thumb_and_eye_whether_the_library_holds_it_or_not() -> None:
     caption = ["watch-card__lead", "watch-card__tail"]
     assert _run("pickMore") == [
-        ["tmdb-tv-5", ["Rate Title rec-1", "Mark show as watched"], caption],
-        ["movie/11", ["Rate Title pick-2", "Mark as watched"], caption],
+        ["tmdb-tv-5", ["Mark show as watched", "Rate Title rec-1"], caption],
+        ["movie/11", ["Mark as watched", "Rate Title pick-2"], caption],
         [None, [], []],
     ]
 
@@ -630,3 +648,37 @@ def test_a_card_shows_what_critics_scored_it_and_nothing_where_none_is_known() -
         None,
         None,
     ]
+
+
+def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
+    assert _run("noArt") == [
+        [False, True, "1", False],
+        [False, True, "1", True],
+        [True, False, "2", False],
+    ]
+
+
+def test_a_title_takes_the_same_tint_from_the_page_and_from_the_cards_built_here() -> None:
+    titles = [
+        "Har Har Gange",
+        "Harimogu Harry",
+        "Harry",
+        "Amélie",
+        "千と千尋の神隠し",
+        "🎬 Reel",
+        "",
+    ]
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(STATIC.parent / "templates"))
+    tint = env.get_template("_watch_card.html").module.tint  # type: ignore[attr-defined]
+
+    page = [str(tint(title)) for title in titles]
+    assert _run("tints", json.dumps(titles)) == page
+    assert len(set(page)) > 2
+
+
+def test_a_poster_s_title_breaks_only_between_its_words() -> None:
+    word = "watch-card__word"
+    assert _run("titleWords") == {
+        "words": [[word, "Supercalifragilistic"], [word, "Nights"]],
+        "text": "Supercalifragilistic Nights",
+    }

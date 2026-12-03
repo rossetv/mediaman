@@ -12,9 +12,7 @@
   overflow: hidden;
 }
 
-/* Canonical horizontal label/control row.
-   .form-row (in _base.css) serves the same purpose with minor layout
-   differences. */
+/* Canonical horizontal label/control row. */
 .setg-row {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -44,35 +42,13 @@
   white-space: nowrap;
   transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
-.btn-test:hover { background: var(--rgba-overlay-xs); border-color: var(--hair-hover); }
+@media (hover: hover) {
+  .btn-test:hover { background: var(--rgba-overlay-xs); border-color: var(--hair-hover); }
+}
 .btn-test:active:not(:disabled, [aria-disabled="true"]) { background: var(--rgba-overlay-md); }
 .btn-test:disabled,
 .btn-test[aria-disabled="true"] { opacity: .6; cursor: default; }
 @media (max-width: 699.98px), (pointer: coarse) {
   .btn-test { min-height: 44px; }
 }
-
-.newsletter-send-block {
-  border-top: 1px solid var(--hair);
-  padding: 16px 20px;
-}
-.newsletter-send-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-.newsletter-send-label { font-weight: 500; font-size: 14px; }
-.newsletter-send-sub   { color: var(--t3); font-size: 12px; line-height: 1.4; margin-top: 2px; }
-.newsletter-send-panel { display: none; margin-top: 14px; }
-.newsletter-send-panel.open { display: block; }
-.newsletter-send-panel-recipients {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 12px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-.newsletter-send-panel-actions { display: flex; gap: 8px; align-items: center; }
-.newsletter-send-status { color: var(--t3); font-size: 12px; }
 

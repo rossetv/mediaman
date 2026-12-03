@@ -478,7 +478,10 @@ def test_a_viewer_s_lone_history_is_a_row_and_an_admin_s_sits_beside_settings_as
     # the line with the last event is filled in either way
     assert 'id="account-tile-history"' in html
     # the whole name is in reach when it is cut to two lines
-    assert re.search(r'<h1 class="yo-name" title="[^"]+"', html)
+    assert re.search(r'<h2 class="yo-name" title="[^"]+"', html)
+    # the pane sits over a page that has its own h1
+    pane = html[html.index('data-you-group="profile"') :]
+    assert "<h1" not in pane
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])

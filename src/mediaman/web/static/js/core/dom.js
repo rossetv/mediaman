@@ -19,14 +19,12 @@
  *     Returns the first descendant of container where
  *     getAttribute(attr) === value, or null if none found.
  *
- *   MM.dom.on(el, event, handler)
- *     Convenience wrapper for addEventListener. Returns a cleanup
- *     function that removes the listener when called.
- *
- *   MM.dom.delegate(container, event, selector, handler)
- *     Wires a single listener on container that fires handler(e, target)
- *     when e.target.closest(selector) matches inside container.
- *     Returns a cleanup function.
+ *   MM.dom.el(tag, className?, content?, attrs?)
+ *     A new element with its class, and its words where content is a
+ *     string or number, or the nodes (and strings) it holds where content
+ *     is a node or an array; attrs is an object of attributes to set.
+ *     Content, a child or an attribute that is false, null or undefined
+ *     is left out, as is empty content; 0 is written.
  *
  *   MM.dom.icon(name, className?)
  *     A new icon, the markup of the icon macro in _components.html.
@@ -40,6 +38,25 @@
  *     A person's avatar: their picture at url over the first letter of their
  *     name, which shows where there is no url or the picture fails to load.
  *     Decorative, so the name must stand beside it.
+ *
+ *   MM.dom.minutes(n)
+ *     "40 min", "2 h", "1 h 5 min": how long, as every page writes it.
+ *
+ *   MM.dom.leavingText(days) / MM.dom.leavingShortText(days)
+ *     When a title is deleted, as the card badge says it: "Leaving in 5 days", "Leaving today", "Leaving any day"
+ *     (past due); the short one reads "5 days left" for a day still to come.
+ *
+ *   MM.dom.rate(bytesPerSecond)
+ *     "850 KB/s", "3 MB/s", "1.25 GB/s", the number and its unit kept together: a transfer's speed; "—" where it is not a number.
+ *
+ *   MM.dom.day(date)
+ *     "3 Mar", and "3 Mar 2025" for a day of another year. date is a Date or an ISO string.
+ *
+ *   MM.dom.dayTime(date)
+ *     day(date) and its time: "3 Mar, 14:05".
+ *
+ *   MM.dom.lately(date)
+ *     How long ago a moment was: "today, 14:05", "Tuesday, 14:05" within the week, else its day.
  *
  *   MM.dom.fold(details, toggle)
  *     Makes a <details> (class fold-more) open and shut smoothly when its
@@ -77,7 +94,73 @@
   var holders = 0;     // dialogs holding the page
   var barHeld = false; // whether the page had a scrollbar to keep the width of
 
+  function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+
+  function leavingText(days) {
+    if (days < 0) return 'Leaving any day';
+    if (!days) return 'Leaving today';
+    return days === 1 ? 'Leaving in 1 day' : 'Leaving in ' + days + ' days';
+  }
+
   global.MM.dom = {
+
+    minutes: function (n) {
+      if (n < 60) return n + ' min';
+      var rest = n % 60;
+      return Math.floor(n / 60) + ' h' + (rest ? ' ' + rest + ' min' : '');
+    },
+
+    leavingText: leavingText,
+
+    leavingShortText: function (days) {
+      if (days <= 0) return leavingText(days);
+      return days === 1 ? '1 day left' : days + ' days left';
+    },
+
+    rate: function (b) {
+      if (typeof b !== 'number' || !isFinite(b)) return '—';
+      var mb = b / 1048576;
+      if (mb >= 1000) return (mb / 1024).toFixed(2) + '\u00a0GB/s';
+      if (mb >= 100) return Math.round(mb) + '\u00a0MB/s';
+      if (mb >= 1) return mb.toFixed(1).replace(/\.0$/, '') + '\u00a0MB/s';
+      return Math.round(b / 1024) + '\u00a0KB/s';
+    },
+
+    day: function (date) {
+      var at = new Date(date);
+      var parts = { day: 'numeric', month: 'short' };
+      if (at.getFullYear() !== new Date(Date.now()).getFullYear()) parts.year = 'numeric';
+      return at.toLocaleDateString('en-GB', parts);
+    },
+
+    // Safari puts "at" between a date and its time made in one, so they are made apart.
+    dayTime: function (date) {
+      return global.MM.dom.day(date) + ', ' + clock(date);
+    },
+
+    lately: function (date) {
+      var at = new Date(date);
+      if (isNaN(at)) return '';
+      var today = new Date(Date.now()).setHours(0, 0, 0, 0);
+      var days = Math.round((today - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+      if (days <= 0) return 'today, ' + clock(at);
+      if (days < 7) return at.toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + clock(at);
+      return global.MM.dom.day(at);
+    },
+
+    // A count of 0 is written; false, null, undefined and '' (as `cond && x` gives) are left out.
+    el: function (tag, className, content, attrs) {
+      var node = document.createElement(tag);
+      if (className) node.className = className;
+      [].concat(content).forEach(function (kid) {
+        if (kid == null || kid === false || kid === '') return;
+        node.appendChild(typeof kid === 'object' ? kid : document.createTextNode(String(kid)));
+      });
+      Object.keys(attrs || {}).forEach(function (name) {
+        if (attrs[name] != null && attrs[name] !== false) node.setAttribute(name, attrs[name]);
+      });
+      return node;
+    },
 
     /** querySelector with optional context element. */
     q: function (selector, ctx) {
@@ -232,35 +315,6 @@
         if (all[i].getAttribute(attr) === value) return all[i];
       }
       return null;
-    },
-
-    /**
-     * Convenience wrapper for addEventListener.
-     * Returns a cleanup function that removes the listener.
-     */
-    on: function (el, event, handler) {
-      if (!el) return function () {};
-      el.addEventListener(event, handler);
-      return function () { el.removeEventListener(event, handler); };
-    },
-
-    /**
-     * Event delegation: attach a single listener on container that
-     * fires handler(event, matchedTarget) when the event source matches
-     * selector inside container.  Returns a cleanup function.
-     */
-    delegate: function (container, event, selector, handler) {
-      if (!container) return function () {};
-      function listener(e) {
-        var target = e.target && e.target.closest
-          ? e.target.closest(selector)
-          : null;
-        if (target && container.contains(target)) {
-          handler(e, target);
-        }
-      }
-      container.addEventListener(event, listener);
-      return function () { container.removeEventListener(event, listener); };
     },
 
   };

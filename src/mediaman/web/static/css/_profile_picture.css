@@ -24,7 +24,9 @@
 .yo-face { position: relative; display: block; aspect-ratio: 1; border-radius: 50%; cursor: pointer; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color var(--dur) var(--ease-out); }
 .yo-face > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .yo-face > img { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--s3); transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
-.yo-face:hover > img { transform: scale(1.05); }
+@media (hover: hover) {
+  .yo-face:hover > img { transform: scale(1.05); }
+}
 .yo-face:has(> input:checked) { outline-color: var(--accent); }
 .yo-face:has(> input:focus-visible) { outline-color: var(--t1); }
 .yo-face:has(> input:disabled) { pointer-events: none; }
@@ -68,6 +70,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .pic-pane { animation: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
   .yo-face:hover > img { transform: none; }
 }
 @media (forced-colors: active) {

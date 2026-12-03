@@ -31,6 +31,10 @@
     target.scrollIntoView();
   });
 
+  // A shared page's pill swells round the pointer as the bar's islands do (core/swell.js).
+  var sharePill = document.querySelector('.share-bar .btn');
+  if (sharePill && window.MM.swell) window.MM.swell.attach(sharePill);
+
   // The page says when the focus is in a bar that stays in sight, whose scroll padding would
   // scroll the page for it (_watch_search.css, _history.css).
   var BARS = '.nav-glass, .hx-tools, .watch-all__head';
@@ -140,10 +144,14 @@
   }
   function isOpen() { return menu.hasAttribute('open'); }
 
+  // A phone's sheet over the whole screen: the bar under it takes no blur (_nav.css).
+  function sheet(on) { document.documentElement.classList.toggle('has-nav-sheet', on); }
+
   function holdPage() {
     held = true;
     window.MM.inertPage.hold(menu);
     document.body.style.overflow = 'hidden';
+    sheet(true);
   }
 
   function releasePage() {
@@ -151,6 +159,7 @@
     held = false;
     window.MM.inertPage.release(menu);
     document.body.style.overflow = '';
+    sheet(false);
   }
 
   function open(button, last) {
@@ -289,11 +298,77 @@
   phone.addEventListener('change', function () { close(true); });
 
   // Once the page has moved under the bar, the brand takes an island of its own.
+  // Until the person moves the page it stands where the browser put it back, on a reload or a
+  // return: the bar is as it was there at once, with no fade. A press, a touch or a key moves it;
+  // so does any scroll once the page has loaded and the frame after (the scrollbar, a jump).
   var bar = document.querySelector('.nav-glass');
+  var MOVES = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  var settled = false;
   function scrolled() { bar.classList.toggle('is-scrolled', window.scrollY > 4); }
+  function moved() {
+    bar.classList.remove('is-still');
+    MOVES.forEach(function (type) { window.removeEventListener(type, moved, true); });
+    window.removeEventListener('scroll', scrolledBy);
+    window.removeEventListener('load', settle);
+  }
+  function scrolledBy() { if (settled) moved(); }
+  function settle() { window.requestAnimationFrame(function () { settled = true; }); }
   if (bar) {
+    bar.classList.add('is-still');
+    MOVES.forEach(function (type) {
+      window.addEventListener(type, moved, { capture: true, passive: true });
+    });
     window.addEventListener('scroll', scrolled, { passive: true });
+    window.addEventListener('scroll', scrolledBy, { passive: true });
+    if (document.readyState === 'complete') settle(); else window.addEventListener('load', settle);
     scrolled();
+  }
+
+  // Each island swells round what the pointer is on (core/swell.js): the brand, the way back to
+  // Watch or the search field while it is shut, and at the end the item under a mouse, else the
+  // keyboard's, else one whose panel is open below the bar. Never under a sheet or the pane over
+  // the bar, as the page goes, or while the search field has the focus.
+  if (bar && window.MM.swell && window.MutationObserver) swellIn();
+
+  function swellIn() {
+    var html = document.documentElement;
+    var end = bar.querySelector('.nav-end');
+    var search = bar.querySelector('.watch-search');
+    function barred() {
+      var focus = document.activeElement;
+      return html.classList.contains('is-leaving') || html.classList.contains('has-nav-sheet') ||
+        (pane && pane.classList.contains('is-open')) || !!(focus && focus.closest && focus.closest('.watch-search'));
+    }
+    var swells = [];
+    var brand = bar.querySelector('.brand');
+    if (brand) swells.push(window.MM.swell.attach(brand, { skin: '::before', barred: barred }));
+    var back = bar.querySelector('.nav-back');
+    if (back) swells.push(window.MM.swell.attach(back, { barred: barred }));
+    if (search) {
+      swells.push(window.MM.swell.attach(search, {
+        skin: '::before',
+        barred: function () { return barred() || search.classList.contains('is-open'); },
+      }));
+    }
+    if (end) {
+      swells.push(window.MM.swell.attach(end, {
+        // A chip whose slot has closed is no longer in the island.
+        items: function () {
+          return Array.prototype.filter.call(end.querySelectorAll('.space-meter, .dl-chip, .profile-btn'), function (item) {
+            return !item.closest('.dl-chip-slot:not(.is-on)');
+          });
+        },
+        held: function () { return phone.matches ? null : end.querySelector('[aria-expanded="true"]'); },
+        barred: barred,
+      }));
+    }
+    function update() { swells.forEach(function (s) { s.update(); }); }
+    var watch = new window.MutationObserver(update);
+    if (end) watch.observe(end, { attributes: true, subtree: true, attributeFilter: ['aria-expanded', 'class'] });
+    if (search) watch.observe(search, { attributes: true, attributeFilter: ['class'] });
+    watch.observe(html, { attributes: true, attributeFilter: ['class'] });
+    if (pane) watch.observe(pane, { attributes: true, attributeFilter: ['class'] });
+    if (phone.addEventListener) phone.addEventListener('change', update);
   }
 
   var button = document.querySelector('.profile-btn');
@@ -391,6 +466,7 @@
   var before = null; // key -> whether it was ready to play, as the last answer had it
   var moment = null; // the one just ready, while the chip says so
   var momentTimer = null;
+  var momentOver = false; // its time ran out while the panel was open
   var popHeld = false;
   var popOpener = null;
 
@@ -402,16 +478,10 @@
   /* The pill's time left: "<1m", "12 min", "1 h 5 min". */
   function short(minutes) {
     if (minutes < 1) return '<1m';
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
+    return window.MM.dom.minutes(minutes);
   }
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function popOpen() { return !!pop && pop.hasAttribute('open'); }
 
@@ -432,6 +502,7 @@
       popHeld = true;
       window.MM.inertPage.hold(pop);
       document.body.style.overflow = 'hidden';
+      sheet(true);
     }
     if (window.MM.dlPanel && popList) window.MM.dlPanel.open(popList, admin);
     (popPanel || pop).focus({ preventScroll: true });
@@ -447,9 +518,11 @@
       popHeld = false;
       window.MM.inertPage.release(pop);
       document.body.style.overflow = '';
+      sheet(false);
     }
     var back = popOpener && popOpener !== chip && popOpener.isConnected ? popOpener : chipSlot.classList.contains('is-on') ? chip : null;
     if (returnFocus && back) back.focus({ preventScroll: true });
+    if (momentOver) endMoment();
   }
 
   function go(href) { window.location.assign(safeHref(href)); }
@@ -464,7 +537,11 @@
     pop.addEventListener('click', function (e) {
       // The sheet's dim is the box round its panel.
       if (e.target === pop || (e.target.closest && e.target.closest('.dl-pop__close'))) closePop(true);
-      else if (e.target.closest && e.target.closest('a')) closePop(false);
+      else {
+        // A link out to another tab leaves the panel as it is.
+        var followed = e.target.closest && e.target.closest('a');
+        if (followed && followed.getAttribute('target') !== '_blank') closePop(false);
+      }
     });
     // Every way to Downloads, <a href="/?dl=1" data-dl-open>, opens the panel over the page.
     document.addEventListener('click', function (e) {
@@ -472,6 +549,19 @@
       if (!link || pop.contains(link) || !plainClick(e)) return;
       e.preventDefault();
       if (popOpen()) closePop(false);
+      // Opened under the Profile pane it would show nothing: the pane goes first, then the panel.
+      // Kept open over unsaved changes, it opens no panel when it shuts later.
+      if (pane && window.MM.you && pane.classList.contains('is-open')) {
+        var later = function () {
+          document.removeEventListener('mm:you-hidden', later);
+          openPop(link);
+        };
+        document.addEventListener('mm:you-hidden', later);
+        window.MM.you.close().then(function (goes) {
+          if (!goes) document.removeEventListener('mm:you-hidden', later);
+        });
+        return;
+      }
       openPop(link);
     });
     document.addEventListener('pointerdown', function (e) {
@@ -489,12 +579,13 @@
     phone.addEventListener('change', function () { closePop(false); });
     // Back brings the page as it was left; the first showing may be one that opened it.
     window.addEventListener('pageshow', function (e) { if (e.persisted) closePop(false); });
-    // The old address of Downloads opens the panel, and leaves the address as the page's own.
-    var asked = /[?&]dl=1(&|$)/.test(window.location.search || '');
+    // The old address of Downloads, /?dl=1, and its own, /downloads, open the panel, and leave the address as the page's own.
+    var onPath = window.location.pathname === '/downloads';
+    var asked = onPath || /[?&]dl=1(&|$)/.test(window.location.search || '');
     if (asked) {
       if (window.history && window.history.replaceState) {
         var rest = (window.location.search || '').slice(1).split('&').filter(function (p) { return p && p !== 'dl=1'; }).join('&');
-        window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + (window.location.hash || ''));
+        window.history.replaceState(window.history.state, '', (onPath ? '/' : window.location.pathname) + (rest ? '?' + rest : '') + (window.location.hash || ''));
       }
       openPop(null);
     }
@@ -536,7 +627,7 @@
         parts.push(form.replace('{}', who));
       });
       words = parts.join('; ');
-      if (looking.length) words += '; still searching for ' + looking.length;
+      if (looking.length) words += '; still searching for ' + (looking.length === 1 ? looking[0].title : looking.length + some);
     } else if (kind === 'look') words = 'Searching for ' + (looking.length === 1 ? looking[0].title : looking.length + some) + ', no copy found yet';
     else if (admin) words = 'Nothing downloading';
     ['ready', 'dl', 'look'].forEach(function (k) { chip.classList.toggle('is-' + k, kind === k); });
@@ -560,6 +651,9 @@
     var had = !on && focus && (chip.contains(focus) || (pop && pop.contains(focus) && popOpener === chip));
     if (!on && popOpener === chip) closePop(false);
     if (had) button.focus({ preventScroll: true });
+    // Opening here, not drawn open by the server: start from a set width, so the open eases from 0 and
+    // the rule that sizes a server-opened slot to its chip stays out of it.
+    if (on && !chipSlot.classList.contains('is-on')) chipSlot.style.width = '0px';
     chipSlot.classList.toggle('is-on', on);
     chip.tabIndex = on ? 0 : -1;
     if (on) {
@@ -575,8 +669,11 @@
     }
   }
 
+  // An open panel keeps its chip: a viewer's goes with the last of their downloads, and the panel with it.
   function endMoment() {
     window.clearTimeout(momentTimer);
+    if (popOpen()) { momentOver = true; return; }
+    momentOver = false;
     moment = null;
     if (shown) drawDownloads(shown);
   }
@@ -634,6 +731,7 @@
     var item = done[0];
     if (!item) return;
     window.clearTimeout(momentTimer);
+    momentOver = false;
     moment = { title: item.title, href: item.href };
     momentTimer = window.setTimeout(endMoment, READY_MS);
     var feedback = window.UIFeedback;

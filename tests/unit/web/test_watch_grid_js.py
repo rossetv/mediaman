@@ -35,14 +35,14 @@ def test_pages_load_to_the_end_behind_placeholders_that_finish_the_line_and_add_
     assert out["nums"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 40, 41]
     assert out["asked"] == ["p0", "p1"]
     assert (out["left"], out["tail"]) == (0, "That’s everything for now.")
-    assert out["say"] == "2 more loaded. That is everything."
+    assert out["say"] == "2 more titles loaded. That is everything."
 
 
 def test_a_page_given_in_parts_is_said_whole_with_its_first_part() -> None:
     assert _run("partsSaidOnce") == [
-        "3 more loaded.",
-        "1 more loaded.",
-        "2 more loaded.",
+        "3 more titles loaded.",
+        "1 more title loaded.",
+        "2 more titles loaded.",
         "That is everything.",
     ]
 
@@ -265,6 +265,15 @@ def test_an_empty_category_has_no_sort_and_no_count() -> None:
     assert out["text"].startswith("Nothing in Movies yet")
 
 
+def test_a_library_with_no_titles_draws_no_filters_and_no_sort_over_its_empty_state() -> None:
+    assert _run("emptyLibraryHasNoFilters") == {
+        "filters": 0,
+        "fact": False,
+        "empty": True,
+        "sort": False,
+    }
+
+
 def test_closing_to_a_row_that_has_gone_still_lands() -> None:
     assert _run("rowThatIsGone") == {**ROWS, "left": 0, "focusInPage": True}
 
@@ -468,7 +477,7 @@ def test_what_loads_as_a_grid_opens_does_not_cut_off_what_it_says_of_itself() ->
     opened, *early, later = _run("opensAndLoads")
     assert opened == "Movies, 12 titles, as a grid. Press Escape to go back."
     assert early == [opened, opened]
-    assert later == "1 more loaded. That is everything."
+    assert later == "1 more title loaded. That is everything."
 
 
 def test_forward_leaves_a_grid_scrolled_on_into_to_grow_back_and_back_puts_its_rows_back() -> None:

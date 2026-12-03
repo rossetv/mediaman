@@ -10,7 +10,7 @@
 
   <div data-plex-panel="loading"><p class="sr-only">Loading…</p><div class="dev-skel plex-skel"></div><div class="dev-skel plex-skel plex-skel--long"></div></div>
 
-  <div data-plex-panel="unset" hidden><p>Plex is not set up on this Mediaman yet.</p></div>
+  <div data-plex-panel="unset" hidden><p>Plex is not set up on this mediaman yet.</p></div>
 
   <div data-plex-panel="unlinked" hidden>
     <div class="me-line me-line--stack">
@@ -31,19 +31,19 @@
     <details class="fold-more" id="plex-more">
       <summary id="plex-more-toggle">More about linking {{ c.icon("i-chevron-down") }}</summary>
       <ul class="plex-link-terms">
-        <li>Plex will ask you to sign in. Mediaman never sees your password, and signs out as soon as it knows who you are.</li>
-        <li>Mediaman keeps your Plex account number and name, and your plays on this server.</li>
+        <li>Plex will ask you to sign in. mediaman never sees your password, and signs out as soon as it knows who you are.</li>
+        <li>mediaman keeps your Plex account number and name, and your plays on this server.</li>
         <li>You can unlink at any time, which deletes the plays copied here.</li>
         <li>Plays in Plex count for clean-up for everyone, linked or not.</li>
       </ul>
     </details>
-    <p class="plex-link-fine">A managed Plex Home user, with no Plex sign-in of their own, cannot be linked.</p>
+    <p class="plex-link-fine">A managed Plex Home user, with no Plex sign-in of their own, can’t be linked.</p>
   </div>
 
   <div data-plex-panel="waiting" hidden>
     <p class="plex-link-lead"><span class="btn-spinner" aria-hidden="true"></span><span id="plex-lead"></span></p>
     <p class="plex-link-wait" id="plex-wait" aria-live="polite">Waiting for Plex…</p>
-    <p class="plex-link-fine">Plex will name the app “<span id="plex-app">Mediaman</span>”. Only approve a sign-in you started yourself.</p>
+    <p class="plex-link-fine">Plex will name the app “<span id="plex-app">mediaman</span>”. Only approve a sign-in you started yourself.</p>
     <div class="plex-link-actions">
       <a class="btn btn--secondary btn--sm" id="plex-open" target="_blank" rel="noopener noreferrer">Open Plex again</a>
       {{ c.btn("Cancel", variant="ghost", size="sm", id="plex-cancel") }}
@@ -69,18 +69,17 @@
   </div>
 
   <div data-plex-panel="linked" hidden>
-    <p class="plex-link-done" id="plex-done" hidden>{{ c.icon("i-circle-check") }}<span>Your Plex account <strong class="plex-link-name" id="plex-done-name"></strong> is linked.</span></p>
     <div class="me-line">
       <div class="me-txt">
-        <div class="me-lbl" id="plex-linked"><span>Linked to <strong class="plex-link-name" id="plex-name"></strong></span></div>
-        <div class="me-sub"><span id="plex-linked-when">Since <span id="plex-since"></span>. </span><span id="plex-read"></span></div>
+        <div class="me-lbl"><span>Linked to <strong class="plex-link-name" id="plex-name"></strong></span></div>
+        <div class="me-sub">Since <span id="plex-since"></span>. <span id="plex-read"></span></div>
       </div>
       <div class="me-end">{{ c.btn("Unlink", variant="danger", size="sm", id="plex-unlink") }}</div>
     </div>
-    <p class="plex-link-fine">Your plays in Plex apps, in the libraries Mediaman looks after, help choose your recommendations. Continue watching and watched marks stay separate. Plays in Plex count for clean-up for everyone, linked or not.</p>
+    <p class="plex-link-fine">Your plays in Plex apps, in the libraries mediaman looks after, help choose your recommendations. Continue watching and watched marks stay separate. Plays in Plex count for clean-up for everyone, linked or not.</p>
   </div>
 
-  <p class="plex-link-fine" id="plex-signout-note" hidden>Mediaman may still be signed in at Plex. You can remove it yourself under Authorized Devices in your Plex account.</p>
+  <p class="plex-link-fine" id="plex-signout-note" hidden>mediaman may still be signed in at Plex. You can remove it yourself under Authorized Devices in your Plex account.</p>
   <p class="plex-link-msg" id="plex-error" role="alert"></p>
   <p class="sr-only" id="plex-status" role="status"></p>
 </div>

@@ -119,6 +119,13 @@ def _opens(title: lib.LibraryTitle) -> bool:
     return title_ref(kind, (title.ref or "").partition("-")[2]) is not None
 
 
+def seen_of(films: set[str], shows: dict[str, lib.ShowSeen]) -> set[str]:
+    """The refs of the titles seen, from the films and shows a caller has already read."""
+    return {f"movie-{key}" for key in films} | {
+        f"show-{key}" for key, seen in shows.items() if seen.watched
+    }
+
+
 def load(
     conn: sqlite3.Connection,
     username: str,
@@ -127,8 +134,11 @@ def load(
     shows: Sequence[lib.LibraryShow],
     *,
     admin: bool,
+    seen: set[str] | None = None,
 ) -> Library:
-    seen = lib.seen_refs(conn, username, libraries)
+    """*seen* is seen_of's answer, when the caller has the reads already."""
+    if seen is None:
+        seen = lib.seen_refs(conn, username, libraries)
     held = _held(movies, shows)
     if not admin:
         return Library(list(held.values()), seen, None)

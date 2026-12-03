@@ -7,11 +7,13 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/watch');
 // The rule of downloading.js the page shares, which a stand-in for its feed keeps.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, '../core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, '../downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 };
@@ -107,7 +109,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
       },
     },
   };
-  ctx.MM.downloading = Object.assign(downloading || {}, { importing });
+  ctx.MM.downloading = Object.assign(downloading || {}, { importing, label, left });
   ctx.window = ctx;
   vm.createContext(ctx);
   doc.body.appendChild(build(doc, ['header', { class: 'nav-glass wbar' },
@@ -124,6 +126,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     ['p', { id: 'watch-search-mode', class: 'sr-only', role: 'status' }],
     ['div', { class: 'nav-end', id: 'end' },
       ['button', { class: 'space-meter', id: 'meter' }],
+      ['span', { class: 'dl-chip-slot', id: 'chip-slot' }],
       ['button', { class: 'profile-btn', id: 'profile' }]]]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
     ['div', { id: 'watch-veil' }],
@@ -288,6 +291,14 @@ const scenarios = {
   },
 
   // What critics scored each found title, over its poster before its name; nothing where none is known.
+  // A long title on a found poster, from the library and from TMDB: a box for each word.
+  async titleWords() {
+    const p = load(ADMIN);
+    await p.search('orchard');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Orchard Supercalifragilistic' }], total: 1 });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, title: 'Supercalifragilistic Road' }] });
+    return p.doc.querySelectorAll('.watch-card__title').map((t) => t.children.map((w) => [w.className, w.textContent]));
+  },
   async scores() {
     const p = load(ADMIN);
     await p.search('orchard');
@@ -866,6 +877,9 @@ const scenarios = {
       before: { results: p.results.hidden, browse: p.browse.hidden, skeleton: p.doc.querySelectorAll('.watch-card--skel').length > 0 },
       clear: p.doc.querySelector('.watch-search').classList.contains('has-value'),
     };
+    // Its skeleton holds the place once the library is too late to wait for.
+    p.wait(1000);
+    out.waited = p.doc.querySelectorAll('.watch-card--skel').length > 0;
     await p.answer('/api/watch/search?', { items: [LIB] });
     out.after = { results: p.results.hidden, browse: p.browse.hidden, titles: p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent) };
     // Clearing goes back to the rows.
@@ -1025,6 +1039,95 @@ const scenarios = {
     return out;
   },
 
+  // Opened on a search, the results wait for TMDB, a moment at most, while it decides whether suggestions take a place:
+  // drawn before, they would move when the people it names came over them, or when the empty column beside them went.
+  async firstDrawWaits() {
+    const page = () => p.doc.querySelector('.results-page');
+    const people = () => p.doc.querySelectorAll('.watch-suggestion--person').length;
+    let p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    const out = { narrow: [page() === null, p.shown()] };
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    out.narrow.push(people(), p.heads());
+    p = await ready(ADMIN, 'zzz');
+    await p.answer('/api/watch/search?', { items: [] });
+    out.wide = [page() === null];
+    p.calls.filter((c) => c.url.includes('/tmdb'))[0].reject(new Error('502'));
+    await settle();
+    out.wide.push(page().classList.contains('has-no-suggestions'), p.doc.querySelector('.results-none').textContent);
+    // TMDB slow to answer: the library's titles do not wait for it.
+    p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    p.wait(300);
+    await settle();
+    out.slow = [p.heads(), p.doc.querySelectorAll('.watch-card--skel').length > 0];
+    // A title in the column beside the results holds its place at once.
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.titled = [page() !== null, p.suggested().length];
+    // A search typed shows its skeleton at once, with no wait.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(p.timers[0].ms);
+    await settle();
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
+    return out;
+  },
+
+  // On a page the address opened, TMDB answering first with people to suggest still waits for the
+  // library, a moment at most, so its heading is never drawn for a frame below the library's skeleton.
+  async firstWaitsForLibrary() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    let p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    const out = { early: [p.doc.querySelector('.results-page') === null, skeletons()] };
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.early.push(p.heads(), skeletons());
+    // A library most of a second late is still waited for.
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    p.wait(700);
+    await settle();
+    out.late = [p.doc.querySelector('.results-page') === null, skeletons()];
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.late.push(p.heads(), skeletons());
+    // Past a second the results are drawn, the library's skeleton holding its place.
+    p = await ready(ADMIN, 'mara');
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [MARA] });
+    p.wait(1000);
+    await settle();
+    out.slow = [p.heads(), skeletons() > 0];
+    return out;
+  },
+
+  // The library's answer replaces its skeleton under the TMDB heading, which then stands higher and
+  // glides there, on a search typed or one the address opened whose library was too late to wait for.
+  async libraryLandingGlidesHeading() {
+    const slid = (opened) => async () => {
+      const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
+      if (!opened) await p.search('mara');
+      p.wait(1000);
+      await settle();
+      const head = p.doc.querySelector('[data-results-head="tmdb"]');
+      let measured = 0;
+      head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 641, bottom: 661, left: 0, right: 200, width: 200, height: 20 });
+      const slides = [];
+      withMotion(p);
+      Node.prototype.animate = function (frames) {
+        if (/translate\(/.test(frames[0].transform || '')) slides.push(this);
+        return { playState: 'running', cancel() {} };
+      };
+      await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+      return slides.includes(head);
+    };
+    try {
+      return { opened: await slid(true)(), typed: await slid(false)() };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
   // "popular action movies" lists the category's own titles with whatever matched, each once.
   async phraseResults() {
     const p = await ready(ADMIN);
@@ -1075,6 +1178,8 @@ const scenarios = {
     out.closed = [p.sheet.classList.contains('is-on'), ...hidden(), p.doc.activeElement === p.input];
     p.input.focus();
     out.script = p.sheet.classList.contains('is-on'); // focus put here by a script opens nothing
+    const box = p.doc.querySelector('.watch-search');
+    out.left = [box.classList.contains('is-open'), p.key('Escape'), p.doc.activeElement === p.input, box.classList.contains('is-open')];
     await p.search('act');
     p.key('ArrowDown');
     out.row = marked();
@@ -1945,6 +2050,33 @@ const scenarios = {
     return { before, after, entered, failed: q.sheet.children.map((n) => n.className) };
   },
 
+  // Categories that could not be had say so in their place, and Try again asks for them once more.
+  async categoriesRetried() {
+    const p = load(ADMIN, '', null, null);
+    p.press();
+    p.input.focus();
+    p.calls.filter((c) => c.url === '/api/watch/explore').forEach((c) => c.reject(new Error('502')));
+    await settle();
+    const fail = p.sheet.querySelector('.results-fail');
+    const retry = fail && fail.querySelector('button');
+    const out = { line: fail && fail.children[0].textContent, option: retry && retry.getAttribute('role'), alert: fail && fail.getAttribute('role') };
+    // Drawn again, as when the library empties under it and the sheet opens anew: the same line,
+    // not a new one said again.
+    p.doc.dispatchEvent({ type: 'mm:watch-total', detail: { total: 0 } });
+    p.key('Escape');
+    p.key('ArrowDown');
+    p.calls.filter((c) => c.url === '/api/watch/explore' && !c.done).forEach((c) => { c.done = true; c.reject(new Error('502')); });
+    await settle();
+    out.kept = [p.sheet.classList.contains('is-on'), p.sheet.querySelector('.results-fail') === fail, fail.getAttribute('role')];
+    p.key('ArrowDown');
+    out.reached = p.doc.querySelector('.is-picked') === retry;
+    p.key('Enter');
+    out.waiting = [p.sheet.querySelectorAll('.results-fail').length, p.sheet.querySelectorAll('.watch-tile--skel').length > 0];
+    await p.answer('/api/watch/explore', { tmdb_configured: true, genres: GENRES, decades: DECADES });
+    out.tiles = p.sheet.querySelectorAll('.watch-tile:not(.watch-tile--skel)').length > 0;
+    return out;
+  },
+
   // What the sheet holds a place for, from one visit to the next of one browser, then what it shows.
   async placeHeldForPeople() {
     const stored = {};
@@ -1959,7 +2091,7 @@ const scenarios = {
       return [waiting, titles()];
     };
     const none = { people: [], library: { ready: true } };
-    const some = { people: [{ person_id: 1, name: 'Mara', count: 3 }], library: { ready: true } };
+    const some = { people: [{ person_id: 1, name: 'Mara', titles: 3 }], library: { ready: true } };
     const out = [];
     for (const reply of [null, { people: [], library: { ready: false } }, none, some, none, none]) out.push(await visit(reply));
     return out;
@@ -2356,6 +2488,23 @@ const scenarios = {
     } finally {
       delete Node.prototype.animate;
     }
+    // A phone's field pressed open: its words wait unseen till it has grown (the CSS holds them
+    // back while it is focused), and change unseen. The press alone: the browser focuses the field
+    // only after it.
+    Node.prototype.animate = function () { moving.push(this); return { playState: 'running', cancel() {} }; };
+    try {
+      moving.length = 0;
+      const phone = load(ADMIN, '', null, undefined, { still: false, width: 390 });
+      await settle();
+      const look = phone.ctx.getComputedStyle;
+      const growing = () => phone.doc.querySelector('.watch-search').classList.contains('is-focus');
+      phone.ctx.getComputedStyle = (node) => (node === phone.$('watch-search-hint') && growing() ? { ...look(node), opacity: '0' } : look(node));
+      phone.press();
+      await settle();
+      out.unseen = { hint: phone.$('watch-search-hint').textContent, old: phone.doc.querySelectorAll('.is-old').length, moved: moving.length };
+    } finally {
+      delete Node.prototype.animate;
+    }
     return out;
   },
 
@@ -2468,25 +2617,6 @@ scenarios.barOrder = async () => {
   p.fire('width');
   return { out, back: kids(p), focused: p.doc.activeElement === p.input };
 };
-scenarios.barMakesRoom = async () => {
-  const at = async (meterLeft, width, grown) => {
-    const left = { meter: meterLeft };
-    const observed = [];
-    const p = await ready(ADMIN, '', null, undefined, { width, observed });
-    const box = p.doc.querySelector('.watch-search');
-    Object.defineProperty(box, 'offsetLeft', { value: 300 });
-    Object.defineProperty(box, 'offsetWidth', { value: 500 });
-    Object.defineProperty(p.$('end'), 'offsetLeft', { get: () => left.meter });
-    const covers = () => p.doc.querySelector('.wbar').classList.contains('is-wide-open');
-    const out = [covers()];
-    p.input.focus();
-    out.push(covers());
-    if (grown) { left.meter = grown; observed.forEach((fn) => fn()); out.push(covers()); }
-    p.input.blur();
-    return out.concat(covers());
-  };
-  return { covered: await at(780, 1280), clear: await at(900, 1280), narrow: await at(780, 768), grows: await at(900, 1280, 780) };
-};
 // A keyboard shortens what is seen of the page and can push it down.
 scenarios.barSeen = async () => {
   const on = {};
@@ -2503,32 +2633,6 @@ scenarios.barCovers = async () => {
   p.doc.querySelector('.wbar').getBoundingClientRect = () => ({ top: 0, bottom: 52 });
   p.ctx.getComputedStyle = () => ({ display: 'flex', paddingBottom: '0px', getPropertyValue: () => '' });
   return [0, 400].map((y) => { scrollTo(p, y); return p.ctx.MMWatch.core.clearArea().top; });
-};
-// What the open field covers comes back with the focus, which it can have.
-scenarios.barGivesBack = async () => {
-  const at = async (width, of) => {
-    const p = await ready(ADMIN, '', null, undefined, { width });
-    const bar = p.doc.querySelector('.wbar');
-    const box = p.doc.querySelector('.watch-search');
-    Object.defineProperty(box, 'offsetLeft', { value: 300 });
-    Object.defineProperty(box, 'offsetWidth', { value: 500 });
-    Object.defineProperty(p.$('end'), 'offsetLeft', { value: 780 });
-    p.type('har');
-    p.input.focus();
-    const open = () => [box.classList.contains('is-open'), bar.classList.contains('is-wide-open')];
-    const out = [open()];
-    const node = of(p);
-    node.focus();
-    bar.listeners.focusin.forEach((fn) => fn({ target: node }));
-    out.push(open());
-    node.blur();
-    bar.listeners.focusout.forEach((fn) => fn({ target: node }));
-    await settle();
-    return out.concat([open()]);
-  };
-  const meter = (p) => p.$('meter');
-  const profile = (p) => p.$('profile');
-  return { wide: await at(1280, meter), phone: await at(390, meter), clear: await at(1280, profile) };
 };
 // Between the brand and the meter, whatever size their words are.
 async function between(width) {
@@ -2557,6 +2661,17 @@ scenarios.barPaddingWatched = async () => {
   const observed = [];
   const p = await ready(ADMIN, '', null, undefined, { width: 874, observed });
   return observed.nodes.includes(p.doc.querySelector('.wbar'));
+};
+// The meter, and the download chip coming in beside it, take its room from inside an island that may not change.
+scenarios.meterRoomWatched = async () => {
+  const observed = [];
+  const p = await ready(ADMIN, '', null, undefined, { width: 390, observed });
+  return ['meter', 'chip-slot'].map((id) => observed.nodes.includes(p.$(id)));
+};
+// The field is drawn only once its room is measured, and from the first measuring on.
+scenarios.barFit = async () => {
+  const p = load(ADMIN, '', null, undefined, { width: 1280, observed: [] });
+  return p.doc.querySelector('.wbar').classList.contains('is-fit');
 };
 scenarios.barBetween = async () => ({ wide: await between(1280), tablet: await between(768) });
 // On a phone a figure cut short would say another one.
@@ -2608,6 +2723,26 @@ scenarios.barRefits = async () => {
   words.at.needs = 80;
   words.p.mutate();
   out.shorter = words.look();
+  return out;
+};
+// Escape in an empty field, on a desk and on a phone, over a category's page (its name in the field
+// keeps the sheet off) and over the rows with the sheet on: each press, whether the field took it,
+// where the focus is, and whether the field and the sheet are open. Then a letter on the phone.
+scenarios.escapeInEmptyField = async () => {
+  const out = {};
+  for (const [name, width, at] of [['deskPage', 1280, '/?genre=action&sort=newest'], ['phonePage', 390, '/?genre=action&sort=newest'], ['deskSheet', 1280, null], ['phoneSheet', 390, null]]) {
+    const p = await ready(ADMIN, '', at, undefined, { width });
+    const box = p.doc.querySelector('.watch-search');
+    if (!at) p.press();
+    p.input.focus();
+    await settle();
+    const seen = () => [p.doc.activeElement === p.input, box.classList.contains('is-focus'), p.sheet.classList.contains('is-on')];
+    const before = seen();
+    const first = [p.key('Escape'), ...seen()];
+    const second = [p.key('Escape'), ...seen()];
+    p.key('a');
+    out[name] = { before, first, second, typed: seen() };
+  }
   return out;
 };
 // "/" finds the field where the page stands, unless the bar has gone with it.
@@ -2727,7 +2862,7 @@ scenarios.askAnswered = async () => {
   out.head = p.head();
   const links = p.doc.querySelectorAll('.ask .watch-card__link');
   out.titles = links.map((n) => [n.querySelector('.watch-card__title').textContent, n.querySelector('.watch-card__sub').textContent, n.getAttribute('data-ai-why')]);
-  out.markup = links.map((n) => n.querySelector('.watch-card__title').children.filter((c) => !c.classList.contains('watch-card__spark')).length);
+  out.markup = links.map((n) => n.querySelector('.watch-card__title').children.filter((c) => !c.classList.contains('watch-card__spark') && (!c.classList.contains('watch-card__word') || c.children.length)).length);
   out.links = links.map((n) => [n.getAttribute('data-title-ref'), n.href, n.querySelectorAll('img').length]);
   out.marked = links.map((n) => n.querySelector('.watch-card__spark') ? n.querySelectorAll('.sr-only').map((s) => s.textContent) : []);
   out.said = p.said();
@@ -3713,6 +3848,33 @@ function aiPlace(p) {
     shown: !!host && !host.hidden,
   };
 }
+
+/* Pictures with no poster stand in with their title's tint and kind: a download's mini, the result
+   cards, and the poster beside "Because you like". */
+const standIn = (n) => [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')];
+scenarios.standIns = async () => {
+  const strip = { items: [{ key: 's::2', title: 'Salt Orchard', kind: 'show', state: 'queued', percent: 0, ref: null, href: '/downloads', poster_url: '' }] };
+  const p = load(ADMIN, '', null, undefined, { downloading: { last: () => strip, subscribe() {} } });
+  p.type('orchard');
+  const mini = p.results.querySelectorAll('.results-dl .watch-mini').map(standIn);
+  await p.search('orchard');
+  await p.answer('/api/watch/search?', { items: [LIB] });
+  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+  const cards = p.results.querySelectorAll('.watch-card__poster').map(standIn);
+  const q = await asking();
+  await q.search(LIKE_Q);
+  await q.answer('/api/watch/similar', { tmdb_configured: true, title: { ...NAMED, poster_url: null }, items: [BLIND] });
+  return { mini, cards, because: standIn(q.doc.querySelector('.ask__because-pic')) };
+};
+
+// The poster beside "Because you like" is a thumbnail: a library one is asked for small.
+scenarios.becausePicture = async () => {
+  const p = await asking();
+  await p.search(LIKE_Q);
+  await p.answer('/api/watch/similar', { tmdb_configured: true, title: { ...NAMED, ref: 'show-5', library_ref: 'show-5', poster_url: '/api/poster/5' }, items: [BLIND] });
+  const img = p.doc.querySelector('.ask__because-pic img');
+  return img.getAttribute('src') || img.src;
+};
 
 scenarios.similar = async () => {
   const p = await asking();

@@ -113,6 +113,9 @@ function load(opts = {}) {
   Object.defineProperty(ctx, 'innerWidth', { get: () => win.width });
   ctx.window = ctx;
   vm.createContext(ctx);
+  const icon = ctx.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.icon = icon;
   ['watch/core.js', 'watch/keep.js', 'watch/rows-load.js', 'watch/grid.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const grid = ctx.MMWatch.grid;
   const backs = [];
@@ -261,7 +264,7 @@ const scenarios = {
   async copiedTools() {
     const p = load();
     const card = p.rows[0].querySelector('.watch-card');
-    card.appendChild(build(p.doc, ['div', { class: 'card-tools' }, ...['thumb', 'eye', 'x'].map((n) => ['button', { class: 'card-tool', 'data-n': n, tabindex: n === 'thumb' ? '0' : '-1' }])]));
+    card.appendChild(build(p.doc, ['div', { class: 'card-tools' }, ...['x', 'eye', 'thumb'].map((n) => ['button', { class: 'card-tool', 'data-n': n, tabindex: '-1' }])]));
     const closed = [];
     p.ctx.MMWatch.cardTools = { close: (c) => closed.push(c === card) };
     p.grid.open(p.opts());
@@ -590,6 +593,14 @@ const scenarios = {
     const p = load();
     p.grid.open(p.opts({ cards: [], total: 0, sort: sortOf(() => {}) }));
     return { sort: !!p.doc.querySelector('#watch-all-sort'), text: p.doc.querySelector('.grid-empty').textContent, count: p.doc.querySelector('.watch-all__count').textContent };
+  },
+
+  async emptyLibraryHasNoFilters() {
+    const p = load();
+    const filter = { label: 'Show', value: '', href: () => '/', options: [{ id: '', label: 'All' }], counts: { '': 0 }, fact: '0 B on disk' };
+    p.grid.open(p.opts({ cards: [], total: 0, filter, sort: sortOf(() => ({ cards: [], next: null, total: 0 })) }));
+    return { filters: p.doc.querySelectorAll('.watch-all__filters').length, fact: !!p.doc.querySelector('.watch-all__fact'), empty: !!p.doc.querySelector('.grid-empty'),
+      sort: !!p.doc.getElementById('watch-all-sort') };
   },
 
   /* The grid already open is asked for again: as it is, in another order, and mid-way back to its rows in another. */

@@ -253,8 +253,8 @@ def test_a_folder_typed_over_a_limit_another_page_has_mended_changes_nothing() -
 def test_the_libraries_say_to_set_up_plex_only_when_it_is_not_set_up() -> None:
     out = _run("plexAnswers")
     hints = {name: pills for name, (pills, _) in out.items()}
-    assert "Save Plex URL" in hints["notSetUp"]
-    assert "Could not load" in hints["failed"]
+    assert "Save the Plex URL" in hints["notSetUp"]
+    assert "load the Plex libraries" in hints["failed"]
     assert "No libraries found" in hints["none"]
     assert "disk thresholds are unchanged" in out["failed"][1]
 

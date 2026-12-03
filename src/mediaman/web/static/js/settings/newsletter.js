@@ -32,27 +32,20 @@
 
     init: function () {
 
-      function makeMsg(text, tone) {
-        var el = document.createElement('div');
-        el.className = tone === 'err' ? 'fld-sub is-err' : 'fld-sub';
-        el.textContent = text;
-        return el;
-      }
-
       var rows = MM.settings.rows;
       var subList = document.getElementById('subscriber-list');
 
       function showEmpty() {
         if (subList && !subList.querySelector('.sub-row')) {
-          subList.replaceChildren(makeMsg('No subscribers yet.'));
+          subList.replaceChildren(rows.note('No subscribers yet.'));
         }
       }
 
       function loadSubscribers() {
-        MM.api.get('/api/subscribers')
+        return MM.api.get('/api/subscribers')
           .then(function (data) { renderSubscribers(data.subscribers || []); })
           .catch(function () {
-            if (subList) { subList.replaceChildren(); subList.appendChild(makeMsg("Couldn't load subscribers.", 'err')); }
+            if (subList) subList.replaceChildren(rows.note('Couldn’t load subscribers.', 'err', loadSubscribers));
           });
       }
 
@@ -116,7 +109,7 @@
         window.UIFeedback.confirm({
           title: 'Remove ' + s.email + '?',
           body: s.active
-            ? 'They stop getting the newsletter. You can add them again later.'
+            ? 'They stop getting the weekly email. You can add them again later.'
             : 'They have unsubscribed. Removing them forgets that, so the address could be added again.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger',
@@ -141,7 +134,7 @@
               btn.textContent = 'Remove';
               btn.setAttribute('aria-label', 'Remove: ' + s.email);
               if (keepFocus) btn.focus({ preventScroll: true });
-              window.UIFeedback.error(MM.api.messageOf(err, "Couldn't remove subscriber."));
+              window.UIFeedback.error(MM.api.messageOf(err, "Couldn’t remove subscriber."));
             });
         });
       }
@@ -151,10 +144,35 @@
 
       var addSubLabel = addSubBtn ? addSubBtn.textContent : '';
       var addingSubscriber = false;
+
+      // A refusal stands under the field until it is edited or tried again, as in the Users form.
+      var addSubNote = null;
+      function clearAddSubError() {
+        if (addSubNote) addSubNote.remove();
+        addSubNote = null;
+        addSubInp.removeAttribute('aria-invalid');
+        addSubInp.removeAttribute('aria-describedby');
+      }
+      function addSubError(text) {
+        clearAddSubError();
+        addSubNote = rows.note(text, 'err');
+        addSubNote.id = 'new-subscriber-note';
+        addSubNote.setAttribute('role', 'alert');
+        var box = addSubInp.parentNode;
+        box.parentNode.insertBefore(addSubNote, box.nextSibling);
+        addSubInp.setAttribute('aria-invalid', 'true');
+        addSubInp.setAttribute('aria-describedby', addSubNote.id);
+      }
+
       function submitSubscriber() {
         if (!addSubInp || addingSubscriber) return;
         var email = addSubInp.value.trim();
-        if (!email) return;
+        if (!email) {
+          addSubError('Type an email address to add.');
+          addSubInp.focus();
+          return;
+        }
+        clearAddSubError();
         addingSubscriber = true;
         if (addSubBtn) { addSubBtn.disabled = true; addSubBtn.textContent = 'Adding…'; }
         // The endpoint takes form-urlencoded (FastAPI ``Form(...)``) so
@@ -168,7 +186,7 @@
             });
           })
           .catch(function (err) {
-            window.UIFeedback.error(MM.api.messageOf(err, "Couldn't add subscriber."));
+            addSubError(MM.api.messageOf(err, "Couldn’t add subscriber."));
           })
           .then(function () {
             addingSubscriber = false;
@@ -187,6 +205,7 @@
       if (addSubInp) addSubInp.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') { e.preventDefault(); submitSubscriber(); }
       });
+      if (addSubInp) addSubInp.addEventListener('input', clearAddSubError);
 
       var newsletterPanel   = document.getElementById('newsletter-send-panel');
       var btnSendNL         = document.getElementById('btn-send-newsletter');
@@ -250,8 +269,7 @@
         baseNote.replaceChildren();
         var text = setupNeeds();
         if (!text) return;
-        var msg = makeMsg(text, 'err');
-        msg.style.marginTop = '8px';
+        var msg = rows.note(text, 'err');
         baseNote.appendChild(msg);
       }
       // The save bar calls this when a save has stored the settings the note was waiting on.
@@ -300,8 +318,7 @@
         if (!recipientNote) return;
         recipientNote.replaceChildren();
         if (!text) return;
-        var msg = makeMsg(text, 'err');
-        msg.style.marginTop = '8px';
+        var msg = rows.note(text, 'err');
         recipientNote.appendChild(msg);
       }
 
@@ -309,7 +326,7 @@
         var list = document.getElementById('newsletter-recipient-list');
         if (!list) return;
         var token = ++_recipientFetchToken;
-        MM.api.get('/api/subscribers')
+        return MM.api.get('/api/subscribers')
           .then(function (data) {
             // Bail if the user has closed the panel or re-opened it (new fetch).
             if (token !== _recipientFetchToken) return;
@@ -322,7 +339,7 @@
           .catch(function () {
             if (token !== _recipientFetchToken) return;
             if (recipientsPainted) noteRecipients('Couldn’t update this list, so it may be out of date.');
-            else list.replaceChildren(makeMsg("Couldn't load recipients.", 'err'));
+            else list.replaceChildren(rows.note('Couldn’t load recipients.', 'err', function () { return loadRecipients(true); }));
           });
       }
 
@@ -378,7 +395,7 @@
         noteRecipients('');
         if (!subs.length) {
           var hadFocus = list.contains(document.activeElement);
-          list.replaceChildren(makeMsg('No active subscribers.'));
+          list.replaceChildren(rows.note('No active subscribers.'));
           if (hadFocus) btnSendNL.focus({ preventScroll: true });
           return;
         }
@@ -441,9 +458,9 @@
         if (asking) return;
         asking = true;
         window.UIFeedback.confirm({
-          title: 'Send the newsletter to ' + recipients.length + (recipients.length === 1 ? ' person?' : ' people?'),
-          body: 'It goes out now. The scheduled newsletter is still sent as usual.',
-          confirmLabel: 'Send newsletter',
+          title: 'Send the weekly email to ' + recipients.length + (recipients.length === 1 ? ' person?' : ' people?'),
+          body: 'It goes out now. The scheduled weekly email is still sent as usual.',
+          confirmLabel: 'Send weekly email',
         }).then(function (ok) {
           asking = false;
           if (ok) sendNewsletter(recipients);
@@ -459,21 +476,21 @@
           .then(function (data) {
             enableConfirm();
             if (data.sent_to === 0) {
-              btnConfirmNL.textContent = 'Send newsletter';
+              btnConfirmNL.textContent = 'Send weekly email';
               answer(data.message || 'Nothing to send', 'ok');
             } else if (data.failed) {
-              btnConfirmNL.textContent = 'Send newsletter';
+              btnConfirmNL.textContent = 'Send weekly email';
               answer('Sent to ' + data.sent_to + ' of ' + (data.sent_to + data.failed) + ' (' + data.failed + ' failed)', 'err');
             } else {
               btnConfirmNL.textContent = 'Sent ✓';
               answer('Sent to ' + data.sent_to + ' recipient' + (data.sent_to !== 1 ? 's' : ''), 'ok');
-              setTimeout(function () { btnConfirmNL.textContent = 'Send newsletter'; }, 2400);
+              setTimeout(function () { btnConfirmNL.textContent = 'Send weekly email'; }, 2400);
             }
           })
           .catch(function (err) {
             enableConfirm();
-            btnConfirmNL.textContent = 'Send newsletter';
-            var said = MM.api.messageOf(err, "Couldn't send. Try again.");
+            btnConfirmNL.textContent = 'Send weekly email';
+            var said = MM.api.messageOf(err, "Couldn’t send. Try again.");
             // The note above the buttons already says it: say it once, where it was.
             if (said === setupNeeds()) clearStatus(); else answer(said, 'err');
             noteBaseUrl();

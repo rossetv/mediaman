@@ -23,6 +23,7 @@ repeating the string literals so a future rename touches one place.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -409,7 +410,8 @@ def _index_and_queue(
 ) -> tuple[dict[int, RadarrMovie] | dict[int, SonarrSeries], list[ArrQueueItem]]:
     """The library index and the queue, read together. The queue read ends before this returns,
     even when the library read fails: left running it would read on after its caller has gone."""
-    queue_read = _QUEUE_READS.submit(client.get_queue)
+    # Each read keeps the time its caller has for Radarr and Sonarr (see ``answer_within``).
+    queue_read = _QUEUE_READS.submit(contextvars.copy_context().run, client.get_queue)
     try:
         index = _build_arr_index(client, items_getter=items_getter, cache_name=cache_name)
     except BaseException:
@@ -498,7 +500,9 @@ def _start_cache[Cache](
         return build_cache(None)
 
     try:
-        read = _READS.submit(build_cache, build_client(conn, secret_key))
+        read = _READS.submit(
+            contextvars.copy_context().run, build_cache, build_client(conn, secret_key)
+        )
     except errors:
         return failed
     started.append(read)
@@ -565,9 +569,9 @@ def annotate_download_states(
 def is_series_already_tracked(sonarr_client: ArrClient, tvdb_id: int) -> bool:
     """Return True if Sonarr already tracks the series with *tvdb_id*.
 
-    Iterates the full series list returned by Sonarr and checks for a
-    matching ``tvdbId``.  This is a service-layer function so route handlers
-    are not responsible for iterating external-service payloads.
+    Asks Sonarr for that one ``tvdbId`` rather than reading its whole library.
+    This is a service-layer function so route handlers are not responsible
+    for reading external-service payloads.
 
     Args:
         sonarr_client: A configured Sonarr ``ArrClient``.
@@ -580,7 +584,7 @@ def is_series_already_tracked(sonarr_client: ArrClient, tvdb_id: int) -> bool:
     Returns:
         ``True`` when the series is already tracked; ``False`` otherwise.
     """
-    return any(s.get("tvdbId") == tvdb_id for s in sonarr_client.get_series())
+    return sonarr_client.get_series_by_tvdb(tvdb_id) is not None
 
 
 def radarr_holds_movie(radarr_client: ArrClient, tmdb_id: int) -> bool:
@@ -615,7 +619,7 @@ def radarr_fetches_movie(radarr_client: ArrClient, tmdb_id: int) -> bool:
 def sonarr_fetches_series(sonarr_client: ArrClient, tvdb_id: int) -> bool:
     """Whether Sonarr tracks *tvdb_id* and is going to fetch something for it."""
     try:
-        series = next((s for s in sonarr_client.get_series() if s.get("tvdbId") == tvdb_id), None)
+        series = sonarr_client.get_series_by_tvdb(tvdb_id)
     except (SafeHTTPError, requests.RequestException, ArrError):
         return False
     return series is not None and _sonarr_will_fetch(series)
@@ -801,33 +805,23 @@ def attach_download_states(
 ) -> dict[object, dict[str, object]]:
     """Annotate each recommendation with its Arr download state, in place.
 
-    Walks every ``trending``/``personal`` item across *batches*; for an
-    item with a ``tmdb_id`` it computes ``compute_download_state``
-    against the relevant Arr cache and, when that yields a non-``None``
-    state, writes it onto ``item["download_state"]``.
+    For each ``trending``/``personal`` item with a ``tmdb_id``, writes the
+    ``compute_download_state`` result onto ``item["download_state"]`` when it is
+    not ``None``.
 
-    Self-healing of stale ``downloaded_at``: that column is stamped when the
-    user adds a recommendation to Radarr/Sonarr and was never cleared when
-    the media subsequently left Arr (deleted, abandoned). The card template
-    and modal fall back to showing "Queued" off ``downloaded_at`` whenever
-    no live ``download_state`` is present, so a long-gone item showed a
-    phantom "Queued" badge forever. Here, when the relevant Arr client is
-    configured *and* reports the item untracked, we clear the stale flag —
-    both in memory (so this render is correct) and in the DB (*conn*, so it
-    stays fixed). We only clear when the client is configured, so an
-    Arr-down / unconfigured render never wipes a freshly-optimistic flag.
+    ``downloaded_at`` is stamped when a recommendation is added to
+    Radarr/Sonarr and was never cleared when the media later left Arr; the
+    templates show "Queued" from it when no live state exists, giving a phantom
+    badge. So when the relevant client is configured *and* reports the item
+    untracked, the stale flag is cleared in memory and in the DB (*conn*). An
+    unconfigured or down client never clears it, so a fresh optimistic flag
+    survives.
 
-    The Radarr and Sonarr caches are built lazily — at most once each, and
-    only if a movie / TV item is actually present — via *arr*. The two
-    *empty* cache halves are built once up front rather than per iteration.
-
-    Resilience: a recommendations page must not hard-depend on the arr stack
-    being up. If building either cache raises an expected upstream failure —
-    ``SafeHTTPError`` (transport: unreachable/timeout/5xx) or ``ArrError`` and
-    its subclasses (domain) — that service degrades to an empty/unknown cache
-    and the page still renders, just without that service's download badges.
-    Each service fails independently (a down Sonarr does not hide Radarr state
-    and vice versa). Programming errors propagate untouched.
+    The caches are built lazily via *arr*, at most once each and only when a
+    movie / TV item is present. A page must not hard-depend on the arr stack:
+    if building a cache raises ``SafeHTTPError`` or ``ArrError``, that service
+    degrades to an empty cache and the page renders without its badges, each
+    service independently. Programming errors propagate.
 
     Returns a ``{item["id"]: item}`` map of every item seen, so the caller
     can serialise the full set without re-walking the batches.

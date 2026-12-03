@@ -440,7 +440,9 @@ class TestMaybeAutoAbandon:
         if statistics is not None:
             series["statistics"] = statistics
         client.get_series_by_id.return_value = series
-        client.unmonitor_season.side_effect = lambda sid, sn: log.append(("unmonitor", sid, sn))
+        client.unmonitor_seasons.side_effect = lambda sid, sns: log.extend(
+            ("unmonitor", sid, sn) for sn in sns
+        )
         for target in ("mediaman.services.arr.auto_abandon", "mediaman.services.downloads.abandon"):
             monkeypatch.setattr(f"{target}.build_sonarr_from_db", lambda conn, key: client)
         monkeypatch.setattr(

@@ -9,6 +9,8 @@
  *     `close`, `isOpen`), or open and into view (`openInView`)
  *   - Bring a form's status into view (`reveal`), for a late answer only
  *     where the reader still is (`stillAt`)
+ *   - Make a list's or a field's line of words, an error or not, with a
+ *     Try again button where a load failed (`note`)
  *
  * Cross-module dependencies:
  *   MM.dom  (core/dom.js)
@@ -25,6 +27,7 @@
  *   MM.settings.rows.bringIntoView(el)
  *   MM.settings.rows.reveal(status)
  *   MM.settings.rows.stillAt(status, scope)
+ *   MM.settings.rows.note(text, tone, retry)
  */
 (function () {
   'use strict';
@@ -169,8 +172,46 @@
     if (!(within || btn).contains(document.activeElement)) btn.focus({ preventScroll: true });
   }
 
+  // A line of words in a list or under a field. An error is marked by its class, which forced
+  // colours draw as a bar where they drop the red. With *retry* (which returns a promise) a
+  // Try again button follows; once what it loaded has replaced the line, the focus it had stays
+  // in the list.
+  function note(text, tone, retry) {
+    var el = document.createElement('div');
+    el.className = tone === 'err' ? 'fld-sub is-err' : 'fld-sub';
+    el.textContent = text;
+    if (!retry) return el;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'setg-retry';
+    btn.textContent = 'Try again';
+    btn.addEventListener('click', function () {
+      if (btn.getAttribute('aria-disabled') === 'true') return;
+      var list = el.parentNode;
+      holdFocus(btn);
+      btn.setAttribute('aria-disabled', 'true');
+      btn.textContent = 'Trying…';
+      Promise.resolve(retry()).then(function () {
+        if (document.body.contains(btn)) {
+          btn.removeAttribute('aria-disabled');
+          btn.textContent = 'Try again';
+          return;
+        }
+        var lost = document.activeElement;
+        if (!list || (lost && lost !== btn && lost !== document.body)) return;
+        var again = list.querySelector('.setg-retry');
+        if (!again) list.tabIndex = -1;
+        (again || list).focus({ preventScroll: true });
+      });
+    });
+    el.appendChild(document.createTextNode(' '));
+    el.appendChild(btn);
+    return el;
+  }
+
   MM.settings.rows = {
     enter: enter, leave: leave, open: open, openInView: openInView, close: close, isOpen: isOpen,
     holdFocus: holdFocus, inView: inView, bringIntoView: bringIntoView, reveal: reveal, stillAt: stillAt,
+    note: note,
   };
 })();

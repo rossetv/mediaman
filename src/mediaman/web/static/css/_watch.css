@@ -14,9 +14,11 @@
 
 /* Buttons: the mock's white play pill and grey secondary pill. */
 .watch-btn--play { background: var(--t1); color: var(--bg); font-weight: 600; min-height: 44px; padding-inline: 26px; font-size: 16px; }
-.watch-btn--play:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); }
 .watch-btn--grey { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 22px; font-size: 16px; }
-.watch-btn--grey:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); }
+@media (hover: hover) {
+  .watch-btn--play:hover { background: color-mix(in srgb, var(--t1) 85%, transparent); }
+  .watch-btn--grey:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); }
+}
 .watch-btn--play:focus-visible,
 .watch-btn--grey:focus-visible,
 .watch-pill:focus-visible,
@@ -260,6 +262,28 @@
   transform: translateY(-50%);
   transition: opacity var(--dur-slow) var(--ease-out);
 }
+.watch-banner__blank {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--bg)) 0%, color-mix(in srgb, var(--tint) 16%, var(--bg)) 45%, var(--bg) 80%);
+}
+/* The glyph stands where the poster would, smaller and fainter than on a card. */
+.watch-banner__blank::before {
+  content: "";
+  position: absolute;
+  right: var(--pad);
+  top: calc(50% + var(--banner-lift, 0px) / 2);
+  width: var(--banner-poster-w);
+  aspect-ratio: 1;
+  background: var(--glyph) center / 50% auto no-repeat;
+  opacity: .6;
+  transform: translateY(-50%);
+}
+/* On a phone the title runs under where the glyph would stand. */
+@media (max-width: 599.98px) { .watch-banner__blank::before { content: none; } }
+/* Until a picture stands whole: one that came back late fades in over it. The blurred copy is
+   left out, as it is not marked when the picture it copies proves no wide one. */
+.watch-banner:has(> img:not(.mm-bg-blur, [data-broken])) > .watch-banner__blank { display: none; }
 .watch-banner__bg--art:not([data-broken]) ~ .watch-banner__bg--fill,
 .watch-banner__bg--art:not([data-broken]) ~ .watch-banner__poster { display: none; }
 .has-poster-fade .watch-banner__bg--fill:not(.is-loaded) ~ .watch-banner__poster { opacity: 0; }
@@ -397,6 +421,32 @@
   .watch-card__link:hover .watch-card__poster { transform: none; }
 }
 .watch-card__poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* No picture, or one that failed (broken-poster.js marks it): the box is drawn on purpose, a dark
+   gradient in one of six tints with a faint glyph of its kind, so it reads as a title with no art
+   and not as an error. A failed picture that comes back later fades in over it. */
+[data-tint] {
+  --tint: #5a6f9c;
+  --glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2.5'/><path d='M7.5 3v18M16.5 3v18M3 7.5h4.5M3 12h18M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21'/></svg>");
+}
+[data-tint][data-tv] {
+  --glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.16)' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='4' width='19' height='13' rx='2'/><path d='M8 20.5h8'/><path d='M10.2 7.9v5.2l4.3-2.6z' fill='rgba(255,255,255,.16)'/></svg>");
+}
+[data-tint="1"] { --tint: #3f8a86; }
+[data-tint="2"] { --tint: #7d5a9e; }
+[data-tint="3"] { --tint: #9c6448; }
+[data-tint="4"] { --tint: #5a8458; }
+[data-tint="5"] { --tint: #94506f; }
+[data-tint][data-noart] {
+  background:
+    var(--glyph) 50% 50% / auto 40% no-repeat,
+    radial-gradient(120% 70% at 20% 0%, color-mix(in srgb, var(--tint) 34%, transparent), transparent 70%),
+    linear-gradient(165deg, color-mix(in srgb, var(--tint) 30%, var(--s3)), color-mix(in srgb, var(--tint) 10%, var(--s1)) 75%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 18%, transparent);
+}
+/* A card's title stands at its foot, so the glyph goes higher. */
+.watch-card__poster[data-noart] { background-position: 50% 30%, 0 0, 0 0; background-size: 38% auto, auto, auto; }
+/* A cast card's poster says the title's name in its place: that is glyph enough. */
+.cast-card__poster[data-tint][data-noart] { --glyph: none; }
 /* Posters and the banner backdrop fade in as they arrive; watch-rows.js sets
    the classes, so without it they simply appear. */
 .watch-card__poster > img,
@@ -582,59 +632,56 @@
 .eye-open { display: var(--eye-open, inline); }
 .eye-seen { display: var(--eye-seen, none); }
 .watch-badge--watched,
-.watch-badge--unwatched,
-.watch-pill__mark,
-.watch-mark[aria-pressed="true"],
-.watch-mark-btn__on { --eye-open: none; --eye-seen: inline; }
+.watch-badge--unwatched { --eye-open: none; --eye-seen: inline; }
 
-/* A toggle of the person's own mark: an empty ring, filled once watched, with the word beside it
-   where there is room. */
-.watch-mark {
-  position: relative;
-  isolation: isolate;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-width: 44px;
-  height: 44px;
-  color: var(--t3);
-  font-size: 15px;
-  transition: color var(--dur-fast) var(--ease-out);
+/* The marks of a title's page (watch/core.js): an eye or an empty ring that asks, and a check that
+   writes itself in once watched. Its dashes are set on the icon and reach the line <use> draws. */
+.mk { position: relative; }
+.mk[aria-busy="true"] { cursor: progress; } /* it already shows what it will be */
+.mk-check {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset 220ms var(--ease-out) calc(var(--delay, 0ms) + 40ms);
 }
-.watch-mark::before {
-  content: "";
+.mk[aria-pressed="true"] .mk-check { stroke-dashoffset: 0; }
+.mk.is-popped { animation: mk-pop 320ms var(--ease-out); }
+@keyframes mk-pop { 40% { transform: scale(1.1); } }
+
+/* What a press will do, in the rating thumbs' look; without a pointer that hovers, none. */
+.mk-tip {
   position: absolute;
-  z-index: -1;
-  inset: 6px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--hair-strong);
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+  z-index: 3;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  translate: -50% 0;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  background: var(--g-tip);
+  box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
+  color: var(--t1);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.watch-mark__word { font-size: 12px; font-weight: 600; }
-.watch-mark:not([aria-pressed="true"]) .watch-mark__word { display: none; }
-.watch-mark:hover { color: var(--t1); }
-.watch-mark:hover::before { border-color: var(--hair-hover); }
-.watch-mark[aria-pressed="true"] { padding-inline: 18px; color: var(--bg); }
-.watch-mark[aria-pressed="true"]::before { background: color-mix(in srgb, var(--t1) 60%, transparent); border-color: transparent; }
-.watch-mark[aria-pressed="true"]:hover::before { background: color-mix(in srgb, var(--t1) 76%, transparent); }
-.watch-mark:active::before { transform: scale(.94); }
-.watch-mark:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -4px; border-radius: var(--r-pill); }
-.watch-mark[aria-busy="true"],
-.watch-mark-btn[aria-busy="true"] { opacity: .55; cursor: progress; }
+.mk-tip--end { left: auto; right: 0; translate: none; }
+.mk[aria-pressed="true"] .mk-tip__off,
+.mk:not([aria-pressed="true"]) .mk-tip__on { display: none; }
+@media (hover: hover) {
+  .mk:hover .mk-tip { opacity: 1; transform: none; transition-delay: 350ms; }
+}
+.mk:focus-visible .mk-tip { opacity: 1; transform: none; }
+/* Just pressed, the toast says what was done. */
+.mk.is-said .mk-tip { opacity: 0; transition-delay: 0s; }
+@media (max-width: 599.98px) { .mk-tip { display: none; } }
 
-/* A button toggle: both its faces, each an eye and a label, share one cell, so its width never changes. */
-.watch-mark-btn { display: inline-flex; align-items: center; justify-content: center; }
-.watch-mark-btn__faces { display: grid; }
-.watch-mark-btn__faces > * { grid-area: 1 / 1; display: flex; align-items: center; justify-content: center; gap: 9px; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-mark-btn__faces .ico { flex: none; font-size: 16px; }
-.watch-mark-btn[aria-pressed="true"] .watch-mark-btn__off,
-.watch-mark-btn:not([aria-pressed="true"]) .watch-mark-btn__on { opacity: 0; visibility: hidden; }
-.watch-mark-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--t1) 34%, transparent); border-color: color-mix(in srgb, var(--t1) 60%, transparent); }
-
-/* Keep trigger. The pill is drawn by ::before so the button itself can be a
-   44px touch target on a phone without the pill looking bulky. */
+/* Keep trigger, grey as the title page's Keep. The pill is drawn by ::before so the button itself
+   can be a 44px touch target on a phone without the pill looking bulky. */
 .watch-keep {
   position: relative;
   isolation: isolate;
@@ -645,7 +692,7 @@
   min-height: 32px;
   padding: 0 12px;
   border-radius: var(--r-pill);
-  color: var(--success);
+  color: var(--t1);
   font-size: 12px;
   font-weight: 600;
   transition: transform var(--dur-fast) var(--ease-out);
@@ -656,11 +703,11 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--rgba-success-bg);
+  background: color-mix(in srgb, var(--t1) 14%, transparent);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .watch-keep::after { content: ""; position: absolute; inset: -6px -4px; }
-.watch-keep:hover::before { background: color-mix(in srgb, var(--success) 22%, transparent); }
+@media (hover: hover) { .watch-keep:hover::before { background: color-mix(in srgb, var(--t1) 22%, transparent); } }
 .watch-keep:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-keep__chev { font-size: 9px; transition: transform var(--dur-fast) var(--ease-out); }
 .watch-keep[aria-expanded="true"] .watch-keep__chev { transform: rotate(180deg); }
@@ -725,32 +772,13 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 /* A light step over the glass, no more: a red word on it still holds over a white page. */
-.watch-keep-menu__item:hover,
-.watch-keep-menu__item:focus-visible { background: var(--s2); color: var(--t1); outline: none; }
+.watch-keep-menu__item:focus-visible { background: var(--s2); color: var(--t1); outline-offset: -2px; }
+@media (hover: hover) { .watch-keep-menu__item:hover { background: var(--s2); color: var(--t1); outline: none; } }
 
 /* Search results replace the rows. */
 .watch-results { padding: 24px var(--pad) 0; }
-.watch-results__msg { color: var(--t2); margin-bottom: 16px; }
-.watch-results__msg:empty { display: none; }
 .watch-results__line { font-size: 16px; font-weight: 600; color: var(--t1); overflow-wrap: anywhere; }
 .watch-results__hint { font-size: 14px; color: var(--t3); }
-.watch-results__msg--error {
-  display: flex;
-  width: fit-content;
-  max-width: min(640px, 100%);
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--r-md);
-  background: var(--rgba-danger-bg);
-  color: var(--t1);
-  font-size: 14px;
-}
-/* The season load error sits outside .watch-results, so it brings the page gutter itself
-   and lines up with the episode list below it. */
-.watch-results__msg--season { margin-inline: var(--pad); max-width: min(640px, calc(100% - 2 * var(--pad))); }
-@media (min-width: 900px) { .watch-results__msg--season { margin-left: calc(260px + var(--pad)); } }
 .watch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--watch-card-w), 1fr));
@@ -782,13 +810,13 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 }
 .watch-detail__top { padding: 20px var(--pad) 0; }
 .watch-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-.watch-back:hover { color: var(--accent-hi); }
+@media (hover: hover) { .watch-back:hover { color: var(--accent-hi); } }
 .watch-hero__info { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
-.watch-hero__summary { font-size: 15px; line-height: 1.5; color: var(--t2); }
 .watch-seasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .watch-seasons.watch-row__scroll { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
 .watch-seasons > .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; }
-.watch-pill__mark { margin-left: 8px; font-size: 13px; opacity: .75; }
+.watch-pill__mark { width: 13px; height: 13px; margin-left: 7px; opacity: .8; }
+.watch-pill.on > .watch-pill__mark { opacity: 1; }
 .watch-pill {
   display: inline-flex;
   align-items: center;
@@ -800,20 +828,15 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   font-size: 14px;
   transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.watch-pill:hover { background: color-mix(in srgb, var(--t1) 20%, transparent); }
+@media (hover: hover) { .watch-pill:hover { background: color-mix(in srgb, var(--t1) 20%, transparent); } }
 .watch-pill.on { background: var(--t1); color: var(--bg); font-weight: 600; }
 
 .watch-episodes { padding: 8px var(--pad) 0; max-width: 1100px; }
 @media (min-width: 900px) { .watch-episodes { margin-left: 260px; } }
-.watch-episodes__list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.watch-episodes__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; padding-inline: 16px; }
-.watch-episodes__title { font-size: 19px; font-weight: 600; margin-right: auto; }
-.watch-episodes__head .btn { min-height: 44px; padding-inline: 18px; font-size: 14px; }
 /* The toggle stands beside the link, in a column that has room for it either way. */
 .watch-eprow { display: grid; grid-template-columns: minmax(0, 1fr) 116px; align-items: center; border-radius: var(--r-md); transition: background-color var(--dur-fast) var(--ease-out); }
-.watch-eprow > .watch-mark { justify-self: end; }
-.watch-eprow:has(> .watch-ep:hover),
 .watch-eprow:has(> .watch-ep--in-progress) { background: var(--s1); }
+@media (hover: hover) { .watch-eprow:has(> .watch-ep:hover) { background: var(--s1); } }
 .watch-ep {
   display: grid;
   grid-template-columns: 24px 176px minmax(0, 1fr) auto;
@@ -885,12 +908,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   }
   .watch-ep__num { font-size: 14px; padding-top: 2px; }
   .watch-ep__state { justify-self: start; align-self: end; }
-  /* The eye alone beside an episode: its filled ring says it. */
-  .watch-episodes__head { padding-inline: 8px; }
   .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; gap: 0; }
-  .watch-eprow .watch-mark__word { display: none; }
-  .watch-eprow .watch-mark[aria-pressed="true"] { padding: 0; }
-  .watch-eprow .watch-mark::before { inset: 4px; }
 }
 
 /* A phone held sideways: a shorter banner that leaves its buttons on screen. */
@@ -935,10 +953,9 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-badge__tiny::after,
   .watch-badge__least::after { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .watch-badge--watched { background: Canvas; border-color: CanvasText; }
-  .watch-mark[aria-pressed="true"],
-  .watch-mark-btn[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; }
-  .watch-mark-btn[aria-pressed="true"],
-  .watch-mark[aria-pressed="true"]::before { background: Highlight; }
+  .mk-title[aria-pressed="true"],
+  .mk-ep[aria-pressed="true"] .mk-ep__ring { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  .mk-season[aria-pressed="true"] .mk-check { color: Highlight; }
   progress.watch-bar,
   .watch-card__poster > .watch-bar,
   .watch-ep__thumb > .watch-bar { forced-color-adjust: none; height: 6px; border: 1px solid CanvasText; background: Canvas; }
@@ -968,7 +985,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-pill.on:active { background: color-mix(in srgb, var(--t1) 82%, transparent); }
 .watch-ep:active { background: var(--s2); transform: scale(.985); }
 .watch-keep:active { transform: scale(.97); }
-.watch-keep:active::before { background: color-mix(in srgb, var(--success) 30%, transparent); }
+.watch-keep:active::before { background: color-mix(in srgb, var(--t1) 30%, transparent); }
 .watch-keep-menu__item:active { background: var(--s2); color: var(--t1); }
 .watch-back:active { opacity: .6; }
 .watch-btn--play:active { background: color-mix(in srgb, var(--t1) 70%, transparent); }
@@ -980,7 +997,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-pill:active,
   .watch-ep:active,
   .watch-keep:active,
-  .watch-mark:active::before,
   .watch-btn--play:active,
   .watch-btn--grey:active { transform: none; }
 }
@@ -993,6 +1009,13 @@ html.has-watch-search .mm-sky { z-index: 2; opacity: 0; }
 html.has-watch-search .mm-sky > i { animation: none; }
 html.has-watch-search.is-arriving .mm-sky > i:first-child { transform: var(--sky-0, none); }
 html.has-watch-search.is-arriving .mm-sky > i:last-child { transform: var(--sky-1, none); }
+/* The sign-in page fades away into that frame, where the browser can (login.js, watch/arrive.js). */
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) { animation-duration: var(--dur-fast); animation-timing-function: linear; }
+}
 /* The banner's picture blurred and darkened, the way it goes into the lights and comes out of them. */
 .mm-bg-blur {
   position: absolute;

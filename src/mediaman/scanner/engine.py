@@ -2,7 +2,7 @@
 
 For each configured library the engine:
 
-1. Fetches all items from Plex (via phases.fetch).
+1. Fetches all items from Plex (via scanner.fetch).
 2. Upserts each item into ``media_items`` (via phases.upsert).
 3. Skips items that are protected (forever or active snooze).
 4. Skips items already awaiting deletion.
@@ -56,7 +56,7 @@ from mediaman.scanner._scan_library import (
     scan_tv_library,
     with_mediaman_play,
 )
-from mediaman.scanner.arr_dates import ArrDateCache
+from mediaman.scanner.arr_dates import ArrDateCache, write_held, write_unreachable
 from mediaman.scanner.deletions import (
     DeletionExecutor,
     DeletionResult,
@@ -169,6 +169,7 @@ class ScanEngine:
         dry_run: bool = False,
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
+        unusable_arrs: Collection[str] = (),
         unreadable_limits: Collection[str] = (),
     ) -> None:
         self._conn = conn
@@ -194,6 +195,8 @@ class ScanEngine:
         self._skipped_places: set[tuple[object, object]] = set()
         # Why each library the current scan could not read from Plex was left out of it.
         self._left_out: dict[str, str] = {}
+        # The title of each key held for want of its own date, by Radarr or Sonarr.
+        self._held: dict[str, dict[str, str]] = {"Radarr": {}, "Sonarr": {}}
 
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
@@ -203,6 +206,7 @@ class ScanEngine:
         self._arr_cache = ArrDateCache(
             radarr_client=radarr_client,
             sonarr_client=sonarr_client,
+            unusable=unusable_arrs,
         )
         self._deletions = DeletionExecutor(
             conn=conn,
@@ -211,6 +215,7 @@ class ScanEngine:
             inactivity_days=inactivity_days,
             sonarr_client=sonarr_client,
             radarr_client=radarr_client,
+            unusable_arrs=unusable_arrs,
         )
 
     def sync_library(self) -> dict[str, int]:
@@ -348,7 +353,9 @@ class ScanEngine:
                 )
                 self._conn.commit()
                 continue
-            summary["removed"] += self._remove_orphaned_items(seen_lib_keys, lib_set)
+            summary["removed"] += remove_orphans(
+                self._conn, seen_lib_keys, lib_set, listed_since=self._started_at
+            )
             self._conn.commit()
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
@@ -401,6 +408,7 @@ class ScanEngine:
         self._listed_keys = set()
         self._skipped_places = set()
         self._left_out = {}
+        self._held = {"Radarr": {}, "Sonarr": {}}
         for lib_id in self._unreadable_limits:
             self._skip_places(lib_id)
         summary = {
@@ -451,6 +459,12 @@ class ScanEngine:
         """
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
+        write_unreachable(
+            self._conn,
+            self._arr_cache.unreachable(),
+            unplaced=self._arr_cache.unplaced(),
+            unreadable=self._arr_cache.unreadable(),
+        )
         self._conn.commit()
         seen_by_lib: dict[str, set[str]] = {}
         evaluations: list[Callable[[], None]] = []
@@ -478,7 +492,21 @@ class ScanEngine:
         for evaluate in evaluations:
             evaluate()
             self._conn.commit()
+        self._record_held()
         return seen_by_lib
+
+    def _record_held(self) -> None:
+        """Log the films held for want of a dated file, and record every held key."""
+        films = self._held["Radarr"]
+        if films:
+            logger.info(
+                "%d film(s) held from deletion, Radarr lists no dated file for them: %s",
+                len(films),
+                ", ".join(sorted(films.values())),
+            )
+        begin_write(self._conn)
+        write_held(self._conn, {service: list(keys) for service, keys in self._held.items()})
+        self._conn.commit()
 
     def _unreadable(self, lib_id: str) -> str | None:
         """Return why library *lib_id* cannot be read whatever Plex answers, or None."""
@@ -533,7 +561,9 @@ class ScanEngine:
                     lib_id,
                 )
                 continue
-            summary["removed"] += self._remove_orphaned_items(seen, lib_set)
+            summary["removed"] += remove_orphans(
+                self._conn, seen, lib_set, listed_since=self._started_at
+            )
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
         self._conn.commit()
@@ -601,7 +631,8 @@ class ScanEngine:
         Delegates to DeletionExecutor. The items of a library this run could not
         read wait: one of them may no longer be what Plex lists. So does one that
         may be one of a library Plex does not list or whose disk limit cannot be read, or that has a file a keep or a
-        late watch of a title removed from the library holds.
+        late watch of a title removed from the library holds. And one whose Radarr/Sonarr
+        date this scan could not read.
         """
         gone = (
             fetch_gone_library_ids(self._conn, self._library_types) if self._library_types else ()
@@ -610,55 +641,33 @@ class ScanEngine:
             unread_libraries=self._left_out,
             gone_libraries=gone,
             unreadable_limits=self._unreadable_limits,
+            arr_dates=self._arr_cache,
         )
 
     def _resolve_added_at(self, item: dict[str, object]) -> datetime:
         """Return the best available 'added' datetime for a media item.
 
-        Prefers the Arr download date (looked up by normalised file
-        path) because it reflects when the file actually landed on disk,
-        which is more accurate than the Plex ``added_at`` date. Falls
-        back to Plex's ``added_at`` when no Arr record exists. Plex's
-        ``updated_at`` is used only as a last resort because it tracks
-        the **last metadata refresh** — every subtitle download or
-        poster refresh resets it, which would mask deletion eligibility
-        indefinitely. Falls back to ``datetime.now(UTC)`` via
-        ``ensure_tz(None)`` when nothing usable is present.
+        Takes the Arr download date (looked up by file path) when it is
+        later than Plex's ``added_at``: an upgraded or re-imported file
+        landed after Plex first listed it. Never an earlier one, which
+        would bring a deletion forward. Falls back to Plex's
+        ``added_at`` when no Arr record exists, and to now when Plex
+        gives none either. Plex's ``updated_at`` is never used: it tracks
+        the last metadata refresh, which every subtitle or poster fetch
+        resets.
         """
         file_path = item.get("file_path") or ""
         if not isinstance(file_path, str):
             file_path = ""
-        arr_date_str = self._arr_cache.get(file_path)
-        if arr_date_str:
-            parsed = _parse_iso_utc(arr_date_str)
-            if parsed is not None:
-                return _ensure_tz(parsed)
-            # Substituting ``datetime.now(UTC)`` for an unparseable Arr
-            # date would make the item look freshly added and give it
-            # permanent protection from deletion. Log the bad value
-            # and fall through to the Plex ``added_at`` chain so the
-            # item is evaluated normally.
-            logger.warning(
-                "engine.resolve_added_at.bad_arr_date file_path=%r value=%r — "
-                "falling through to Plex added_at",
-                item.get("file_path", ""),
-                arr_date_str,
-            )
-        # Plex ``added_at`` is the file-arrival time and the only correct
-        # eligibility source. ``updated_at`` is a metadata-refresh marker —
-        # every subtitle/poster refresh resets it — so it is deliberately
-        # NOT used as a fallback: doing so would (a) keep recently-touched
-        # items permanently young and immune to deletion, and (b) diverge
-        # from ``upsert_media_item``, which stores ``added_at or now`` and
-        # never consults ``updated_at``. With ``updated_at`` dropped, the
-        # eligibility clock and the persisted ``media_items.added_at`` agree.
-        # A missing ``added_at`` falls straight to ``now`` via
-        # ``_ensure_tz(None)`` — the item is treated as freshly added and
-        # simply ages in on subsequent scans.
-        candidate = item.get("added_at")
-        if candidate is not None and not isinstance(candidate, datetime):
-            candidate = None
-        return _ensure_tz(candidate)
+        plex_added = item.get("added_at")
+        if plex_added is not None and not isinstance(plex_added, datetime):
+            plex_added = None
+        # The cache keeps only dates that parse, so a date it gives is never dropped here.
+        arr_added = _parse_iso_utc(self._arr_cache.get(file_path, plain=plex_added is None))
+        if arr_added is not None:
+            return arr_added if plex_added is None else max(arr_added, _ensure_tz(plex_added))
+        # As upsert_media_item stores it: a missing ``added_at`` is now, and ages in.
+        return _ensure_tz(plex_added)
 
     def _remove_items_of_gone_libraries(self) -> int:
         """Record when each library Plex does not list was first found gone, and prune those.
@@ -694,7 +703,9 @@ class ScanEngine:
             listed = self._listed_keys.intersection(
                 repository.fetch_ids_in_libraries(self._conn, [lib_id])
             )
-            removed += self._remove_orphaned_items(listed, {lib_id}, confirmed=True)
+            removed += remove_orphans(
+                self._conn, listed, {lib_id}, listed_since=self._started_at, confirmed=True
+            )
         return removed
 
     def _read_gone_since(self) -> dict[int, str]:
@@ -723,24 +734,3 @@ class ScanEngine:
         """
         began, earlier = _parse_iso_utc(self._started_at), _parse_iso_utc(moment)
         return began is not None and earlier is not None and began - earlier >= delay
-
-    def _remove_orphaned_items(
-        self,
-        seen_keys: set[str],
-        scanned_libs: set[int],
-        *,
-        confirmed: bool = False,
-    ) -> int:
-        """Remove ``media_items`` whose ``plex_rating_key`` is gone from Plex.
-
-        Delegates to phases.delete.remove_orphans which owns the
-        fail-closed safeguard logic. Only considers items belonging
-        to libraries that were successfully scanned.
-        """
-        return remove_orphans(
-            self._conn,
-            seen_keys,
-            scanned_libs,
-            listed_since=self._started_at,
-            confirmed=confirmed,
-        )

@@ -8,6 +8,9 @@
  * Only tv.js's poll decides that the TV is unpaired: a 404 here never forgets the token. A 409
  * viewer_gone or no_viewer (the chosen person is no longer one of this TV's) goes to
  * TV.people.gone(error) as well, where people.js has set it.
+ * TV.api.ahead(path) asks for `path` at once, for the next get of it to take, unless TV.api.forget()
+ * came between or the answer is older than EARLY_MS; one that is not a 200 is asked for again, and
+ * says nothing to TV.people.gone.
  *
  * ES5 and XMLHttpRequest only, as tv.js.
  */
@@ -18,12 +21,14 @@
   var BASE = '/api/tv/device/';
   var WAIT_MS = 15000;
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
+  var EARLY_MS = 30000;
+  var early = {};            // path: {at, status, got, waiting}, asked for ahead of its get
 
   function token() {
     try { return localStorage.getItem('mm-tv'); } catch (e) { return null; }
   }
 
-  function send(method, path, body, done, waitMs) {
+  function send(method, path, body, done, waitMs, quiet) {
     var xhr = new XMLHttpRequest(), over = false;
     // Some TVs have no xhr.timeout.
     var late = setTimeout(function () {
@@ -33,7 +38,7 @@
       answer(0, { error: 'timeout' });
     }, waitMs || WAIT_MS);
     function answer(status, got) {
-      if (status === 409 && NO_VIEWER[got.error] && TV.people && TV.people.gone) TV.safe(TV.people.gone)(got.error);
+      if (!quiet && status === 409 && NO_VIEWER[got.error] && TV.people && TV.people.gone) TV.safe(TV.people.gone)(got.error);
       if (done) TV.safe(done)(status, got);
     }
     xhr.onreadystatechange = function () {
@@ -55,8 +60,33 @@
     }
   }
 
+  function ahead(path) {
+    var entry = early[path] = { waiting: [] };
+    send('GET', path, null, function (status, got) {
+      entry.at = Date.now();
+      entry.status = status;
+      entry.got = got;
+      var waiting = entry.waiting;
+      entry.waiting = null;
+      for (var i = 0; i < waiting.length; i++) waiting[i]();
+    }, null, true);
+  }
+
+  function get(path, done) {
+    var entry = early[path];
+    if (!entry) { send('GET', path, null, done); return; }
+    delete early[path];
+    var take = function () {
+      if (entry.status === 200 && Date.now() - entry.at < EARLY_MS) { if (done) TV.safe(done)(200, entry.got); }
+      else send('GET', path, null, done);
+    };
+    if (entry.waiting) entry.waiting.push(take); else take();
+  }
+
   TV.api = {
-    get: function (path, done) { send('GET', path, null, done); },
+    get: get,
+    ahead: ahead,
+    forget: function () { early = {}; },
     post: function (path, body, done, waitMs) { send('POST', path, body, done, waitMs); },
   };
 })();

@@ -27,6 +27,12 @@
   var _pollStopped = false;
   var _pollsSent = 0;
   var _pollDrawn = 0;
+  var _pollFailures = 0;
+
+  /* Failed polls in a row before the page says it is reconnecting. */
+  var RECONNECT_AFTER = 3;
+  /* Set once a 401 has reloaded the page, so a second one shows the notice instead of looping. */
+  var RELOADED_KEY = 'mm-download-reloaded';
 
   /* How long the last step is seen before the way to watch takes the steps' place. */
   var DONE_AFTER_MS = 900;
@@ -157,10 +163,12 @@
     MM.api.get(url)
       .then(function(data) {
         if (late()) return;
+        try { sessionStorage.removeItem(RELOADED_KEY); } catch (e) { /* storage blocked */ }
         /* The server hands out a replacement before the current poll token expires. */
         if (data.poll_token) _pollToken = data.poll_token;
         /* The service did not answer: what is drawn is the last it said. */
         if (data.state === 'unknown') return;
+        reconnected();
         _pollDrawn = poll;
         draw(data);
 
@@ -171,13 +179,39 @@
         }
       })
       .catch(function(err) {
-        /* Other failures are transient; the next tick retries. */
-        if (err instanceof MM.api.APIError && err.status === 401 && !late()) {
+        if (late()) return;
+        if (err instanceof MM.api.APIError && err.status === 401) {
+          /* The poll token ran out while the tab sat hidden: a reload brings a fresh one. */
+          if (reloadOnce()) return;
           _pollStopped = true;
           _stopPolling();
           showReloadNotice();
+        } else if (++_pollFailures === RECONNECT_AFTER) {
+          /* Other failures are transient and the next tick retries; say so when they persist. */
+          act.querySelector('[data-say]').hidden = true;
+          var stuck = act.querySelector('[data-stuck]');
+          stuck.hidden = false;
+          MM.dom.setText(stuck, 'Reconnecting…');
         }
       });
+  }
+
+  function reconnected() {
+    var was = _pollFailures >= RECONNECT_AFTER;
+    _pollFailures = 0;
+    if (!was) return;
+    act.querySelector('[data-say]').hidden = false;
+    act.querySelector('[data-stuck]').hidden = true;
+  }
+
+  /* True when the page is reloading; false when it already did once for this. */
+  function reloadOnce() {
+    try {
+      if (sessionStorage.getItem(RELOADED_KEY)) return false;
+      sessionStorage.setItem(RELOADED_KEY, '1');
+    } catch (e) { return false; }
+    location.reload();
+    return true;
   }
 
   function draw(data) {
@@ -199,7 +233,7 @@
       stuck.hidden = !held;
       if (held) MM.dom.setText(stuck, stuckWords(data));
     }
-    var second = { queued: 'Queued', finding_copy: 'Finding another copy' }[data.state] || 'Searching';
+    var second = { queued: 'Queued', finding_copy: 'Finding another copy' }[data.state] || 'Looking for a copy';
     MM.dom.setText(steps.children[1].querySelector('span'), second);
     var third = data.state === 'almost_ready' ? (data.state_label || 'Almost ready')
       : data.state === 'needs_attention' ? data.fixing || 'Needs attention' : 'Downloading';

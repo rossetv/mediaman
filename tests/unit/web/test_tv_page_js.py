@@ -23,11 +23,9 @@ def _run(scenario: str, *args: str):
 
 
 def test_what_the_tv_runs_is_es5() -> None:
-    assert _run("es5") == {
-        "js/tv.js": "ES5",
-        "vendor/hls/hls.min.js": "ES5",
-        "let": "refused",
-    }
+    page = (STATIC.parent / "templates/tv.html").read_text()
+    hls = re.search(r'data-hls="/static/([^"?]+)', page).group(1)
+    assert _run("es5", hls) == {"js/tv.js": "ES5", hls: "ES5", "let": "refused"}
 
 
 def test_the_tv_says_once_that_reduce_loud_sounds_is_not_working() -> None:
@@ -100,9 +98,10 @@ def test_an_unpaired_tv_stops_the_film_and_keeps_nothing() -> None:
 
 def test_a_refused_tv_is_signed_out_only_where_its_code_is_gone_too() -> None:
     out = _run("unpairedWithACodeShown")
-    assert "is ready" in out["back"]
+    assert "482 916" in out["showing"]
     # the code may have been entered, and its pairing not yet be stored
     assert "482 916" in out["said"] and "Connected to tobias" in out["late"]
+    # one it backed out of was ended with it
     assert "This TV was unpaired" in out["gone"] and out["store"] == {}
 
 
@@ -310,6 +309,11 @@ def test_after_a_restart_the_tv_picks_the_film_up_where_it_got_to_by_itself() ->
     assert "mediaman restarted" in out["said"] and "Picking up Glass Orchard" in out["said"]
     assert "is ready" not in out["then"] and out["src"] and out["playing"]
     assert abs(out["put"] - out["at"]) < 2
+
+
+def test_a_pick_up_says_what_the_tv_decodes_as_a_new_run_of_mediaman_may_not_know_it() -> None:
+    (wish,) = _run("resumes", "restart")["asks"]
+    assert isinstance(wish.get("decodes"), dict) and wish["decodes"]
 
 
 def test_a_film_paused_as_mediaman_restarted_comes_back_paused() -> None:
@@ -610,8 +614,15 @@ def test_the_page_waits_under_the_icon_and_a_film_that_starts_under_the_ring() -
 
 
 def test_a_page_that_waits_takes_no_press_for_the_page_before() -> None:
-    out = _run("bootHasNoButtons")
+    out = _run("unpairedUnderFilm")
     assert out["said"] == "mediaman" and out["asked"] == 1
+
+
+def test_a_film_ending_over_the_code_for_another_person_ends_that_code() -> None:
+    out = _run("codeUnderFilm")
+    assert out["during"] == 0 and out["dropped"] == ["fresh"]
+    # No code is left to wait on once this TV is unpaired: it says so, and OK asks for a new one.
+    assert "This TV was unpaired" in out["said"] and out["asked"] == 2
 
 
 @pytest.mark.parametrize("events", ["metadata", "nothing"])
@@ -644,8 +655,17 @@ def test_a_browser_that_wants_a_key_first_says_so_and_plays_at_it() -> None:
 def test_a_key_first_brings_the_controls_back_and_then_works_them() -> None:
     out = _run("keys")
     assert (out["wakes"], out["pauses"], out["back"]) == ([], ["pause"], 10)
-    assert out["ask"] == {"play_id": "p1", "what": "stop"}
+    ask = out["ask"]
+    assert (ask["play_id"], ask["what"]) == ("p1", "stop")
+    # The stop says where the film was, which the last poll may be seconds behind.
+    assert (ask["report"]["state"], ask["report"]["position_s"]) == ("paused", out["stoppedAt"])
     assert out["active"] is True
+
+
+def test_a_stop_refused_by_an_older_mediaman_is_asked_again_without_where_it_stopped() -> None:
+    out = _run("stopRolledBack")
+    assert out["asks"] == [["play_id", "report", "what"], ["play_id", "what"]]
+    assert "isn’t answering" not in out["says"]
 
 
 def test_the_next_episode_is_asked_for_when_the_countdown_has_run_out() -> None:
@@ -830,6 +850,21 @@ def test_a_server_that_does_not_answer_shows_only_where_nothing_plays() -> None:
     assert "answering" not in out["whilePlaying"]
     assert "answering" in out["stuck"] and "answering" in out["idle"]
     assert out["kept"] == {"mm-tv": "old"} and "is ready" in out["back"]
+
+
+def test_a_new_run_of_mediaman_is_told_what_the_tv_decodes_at_once() -> None:
+    assert _run("newRun") == [False, True]
+
+
+def test_a_server_rolled_back_to_a_poll_that_refuses_what_is_new_is_polled_without_it() -> None:
+    out = _run("rolledBack")
+    assert out["refused"] == 2 and out["answered"] >= 3
+    assert out["playing"] and "answering" not in out["says"]
+
+
+def test_one_refused_poll_does_not_stop_the_tv_sending_what_it_holds() -> None:
+    out = _run("refusedOnce")
+    assert out["polls"] >= 3 and out["held"]
 
 
 def test_the_tv_unpairs_itself_only_after_a_yes() -> None:
@@ -1179,3 +1214,30 @@ def test_steps_back_and_on_grow_as_they_are_held_and_start_at_10_s_again_after_a
     assert out["again"] == [10]
     # OK held on Back 10 steps on, as the remote's own keys do.
     assert out["held"] == [-10, -10, -10, -30]
+
+
+def test_a_next_episode_offered_late_leaves_the_ring_on_stop_and_ok_stops() -> None:
+    out = _run("lateNext")
+    assert out["before"] == out["after"] == "Stop"
+    assert out["asks"] == ["stop"]
+
+
+def test_back_from_a_code_to_pair_another_person_ends_the_code() -> None:
+    out = _run("anotherPersonBack")
+    assert out["shown"] and out["polledBefore"] >= 1
+    assert not out["code"]
+    assert out["dropped"] == ["fresh"]
+    assert out["polledAfter"] == 0
+
+
+def test_the_page_says_while_the_player_controls_show_so_a_toast_sits_above_them() -> None:
+    out = _run("controlsUp")
+    assert out == {"woken": True, "gone": False, "again": True, "ended": False}
+
+
+@pytest.mark.parametrize("then", ["", "unpair"])
+def test_back_before_the_code_comes_stays_back_and_ends_the_late_code(then: str) -> None:
+    out = _run("anotherPersonBackEarly", then)
+    assert out["idle"] and not out["code"]
+    assert out["dropped"] == ["fresh"]
+    assert out["polled"] == 0

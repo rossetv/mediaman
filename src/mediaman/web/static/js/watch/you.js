@@ -3,7 +3,7 @@
  *   MM.you.shown(group)          whether the pane is open on that group: profile, history or settings
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
  *   MM.you.go(path, {replace})   opens the pane at a path, or steps to it, as one entry of the history
- *   MM.you.close()
+ *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
  *   MM.you.guard(group, {dirty(from, to), discard(), title, body})
  *                                asked before every way out of a view of the group; *to* is the
  *                                path it goes to, null when the pane closes or the page is left
@@ -53,6 +53,7 @@
   var backLabel = root.querySelector('.you__back-label');
   var title = root.querySelector('.you__title');
   var veil = root.querySelector('.you__veil');
+  var profileBtn = document.querySelector('.profile-btn');
   var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   var wideMq = window.matchMedia('(min-width: 1000px)');
   var phone = window.matchMedia('(max-width: 699.98px)');
@@ -396,6 +397,9 @@
   }
   // Up and the title of a Settings section depend on the width.
   if (wideMq.addEventListener) wideMq.addEventListener('change', function () { if (openNow && path) drawBar(path); });
+  // Open on a phone, the pane is a sheet over the whole screen: the bar under it takes no blur (_nav.css).
+  function navSheet() { document.documentElement.classList.toggle('has-nav-sheet', openNow && phone.matches); }
+  if (phone.addEventListener) phone.addEventListener('change', navSheet);
 
   /* A step leaves the focus on what was pressed if it is still there; else, on the way back, on
      what led here; else on the title. */
@@ -501,6 +505,24 @@
     from.inert = true;
   }
 
+  /* What was waited for is no longer: at once, or, as the view fades in over it, when that is done. */
+  function endWait(over) {
+    var mine = turn;
+    function done() {
+      if (mine !== turn) return;
+      root.classList.remove('is-loading');
+      root.removeAttribute('data-wait');
+    }
+    if (over && over.animate) {
+      var how = { duration: FADE_MS, easing: curve('--ease-out') };
+      var skeleton = root.querySelector('.you__wait');
+      if (skeleton) skeleton.animate([{ opacity: 1 }, { opacity: 0 }], how);
+      over.animate([{ opacity: 0 }, { opacity: 1 }], how).onfinish = done;
+    } else {
+      done();
+    }
+  }
+
   function place(was, p, how) {
     var to = viewOf(p);
     if (!to) return;
@@ -526,6 +548,8 @@
     // A view with a foot that saves: the toasts stand clear of it (_profile.css).
     document.documentElement.classList.toggle('has-you-form', !!to.querySelector('.yo-foot'));
     drawBar(p, dir);
+    // On opening, the view fades in over the skeleton it replaces; else the wait is over.
+    endWait(!dir && !from && root.classList.contains('is-loading') && !root.hidden ? to : null);
     if (from !== to) resize(w0, dir > 0 ? from : to, dir);
     if (how !== 'start' && was) keepFocus(was, to);
     tell('mm:you-shown', group(p), p);
@@ -540,6 +564,7 @@
     void panel.offsetWidth;
     root.classList.add('is-open');
     letPageGo = window.MM.dom.holdPage();
+    navSheet();
     window.MM.inertPage.hold(root, function () {
       return ['watch-browse', 'watch-results', 'watch-all'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
     });
@@ -575,8 +600,7 @@
     load(group(p)).then(function (ok) {
       if (path !== p || mine !== turn) return;
       settled = true;
-      root.classList.remove('is-loading');
-      if (ok) place(was, p, how);
+      if (ok) place(was, p, how); else endWait();
     });
   }
 
@@ -588,6 +612,7 @@
     path = null;
     root.classList.remove('is-open', 'is-loading');
     document.documentElement.classList.remove('has-you-form');
+    navSheet();
     window.MM.inertPage.release(root);
     if (letPageGo) letPageGo();
     letPageGo = null;
@@ -634,9 +659,12 @@
     });
   }
 
+  /* A Promise of whether the pane goes: false when it was already shut or the person kept editing. */
   function close() {
-    if (!openNow) return;
-    then(ask(null), function () { address.close('you'); });
+    if (!openNow) return Promise.resolve(false);
+    var answer = ask(null);
+    then(answer, function () { address.close('you'); });
+    return Promise.resolve(answer);
   }
 
   /* Up goes back, where the entry before is where it leads; else it takes this entry's place. */
@@ -673,6 +701,14 @@
   root.addEventListener('pointerdown', function (e) { pressedIn = panel.contains(e.target); });
   root.addEventListener('click', function (e) {
     var t = e.target;
+    // Closing, the pane still takes the tap, so none goes through to the page; only the profile
+    // button, which is under it, gets it, to open the pane again.
+    if (!openNow) {
+      e.preventDefault();
+      var at = profileBtn && profileBtn.getBoundingClientRect();
+      if (at && e.clientX >= at.left && e.clientX <= at.right && e.clientY >= at.top && e.clientY <= at.bottom) profileBtn.click();
+      return;
+    }
     var dragged = pressedIn;
     pressedIn = false;
     // A drag that began in the panel and ended on the veil closes nothing.
@@ -739,7 +775,6 @@
 
   // The pointer nearing the profile button, or a press or the focus on it, fetches Profile ahead:
   // only then, so a page that never opens it asks for nothing.
-  var profileBtn = document.querySelector('.profile-btn');
   if (profileBtn) {
     ['pointerenter', 'pointerdown', 'focus'].forEach(function (type) {
       profileBtn.addEventListener(type, function () { prefetch('profile'); });

@@ -25,28 +25,44 @@
   function ms(n) { return reduce && reduce.matches ? Math.min(n, 150) : n; }
   function phone() { return !!(global.matchMedia && global.matchMedia('(max-width: 699.98px)').matches); }
 
+  /* What a title has, as its tracks say, short enough to read at a glance: its audio by name, its
+     subtitles by name while they are few and by their count past that. `all` names every one. A
+     track with no language code goes by the name the player gives it, where that is a language:
+     not mediaman's own "Track 2", nor Plex's "Unknown", and without Plex's "(AAC Stereo)". */
+  var FEW = 3;
+  function trackLang(t) {
+    if (t.language) return MM.tracks.langWords(t.language);
+    var label = String(t.label || '').replace(/\s*\(.*\)$/, '');
+    return t.language_name || (/^(track \d+|unknown)$/i.test(label) ? '' : label);
+  }
+  function summary(state) {
+    function names(list, skip) {
+      var out = [];
+      (list || []).forEach(function (t) { var n = !t[skip] && trackLang(t); if (n && out.indexOf(n) < 0) out.push(n); });
+      return out;
+    }
+    var audio = names(state.audio_tracks, 'commentary');
+    var subs = names(state.subtitle_tracks, 'forced');
+    var named = subs.length ? andList(subs) + ' subtitles' : 'no subtitles';
+    return {
+      audio: audio.length ? andList(audio) + ' audio' : null,
+      subtitles: subs.length > FEW ? 'subtitles in ' + subs.length + ' languages' : named,
+      all: subs.length > FEW ? subs : null,
+    };
+  }
+
   function fold(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
   function andList(xs) { return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
 
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  }
-  function span(cls, text) { return el('span', cls, text == null ? null : text); }
+  var el = global.MM.dom.el;
+  function span(cls, text) { return el('span', cls, text); }
   function button(cls, text) { var b = el('button', cls, text); b.type = 'button'; return b; }
   function icon(name, cls) { return MM.dom.icon(name, cls); }
-
-  function fadeEnds(list) {
-    list.classList.toggle('has-more-above', list.scrollTop > 1);
-    list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
-  }
 
   /* The middle of a view, which scrolls where the glass is too short for it. */
   function scroller(v) {
     var body = el('div', 'lp-scroll');
-    body.addEventListener('scroll', function () { fadeEnds(body); });
+    body.addEventListener('scroll', function () { MM.tracks.fadeEnds(body); });
     v.appendChild(body);
     return body;
   }
@@ -141,8 +157,8 @@
     function again(c) { return c.status === 'lacks' || c.status === 'failed'; }
     function onTheWay() { return copies().filter(function (c) { return !again(c); }); }
 
-    /* The menu's rows of copies, one a copy, in the order given: a new one put in before Get
-       another language, one gone taken out, the focus it had passed to the row after it. */
+    /* The menu's rows of copies, one a copy, in the order given: a new one put in under the audio
+       tracks, one gone taken out, the focus it had passed to the row after it. */
     function placeRows() {
       var get = MM.dom.qa('[data-lp-get]')[0];
       if (!get || !get.parentNode) return;
@@ -153,17 +169,18 @@
         if (r === document.activeElement) {
           var next = r.nextSibling;
           while (next && next.classList.contains('lp-pending') && ids.indexOf(next.getAttribute('data-copy')) < 0) next = next.nextSibling;
-          (next || get).focus({ preventScroll: true });
+          (next && next.classList.contains('lp-pending') ? next : get).focus({ preventScroll: true });
         }
         r.remove();
       });
       /* A row already where it belongs is not moved: moving it would take the focus off it. */
-      var anchor = get;
+      var anchor = col.querySelector('.player-av-loud') || get;
       copies().slice().reverse().forEach(function (c) {
         var r = col.querySelector('.lp-pending[data-copy="' + c.id + '"]') || pendingRow(c);
         if (r.nextSibling !== anchor) col.insertBefore(r, anchor);
         anchor = r;
       });
+      ctx.fit();
     }
 
     function keepFollowing() {
@@ -207,7 +224,9 @@
 
     function leftText(c) {
       if (c.status !== 'downloading' || c.minutes_left == null) return '';
-      return c.minutes_left < 1 ? ' · <1m left' : ' · about ' + c.minutes_left + ' min left';
+      var m = c.minutes_left;
+      if (m < 1) return ' · <1m left';
+      return ' · about ' + window.MM.dom.minutes(m) + ' left';
     }
 
     function service() { return episode() ? 'Sonarr' : 'Radarr'; }
@@ -286,8 +305,10 @@
       b.setAttribute('aria-label', spoken(c));
     }
 
-    function audioRows() {
-      var rows = copies().map(pendingRow);
+    /* The copies on their way, then *between* (the loud switch), then the row to get another: the
+       order placeRows keeps. */
+    function audioRows(between) {
+      var rows = copies().map(pendingRow).concat(between || []);
       var get = more('Get another language…', 'A new copy · can take hours', 'i-plus', function () { ctx.push(langsView('audio')); });
       get.setAttribute('data-lp-get', '');
       rows.push(get);
@@ -382,14 +403,14 @@
       list.id = 'lp-list-' + mode;
       list.setAttribute('role', 'listbox');
       list.setAttribute('aria-label', subs ? 'Subtitle languages' : 'Audio languages');
-      list.addEventListener('scroll', function () { fadeEnds(list); });
+      list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
       v.appendChild(list);
       var count = status();
       v.appendChild(count);
 
       var top = [];
       var groups = [];
-      var chosen = opts.chosen;
+      var chosen = opts.chosen;  // ticked only once the person picks one
       var mineDefault = null;
 
       /* Who comes first. Subtitles: English, then what this person picked, then the household's.
@@ -413,7 +434,6 @@
           var have = take((st().audio_tracks || []).filter(function (t) { return !t.commentary; }).map(function (t) { return t.language; }));
           if (have.length) groups.push(['On this ' + thing(), have]);
         }
-        if (!chosen) chosen = top[0] || (groups[0] && groups[0][1][0]);
       }
 
       function mark(into, text, q) {
@@ -454,7 +474,7 @@
       function draw(q) {
         list.textContent = '';
         clear.hidden = !q;
-        input.placeholder = 'Search ' + all().length + ' languages';
+        input.placeholder = info ? 'Search ' + all().length + ' languages' : 'Search languages';
         if (!info) {
           list.setAttribute('aria-busy', 'true');
           for (var i = 0; i < 6; i++) list.appendChild(skelRow());
@@ -488,7 +508,7 @@
         var sel = list.querySelector('.lp-opt[aria-selected="true"]') || opts2[0];
         if (sel) sel.setAttribute('tabindex', '0');
         list.scrollTop = 0;
-        requestAnimationFrame(function () { fadeEnds(list); });
+        requestAnimationFrame(function () { MM.tracks.fadeEnds(list); });
       }
 
       function pick(o) {
@@ -550,19 +570,35 @@
         draw(fold((opts.q || input.value || '').trim()));
       }
       fill();
-      if (!info) ask().then(function () { ctx.settle(fill); }, function () {
-        list.textContent = '';
-        list.removeAttribute('aria-busy');
-        list.appendChild(emptyBox('i-triangle-exclamation', 'The languages didn’t load', 'Plex or mediaman didn’t answer. Try again in a moment.',
-          [['Try again', function () { list.textContent = ''; draw(''); ask().then(function () { ctx.settle(fill); }, function () {}); }, true]], 'lp-empty--error'));
-      });
+      /* Each failure, the first or after Try again, leaves the way to try again. */
+      /* Try again goes with its button: the keyboard waits on the search (on a phone, the list, so
+         no keyboard springs up) and goes to the chosen language once they come. */
+      function load(retried) {
+        ask().then(function () {
+          ctx.settle(function () {
+            fill();
+            if (retried && phone()) (list.querySelector('.lp-opt[tabindex="0"]') || input).focus();
+          });
+        }, function () {
+          list.textContent = '';
+          list.removeAttribute('aria-busy');
+          list.appendChild(emptyBox('i-triangle-exclamation', 'The languages didn’t load', 'Plex or mediaman didn’t answer. Try again in a moment.',
+            [['Try again', function () {
+              if (phone()) { list.setAttribute('tabindex', '-1'); list.focus(); } else input.focus();
+              draw('');
+              load(true);
+            }, true]], 'lp-empty--error'));
+          if (retried) list.querySelector('.lp-act').focus();
+        });
+      }
+      if (!info) load(false);
       /* On a laptop the search takes the keyboard; on a phone the chosen language does, so no
          keyboard springs up over the list. */
       (phone() && !opts.q ? (list.querySelector('.lp-opt[tabindex="0"]') || input) : input).setAttribute('data-first', '');
       return {
         el: v, deep: true, label: subs ? 'Add subtitles' : 'Get another language',
         remake: function () { return langsView(mode, { chosen: chosen }); },
-        after: function () { requestAnimationFrame(function () { fadeEnds(list); }); },
+        after: function () { requestAnimationFrame(function () { MM.tracks.fadeEnds(list); }); },
       };
     }
 
@@ -590,7 +626,7 @@
       var list = el('div', 'lp-list lp-results');
       list.setAttribute('role', 'listbox');
       list.setAttribute('aria-label', en(code) + ' subtitles found');
-      list.addEventListener('scroll', function () { fadeEnds(list); });
+      list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
       v.appendChild(list);
       var said = status();
       v.appendChild(said);
@@ -638,7 +674,7 @@
           list.appendChild(o);
         });
         arrows(list);
-        requestAnimationFrame(function () { fadeEnds(list); });
+        requestAnimationFrame(function () { MM.tracks.fadeEnds(list); });
         if (ctx.byKeys() && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('player-av')) list.querySelector('[data-first]').focus({ preventScroll: true });
       }
       function empty() {
@@ -814,6 +850,8 @@
           ctx.settle(search);
         });
         v.appendChild(segEl);
+        // It swells round the choice under the pointer or the keyboard's (core/swell.js).
+        if (window.MM.swell) window.MM.swell.attach(segEl, { items: function () { return segEl.querySelectorAll('.lp-seg-btn'); } });
       }
       var haveSlot = el('div', 'lp-have-slot');
       v.appendChild(haveSlot);
@@ -860,7 +898,7 @@
         var list = el('div', 'lp-list lp-vers');
         list.setAttribute('role', 'listbox');
         list.setAttribute('aria-label', 'Copies with ' + shortName(code) + ' audio');
-        list.addEventListener('scroll', function () { fadeEnds(list); });
+        list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
         copies.forEach(function (ver, i) {
           var c = copyCard(ver, code, i, found.have || {});
           c.addEventListener('click', function (e) { e.stopPropagation(); ctx.push(confirmView(code, scope, ver, i, found)); });
@@ -870,7 +908,7 @@
         body.appendChild(list);
         said.textContent = copies.length + (copies.length === 1 ? ' copy' : ' copies') + ' with ' + shortName(code) + ' audio found.';
         arrows(list);
-        requestAnimationFrame(function () { fadeEnds(list); });
+        requestAnimationFrame(function () { MM.tracks.fadeEnds(list); });
       }
 
       function nothing() {
@@ -982,7 +1020,7 @@
       acts.appendChild(no);
       acts.appendChild(yes);
       v.appendChild(acts);
-      return { el: v, label: 'Get ' + shortName(code) + ' audio?', gone: function () { alive = false; }, after: function () { fadeEnds(body); } };
+      return { el: v, label: 'Get ' + shortName(code) + ' audio?', gone: function () { alive = false; }, after: function () { MM.tracks.fadeEnds(body); } };
     }
 
     function onwayView(c) {
@@ -1029,7 +1067,7 @@
       done.addEventListener('click', function (e) { e.stopPropagation(); ctx.home(); });
       acts.appendChild(done);
       v.appendChild(acts);
-      return { el: v, label: shortName(c.language) + ' audio, on its way', after: function () { fadeEnds(body); } };
+      return { el: v, label: shortName(c.language) + ' audio, on its way', after: function () { MM.tracks.fadeEnds(body); } };
     }
 
     /* ── From the title page: which kind first ── */
@@ -1042,18 +1080,44 @@
       first.setAttribute('data-first', '');
       list.appendChild(first);
       list.appendChild(more('Audio', 'A new copy · can take hours', 'i-volume-high', function () { ctx.push(langsView('audio')); }));
-      v.appendChild(list);
-      var s = st();
-      var audio = andList(uniq((s.audio_tracks || []).filter(function (t) { return !t.commentary; }).map(function (t) { return en(t.language); })));
-      var subs = andList(uniq((s.subtitle_tracks || []).filter(function (t) { return !t.forced; }).map(function (t) { return en(t.language); })));
+      var body = scroller(v);
+      body.appendChild(list);
+      var has = summary(st());
+      var whose = st().wholeSeason ? 'Its next episode' : 'This ' + thing();
+      var opening = has.audio ? whose + ' has ' + has.audio + (has.all ? ' and ' : ', and ')
+        : whose + '’s audio has no language marked, and it has ';
       var f = el('div', 'player-av-foot');
       f.appendChild(icon('i-circle-info'));
-      f.appendChild(span('player-av-foot-text', (st().wholeSeason ? 'Its next episode has ' : 'This ' + thing() + ' has ') + (audio ? audio + ' audio' : 'audio in no known language') + (subs ? ', and ' + subs + ' subtitles.' : ', and no subtitles.')));
-      v.appendChild(f);
-      return { el: v, label: 'Add a language', sub: true, remake: kindView };
+      var words = span('player-av-foot-text', opening + has.subtitles + '.');
+      f.appendChild(words);
+      if (has.all) {
+        var all = button('player-av-link', 'Show all');
+        all.setAttribute('aria-expanded', 'false');
+        all.addEventListener('click', function (e) {
+          e.stopPropagation();
+          /* Asked before the button hides: a browser may take the focus from it as it goes. */
+          var had = document.activeElement === all;
+          ctx.settle(function () {
+            words.textContent = opening + has.subtitles + ':';
+            var names = el('ul', 'player-av-langs');
+            has.all.forEach(function (n) { names.appendChild(el('li', '', n)); });
+            f.appendChild(names);
+            all.setAttribute('aria-expanded', 'true');
+            all.hidden = true;
+            f.classList.add('is-all');
+          });
+          MM.tracks.fadeEnds(body);
+          /* Its button gone, the keyboard is left on what it opened. */
+          if (had) {
+            words.setAttribute('tabindex', '-1');
+            words.focus({ preventScroll: true });
+          }
+        });
+        f.appendChild(all);
+      }
+      body.appendChild(f);
+      return { el: v, label: 'Add a language', sub: true, remake: kindView, after: function () { MM.tracks.fadeEnds(body); } };
     }
-
-    function uniq(xs) { return xs.filter(function (x, i) { return x && xs.indexOf(x) === i; }); }
 
     return {
       key: key,
@@ -1065,5 +1129,5 @@
     };
   }
 
-  MM.languages = { create: create, andList: andList };
+  MM.languages = { create: create, summary: summary };
 })(window);

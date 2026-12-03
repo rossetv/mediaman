@@ -136,11 +136,8 @@ STATES = [
     (".player-away-stop", ".player-pill:active::before", None),
     # A quiet pill on a card's glass, at rest and lit.
     (None, ".player-card .player-pill:not(.player-pill--primary)::before", "--g-a"),
-    (
-        None,
-        ".player-card .player-pill:not(.player-pill--primary):is(:hover, :active)::before",
-        "--g-a",
-    ),
+    (None, ".player-card .player-pill:not(.player-pill--primary):hover::before", "--g-a"),
+    (None, ".player-card .player-pill:not(.player-pill--primary):active::before", "--g-a"),
     # The chooser's second line and a menu's detail, on a row lit by a key or a press.
     (".player-av-sub", ".player-av-row:focus-visible", "--g-a"),
     (".player-av-sub", ".player-av-row:active", "--g-a"),
@@ -159,7 +156,8 @@ def test_a_control_s_words_keep_4_5_to_1_over_a_white_frame_in_each_state(
         "--g-player-hover": token("--g-player-hover"),
     }
     under = _glass_over(WHITE, 0.0, filtered=True) if alpha is None else _glass(alpha)
-    lit = _over(_colour(style(fill, PLAYER)["background"], scope), under)
+    media = "(hover: hover)" if ":hover" in fill else None
+    lit = _over(_colour(style(fill, PLAYER, media)["background"], scope), under)
     colour = "#fff" if words is None else style(words, PLAYER)["color"]
     seen = _over(_colour(colour, scope), lit)
     assert contrast(seen, lit) >= 4.5, (words, fill, round(contrast(seen, lit), 2))
@@ -309,11 +307,43 @@ def test_on_the_remote_s_card_a_control_is_a_veil_that_blurs_nothing() -> None:
         assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none", control
 
 
-@pytest.mark.parametrize(("veil", "sheet"), [(".player-av-veil", PLAYER), (".tv-po-veil", REMOTE)])
-def test_a_phone_sheet_dims_the_picture_with_a_plain_veil(veil: str, sheet: str) -> None:
-    drawn = style(veil, sheet, PHONE)
+def test_a_phone_sheet_dims_the_picture_with_a_plain_veil() -> None:
+    drawn = {**style(".player-av-veil", PLAYER), **style(".player-av-veil", PLAYER, PHONE)}
     assert drawn["background"] == "var(--g-dim)"
     assert "backdrop-filter" not in drawn and "-webkit-backdrop-filter" not in drawn
+
+
+def test_under_a_card_of_the_remote_the_remote_stays_in_sight_lightly_dimmed_and_unblurred() -> (
+    None
+):
+    # A card grows out of its pill and takes no more than its own place: a blur of the whole window
+    # under it hid the remote and cost frames as it opened.
+    drawn = style(".tv-card-veil", REMOTE)
+    assert rgb(drawn["background"])[3] <= 0.2
+    for where, sels, decls in rules(REMOTE):
+        if ".tv-card-veil" in sels:
+            assert "backdrop-filter" not in decls and "-webkit-backdrop-filter" not in decls, where
+    assert ".tv-po-veil" not in text(REMOTE) and "play-on--drop" not in text("_play_on.css")
+
+
+def test_a_chapter_row_has_mores_look_its_tick_by_its_name_and_the_one_playing_tinted() -> None:
+    row = ".tv-po .player-menu-item--split"
+    assert style(row, REMOTE)["min-height"] == "52px"
+    assert (
+        style(".tv-po :is(.player-menu-item--stack, .player-menu-item--split)", REMOTE, PHONE)[
+            "min-height"
+        ]
+        == "56px"
+    )
+    columns = (
+        style(row + " .player-menu-main", REMOTE)["grid-column"],
+        style(row + " .player-menu-tick", REMOTE)["grid-column"],
+        style(row + " .player-menu-side", REMOTE)["grid-column"],
+    )
+    assert columns == ("1", "2", "4")
+    assert style('.tv-po .player-menu-item[aria-checked="true"]', REMOTE)["background"] == (
+        "var(--rgba-accent-bg)"
+    )
 
 
 @pytest.mark.parametrize("media", [PHONE, SHORT_TOUCH])

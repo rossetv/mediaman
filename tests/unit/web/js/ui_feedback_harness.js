@@ -113,6 +113,34 @@ const held = () => ({
   plain: underPointer((ui) => ui.toast('Saved'), true),
 });
 
+/* A toast held hidden while its time runs out, and one made while they are held: whether each is still there,
+   and how long each waits once shown again. */
+function waits() {
+  const doc = makeDocument();
+  const timers = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { if (ms >= 2000) timers.push([fn, ms]); }, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const there = (t) => !t.classList.contains('is-leaving');
+  const first = ui.toast('Saved');
+  ui.hold(true);
+  const late = ui.toast('Moved');
+  timers.splice(0).forEach(([fn]) => fn());
+  const out = { held: [there(first), there(late)], hidden: doc.getElementById('ui-toast-host').style.visibility };
+  ui.hold(false);
+  out.shown = doc.getElementById('ui-toast-host').style.visibility;
+  out.waits = timers.map(([, ms]) => ms);
+  timers.splice(0).forEach(([fn]) => fn());
+  out.after = [there(first), there(late)];
+  return out;
+}
+
 /* What a confirm answers to clicks, each [on, ms, detail]: on its main button, its Cancel, its title or its backdrop,
    *ms* after it opened, whatever the time of day is put to since, as click number *detail* of a run of clicks. null where they did nothing. */
 const clicked = (on, ms, detail) => clicks([[on, ms, detail]]);
@@ -243,10 +271,17 @@ function stays(names, phone) {
 const onPhone = () => ({
   wide: stays(['a', 'b', 'c', 'd'], false),
   wideUndo: stays(['1 Undo', '2 Undo', '3 Undo', '4 Undo'], false),
+  wideError: stays(['1 Undo', '2 Undo', '3 Undo', 'Error'], false),
+  widePlain: stays(['1 Undo', '2 Undo', '3 Undo', 'a'], false),
   phone: stays(['a', 'b', 'c'], true),
   phoneUndo: stays(['1 Undo', '2 Undo', '3 Undo'], true),
   undoStays: stays(['1 Undo', 'a', 'b'], true),
   errorStays: stays(['1 Undo', 'Error', '2 Undo'], true),
+  errorUndoUndo: stays(['Error', '1 Undo', '2 Undo'], true),
+  undoErrorPlain: stays(['1 Undo', 'Error', 'a'], true),
+  undoOverError: stays(['a', 'Error', '1 Undo', 'Error'], true),
+  errorLast: stays(['Error', 'a', 'b'], true),
+  errorOverUndo: stays(['Error', '1 Undo', 'a'], true),
 });
 const kept = () => ({
   phone: stays(['Stays', 'a', 'b', 'c'], true),
@@ -306,5 +341,88 @@ function leaving() {
   };
   return { yes: answer(1), no: answer(0) };
 }
-const scenarios = { confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* A stack of toasts with boxes of their own: what a pushed-out toast does to the page, and how the others move. */
+function sliding({ reduced, budget } = {}) {
+  const doc = makeDocument();
+  const animations = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout() {}, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: (q) => ({ matches: /reduced/.test(q) ? !!reduced : false }),
+    getComputedStyle: (n) => ({
+      transitionDuration: '0s', transitionDelay: '0s', rowGap: '10px', maxHeight: budget || 'none', getPropertyValue: () => ' ease-x ',
+      display: n.style.display || 'block',
+    }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const first = ui.toast('a');
+  const host = doc.getElementById('ui-toast-host');
+  doc.createElement('div').constructor.prototype.animate = function animate(frames, timing) {
+    animations.push({ text: this.textContent, frames, timing });
+    return { cancel() {} };
+  };
+  // Bottom anchored: each toast is 20 high with the newest lowest, so the others rise as one comes in.
+  doc.createElement('div').constructor.prototype.getBoundingClientRect = function box() {
+    const kids = this.parentNode && this.parentNode.id === 'ui-toast-host' ? this.parentNode.children : [];
+    const flow = kids.filter((k) => !k.classList.contains('is-leaving'));
+    const at = flow.indexOf(this);
+    return { top: at < 0 ? 5 : (at - (flow.length - 1)) * 30, left: 4, width: 20, height: 20 };
+  };
+  const second = ui.toast('b');
+  return { ui, doc, host, first, second, animations };
+}
+function slides() {
+  const { ui, doc, first, second, animations } = sliding();
+  // The older toast drops a slot when the newest comes in under it: it is not left to jump.
+  const entry = animations.map((a) => [a.text, a.frames.translate, a.timing.duration, a.timing.easing]);
+  animations.length = 0;
+  ui.dismiss(second);
+  return {
+    entry,
+    pinned: [second.style.position, second.style.left, second.style.width, second.style.margin],
+    leaving: second.classList.contains('is-leaving'),
+    kept: first.style.position || '',
+    afterLeave: animations.map((a) => [a.text, a.frames.translate]),
+    all: doc.querySelectorAll('.ui-toast').length,
+  };
+}
+function slidesReduced() {
+  const { ui, first, animations } = sliding({ reduced: true });
+  ui.toast('c');
+  ui.dismiss(first);
+  return { moved: animations.length, pinned: first.style.position };
+}
+/* A toast pushed out to make room never has its display touched, and leaves the stack's flow at once. */
+function pushedOut() {
+  const { ui, doc, first, host } = sliding({ budget: '50px' });
+  const make = ui.toast('c');
+  const live = doc.querySelectorAll('.ui-toast:not(.is-leaving)').map((t) => t.textContent);
+  const out = { live, leavingPinned: first.style.position, display: [first, make].map((t) => t.style.display || '') };
+  return { ...out, host: host.style.display || '' };
+}
+/* A leaving toast in a bottom-anchored stack, whose host grows up as a toast comes and shrinks as one
+   goes: where it stands on the page as it fades, then after another comes, then after another goes. */
+function leavingStill({ reduced } = {}) {
+  const { ui, doc, host, first, second } = sliding({ reduced });
+  const flow = () => host.children.filter((k) => !k.classList.contains('is-leaving'));
+  host.getBoundingClientRect = () => ({ top: -30 * flow().length, left: 0, width: 20, height: 30 * flow().length });
+  doc.createElement('div').constructor.prototype.getBoundingClientRect = function box() {
+    if (this.style.position === 'absolute') return { top: host.getBoundingClientRect().top + parseFloat(this.style.top), left: 4, width: 20, height: 20 };
+    const at = flow().indexOf(this);
+    return { top: -30 * (flow().length - at), left: 4, width: 20, height: 20 };
+  };
+  const third = ui.toast('c');
+  const top = () => third.getBoundingClientRect().top;
+  const was = top();
+  ui.dismiss(third);
+  const tops = [was, top()];
+  ui.toast('d');
+  tops.push(top());
+  ui.dismiss(first);
+  tops.push(top());
+  return { tops, second: second.textContent };
+}
+const scenarios = { slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

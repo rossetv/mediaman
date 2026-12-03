@@ -78,7 +78,7 @@ _GROUP_LABELS = {
     "people": "People",
     "settings": "Settings",
     "scans": "Scans",
-    "newsletter": "Newsletter",
+    "newsletter": "Weekly email",
 }
 
 _FILTER_NAMES = ("q", "user", "action", "title", "since", "until")
@@ -130,6 +130,8 @@ ACTION_BADGE_CLASS = {
     "delete_awaiting_scan": "badge-action-scanned",
     "media_missing": "badge-action-scanned",
     "unmonitor_skipped": "badge-action-scanned",
+    "delete_unmonitored": "badge-action-scanned",
+    "delete_unlisted": "badge-action-scanned",
     "library_left_out": "badge-action-deleted",
     "library_disk_unread": "badge-action-deleted",
 }
@@ -151,6 +153,8 @@ ACTION_LABELS = {
     "delete_replaced": "deleted for another copy",
     "media_missing": "media missing",
     "unmonitor_skipped": "unmonitor skipped",
+    "delete_unmonitored": "unmonitored",
+    "delete_unlisted": "no longer listed",
     "library_left_out": "library not scanned",
     "library_disk_unread": "library scanned anyway",
     "delete_root_unavailable": "delete root unavailable",
@@ -201,7 +205,7 @@ SECURITY_EVENT_LABELS = {
     "tv.taken_over": "TV taken over",
     "tv.unpaired": "TV unpaired",
     "tv.pairing_locked": "TV pairing paused after many wrong codes",
-    "tv.play_replaced": "Played over someone else's title on a TV",
+    "tv.play_replaced": "Played over someone else’s title on a TV",
     "tv.app.play": "Played from a TV",
     "tv.app.viewer": "Picked as who is watching on a TV",
     "tv.app.keep": "Kept from a TV",
@@ -383,14 +387,17 @@ def _read(
     per_page: int,
     event: str,
 ) -> _Listing:
-    """The page asked for, or the one that holds *event* when there is such a one."""
+    """The page asked for, or the one that holds *event* when there is such a one. A page past
+    the end reads the last."""
     event_id = int(event) if event.isdecimal() and len(event) < 19 else None
     held = event_id and _page_of_event(conn, viewer, filters, event_id, per_page)
     if held:
         listing = _read_page(conn, viewer, filters, held, per_page)
         if any(not isinstance(e, repo.Play) and e.id == event_id for e in listing.entries):
             return replace(listing, open_id=event_id)
-    return _read_page(conn, viewer, filters, page, per_page)
+    listing = _read_page(conn, viewer, filters, page, per_page)
+    last = _pages(listing.total, per_page)
+    return _read_page(conn, viewer, filters, last, per_page) if listing.page > last else listing
 
 
 def _filters(
@@ -463,8 +470,6 @@ def history_page(request: Request) -> Response:
     event = params.get("event", "")
     listing = _read(conn, viewer, filters, page=page, per_page=per_page, event=event)
     total_pages = _pages(listing.total, per_page)
-    if listing.page > total_pages:
-        listing = _read_page(conn, viewer, filters, total_pages, per_page)
 
     avatars = _avatars(conn, viewer)
     action = filters.action

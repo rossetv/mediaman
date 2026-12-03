@@ -24,12 +24,14 @@ from starlette.responses import Response
 from urllib3.exceptions import NewConnectionError
 
 from mediaman.core.audit import log_audit
+from mediaman.core.format import timeleft_seconds
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
 from mediaman.services.arr import ArrError
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.services.arr.fetcher._base import clamp_progress
 from mediaman.services.arr.releases import Copy, copies_with
 from mediaman.services.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
 from mediaman.services.downloads import requested
@@ -43,7 +45,8 @@ from mediaman.web.repository import language_copies, track_choices
 from mediaman.web.repository.language_copies import Asked
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
-from mediaman.web.routes.watch.stream_api import _open_plex, plex_failure
+from mediaman.web.routes.watch.pages import open_plex
+from mediaman.web.routes.watch.stream_api import ITEM_TIMEOUT, plex_failure
 from mediaman.web.routes.watch.tracks_api import _title, _valid_key
 
 logger = logging.getLogger(__name__)
@@ -127,7 +130,7 @@ def _parts(
 ) -> dict[str, str]:
     """The file in Plex of the item, or of each episode of its season, now."""
     if scope == "season" and item.parent_rating_key:
-        return _open_plex(request, conn).episode_parts(item.parent_rating_key)
+        return open_plex(request, conn, timeout=ITEM_TIMEOUT).episode_parts(item.parent_rating_key)
     part = item.media.part_id if item.media else None
     return {item.rating_key: part} if part else {}
 
@@ -278,30 +281,25 @@ def _status(entries: list[dict[str, Any]]) -> str:
 def _progress(entries: list[dict[str, Any]]) -> int | None:
     size = sum(e.get("size") or 0 for e in entries)
     left = sum(e.get("sizeleft") or 0 for e in entries)
-    if size <= 0:
-        return None
-    return max(0, min(99, round(100 * (size - left) / size)))
+    # Still in the queue, so not yet in place: never 100, even with every byte in.
+    return min(99, clamp_progress(size, left)) if size > 0 else None
 
 
 def _minutes_left(entries: list[dict[str, Any]]) -> int | None:
-    """The longest time left the queue gives, in whole minutes; its form is "[d.]hh:mm:ss"."""
+    """The longest time left the queue gives, in whole minutes; its form is "[d.]hh:mm:ss".
+
+    A zero is Sonarr having no rate to reckon by yet, not a download about to finish.
+    """
     longest = None
     for entry in entries:
         left = entry.get("timeleft")
         if not isinstance(left, str):
             continue
-        days, _, clock = (
-            left.rpartition(".")
-            if left.count(":") == 2 and "." in left.split(":")[0]
-            else ("", "", left)
-        )
-        try:
-            h, m, sec = (int(x) for x in clock.split(":"))
-            total = int(days or 0) * 1440 + h * 60 + m + sec / 60
-        except ValueError:
+        seconds = timeleft_seconds(left)
+        if seconds is None or seconds <= 0:
             continue
-        longest = total if longest is None else max(longest, total)
-    return None if longest is None else round(longest)
+        longest = seconds if longest is None else max(longest, seconds)
+    return None if longest is None else round(longest / 60)
 
 
 def _asked_long_ago(copy: Asked) -> bool:
@@ -443,7 +441,9 @@ def search_subtitles(
     if isinstance(title, Response):
         return title
     try:
-        found = _open_plex(request, conn).search_subtitles(rating_key, language)
+        found = open_plex(request, conn, timeout=ITEM_TIMEOUT).search_subtitles(
+            rating_key, language
+        )
     except PlexError as exc:
         return plex_failure(exc)
     _keep_found((username, rating_key, "subtitle", language, ""), found)

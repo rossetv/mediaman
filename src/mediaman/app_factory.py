@@ -17,6 +17,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import logging
 import os
@@ -49,11 +50,13 @@ from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
 from mediaman.web.bundles import build_bundles, preload_link
+from mediaman.web.encoding import takes_gzip
 
 logger = logging.getLogger(__name__)
 
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
+_CAST_SAVE_BUDGET_SECONDS = 2.0
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -108,10 +111,15 @@ class _RevalidatedStaticFiles(StaticFiles):
     ) -> None:
         super().__init__(**kwargs)
         self._version = version
-        self._bundles = {
-            path: (body, f'"{hashlib.sha256(body).hexdigest()[:32]}"')
-            for path, body in (bundles or {}).items()
-        }
+        # Each bundle is compressed once; the gzip bytes carry their own ETag so a cache
+        # never mixes the two encodings.
+        self._bundles = {}
+        for path, body in (bundles or {}).items():
+            tag = hashlib.sha256(body).hexdigest()[:32]
+            self._bundles[path] = (
+                (body, f'"{tag}"'),
+                (gzip.compress(body, 9, mtime=0), f'"{tag}-gzip"'),
+            )
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         bundle = self._bundles.get(path)
@@ -119,15 +127,22 @@ class _RevalidatedStaticFiles(StaticFiles):
             return await super().get_response(path, scope)
         if scope["method"] not in ("GET", "HEAD"):
             raise HTTPException(status_code=405)
-        body, etag = bundle
+        accepts = takes_gzip(Headers(scope=scope).get("accept-encoding", ""))
+        body, etag = bundle[1] if accepts else bundle[0]
         # Joined at startup, as the version was read, so the version names it for good.
         current = (
             self._version is not None
             and scope.get("query_string", b"") == f"v={self._version.digest}".encode()
         )
-        headers = {"ETag": etag, "Cache-Control": _KEPT if current else "no-cache"}
+        headers = {
+            "ETag": etag,
+            "Cache-Control": _KEPT if current else "no-cache",
+            "Vary": "Accept-Encoding",
+        }
         if etag in Headers(scope=scope).get("if-none-match", ""):
             return Response(status_code=304, headers=headers)
+        if accepts:
+            headers["Content-Encoding"] = "gzip"
         media_type = "text/css" if path.endswith(".css") else "text/javascript"
         return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
@@ -277,13 +292,15 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
     from mediaman.services.media_meta.plex_level import find_leveller
     from mediaman.services.media_meta.plex_stream import init_stream_manager
     from mediaman.web.routes import tv
-    from mediaman.web.routes.watch.stream_api import read_plex_credentials
+    from mediaman.web.routes.watch.pages import read_plex_credentials
+    from mediaman.web.routes.watch.stream_api import save_tv_place
 
     manager = init_stream_manager(
         lambda: read_plex_credentials(get_db(), secret_key),
         allowed_hosts=lambda: allowed_outbound_hosts(get_db()),
         db=get_db,
         leveller=find_leveller(),
+        place_saver=save_tv_place,
     )
 
     def tidy() -> int:
@@ -308,9 +325,21 @@ def _start_watch_streams(secret_key: str) -> Callable[[], None]:
 
     _notification_claims._ending.clear()
 
+    def save_cast_places() -> None:
+        try:
+            manager.save_places()
+        finally:
+            close_db()
+
     def told_to_end() -> None:
         try:
-            tv.save_places()
+            try:
+                tv.save_places()
+            finally:
+                # A busy database must not use up the grace the stop gives the process.
+                saving = threading.Thread(target=save_cast_places, name="cast-places", daemon=True)
+                saving.start()
+                saving.join(_CAST_SAVE_BUDGET_SECONDS)
         finally:
             try:
                 release_claims_on_shutdown(get_db())
@@ -532,6 +561,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.watch.asked_api import router as watch_asked_api_router
     from mediaman.web.routes.watch.browse_api import router as watch_browse_api_router
     from mediaman.web.routes.watch.catalog_api import router as watch_catalog_api_router
+    from mediaman.web.routes.watch.chapter_api import router as watch_chapter_api_router
     from mediaman.web.routes.watch.explore_api import router as watch_explore_api_router
     from mediaman.web.routes.watch.image_api import router as watch_image_api_router
     from mediaman.web.routes.watch.languages_api import router as watch_languages_api_router
@@ -579,6 +609,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(tv_app_router)
     app.include_router(tv_page_router)
     app.include_router(watch_preview_api_router)
+    app.include_router(watch_chapter_api_router)
     app.include_router(watch_marks_api_router)
     app.include_router(ratings_router)
     app.include_router(seen_router)

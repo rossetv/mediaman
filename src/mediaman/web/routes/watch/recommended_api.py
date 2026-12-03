@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, is_refresh_running
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.state import ACTION_QUEUED, clear_stale_downloaded_at
 from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -84,12 +85,16 @@ def _card(
     if state is None and row.get("downloaded_at"):
         state = ACTION_QUEUED
     rating = row.get("rating")
+    poster = row.get("poster_url")
+    if not poster and isinstance(tmdb_id, int) and tmdb_id > 0:
+        # A pick stored without a poster can have one on its title's page, once read.
+        poster = (catalog.held_details(kind, tmdb_id) or {}).get("poster_url")
     card = catalog.discover_card(
         ref=library_ref or pick_ref,
         kind="movie" if kind == "movie" else "show",
         title=title,
         year=year if isinstance(year, int) else None,
-        poster_url=catalog.tmdb_image_url(row.get("poster_url"), "w342"),
+        poster_url=catalog.tmdb_image_url(poster, "w342"),
         rating=round(float(rating), 1) if isinstance(rating, int | float) and rating else None,
         library_ref=library_ref,
         download_state=state if isinstance(state, str) else None,
@@ -163,7 +168,7 @@ def api_watch_recommended(
     *batch* names another), the list of batches, whether they may have their own made again, and for
     an admin the cooldown of the shared ones. No title comes twice: *start* names
     the batch the row began with, and what the batches from it to this one hold is left
-    out. No title they rated a strong no or marked watched is among them, and one rated down
+    out. No title without a poster, or that they rated a strong no or marked watched, is among them, and one rated down
     comes last in its batch. ``next_batch`` is the older batch to go on with, or None when the picks are
     finished. ``few_ratings`` says whether they have rated fewer than five titles."""
     conn = get_db()
@@ -203,7 +208,8 @@ def api_watch_recommended(
     rows, payload["next_batch"] = _unseen(
         batches, places[start] if start is not None else chosen, chosen
     )
-    arr = catalog.arr_view(conn, request.app.state.config.secret_key)
+    with answer_within():
+        arr = catalog.arr_view(conn, request.app.state.config.secret_key)
     _attach_states(conn, rows, arr, username)
     libraries = lib.scanned_library_ids(conn)
     client = TmdbClient.from_db(conn, request.app.state.config.secret_key)
@@ -211,7 +217,8 @@ def api_watch_recommended(
     payload["batch"] = batches[chosen]["id"]
     held = held_fields(conn, username, libraries)
     marks = card_marks(own, client)
-    items = [_card(row, index, arr, held, marks) for row in rows]
+    cards = (_card(row, index, arr, held, marks) for row in rows)
+    items = [card for card in cards if card["poster_url"]]
     scored(conn, items)
     payload["items"] = items
     return respond_ok(payload)

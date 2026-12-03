@@ -55,7 +55,16 @@ def test_six_numbers_are_sent_as_they_are_typed_and_a_refusal_says_why() -> None
     assert "Unpair one" in tvs[1][1]
     # what was not answered is sent again at a press
     assert (away[1], away[2]) == (["pair__why bad", "Away"], "333333")
+    # a failed send keeps the typed view, and the button stays so a number pad with no Go key can resend
+    assert out["view"] == {"readOnly": False, "ask": False, "agree": True, "steps": True}
     assert out["last"][1]["code"] == "333333" and out["shown"] == ["pair-name-form"]
+
+
+def test_pressing_pair_with_a_short_code_says_six_numbers_are_needed_and_sends_nothing() -> None:
+    out = _run("shortPress")
+    assert out["sent"] == 1
+    assert out["says"][0] == "pair__why bad" and "six numbers" in out["says"][1]
+    assert (out["focused"], out["agree"]) == ("pair-code", True)
 
 
 def test_a_tv_others_are_paired_with_is_joined_under_their_name_without_a_question() -> None:

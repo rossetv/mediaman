@@ -11,6 +11,7 @@ from mediaman.services.media_meta.plex_quality import (
     quality_rows,
     resolve_quality,
     tv_copy,
+    without_original,
 )
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia
 
@@ -27,8 +28,8 @@ def _media(width=1920, height=1080, kbps=11000, plain=True) -> PlexMedia:
     return PlexMedia(width, height, "", kbps, plain)
 
 
-def _ids(media: PlexMedia | None, *, original: bool = False) -> list[str]:
-    return [r["id"] for r in quality_rows(_item(media), original=original)]
+def _ids(media: PlexMedia | None) -> list[str]:
+    return [r["id"] for r in without_original(quality_rows(_item(media)))]
 
 
 @pytest.mark.parametrize(
@@ -77,13 +78,59 @@ def test_a_low_bitrate_source_keeps_its_own_resolution(media, expected):
 )
 def test_without_media_details_the_basic_three_are_offered(media):
     assert _ids(media) == BASIC
-    assert [r["detail"] for r in quality_rows(_item(media))] == ["1080p", "720p", "480p"]
+    converts = [r for r in quality_rows(_item(media)) if r["kind"] == "convert"]
+    assert [r["detail"] for r in converts] == ["1080p", "720p", "480p"]
 
 
-def test_original_comes_first_once_plex_says_it_copies_the_video():
-    rows = quality_rows(_item(_media(1920, 800, 10840)), original=True)
+@pytest.mark.parametrize(
+    "media",
+    [None, PlexMedia(), _media(kbps=None), _media(kbps=0), PlexMedia(bitrate_kbps=9000)],
+    ids=["no media", "empty", "no bitrate", "zero bitrate", "no size"],
+)
+def test_original_is_offered_first_and_plain_without_media_details(media):
+    first = quality_rows(_item(media))[0]
+    assert (first["id"], first["kind"], first["label"], first["detail"]) == (
+        "original",
+        "original",
+        "Original",
+        "",
+    )
+
+
+def test_original_comes_first():
+    rows = quality_rows(_item(_media(1920, 800, 10840)))
     assert [r["kind"] for r in rows[:3]] == ["original", "auto", "convert"]
     assert (rows[0]["label"], rows[0]["detail"]) == ("Original (1080p)", "10.8 Mbps")
+
+
+@pytest.mark.parametrize(
+    ("media", "picture"),
+    [
+        (
+            PlexMedia(3840, 2160, "", 45000, False, video_codec="hevc", dovi_profile=5),
+            "Dolby Vision",
+        ),
+        (PlexMedia(3840, 2160, "", 60000, False, video_codec="hevc", hdr=True), "HDR"),
+        (PlexMedia(1920, 1080, "", 9000, True, video_codec="h264"), ""),
+    ],
+    ids=["Dolby Vision", "HDR", "plain SDR"],
+)
+def test_original_names_the_picture_format_where_it_is_not_plain_sdr(media, picture):
+    assert quality_rows(_item(media))[0].get("picture") == picture
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        _item(_media(3840, 2160, 60000, False)),
+        _item(PlexMedia(3840, 2160, "", 61500, False, video_codec="hevc", bit_depth=10, hdr=True)),
+        _item(PlexMedia(3840, 2160, "", 45000, False, video_codec="hevc", dovi_profile=5)),
+        _item(PlexMedia(1920, 1080, "", 9000, False, video_codec="av1")),
+    ],
+    ids=["4K", "10-bit HDR", "Dolby Vision 5", "AV1"],
+)
+def test_original_is_offered_whatever_the_video(item):
+    assert quality_rows(item)[0]["id"] == "original"
 
 
 @pytest.mark.parametrize(
@@ -125,13 +172,13 @@ def test_a_subtitle_plex_has_selected_does_not_withhold_original():
     ],
 )
 def test_a_choice_the_title_lacks_becomes_the_nearest_lower_one(media, asked, given):
-    rows = quality_rows(_item(media))
+    rows = without_original(quality_rows(_item(media)))
     assert resolve_quality(rows, asked) == given
     assert given in QUALITY_PRESETS
 
 
 def test_original_is_given_when_it_is_on_offer():
-    rows = quality_rows(_item(_media()), original=True)
+    rows = quality_rows(_item(_media()))
     assert resolve_quality(rows, "original") == "original"
 
 
@@ -156,7 +203,7 @@ def _video(
 
 
 H264 = Decodes()
-HEVC_TS = Decodes(hevc_ts=True, hevc_mp4=True)
+HEVC_TS = Decodes(hevc_ts=True)
 HEVC_MP4 = Decodes(hevc_mp4=True)
 EVERYTHING = Decodes(
     h264_level=52, hevc_ts=True, hevc_mp4=True, main10=True, uhd=True, hdr=True, dv5=True
@@ -211,6 +258,22 @@ def test_a_tv_is_sent_the_original_only_where_it_says_it_plays_it(item, decodes,
     assert (found and (found.container, found.kind)) == copy
 
 
+@pytest.mark.parametrize(
+    ("mp4_first", "level", "copy"),
+    [
+        (True, False, ("mp4", "hevc-mp4")),
+        (True, True, ("mpegts", "hevc")),
+        (False, False, ("mpegts", "hevc")),
+    ],
+)
+def test_hevc_goes_in_mp4_where_both_play_only_when_asked_and_its_sound_is_not_levelled(
+    mp4_first, level, copy
+):
+    both = Decodes(hevc_ts=True, hevc_mp4=True)
+    found = tv_copy(_video(), both, level=level, mp4_first=mp4_first)
+    assert (found and (found.container, found.kind)) == copy
+
+
 def test_a_sort_of_video_that_did_not_play_on_the_tv_is_not_sent_as_it_is_again():
     failed = Decodes(hevc_ts=True, failed=frozenset({"hevc"}))
     assert tv_copy(_video(), failed, level=False) is None
@@ -220,3 +283,45 @@ def test_a_sort_of_video_that_did_not_play_on_the_tv_is_not_sent_as_it_is_again(
 def test_an_original_too_big_to_level_may_not_be_sent_while_sound_is_levelled():
     item = _item(_media(kbps=90000))
     assert may_copy(item) and not may_copy(item, level=True)
+
+
+def _sized(kbps: int, size: str, duration_ms: int | None = 6_874_750) -> PlexItem:
+    return _item(
+        PlexMedia(
+            3840,
+            1920,
+            "",
+            kbps,
+            False,
+            part_size=size,
+            part_duration_ms=duration_ms,
+            video_codec="hevc",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("item", "kbps"),
+    [
+        # 12,785,955,926 bytes over 6,874.75 s is some 14.9 Mbps, where Plex said 0.66.
+        (_sized(664, "12785955926"), 14879),
+        # Within reach of the file's own figure, Plex's stands.
+        (_sized(16000, "12785955926"), 16000),
+        (_sized(664, ""), 664),
+        # A part with no length of its own is measured over the title's 6,000 s.
+        (_sized(664, "12785955926", None), 17048),
+    ],
+    ids=["far below", "plausible", "no size", "the title's length"],
+)
+def test_a_bitrate_plex_reports_far_below_the_files_size_is_taken_from_its_size(item, kbps):
+    assert quality_rows(item)[0]["bitrate_kbps"] == kbps
+
+
+def test_conversions_and_levelling_are_judged_on_the_files_own_bitrate():
+    rows = quality_rows(_sized(664, "12785955926"))
+    assert rows[0]["detail"] == "14.9 Mbps"
+    assert [r["id"] for r in rows[1:4]] == ["auto", "1080p-12000", "1080p-10000"]
+    # Some 93 Mbps by its size: too big to level, whatever Plex said.
+    huge = _sized(664, "80000000000")
+    assert tv_copy(huge, EVERYTHING, level=False) is not None
+    assert tv_copy(huge, EVERYTHING, level=True) is None

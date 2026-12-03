@@ -21,13 +21,14 @@ EPISODE = {
     "item": {
         "rating_key": "501",
         "title": "The Long Coast",
-        "subtitle": "S2 · E4 — Low Water",
+        "subtitle": "S2 · E4 · Low Water",
         "duration_s": 3000.0,
+        "show_key": "77",
     },
     "start_s": 1152.5,
     "back_href": "/watch/show/77?season=2",
-    "next": {"href": "/watch/play/502", "label": "S2 · E5 — High Tide"},
-    "show_href": "/watch/show/77",
+    "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide", "show_key": "77"},
+    "show_href": "/show/the-long-coast-77/season-2",
     "leaving": {"days": 2, "keep_id": "88"},
 }
 LAST_EPISODE = {**EPISODE, "next": None, "leaving": None}
@@ -193,11 +194,11 @@ def test_one_day_left_reads_in_the_singular():
     assert any(c.startswith("Leaving in 1 day ·") for c in page.controls())
 
 
-def test_an_item_without_media_details_offers_the_three_basic_qualities():
+def test_an_item_without_media_details_offers_original_and_the_three_basic_qualities():
     item = PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
     _, page = _render({**EPISODE, "qualities": quality_rows(item)})
     offered = json.loads(page.player()["data-qualities"])
-    assert [r["id"] for r in offered] == ["best", "medium", "low"]
+    assert [r["id"] for r in offered] == ["original", "best", "medium", "low"]
 
 
 @pytest.mark.parametrize("name", CONTEXTS)
@@ -215,10 +216,56 @@ def test_icon_controls_show_no_words_but_carry_a_name_and_a_tooltip(name):
 
 
 def test_the_next_episode_carries_its_still_and_the_show_s_backdrop_in_its_place():
-    next_episode = {"href": "/watch/play/502?from=%2Fwatch", "label": "S2 · E5"}
+    next_episode = {"href": "/watch/play/502?from=%2Fwatch", "label": "S2 · E5", "show_key": "77"}
     _, page = _render({**EPISODE, "next": next_episode})
     still = next(a for t, a in page.elements if t == "img" and "data-still" in a and "src" in a)
-    assert still["src"] == "/api/watch/thumb/502"
+    # As wide as a backdrop: the card is drawn up to 440 px wide.
+    assert still["src"] == "/api/watch/thumb/502?w=1280"
     assert still["data-fallback"] == "/api/poster/77?kind=art"
     # Nothing of it shows until it is there.
     assert "hidden" in still
+
+
+def test_a_next_episode_still_to_come_keeps_its_place_and_offers_nothing():
+    _, page = _render({**LAST_EPISODE, "next_state": "pending"})
+    slot = [a for _, a in page.elements if "data-next-wait" in a]
+    assert [(a["class"], a["aria-hidden"]) for a in slot] == [("player-btn", "true")]
+    assert not any("Next episode" in c for c in page.controls())
+    assert not any("data-upnext" in a for _, a in page.elements)
+
+
+def test_what_follows_asked_for_alone_carries_what_the_player_fills_in():
+    html = _ENV.get_template("_watch_player_next.html").render(
+        next=EPISODE["next"], next_state="next", show_href=EPISODE["show_href"]
+    )
+    page = _Page()
+    page.feed(html)
+    root = page.player()
+    assert (json.loads(root["data-next"]), root["data-next-state"]) == (EPISODE["next"], "next")
+    slots = [a["data-slot"] for _, a in page.elements if "data-slot" in a]
+    assert slots == ["next", "upnext"]
+    assert any("Next episode: S2 · E5" in c for c in page.controls())
+    assert any("data-upnext" in a for _, a in page.elements)
+
+
+def test_the_list_of_shortcuts_names_every_key_the_player_answers():
+    html, _ = _render(EPISODE)
+    card = html.split("data-keys ", 1)[1].split("</dl>", 1)[0]
+    keys = {part.split(">", 1)[1].split("</kbd>")[0] for part in card.split("<kbd")[1:]}
+    assert {"Space", "K", "C", "M", "F", "S", "?", "Home", "End", "PgUp", "PgDn"} <= keys
+
+
+def test_the_shortcuts_say_what_the_arrows_and_pages_do_on_the_bar():
+    html, _ = _render(EPISODE)
+    card = html.split("data-keys ", 1)[1].split("</dl>", 1)[0]
+    rows = [
+        (
+            " ".join(k.split("</kbd>")[0].split(">")[-1] for k in row.split("<kbd")[1:]),
+            row.split("<dd>")[1].split("</dd>")[0],
+        )
+        for row in card.split("<div>")[1:]
+    ]
+    # Up and Page Up go on, as on the bar they do.
+    assert ("↑ ↓", "Volume") in rows
+    assert ("↑ ↓", "On the bar: skip 10 seconds") in rows
+    assert ("PgUp PgDn", "On the bar: a minute on or back") in rows

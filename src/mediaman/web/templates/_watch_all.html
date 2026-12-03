@@ -15,7 +15,7 @@
 <div class="watch-all__filters" role="group" aria-label="Show">
   {% for value, label, admin in types %}
   {% if admin and not types[loop.index0 - 1][2] %}<span class="watch-all__lock" role="img" aria-label="Admins only">{{ icon("i-lock") }}</span>{% endif %}
-  <a class="fpill{% if grid.type == value %} on{% endif %}" href="/?all=library{% if value %}&amp;type={{ value }}{% endif %}{% if grid.sort != "added" %}&amp;sort={{ grid.sort }}{% endif %}" data-grid-filter="{{ value }}"{% if grid.type == value %} aria-current="true"{% endif %}>{{ label }}<small>{{ grid.counts[value] }}</small></a>
+  <a class="fpill{% if grid.type == value %} on{% endif %}" href="/?all=library{% if value %}&amp;type={{ value }}{% endif %}{% if grid.sort != "added" %}&amp;sort={{ grid.sort }}{% endif %}" data-grid-filter="{{ value }}"{% if grid.type == value %} aria-current="true"{% elif value and not grid.counts[value] %} hidden{% endif %}>{{ label }}<small>{{ grid.counts[value] }}</small></a>
   {% endfor %}
 </div>
 {%- if grid.fact %}<p class="watch-all__fact">{{ grid.fact }}</p>{% endif %}
@@ -32,7 +32,7 @@
     </div>
     <div class="watch-all__tools"></div>
   </div>
-  <div class="watch-all__bar">{% if grid.counts %}{{ filters(grid, types) }}{% endif %}</div>
+  <div class="watch-all__bar">{% if grid.counts and grid.counts[""] %}{{ filters(grid, types) }}{% endif %}</div>
   <div class="watch-all__body watch-grid-host"{% if grid.id == "leaving" %} data-watch-leaving-row{% endif %}>
     <div class="watch-grid"{% if grid.loads_later %} aria-busy="true"{% endif %}>
       {% for item in grid["items"] %}{{ w.card(item, keep=(grid.id == "leaving"), cuts=cuts) }}{% endfor %}

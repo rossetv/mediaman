@@ -24,6 +24,7 @@
   var ROLL_MS = 420;
   var ROLL_PX = 4;
   var BAR_MS = 800;
+  var RETRY_SEEN_MS = 600;
   var EASE_OUT = 'cubic-bezier(.2,.8,.2,1)'; // --ease-out
   var PERIODS = [
     { id: 'live', label: 'Live', span: 60, note: 'the last minute', every: EVERY },
@@ -76,16 +77,9 @@
     return n;
   }
   function known(v) { return typeof v === 'number' && isFinite(v); }
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  var plural = core.plural;
 
-  function rate(b) {
-    if (!known(b)) return '—';
-    var mb = b / KIB / KIB;
-    if (mb >= 1000) return (mb / KIB).toFixed(2) + ' GB/s';
-    if (mb >= 100) return Math.round(mb) + ' MB/s';
-    if (mb >= 1) return mb.toFixed(1).replace(/\.0$/, '') + ' MB/s';
-    return Math.round(b / KIB) + ' KB/s';
-  }
+  var rate = window.MM.dom.rate;
   function bytes(b) {
     if (!known(b)) return '—';
     var gb = b / KIB / KIB / KIB;
@@ -106,7 +100,7 @@
     if (mb >= 1000) return +(mb / KIB).toFixed(1) + '\u00a0GB/s';
     return mb < 1 ? Math.round(b / KIB) + '\u00a0KB/s' : +mb.toFixed(1) + '\u00a0MB/s';
   }
-  /* "1 h 5 min", "2 h", "40 min": as the rest of mediaman writes a time. */
+  /* "1 h 5 min", "2 h", "40 min", with no line break inside a figure. */
   function hoursMinutes(minutes) {
     if (minutes < 60) return minutes + '\u00a0min';
     var rest = minutes % 60;
@@ -162,7 +156,7 @@
 
   /* ── The figures of a point ── */
 
-  /* The server's memory in bytes, when it is set in Settings. Plex gives the memory in use,
+  /* The server's memory in bytes, when Docker tells it. Plex gives the memory in use,
      its own too, only as a share: without the size memory is shown in percent, and an app
      measured in bytes has no share of it. */
   function memTotal() { return data && known(data.mem_total) && data.mem_total > 0 ? data.mem_total : null; }
@@ -199,6 +193,9 @@
   // Steps under 1 MB are whole KB, and none is 1 MB: its half would read "512 KB/s". From
   // there on whole GB, or a half, so no scale reads "1000 MB/s".
   var RATE_STEPS = [500 / KIB, 2, 5, 10, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, KIB, 1.5 * KIB, 2 * KIB, 3 * KIB, 4 * KIB].map(function (x) { return x * MB; });
+  // Whole steps, so the larger graph's four divisions read whole too.
+  var CPU_STEPS = [20, 40, 60, 80, 100];
+  var MEM_STEPS = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024].map(function (x) { return x * GIB; });
   var UP_STEPS = [50 / KIB, 100 / KIB, 250 / KIB, 500 / KIB, 1, 2, 5, 10, 25, 50, 100, 250, 500, 750, KIB, 2 * KIB].map(function (x) { return x * MB; });
   // How far apart time labels may be: the seconds of Live need more room than "14:00".
   var TICKS = [10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400];
@@ -410,6 +407,8 @@
       });
       var yTotal = function (p) { return y(m.total(p)); };
       this.path('total', this.gStack, 'act-ln act-ln--total').setAttribute('d', pathOf(runsOf(done, m.total, m.gap), x, yTotal));
+      if (!fresh) this.rescale(this.gStack, this.max, m.max, h);
+      this.max = m.max;
       this.marks = [{ cls: '', get: m.total, y: yTotal }];
       var parts = this.opts.big ? 4 : 2;
       lines = [];
@@ -667,7 +666,13 @@
       return { id: a.id, cls: 'act-c--' + a.id, get: function (p) { return app(p, a.id, i); } };
     }).concat([{ id: 'else', cls: 'act-c--other', get: function (p) { return elseOf(p, i); } }]);
     m.total = function (p) { return whole(p, i); };
-    m.max = i === 0 ? 100 : memTotal() || 100;
+    // The scale is the peak in the window, rounded up and held under what there is, so a quiet
+    // server is not drawn as a line on the floor.
+    var hi = highest(m.seen, m.total);
+    var peak = hi ? m.total(hi) : 0;
+    var cap = i === 0 ? 100 : memTotal();
+    var nice = niceMax(peak, i === 1 && cap ? MEM_STEPS : CPU_STEPS);
+    m.max = cap ? Math.min(cap, nice) : nice;
     return m;
   }
 
@@ -888,6 +893,8 @@
     add(n, fig, of);
     add(head, el('span', 'act-res__name', name), n);
     var chart = new Chart(i === 0 ? 'cpu' : 'mem', 'stack', { tip: stackTip, said: say });
+    chart.top = el('span', 'act-scale act-scale--top');
+    chart.box.append(chart.top);
     var grow0 = expandable(chart, name + ' by app');
     var bar = el('div', 'act-bar');
     bar.setAttribute('aria-hidden', 'true');
@@ -1161,7 +1168,7 @@
     });
   }
 
-  /* The server as set in Settings: "Server · 10 cores · 16 GB", or nothing. */
+  /* The server as Docker tells it: "Server · 10 cores · 16 GB", or nothing. */
   function serverNote(d) {
     var parts = [];
     if (known(d.cores)) parts.push(plural(d.cores, 'core'));
@@ -1178,8 +1185,8 @@
     if (s.plex === 'down') quiet.push({ warn: true, text: 'Plex isn’t answering, so the server’s CPU and memory aren’t known. The apps below are.' });
     else if (s.plex === 'off') quiet.push({ text: 'Set up Plex to see the server’s CPU and memory.' });
     if (s.docker === 'down') quiet.push({ warn: true, text: 'The Docker proxy isn’t answering, so apps in containers count as everything else.' });
-    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell Sonarr, Radarr and others apart.' });
-    if (s.plex !== 'off' && !total) quiet.push({ text: 'Plex gives memory as a share. Set the server’s memory in Settings to see it, and each app’s, in GB.' });
+    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell Sonarr, Radarr and others apart, and to see memory in GB.' });
+    else if (s.plex !== 'off' && !total) quiet.push({ text: 'Docker didn’t say how much memory the server has, so memory is shown as a share.' });
     N.resSay.textContent = '';
     quiet.forEach(function (q) {
       var line = el('span', 'act-quiet__line' + (q.warn ? ' is-warn' : ''));
@@ -1341,6 +1348,10 @@
       ch.draw(m);
       ch.note(wait || c, !wait && !!c);
       said[k] = wait ? wait.replace(/…$/, '') + '.' : summary(m) + (c ? ' ' + c + '.' : '');
+      if (ch.top) {
+        setText(ch.top, k === 'mem' && memTotal() ? gbTick(m.max) : pct(m.max));
+        ch.top.hidden = !!wait;
+      }
       if (k === 'net') {
         setText(N.netMax, scaleRate(m.max));
         setText(N.upMax, scaleRate(m.upMax));
@@ -1421,16 +1432,35 @@
   }
 
   function failure() {
+    // Already told: rebuilding it every few seconds would read the alert out again and drop focus.
+    var told = pane.querySelector('.space-say[role="alert"]');
+    if (told) {
+      var asking = told.querySelector('button[aria-busy="true"]');
+      // Busy long enough to be seen, even when the answer is quick.
+      if (asking) setTimeout(function () { ready(asking); }, Math.max(0, RETRY_SEEN_MS - (performance.now() - asking.askedAt)));
+      return;
+    }
     pane.textContent = '';
     var s = el('div', 'space-say');
     s.setAttribute('role', 'alert');
-    var again = el('button', 'btn btn--secondary', 'Try again');
+    var again = el('button', 'btn btn--secondary act-retry', 'Try again');
     again.type = 'button';
     again.prepend(icon('i-rotate-right'));
-    again.addEventListener('click', function () { tick(); });
-    add(s, el('b', '', 'Activity could not be loaded'), el('span', '', 'Check the connection and try again.'), again);
+    again.addEventListener('click', function () {
+      if (again.getAttribute('aria-busy') === 'true') return;
+      again.setAttribute('aria-busy', 'true');
+      again.setAttribute('aria-disabled', 'true');
+      again.askedAt = performance.now();
+      tick();
+    });
+    add(s, el('b', '', 'Couldn’t load activity'), el('span', '', 'Check the connection and try again.'), again);
     pane.append(s);
     built = false;
+  }
+
+  function ready(button) {
+    button.removeAttribute('aria-busy');
+    button.removeAttribute('aria-disabled');
   }
 
   /* ── Asking ── */
@@ -1555,7 +1585,7 @@
   }
 
   /* Memory up the side of a grown graph, all in GB so its foot reads 0 GB. */
-  function gbTick(b) { var g = b / GIB; return (g >= 10 || g === 0 ? Math.round(g) : g.toFixed(1)) + '\u00a0GB'; }
+  function gbTick(b) { var g = b / GIB; return (g >= 10 || g === Math.round(g) ? Math.round(g) : g.toFixed(1)) + '\u00a0GB'; }
 
   function axisTicks(max, fmt, n) {
     var out = [];

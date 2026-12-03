@@ -44,7 +44,7 @@ function page() {
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, encodeURIComponent,
     getComputedStyle: () => ({}), matchMedia: () => ({ matches: true }),
-    setInterval: (fn) => { p.tick = fn; return 1; }, clearInterval() { p.tick = null; },
+    setInterval: (fn) => { p.tick = p.poller = fn; return 1; }, clearInterval() { p.tick = null; },
     setTimeout: (fn) => { p.timers.push(fn); }, MM: {},
   };
   ctx.window = ctx;
@@ -54,7 +54,10 @@ function page() {
   p.resized = () => p.hear('resize');
   ctx.matchMedia = () => ({ matches: p.still });
   p.still = true;
-  ctx.location = { origin: 'https://mediaman.example' };
+  p.reloads = 0;
+  ctx.location = { origin: 'https://mediaman.example', reload: () => { p.reloads += 1; } };
+  const stored = {};
+  ctx.sessionStorage = { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); }, removeItem: (k) => { delete stored[k]; } };
   // Two entries of one page, as a browser's history has them.
   const entries = [null];
   // Going back is asked for now and done later.
@@ -275,7 +278,7 @@ const SCENARIOS = {
       await settle();
       const asked = [];
       p.get = () => new Promise((resolve, reject) => asked.push({ resolve, reject }));
-      p.ask = () => { p.tick(); return asked[asked.length - 1]; };
+      p.ask = () => { p.poller(); return asked[asked.length - 1]; };
       return p;
     };
     let p = await start();
@@ -302,8 +305,52 @@ const SCENARIOS = {
     p = await start();
     p.ask().reject(p.error(401));
     await settle();
-    out.stopped = { ...seen(p), polling: !!p.tick };
+    out.reloaded = { ...seen(p), reloads: p.reloads, polling: !!p.tick };
+    // The reloaded page is refused again: a second reload would loop.
+    p.ask().reject(p.error(401));
+    await settle();
+    out.stopped = { ...seen(p), reloads: p.reloads, polling: !!p.tick };
+
+    // A page that polls well again after a reload may reload once more for a later expiry.
+    p = await start();
+    p.ask().reject(p.error(401));
+    await settle();
+    p.ask().resolve(RUNNING);
+    await settle();
+    p.ask().reject(p.error(401));
+    await settle();
+    out.expiredAgain = p.reloads;
     return out;
+  },
+  async reconnecting() {
+    const out = {};
+    const p = page();
+    p.payload = RUNNING;
+    p.start();
+    await settle();
+    p.get = () => Promise.reject(p.error(500));
+    for (let i = 0; i < 2; i++) { p.tick(); await settle(); }
+    out.twice = seen(p);
+    p.tick();
+    await settle();
+    out.thrice = { ...seen(p), polling: !!p.tick };
+    p.get = () => Promise.resolve(RUNNING);
+    p.tick();
+    await settle();
+    out.back = seen(p);
+    return out;
+  },
+  async reconnectingThenUnknown() {
+    const p = page();
+    p.payload = RUNNING;
+    p.start();
+    await settle();
+    p.get = () => Promise.reject(p.error(500));
+    for (let i = 0; i < 3; i++) { p.tick(); await settle(); }
+    p.get = () => Promise.resolve({ state: 'unknown' });
+    p.tick();
+    await settle();
+    return seen(p);
   },
   async trailer() {
     const p = page();

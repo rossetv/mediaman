@@ -367,6 +367,7 @@ class TestOnDemandShareToken:
             media_type="movie",
             category="trending",
             tmdb_id=157336,
+            poster_url="/interstellar.jpg",
             created_at="2026-01-01T00:00:00",
         )
 
@@ -503,6 +504,7 @@ class TestDownloadRecommendationSuccess:
 
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 1396, "tvdbId": 81189}]
+        mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.return_value = None
 
         with patch(
@@ -588,6 +590,7 @@ class TestDownloadRecommendationSuccess:
 
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 1396, "tvdbId": 81189}]
+        mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.side_effect = SafeHTTPError(
             status_code=409, body_snippet="already exists", url="http://sonarr/api/v3/series"
         )

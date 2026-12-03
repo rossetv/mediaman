@@ -1,10 +1,10 @@
 {# Newsletter — subscriber CRUD + manual send. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-newsletter", "Newsletter", "Email addresses that receive the weekly deletion digest") %}
+{% call c.setg_block("setg-newsletter", "Weekly email", "Email addresses that receive the weekly email") %}
 
   {% call c.setg_card(title="Subscribers",
-                         sub="Subscribers receive the weekly newsletter when a scan finds items to review.",
+                         sub="Subscribers receive the weekly email when a scan finds items to review.",
                          pad=True) %}
     <div class="sub-list" id="subscriber-list">
       <div class="fld-sub">Loading…</div>
@@ -18,8 +18,8 @@
   {% set send_actions %}
     <button type="button" class="btn-test" id="btn-send-newsletter">Select recipients</button>
   {% endset %}
-  {% call c.setg_card(title="Send newsletter",
-                         sub="Send the current newsletter to selected subscribers without affecting the automated schedule.",
+  {% call c.setg_card(title="Send weekly email",
+                         sub="Send the current weekly email to selected subscribers without affecting the automated schedule.",
                          header_actions=send_actions, pad=True) %}
     <div id="newsletter-send-panel" class="setg-fold" hidden>
       <div class="setg-fold-inner">
@@ -28,7 +28,7 @@
         <div id="newsletter-base-note" role="status"></div>
         <div class="inline-form-actions">
           {{ c.btn("Cancel", variant="ghost", size="sm", id="btn-cancel-newsletter") }}
-          {{ c.btn("Send newsletter", variant="primary", size="sm", id="btn-confirm-newsletter") }}
+          {{ c.btn("Send weekly email", variant="primary", size="sm", id="btn-confirm-newsletter") }}
           <span class="inline-form-msg" id="newsletter-send-status" role="status"></span>
         </div>
       </div>

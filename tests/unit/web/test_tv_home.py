@@ -40,7 +40,7 @@ def test_the_hero_changes_only_once_the_focus_rests_and_cross_fades_to_one_pictu
 
 def test_play_on_a_library_card_asks_before_stopping_a_film_and_ok_opens_a_title() -> None:
     out = _run("press")
-    assert out["dialog"].startswith("Dune is playing for bob.")
+    assert out["dialog"].startswith("Stop what is playing?") and "Dune" in out["dialog"]
     assert out["plays"] == [
         {"rating_key": "2", "confirm": False},
         {"rating_key": "2", "confirm": True},
@@ -57,6 +57,14 @@ def test_only_cards_near_the_focus_hold_a_picture_and_more_comes_near_the_end() 
     assert out["first"] == list(range(11))
     assert out["moved"] == [2, 22]
     assert (out["before"], out["asked"], out["cards"]) == (0, 1, 35)
+
+
+def test_a_row_down_leaves_waking_the_row_two_away_until_the_slide_is_over() -> None:
+    assert _run("wakeAfterSlide") == {
+        "opened": [True, True, True, False, False],
+        "pressed": [True, True, True, False, False],
+        "slid": [True, True, True, True, False],
+    }
 
 
 def test_a_home_that_failed_offers_to_try_again_and_an_empty_library_says_so() -> None:
@@ -141,6 +149,42 @@ def test_the_rows_css_keeps_the_tv_floor() -> None:
             assert prop in {"transform", "-webkit-transform", "opacity", "visibility", "none"}, part
 
 
+def test_a_card_with_no_art_or_a_broken_picture_stands_in_tinted_by_its_title_as_the_site_does():
+    # The site's own cards tint Har Har Gange 1 and Brightwater 2.
+    assert _run("noArt") == [
+        [True, "1", False],
+        [True, "1", True],
+        [False, "2", False],
+        [True, "1", False],
+    ]
+
+
+def test_a_hero_with_no_art_is_a_wash_in_its_titles_tint_with_a_stand_in_poster() -> None:
+    out = _run("heroNoArt")
+    assert out["bare"] == {"tint": "3", "blank": ["3", True]}
+    assert out["pictured"] == {"tint": None, "blank": None}
+    assert out["broken"] == {"tint": "1", "blank": ["1", False]}
+
+
 def test_a_card_with_no_poster_or_a_broken_one_shows_its_title_once() -> None:
     assert _run("noPicture") == [True, True, False]
     assert style(".tvc-pic.is-none ~ .tvc-cap", "tv-rows.css")["visibility"] == "hidden"
+
+
+def test_each_tint_of_a_no_art_box_is_its_own_and_none_is_the_plain_card() -> None:
+    plain = style(".tvc-pic", "tv-rows.css")["background"]
+    shades = [
+        style(f'.is-none[data-tint="{n}"]' if n else ".is-none[data-tint]", "tv-app.css")[
+            "background-image"
+        ]
+        for n in range(6)
+    ]
+    assert len(set(shades)) == 6 and plain not in shades
+
+
+def test_the_page_tells_mediaman_once_how_long_its_first_poll_and_home_took() -> None:
+    out = _run("check")
+    assert out["early"] == 0
+    (sent,) = out["sent"]
+    assert sent["viewport"] == [1920, 1080]
+    assert 0 <= sent["poll_ms"] <= sent["home_ms"] < 1000 and sent["errors"] == 0

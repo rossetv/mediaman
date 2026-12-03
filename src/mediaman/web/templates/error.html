@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_components.html" import icon %}
 
-{% block title %}{{ title }} · Mediaman{% endblock %}
+{% block title %}{{ title }} · mediaman{% endblock %}
 
 {% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">{% endblock %}
 
@@ -20,9 +20,9 @@
     <div class="err-actions">
       {% if status == 500 and request.method == "GET" %}
       <a class="btn btn--primary btn--lg" href="">Try again</a>
-      <a class="btn btn--ghost btn--lg" href="/">Back to mediaman</a>
+      <a class="btn btn--ghost btn--lg" href="/">Open mediaman</a>
       {% else %}
-      <a class="btn btn--primary btn--lg" href="/">Back to mediaman</a>
+      <a class="btn btn--primary btn--lg" href="/">Open mediaman</a>
       {% endif %}
     </div>
   </div>

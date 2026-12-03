@@ -61,6 +61,11 @@ def test_a_viewer_gets_the_image_with_a_long_private_cache(client, upstream):
     assert upstream.calls == [("w342", "abc_DEF-1.png")]
 
 
+def test_the_smallest_size_is_served(client, upstream):
+    assert client.get("/api/watch/img/tmdb/w92/a.jpg").status_code == 200
+    assert upstream.calls == [("w92", "a.jpg")]
+
+
 def test_a_second_request_is_served_from_the_cache(client, upstream):
     client.get("/api/watch/img/tmdb/w342/a.jpg")
 
@@ -74,6 +79,8 @@ def test_a_second_request_is_served_from_the_cache(client, upstream):
     "path",
     [
         "/api/watch/img/tmdb/w9999/a.jpg",
+        "/api/watch/img/tmdb/w93/a.jpg",
+        "/api/watch/img/tmdb/w154/a.jpg",
         "/api/watch/img/tmdb/original/a.jpg",
         "/api/watch/img/tmdb/w342/a.svg",
         "/api/watch/img/tmdb/w342/a.b.jpg",
@@ -92,6 +99,17 @@ def test_an_upstream_failure_is_503_and_not_cached(client, upstream, monkeypatch
 
     assert client.get("/api/watch/img/tmdb/w342/a.jpg").status_code == 503
     assert client.get("/api/watch/img/tmdb/w342/a.jpg").status_code == 200
+
+
+def test_a_refused_body_on_a_200_logs_why(client, upstream, caplog):
+    upstream.answers.append(
+        SafeHTTPError(200, "unexpected Content-Type 'text/html'", "https://image.tmdb.org/t/p")
+    )
+    with caplog.at_level("WARNING", logger=image_api.logger.name):
+        assert client.get("/api/watch/img/tmdb/w342/a.jpg").status_code == 503
+
+    assert "(200)" in caplog.text
+    assert "unexpected Content-Type 'text/html'" in caplog.text
 
 
 def test_an_image_tmdb_does_not_have_is_404(client, upstream):

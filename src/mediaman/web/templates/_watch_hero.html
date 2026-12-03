@@ -1,13 +1,24 @@
 {# The wide picture behind a title, and the poster that stands in for it. *art*: backdrop_url,
-   next_backdrop_url (tried when that is no wide picture) and poster_url, any of them missing. #}
+   next_backdrop_url (tried when that is no wide picture) and poster_url, any of them missing,
+   and the title and ref the stand-in for no picture at all is drawn from. #}
+{% from "_watch_card.html" import tint, tv_mark %}
 {% macro pictures(art) -%}
-{% if art.backdrop_url %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ art.backdrop_url }}" alt="" fetchpriority="high" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-wide-art data-broken-on-error>
-{# The same picture blurred and darkened, seen only as the page signs in or out: only its opacity moves, so the blur is drawn once. #}
-<img class="mm-bg-blur" src="{{ art.backdrop_url }}" alt="" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-broken-on-error>{% endif %}
+{# Shown while no picture stands: a gradient in the title's tint, with a glyph of its kind where the poster would be. #}
+<span class="watch-banner__blank" data-tint="{{ tint(art.title) }}"{{ tv_mark(art) }} aria-hidden="true"></span>
+{% if art.backdrop_url %}
+{% set own_art = art.backdrop_url.startswith('/api/poster/') %}
+{% set art_joiner = '&' if '?' in art.backdrop_url else '?' %}
+{# Our own backdrop comes at the two widths the route serves, and a phone's screen is covered by the narrower. #}
+<img class="watch-banner__bg watch-banner__bg--art" src="{{ art.backdrop_url }}"{% if own_art %} srcset="{{ art.backdrop_url ~ art_joiner }}w=1280 1280w, {{ art.backdrop_url ~ art_joiner }}w=1920 1920w" sizes="100vw"{% endif %} alt="" fetchpriority="high" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-wide-art data-broken-on-error>
+{# The same picture, at the same addresses so one download serves both, blurred and darkened, seen only as the page signs in or out: only its opacity moves, so the blur is drawn once. #}
+<img class="mm-bg-blur" src="{{ art.backdrop_url }}"{% if own_art %} srcset="{{ art.backdrop_url ~ art_joiner }}w=1280 1280w, {{ art.backdrop_url ~ art_joiner }}w=1920 1920w" sizes="100vw"{% endif %} alt="" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-broken-on-error>{% endif %}
 {# Lazy and hidden until no backdrop loads that is a wide picture, so the browser only then asks for the poster. #}
 {% if art.poster_url %}
-<img class="watch-banner__bg watch-banner__bg--fill" src="{{ art.poster_url }}" alt="" loading="lazy" decoding="async" data-broken-on-error>
-<img class="watch-banner__poster" src="{{ art.poster_url }}" alt="" loading="lazy" decoding="async" data-broken-on-error>
+{% set joiner = '&' if '?' in art.poster_url else '?' %}
+{# Blurred past telling what it is, so the smallest poster serves. #}
+<img class="watch-banner__bg watch-banner__bg--fill" src="{{ art.poster_url ~ joiner ~ 'w=200' if art.poster_url.startswith('/api/poster/') else art.poster_url }}" alt="" loading="lazy" decoding="async" data-broken-on-error>
+{# Our own poster comes in the widths the route serves; the banner draws it 88px wide on a phone, 124px on a phone held sideways and up to 320px beyond; at its widest the room under the bar (72px) and above the foot limits it. #}
+<img class="watch-banner__poster" src="{{ art.poster_url }}"{% if art.poster_url.startswith('/api/poster/') %} srcset="{% for w in (200, 300, 360, 480, 600) %}{{ art.poster_url }}{{ joiner }}w={{ w }} {{ w }}w{{ ', ' if not loop.last }}{% endfor %}" sizes="(max-width: 599.98px) 88px, (max-height: 500px) and (orientation: landscape) 124px, min(clamp(150px, 19vw, 320px), (clamp(420px, 27vw, 600px) - 144px) / 1.5)"{% endif %} alt="" loading="lazy" decoding="async" data-broken-on-error>
 {% endif %}
 {%- endmacro %}
 

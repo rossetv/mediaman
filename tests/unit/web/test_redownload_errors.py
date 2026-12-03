@@ -70,7 +70,7 @@ def test_every_failure_carries_its_human_reason_under_message(app_factory, authe
 
     with patch(RADARR, return_value=None):
         resp = _post(client, {"title": "Dune", "tmdb_id": 42})
-    assert (resp.status_code, resp.json()["message"]) == (409, "Radarr is not configured")
+    assert (resp.status_code, resp.json()["message"]) == (409, "Radarr isn’t set up.")
     assert resp.json()["error"] == "Radarr is not configured"
 
     resp = _post(client, {"title": "  "})
@@ -365,8 +365,7 @@ def test_a_season_add_that_timed_out_but_landed_is_a_success(
     app_factory, authed_client, conn, status
 ):
     sonarr = MagicMock()
-    sonarr.get_series_by_tvdb.return_value = None
-    sonarr.get_series.return_value = [{"tvdbId": 999, "monitored": True}]
+    sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
     sonarr.add_series_with_seasons.side_effect = _err(status)
     with patch(SONARR, return_value=sonarr):
         resp = _post(
@@ -380,8 +379,7 @@ def test_a_held_series_with_no_id_is_a_failure_and_is_not_added_again(
     app_factory, authed_client, conn
 ):
     sonarr = MagicMock()
-    sonarr.get_series_by_tvdb.return_value = {"seasons": []}
-    sonarr.get_series.return_value = [{"tvdbId": 999, "monitored": True}]
+    sonarr.get_series_by_tvdb.side_effect = [{"seasons": []}, {"tvdbId": 999, "monitored": True}]
     sonarr.add_series_with_seasons.side_effect = _err(0, "timeout")
     with patch(SONARR, return_value=sonarr):
         resp = _post(
@@ -450,3 +448,21 @@ def test_season_0_is_answered_and_audited_as_specials(app_factory, authed_client
     assert on_disk["error"] == "Specials of 'Severance' already exist in Sonarr"
     audits = conn.execute("SELECT detail FROM audit_log WHERE action = 're_downloaded'").fetchall()
     assert {a["detail"] for a in audits} == {"Re-downloaded specials of 'Severance' by admin"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"title": "Dune", "tmdb_id": 2**63},
+        {"title": "Severance", "tvdb_id": 2**63, "season_number": 1},
+    ],
+)
+def test_an_id_too_big_to_store_is_refused_before_an_arr_is_asked(
+    app_factory, authed_client, conn, body
+):
+    client = _client(app_factory, authed_client, conn)
+    with patch(RADARR) as radarr, patch(SONARR) as sonarr:
+        resp = client.post("/api/media/redownload", json=body)
+    assert resp.status_code == 422
+    radarr.assert_not_called()
+    sonarr.assert_not_called()

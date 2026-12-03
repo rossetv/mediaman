@@ -103,6 +103,16 @@ class TestApiHistory:
         assert resp.status_code == 200
         assert len(resp.json()["items"]) == 1
 
+    def test_a_page_past_the_end_reads_the_last_page(self, app_factory, authed_client, conn):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+        for i in range(5):
+            _insert_audit_row(conn, media_item_id=f"m{i}")
+
+        body = client.get("/api/history?per_page=2&page=9").json()
+        assert body["page"] == 3
+        assert len(body["items"]) == 1
+
     def test_per_page_max_enforced(self, app_factory, authed_client, conn):
         """per_page above the maximum must be clamped/rejected by the Query constraint."""
         app = app_factory(history_router, conn=conn)
@@ -398,6 +408,8 @@ class TestSchedulerAndMaintenanceActions:
             ("dry_run_skip", "dry run: skipped"),
             ("media_missing", "media missing"),
             ("unmonitor_skipped", "unmonitor skipped"),
+            ("delete_unmonitored", "unmonitored"),
+            ("delete_unlisted", "no longer listed"),
             ("delete_root_unavailable", "delete root unavailable"),
             ("delete_root_available", "delete root available"),
             ("delete_awaiting_scan", "waiting"),
@@ -576,7 +588,7 @@ def test_a_library_whose_disk_could_not_be_read_says_it_was_scanned_anyway(
     assert (item["action_label"], item["line_title"], item["summary"]) == (
         "library scanned anyway",
         "Movies",
-        f"Couldn't read the disk at {gone}",
+        f"Couldn’t read the disk at {gone}",
     )
 
 
@@ -936,7 +948,8 @@ class TestWhoReadsWhat:
 
     def test_numbered_pages_follow_each_other_past_the_second(self, clients):
         seen = [self._titles(clients[0], per_page=1, page=n) for n in range(1, 6)]
-        assert seen == [["Signed in"], ["Bob Film"], ["Ana Film"], ["Bob Film"], []]
+        # Four rows make four pages; a fifth is the fourth again.
+        assert seen == [["Signed in"], ["Bob Film"], ["Ana Film"], ["Bob Film"], ["Bob Film"]]
 
     def test_a_far_page_starts_where_the_one_before_it_ended(self, clients, conn):
         conn.executemany(

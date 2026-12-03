@@ -13,7 +13,9 @@
 }
 .share-note form[data-busy] .unsub-btn-danger { opacity: .8; }
 .unsub-btn-danger .btn-spinner { margin: 0; }
-.unsub-btn-danger:hover { background: var(--danger-solid-hover); }
+@media (hover: hover) {
+  .unsub-btn-danger:hover { background: var(--danger-solid-hover); }
+}
 .unsub-btn-danger:active { background: var(--danger-solid-active); }
 .unsub-btn-danger:focus-visible {
   outline: 2px solid var(--t1);

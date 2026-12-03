@@ -1,4 +1,5 @@
-"""Reduce loud sounds in the TV's Settings (static/js/tv/settings.js): a server that cannot level, and its words."""
+"""Reduce loud sounds in the TV's Settings (static/js/tv/settings.js): a server that cannot level, and its words;
+and the TV's own switch for HDR and surround sound."""
 
 from __future__ import annotations
 
@@ -22,3 +23,10 @@ def test_the_tv_and_the_audio_sheet_describe_reduce_loud_sounds_in_the_same_word
     sheet = described.findall((js / "watch/tracks.js").read_text(encoding="utf-8"))
     assert len(tv) == len(sheet) == 1
     assert tv == sheet
+
+
+def test_this_tv_has_a_switch_that_turns_hdr_and_surround_off_for_the_tv() -> None:
+    out = _run("settingsHdrSurround")
+    assert "HDR" in out["label"]
+    assert (out["was"], out["now"]) == ("true", "false")
+    assert out["body"] == {"hdr_surround": False}

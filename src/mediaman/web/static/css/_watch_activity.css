@@ -8,7 +8,7 @@
 .act-c--mediaman { --c: var(--orange); }
 .act-c--sonarr { --c: #64d2ff; }
 .act-c--radarr { --c: #c4a47c; }
-.act-c--other { --c: #8e8e93; }
+.act-c--other { --c: var(--grey); }
 .act-c--up { --c: rgb(255 255 255 / .82); }
 .act-c--total { --c: var(--t1); }
 .act-c--free { --c: rgb(255 255 255 / .1); }
@@ -82,6 +82,7 @@
 .act-scale { position: absolute; z-index: 2; left: 0; padding: 0 6px 0 0; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: rgb(var(--g-tint) / .72); font-size: 12px; line-height: 16px; color: var(--t3); font-variant-numeric: tabular-nums; pointer-events: none; }
 .act-scale--top { top: 8px; }
 .act-scale--up { top: auto; bottom: 7px; }
+.act-chart--stack .act-scale { top: 1px; left: 6px; padding: 0 4px; border-radius: var(--r-xs); }
 .act-grow {
   position: relative;
   display: block;
@@ -117,7 +118,7 @@
 .act-grow:has(.is-scrub) .act-grow__hint { opacity: 0; }
 /* Above the times under it, so a hover card that hangs below covers them. */
 .act-chart { position: relative; z-index: 1; height: 132px; overflow: hidden; touch-action: pan-y; }
-.act-chart--stack { overflow: visible; clip-path: inset(-400px 0); height: 64px; margin-top: 10px; border-radius: var(--r-xs); background: rgb(255 255 255 / .03); }
+.act-chart--stack { overflow: visible; clip-path: inset(-400px 0); height: 104px; margin-top: 10px; border-radius: var(--r-xs); background: rgb(255 255 255 / .03); }
 .act-fill-top { stop-color: var(--accent); stop-opacity: .4; }
 .act-fill-end { stop-color: var(--accent); stop-opacity: 0; }
 .act-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
@@ -125,13 +126,13 @@
 /* A calm grid: dashed guides, one solid line where a rate is nothing. */
 .act-grid line { stroke: color-mix(in srgb, var(--t1) 11%, transparent); stroke-width: 1; stroke-dasharray: 2 4; shape-rendering: crispEdges; }
 .act-grid .act-base { stroke: color-mix(in srgb, var(--t1) 24%, transparent); stroke-dasharray: none; }
-.act-area--up { fill: rgb(255 255 255 / .08); }
+.act-area--up { fill: var(--rgba-overlay-md); }
 .act-ln { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .act-ln--down { stroke: var(--accent); }
 .act-ln--up { stroke: rgb(255 255 255 / .78); stroke-width: 1.5; }
 .act-ln--total { stroke: rgb(255 255 255 / .85); stroke-width: 1.5; }
 .act-stack { fill: color-mix(in srgb, var(--c) 72%, transparent); stroke: color-mix(in srgb, var(--c) 92%, #000); stroke-width: .5; vector-effect: non-scaling-stroke; }
-.act-stack.act-c--other { fill: rgb(142 142 147 / .38); }
+.act-stack.act-c--other { fill: color-mix(in srgb, var(--grey) 38%, transparent); }
 .act-chart__empty {
   position: absolute;
   z-index: 1;
@@ -195,7 +196,7 @@
   padding: 8px 10px 9px;
   border-radius: var(--r-md);
   background: var(--g-tip);
-  border: 1px solid rgb(255 255 255 / .12);
+  border: 1px solid var(--hair-strong);
   box-shadow: var(--shadow-card);
   font-size: 12px;
   line-height: 1.35;
@@ -364,7 +365,9 @@
   color: var(--t2);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.act-big__close:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .act-big__close:hover { background: var(--s3); color: var(--t1); }
+}
 .act-big__close:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .act-big .act-periods { margin-top: 12px; }
 .act-big__plot { position: relative; flex: 1 1 auto; min-height: 220px; max-height: 460px; margin: 18px 0 0 56px; }
@@ -402,11 +405,18 @@
   .act-big__help { display: none; }
 }
 
+/* Try again, while it asks. */
+.act-retry[aria-busy="true"] { cursor: progress; }
+.act-retry[aria-busy="true"] .ico { animation: spin .8s linear infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .act-body.is-arriving > *, .act-sub.is-new, .act-work.is-new { animation: none; }
+  .act-retry[aria-busy="true"] .ico { animation: none; }
   .act-pulse::after { animation: none; }
   .act-line__fill { transition: none; }
   .act-tile, .act-res, .act-row, .act-grow, .act-x__t, .space__panel > :is(.space__head, .space__panes, .space__foot) { transition: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
   .act-tile:hover, .act-res:hover, .act-grow:hover { transform: none; }
 }
 

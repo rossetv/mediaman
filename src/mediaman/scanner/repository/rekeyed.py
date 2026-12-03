@@ -378,7 +378,7 @@ def _unschedule_copies(
         params: tuple[object, ...] = (other["id"], since)
         if lately and same_season and is_film_or_numbered(title):
             made, params = f"({made} OR scheduled_at > ?)", (*params, watched)
-        if _delete_unclaimed(
+        if delete_unclaimed(
             conn,
             f"media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0 AND {made}",
             params,
@@ -727,7 +727,7 @@ def cancel_deletions_kept_under_another_key(conn: sqlite3.Connection) -> None:
         if not is_kept_under_another_key(conn, row["media_item_id"]):
             continue
         # A Keep turns the row into the keep itself.
-        if _delete_unclaimed(
+        if delete_unclaimed(
             conn, "id = ? AND action = 'scheduled_deletion' AND token_used = 0", (row["id"],)
         ):
             log_audit(
@@ -738,7 +738,7 @@ def cancel_deletions_kept_under_another_key(conn: sqlite3.Connection) -> None:
             )
 
 
-def _delete_unclaimed(conn: sqlite3.Connection, where: str, params: tuple[object, ...]) -> int:
+def delete_unclaimed(conn: sqlite3.Connection, where: str, params: tuple[object, ...]) -> int:
     """Delete the rows matching the fixed condition *where*, but for one being carried out.
 
     What a row records as removed is booked first, and a removal it began with
@@ -783,13 +783,13 @@ def _give_keep(conn: sqlite3.Connection, keep: sqlite3.Row, media_id: str) -> bo
         or (not forever and own["execute_at"] >= keep["execute_at"])
         for own in _live_item_keeps(conn, media_id)
     ):
-        _delete_unclaimed(
+        delete_unclaimed(
             conn,
             "media_item_id = ? AND action = 'snoozed' AND execute_at >= ?",
             (media_id, now_iso()),
         )
         restore_keeps(conn, media_id, [keep])
-    _delete_unclaimed(
+    delete_unclaimed(
         conn,
         "media_item_id = ? AND action = 'scheduled_deletion' AND token_used = 0",
         (media_id,),

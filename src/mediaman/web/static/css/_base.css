@@ -1,13 +1,7 @@
-/* ROW PRIMITIVE INVENTORY
-   Two classes handle the canonical horizontal label/control row layout.
-   All share --gap-row (20 px) except .form-row which uses 14 px because it
-   sits inside a card body where tighter spacing is intentional.
-
-   Canonical: .setg-row   — label + control, 1fr auto columns, 16 px × 20 px padding.
-   Related:   .form-row   — two-column grid (2fr auto on ≥ 640 px), gap 14 px. Used for
-              label + input + submit groups. Wider gap would misalign the inline button.
-
-   Do NOT create a third variant — extend one of these or add a modifier instead. */
+/* ROW PRIMITIVE
+   One class handles the canonical horizontal label/control row layout:
+   .setg-row — label + control, 1fr auto columns, 16 px × 20 px padding, --gap-row apart.
+   Do NOT create a second variant — extend it or add a modifier instead. */
 
 /* FLEX UTILITIES
    Minimal display-flex helpers. Add these to elements in templates rather
@@ -15,11 +9,13 @@
    These are intentionally narrow — do not expand this set without a second
    concrete use case. */
 .flex     { display: flex; }
-.flex-col { flex-direction: column; }
 
 *,
 *::before,
 *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* Native controls (select lists, scrollbars) draw dark with the page. */
+:root { color-scheme: dark; }
 
 html, body {
   background: var(--bg);
@@ -55,7 +51,7 @@ img[data-broken=""] { display: none; }
   /* Browsers exempt SVG; an icon with a colour of its own must follow the person's palette too. */
   forced-color-adjust: auto;
 }
-.ico-sprite { display: none; }
+.ico-sprite, .logo-sprite { display: none; }
 
 /* The name: the box of its drawing, with small letters as tall as the .53em of the type around it. */
 .wordmark { flex: none; width: 4.4316em; height: 1.0211em; }
@@ -140,7 +136,9 @@ main:focus { outline: none; }
 }
 .fold-more > summary::-webkit-details-marker { display: none; }
 .fold-more > summary > .ico { color: var(--t3); transition: transform var(--dur) var(--ease-out); }
-.fold-more > summary:hover > .ico { color: var(--t1); }
+@media (hover: hover) {
+  .fold-more > summary:hover > .ico { color: var(--t1); }
+}
 .fold-more[open]:not(.is-shutting) > summary > .ico { transform: rotate(180deg); }
 .fold-more[open] > :not(summary) { animation: fade-in var(--dur) var(--ease-out); }
 .fold-more-head { margin-top: 8px; color: var(--t2); }

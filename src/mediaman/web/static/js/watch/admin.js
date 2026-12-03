@@ -214,11 +214,13 @@
       delete _busy[id];
       var changed = changedMeanwhile(err) || (viaWatch && leavesNoMore(err));
       notSaved(detail, changed);
-      window.UIFeedback.error(failedWords("Couldn't save keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
+      window.UIFeedback.error(failedWords("Couldn’t save keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
       return false;
     });
   }
 
+  /* Guarded like a keep, on the same flag, so an item never has two requests
+     in flight. */
   function undoKeep(id, undo, title) {
     if (_busy[id]) return;
     _busy[id] = 'undo';
@@ -231,12 +233,10 @@
     }, function (err) {
       delete _busy[id];
       notSaved(detail, notToUndo(err));
-      window.UIFeedback.error(failedWords("Couldn't undo the keep. ", err, MM.api.messageOf(err, 'Try again.')));
+      window.UIFeedback.error(failedWords("Couldn’t undo the keep. ", err, MM.api.messageOf(err, 'Try again.')));
     });
   }
 
-  /* Guarded like a keep, on the same flag, so an item never has two requests
-     in flight. */
   /* What a keep that failed says: one refused for too many, the server's words alone. */
   function failedWords(lead, err, why) {
     return err && err.status === 429 ? MM.api.messageOf(err, lead + why) : lead + why;
@@ -265,7 +265,7 @@
         delete _busy[id];
         var changed = changedMeanwhile(err);
         notSaved(detail, changed);
-        window.UIFeedback.error(failedWords("Couldn't remove keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
+        window.UIFeedback.error(failedWords("Couldn’t remove keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
         return false;
       });
   }
@@ -353,7 +353,7 @@
     });
   }
 
-  function byId(id) { return document.getElementById(id); }
+  var byId = core.byId;
 
   /* A dialog holds the page while it is open, and gives it back as it closes. */
   function openHolding(modal) {
@@ -409,7 +409,7 @@
 
   function seasonsFailed(list, retry) {
     seasonsIn(list);
-    var line = el('p', 'keep-season-note', "Couldn't load the seasons.");
+    var line = el('p', 'keep-season-note', "Couldn’t load the seasons.");
     saySeasons(list, line.textContent);
     list.appendChild(line);
     list.appendChild(retry);
@@ -564,15 +564,11 @@
 
   function seasonName(s) { return s.season_number != null ? 'Season ' + s.season_number : s.title; }
 
-  function leavesText(days) {
-    return days < 0 ? 'leaves any day' : days === 0 ? 'leaves today' : days === 1 ? 'leaves tomorrow' : 'leaves in ' + days + ' days';
-  }
-
   function seasonDetails(s) {
     var parts = [];
     if (s.file_size) parts.push(s.file_size);
     parts.push(s.last_watched ? 'watched ' + s.last_watched : 'never watched');
-    if (s.leaving) parts.push(leavesText(s.leaving.days));
+    if (s.leaving) parts.push(window.MM.dom.leavingText(s.leaving.days).replace('Leaving', 'leaves'));
     return el('span', 'keep-season-details', parts.join(' · '));
   }
 
@@ -810,7 +806,7 @@
         }, Promise.resolve());
       }).then(function () {
         emit(changed || failed.length < c.keeps.length ? 'done' : 'failed', detail);
-        if (failed.length) window.UIFeedback.error("Couldn't undo the keep. " + failed.join(' '));
+        if (failed.length) window.UIFeedback.error("Couldn’t undo the keep. " + failed.join(' '));
         else tellKeep(state.ids, 'Keep undone for ' + (state.showTitle || 'the show') + ', ' + listNames(c.keeps.map(seasonName)) + '.');
       }));
       holdOpenDialog();
@@ -901,7 +897,7 @@
         failure = err;
         window.UIFeedback.error(say(changedMeanwhile(err)
           ? SHOW_CHANGED
-          : failedWords("Couldn't save keep. ", err, MM.api.messageOf(err, 'Try again.'))));
+          : failedWords("Couldn’t save keep. ", err, MM.api.messageOf(err, 'Try again.'))));
         emit(changedMeanwhile(err) ? 'done' : 'failed', rowDetail);
       })).then(function () {
         if (!failure || !state.isOpen()) return;
@@ -1054,7 +1050,7 @@
   function deleteBody(opts) {
     var what = opts.kind === 'season' ? 'the season' : (opts.kind === 'movie' ? 'the film' : 'this title');
     var files = opts.size ? ' and its ' + opts.size + ' of files' : ' and its files';
-    return 'This deletes ' + what + files + ". It can't be undone.";
+    return 'This deletes ' + what + files + ". It can’t be undone.";
   }
 
   /* opts: {kind: 'movie'|'season', size, showRk, started}, started being called once the
@@ -1088,7 +1084,7 @@
         }, function (err) {
           delete _busy[id];
           notSaved(detail, !!err && err.error === 'kept');
-          window.UIFeedback.error("Couldn't delete " + (title || 'the item') + '. ' + MM.api.messageOf(err, 'Try again.'));
+          window.UIFeedback.error("Couldn’t delete " + (title || 'the item') + '. ' + MM.api.messageOf(err, 'Try again.'));
           return false;
         });
     });
@@ -1108,7 +1104,7 @@
     var list = byId('season-delete-list');
     var title = byId('season-delete-title');
     var request = ++_seasonDeleteRequest;
-    if (!showRk) { list.textContent = "Couldn't load seasons."; return; }
+    if (!showRk) { list.textContent = "Couldn’t load seasons."; return; }
     seasonSkeleton(list, seasons || 2);
     MM.api.get('/api/show/' + encodeURIComponent(showRk) + '/seasons')
       .then(function (data) {

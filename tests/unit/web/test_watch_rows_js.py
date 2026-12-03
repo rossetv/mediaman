@@ -65,6 +65,10 @@ def test_arrows_home_and_end_move_along_a_row_and_down_goes_to_more_and_keep() -
     assert out["taken"] == [False, False, False]
 
 
+def test_up_and_down_pass_over_a_card_s_button_the_screen_does_not_draw() -> None:
+    assert _run("downPastUndrawn") == ["keep 1", "link 1"]
+
+
 def test_the_card_reached_with_end_stays_where_it_is_as_more_load_after_it() -> None:
     out = _run("steady")
     assert out["held"] == {"at": "link 8", "moved": 0, "snaps": False}

@@ -4,6 +4,8 @@
   --you-narrow: 440px;
   --you-wide: 880px;
   --you-wider: 1100px;
+  /* The top is thicker, so the bar's lit button behind it does not show through as a smear. */
+  --you-glass: linear-gradient(to bottom, var(--g-thick), transparent 96px), var(--g-regular);
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
@@ -57,7 +59,7 @@
   z-index: -1;
   inset: 0;
   border-radius: inherit;
-  background: var(--g-regular);
+  background: var(--you-glass);
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   border: 1px solid var(--g-edge);
@@ -94,7 +96,7 @@
 .you__frame-fill {
   border-inline-width: 0;
   border-radius: 20px 0 0 20px;
-  background: var(--g-regular);
+  background: var(--you-glass);
   -webkit-backdrop-filter: var(--g-filter);
   backdrop-filter: var(--g-filter);
   box-shadow: var(--g-inset);
@@ -108,7 +110,7 @@
   -webkit-user-select: none;
   user-select: none;
   display: grid;
-  grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(44px, 1fr);
   align-items: center;
   gap: 8px;
   min-height: 60px;
@@ -122,6 +124,8 @@
   font-weight: 600;
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   outline: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
@@ -246,10 +250,16 @@
   }
   .you__panel { padding: 1px 0 0; }
   .you__panel::before { border-width: 1px 0 0; }
+  /* A sheet that covers the page is solid: where blur is weak or missing, the page would read through it. */
+  .you__panel::before {
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
   /* The sheet slides; it does not fade. */
   .you__panel::before,
   .you__panel > * { opacity: 1; transition: none; }
-  /* A copy of the sheet's glass below it, so pulled up it shows no gap at its foot. */
+  /* A copy of the sheet below it, so pulled up it shows no gap at its foot. */
   .you__panel::after {
     content: "";
     position: absolute;
@@ -257,9 +267,7 @@
     right: 0;
     left: 0;
     height: 50vh;
-    background: var(--g-regular);
-    -webkit-backdrop-filter: var(--g-filter);
-    backdrop-filter: var(--g-filter);
+    background: var(--g-opaque);
     pointer-events: none;
   }
   .you__views { border-radius: 0; }

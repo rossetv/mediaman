@@ -89,6 +89,7 @@ from mediaman.services.infra.storage import unavailable_folder
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from mediaman.scanner.arr_dates import ArrDateCache
     from mediaman.services.arr.base import ArrClient
 
 logger = logging.getLogger(__name__)
@@ -257,50 +258,37 @@ def _settle_intent(
 def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> list[DeletionRow]:
     """Reconcile ``scheduled_actions`` rows left in the ``deleting`` state.
 
-    A row whose removal has no recorded outcome is reconciled too: the files it
-    was about to remove that are gone from their folder count as removed by it,
-    and one whose files are not those that were due is cancelled (_settle_intent).
+    Runs at the start of a live ``DeletionExecutor.execute`` pass (never under
+    dry-run) and at scheduler startup. Per row, by what is on disk:
 
-    Called at the start of a *live* DeletionExecutor.execute pass
-    (never under dry-run — a preview mutates nothing) and by the
-    scheduler on startup. For each row marked ``deleting`` we check
-    whether the item's tracked files are still on disk:
+    * No tracked files recorded, or any tracked file still present: reset to
+      ``pending`` so a later pass retries.
+    * An absent file outside the configured delete roots: mediaman could not
+      have removed it, so no "deleted N bytes" row is fabricated (it would
+      corrupt the audit trail and reclaimed-bytes stats). Reset to ``pending``
+      and log loudly.
+    * An absent file whose delete root is missing or empty: the media mount is
+      likely down and absence proves nothing. Reset to ``pending``. These two
+      cases look only at files not recorded as removed.
+    * An absent file not recorded as removed by this deletion (it may only have
+      moved): reset to ``pending`` and audit once that it waits for a scan.
+    * Every tracked file absent and recorded as removed: the removal finished
+      but its bookkeeping was never committed. Audit the recorded bytes and drop
+      the row; folders holding only artwork do not count as files. If a keep or
+      snooze was written over the row meanwhile, the keep stands: reset to
+      ``pending`` and the live pass books it.
 
-    * No tracked files recorded -> nothing proves the files are gone. Reset
-      to ``pending``; the live pass then waits for a scan to record them.
-    * Every tracked file absent, but one not recorded as removed by an
-      earlier pass of this deletion -> nothing proves mediaman removed it
-      (it may only have moved). Reset to ``pending`` and audit once that it
-      waits for a scan, as the live pass does.
-    * Every tracked file absent and recorded as removed -> the removal completed
-      but the follow-up bookkeeping was never committed. Convert to a normal
-      ``deleted`` cleanup: write the audit entry (crediting the recorded
-      bytes) and drop the row. Folders left holding only artwork do not
-      count as files. If a keep or snooze was written over the row during
-      the removal, the keep stands: reset
-      to ``pending``; the live pass then books what was removed.
-    * Files absent **but** one not recorded as removed was NOT within the
-      configured delete roots (an operator changed ``MEDIAMAN_DELETE_ROOTS`` between
-      the crash and restart, or the path was always bogus) -> mediaman
-      could never have deleted it, so we must NOT fabricate a "deleted N
-      bytes" audit row (that would corrupt the audit trail and the
-      reclaimed-bytes stats — a security surface). Reset to ``pending``
-      and log loudly instead.
-    * Files absent **but** their delete root is missing or empty -> the
-      media mount is likely down, so the absence proves nothing. Reset to
-      ``pending``. Only files not recorded as removed are looked at.
-    * Any tracked file present -> the removal never ran or did not finish.
-      Reset to ``pending`` so the next normal run retries cleanly.
+    Before any of that, a row whose removal has no recorded outcome counts files
+    gone from their folder as removed by it, and is cancelled if its files are
+    not those that were due (_settle_intent).
 
-    With *book* False a row that would be booked goes back to ``pending``
-    with its record kept, so the next live pass books it and unmonitors it
-    in Radarr/Sonarr; the scheduler recovers this way at startup, with no
-    clients to unmonitor through.
+    With *book* False a row that would be booked goes back to ``pending`` with
+    its record kept, so the next live pass books it and unmonitors it in
+    Radarr/Sonarr; startup recovery has no clients to unmonitor through.
 
-    Idempotent; safe to call on every startup. Does not itself delete
-    any files — purely a state reconciliation. Each row is committed before
-    the next row's disk checks, so a hung mount never holds the write lock.
-    Returns the rows booked as deleted.
+    Idempotent and deletes no files. Each row is committed before the next
+    row's disk checks, so a hung mount never holds the write lock. Returns the
+    rows booked as deleted.
     """
     booked: list[DeletionRow] = []
     rows = repository.fetch_stuck_deletions(conn)
@@ -460,13 +448,11 @@ def _delete_files_on_disk(
         conn.commit()
         return None
     except FileNotFoundError as exc:
-        # The file vanished between fetch and rm — likely
-        # deleted out-of-band. The standard recovery path
-        # (recover_stuck_deletions sees file absent → marks
-        # deleted) handles this cleanly on the next run, so
-        # leave the row in 'deleting' state. Treated as
-        # transient because the action row itself is still
-        # valid and a future run will reconcile it.
+        # The file vanished between fetch and rm, maybe deleted
+        # out-of-band. Leave the row in 'deleting' for the next
+        # run's recover_stuck_deletions: it books the deletion
+        # only once _settle_intent has recorded the files as
+        # removed, and otherwise resets the row or cancels it.
         logger.info(
             "engine.delete.file_missing id=%s path=%r — "
             "leaving row in 'deleting' state; next run will "
@@ -671,7 +657,7 @@ def _unmonitor_movie(row: DeletionRow, client: ArrClient) -> int | str:
     if not entry or not isinstance(entry.get("id"), int):
         return _no_entry(True)
     if entry.get("tmdbId") != tmdb_id:
-        return "Radarr's entry is a different movie (TMDB id differs)"
+        return "Radarr’s entry is a different movie (TMDB id differs)"
     index = build_arr_index([entry], [])
     radarr_id = next(
         (
@@ -682,14 +668,14 @@ def _unmonitor_movie(row: DeletionRow, client: ArrClient) -> int | str:
         None,
     )
     if radarr_id is None:
-        return "Radarr's folder for this movie is not the one Plex used"
+        return "Radarr’s folder for this movie is not the one Plex used"
     # A second copy (a 4K library, say) can share the id and the folder name;
     # unmonitoring its entry would stop Radarr upgrading the copy that was kept.
     movie_file = entry.get("movieFile")
     if movie_file is not None or entry.get("hasFile"):
         key = _arr_file_key(movie_file)
         if key is None or key not in _removed_file_keys(row):
-            return "Radarr's file for this movie is not one mediaman deleted"
+            return "Radarr’s file for this movie is not one mediaman deleted"
     client.unmonitor_movie(radarr_id)
     return radarr_id
 
@@ -701,14 +687,14 @@ def _unmonitor_season(row: DeletionRow, client: ArrClient) -> int | str:
         return "Plex has no TVDB id for this show"
     season = row.season_number
     if season is None:
-        return "mediaman does not know this season's number"
+        return "mediaman does not know this season’s number"
     series = _lookup_entry(
         row.sonarr_id, client.get_series_by_id, client.get_series_by_tvdb, tvdb_id
     )
     if not series or not isinstance(series.get("id"), int):
         return _no_entry(False)
     if series.get("tvdbId") != tvdb_id:
-        return "Sonarr's entry is a different show (TVDB id differs)"
+        return "Sonarr’s entry is a different show (TVDB id differs)"
     index = build_arr_index([], [series])
     ref = index.series.get(tvdb_id)
     if ref is None or season not in ref.seasons:
@@ -727,7 +713,7 @@ def _unmonitor_season(row: DeletionRow, client: ArrClient) -> int | str:
         None,
     )
     if sonarr_id is None:
-        return "Sonarr's folder for this show is not the one Plex used"
+        return "Sonarr’s folder for this show is not the one Plex used"
     # Sonarr still lists the removed files until its own rescan; any other
     # file in the season is a copy that was kept.
     removed = _removed_file_keys(row)
@@ -782,6 +768,28 @@ def _not_unmonitored(row: DeletionRow, reason: str) -> str:
     )
 
 
+def _not_told_yet(row: DeletionRow) -> str:
+    service = _service(row)
+    return (
+        f"Not unmonitored in {service} yet: {row.title} — {service} cannot be used now; "
+        "it may download it again until it is told"
+    )
+
+
+def _warned_not_told(conn: sqlite3.Connection, row: DeletionRow) -> bool:
+    """Return True if History warned that *row*'s service was not told of its deletion.
+
+    Matched by action alone, not its wording: while the mark waits, that warning is the
+    only ``unmonitor_skipped`` its deletion gets.
+    """
+    found = conn.execute(
+        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND id > ? "
+        "AND action = 'unmonitor_skipped' LIMIT 1",
+        (row.media_item_id, row.id),
+    ).fetchone()
+    return found is not None
+
+
 def _on_disk_again(row: DeletionRow) -> bool:
     paths = row.removed_paths.union(tracked_paths(row) or [])
     return any(os.path.lexists(path) for path in paths)
@@ -809,12 +817,14 @@ def _entry_to_rescan(row: DeletionRow, client: ArrClient) -> int | None:
 class _Told(NamedTuple):
     """What became of a booked deletion's mark: the entry left to rescan, and what to audit.
 
-    With *keep* the mark stays as it is, for the next call to try again.
+    With *keep* the mark stays as it is, for the next call to try again. *unlisted*
+    is set when the service answered that it has no entry for the title.
     """
 
     rescan_id: int | None = None
     note: str | None = None
     keep: bool = False
+    unlisted: bool = False
 
 
 def _tell(
@@ -833,11 +843,7 @@ def _tell(
     left = f"Left monitored in {service}: {row.title}"
     if _on_disk_again(row):
         return _Told(note=f"{left} — a copy of it is on disk again")
-    later = _Told(
-        note=f"Not unmonitored in {service} yet: {row.title} — {service} cannot be used now; "
-        "it may download it again until it is told",
-        keep=True,
-    )
+    later = _Told(note=_not_told_yet(row), keep=True)
     if client is None or service in turn.unusable:
         return later
     began = monotonic()
@@ -858,6 +864,8 @@ def _tell(
         turn.note_no_answer(service, exc, began)
         turn.unanswered.add(row.id)
         return later
+    if outcome is None:
+        return _Told(unlisted=True)
     return _Told(rescan_id=outcome) if isinstance(outcome, int) else _Told(note=outcome)
 
 
@@ -874,12 +882,13 @@ def _drop_old_marks(
         client = radarr_client if row.media_type == "movie" else sonarr_client
         if client is None and service not in turn.unusable:
             continue
+        # Said alike whether it was asked and gave no answer, or never asked (dry run, app off).
         waited = f"within {_MARK_MAX_AGE.days} days of its deletion"
         note = (
-            f"Not rescanned in {service}: {row.title} — {service} could not be asked to {waited}; "
+            f"Not rescanned in {service}: {row.title} — {service} was not asked to rescan {waited}; "
             "it may still list the deleted files"
             if rescan
-            else f"Left monitored in {service}: {row.title} — {service} could not be told "
+            else f"Left monitored in {service}: {row.title} — {service} was not told "
             f"{waited}, so it may download it again"
         )
         logger.warning("engine.delete.mark_dropped media_id=%s — %s", row.media_item_id, note)
@@ -945,6 +954,23 @@ def unmonitor_deleted(
                 news = finish_unmonitor(conn, row.id)
             if news and told.note is not None:
                 log_audit(conn, row.media_item_id, "unmonitor_skipped", told.note)
+            # History said it may download it again; say it no longer can, once the service said so.
+            elif (
+                news
+                and (told.rescan_id is not None or told.unlisted)
+                and _warned_not_told(conn, row)
+            ):
+                service = _service(row)
+                if told.unlisted:
+                    action = "delete_unlisted"
+                    detail = (
+                        f"Not monitored in {service}: {row.title} — once it answered, it no "
+                        "longer listed it, so it will not download it again"
+                    )
+                else:
+                    action = "delete_unmonitored"
+                    detail = f"Unmonitored in {service}: {row.title} — once it answered"
+                log_audit(conn, row.media_item_id, action, detail)
 
 
 def rescan_deleted(
@@ -1256,6 +1282,7 @@ class DeletionExecutor:
         inactivity_days: int = 30,
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
+        unusable_arrs: Collection[str] = (),
     ) -> None:
         self._conn = conn
         self._dry_run = dry_run
@@ -1270,10 +1297,14 @@ class DeletionExecutor:
         # The titles of the libraries Plex does not list now.
         self._gone_titles: list[_Title] = []
         self._unreadable_limits: Collection[str] = ()
+        # The scan's Radarr/Sonarr dates, which say whose date it could not read.
+        self._arr_dates: ArrDateCache | None = None
         # The titles of those libraries.
         self._limit_titles: list[_Title] = []
         # The files held for titles removed from the library: True by a keep, False by a watch.
         self._held_files: dict[str, bool] = {}
+        # Radarr/Sonarr set up but not to be used, so their titles stay marked.
+        self._unusable_arrs = frozenset(unusable_arrs)
         self._turn = ArrTurn()
 
     def execute(
@@ -1282,6 +1313,7 @@ class DeletionExecutor:
         unread_libraries: Collection[str] = (),
         gone_libraries: Collection[int] = (),
         unreadable_limits: Collection[str] = (),
+        arr_dates: ArrDateCache | None = None,
     ) -> DeletionResult:
         """Run the deletion pass; the items of *unread_libraries* (Plex ids) wait.
 
@@ -1290,7 +1322,9 @@ class DeletionExecutor:
         that Plex does not list: while their items are stored, what keeps them
         has not come to it. And one with a file that a keep or a late watch of a
         title removed from the library still holds: a title listed with that file
-        may be one the keep or the watch is never given to.
+        may be one the keep or the watch is never given to. And one whose
+        Radarr/Sonarr date *arr_dates* could not read: it may have a new episode
+        since it was scheduled.
 
         Returns a dict with ``deleted`` count and ``reclaimed_bytes``
         total. Cleans up expired snoozes before returning unless
@@ -1312,11 +1346,12 @@ class DeletionExecutor:
         self._gone_libraries = {str(library) for library in gone_libraries}
         self._gone_titles = self._titles_of(gone_libraries)
         self._unreadable_limits = unreadable_limits
+        self._arr_dates = arr_dates
         self._limit_titles = self._titles_of(
             int(library) for library in unreadable_limits if library.isdecimal()
         )
         self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
-        self._turn = ArrTurn()
+        self._turn = ArrTurn(unusable=set(self._unusable_arrs))
         rows = self._recover_then_fetch_pending(now)
         if self._dry_run:
             self._preview(rows, now)
@@ -1455,6 +1490,7 @@ class DeletionExecutor:
         """
         return (
             row.library_id in self._unread_libraries
+            or self._date_unknown(row)
             or self._waits_for_limit(row)
             or bool(self._gone_twins(row))
             or self._is_file_held(row)
@@ -1473,6 +1509,11 @@ class DeletionExecutor:
             return []
         under = fetch_due_deletions_under(self._conn, row.media_item_id, path, now_iso)
         return [other for other in under if self._must_wait(other)]
+
+    def _date_unknown(self, row: DeletionRow) -> bool:
+        return self._arr_dates is not None and self._arr_dates.date_unknown(
+            row.file_path or "", movie=row.media_type == "movie"
+        )
 
     def _is_file_held(self, row: DeletionRow) -> bool:
         return self._held_by(row) is not None
@@ -1510,6 +1551,11 @@ class DeletionExecutor:
 
     def _why_it_waits(self, row: DeletionRow) -> str:
         """Say which title or library Plex does not list holds *row* back, and for how long."""
+        if self._date_unknown(row):
+            return (
+                "its Radarr/Sonarr date could not be read in this scan; the deletion waits for "
+                "a scan that reads it"
+            )
         if self._waits_for_limit(row):
             return (
                 f"it is, or may be, of a {_UNREADABLE_LIMIT}; the deletion waits until that is "
@@ -1635,30 +1681,24 @@ class DeletionExecutor:
     ) -> tuple[list[DeletionRow], int]:
         """Delete a single eligible row's files; return the rows closed as deleted and bytes freed.
 
-        Parks a row with an empty/NULL ``file_path`` instead of cycling it
-        forever between 'deleting' and 'pending': with no path the checks for
-        other media held under it cannot run, so such a row would livelock
-        invisibly. Write a permanent-failure audit and drop
-        the action so the operator can see it and it cannot re-enter.
+        A row with an empty ``file_path`` is parked (permanent-failure audit, action
+        dropped): without a path the checks for other media held under it cannot
+        run, so it would livelock between 'deleting' and 'pending'.
 
-        Two-phase delete: the row is claimed as 'deleting' and committed
-        BEFORE the file is removed. If we crash between that commit and the
-        rm, the next run's recover_stuck_deletions() can inspect the row and
-        decide whether the file is still there (reset to pending) or already
-        gone (mark deleted).
+        Two-phase: the row is claimed as 'deleting' and committed BEFORE any file
+        goes, so a crash in between is settled by recover_stuck_deletions(). The
+        claim also records the files about to go, to tell a removal with no
+        recorded outcome from a new copy put there since.
 
-        Only the tracked files go, with their sidecars and the folders left
-        bare. A row whose files are not recorded yet waits for a scan, and a
-        row with a tracked file missing (moved since the scan) stays pending:
-        it is never booked deleted while its media may still be elsewhere.
+        Only the tracked files go, with their sidecars and the folders left bare.
+        A row whose files are not recorded yet waits for a scan, and one with a
+        tracked file missing (moved since the scan) stays pending: it is never
+        booked deleted while its media may still be elsewhere.
 
-        The claim's own commit also names the files about to go, so a removal
-        whose outcome is never recorded is told from a new copy put there since.
-
-        Due rows of other items stored at or under the path are claimed in
-        the same transaction and their tracked files removed with this row's;
-        each closes once all its own files are gone. They go back to pending
-        if the removal fails, or if a keep or clear made after the claim stops it.
+        Due rows of other items stored at or under the path are claimed in the
+        same transaction and their files removed too; each closes once all its own
+        files are gone. They go back to pending if the removal fails or a keep or
+        clear made after the claim stops it.
         """
         # Read the disk before the claim opens a write transaction, so a hung
         # mount cannot hold the database lock.
@@ -1967,6 +2007,7 @@ class DeletionExecutor:
         )
         if (
             row.library_id not in self._unread_libraries
+            or self._date_unknown(row)
             or self._waits_for_limit(row)
             or self._waits_for_library(row)
         ):

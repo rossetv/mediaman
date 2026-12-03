@@ -12,25 +12,41 @@
 .tvt-art.is-in img { opacity: 1; }
 .tvt-art:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
   background: linear-gradient(90deg, rgba(0, 0, 0, .92), rgba(0, 0, 0, .66) 46%, rgba(0, 0, 0, .18) 82%), linear-gradient(0deg, #000, rgba(0, 0, 0, 0) 45%); }
+/* With no art the title's tint shows through a shade no darker than Home's hero, and a poster stands
+   in where the hero's would be. */
+.tvt-art.is-none:after { background: linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 42%, rgba(0, 0, 0, 0) 72%),
+    linear-gradient(0deg, #000 0%, rgba(0, 0, 0, .7) 40%, rgba(0, 0, 0, 0) 70%); }
+.tvt-blank { display: none; position: absolute; left: 1510px; top: 150px; width: 260px; height: 390px; border-radius: 18px; overflow: hidden; }
+.tvt-art.is-none ~ .tvt-page .tvt-blank { display: block; }
 .tvt-art.is-calm { background: #000; background: radial-gradient(circle at 20% 10%, #1b2a44, #000 70%); }
 
 /* ── the page: the words, the buttons, then the rows ── */
 
 .tvt-page { position: absolute; left: 0; top: 0; width: 1920px; padding-bottom: 54px;
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
-.tvt-head { position: relative; min-height: 560px; padding: 160px 96px 0; width: 1500px;
+/* As far under the top bar as the bar is under the screen's top. */
+.tvt-head { position: relative; min-height: 560px; padding: 184px 96px 0; width: 1500px;
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1);
   -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 /* A head that replaces the waiting one appears in place, with no rise. */
 .tvt-head.is-set { -webkit-animation: none; animation: none; }
+/* Nothing under its buttons: the words sit at the screen's foot, 96 px clear of it as of the left. */
+.tvt-page.is-bare { top: auto; bottom: 0; padding-bottom: 80px; }
+.tvt-page.is-bare .tvt-head { min-height: 0; padding-top: 0; }
+/* A head that moves between the top and the foot rises into its place. */
+.tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
+.tvt-page.is-bare .tvt-blank { top: auto; bottom: 16px; }
 /* Moved up, the head dims, and the veil hides all of it under the top bar: nothing reads behind Back
    or the logo. Its rise holds only its start (backwards): one that held its end would hold it at full. */
 .tvt-page.is-deep .tvt-head, .tvt-page.is-deep .tvt-who { opacity: .3; }
+/* Moved up, the kicker would show cut at the veil's edge; the page is under the bar before a fade could end. */
+.tvt-page.is-deep .tvt-kick { opacity: 0; -webkit-transition-duration: 0s; transition-duration: 0s; }
 .tvt-veil { position: absolute; left: 0; top: 0; width: 1920px; height: 148px; pointer-events: none; opacity: 0;
   background: linear-gradient(#000 0, #000 134px, rgba(0, 0, 0, 0));
   -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
 .tvt-page.is-deep ~ .tvt-veil { opacity: 1; }
-.tvt-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86); }
+.tvt-kick { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(255, 255, 255, .86);
+  -webkit-transition: opacity .25s; transition: opacity .25s; }
 .tvt-name { max-width: 1250px; margin: 14px 0 8px; padding-bottom: .08em; font-size: 84px; line-height: 1.04; font-weight: 700; letter-spacing: -.02em;
   max-height: 2.16em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-wrap: break-word; }
 .tvt-name.is-long { font-size: 64px; }
@@ -54,6 +70,7 @@
 .tvt-btn.is-pri { background: rgba(255, 255, 255, .92); color: #000; }
 .tvt-btn small { margin-left: 12px; font-size: 24px; font-weight: 500; opacity: .75; }
 .tva .tvt-btn.is-f { background: #fff; color: #000; }
+.tva .tvt-btn.is-busy { opacity: .7; }
 .tvt-state { display: inline-block; height: 84px; line-height: 84px; padding: 0 36px; margin: 0 22px 16px 0; border-radius: 980px; font-size: 28px; font-weight: 600;
   color: #a6d2ff; background: rgba(41, 151, 255, .18); }
 .tvt-fail p { margin: 0; font-size: 32px; color: rgba(255, 255, 255, .86); max-width: 1000px; }
@@ -114,6 +131,8 @@
 .tva .tvt-card.is-f { box-shadow: none; z-index: 2; -webkit-transform: scale(1.08); transform: scale(1.08); }
 .tva .tvt-card.is-f .tvt-pic { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
 .tva .tvt-card.is-face.is-f { -webkit-transform: none; transform: none; }
+/* As on Home, grown less than a poster. */
+.tva .tvt-card.is-wide.is-f { -webkit-transform: scale(1.04); transform: scale(1.04); }
 .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: scale(1.1); transform: scale(1.1); }
 .tvt-card.is-face .tvt-pic { -webkit-transition: -webkit-transform .2s cubic-bezier(.2, .8, .2, 1); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
 .tvt-card:before { content: ''; position: absolute; left: 6%; right: 6%; top: 30px; height: 300px; border-radius: 14px; opacity: 0;
@@ -185,7 +204,7 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 
 @media (prefers-reduced-motion: reduce) {
   .tvt-page, .tvt-track { -webkit-transition: none; transition: none; }
-  .tvt-head, .tvt-who { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
-  .tva .tvt-card.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
+  .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
+  .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }
 }

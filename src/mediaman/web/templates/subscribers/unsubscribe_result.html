@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "_share.html" as share %}
 
-{% block title %}Unsubscribe · Mediaman{% endblock %}
+{% block title %}Unsubscribe · mediaman{% endblock %}
 
 {% block head %}<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">{% endblock %}
 
@@ -14,6 +14,6 @@
 {% elif success %}
 {{ share.notice("good", "Unsubscribed", message, "You can close this page.") }}
 {% else %}
-{{ share.notice("broken", "Could not unsubscribe", message, "The link in the latest mail will work.") }}
+{{ share.notice("broken", "Couldn’t unsubscribe", message, "The link in the latest email will work.") }}
 {% endif %}
 {% endblock %}

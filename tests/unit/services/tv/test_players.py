@@ -345,3 +345,74 @@ def test_signing_out_everywhere_ends_the_persons_plays_alone(players):
     assert players.drain() == []
     players.end_plays_of("amy")
     assert players.drain() == [Left("amy", "stream", None, 0, True, AMY)]
+
+
+def test_a_subtitle_swapped_in_place_changes_the_play_and_queues_a_load_its_tv_acks(players):
+    play = _start(players)
+
+    sent = players.retrack(TV, play.id, "stream", Choice(subtitle="33"), {"subtitle": "33"})
+
+    now = players.current(TV)
+    assert (now.id, now.choice.subtitle, now.tracks) == (play.id, "33", {"subtitle": "33"})
+    assert _poll(players)[1] == [{"id": sent, "kind": "load"}]
+
+
+@pytest.mark.parametrize("race", ["new_play", "new_stream"])
+def test_a_subtitle_swap_that_races_a_new_start_leaves_what_now_plays_alone(players, race):
+    first = _start(players)
+    if race == "new_play":
+        second = _play()
+        players.begin(TV, second, over=first.id)
+        players.loaded(TV, second.id, stream_id="other", url="/other", tracks={"subtitle": "31"})
+    else:
+        players.loaded(TV, first.id, stream_id="other", url="/other", tracks={"subtitle": "31"})
+
+    with pytest.raises(Stale):
+        players.retrack(TV, first.id, "stream", Choice(subtitle="33"), {"subtitle": "33"})
+
+    now = players.current(TV)
+    assert (now.choice.subtitle, now.tracks) == (None, {"subtitle": "31"})
+
+
+def _again(players, was, start_s, key="101") -> Play:
+    """Start *was*'s title again over it from *start_s*, as the TV's ask does; never loaded."""
+    play = _play(key=key)
+    play.start_s = start_s
+    players.begin(TV, play, over=was.id, pressed=False)
+    assert players.loaded(TV, play.id, stream_id="again", url="/again", tracks={})
+    players.drain()
+    return play
+
+
+@pytest.mark.parametrize("ends", ["stop", "tv_gone"])
+def test_a_start_again_that_never_loads_still_leaves_the_place_it_began_from(players, clock, ends):
+    first = _start(players)
+    _poll(players, _report(first, position=591))
+    again = _again(players, first, 591)
+    _again(players, again, 591)
+    if ends == "stop":
+        players.stop(TV)
+    else:
+        clock.now += HOLD_SECONDS + 1
+        players.holds(TV, "")
+    assert [left.position_s for left in players.drain()] == [591]
+
+
+def test_a_start_again_from_a_seek_not_yet_taken_leaves_where_the_seek_was_to(players):
+    first = _start(players)
+    _poll(players, _report(first, position=20))
+    players.send(TV, "seek", first.id, position_s=591)
+    _again(players, first, 591)
+    players.stop(TV)
+    assert [left.position_s for left in players.drain()] == [591]
+
+
+@pytest.mark.parametrize("how", ["never_placed", "from_the_top", "other_title"])
+def test_a_start_from_no_known_place_leaves_none(players, how):
+    first = _start(players)
+    if how != "never_placed":
+        _poll(players, _report(first, position=591))
+    start_s, key = {"never_placed": (0, "101"), "from_the_top": (0, "101")}.get(how, (591, "202"))
+    _again(players, first, start_s, key=key)
+    players.stop(TV)
+    assert [left.position_s for left in players.drain()] == [None]

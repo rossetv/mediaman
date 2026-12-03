@@ -10,7 +10,7 @@ const { makeDocument, click, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
-async function loaded() {
+async function loaded(extra, answer) {
   const doc = makeDocument();
   const create = doc.createElement;
   doc.createElement = (tag) => {
@@ -26,8 +26,16 @@ async function loaded() {
   const tv = { id: 7, name: 'TV', kind: 'page', on: true, play: null };
   async function call(method, url, body) {
     calls.push([method, url, body || null]);
+    const told = answer && answer(method, url, body);
+    if (told) return told.refuse ? Promise.reject(told.refuse) : told;
     if (url.split('?')[0] === '/api/tvs') return { tvs: tv.paired ? [tv] : [] };
     if (url === '/api/tvs/pair') { tv.paired = true; return { tv }; }
+    if (url === '/api/cast/stream') {
+      return {
+        stream_id: 'st1', url: '/api/cast/t/index.m3u8', master_url: '/api/cast/t/master.m3u8', duration_s: 60,
+        subtitle: '35', subtitle_vtt: '/api/cast/t/subtitles/35.vtt', text_subtitles: ['35'], text_subtitles_windowed: ['35'],
+      };
+    }
     return { tv };
   }
   const win = {
@@ -48,8 +56,10 @@ async function loaded() {
   const ctx = vm.createContext({
     window: win, document: doc, URL, Promise, AbortController,
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    ...extra,
   });
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'watch/another-copy.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/play-on.js'), 'utf8'), ctx);
   await settle();
   const open = async () => {
@@ -60,8 +70,8 @@ async function loaded() {
   return { win, doc, calls, open };
 }
 
-async function paired() {
-  const { doc, calls, open } = await loaded();
+async function paired(answer) {
+  const { doc, calls, open, win } = await loaded({}, answer);
   await open();
   const $ = (sel) => doc.querySelector('.play-on ' + sel);
   click(doc, $('[data-key="pair"]'));
@@ -70,10 +80,128 @@ async function paired() {
   code.value = '482916';
   code.listeners.input.forEach((fn) => fn({ target: code }));
   await settle();
-  return { doc, $, calls };
+  return { doc, $, calls, win };
+}
+
+/* What a person reads under the TV's row, and the buttons there. */
+function said($) {
+  const box = $('.play-on__say');
+  return box && { text: box.textContent, buttons: box.querySelectorAll('button').map((b) => b.textContent) };
 }
 
 const scenarios = {
+  // A TV refused a file that cannot play: the swap is offered, a press starts it with nothing asked
+  // first, its steps are said where the refusal was, and Play starts the title again at the end.
+  async swap() {
+    let state = { step: null, reason: null, tried: false };
+    const { $, calls, doc } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST' && !state.on) return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return state;
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    const enter = () => (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    enter();
+    await settle();
+    const out = { offered: said($) };
+    state = { step: 'looking', reason: null, tried: true };
+    click(doc, $('[data-key="another"]'));
+    await settle();
+    out.pressed = said($);
+    out.posts = calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).map((c) => c[1]);
+    return out;
+  },
+  // A refusal of a title whose swap is done already offers another copy; it is not the new one.
+  async swapAgain() {
+    const { $, doc, calls } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST') return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return { step: 'done', reason: null, tried: true };
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    return { said: said($), posts: calls.filter((c) => c[0] === 'POST' && c[1].startsWith('/api/watch/another-copy/')).length };
+  },
+  // The swap's first answer is slow: no offer is drawn before it, and a title that cannot be swapped never shows one.
+  async swapBeforeAnswer() {
+    let answer;
+    const first = new Promise((resolve) => { answer = resolve; });
+    const { $, doc, calls } = await paired((method, url) => {
+      if (url === '/api/tvs/7/play' && method === 'POST') return { refuse: { status: 422, error: 'unplayable_dolby_vision_5' } };
+      if (url.startsWith('/api/watch/another-copy/')) return first;
+      return null;
+    });
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    const waiting = said($);
+    answer({ step: 'not_in_arr', reason: null, tried: false });
+    await settle();
+    return { waiting, answered: said($) };
+  },
+  // A way started where no player is asks for its stream while the title's page is read, and
+  // the stream of a page that never comes is stopped.
+  async alone() {
+    const out = {};
+    for (const comes of [true, false]) {
+      let arrive;
+      const page = new Promise((resolve) => { arrive = resolve; });
+      const player = { 'data-item': JSON.stringify({ rating_key: '9001', title: 'Film' }), 'data-start-s': '0' };
+      const { win, doc, calls } = await loaded({
+        fetch: () => page.then(() => ({ text: () => Promise.resolve(comes ? JSON.stringify(player) : 'null') })),
+        DOMParser: class { parseFromString(html) { const at = JSON.parse(html); return { getElementById: () => at && { getAttribute: (n) => (n in at ? at[n] : null) } }; } },
+      });
+      win.crypto = { getRandomValues: (a) => a.fill(1) };
+      win.location.origin = 'https://mediaman.test';
+      win.MM.playOn.register({
+        id: 'way', label: 'TV', icon: 'play-on-cast', available: () => true,
+        start: (what) => what.open().then(() => ({ name: 'TV', keep() {}, leave() {}, stop: () => Promise.resolve() })),
+      });
+      const btn = doc.body.appendChild(doc.createElement('button'));
+      win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0 }) });
+      await settle();
+      click(doc, doc.querySelector('.play-on [data-key="way"]'));
+      await settle();
+      const asked = calls.filter((c) => c[0] === 'POST').map((c) => c[1]);
+      arrive();
+      await settle();
+      out[comes ? 'comes' : 'never'] = { asked, stopped: calls.filter((c) => c[1] === '/api/watch/stream/st1/stop').length };
+    }
+    return out;
+  },
+  // A Chromecast started where no player is takes the stream's text subtitles as tracks.
+  async aloneTracks() {
+    const out = {};
+    for (const id of ['cast', 'airplay']) {
+      const player = { 'data-item': JSON.stringify({ rating_key: '9001', title: 'Film' }), 'data-start-s': '0' };
+      const { win, doc, calls } = await loaded({
+        fetch: () => Promise.resolve({ text: () => Promise.resolve(JSON.stringify(player)) }),
+        DOMParser: class { parseFromString(html) { const at = JSON.parse(html); return { getElementById: () => at && { getAttribute: (n) => (n in at ? at[n] : null) } }; } },
+      });
+      win.crypto = { getRandomValues: (a) => a.fill(1) };
+      win.location.origin = 'https://mediaman.test';
+      let opened = null;
+      win.MM.playOn.register({
+        id, label: 'TV', icon: 'play-on-cast', available: () => true,
+        start: (what) => what.open().then((stream) => { opened = stream; return { name: 'TV', keep() {}, leave() {}, stop: () => Promise.resolve() }; }),
+      });
+      const btn = doc.body.appendChild(doc.createElement('button'));
+      win.MM.playOn.open(btn, { what: () => ({ rating_key: '9001', position_s: 0, subtitle: '35' }) });
+      await settle();
+      click(doc, doc.querySelector('.play-on [data-key="' + id + '"]'));
+      await settle();
+      const asked = calls.filter((c) => c[1] === '/api/cast/stream').map((c) => c[2].text_tracks);
+      out[id] = { asked, windowed: opened && opened.text_subtitles_windowed, vtt: opened && opened.subtitle_vtt };
+    }
+    return out;
+  },
   // Only the open sheet tells the server a phone is near, so that it looks at the TVs more often.
   async asks() {
     const { win, calls, open } = await loaded();
@@ -83,6 +211,71 @@ const scenarios = {
     const before = gets();
     await open();
     return { before, open: gets().slice(before.length) };
+  },
+  // A TV refuses the audio or subtitles chosen: said as either, not as subtitles alone.
+  async tracksRefused() {
+    const { $ } = await paired((method, url) => (url === '/api/tvs/7/play' && method === 'POST' ? { refuse: { status: 409, error: 'track_unavailable' } } : null));
+    const name = $('[data-key="name"]');
+    name.value = 'Den';
+    name.listeners.input.forEach((fn) => fn({ target: name }));
+    (name.listeners.keydown || []).forEach((fn) => fn({ key: 'Enter', target: name, preventDefault() {}, stopPropagation() {} }));
+    await settle();
+    return said($);
+  },
+  // This device, chosen on a title's Play on while a TV is still starting it: the TV's start is
+  // stopped once it answers, and the title plays here.
+  async hereWhileStarting() {
+    let answer;
+    const { win, doc, calls } = await loaded({}, (method, url) => {
+      if (url.split('?')[0] === '/api/tvs') return { tvs: [{ id: 7, name: 'TV', kind: 'page', on: true, play: null }] };
+      if (url === '/api/tvs/7/play') return new Promise((resolve) => { answer = resolve; });
+      return null;
+    });
+    const btn = doc.body.appendChild(win.MM.playOn.button('/watch/play/9001'));
+    await settle();
+    click(doc, btn);
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="tv-7"]'));
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="here"]'));
+    await settle();
+    const before = win.location.href || null;
+    answer({ tv: { id: 7, name: 'TV', kind: 'page', on: true, play: { play_id: 'x1', rating_key: '9001', state: 'starting' } } });
+    await settle();
+    return { before, went: win.location.href || null, stopped: calls.filter((c) => c[1] === '/api/tvs/7/commands').map((c) => c[2]) };
+  },
+  // As above, with a TV that does not answer: it is said to be stopping at once, waited for a few
+  // seconds, then told to stop whatever it has begun, and the title plays here.
+  async hereWhileStartingSlow() {
+    const timers = [];
+    const toasts = [];
+    let stopped;
+    const { win, doc, calls } = await loaded({ setTimeout: (fn, ms) => timers.push({ fn, ms }) }, (method, url) => {
+      if (url.split('?')[0] === '/api/tvs') return { tvs: [{ id: 7, name: 'TV', kind: 'page', on: true, play: null }] };
+      if (url === '/api/tvs/7/play') return new Promise(() => {});
+      if (url === '/api/tvs/7/commands') return new Promise((resolve) => { stopped = resolve; });
+      return null;
+    });
+    win.UIFeedback = { toast: (t) => toasts.push(t), error: (t) => toasts.push(t) };
+    const btn = doc.body.appendChild(win.MM.playOn.button('/watch/play/9001'));
+    await settle();
+    click(doc, btn);
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="tv-7"]'));
+    await settle();
+    click(doc, doc.querySelector('.play-on [data-key="here"]'));
+    await settle();
+    const said = toasts.slice();
+    const commands = () => calls.filter((c) => c[1] === '/api/tvs/7/commands').map((c) => c[2]);
+    const before = { went: win.location.href || null, stopped: commands() };
+    // The longest wait set so far is the one for the TV's answer; the wait for it to be called off is shorter.
+    const capped = timers.filter((t) => t.ms <= 10000).map((t) => t.ms);
+    timers.filter((t) => t.ms <= 10000).forEach((t) => t.fn());
+    await settle();
+    const asked = { went: win.location.href || null, stopped: commands() };
+    if (stopped) stopped({ id: 1 });
+    await settle();
+    return { said, before, capped, asked, went: win.location.href || null };
   },
   async focus() {
     const { doc } = await paired();

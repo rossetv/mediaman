@@ -25,6 +25,7 @@ from starlette.responses import Response
 
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.downloads import strip
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.rate_limit import RateLimiter
@@ -40,7 +41,7 @@ from mediaman.web.routes.downloads_strip import api_downloads_strip
 from mediaman.web.routes.search import assist
 from mediaman.web.routes.search.download import _DownloadRequest, api_download
 from mediaman.web.routes.watch import pages
-from mediaman.web.routes.watch.another_copy_api import _Ask, get_another_copy
+from mediaman.web.routes.watch.another_copy_api import _Ask, another_copy_state, get_another_copy
 from mediaman.web.routes.watch.browse_api import (
     _KeepBody,
     _UnkeepBody,
@@ -88,6 +89,10 @@ _TMDB_PICTURE = re.compile(
 )
 _TMDB_PATH = re.compile(r"/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))")
 _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
+# The least width Plex sizes a picture to: a poster is drawn at most 260 px
+# wide on the TV's 1920 px screen, and an episode's still (thumb_url) on a card 420 px wide.
+_PLEX_POSTER_WIDTH = 300
+_PLEX_STILL_WIDTH = 600
 #: Keys whose value is a picture: one this TV cannot be given an address for is left out.
 _PICTURE_KEYS = frozenset(
     {
@@ -124,7 +129,7 @@ def _read[M: BaseModel](model: type[M]) -> Callable[[Request], Coroutine[Any, An
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
-        raise HTTPException(status_code=422, detail="Invalid body")
+        raise HTTPException(status_code=422, detail="That request couldn’t be read.")
 
     return read
 
@@ -160,14 +165,26 @@ def _tmdb_kind(size: str) -> str:
     return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= width)}"
 
 
-def _picture(request: Request, held: repo.Tv, value: str, *, named: bool) -> str | None:
-    """This TV's address of the picture *value* names; None for one it has no address for."""
+def _picture(
+    request: Request, held: repo.Tv, value: str, *, named: bool, still: bool = False
+) -> str | None:
+    """This TV's address of the picture *value* names, a *still* of an episode or not; None for
+    one it has no address for."""
     if (plex := _PLEX_PICTURE.fullmatch(value)) is not None:
         query = parse_qs(plex.group(2) or "")
         if "source" in query:
             return None
         kind = {None: "plex", "art": "plex-art"}.get(query.get("kind", [None])[0])
-        return tv_viewer.img_url(request, held, kind, plex.group(1)) if kind else None
+        if kind is None:
+            return None
+        address = tv_viewer.img_url(request, held, kind, plex.group(1))
+        if kind == "plex-art":
+            return address
+        asked = query.get("w", [""])[0]
+        least = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
+        # The web page's narrower width would blur on the TV's wider cards.
+        width = max(int(asked), least) if asked.isdigit() else least
+        return f"{address}&w={width}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
         return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
     if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
@@ -183,7 +200,7 @@ def _pictures(request: Request, held: repo.Tv, value: Any, key: str = "") -> Any
         return [_pictures(request, held, v, key) for v in value]
     if isinstance(value, str):
         named = key in _PICTURE_KEYS
-        shown = _picture(request, held, value, named=named)
+        shown = _picture(request, held, value, named=named, still=key == "thumb_url")
         if shown is not None or named:
             return shown
     return value
@@ -204,9 +221,16 @@ def _relay(request: Request, viewer: Viewer, answer: Response, **extra: Any) -> 
     return relayed
 
 
-# The states a title on its way is told in: those the title page says in the same words, as one.
-_SAID_AS = {"stuck": "needs_attention", "finding_copy": "searching"}
-_COMING = ("downloading", "importing", "queued", "needs_attention", "searching", "wanted")
+_COMING = (
+    "downloading",
+    "importing",
+    "queued",
+    "needs_attention",
+    "searching",
+    "stuck",
+    "finding_copy",
+    "wanted",
+)
 
 #: (state, percent) of each title the downloads strip holds, by its refs.
 Held = dict[str, tuple[str, int]]
@@ -276,7 +300,6 @@ def _coming(state: object, done: object) -> str | None:
         state == "downloading" and isinstance(done, int | float) and done >= 100
     ):
         state = "importing"
-    state = _SAID_AS.get(str(state), state)
     return state if state in _COMING else None
 
 
@@ -655,7 +678,8 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
     if answer.status_code == 409 and "show_unmonitored" in results:
         return "downloads_off"
     if answer.status_code == 409:
-        arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
+        with answer_within():
+            arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
         state, _pct = arr.state("movie" if body.media_type == "movie" else "show", body.tmdb_id)
         return "already_downloading" if state == "downloading" else "already_asked"
     if answer.status_code == 429:
@@ -672,7 +696,7 @@ def app_request(
     """Ask for a title to be downloaded, within the person's own limits."""
     if isinstance(viewer, Response):
         return viewer
-    answer = api_download(body, request, admin=viewer.username)
+    answer = api_download(body, request, username=viewer.username)
     outcome = _outcome(request, body, answer)
     if outcome == "queued":
         tv_viewer.audit(
@@ -693,12 +717,24 @@ def app_another_copy(
     viewer: _RequestsViewer,
     body: Annotated[_Ask, Depends(_read(_Ask))],
 ) -> Response:
-    """Swap the Dolby Vision copy of a title that cannot play for one without, as the person may
-    on Watch."""
+    """Swap the file of a title that cannot play for a copy that plays, as the person may on
+    Watch."""
     if isinstance(viewer, Response):
         return viewer
     answer = get_another_copy(request, rating_key, body, username=viewer.username)
-    error = _body(answer).get("error")
-    outcome = {200: "asked", 429: "rate_limited"}.get(answer.status_code, error or "refused")
+    told = _body(answer)
+    if answer.status_code == 200:
+        outcome = str(told.get("step"))
+    else:
+        outcome = "rate_limited" if answer.status_code == 429 else told.get("error") or "refused"
     tv_viewer.audit(request, viewer, "another_copy", rating_key=rating_key, outcome=outcome)
+    return _relay(request, viewer, answer)
+
+
+@router.get("/api/tv/device/app/another-copy/{rating_key}")
+def app_another_copy_state(request: Request, rating_key: str, viewer: _ReadsViewer) -> Response:
+    """Where the swap of a title is, as the person may see it on Watch."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = another_copy_state(request, rating_key, username=viewer.username)
     return _relay(request, viewer, answer)

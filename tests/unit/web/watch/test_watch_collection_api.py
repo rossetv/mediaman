@@ -171,7 +171,10 @@ def test_a_radarr_not_set_up_is_told_apart_from_one_that_does_not_answer(viewer,
 
 
 def test_a_film_is_the_card_discover_gives_it(viewer, tmdb):
-    tmdb["/trending/all/week"] = {"results": [{**_part(i), "media_type": "movie"} for i in (11,)]}
+    tmdb["/collection/77"]["parts"][0]["poster_path"] = "/p.jpg"
+    tmdb["/trending/all/week"] = {
+        "results": [{**_part(i), "media_type": "movie", "poster_path": "/p.jpg"} for i in (11,)]
+    }
     tmdb["/movie/popular"] = tmdb["/tv/popular"] = 500
 
     film = _ask(viewer)["films"][0]

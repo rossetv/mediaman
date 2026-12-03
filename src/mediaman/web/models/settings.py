@@ -13,7 +13,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
 from mediaman.scanner.runner import DAY_SETTING_RANGES
@@ -66,6 +73,10 @@ _DAY_SETTING_LABELS = {
 _DAY_SETTING_BOUNDS: dict[str, tuple[str, int, int]] = {
     key: (label, *DAY_SETTING_RANGES[key]) for key, label in _DAY_SETTING_LABELS.items()
 }
+
+
+# Keys once saved here and still sent by an older page; they are dropped, not refused.
+_RETIRED_KEYS = frozenset({"server_memory_gb", "server_cores"})
 
 
 class DiskThresholds(BaseModel):
@@ -134,10 +145,6 @@ class SettingsUpdate(BaseModel):
 
     # A read-only Docker socket proxy, for each app's CPU and memory on Activity. Optional.
     docker_proxy_url: Annotated[str | None, Field(max_length=_URL_MAX)] = None
-    # The server's size, for Activity: Plex gives its memory only as a share. Optional; empty
-    # leaves it unset.
-    server_memory_gb: Annotated[str | None, Field(max_length=16)] = None
-    server_cores: Annotated[str | None, Field(max_length=16)] = None
 
     mailgun_domain: Annotated[str | None, Field(max_length=_HOST_MAX)] = None
     mailgun_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
@@ -150,6 +157,8 @@ class SettingsUpdate(BaseModel):
     openai_web_search_enabled: bool | None = None
     # Allowlisted model identifier; validated by ``validate_openai_model``.
     openai_model: Annotated[str | None, Field(max_length=32)] = None
+    # The same allowlist, or "" for the main model.
+    openai_search_model: Annotated[str | None, Field(max_length=32)] = None
     ai_questions_per_day: int | None = None
     ai_everyone_per_day: int | None = None
 
@@ -217,26 +226,13 @@ class SettingsUpdate(BaseModel):
             return _validate_url(v)
         return v
 
-    @field_validator("server_memory_gb", "server_cores", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def validate_server_size(cls, v: object, info: ValidationInfo) -> object:
-        """A whole number of cores from 1 to 1024, or GB of memory from 1 to 4096; empty
-        unsets it."""
-        if v is None:
-            return v
-        text = str(v).strip()
-        if not text:
-            return ""
-        cores = info.field_name == "server_cores"
-        try:
-            n = int(text) if cores else float(text)
-        except ValueError:
-            n = 0
-        high = 1024 if cores else 4096
-        if not (1 <= n <= high):
-            what = "Server cores must be a whole number" if cores else "Server memory must be GB"
-            raise ValueError(f"{what} from 1 to {high}")
-        return str(n if cores else round(n, 1)).removesuffix(".0")
+    def drop_retired_keys(cls, data: object) -> object:
+        """A page open since before the server's size was read from Docker still sends it."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k not in _RETIRED_KEYS}
+        return data
 
     @field_validator(
         "plex_token",
@@ -297,7 +293,7 @@ class SettingsUpdate(BaseModel):
             validate_scan_time(v)
         return v
 
-    @field_validator("openai_model", mode="before")
+    @field_validator("openai_model", "openai_search_model", mode="before")
     @classmethod
     def validate_openai_model(cls, v: object) -> object:
         """Restrict ``openai_model`` to the allowlisted identifiers.
@@ -310,12 +306,12 @@ class SettingsUpdate(BaseModel):
         if v is None or v == "":
             return v
         if not isinstance(v, str):
-            raise ValueError("openai_model must be a string")
+            raise ValueError("the model must be a string")
         _reject_crlf(v)
         from mediaman.services.openai.client import OPENAI_MODELS
 
         if v not in OPENAI_MODELS:
-            raise ValueError(f"openai_model must be one of {list(OPENAI_MODELS)}")
+            raise ValueError(f"the model must be one of {list(OPENAI_MODELS)}")
         return v
 
     @field_validator("import_fix_folder", mode="before")
@@ -347,11 +343,9 @@ class SettingsUpdate(BaseModel):
             import zoneinfo
 
             zoneinfo.ZoneInfo(v)
-        except KeyError as exc:
-            # ZoneInfoNotFoundError is a subclass of KeyError; catching
-            # KeyError alone covers both the "zone not found" case and the
-            # underlying dict-lookup failure inside the zoneinfo machinery.
-            raise ValueError(f"scan_timezone {v!r} is not a valid IANA timezone") from exc
+        # A name too long for a file name fails with OSError, not "not found".
+        except (KeyError, ValueError, OSError) as exc:
+            raise ValueError("scan_timezone is not a valid IANA timezone") from exc
         return v
 
     @field_validator("library_sync_interval", mode="before")

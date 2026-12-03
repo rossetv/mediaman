@@ -120,8 +120,10 @@ class TestScanTrigger:
         client = authed_client(app, conn)
         # Insert a running scan row directly.
         start_scan_run(conn)
-        resp = client.post("/api/scan/trigger")
-        assert resp.json() == {"status": "already_running"}
+        body = client.post("/api/scan/trigger").json()
+        assert body["status"] == "already_running"
+        # How long it has run, so the page counts from the scan's own start.
+        assert 0 <= body["elapsed_seconds"] <= 5
 
     def test_trigger_crashed_run_eventually_releases(
         self, app_factory, authed_client, conn, db_path
@@ -209,7 +211,39 @@ class TestScanPlexFailure:
         assert body["status"] == "error"
         assert says in body["reason"]
         assert "sekret" not in body["reason"]
+
+    def test_a_reason_stored_in_earlier_words_is_told_in_today_s(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from mediaman.db import finish_scan_run, start_scan_run
+        from mediaman.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+
+        run_id = start_scan_run(conn)
+        finish_scan_run(
+            conn, run_id, "error", "saved settings could not be read — check the secret key"
+        )
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["reason"] == SCAN_FAILED_SETTINGS_UNREADABLE
         assert "log" not in body["reason"]
+
+
+class TestScanStatusRunning:
+    def test_a_running_scan_says_how_long_ago_it_began(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from datetime import datetime, timedelta
+
+        began = (datetime.now(UTC) - timedelta(seconds=95)).isoformat()
+        conn.execute(
+            "INSERT INTO scan_runs (started_at, status, heartbeat_at) VALUES (?, 'running', ?)",
+            (began, datetime.now(UTC).isoformat()),
+        )
+        conn.commit()
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["running"] is True
+        assert 95 <= body["elapsed_seconds"] <= 100
 
 
 class TestScanSkippedNoPlex:
@@ -244,6 +278,20 @@ class TestScanErrorStatus:
         assert body["status"] == "error"
         assert body["reason"]
         assert "sekret" not in body["reason"]
+
+    def test_a_reason_stored_in_earlier_words_is_told_in_today_s(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from mediaman.db import finish_scan_run, start_scan_run
+        from mediaman.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+
+        run_id = start_scan_run(conn)
+        finish_scan_run(
+            conn, run_id, "error", "saved settings could not be read — check the secret key"
+        )
+        client = authed_client(_app(app_factory, conn, db_path), conn)
+        body = client.get("/api/scan/status").json()
+        assert body["reason"] == SCAN_FAILED_SETTINGS_UNREADABLE
 
     @pytest.mark.parametrize(
         ("summary", "expected"),
@@ -334,8 +382,9 @@ class TestScanStatus:
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
         start_scan_run(conn)
-        resp = client.get("/api/scan/status")
-        assert resp.json() == {"running": True}
+        body = client.get("/api/scan/status").json()
+        assert body["running"] is True
+        assert 0 <= body["elapsed_seconds"] <= 5
 
 
 class TestClearScheduled:
@@ -459,7 +508,7 @@ class TestLibrarySync:
             resp = client.post("/api/library/sync")
         assert resp.status_code == 502
         assert resp.json()["ok"] is False
-        assert resp.json()["message"].startswith("Couldn't reach Plex")
+        assert resp.json()["message"].startswith("Couldn’t reach Plex")
 
     def test_library_sync_unauthorized_plex_returns_error(
         self, app_factory, authed_client, conn, db_path

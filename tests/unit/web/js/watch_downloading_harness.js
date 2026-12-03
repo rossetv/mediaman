@@ -98,6 +98,9 @@ function load(answers, opts = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  const icon = ctx.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.icon = icon;
   SOURCES.forEach((s) => s.runInContext(ctx));
   p.MM = ctx.MM;
   p.watch = ctx.MMWatch;
@@ -197,10 +200,12 @@ const scenarios = {
     const p = load([answer([
       item('Sized', { poster_url: '/api/poster/1?w=360', small_poster_url: '/api/poster/1?w=100' }),
       item('Older', { poster_url: '/api/poster/2?w=360' }),
+      item('Bare', { kind: 'show', poster_url: '' }),
     ])]);
     await p.step(10);
     const of = (t) => p.card(t).querySelectorAll('img').map((i) => [i.className, i.getAttribute('src')]);
-    return { sized: of('Sized'), older: of('Older') };
+    const standIn = (t) => { const n = p.card(t).querySelector('.dw__poster'); return [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')]; };
+    return { sized: of('Sized'), older: of('Older'), standIns: [standIn('Older'), standIn('Bare')] };
   },
   async live() {
     const p = load([answer([item('A', { percent: 40 })]), answer([item('A', { percent: 55, minutes_left: 9 })])]);
@@ -234,7 +239,7 @@ const scenarios = {
     const still = p.cards();
     await p.step(1500);
     const link = p.doc.querySelector('[data-row-id="recent"]').querySelector('a');
-    return { at, still, cards: p.cards(), recent: p.recent(), ref: link.getAttribute('data-title-ref'), heading: p.heading() };
+    return { at, still, cards: p.cards(), recent: p.recent(), ref: link.getAttribute('data-title-ref'), heading: p.heading(), picture: ['src', 'srcset'].map((a) => link.querySelector('img').getAttribute(a)) };
   },
   // The server tells of a finished one for a day; the row keeps its card for a minute.
   async dayLong() {
@@ -464,9 +469,9 @@ const scenarios = {
     const p = load([answer([item('A')]), answer([ready('A', 60)]), answer([item('A')]), answer([ready('A', 60)])]);
     await p.step(5010);
     const first = p.said();
-    await p.step(9000);
+    await p.step(30000); // a ready title is asked about only every 30 s
     const between = p.said();
-    await p.step(1500);
+    await p.step(5500);
     return { first, between, again: p.said() };
   },
   async readyAnew() {
@@ -570,7 +575,7 @@ const scenarios = {
     return {
       busy: await asksIn(answer([item('A')]), 30000), idle: await asksIn(answer([]), 60000),
       stuck: await asksIn(answer([item('A', { state: 'stuck' })]), 60000), refused: await asksIn(401, 300000),
-      failing: await asksIn(500, 600000),
+      failing: await asksIn(500, 600000), ready: await asksIn(answer([ready('B')]), 60000),
     };
   },
   async hidden() {

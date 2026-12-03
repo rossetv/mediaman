@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 
@@ -174,6 +175,7 @@ def test_fetches_past_the_slots_are_refused_and_slots_are_given_back(alice, plex
     plex.error = None
     assert _get(alice, 2).status_code == 200
 
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 0.01)
     slots.acquire()
     assert _get(alice, 3).status_code == 429
     slots.release()
@@ -184,8 +186,52 @@ def test_a_busy_moment_does_not_use_up_the_persons_limit(alice, monkeypatch):
     slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
     monkeypatch.setattr(preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 0.01)
     slots.acquire()
     assert _get(alice, 1).status_code == 429
     slots.release()
 
+    assert _get(alice, 1).status_code == 200
+
+
+def test_a_busy_slot_is_waited_for_and_a_frame_is_served_when_it_frees(alice, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 5.0)
+    slots.acquire()
+    threading.Timer(0.05, slots.release).start()
+
+    assert _get(alice, 1).status_code == 200
+
+
+def test_a_person_over_the_limit_is_refused_without_waiting_for_a_slot(alice, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
+    monkeypatch.setattr(preview_api, "_LIMITER", RateLimiter(1, 60, key="actor"))
+    assert _get(alice, 1).status_code == 200
+    slots.acquire()
+    waited = []
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 5.0)
+    real = slots.acquire
+    monkeypatch.setattr(
+        slots, "acquire", lambda *a, **k: waited.append(1) or real(*a, **k), raising=False
+    )
+
+    assert _get(alice, 2).status_code == 429
+    assert waited == []
+
+
+def test_waiters_past_the_cap_are_refused_at_once(alice, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(preview_api, "_FETCH_SLOTS", slots)
+    monkeypatch.setattr(preview_api, "_WAITERS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 0.3)
+    slots.acquire()
+    preview_api._WAITERS.acquire()
+
+    started = time.monotonic()
+    assert _get(alice, 1).status_code == 429
+    assert time.monotonic() - started < 0.25
+    preview_api._WAITERS.release()
+    slots.release()
     assert _get(alice, 1).status_code == 200

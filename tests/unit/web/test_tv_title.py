@@ -42,6 +42,26 @@ def test_a_busy_tv_asks_before_stopping_what_plays_and_plays_only_when_told() ->
     assert kept["dialog"] is None
 
 
+def test_home_and_a_title_ask_the_same_before_stopping_a_film_with_cancel_first() -> None:
+    out = _run("busyDialogs")
+    assert out["home"] == out["title"]
+    assert out["home"]["title"] == "Stop what is playing?"
+    assert "Dune" in out["home"]["text"] and "bob" in out["home"]["text"]
+    assert out["home"]["buttons"] == ["Cancel", "Play this"] and out["home"]["focused"] == "Cancel"
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(("on", "kept"), [("episode", "Episode 3"), ("button", "Download seasons")])
+def test_after_a_film_the_title_read_again_keeps_the_focus_on_what_it_was_on(
+    on: str, kept: str
+) -> None:
+    # Start over comes before everything else as the title is read again.
+    out = _run("titleAfterPlay", on)
+    assert out["reads"] == 2 and out["buttons"][1] == "Start over"
+    assert kept in out["focused"]
+    assert out["errors"] == []
+
+
 @pytest.mark.parametrize(
     ("how", "words"),
     [
@@ -279,6 +299,21 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
 
 
+def test_the_kicker_is_gone_as_the_page_moves_up_before_it_reaches_the_top_bar() -> None:
+    kick = style(".tvt-page.is-deep .tvt-kick", "tv-title.css")
+    assert kick["opacity"] == "0" and kick["transition-duration"] == "0s"
+
+
+@pytest.mark.parametrize(("how", "bare"), [("bare", True), ("cast", False)])
+def test_a_title_with_nothing_under_its_buttons_sits_at_the_foot_of_the_screen(how, bare) -> None:
+    out = _title("bare", how)
+    assert ("is-bare" in out["page"].split()) is bare
+    assert out["focus"]["text"].startswith("Resume") and out["errors"] == []
+    if bare:
+        page = style(".tvt-page.is-bare", "tv-title.css")
+        assert page["top"] == "auto" and page["bottom"] == "0"
+
+
 TITLE_HARNESS = Path(__file__).parent / "js" / "tv_title_harness.js"
 
 
@@ -356,9 +391,41 @@ def test_a_keep_answered_after_the_focus_moved_off_it_leaves_the_focus_where_it_
     assert stayed["after"] == {"text": "Undo keep season 1", "shown": True}
 
 
+def test_the_seasons_beside_the_one_rested_on_are_asked_ahead_and_drawn_at_once() -> None:
+    out = _title("seasonAhead")
+    # [season 2, season 3] asked so far.
+    assert (out["opened"], out["rested"], out["passing"]) == ([0, 0], [1, 0], [1, 0])
+    assert out["moved"] == {
+        "asked": [1, 1],
+        "eps": ["Episode 1", "Episode 2"],
+        "on": "Season 2",
+    }
+    assert out["errors"] == []
+
+
+def test_a_season_chosen_while_it_is_asked_ahead_is_not_asked_twice() -> None:
+    out = _title("aheadChosen", "ok")
+    assert out["waiting"] == "Loading the episodes…" and out["asked"] == 1
+    assert out["eps"] == ["Episode 1", "Episode 2"] and out["on"] == "Season 2"
+    assert out["asked"] == 1 and out["errors"] == []
+
+
+def test_a_season_asked_ahead_that_fails_once_chosen_is_asked_again() -> None:
+    out = _title("aheadChosen", "fail")
+    assert out["eps"] == ["Episode 1", "Episode 2"] and out["asked"] == 2
+    assert out["errors"] == []
+
+
+def test_a_season_asked_ahead_comes_in_without_drawing_over_the_season_chosen_since() -> None:
+    out = _title("aheadChosen", "away")
+    assert out["on"] == "Season 1" and out["eps"] == ["Episode 1", "Episode 2"]
+    assert out["focus"]["shown"] and "Episode 2" in out["focus"]["text"]
+    assert out["errors"] == []
+
+
 def test_a_season_that_fails_to_load_offers_try_again_and_the_focus_stays_on_screen() -> None:
     out = _title("seasonFails")
-    assert out["failed"]["said"].startswith("This season could not be loaded.")
+    assert out["failed"]["said"].startswith("Couldn’t load this season.")
     assert out["failed"]["focus"] == {"text": "Season 2", "shown": True}
     assert out["down"] == {"text": "Try again", "shown": True}
     # Pressed, the row says it is loading and the focus goes back to the season's tab.
@@ -392,6 +459,57 @@ def test_a_season_answered_late_after_failing_keeps_the_focus_in_its_row(
     assert out["errors"] == []
 
 
+def test_another_season_is_put_in_place_at_once_not_slid_in_from_where_the_last_one_was() -> None:
+    out = _title("seasonStill")
+    assert out["slid"] > 0 and out["switched"]
+    assert all(m["transition"] == "none" for m in out["switched"]), out["switched"]
+    # Its slide is back for the person's next move along the row.
+    assert out["transition"] == "" and out["errors"] == []
+
+
+@pytest.mark.parametrize(("how", "then"), [("back", "Play S1 E2"), ("still", "Try again")])
+def test_a_show_plex_does_not_answer_for_offers_try_again_focused_which_reads_it_again(
+    how: str, then: str
+) -> None:
+    out = _title("plexDown", how)
+    assert out["buttons"] == ["Try again"] and out["focus"] == {"text": "Try again", "shown": True}
+    assert "Plex is not answering" in out["note"]
+    assert out["asking"] == "Asking Plex again…" and out["asked"] == 2
+    assert out["held"] == {
+        "buttons": ["Trying…"],
+        "note": "Asking Plex again…",
+        "focus": {"text": "Trying…", "shown": True},
+    }
+    # Back with its seasons, the head moves from the screen's foot to the top, rising into place.
+    assert ("is-rise" in out["page"].split()) is (how == "back")
+    assert out["after"]["buttons"] == [then] and out["after"]["focus"] == {
+        "text": then,
+        "shown": True,
+    }
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [("gone", "not in the library any more"), ("not_set_up", "Plex isn’t set up yet")],
+)
+def test_a_show_plex_no_longer_has_or_is_not_set_up_for_says_so_with_no_try_again(
+    error: str, words: str
+) -> None:
+    out = _title("plexRefused", error)
+    assert words in out["note"] and "Try again" not in out["buttons"]
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("how", "said"), [("none", "did not answer"), ("started", ""), ("raced", "")]
+)
+def test_a_play_the_tv_never_starts_says_so_once_its_buttons_are_free_again(how, said) -> None:
+    out = _title("playUnstarted", how)
+    assert (said in out["said"]) if said else out["said"] == ""
+    assert out["plays"] == 2 and out["errors"] == []
+
+
 @pytest.mark.parametrize(
     ("how", "words"),
     [
@@ -404,3 +522,23 @@ def test_a_season_answered_late_after_failing_keeps_the_focus_in_its_row(
 def test_a_title_the_server_cannot_read_says_what_is_not_answering(how: str, words: str) -> None:
     out = _title("troubled", how)
     assert words in out["said"] and out["focus"] == {"text": "Try again", "shown": True}
+
+
+def test_a_title_with_no_art_stands_in_tinted_by_its_title_as_the_site_does() -> None:
+    out = _run("titleNoArt")
+    # Harimogu Harry and Har Har Gange take tints 3 and 1 on the site's own cards too.
+    assert out["art"] == [True, "3", True]
+    # A poster stands in where the art would be, as on Home's hero.
+    assert out["poster"] == [True, "3", True]
+    assert out["episodes"] == [[True, "3", True]]
+    assert out["films"] == [[True, "1", False]]
+
+
+def test_a_title_with_no_art_shows_its_tint_and_its_stand_in_poster() -> None:
+    # The stand-in poster shows only once the art is known to be missing or broken.
+    assert style(".tvt-blank", "tv-title.css")["display"] == "none"
+    assert style(".tvt-art.is-none ~ .tvt-page .tvt-blank", "tv-title.css")["display"] == "block"
+    shade = style(".tvt-art.is-none:after", "tv-title.css")["background"]
+    hero = style(".tvh-hero:after", "tv-rows.css")["background"]
+    # No darker than Home's hero, whose tint shows through.
+    assert shade == hero

@@ -21,7 +21,7 @@
   var NOT_ANSWERING = 'Plex is slow to answer. Still waiting…';
   var ASK = {
     title: 'Confirm it’s you',
-    descText: 'Enter your Mediaman password to link a Plex account.',
+    descText: 'Enter your mediaman password to link a Plex account.',
     confirmLabel: 'Continue',
   };
   /* What focus moves to when a panel replaces the one that held it. */
@@ -60,12 +60,6 @@
 
   function byId(id) { return document.getElementById(id); }
 
-  function when(iso) {
-    var at = new Date(iso);
-    /* Safari puts "at" between a date and its time made in one. */
-    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' +
-      at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  }
 
   /* Opened by the press itself, before the server has answered, or a pop-up blocker stops it. */
   function openTab() {
@@ -271,7 +265,7 @@
         announce(byId('plex-status'),
           name === 'failed' ? byId('plex-failed').textContent
             : name === 'waiting' ? byId('plex-lead').textContent
-              : name === 'linked' && justLinked ? 'Your Plex account ' + byId('plex-done-name').textContent + ' is linked.'
+              : name === 'linked' && justLinked ? 'Your Plex account ' + byId('plex-name').textContent + ' is linked.'
                 : SAY[name] || '');
       }
       if (held && MAIN[name]) {
@@ -375,21 +369,18 @@
       movedAt = iso;
       eased(function () {
         byId('plex-moved').hidden = !iso;
-        if (iso) byId('plex-moved-when').textContent = when(iso);
+        if (iso) byId('plex-moved-when').textContent = MM.dom.dayTime(iso);
       });
     }
 
     function showLink(link, quiet) {
       eased(function () {
         byId('plex-name').textContent = link.name;
-        byId('plex-done-name').textContent = link.name;
-        byId('plex-done').hidden = !justLinked;
-        byId('plex-linked').hidden = byId('plex-linked-when').hidden = justLinked;
-        byId('plex-since').textContent = when(link.linked_at);
+        byId('plex-since').textContent = MM.dom.dayTime(link.linked_at);
         byId('plex-read').textContent = link.reading
           ? 'Reading your plays…'
           : link.last_read_at
-            ? 'Plays last read ' + when(link.last_read_at) + '.'
+            ? 'Plays last read ' + MM.dom.dayTime(link.last_read_at) + '.'
             : 'Your plays will be read after the next scan.';
         show('linked', quiet);
       });
@@ -418,7 +409,7 @@
           if (current === 'waiting') later(SLOW_POLL_MS);
           return;
         }
-        fail(MM.api.messageOf(err, 'Could not load your Plex link.'), true);
+        fail(MM.api.messageOf(err, 'Couldn’t load your Plex link.'), true);
       });
     }
 
@@ -446,7 +437,7 @@
             }, function (err) {
               passwordLimited = err.status === 429;
               if (!cancelled && !start.cancelled) { closeTab(); opening(false); start.asking = true; }
-              return { ok: false, error: MM.api.messageOf(err, 'Could not check the password. Try again.') };
+              return { ok: false, error: MM.api.messageOf(err, 'Couldn’t check the password. Try again.') };
             });
           },
           onCancel: function () {
@@ -504,7 +495,7 @@
         if (err.error === 'reauth_cancelled') { sayCancelled(); return; }
         if (err.error === 'already_linked' || err.error === 'expired') { recover(err.message); return; }
         if (err.error === 'plex_not_set_up') { show('unset'); return; }
-        fail(MM.api.messageOf(err, 'Could not start. Try again.'));
+        fail(MM.api.messageOf(err, 'Couldn’t start. Try again.'));
       });
     }
 
@@ -554,7 +545,7 @@
         if (held && !data.moved_at) (byId(MAIN[current]) || holder).focus();
       }, function (err) {
         busy(button, false);
-        errorLine.textContent = MM.api.messageOf(err, 'Could not dismiss it. Try again.');
+        errorLine.textContent = MM.api.messageOf(err, 'Couldn’t dismiss it. Try again.');
       });
     });
 
@@ -587,7 +578,7 @@
       }, function (err) {
         busy(button, false);
         if (mine !== turn) return;
-        var message = MM.api.messageOf(err, 'Could not link it. Start again.');
+        var message = MM.api.messageOf(err, 'Couldn’t link it. Start again.');
         if (err.error === 'expired' || err.error === 'already_linked') recover(message);
         else fail(message);
       });
@@ -612,7 +603,7 @@
           if (mine === turn) load();
         }, function (err) {
           busy(button, false);
-          errorLine.textContent = MM.api.messageOf(err, 'Could not unlink. Try again.');
+          errorLine.textContent = MM.api.messageOf(err, 'Couldn’t unlink. Try again.');
         });
       });
     });

@@ -90,6 +90,18 @@ def test_the_app_opens_over_the_idle_screen_only_after_tv_js_has_polled() -> Non
     assert out["sent"] == ["poll", "app/home"]
 
 
+def test_a_poll_in_before_the_page_has_loaded_never_shows_the_idle_screen_under_the_app() -> None:
+    out = _run("pollBeforeParsed")
+    assert out["before"]["up"] is False and "is ready" not in out["before"]["said"]
+    assert out["up"] is True
+
+
+def test_a_poll_in_before_the_page_has_loaded_shows_the_idle_screen_where_no_app_opens() -> None:
+    out = _run("pollBeforeParsed", "none")
+    assert "is ready" not in out["before"]["said"]
+    assert out["up"] is False and "Living room is ready" in out["said"]
+
+
 def test_with_no_home_screen_the_tv_keeps_its_idle_screen() -> None:
     out = _run("noHome")
     assert out["up"] == "tva" and "Living room is ready" in out["said"]
@@ -121,6 +133,11 @@ def test_focus_moves_in_a_row_between_rows_remembers_its_place_and_takes_a_held_
     # Right; down lands under it; right; up lands where the row was left; up reaches the top bar's lit tab;
     # then three presses inside one frame move once.
     assert _run("focus") == ["h1", "h2", "k2", "k3", "h2", "tva-home", "h3"]
+
+
+def test_a_sideways_wheel_turn_moves_the_focus_left_or_right_by_its_larger_axis() -> None:
+    # Right, Left, an old browser's Right, a Right with a slight vertical drift, then a Down.
+    assert _run("wheelSideways") == ["h1", "h2", "h1", "h2", "h3", "k3"]
 
 
 def test_the_pointer_focuses_what_it_moves_over_and_the_wheel_steps_once_a_notch() -> None:
@@ -297,8 +314,9 @@ def test_a_direction_held_at_a_rows_end_nudges_once_and_settles_back() -> None:
     assert out["after"] == ""
 
 
-def test_under_reduced_motion_a_press_with_nowhere_to_go_moves_nothing() -> None:
-    out = _run("nudge", "calm")
+@pytest.mark.parametrize("calm", ["calm", "colour"])
+def test_under_reduced_motion_a_press_with_nowhere_to_go_moves_nothing(calm) -> None:
+    out = _run("nudge", calm)
     assert (out["left"]["look"], out["down"]["look"]) == ("", "")
 
 

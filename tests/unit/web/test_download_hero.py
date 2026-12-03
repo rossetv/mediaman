@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import jinja2
 
 from mediaman.crypto import sign_tmdb_image_url
+from tests.unit.web._css import px, style
 
 WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"
 _ENV = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
@@ -43,7 +46,7 @@ def test_a_poster_is_never_the_hero_backdrop() -> None:
     images = _hero_images(poster_url=POSTER)
 
     assert set(images) == {"bg--fill", "poster"}
-    assert all("/w500/p.jpg" in tag and 'loading="lazy"' in tag for tag in images.values())
+    assert all("/w500/p.jpg" in tag for tag in images.values())
 
 
 def test_the_backdrop_leads_and_the_poster_stands_in_when_it_is_unfit() -> None:
@@ -82,8 +85,26 @@ def test_a_hero_with_no_picture_keeps_no_room_for_one_on_a_phone() -> None:
     phone = re.search(r"@media \(max-width: 699\.98px\) \{(.*?)\n\}", _css("_share.css"), re.S)
 
     assert phone and re.search(
-        r"\.share-hero:not\(:has\(> img:not\(\[data-broken\]\)\)\) \{ --top: 104px", phone[1]
+        r"\.share-hero:not\(:has\(> img:not\(\[data-broken\]\)\)\) \{ --top: 176px", phone[1]
     )
+
+
+def test_a_hero_with_no_picture_shows_its_glyph_above_the_title_on_a_phone() -> None:
+    glyph = style(
+        ".share-page .share-hero > .watch-banner__blank::before",
+        "_share.css",
+        "(max-width: 699.98px)",
+    )
+    # The banner's own rule drops the glyph under 600 wide; this one, more specific, keeps it.
+    assert glyph["content"] == '""'
+    assert glyph["left"] == "50%"
+    # In the room --top keeps above the title, below the bar.
+    assert px(glyph["top"]) >= 64
+    assert px(glyph["top"]) + px(glyph["width"]) <= 176
+    tint = style(
+        ".share-page .share-hero > .watch-banner__blank", "_share.css", "(max-width: 699.98px)"
+    )
+    assert "var(--tint)" in tint["background"]
 
 
 def test_the_backdrop_waits_to_be_known_for_a_wide_picture_before_it_shows() -> None:
@@ -160,3 +181,51 @@ def test_a_phone_held_sideways_gives_the_buttons_the_width_of_the_text_and_the_p
     assert sideways
     # A near-square window is a phone held upright, as on the sign-in page and Watch.
     assert all("min-aspect-ratio: 4 / 3" in query for query in sideways), sideways
+
+
+def _share_pictures(*args: object) -> str:
+    return _ENV.get_template("_share.html").module.pictures(*args)  # type: ignore[attr-defined]
+
+
+def test_a_share_hero_with_no_art_draws_the_tinted_stand_in_of_its_kind() -> None:
+    assert (
+        '<span class="watch-banner__blank" data-tint="5" data-tv aria-hidden="true"></span>'
+        in _share_pictures(None, None, "Ember Coast", "show")
+    )
+    film = _share_pictures(None, None, "Ember Coast", "movie")
+    assert 'data-tint="5" aria-hidden' in film
+
+
+def test_a_late_picture_in_the_ask_pane_is_not_hidden_while_it_fades_in() -> None:
+    css = _css("_watch_ask.css")
+    assert '.ask__because-pic > img[data-broken=""] { display: none; }' in css
+
+
+def test_the_hero_pictures_are_asked_for_at_once_as_they_stand_above_the_fold() -> None:
+    images = _hero_images(poster_url=POSTER, backdrop_url=BACKDROP)
+
+    assert set(images) == {"bg--art", "bg--fill", "poster"}
+    assert not any("loading=" in tag for tag in images.values())
+    assert re.search(
+        r'<script src="/static/js/share-pictures\.js\?v=[^"]*" defer>', _page(poster_url=POSTER)
+    )
+
+
+def test_a_hero_picture_fades_in_once_it_has_loaded_and_one_already_there_shows_at_once() -> None:
+    result = subprocess.run(
+        ["node", str(Path(__file__).parent / "js" / "share_pictures_harness.js")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    # the wide picture is broken-poster.js's to show
+    assert out["atOnce"] == {"art": None, "fill": "waiting", "poster": "at-once"}
+    assert out["loaded"] == {"art": None, "fill": "", "poster": "at-once"}
+
+
+def test_a_hero_picture_is_hidden_only_while_the_script_says_it_waits() -> None:
+    css = _css("_share.css")
+    assert re.search(r'\.share-hero > \[data-shown="waiting"\] \{ opacity: 0; \}', css)
+    assert "scripting" not in css

@@ -159,34 +159,16 @@ def _extract_host(raw_url: str) -> str | None:
 def allowed_outbound_hosts(conn: sqlite3.Connection) -> frozenset[str]:
     """Return the current outbound host allowlist.
 
-    The allowlist is the union of:
+    The union of ``PINNED_EXTERNAL_HOSTS`` (TMDB, OMDb, Mailgun, OpenAI) and the
+    hostnames (IDN-normalised; port and path ignored) of the ``plex_url``,
+    ``radarr_url``, ``sonarr_url`` and ``nzbget_url`` settings. Empty or
+    unparseable rows are dropped, so an unconfigured Radarr does not refuse
+    Plex calls. URL settings are stored plaintext (only credentials are
+    encrypted), so they are read as stored.
 
-    * ``PINNED_EXTERNAL_HOSTS`` — TMDB, OMDb, Mailgun (both
-      regions), OpenAI; static for the lifetime of the codebase.
-    * Configured integration URLs in the ``settings`` table —
-      ``plex_url``, ``radarr_url``, ``sonarr_url``, ``nzbget_url``.
-      Each is parsed, IDN-normalised, and added by hostname only
-      (port and path are ignored).
-
-    Empty / missing / unparseable settings rows are silently dropped:
-    the operator may not have configured Radarr yet, and we don't want
-    to refuse Plex calls because Radarr is empty. Encrypted settings
-    are read in their stored form — for URL fields mediaman stores
-    plaintext so this is fine.
-
-    Design note (not a TODO): integration *URL* settings are stored as
-    plaintext by deliberate schema choice — they are not secrets (only
-    credentials are encrypted). If a future schema ever encrypts
-    URL fields, this function's signature must grow a ``secret_key``
-    parameter so it can decrypt before parsing; that is a schema-coupled
-    change to make at the point the schema changes, not a pending action.
-
-    Fail-closed on DB error: if ``sqlite3.Error`` is raised while
-    reading any integration row, the function returns the
-    pinned-only set rather than a partially-populated allowlist.
-    Routing the operator's traffic through an empty integration set
-    is preferable to silently widening the allowlist with whichever
-    rows happened to read successfully before the error.
+    Fail-closed: if ``sqlite3.Error`` is raised reading any integration row,
+    the pinned-only set is returned, never a partially-populated allowlist that
+    would silently widen on whichever rows happened to read first.
     """
     hosts: set[str] = set(PINNED_EXTERNAL_HOSTS)
     for key in _INTEGRATION_URL_SETTING_KEYS:
@@ -379,13 +361,11 @@ def resolve_safe_outbound_url(
     skip the allowlist check; pass an empty set to refuse every host
     except the pinned externals.
 
-    The function is the single place in the codebase that performs
-    SSRF safety analysis; ``is_safe_outbound_url`` simply discards
-    everything but the bool. The ordering — DNS-free parse-level rejects
-    (``_parse_and_normalise``), then the allowlist check, then the
-    IP-level checks that may touch the resolver
-    (``_check_literal_or_resolved``) — is itself a security property:
-    a refused host fails fast without ever reaching ``getaddrinfo``.
+    This is the single place that performs SSRF analysis; ``is_safe_outbound_url``
+    only discards all but the bool. The ordering is itself a security property:
+    DNS-free parse-level rejects (``_parse_and_normalise``), then the allowlist,
+    then the IP-level checks that may resolve (``_check_literal_or_resolved``),
+    so a refused host fails fast without reaching ``getaddrinfo``.
     """
     ok, normalised, _ = _parse_and_normalise(url)
     if not ok:

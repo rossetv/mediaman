@@ -30,6 +30,9 @@ class _AddFlowMixin:
     _root_folder_cache: str | None = None
     _quality_profile_cache: int | None = None
 
+    def _service(self) -> str:
+        return "Sonarr" if self.spec.kind == "series" else "Radarr"  # type: ignore[attr-defined]
+
     def _choose_root_folder(self) -> str:
         """Return the path of the first configured root folder.
 
@@ -47,15 +50,11 @@ class _AddFlowMixin:
         )
         if not root_folders:
             raise ArrConfigError(
-                f"{type(self).__name__}: no root folders configured — "
-                "set one in the service's UI before adding releases"
+                f"{self._service()} has no root folder. Add one in {self._service()}'s settings."
             )
         path = root_folders[0].get("path")
         if not isinstance(path, str) or not path:
-            raise ArrConfigError(
-                f"{type(self).__name__}: first root folder has no 'path' — "
-                "the service's response is malformed"
-            )
+            raise ArrConfigError(f"{self._service()}'s root folder has no path.")
         self._root_folder_cache = path
         return path
 
@@ -79,8 +78,8 @@ class _AddFlowMixin:
         valid = [p for p in profiles if isinstance(p.get("id"), int)]
         if not valid:
             raise ArrConfigError(
-                f"{type(self).__name__}: no quality profiles configured — "
-                "set one in the service's UI before adding releases"
+                f"{self._service()} has no quality profile. "
+                f"Add one in {self._service()}'s settings."
             )
         chosen_profile = min(valid, key=lambda p: int(p["id"]))
         chosen = int(chosen_profile["id"])

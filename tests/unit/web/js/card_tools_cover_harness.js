@@ -1,8 +1,8 @@
-// Runs watch/card-tools.js against the fake DOM, opens a card's levels with the mouse and points at
-// each level in turn, then off them, at one while its name is hidden, at one while the page is
-// resized, gives and takes back a level, and shuts. Its levels stand 40px apart from y 100, at the
-// right of a column from x 110 to 150; their names are 20px tall, 7px wide a letter, and end at
-// x 100. The title's words lie in two lines, from 110 to 130 reaching x 20, and from 200 to 240
+// Runs watch/card-tools.js against the fake DOM, opens a card's levels with the mouse, reads the name
+// set over its buttons for a touch screen, and points at each level in turn, then off them, at one
+// while its name is hidden, at one while the page is resized, gives and takes back a level, and
+// shuts. Its levels stand 40px apart from y 100, at the right of a column from x 110 to 150; their
+// names are 20px tall, 7px wide a letter, and end at x 100. The title's words lie in two lines, from 110 to 130 reaching x 20, and from 200 to 240
 // reaching x 90; the scores' seen lie from 245 to 260 and reach under the column. Prints, as JSON,
 // which of the poster's words are covered at each step, and then which of three lines beside the
 // name's place are.
@@ -72,6 +72,8 @@ thumb.focus();
 click(doc, thumb);
 const covered = () => card.querySelectorAll('.is-covered').map((n) => n.className.split(' ')[0]).sort();
 const out = { opened: card.classList.contains('is-lifted'), lifted: covered(), at: [] };
+const named = card.querySelector('.card-over__col').firstChild;
+out.named = { cls: named.className, says: named.textContent, hidden: named.getAttribute('aria-hidden') };
 
 const levels = card.querySelectorAll('.rate__b');
 levels.forEach((b, i) => { b.getBoundingClientRect = band(100 + i * 40, 140 + i * 40); });
@@ -104,12 +106,20 @@ wrapped(band(215, 240, 90)());
 out.resized = covered();
 wrapped(band(200, 240, 90)());
 
+// A title whose second line reaches under the column, at the best level, whose name lies over nothing.
+point(0);
+wrapped(band(200, 240, 130)());
+(onWindow.resize || []).forEach((fn) => fn());
+out.titleUnderColumn = covered();
+wrapped(band(200, 240, 90)());
+
 // Given, then taken back: its name is the wider words that say so, which reach the title's first line.
 click(doc, levels[0]);
 out.given = covered();
 click(doc, levels[0]);
 out.removed = covered();
 out.removedSays = words.textContent;
+
 
 doc.listeners.keydown.forEach((fn) => fn({
   key: 'Escape', target: doc.activeElement, defaultPrevented: false,

@@ -7,9 +7,9 @@
 {% endif %}
 
 {% block title %}
-  {% if state == "confirm" %}Download · {{ item.title }} · Mediaman
-  {% elif state == "limited" %}Too many requests · Mediaman
-  {% else %}Link does not work · Mediaman
+  {% if state == "confirm" %}Download · {{ item.title }} · mediaman
+  {% elif state == "limited" %}Too many requests · mediaman
+  {% else %}Link does not work · mediaman
   {% endif %}
 {% endblock %}
 
@@ -32,7 +32,7 @@
 {# The parts that take each other's place under the title. #}
 {% macro steps() %}
 <ol class="share-steps" aria-label="Where it is" tabindex="-1">
-  {% for word in ("Asked for", "Searching", "Downloading", "Ready") %}
+  {% for word in ("Asked for", "Looking for a copy", "Downloading", "Ready") %}
   <li{% if loop.index0 == 0 %} class="is-done"{% elif loop.index0 == 1 %} class="is-now" aria-current="step"{% endif %}><i>{{ icon("i-check") }}</i><span>{{ word }}</span></li>
   {% endfor %}
 </ol>
@@ -76,7 +76,7 @@
     {% if again %}<button type="button" class="btn btn--lg btn--primary" data-dl aria-describedby="dl-failed">{{ icon("i-rotate-right") }}Try again</button>
     {% else %}<a class="btn btn--lg watch-btn--grey" href="" aria-describedby="dl-failed">{{ icon("i-rotate-right") }}Reload this page</a>{% endif %}
   </div>
-  <p class="share-say share-say--bad" id="dl-failed" role="alert">{{ icon("i-circle-exclamation") }}<b data-what>The download could not start.</b> <span data-why></span></p>
+  <p class="share-say share-say--bad" id="dl-failed" role="alert">{{ icon("i-circle-exclamation") }}<b data-what>Couldn’t start the download.</b> <span data-why></span></p>
 </div>
 {% endmacro %}
 
@@ -98,7 +98,7 @@
 {% set has_body = item.description or item.reason or item.director or item.cast_list %}
 <div class="watch-page watch-detail share-page{% if not has_body %} is-only{% endif %}{% if item.download_state == 'queued' %} is-searching{% endif %}">
   <section class="watch-banner share-hero">
-    {{ share.pictures(item.backdrop_url, item.poster_url) }}
+    {{ share.pictures(item.backdrop_url, item.poster_url, item.title, 'movie' if item.media_type == 'movie' else 'show') }}
     <div class="watch-banner__body"><div class="watch-hero__info share-info">
       {# Every download link but a re-download's was made for a recommendation. #}
       <span class="ttl__kind">{{ 'Movie' if item.media_type == 'movie' else 'TV series' }}{% if item.action == "download" %} · AI pick{% endif %}</span>
@@ -196,7 +196,7 @@
 <script src="/static/js/share.js?v={{ static_v }}" defer></script>
 
 {% else %}
-{% call share.notice("clock", "This link does not work any more", "Links in our mail work for 14 days. If you copied it by hand, part of it may be missing.") %}
+{% call share.notice("clock", "This link does not work any more", "Links in our emails work for 14 days. If you copied it by hand, part of it may be missing.") %}
 <a class="btn btn--lg btn--primary" href="/">Open mediaman</a>
 {% endcall %}
 {% endif %}

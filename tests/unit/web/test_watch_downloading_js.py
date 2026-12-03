@@ -40,7 +40,7 @@ def test_each_state_is_told_in_words(out) -> None:
         "Almost": "Importing",
         "Queued": "Queued",
         "Looking": "Looking for a copy",
-        "Stuck": "Nothing found yet · next attempt in ~4h",
+        "Stuck": "Looking for a copy · next attempt in ~4h",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
     }
@@ -93,6 +93,10 @@ def test_a_download_with_no_small_poster_has_its_poster_beside_the_name(out) -> 
     assert out["pictures"]["older"][2] == ["dw__pic", "/api/poster/2?w=360"]
 
 
+def test_a_download_with_no_poster_stands_in_with_its_tint_and_kind(out) -> None:
+    assert out["pictures"]["standIns"] == [[True, False, False], [True, True, True]]
+
+
 def test_a_card_stays_in_place_while_its_progress_moves(out) -> None:
     assert out["live"] == {"same": True, "line": "55% · 9 min left", "fill": "55"}
 
@@ -127,6 +131,13 @@ def test_then_it_goes_to_the_front_of_recently_added(out) -> None:
     assert landed["recent"] == ["B", "Salt", "Fieldwork"]
     assert landed["ref"] == "tmdb-movie-1"
     assert landed["heading"] == "Downloading, 1, see all in Downloads"
+
+
+def test_its_card_in_recently_added_asks_for_the_poster_at_card_size_for_the_screen(out) -> None:
+    assert out["readyLands"]["picture"] == [
+        "/api/poster/1?w=200",
+        "/api/poster/1?w=200 1x, /api/poster/1?w=480 2x",
+    ]
 
 
 def test_one_added_that_the_library_does_not_hold_yet_offers_no_play_and_goes_nowhere(out) -> None:
@@ -296,6 +307,11 @@ def test_one_failed_ask_is_no_news_and_two_keep_the_row_as_it_was(out) -> None:
 def test_it_asks_often_only_while_something_moves(out) -> None:
     pace = out["pace"]
     assert (pace["busy"], pace["idle"], pace["stuck"]) == (6, 2, 2)
+
+
+def test_it_slows_down_once_everything_is_ready(out) -> None:
+    # Only what is on its way is asked about every few seconds; a ready title is not.
+    assert out["pace"]["ready"] == out["pace"]["idle"]
 
 
 def test_it_backs_off_when_it_fails_and_ends_when_refused(out) -> None:

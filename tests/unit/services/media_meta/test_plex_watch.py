@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 import requests
 
@@ -241,6 +243,33 @@ def test_next_episode_is_none_after_the_last_episode() -> None:
     assert watch.next_episode("201") is None
 
 
+def test_next_episode_of_an_episode_already_read_reads_only_what_follows() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/101"] = _container(
+        '<Video ratingKey="101" type="episode" index="1" parentIndex="1" parentRatingKey="11" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, http = _watch(routes)
+    current = watch.get_item("101")
+    http.calls.clear()
+
+    nxt = watch.next_episode("101", current)
+
+    assert nxt is not None and nxt.rating_key == "102"
+    assert [url.removeprefix(BASE) for url, _ in http.calls] == ["/library/metadata/11/children"]
+
+
+def test_a_show_hands_over_its_last_seasons_episodes_from_the_one_read() -> None:
+    watch, http = _watch(_show_routes())
+
+    show = watch.get_show("10")
+
+    assert show.last_episodes == watch.get_season_episodes("12")
+    assert [url.removeprefix(BASE) for url, _ in http.calls].count(
+        "/library/metadata/12/children"
+    ) == 2
+
+
 def test_previous_episode_is_the_nearest_before_in_the_season() -> None:
     routes = _show_routes()
     routes["/library/metadata/103"] = _container(
@@ -251,6 +280,22 @@ def test_previous_episode_is_the_nearest_before_in_the_season() -> None:
     prev = watch.previous_episode("103")
     assert prev is not None
     assert (prev.rating_key, prev.season_index, prev.index) == ("102", 1, 2)
+
+
+def test_previous_episode_of_an_episode_already_read_reads_only_what_precedes() -> None:
+    routes = _show_routes()
+    routes["/library/metadata/103"] = _container(
+        '<Video ratingKey="103" type="episode" index="3" parentIndex="1" parentRatingKey="11" '
+        'grandparentRatingKey="10" title="x"/>'
+    )
+    watch, http = _watch(routes)
+    current = watch.get_item("103")
+    http.calls.clear()
+
+    prev = watch.previous_episode("103", current)
+
+    assert prev is not None and prev.rating_key == "102"
+    assert [url.removeprefix(BASE) for url, _ in http.calls] == ["/library/metadata/11/children"]
 
 
 def test_previous_episode_crosses_back_to_the_last_of_the_season_before() -> None:
@@ -550,3 +595,19 @@ def test_a_preview_of_an_odd_part_id_never_reaches_plex() -> None:
     with pytest.raises(PlexItemNotFound):
         watch.fetch_preview("31/../..", 0)
     assert http.calls == []
+
+
+def test_chapters_keep_their_picture_path_server_side_and_tell_clients_only_that_there_is_one() -> (
+    None
+):
+    item = _marked_movie(
+        '<Chapter tag="A" startTimeOffset="0" endTimeOffset="60000"'
+        ' thumb="/library/media/7/chapterImages/1"/>'
+        '<Chapter tag="B" startTimeOffset="60000" endTimeOffset="120000"/>'
+        '<Chapter tag="C" startTimeOffset="120000" endTimeOffset="180000"'
+        ' thumb="/library/../../etc/passwd?x=1"/>'
+    )
+    assert item.chapter_thumbs == ("/library/media/7/chapterImages/1", "", "")
+    sent = [dataclasses.asdict(c) for c in item.chapters]
+    assert [c["has_thumb"] for c in sent] == [True, False, False]
+    assert "chapterImages" not in str(sent)

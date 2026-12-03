@@ -8,7 +8,7 @@
 .share-leave strong + span { font-size: 14px; color: var(--danger-text); }
 /* Kept: the date turns over, green. */
 .share-leave.is-kept .share-date { animation: share-turn calc(var(--dur-slow) * 2.2) var(--share-after) var(--ease-out) backwards; }
-.share-leave.is-kept .share-date small { background: #1f7a38; }
+.share-leave.is-kept .share-date small { background: color-mix(in srgb, var(--success) 55%, var(--bg)); }
 .share-leave.is-kept strong + span { color: var(--t2); }
 @keyframes share-turn {
   from { transform: perspective(300px) rotateX(-85deg); opacity: 0; }
@@ -21,7 +21,9 @@
 .share-keep__row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-width: 480px; }
 .share-keep .btn { flex-direction: column; gap: 2px; min-height: 60px; padding: 8px 10px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--success) 18%, color-mix(in srgb, var(--s1) 80%, transparent)); color: var(--success); font-size: 16px; font-weight: 600; white-space: normal; line-height: 1.25; }
 .share-keep .btn small { font-size: 12px; font-weight: 500; color: var(--t2); }
-.share-keep .btn:hover { background: color-mix(in srgb, var(--success) 30%, color-mix(in srgb, var(--s1) 80%, transparent)); }
+@media (hover: hover) {
+  .share-keep .btn:hover { background: color-mix(in srgb, var(--success) 30%, color-mix(in srgb, var(--s1) 80%, transparent)); }
+}
 .share-keep[data-busy] .btn:not(.is-pressed) { opacity: .45; }
 .share-keep[data-busy] .btn.is-pressed { flex-direction: row; gap: 6px; padding-inline: 4px; white-space: nowrap; opacity: 1; }
 .share-keep .btn-spinner { margin: 0; }

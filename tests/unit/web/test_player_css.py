@@ -43,6 +43,51 @@ def test_toasts_on_a_phone_leave_the_open_keep_menu_alone() -> None:
     assert int(re.search(r"\+ (\d+)px", host).group(1)) >= 44 + 8 + 44 + 4 + 3 * 44 + 12
 
 
+# The classes the script puts on html while a menu that opens up or the shortcuts, or the chooser, stand over the controls.
+_OPEN = ".player-menu-open, .player-av-open"
+
+
+def test_on_a_short_screen_toasts_stand_in_the_top_bar_while_a_menu_is_open() -> None:
+    css = _text("_player.css")
+    short = css[css.index("@media (max-height: 520px) {\n  html.has-player.player-menu-open") :]
+    row = _rule(
+        short,
+        "html.has-player.player-menu-open .ui-toast-host",
+    )
+    assert re.search(r"(?<![\w-])top:\s*max\(12px", row)
+    assert re.search(r"(?<![\w-])left:\s*auto", row)
+
+
+def test_the_notice_that_the_original_was_converted_stands_at_the_foot_not_under_the_title() -> (
+    None
+):
+    notice = _rule(
+        _text("_player.css"),
+        f"html.has-player:not({_OPEN}) .ui-toast-host:has(.player-notice)",
+    )
+    assert re.search(r"(?<![\w-])top:\s*auto", notice)
+    assert re.search(r"(?<![\w-])bottom:\s*calc\(", notice)
+    assert re.search(r"(?<![\w-])left:\s*50%", notice)
+    # The app's own rule for the stack is left as it is for every other toast.
+    assert re.search(
+        r"(?<![\w-])top:\s*var\(--toast-top\)",
+        _rule(_text("_ui_feedback.css"), "html.has-player .ui-toast-host"),
+    )
+
+
+def test_a_card_that_takes_the_focus_by_itself_shows_no_ring_but_its_buttons_keep_theirs() -> None:
+    css = _text("_player.css")
+    assert re.search(r"outline:\s*0", _rule(css, ".player-message:focus"))
+    assert ".player-pill:focus-visible::before { outline: 2px" in re.sub(r"\s+", " ", css)
+
+
+def test_the_quality_menu_is_wide_enough_for_a_rows_reason_on_one_line() -> None:
+    # Absolutely placed in a narrow wrap, a menu with no width shrinks to its minimum and wraps word by word.
+    css = _text("_player.css")
+    width = _rule(css, ".player-menu[data-quality-menu]")
+    assert re.search(r"(?<![\w-])width:\s*min\(340px,\s*calc\(100vw - 24px\)\)", width)
+
+
 def _luminance(level: float) -> float:
     c = level / 255
     return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
@@ -113,15 +158,14 @@ def test_the_skip_button_is_out_of_the_way_of_an_open_menu() -> None:
     assert re.search(r"visibility:\s*hidden", hiding[1])
 
 
-def test_what_has_played_lies_over_the_bands_and_the_gaps_over_both() -> None:
+def test_what_has_played_lies_over_the_bands() -> None:
     css = _text("_player.css")
 
     def level(selector: str) -> int:
         m = re.search(r"z-index:\s*(\d+)", _rule(css, selector))
         return int(m.group(1)) if m else 0
 
-    assert level(".player-band") < level(".player-seek-played") < level(".player-gap")
-    assert level(".player-gap") <= level(".player-seek-thumb")
+    assert level(".player-band") < level(".player-seek-played")
 
 
 def test_an_intro_or_credits_band_is_a_lighter_stretch_of_the_bar_cut_off_at_its_ends() -> None:
@@ -352,13 +396,36 @@ def test_a_language_view_s_middle_scrolls_and_its_answer_stays_at_the_foot() -> 
     assert style(".lp-acts--end", "_player.css")["flex"] == "none"
 
 
-def test_on_a_phone_a_track_row_with_one_line_is_shorter_than_one_with_two() -> None:
+def test_on_a_phone_a_track_row_is_one_height_with_one_line_or_two() -> None:
     css = _text("_player.css")
     phone = css[
         css.index(
             "@media (max-width: 699.98px)", css.index(".player-av-col > .player-menu-title") - 3000
         ) :
     ]
-    one = _rule(phone, ".player-av-row")
-    two = _rule(phone, ".player-av-row:has(> .player-av-text > .player-av-sub)")
-    assert "min-height: 48px" in one and "min-height: 56px" in two
+    assert "min-height: 56px" in _rule(phone, ".player-av-list > .player-av-row")
+    assert ".player-av-row:has(> .player-av-text > .player-av-sub)" not in css
+
+
+def test_the_script_sets_the_classes_the_toast_rules_wait_on() -> None:
+    js = (CSS_DIR.parent / "js" / "player.js").read_text(encoding="utf-8")
+    css = _text("_player.css")
+    for cls in ("player-menu-open", "player-av-open"):
+        assert f"classList.toggle('{cls}'" in js
+        assert f"html.has-player.{cls} .ui-toast" in css
+
+
+@pytest.mark.parametrize("media", ["(max-width: 900px)", "(pointer: coarse)"])
+@pytest.mark.parametrize("opened", ["html.player-menu-open", "html.player-av-open"])
+def test_the_seek_row_faded_under_an_open_menu_takes_no_taps(media: str, opened: str) -> None:
+    # A tap beside the menu then closes it, and never seeks the hidden bar.
+    faded = style(f"{opened} .player-seek-row", "_player.css", media)
+    assert faded.get("opacity") == "0"
+    assert faded.get("pointer-events") == "none"
+
+
+def test_a_swelled_pills_glass_goes_with_the_controls_as_they_hide() -> None:
+    # While a pill swells its glass is drawn by the swell (core/swell.js), not the pill: left
+    # standing, a pill the pointer rests on would stay over the picture once the controls hide.
+    assert style(".player.is-idle .player-chrome .swell > *", "_player.css")["opacity"] == "0"
+    assert "opacity" in style(".player-chrome .swell > *", "_player.css")["transition"]

@@ -113,6 +113,13 @@ LEVEL_FAILURES_ALLOWED = 3
 VIEWING_KEEP_SECONDS = 24 * 3600.0
 # How long a stop or progress beacon that lost the race with the reaper still saves the position.
 REAPED_KEEP_SECONDS = 600.0
+#: How long after a TV's last read a page's save still stands for the place: a TV reads ahead,
+#: and a page that saves as it plays saves this often and more.
+TV_READ_SAVED_WITHIN_SECONDS = 60.0
+# How far ahead of what it shows a TV may have read.
+TV_READ_AHEAD_SECONDS = 30.0
+# How long a stream a TV reads is quiet before the place it read to is saved; it plays on.
+TV_QUIET_SAVE_SECONDS = 4 * 60.0
 # How long Plex's word on whether it would copy a file's video is kept.
 COPY_VERDICT_KEEP_SECONDS = 3600.0
 # How long a question Plex failed to answer is not asked again.
@@ -189,15 +196,30 @@ _TV_PROFILE = "+".join(
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
+# Without it Plex converts HEVC of more than 8 bits, whatever the target allows.
+_HEVC_10_BIT = (
+    "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+    "&name=video.bitDepth&value=10&replace=true)"
+)
 # A TV's own video, copied as it is, with a TV's sound; nothing else is converted to.
 _TV_COPY_PROFILE = "+".join(
     [
         "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
         "&container={container}&videoCodec=h264,hevc&audioCodec=aac&replace=true)",
+        _HEVC_10_BIT,
         "add-limitation(scope=videoAudioCodec&scopeName=aac&type=upperBound"
         "&name=audio.channels&value=2&isRequired=true)",
     ]
 )
+# As above, with the Dolby sound the player decodes kept as it is, its channels all kept.
+_SURROUND_COPY_PROFILE = "+".join(
+    [
+        "add-transcode-target(type=videoProfile&context=streaming&protocol=hls"
+        "&container={container}&videoCodec=h264,hevc&audioCodec={codecs},aac&replace=true)",
+        _HEVC_10_BIT,
+    ]
+)
+_SURROUND_CODECS = frozenset({"eac3", "ac3"})
 _TV_CONTAINERS = frozenset({"mpegts", "mp4"})
 # Only AAC audio can be levelled.
 _AAC_PROFILE = (
@@ -245,6 +267,10 @@ class _Unservable(PlexUnavailable):
 
 class _Answered(PlexUnavailable):
     """Plex answered with an error, so it did not do what it was asked."""
+
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class FileUnplayable(PlexError):
@@ -297,6 +323,9 @@ class StreamInfo:
     order: int = 0
     #: Reduce loud sounds: "off", "on", "failed" (for the rest of the stream) or "unavailable".
     loud: str = "off"
+    #: The codec of the sound sent as the file holds it, as Plex names it; None where Plex
+    #: converts the sound, or its decision does not say.
+    sound_copied: str | None = None
 
 
 @dataclass(frozen=True)
@@ -326,6 +355,9 @@ class Tracks:
     #: How the segments of an original are packaged, "mpegts" or "mp4", where the player said
     #: it decodes more than plain H.264; None leaves it to Plex. A TV's are MPEG-TS unless said.
     container: str | None = None
+    #: Of such an original: the Dolby codecs, as Plex names them, the player decodes in those
+    #: segments, whose sound then keeps its channels unless it is levelled.
+    surround: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -461,6 +493,8 @@ class _Viewing:
     touched: float
     saved_played_s: float = 0.0
     saved_position_s: float | None = None
+    #: When a place was last saved, on the manager's clock.
+    saved_at: float = float("-inf")
     #: The latest start whose stream saved a place.
     saved_order: int = -1
     #: The latest start of the item that succeeded.
@@ -517,8 +551,9 @@ class _Stream:
     tv_read: bool = False
     #: Whether a TV may go on reading; asked by the reaper, without the lock.
     allowed: Callable[[], bool] | None = None
-    #: As ``StreamInfo.loud``.
+    #: As ``StreamInfo.loud`` and ``StreamInfo.sound_copied``.
     loud: str = "off"
+    sound_copied: str | None = None
     #: Segment number -> the last audio frames of that segment as levelled, to warm up the next.
     tails: dict[int, tuple[bytes, ...]] = field(default_factory=dict)
     #: Numbers of the segments being levelled now.
@@ -527,6 +562,14 @@ class _Stream:
     level_failures: int = 0
     #: Kinds of levelling failure already logged for this stream.
     level_failures_said: set[str] = field(default_factory=set)
+    #: Segment number -> where in the title that segment starts, in seconds.
+    starts: dict[int, float] = field(default_factory=dict)
+    #: Where the segment a TV read last starts, whether it is the title's last, and when.
+    read_from_s: float | None = None
+    read_last: bool = False
+    tv_read_at: float = float("-inf")
+    #: The read whose place was last held to save, by when it was.
+    noted_read_at: float = float("-inf")
 
     @property
     def item(self) -> tuple[str, str]:
@@ -574,6 +617,11 @@ def _once(call: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
+#: Saves a place of *user*'s stream as a page's save does: (user, stream, place, played, and
+#: whether the TV read the title's last segment).
+PlaceSaver = Callable[[str, StreamInfo, float, float, bool], None]
+
+
 class StreamManager:
     """In-memory map of live streams, guarded by one lock and keyed by an opaque stream id.
 
@@ -589,11 +637,14 @@ class StreamManager:
         allowed_hosts: AllowedHosts = None,
         db: Callable[[], sqlite3.Connection] | None = None,
         leveller: Leveller | None = None,
+        place_saver: PlaceSaver | None = None,
     ) -> None:
         """*db* keeps Plex's own selections held while a start has others selected, so that
         a later run puts back what this one could not; without it they are kept in memory.
-        Without a *leveller*, Reduce loud sounds is unavailable."""
+        Without a *leveller*, Reduce loud sounds is unavailable. *place_saver* saves where a TV
+        read to, for a stream no page saved since: the page that cast it may be asleep."""
         self._credentials = credentials
+        self._place_saver = place_saver
         self._leveller = leveller
         self._allowed_hosts = allowed_hosts
         self._db = db
@@ -645,6 +696,8 @@ class StreamManager:
         # Counts writes of selections begun and ended: a selection read while it stood still
         # was no start's temporary one.
         self._writes = 0
+        # Places of ended streams a TV read on past their page's last save, still to be saved.
+        self._unsaved: list[tuple[str, StreamInfo, float, float, bool]] = []
 
     def now(self) -> float:
         """The time on the manager's clock, in seconds from no set moment."""
@@ -743,6 +796,8 @@ class StreamManager:
         chosen = tv or tracks
         if chosen is not None and chosen.container not in {*_TV_CONTAINERS, None}:
             raise ValueError(f"unknown container {chosen.container!r}")
+        if chosen is not None and not _SURROUND_CODECS.issuperset(chosen.surround):
+            raise ValueError(f"unknown sound {chosen.surround!r}")
         if not _RATING_KEY_RE.fullmatch(rating_key):
             raise ValueError("rating key must be numeric")
         if deadline is not None and self._clock() >= deadline:
@@ -819,6 +874,7 @@ class StreamManager:
         base, token = creds
         with self._lock:
             ended = self._make_room(user, sparing=rating_key)
+        self._save_places()
         for stream in ended:
             self._call_quietly("stop", stream.session_id)
         if deadline is None:
@@ -830,7 +886,7 @@ class StreamManager:
             with self._lock:
                 self._issued.add(session_id)
             try:
-                child_path, levellable = self._open_session(
+                child_path, levellable, starts, sound_copied = self._open_session(
                     base,
                     token,
                     session_id,
@@ -909,6 +965,8 @@ class StreamManager:
                         info=dict(info or {}),
                         order=order,
                         tv=tv is not None,
+                        starts=starts,
+                        sound_copied=sound_copied,
                         loud=(
                             "off"
                             if not level
@@ -917,6 +975,7 @@ class StreamManager:
                             else "unavailable"
                         ),
                     )
+        self._save_places()
         if beaten:
             self._call_quietly("stop", session_id)
             return stream_id
@@ -1016,6 +1075,13 @@ class StreamManager:
         """
         content_type = segment_type(name)
         stream = self._touch(read.stream_id, read.user, read=True, by_tv=read.by_tv)
+        with self._lock:
+            number = int(name.split(".", 1)[0])
+            start = stream.starts.get(number)
+            if stream.tv_read and start is not None:
+                stream.read_from_s = start
+                stream.read_last = number == max(stream.starts)
+                stream.tv_read_at = stream.last_access
         base, token = self._creds()
         path = f"{posixpath.dirname(stream.child_path)}/{name}"
 
@@ -1138,6 +1204,7 @@ class StreamManager:
             stream.levelling.add(number)
         try:
             levelled = self._leveller.level(body, warm_up, read.hold_process)
+        # Whatever the leveller raises, the segment plays unlevelled rather than breaking the stream.
         except Exception as exc:
             if read.unwanted:
                 raise StreamGone("the segment is no longer wanted") from None
@@ -1215,6 +1282,7 @@ class StreamManager:
             saved_position_s=viewing.saved_position_s if viewing else None,
             order=stream.order,
             loud=stream.loud,
+            sound_copied=stream.sound_copied,
         )
 
     def note_saved(self, user: str, stream: StreamInfo, position_s: float, played_s: float) -> None:
@@ -1224,6 +1292,7 @@ class StreamManager:
             if viewing is not None:
                 viewing.saved_position_s = position_s
                 viewing.saved_played_s = played_s
+                viewing.saved_at = self._clock()
                 viewing.saved_order = max(viewing.saved_order, stream.order)
 
     def _gone(self, stream_id: str, user: str) -> StreamGone:
@@ -1391,6 +1460,7 @@ class StreamManager:
             if stream is None or stream.user != user:
                 raise self._gone(stream_id, user)
             self._end([stream_id], self._clock())
+        self._save_places()
         self._call_quietly("stop", stream.session_id)
 
     def _end(self, ids: list[str], now: float) -> list[_Stream]:
@@ -1401,6 +1471,7 @@ class StreamManager:
         """
         ended = {sid: self._streams.pop(sid) for sid in ids}
         self._drop_levelling(ended.values())
+        self._note_unsaved(ended.values())
         for stream in ended.values():
             viewing = self._viewings.get(stream.item)
             if viewing is not None:
@@ -1410,6 +1481,62 @@ class StreamManager:
         }
         self._reaped.update((sid, (now, s)) for sid, s in ended.items())
         return list(ended.values())
+
+    def _note_unsaved(self, streams: Iterable[_Stream]) -> None:
+        """Hold, to save, the place of each of *streams* a TV read on past the last save of its
+        item's place by a page; the lock must be held.
+
+        The place is where the TV's last read starts, less what it may hold ahead, but never
+        behind the last save, nor further on than the time since that save allows."""
+        for stream in streams:
+            viewing = self._viewings.get(stream.item)
+            if (
+                stream.read_from_s is None
+                or viewing is None
+                or viewing.saved_order > stream.order
+                or stream.tv_read_at <= viewing.saved_at + TV_READ_SAVED_WITHIN_SECONDS
+                or stream.tv_read_at <= stream.noted_read_at
+            ):
+                continue
+            stream.noted_read_at = stream.tv_read_at
+            saved = viewing.saved_position_s or 0.0
+            place = min(
+                max(saved, stream.read_from_s - TV_READ_AHEAD_SECONDS),
+                saved + (stream.tv_read_at - viewing.saved_at),
+            )
+            played = viewing.saved_played_s + (place - saved)
+            self._unsaved.append(
+                (
+                    stream.user,
+                    self._info(stream, stream.last_access),
+                    place,
+                    played,
+                    stream.read_last,
+                )
+            )
+
+    def save_places(self) -> None:
+        """Save where TVs read to in the live streams no page saved since, as before the process
+        ends: a cast plays on past a restart, and its page may be asleep."""
+        with self._lock:
+            self._note_unsaved(self._streams.values())
+        self._save_places()
+
+    def _save_places(self) -> None:
+        """Save the places held by ``_note_unsaved``; the lock must not be held."""
+        with self._lock:
+            unsaved, self._unsaved = self._unsaved, []
+        saver = self._place_saver
+        if saver is None:
+            return
+        for user, info, position_s, played_s, finished in unsaved:
+            try:
+                saver(user, info, position_s, played_s, finished)
+            except Exception:
+                # A place not saved must not keep a stream from being stopped.
+                logger.warning(
+                    "plex_stream: the place a TV read to could not be saved", exc_info=True
+                )
 
     def reap(self, now: float | None = None) -> int:
         """Stop streams idle past their timeout or no longer allowed, and ping the rest; return
@@ -1430,14 +1557,39 @@ class StreamManager:
                 > (TV_IDLE_TIMEOUT_SECONDS if s.tv_read else IDLE_TIMEOUT_SECONDS)
             ]
             stopped = self._end(ended, now)
-            live = [s.session_id for s in self._streams.values()]
+            # A cast whose page sleeps may never be saved by it: its place so far.
+            self._note_unsaved(
+                s
+                for s in self._streams.values()
+                if s.tv_read and now - s.last_access > TV_QUIET_SAVE_SECONDS
+            )
+            live = [(sid, s.session_id) for sid, s in self._streams.items()]
+        self._save_places()
         for stream in stopped:
             self._call_quietly("stop", stream.session_id)
         began = self._clock()
-        for session_id in live:
+        expired: list[tuple[str, str]] = []
+        for stream_id, session_id in live:
             if self._clock() - began > REAP_PING_BUDGET_SECONDS:
                 break
-            self._call_quietly("ping", session_id)
+            if self._call_quietly("ping", session_id):
+                expired.append((stream_id, session_id))
+        if expired:
+            with self._lock:
+                # Pings ran unlocked: a stream stopped or replaced since is not this one.
+                gone = [
+                    sid
+                    for sid, session_id in expired
+                    if (s := self._streams.get(sid)) is not None and s.session_id == session_id
+                ]
+                self._end(gone, self._clock())
+            if gone:
+                logger.info(
+                    "plex_stream: %d stream(s) no longer on Plex were dropped, their session"
+                    " having expired",
+                    len(gone),
+                )
+            self._save_places()
         self.watch_adds()
         return len(stopped)
 
@@ -1446,7 +1598,10 @@ class StreamManager:
         with self._lock:
             sessions = [s.session_id for s in self._streams.values()]
             self._drop_levelling(self._streams.values())
+            # A Cast goes on after the restart, and its page may be asleep: its place so far.
+            self._note_unsaved(self._streams.values())
             self._streams.clear()
+        self._save_places()
         threads = [
             threading.Thread(target=self._call_quietly, args=("stop", sid), daemon=True)
             for sid in sessions
@@ -1540,9 +1695,10 @@ class StreamManager:
         tv: TvTracks | None,
         tracks: Tracks | None = None,
         level: bool = False,
-    ) -> tuple[str, bool]:
-        """Open the session; return its child playlist's path and whether its segments are
-        ones that can be levelled."""
+    ) -> tuple[str, bool, dict[int, float], str | None]:
+        """Open the session; return its child playlist's path, whether its segments are
+        ones that can be levelled, where each segment ends, and the codec of its sound where
+        Plex sends it as it is."""
         chosen = tv or tracks
         params = _session_params(
             session_id,
@@ -1607,7 +1763,7 @@ class StreamManager:
                 rating_key,
                 _audio_codec(decided),
             )
-        return child_path, levellable
+        return child_path, levellable, _segment_starts(text), _sound_copied(decided)
 
     @contextlib.contextmanager
     def _tracks_selected(
@@ -1969,6 +2125,7 @@ class StreamManager:
             for attempt in (1, 2):
                 try:
                     self._select(base, token, held.part, held.ids, timeout=_QUIET_TIMEOUT)
+                # Any failure is logged and retried once; it must not break the caller.
                 except Exception as exc:
                     failure = str(exc) if isinstance(exc, PlexError) else type(exc).__name__
                     logger.warning(
@@ -1987,7 +2144,8 @@ class StreamManager:
         finally:
             _reading.read = read
 
-    def _call_quietly(self, action: str, session_id: str) -> None:
+    def _call_quietly(self, action: str, session_id: str) -> bool:
+        """Call *action* on Plex, never raising; return whether Plex answered 404 for the session."""
         if action == "stop":
             with self._lock:
                 self._issued.discard(session_id)
@@ -2005,12 +2163,15 @@ class StreamManager:
                 timeout=_QUIET_TIMEOUT,
             )
         except PlexError as exc:
+            if isinstance(exc, _Answered) and exc.status == 404:
+                return True
             logger.warning("plex_stream: %s failed (%s)", action, exc)
         except Exception as exc:
             # Best effort: a failing cleanup must not replace the error that led to it.
             logger.warning("plex_stream: %s failed (%s)", action, type(exc).__name__)
         finally:
             _reading.read = read
+        return False
 
     def _send(
         self,
@@ -2089,8 +2250,12 @@ class StreamManager:
             ):
                 return response, go_on
             response.close()
-            logger.warning("plex_stream: %s answered HTTP %s", op, response.status_code)
-            raise _Answered(f"Plex answered HTTP {response.status_code}")
+            # A ping for a session Plex let expire is an end, which the reaper logs once.
+            level = (
+                logging.INFO if op == "ping" and response.status_code == 404 else logging.WARNING
+            )
+            logger.log(level, "plex_stream: %s answered HTTP %s", op, response.status_code)
+            raise _Answered(f"Plex answered HTTP {response.status_code}", response.status_code)
         # Outside the handler, so that what is raised here does not hold the requests error.
         still_wanted()
         logger.warning("plex_stream: %s could not reach Plex (%s)", op, failure)
@@ -2176,7 +2341,15 @@ def _session_params(
         resolution, bitrate = QUALITY_PRESETS[quality]
         params |= {"videoResolution": resolution, "maxVideoBitrate": str(bitrate)}
     copy_in = tracks.container if tracks is not None else None
-    if quality == ORIGINAL and (tv is not None or copy_in is not None):
+    surround = tracks.surround if tracks is not None and not level else ()
+    if quality == ORIGINAL and surround and (tv is not None or copy_in is not None):
+        params |= {
+            "directStreamAudio": "1",
+            "X-Plex-Client-Profile-Extra": _SURROUND_COPY_PROFILE.format(
+                container=copy_in or "mpegts", codecs=",".join(surround)
+            ),
+        }
+    elif quality == ORIGINAL and (tv is not None or copy_in is not None):
         params |= {
             "directStreamAudio": "0",
             "audioChannelCount": "2",
@@ -2243,6 +2416,17 @@ def _audio_codec(body: bytes) -> str:
     playing = [s for s in audio if s.get("selected") == "1"] or audio
     codec = playing[0].get("codec", "") if playing else ""
     return codec if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", codec) else "unknown"
+
+
+def _sound_copied(body: bytes) -> str | None:
+    """The codec of the audio track a decision sends as it is; None where Plex converts it or
+    the decision does not say."""
+    audio = [s for s in _decided_streams(body) if s.get("streamType") == "2"]
+    playing = [s for s in audio if s.get("selected") == "1"] or audio
+    if not playing or playing[0].get("decision") != "copy":
+        return None
+    codec = playing[0].get("codec", "")
+    return codec if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", codec) else None
 
 
 def _check_tracks(body: bytes, tv: Tracks) -> None:
@@ -2348,6 +2532,21 @@ def _rewrite_playlist(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def _segment_starts(playlist: str) -> dict[int, float]:
+    """Where in the title each segment of a media playlist starts, in seconds, by its number."""
+    starts: dict[int, float] = {}
+    at = 0.0
+    length = 0.0
+    for line in (line.strip() for line in playlist.splitlines()):
+        if extinf := _EXTINF_RE.fullmatch(line):
+            length = float(extinf.group(1))
+        elif line and not line.startswith("#") and _SEGMENT_NAME_RE.fullmatch(line):
+            starts[int(line.split(".", 1)[0])] = at
+            at += length
+            length = 0.0
+    return starts
+
+
 def _segment_url(name: str) -> str:
     if not _SEGMENT_NAME_RE.fullmatch(name):
         raise _Unservable("Plex sent a playlist mediaman cannot serve")
@@ -2363,10 +2562,17 @@ def init_stream_manager(
     allowed_hosts: AllowedHosts = None,
     db: Callable[[], sqlite3.Connection] | None = None,
     leveller: Leveller | None = None,
+    place_saver: PlaceSaver | None = None,
 ) -> StreamManager:
     """Create the process-wide manager (replacing any earlier one) and return it."""
     global _manager
-    _manager = StreamManager(credentials, allowed_hosts=allowed_hosts, db=db, leveller=leveller)
+    _manager = StreamManager(
+        credentials,
+        allowed_hosts=allowed_hosts,
+        db=db,
+        leveller=leveller,
+        place_saver=place_saver,
+    )
     return _manager
 
 

@@ -13,90 +13,37 @@ import logging
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from contextvars import ContextVar
 from dataclasses import dataclass
-from time import monotonic, sleep
+from time import monotonic
 from typing import Any, cast
 
 import requests
 
 from mediaman.services.arr import _library_hold
 from mediaman.services.arr._transport import (
-    _ARR_TIMEOUT_SECONDS,
     ArrConfigError,
     ArrError,
     ArrUpstreamError,
     SearchUnanswered,
     SeasonsNotListed,
+    _deadline,
+    _due,
+    _time_left,
+    answer_within,
 )
 from mediaman.services.arr._types import ArrEpisode, ArrEpisodeFile, ArrLookupResult, SonarrSeries
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
+from mediaman.services.infra import SafeHTTPError
 
 logger = logging.getLogger(__name__)
 
 # A write sends the whole series back as it was read, so two at once would undo each other.
 _series_locks: dict[tuple[str, int], threading.Lock] = {}
-#: How long a change somebody waits for (see ``within``) waits for its turn, and then may take.
+#: How long a change somebody waits for (see ``answer_within``) waits for its turn, and then may take.
 _STEP_SECONDS = 15.0
 #: How long putting such a change back may take, whatever the change used up.
 _UNDO_SECONDS = 5.0
 #: How long any other change waits for its turn; longer than one somebody waits for takes.
 _TURN_SECONDS = 30.0
-_READ_AGAIN_AFTER = (0.5, 1.0)
-_READ_AGAIN_ON = (0, 429, 502, 503, 504)
-
-
-#: When every call of a Sonarr client made here must have ended by; None for no such time.
-_deadline: ContextVar[float | None] = ContextVar("sonarr_deadline", default=None)
-
-
-@contextmanager
-def _due(deadline: float) -> Iterator[None]:
-    token = _deadline.set(deadline)
-    try:
-        yield
-    finally:
-        _deadline.reset(token)
-
-
-def _time_left() -> float:
-    deadline = _deadline.get()
-    return _STEP_SECONDS if deadline is None else deadline - monotonic()
-
-
-class _TimedHttp:
-    """An HTTP client whose calls end by the time that is set; one begun after it gets no answer."""
-
-    def __init__(self, base: Any) -> None:
-        self._base = base
-
-    # Any: the base client's own keyword arguments and response, passed through.
-    def _call(self, verb: str, path: str, **kwargs: Any) -> Any:
-        left = _time_left()
-        if left <= 0:
-            raise SafeHTTPError(0, "no time left", path)
-        connect, read = kwargs.pop("timeout", None) or _ARR_TIMEOUT_SECONDS
-        kwargs["timeout"] = (min(connect, left), min(read, left))
-        return getattr(self._base, verb)(path, **kwargs, retry=False)
-
-    def get(self, path: str, *, retry: bool = True, **kwargs: Any) -> Any:
-        for pause in _READ_AGAIN_AFTER if retry else ():
-            try:
-                return self._call("get", path, **kwargs)
-            except SafeHTTPError as exc:
-                if exc.status_code not in _READ_AGAIN_ON or _time_left() <= pause:
-                    raise
-            sleep(pause)
-        return self._call("get", path, **kwargs)
-
-    def put(self, path: str, **kwargs: Any) -> Any:
-        return self._call("put", path, **kwargs)
-
-    def post(self, path: str, **kwargs: Any) -> Any:
-        return self._call("post", path, **kwargs)
-
-    def delete(self, path: str, **kwargs: Any) -> Any:
-        return self._call("delete", path, **kwargs)
 
 
 def _season_in(series: Mapping[str, Any], season_number: int) -> dict[str, Any]:
@@ -174,7 +121,7 @@ class _SonarrMixin:
         if not ids:
             return
         try:
-            self._http.delete(
+            self._http.delete(  # type: ignore[attr-defined]
                 "/api/v3/episodefile/bulk",
                 headers=self._headers,  # type: ignore[attr-defined]
                 json={"episodeFileIds": ids},
@@ -232,10 +179,10 @@ class _SonarrMixin:
         """
         self._require_series("get_series_by_tvdb")  # type: ignore[attr-defined]
         data = self._get_list(f"/api/v3/series?tvdbId={tvdb_id}")  # type: ignore[attr-defined]
-        if not data:
+        match = next((s for s in data if s.get("tvdbId") == tvdb_id), None)
+        if match is None:
             logger.debug("get_series_by_tvdb: no match for tvdb_id=%s", tvdb_id)
-            return None
-        return cast(SonarrSeries, data[0])
+        return cast(SonarrSeries | None, match)
 
     def get_episodes(self, series_id: int) -> list[ArrEpisode]:
         self._require_series("get_episodes")  # type: ignore[attr-defined]
@@ -255,32 +202,50 @@ class _SonarrMixin:
         max_retries: int = 3,
         lone_episodes: bool = True,
     ) -> None:
-        """Set ``monitored=False`` for *season_number* of *series_id*.
+        """Set ``monitored=False`` for *season_number* of *series_id*; see ``unmonitor_seasons``."""
+        self.unmonitor_seasons(
+            series_id, [season_number], max_retries=max_retries, lone_episodes=lone_episodes
+        )
+
+    def unmonitor_seasons(
+        self,
+        series_id: int,
+        season_numbers: Sequence[int],
+        *,
+        max_retries: int = 3,
+        lone_episodes: bool = True,
+    ) -> None:
+        """Set ``monitored=False`` for each of *season_numbers* of *series_id* in one write.
 
         Sonarr unmonitors a season's episodes with it, so in a season found unmonitored
         already, episodes monitored one by one are unmonitored here unless *lone_episodes*
         is False.
 
         Sonarr v3 has no PATCH endpoint, so this is a read-modify-write
-        on the full series payload.  The retry loop tolerates concurrent
-        writers — see ``_unmonitor_with_retry`` for the details.
+        on the full series payload.  The retry loop tolerates a failed write —
+        see ``_unmonitor_with_retry`` for the details.
         """
-        self._require_series("unmonitor_season")  # type: ignore[attr-defined]
-        was_monitored = False
+        self._require_series("unmonitor_seasons")  # type: ignore[attr-defined]
+        already_off: list[int] | None = None  # as first read; a retry re-reads after our own PUT
 
         def is_already_unmonitored(entity: SonarrSeries) -> bool:
-            return not _season_in(entity, season_number).get("monitored", False)
+            return not any(_season_in(entity, n).get("monitored", False) for n in season_numbers)
 
         def apply_unmonitor(entity: SonarrSeries) -> None:
-            nonlocal was_monitored
-            was_monitored = True
-            _season_in(entity, season_number)["monitored"] = False
+            for n in season_numbers:
+                _season_in(entity, n)["monitored"] = False
 
         with self._series_step(series_id):
 
             def fetch_entity() -> SonarrSeries:
+                nonlocal already_off
                 series = self.get_series_by_id(series_id)
-                _season_in(series, season_number)
+                if already_off is None:
+                    already_off = [
+                        n
+                        for n in season_numbers
+                        if not _season_in(series, n).get("monitored", False)
+                    ]
                 return series
 
             self._unmonitor_with_retry(  # type: ignore[attr-defined]
@@ -288,16 +253,16 @@ class _SonarrMixin:
                 put_url=f"/api/v3/series/{series_id}",
                 is_already_unmonitored=is_already_unmonitored,
                 apply_unmonitor=apply_unmonitor,
-                log_prefix="sonarr.unmonitor_season",
-                log_id=f"series_id={series_id} season={season_number}",
+                log_prefix="sonarr.unmonitor_seasons",
+                log_id=f"series_id={series_id} seasons={list(season_numbers)}",
                 max_retries=max_retries,
             )
-        if was_monitored or not lone_episodes:
+        if not already_off or not lone_episodes:
             return
         ids = [
             episode["id"]
             for episode in self.get_episodes(series_id)
-            if episode.get("seasonNumber") == season_number and episode.get("monitored")
+            if episode.get("seasonNumber") in already_off and episode.get("monitored")
         ]
         if ids:
             self._put(  # type: ignore[attr-defined]
@@ -393,27 +358,9 @@ class _SonarrMixin:
                 change.left_on = change.series
                 logger.warning("No turn to put sonarr series_id=%s back", series_id)
 
-    @property
-    def _http(self) -> SafeHTTPClient:
-        base: SafeHTTPClient = self._untimed_http
-        return base if _deadline.get() is None else cast(SafeHTTPClient, _TimedHttp(base))
-
-    @_http.setter
-    def _http(self, http: SafeHTTPClient) -> None:
-        self._untimed_http = http
-
-    @contextmanager
-    def within(self, seconds: float) -> Iterator[None]:
-        """*seconds* for all that is asked here together, for somebody who waits for it: what is
-        begun later gets no answer, and a change of a series keeps to a short time of its own."""
-        deadline = monotonic() + seconds
-        outer = _deadline.get()
-        with _due(deadline if outer is None else min(outer, deadline)):
-            yield
-
     @contextmanager
     def _series_step(self, series_id: int) -> Iterator[None]:
-        """The turn to change a series. With somebody waiting (``within``) there is a short time
+        """The turn to change a series. With somebody waiting (``answer_within``) there is a short time
         for it, and none in the end is no answer. Any other change takes what time it needs, and
         goes on without its turn rather than fail for another's."""
         hurried = _deadline.get() is not None
@@ -424,7 +371,7 @@ class _SonarrMixin:
         if hurried and not taken:
             raise SafeHTTPError(0, "being changed for too long", f"/api/v3/series/{series_id}")
         try:
-            with self.within(_STEP_SECONDS) if hurried else nullcontext():
+            with answer_within(_STEP_SECONDS) if hurried else nullcontext():
                 yield
         finally:
             if taken:
@@ -499,6 +446,26 @@ class _SonarrMixin:
             return
         change.left_on = stays_on
 
+    def add_series_tag(self, series_id: int, tag_id: int) -> None:
+        """Add a tag to a series, leaving all else on it as it is; one it has is no change."""
+        self._require_series("add_series_tag")  # type: ignore[attr-defined]
+        with self._series_step(series_id):
+            self._add_tag(  # type: ignore[attr-defined]
+                read=lambda: self.get_series_by_id(series_id),
+                put_url=f"/api/v3/series/{series_id}",
+                tag_id=tag_id,
+                what=f"Sonarr series {series_id}",
+            )
+
+    def refuse_terms_for_series_tag(
+        self, tag_id: int, terms: Sequence[str], retired: Sequence[str] = ()
+    ) -> None:
+        """Make Sonarr refuse releases named with any of *terms* for what carries the tag, in a
+        release profile of its own for the tag, and no longer with *retired*; run again it
+        changes only what is missing or retired."""
+        self._require_series("refuse_terms_for_series_tag")  # type: ignore[attr-defined]
+        self._refuse_terms_for_tag(tag_id, terms, retired)  # type: ignore[attr-defined]
+
     def search_series(self, series_id: int) -> None:
         self._require_series("search_series")  # type: ignore[attr-defined]
         self._post("/api/v3/command", {"name": "SeriesSearch", "seriesId": series_id})  # type: ignore[attr-defined]
@@ -509,12 +476,6 @@ class _SonarrMixin:
         self._post(  # type: ignore[attr-defined]
             "/api/v3/command", {"name": "RescanSeries", "seriesId": series_id}
         )
-
-    def get_missing_series(self) -> dict[int, str]:
-        """Return ``{series_id: series_title}`` for every series with at least
-        one monitored missing episode, matching Sonarr's Wanted/Missing view.
-        """
-        return {sid: title for sid, (title, _ids) in self.get_missing_episodes().items()}
 
     def get_missing_episodes(self) -> dict[int, tuple[str, list[int]]]:
         """Return ``{series_id: (series_title, episode_ids)}`` for every series with at least
@@ -631,7 +592,7 @@ class _SonarrMixin:
             self._get_list(f"/api/v3/series/lookup?term=tvdb:{tvdb_id}"),  # type: ignore[attr-defined]
         )
         if not lookup:
-            raise ArrConfigError(f"Sonarr lookup returned no results for tvdb:{tvdb_id}")
+            raise ArrConfigError(f"Sonarr doesn’t know the show with TVDB id {tvdb_id}.")
         meta = lookup[0]
 
         # A season the lookup omits would be dropped from the add without a word.

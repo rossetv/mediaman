@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
+from itertools import zip_longest
 from typing import Any
 
 import requests
 
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient, year_of
+from mediaman.services.rate_limit import RateLimiter
 
 from ._arr import ArrView
 from ._dedupe import LibraryIndex
@@ -38,6 +42,19 @@ _DAY = 24 * _HOUR
 _HOLD_S = 5.0
 
 MAX_QUERY_LEN = 100
+
+# The posterless titles of one list whose details are asked of TMDB, together, and how long the
+# list waits for them: a lookup still out then fills the cache for the next view.
+_POSTER_LOOKUPS = 4
+_POSTER_WAIT_S = 1.0
+_POSTER_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-poster")
+_POSTER_QUEUE = threading.BoundedSemaphore(16)
+_POSTER_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
+
+
+def _poster_allowed() -> bool:
+    return _POSTER_LIMITER.check("posters")
+
 
 # (row id, row title, TmdbClient method, media_type to stamp: the popular lists omit it)
 SHELVES: tuple[tuple[str, str, str, str | None], ...] = (
@@ -64,6 +81,23 @@ _CARD_FIELDS = (
     "poster_path",
     "vote_average",
 )
+
+# What ``people`` reads of a search's person, whose ``known_for`` is cut to titles and ``adult``.
+_PERSON_FIELDS = ("profile_path", "known_for_department")
+
+
+def _trimmed(item: Mapping[str, Any], *extra: str) -> dict[str, Any]:
+    """The fields of a list item a card reads, and ``adult`` to leave titles out by."""
+    return {f: item[f] for f in (*_CARD_FIELDS, "adult", *extra) if f in item}
+
+
+# A hit keeps ``vote_count`` (unlike a list row) so a caller can leave out a title few rated.
+def _search_item(item: Mapping[str, Any]) -> dict[str, Any]:
+    kept = _trimmed(item, "vote_count", *_PERSON_FIELDS)
+    known_for = item.get("known_for")
+    if isinstance(known_for, list):
+        kept["known_for"] = [_trimmed(t) for t in known_for if isinstance(t, dict)]
+    return kept
 
 
 class TitleNotFound(TmdbUnavailable):
@@ -196,6 +230,9 @@ def discover_shelves(client: TmdbClient) -> list[tuple[str, str, list[dict[str, 
         shelves.append((shelf_id, title, [i for i in items if not i.get("adult")]))
     if not shelves:
         raise TmdbUnavailable("discover")
+    # One wait for the whole page, not one a row; the rows take turns so none is left out.
+    turns = zip_longest(*(items for _, _, items in shelves))
+    hold_posters(client, [i for turn in turns for i in turn if i], limit=2 * _POSTER_LOOKUPS)
     return shelves
 
 
@@ -279,12 +316,15 @@ def search(
         results = payload.get("results") if isinstance(payload, dict) else None
         if not isinstance(results, list):
             raise TmdbUnavailable("search")
-        return [r for r in results if isinstance(r, dict)]
+        found = [_search_item(r) for r in results if isinstance(r, dict)]
+        return found
 
     result: list[dict[str, object]] = _cached(
-        client, f"tmdb:search:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
+        client, f"tmdb:search:v3:{q.casefold()}:1", 15 * _MINUTE, _HOUR, fetch, allow_fetch
     )
-    return [r for r in result if not r.get("adult")]
+    found = [r for r in result if not r.get("adult")]
+    hold_posters(client, found)
+    return found
 
 
 def similar(
@@ -311,15 +351,17 @@ def similar(
             if not isinstance(results, list):
                 raise TmdbUnavailable(which)
             # Each is of the title's own kind, which TMDB leaves out of these lists.
-            found = [{"media_type": kind, **r} for r in results if isinstance(r, dict)]
+            found = [{"media_type": kind, **_trimmed(r)} for r in results if isinstance(r, dict)]
             if found:
                 break
         return found
 
     result: list[dict[str, object]] = _cached(
-        client, f"tmdb:similar:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
+        client, f"tmdb:similar:v2:{kind}:{tmdb_id}", _DAY, 7 * _DAY, fetch, allow_fetch
     )
-    return [r for r in result if not r.get("adult")]
+    found = [r for r in result if not r.get("adult")]
+    hold_posters(client, found)
+    return found
 
 
 def _details_key(media_type: str, tmdb_id: int) -> str:
@@ -327,8 +369,8 @@ def _details_key(media_type: str, tmdb_id: int) -> str:
     return f"tmdb:details:v5:{media_type}:{tmdb_id}"
 
 
-def held_details(kind: str, tmdb_id: int) -> dict[str, Any] | None:
-    """What ``details`` answered for a title in the last 90 days, or None. TMDB is not asked."""
+def _held_answer(kind: str, tmdb_id: int) -> dict[str, Any] | None:
+    """What ``details`` last cached for a title, dropped or adult ones too, or None."""
 
     def fetch() -> dict[str, Any]:
         raise TmdbUnavailable("not held")
@@ -340,7 +382,13 @@ def held_details(kind: str, tmdb_id: int) -> dict[str, Any] | None:
         )
     except (TmdbUnavailable, disk_cache.Refused):
         return None
-    return None if found.get("adult") or found.get("gone") else found
+    return found
+
+
+def held_details(kind: str, tmdb_id: int) -> dict[str, Any] | None:
+    """What ``details`` answered for a title in the last 90 days, or None. TMDB is not asked."""
+    found = _held_answer(kind, tmdb_id)
+    return None if found is None or found.get("adult") or found.get("gone") else found
 
 
 def details(
@@ -396,6 +444,48 @@ def details(
     return result
 
 
+def hold_posters(
+    client: TmdbClient,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    limit: int = _POSTER_LOOKUPS,
+) -> None:
+    """Has TMDB's details cached for the first *limit* *items* that come without a poster and are
+    not held, so that ``tmdb_card`` finds the poster their page has. The lookups answer to
+    their own limit, never the caller's; one that fails leaves its card without a poster."""
+    wanted: list[tuple[str, int]] = []
+    for item in items:
+        kind, tmdb_id = tmdb_kind(item), tmdb_id_of(item)
+        if item.get("poster_path") or kind is None or tmdb_id is None:
+            continue
+        # A title TMDB dropped or marks adult is held too: no lookup would change its card.
+        if _held_answer(kind, tmdb_id) is None:
+            wanted.append((kind, tmdb_id))
+        if len(wanted) == limit:
+            break
+    if not wanted:
+        return
+
+    def look_up(kind: str, tmdb_id: int) -> None:
+        try:
+            with contextlib.suppress(TmdbUnavailable, disk_cache.Refused):
+                details(client, kind, tmdb_id, allow_fetch=_poster_allowed, brief=True)
+        finally:
+            _POSTER_QUEUE.release()
+
+    jobs = []
+    for w in wanted:
+        # A TMDB that hangs must not pile up jobs: past the bound, a card goes without.
+        if not _POSTER_QUEUE.acquire(blocking=False):
+            break
+        try:
+            jobs.append(_POSTER_READS.submit(look_up, *w))
+        except BaseException:
+            _POSTER_QUEUE.release()
+            raise
+    wait(jobs, timeout=_POSTER_WAIT_S)
+
+
 def tmdb_card(
     item: Mapping[str, Any], index: LibraryIndex, arr: ArrView
 ) -> dict[str, object] | None:
@@ -407,12 +497,16 @@ def tmdb_card(
     title = str(item.get("title") or item.get("name") or "")
     year = year_of(item.get("release_date") or item.get("first_air_date"))
     state, pct = arr.state(kind, tmdb_id)
+    poster = item.get("poster_path")
+    if not poster:
+        # A list can lack a poster that the title's page, once read, has.
+        poster = (held_details(kind, tmdb_id) or {}).get("poster_url")
     return discover_card(
         ref=f"tmdb-{kind}-{tmdb_id}",
         kind="movie" if kind == "movie" else "show",
         title=title,
         year=year,
-        poster_url=tmdb_image_url(item.get("poster_path"), "w342"),
+        poster_url=tmdb_image_url(poster, "w342"),
         rating=tmdb_rating(item.get("vote_average")),
         library_ref=index.library_ref(kind, tmdb_id, title, arr, year=year),
         download_state=state,

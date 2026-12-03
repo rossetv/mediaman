@@ -143,12 +143,17 @@ def _held_cards(
     fields = held_fields(conn, username, lib.scanned_library_ids(conn))
     marks = card_marks(person_marks(conn, username), client)
     none_held = catalog.LibraryIndex()
+    catalog.hold_posters(client, items)
     cards = []
     for item in items:
         card = catalog.tmdb_card(item, none_held, arr)
         if card is not None:
             ref = item["library_ref"]
-            held = {"in_library": True, "library_ref": ref, "href": catalog.library_href(ref)}
+            year = card["year"]
+            href = catalog.library_href(
+                ref, str(card["title"]), year=year if isinstance(year, int) else None
+            )
+            held = {"in_library": True, "library_ref": ref, "href": href}
             cards.append(marked({**card, **held, **fields(ref)}, marks))
     return scored(conn, cards)
 

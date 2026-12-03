@@ -34,18 +34,24 @@ def test_a_dialog_gives_the_focus_back_to_its_button_as_drawn_since_or_to_the_ti
     assert _run("redrawn") == [["admin-delete", True], ["ttl-title", True]]
 
 
+def _deleted(tmdb: str, path: str) -> dict:
+    return {"taken": ["own", "continue"], "at": "other", "badges": 0, "links": [[tmdb, path]] * 2}
+
+
 def test_a_title_deleted_from_its_page_leaves_the_rows_and_its_other_cards_say_not_in_library() -> (
     None
 ):
-    def want(tmdb: str) -> dict:
-        return {
-            "taken": ["own", "continue"],
-            "at": "other",
-            "badges": 0,
-            "links": [[tmdb, f"/#title={tmdb}"]] * 2,
-        }
+    assert _run("deleted") == {
+        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-2026-tmdb77"),
+        "show-300": _deleted("tmdb-tv-77", "/show/glass-coast-tmdb77"),
+    }
 
-    assert _run("deleted") == {"movie-120": want("tmdb-movie-77"), "show-300": want("tmdb-tv-77")}
+
+def test_a_deleted_title_s_cards_are_found_by_the_title_their_path_names() -> None:
+    assert _run("deletedByPath") == {
+        "movie-120": _deleted("tmdb-movie-77", "/movie/glass-coast-2026-tmdb77"),
+        "show-300": _deleted("tmdb-tv-77", "/show/glass-coast-tmdb77"),
+    }
 
 
 def test_a_title_deleted_after_it_was_closed_leaves_the_page_and_forward_says_it_is_gone() -> None:
@@ -80,6 +86,46 @@ def test_add_a_language_speaks_of_a_film_as_a_film_and_looks_for_a_show_s_whole_
     assert show["search"] == ["/api/watch/languages/41/audio?language=pt&scope=season"]
 
 
+def test_audio_with_no_language_code_is_named_as_its_track_is_or_said_to_be_unmarked() -> None:
+    assert _run("languagesUnmarked") == {
+        "label": [
+            "English audio · no\u00a0subtitles",
+            "This film has English audio, and no subtitles.",
+        ],
+        "named": [
+            "Français audio · English\u00a0subtitles",
+            "This film has Français audio, and English subtitles.",
+        ],
+        "none": [
+            "Audio language not marked · English and Spanish\u00a0subtitles",
+            "This film’s audio has no language marked, and it has English and Spanish subtitles.",
+        ],
+        "bare": [
+            "Audio language not marked · no\u00a0subtitles",
+            "This film’s audio has no language marked, and it has no subtitles.",
+        ],
+    }
+
+
+def test_add_a_language_counts_many_subtitles_and_names_them_all_only_when_asked() -> None:
+    out = _run("languagesMany")
+    assert out["foot"] == "This film has English audio and subtitles in 6 languages."
+    assert out["all"] == ["Show all", "false"]
+    assert out["shown"] == [
+        "This film has English audio and subtitles in 6 languages:",
+        ["English", "French", "German", "Spanish", "Italian", "Portuguese"],
+        True,
+    ]
+
+
+def test_show_all_pressed_from_the_keyboard_leaves_the_focus_on_what_it_shows() -> None:
+    out = _run("languagesShowAllKeys")
+    assert out["at"] == "player-av-foot-text"
+    assert out["list"] == ["English", "French", "German", "Spanish", "Italian", "Portuguese"]
+    # Still in the dialog, Escape closes it.
+    assert out["open"] is False
+
+
 def test_a_copy_asked_for_from_a_title_page_speaks_of_nothing_playing_and_goes_back_there() -> None:
     out = _run("languagesAsked")
     onway = out["back"]["onway"]
@@ -88,3 +134,33 @@ def test_a_copy_asked_for_from_a_title_page_speaks_of_nothing_playing_and_goes_b
     assert onway["facts"][0] == "What you have plays until the new copy is in."
     # Back, and Done, go to the page's first view, never to the player's menu.
     assert out["back"]["after"] == out["done"]["after"] == "Add a language"
+
+
+def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() -> None:
+    out = _run("languagesFailed")
+    failed, again, came = out["failedTwice"]
+    assert failed["shown"] and failed["again"] and not failed["add"]
+    assert failed["words"] == "Couldn’t load the languages."
+    # Failing again, the button stays where the focus is.
+    assert again["again"] and "lp-langs-again" in again["focus"]
+    assert came["words"] == "English audio · Spanish\u00a0subtitles"
+    assert came["add"] and not came["again"]
+    # The focus goes on to Add a language, not to the page.
+    assert "lp-langs-add" in came["focus"]
+    # A title Plex has nothing to play of has no line at all.
+    assert out["gone"] == [{"shown": False, "words": "", "add": True, "again": False}]
+    # Nor once a Try again finds it gone.
+    assert not out["goneOnRetry"][-1]["shown"]
+    # And the focus that was on its Try again lands on the title, not the page.
+    assert out["goneOnRetry"][-1]["focus"] == "ttl__title"
+
+
+def test_try_again_pressed_twice_asks_for_the_languages_once() -> None:
+    # The first load, then one more however many presses come before its answer.
+    assert _run("languagesAgainTwice")["asked"] == 2
+
+
+def test_a_language_choice_put_back_that_is_refused_says_so() -> None:
+    assert _run("languagesResetRefused")["toasts"] == [
+        {"error": "Couldn’t keep that choice. Try again."}
+    ]

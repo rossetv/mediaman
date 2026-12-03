@@ -45,13 +45,8 @@
 
   /* A card as it is near the screen: its poster loaded, whatever a loader has done. */
   function wake(card) {
-    card.removeAttribute('data-far');
     card.classList.remove('is-arriving');
-    var img = card.querySelector('.watch-card__poster img');
-    if (img && img.hasAttribute('data-far-src')) {
-      img.setAttribute('src', img.getAttribute('data-far-src'));
-      img.removeAttribute('data-far-src');
-    }
+    watch.rowsLoad.reload(card);
     return card;
   }
 
@@ -63,7 +58,9 @@
     toArray(twin.querySelectorAll('[tabindex]')).forEach(function (n) { n.removeAttribute('tabindex'); });
     toArray(twin.querySelectorAll('.card-over, .card-flier, .card-lights, .card-barend, .watch-badge--unwatched')).forEach(function (n) { n.remove(); });
     twin.classList.remove('is-lifted', 'is-quiet', 'has-focus', 'is-on-tools');
-    toArray(twin.querySelectorAll('.card-tool')).slice(1).forEach(function (n) { n.tabIndex = -1; });
+    // Its buttons' one stop is the first drawn, which a touch screen's card-tools.js moves to the thumb.
+    var stop = twin.querySelector('.card-tool:not([hidden])');
+    toArray(twin.querySelectorAll('.card-tool')).forEach(function (n) { if (n !== stop) n.tabIndex = -1; });
     toArray(twin.querySelectorAll('[aria-expanded]')).forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
     return twin;
   }
@@ -82,8 +79,6 @@
     line.setAttribute('data-group', id);
     return line;
   }
-
-  function plural(n) { return n === 1 ? '1 title' : n + ' titles'; }
 
   function plainClick(e) {
     return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
@@ -206,9 +201,10 @@
         arrive(added);
         // A page given in parts is said whole with its first.
         var n = count === undefined ? added.length : count;
-        var more = added.length < cards().length ? ' more loaded.' : ' loaded.';
+        var what = added.length < cards().length ? 'more title' : 'title';
         if (count === 0) { if (done) say('That is everything.'); }
-        else if (n || done) say(n + more + (done ? ' That is everything.' : ''));
+        else if (n) say(core.plural(n, what) + ' loaded.' + (done ? ' That is everything.' : ''));
+        else if (done) say('That is everything.');
         if (opts.took) opts.took();
         if (Date.now() - wantedAt > JUMP_MS) wanted = null;
         // The loader settles after this; a jump goes on from there.
@@ -675,6 +671,8 @@
   var place = null; // the rows as they were: { y, lefts, focus }
   var lastY = 0;
   var saidAt = 0; // when the grid last said what it is
+  var faded = null; // the filters whose ends fade
+  var refreshEnds = null; // asks them to fade again
 
   function build() {
     var all = document.getElementById('watch-all') || el('section', 'watch-all');
@@ -737,6 +735,12 @@
       e.preventDefault();
       now.opts.back();
     });
+    // A filter tabbed to off the screen comes into it; in the next frame, as Safari's own
+    // scroll to it comes after the focus and would stop this one.
+    dom.bar.addEventListener('focusin', function (e) {
+      var chip = e.target;
+      if (chip.hasAttribute('data-grid-filter')) window.requestAnimationFrame(function () { showFilter(false, chip); });
+    });
     dom.title.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown' && now && now.list.enter()) e.preventDefault();
     });
@@ -786,7 +790,8 @@
     setTotal(o.total);
     drawBar();
     dom.tools.replaceChildren();
-    if (!o.sort || (o.total === 0 && !o.filter)) return;
+    // Nothing in the grid, or in the whole library a filter is of: nothing to put in order.
+    if (!o.sort || (o.total === 0 && !o.filter) || (o.filter && o.filter.counts && !o.filter.counts[''])) return;
     var button = el('button', 'row-tool');
     button.type = 'button';
     button.id = 'watch-all-sort';
@@ -806,7 +811,8 @@
   function drawBar() {
     var filter = now.opts.filter;
     var box = dom.bar.querySelector('.watch-all__filters');
-    if (!filter) { dom.bar.replaceChildren(); return; }
+    // With no title at all there is nothing to filter, and the empty state says so.
+    if (!filter || (filter.counts && !filter.counts[''])) { dom.bar.replaceChildren(); return; }
     if (!box) {
       box = dom.bar.appendChild(el('div', 'watch-all__filters'));
       box.setAttribute('role', 'group');
@@ -823,6 +829,7 @@
         chip.appendChild(el('small', null, ''));
       });
     }
+    fadeEnds(box);
     toArray(box.querySelectorAll('[data-grid-filter]')).forEach(function (chip) {
       var id = chip.getAttribute('data-grid-filter');
       var on = id === now.filter;
@@ -830,8 +837,14 @@
       chip.classList.toggle('on', on);
       if (on) chip.setAttribute('aria-current', 'true');
       else chip.removeAttribute('aria-current');
-      if (filter.counts) chip.querySelector('small').textContent = String(filter.counts[id]);
+      if (!filter.counts) return;
+      chip.querySelector('small').textContent = String(filter.counts[id]);
+      // One that would show nothing is not offered, unless it is the one shown.
+      var none = id !== '' && !on && !filter.counts[id];
+      if (none && chip === document.activeElement) box.querySelector('[data-grid-filter=""]').focus({ preventScroll: true });
+      chip.hidden = none;
     });
+    if (refreshEnds) refreshEnds();
     var fact = dom.bar.querySelector('.watch-all__fact');
     if (!filter.fact) { if (fact) fact.remove(); return; }
     if (!fact) fact = dom.bar.appendChild(el('p', 'watch-all__fact'));
@@ -849,14 +862,25 @@
     drawBar();
   }
 
-  /* Bring the chosen filter into sight where they scroll. */
-  function showFilter(atOnce) {
+  /* The filters' ends fade while there are more past them, as a row's do (watch-rows.js, which
+     loads after this). */
+  function fadeEnds(box) {
+    if (box === faded) return;
+    faded = box;
+    function follow() { if (watch.rows) refreshEnds = watch.rows.followEdges(box); }
+    if (watch.rows) follow();
+    else document.addEventListener('DOMContentLoaded', follow);
+  }
+
+  /* Bring *chip*, or else the chosen filter, into sight where they scroll, clear of their fading ends. */
+  function showFilter(atOnce, chip) {
     var box = dom.bar.querySelector('.watch-all__filters');
-    var on = box && box.querySelector('.on');
+    var on = chip || (box && box.querySelector('.on'));
     if (!on || !box.scrollTo) return;
     var a = box.getBoundingClientRect();
     var b = on.getBoundingClientRect();
-    if (b.left >= a.left && b.right <= a.right) return;
+    var pad = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+    if (b.left >= a.left + pad && b.right <= a.right - pad) return;
     box.scrollTo({ left: box.scrollLeft + b.left - a.left - (a.width - b.width) / 2, behavior: atOnce || core.reduceMotion() ? 'auto' : 'smooth' });
   }
 
@@ -893,7 +917,7 @@
 
   function setTotal(n) {
     // Not known yet, its place is held.
-    dom.count.textContent = typeof n === 'number' && n > 0 ? plural(n) : n === null && now.opts.filter ? '\u00a0' : '';
+    dom.count.textContent = typeof n === 'number' && n > 0 ? core.plural(n, 'title') : n === null && now.opts.filter ? '\u00a0' : '';
   }
 
   function fillMenu() {
@@ -965,7 +989,7 @@
       mine.list.set(content, { move: true });
       stuck();
       if (sort.chosen) sort.chosen(id, of);
-      say(mine.opts.title + (filterNow() ? ', ' + filterNow().label + ', ' + plural(content.total) : '') +
+      say(mine.opts.title + (filterNow() ? ', ' + filterNow().label + ', ' + core.plural(content.total, 'title') : '') +
         ', ' + sort.label + ': ' + optionNow().label + '.');
     }, function () {
       if (now !== mine || mine.asked !== asked) return;
@@ -1463,7 +1487,7 @@
     dom.title.focus({ preventScroll: true });
     var o = now.opts;
     saidAt = Date.now();
-    say(o.title + (typeof o.total === 'number' ? ', ' + plural(o.total) : '') + ', as a grid. Press Escape to go back.');
+    say(o.title + (typeof o.total === 'number' ? ', ' + core.plural(o.total, 'title') : '') + ', as a grid. Press Escape to go back.');
   }
 
   /* The open grid is asked for in another order. A sort that jumps has none. */

@@ -19,7 +19,8 @@ from mediaman.services.rate_limit.instances import (
     SETTINGS_TEST_LIMITER,
     SETTINGS_WRITE_LIMITER,
 )
-from mediaman.web.routes.settings import _TEST_CACHE, router
+from mediaman.web.routes.settings import router
+from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
 from tests.helpers.plexapi_errors import raised_by_plexapi
 
@@ -32,15 +33,15 @@ def _reset_limiters():
     cached payload would mask a tester result the next test asserts on."""
     SETTINGS_WRITE_LIMITER.reset()
     SETTINGS_TEST_LIMITER.reset()
-    _TEST_CACHE.clear()
+    TEST_CACHE.clear()
     yield
     SETTINGS_WRITE_LIMITER.reset()
     SETTINGS_TEST_LIMITER.reset()
-    _TEST_CACHE.clear()
+    TEST_CACHE.clear()
 
 
 def _app(app_factory, conn):
-    return app_factory(router, conn=conn)
+    return app_factory(router, conn=conn, state_extras={"db_path": ":memory:"})
 
 
 def _client(app_factory, authed_client, conn, *, with_reauth: bool = True):
@@ -671,6 +672,16 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         resp = client.put("/api/settings", json={"openai_model": "gpt-evil"})
         assert resp.status_code == 422
 
+    @pytest.mark.parametrize(("value", "status"), [("gpt-evil", 422), ("", 200)])
+    def test_put_takes_the_search_model_only_from_the_allowlist_or_empty(
+        self, app_factory, authed_client, conn, value, status
+    ):
+        client = _client(app_factory, authed_client, conn)
+        resp = client.put("/api/settings", json={"openai_search_model": value})
+        assert resp.status_code == status
+        if status == 200:
+            assert client.get("/api/settings").json().get("openai_search_model") == ""
+
     def test_put_with_only_model_change_preserves_existing_api_key(
         self, app_factory, authed_client, conn
     ):
@@ -1165,10 +1176,10 @@ class TestSettingsTestServiceRateLimit:
         # cached 200 — the cache short-circuits limiter accounting by
         # design.
         for _ in range(10):
-            _TEST_CACHE.clear()
+            TEST_CACHE.clear()
             resp = client.post("/api/settings/test/openai")
             assert resp.status_code == 200
-        _TEST_CACHE.clear()
+        TEST_CACHE.clear()
         resp = client.post("/api/settings/test/openai")
         assert resp.status_code == 429
 
@@ -1182,7 +1193,6 @@ class TestSettingsTestServiceTimeout:
     ):
         import threading
 
-        from mediaman.web.routes import settings as settings_module
         from mediaman.web.routes.settings import api as settings_api
 
         def slow_tester(_settings):
@@ -1196,10 +1206,9 @@ class TestSettingsTestServiceTimeout:
             return JSONResponse({"ok": True})
 
         # ``_run_tester_with_timeout`` reads the cap from its own module
-        # (``settings.api``); patch it there. ``_SERVICE_TESTERS`` is the
-        # shared TESTERS dict, so ``setitem`` via the barrel reaches it.
+        # (``settings.api``); patch it there.
         monkeypatch.setattr(settings_api, "_TESTER_TIMEOUT_SECONDS", 0.1)
-        monkeypatch.setitem(settings_module._SERVICE_TESTERS, "plex", slow_tester)
+        monkeypatch.setitem(TESTERS, "plex", slow_tester)
 
         client = _client(app_factory, authed_client, conn)
 
@@ -1214,7 +1223,6 @@ class TestSettingsTestServiceTimeout:
 
         from fastapi.responses import JSONResponse
 
-        from mediaman.web.routes import settings as settings_module
         from mediaman.web.routes.settings import api as settings_api
 
         calls = []
@@ -1226,7 +1234,7 @@ class TestSettingsTestServiceTimeout:
             return JSONResponse({"ok": True})
 
         monkeypatch.setattr(settings_api, "_TESTER_TIMEOUT_SECONDS", 0.1)
-        monkeypatch.setitem(settings_module._SERVICE_TESTERS, "plex", tester)
+        monkeypatch.setitem(TESTERS, "plex", tester)
         client = _client(app_factory, authed_client, conn)
 
         first = client.post("/api/settings/test/plex")
@@ -1327,7 +1335,7 @@ class TestSettingsLoadDistinguishesDecryptFromMissing:
         from datetime import datetime
 
         from mediaman.services.infra import ConfigDecryptError
-        from mediaman.web.routes.settings import _load_settings
+        from mediaman.web.repository.settings import load_settings as _load_settings
 
         # Write a ciphertext encrypted under one key, then attempt to
         # decrypt under a different key.
@@ -1433,11 +1441,9 @@ class TestSsrfBlockedLogScrubs:
     user-controlled."""
 
     def test_userinfo_stripped_from_log(self, app_factory, authed_client, conn, caplog):
-        from mediaman.web.routes import settings as settings_module
-
         # Force the URL into the SSRF-blocked path by stubbing
         # is_safe_outbound_url to refuse it.
-        with patch.object(settings_module, "is_safe_outbound_url", return_value=False):
+        with patch("mediaman.web.routes.settings.core.is_safe_outbound_url", return_value=False):
             client = _client(app_factory, authed_client, conn)
             with caplog.at_level("WARNING"):
                 resp = client.put(
@@ -1598,10 +1604,8 @@ class TestSettingsTestResultCache:
     ):
         from fastapi.responses import JSONResponse
 
-        from mediaman.web.routes import settings as settings_module
-
         results = [JSONResponse({"ok": False, "error": "down"}), JSONResponse({"ok": True})]
-        monkeypatch.setitem(settings_module._SERVICE_TESTERS, "plex", lambda _s: results.pop(0))
+        monkeypatch.setitem(TESTERS, "plex", lambda _s: results.pop(0))
         client = _client(app_factory, authed_client, conn)
 
         assert client.post("/api/settings/test/plex").json()["ok"] is False
@@ -1612,15 +1616,13 @@ class TestSettingsTestResultCache:
     ):
         from fastapi.responses import JSONResponse
 
-        from mediaman.web.routes import settings as settings_module
-
         calls = []
 
         def tester(_s):
             calls.append(1)
             return JSONResponse({"ok": True, "note": "x"}, status_code=202)
 
-        monkeypatch.setitem(settings_module._SERVICE_TESTERS, "plex", tester)
+        monkeypatch.setitem(TESTERS, "plex", tester)
         client = _client(app_factory, authed_client, conn)
 
         first = client.post("/api/settings/test/plex")
@@ -1705,7 +1707,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "ssrf_refused",
-            "message": "That address isn't allowed.",
+            "message": "That address isn’t allowed.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
@@ -1716,7 +1718,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "timeout",
-            "message": "The service didn't answer in time.",
+            "message": "The service didn’t answer in time.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
@@ -1727,7 +1729,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "connection_refused",
-            "message": "Couldn't reach the service.",
+            "message": "Couldn’t reach the service.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
@@ -1746,7 +1748,7 @@ class TestConnectionTestsSayWhy:
             (requests.Timeout("x"), "timeout"),
             (requests.RequestException("x"), "connection_refused"),
         ):
-            _TEST_CACHE.clear()
+            TEST_CACHE.clear()
             with patch(f"{client_cls}.check_reachable", side_effect=exc):
                 resp = client.post(f"/api/settings/test/{service}")
             assert resp.json()["error"] == code
@@ -1759,7 +1761,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "bad_reply",
-            "message": "The service sent a reply that wasn't recognised.",
+            "message": "The service sent a reply that wasn’t recognised.",
         }
 
     def test_nzbget_html_reply_is_not_recognised_rather_than_unreachable(
@@ -1776,7 +1778,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "bad_reply",
-            "message": "The service sent a reply that wasn't recognised.",
+            "message": "The service sent a reply that wasn’t recognised.",
         }
 
     @pytest.mark.parametrize("service", ["sonarr", "radarr"])
@@ -1794,7 +1796,7 @@ class TestConnectionTestsSayWhy:
         assert resp.json() == {
             "ok": False,
             "error": "bad_reply",
-            "message": "The service sent a reply that wasn't recognised.",
+            "message": "The service sent a reply that wasn’t recognised.",
         }
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))

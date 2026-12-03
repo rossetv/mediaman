@@ -10,6 +10,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -146,7 +147,7 @@ class FakePlex:
         self._check()
         return list(self.episodes.get(season_key, []))
 
-    def next_episode(self, key: str) -> PlexEpisode | None:
+    def next_episode(self, key: str, _current: PlexItem | None = None) -> PlexEpisode | None:
         self._check()
         for i, (show, episode) in enumerate(self._order):
             if episode.rating_key == key:
@@ -295,7 +296,10 @@ class TestWatchRows:
 
         assert _titles(rows["Anime"]) == ["Spirit Lanes"]
         assert _titles(rows["TV"]) == ["The Long Coast"]
-        assert rows["TV"][0]["href"] == "/watch/show/500"
+        assert (rows["TV"][0]["href"], rows["TV"][0]["ref"]) == (
+            "/show/the-long-coast-500",
+            "show-500",
+        )
         assert rows["TV"][0]["poster_url"] == "/api/poster/500"
 
     def test_scheduled_season_leaves_with_its_show_poster_and_season_keep_id(self, get, conn):
@@ -307,6 +311,8 @@ class TestWatchRows:
         season, movie = leaving
         assert season["title"] == "The Long Coast"
         assert season["subtitle"] == "Season 2"
+        assert (season["href"], season["ref"]) == ("/show/the-long-coast-500/season-2", "show-500")
+        assert (movie["href"], movie["ref"]) == ("/movie/brightwater-2024-100", "movie-100")
         assert season["keep_id"] == "502"
         assert season["poster_url"] == "/api/poster/500"
         assert season["leaving_days"] == 2
@@ -367,6 +373,7 @@ class TestWatchRows:
                 "subtitle": "S2 · E1",
                 "poster_url": "/api/poster/500",
                 "href": "/watch/play/521?from=%2F",
+                "ref": None,
                 "progress_pct": None,
                 "minutes_left": None,
                 "watched": False,
@@ -474,12 +481,13 @@ class TestWatchRows:
         banner = get("/").json()["banner"]
 
         assert banner["title"] == "The Long Coast"
-        assert banner["line"] == 'Season 2 · Episode 2 — "Episode 522" · 30 min left'
+        assert banner["line"] == 'Season 2 · Episode 2 · "Episode 522" · 30 min left'
         assert banner["primary"] == {
             "label": "Resume",
             "href": "/watch/play/522?resume=1&from=%2F",
         }
-        assert banner["episodes_href"] == "/watch/show/500?season=2"
+        assert banner["episodes_href"] == "/show/the-long-coast-500/season-2"
+        assert banner["href"] == "/show/the-long-coast-500"
         assert banner["progress_pct"] == 40
         assert banner["ref"] == "show-500"
 
@@ -491,10 +499,10 @@ class TestWatchRows:
         banner, [card] = ctx["banner"], _rows(ctx)["Continue watching"]
         assert (banner["title"], banner["ref"]) == ("The Long Coast", "show-500")
         assert (banner["kicker"], banner["progress_pct"]) == ("Continue watching", None)
-        assert banner["line"] == 'Season 2 · Episode 1 — "Episode 521"'
+        assert banner["line"] == 'Season 2 · Episode 1 · "Episode 521"'
         assert banner["line_short"] == "S2 · E1"
         assert banner["primary"] == {"label": "Play", "href": "/watch/play/521?from=%2F"}
-        assert banner["episodes_href"] == "/watch/show/500?season=2"
+        assert banner["episodes_href"] == "/show/the-long-coast-500/season-2"
         assert (banner["dismiss_ref"], banner["mark_key"]) == ("show-500", "521")
         assert banner["primary"]["href"] == card["href"]
         assert get("/", user="cian").json()["banner"]["title"] == "Glasshouse"
@@ -513,10 +521,14 @@ class TestWatchRows:
         ctx = get("/").json()
         banner, [card] = ctx["banner"], _rows(ctx)["Continue watching"]
         assert banner["ref"] == "movie-100"
+        assert banner["href"] == "/movie/brightwater-2024-100"
         assert banner["primary"] == {"label": "Resume", "href": card["href"]}
 
         dismiss(conn, "aoife", "100", NOW)
-        assert get("/").json()["banner"]["kicker"] == "Recently added"
+        banner = get("/").json()["banner"]
+        assert banner["kicker"] == "Recently added"
+        assert banner["href"].startswith(("/movie/", "/show/"))
+        assert banner["href"].endswith("-" + banner["ref"].partition("-")[2])
 
     def test_the_banner_uses_the_wide_backdrop_of_its_title(self, get, conn):
         assert get("/").json()["banner"]["backdrop_url"] == "/api/poster/101?kind=art"
@@ -758,8 +770,17 @@ class TestWatchRows:
 
         assert ctx["back_href"] == origin
         assert get("/watch/play/511?from=https%3A%2F%2Fevil.example").json()["back_href"] == (
-            "/watch/show/500?season=1"
+            "/show/the-long-coast-500/season-1"
         )
+
+
+def test_a_page_takes_the_role_its_session_check_read_and_asks_again_for_nobody_else(
+    library,
+):
+    asked = SimpleNamespace(state=SimpleNamespace(username="aoife", user_role="admin"))
+
+    assert pages._is_admin(asked, None, "aoife") is True
+    assert pages._is_admin(SimpleNamespace(state=SimpleNamespace()), library, "aoife") is False
 
 
 def _add_movie(conn, key: str, title: str, added_at: str | datetime, **fields) -> None:
@@ -829,6 +850,50 @@ class TestLibraryRowOrder:
         assert (rows["TV"]["kind"], rows["TV"]["next"]) == ("tv", None)
         assert (rows["Recently added"]["kind"], rows["Recently added"]["next"]) == ("recent", None)
 
+    def test_a_long_row_carries_its_full_count_not_its_first_page(self, get, conn, monkeypatch):
+        monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
+
+        rows = {r["title"]: r for r in get("/").json()["rows"]}
+
+        assert (len(rows["Movies"]["items"]), rows["Movies"]["total"]) == (1, 2)
+        assert rows["Recently added"]["total"] == len(rows["Recently added"]["items"])
+
+    def test_the_page_reads_progress_of_only_the_cards_a_row_shows(self, get, conn, monkeypatch):
+        monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 2)
+        for n in range(6):
+            _add_movie(conn, f"2{n}", f"Film {n}", NOW - timedelta(days=60 + n))
+        read: list[str] = []
+        real = pages.get_progress
+        monkeypatch.setattr(
+            pages, "get_progress", lambda c, u, keys: real(c, u, read.extend(keys) or keys)
+        )
+
+        rows = _rows(get("/").json())
+
+        assert len(rows["Movies"]) == 2
+        # The two of Movies; Recently added holds one of them and the banner's is among them.
+        assert len(read) == len(set(read)) <= 4
+
+    def test_a_row_opened_as_a_grid_reads_beyond_its_first_page(self, get, conn, monkeypatch):
+        monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
+        for n in range(3):
+            _add_movie(conn, f"2{n}", f"Film {n}", NOW - timedelta(days=60 + n))
+
+        ctx = get("/?all=movies").json()
+
+        assert _titles(ctx["grid"]["items"]) == [
+            "Glasshouse",
+            "Film 0",
+            "Film 1",
+            "Film 2",
+            "Brightwater",
+        ]
+        assert ctx["grid"]["total"] == 5
+        assert ctx["grid"]["next"] is None
+
+        # Five films and the two shows.
+        assert len(get("/?all=library").json()["grid"]["items"]) == 7
+
     def test_recently_added_mixes_films_and_shows_newest_first_and_pages(
         self, get, conn, monkeypatch
     ):
@@ -841,7 +906,12 @@ class TestLibraryRowOrder:
         ctx = get("/").json()
 
         row = next(r for r in ctx["rows"] if r["title"] == "Recently added")
-        assert _titles(row["items"]) == ["The Long Coast", "Glasshouse", "Zephyr"]
+        assert _titles(row["items"]) == ["The Long Coast", "Glasshouse"]
+        assert _titles(get("/?all=recent").json()["grid"]["items"]) == [
+            "The Long Coast",
+            "Glasshouse",
+            "Zephyr",
+        ]
         assert row["next"] is not None
         assert row["library"] is False
         assert ctx["banner"]["ref"] == "show-500"
@@ -1102,6 +1172,37 @@ class TestShowTitle:
         ]
         assert (body["watched"], body["mark_key"]) == (False, "500")
 
+    @staticmethod
+    def _open_on_season_2(plex, conn, counts: dict[str, int]) -> None:
+        """The title opens on season 2, so season 1's episodes are not read; Plex counts each
+        season's episodes as *counts* says."""
+        show = plex.shows["500"]
+        plex.shows["500"] = replace(
+            show, seasons=[replace(s, episode_count=counts[s.rating_key]) for s in show.seasons]
+        )
+        _play(conn, "aoife", "521", position=1200, duration=3000, item="502", show="500")
+
+    def test_a_season_not_read_nor_counted_by_a_scan_is_watched_once_its_episodes_are(
+        self, title, conn, plex
+    ):
+        self._open_on_season_2(plex, conn, {"501": 2, "502": 2})
+        _mark(conn, "511", "512")
+
+        seasons = title("/api/watch/title/show-500").json()["seasons"]
+
+        assert [(s["key"], s["watched"]) for s in seasons] == [("501", True), ("502", False)]
+
+    def test_a_season_not_read_with_an_episode_new_since_the_scan_is_not_watched(
+        self, title, conn, plex
+    ):
+        self._open_on_season_2(plex, conn, {"501": 3, "502": 2})
+        _mark(conn, "511", "512")
+        _count_episodes(conn, s501=2)
+
+        seasons = title("/api/watch/title/show-500").json()["seasons"]
+
+        assert [(s["key"], s["watched"]) for s in seasons] == [("501", False), ("502", False)]
+
     def test_a_replay_of_a_seen_episode_keeps_its_mark(self, title, conn):
         for key, replayed in (("511", 10), ("512", 900)):
             _play(conn, "aoife", key, position=3000, duration=3000, item="501", show="500")
@@ -1125,6 +1226,13 @@ class TestShowTitle:
 
         assert season["watched"] is False
 
+    def test_an_episode_plex_has_no_still_for_is_given_no_picture_address(self, title, plex):
+        plex.episodes["501"][0] = replace(plex.episodes["501"][0], thumb=None)
+
+        body = title("/api/watch/title/show-500").json()
+
+        assert [e["thumb_url"] for e in body["episodes"]] == [None, "/api/watch/thumb/512?w=360"]
+
     def test_episode_states_and_resume_of_the_episode_in_progress(self, title, conn):
         _play(
             conn,
@@ -1147,7 +1255,7 @@ class TestShowTitle:
         assert [s["selected"] for s in body["seasons"]] == [True, False]
         assert [e["state"] for e in body["episodes"]] == ["watched", "in_progress"]
         assert body["episodes"][1]["minutes_left"] == 30
-        assert body["episodes"][0]["thumb_url"] == "/api/watch/thumb/511"
+        assert body["episodes"][0]["thumb_url"] == "/api/watch/thumb/511?w=360"
         assert (body["year"], body["year_end"], body["season_count"], body["genres"]) == (
             2021,
             2024,
@@ -1298,7 +1406,7 @@ class TestPlayerPage:
     def test_a_next_episode_plex_cannot_give_is_unknown_not_the_end(
         self, get, plex, monkeypatch, error
     ):
-        def fail(_key):
+        def fail(_key, _current=None):
             raise error
 
         monkeypatch.setattr(plex, "next_episode", fail)
@@ -1311,12 +1419,18 @@ class TestPlayerPage:
 
         offered = get("/watch/play/100").json()["qualities"]
 
-        assert [q["id"] for q in offered] == ["auto", "720p-3000", "720p-2000", "480p-1500"]
+        assert [q["id"] for q in offered] == [
+            "original",
+            "auto",
+            "720p-3000",
+            "720p-2000",
+            "480p-1500",
+        ]
 
-    def test_a_title_without_media_details_has_the_three_basic_qualities(self, get):
+    def test_a_title_without_media_details_has_original_and_the_basic_three(self, get):
         offered = get("/watch/play/100").json()["qualities"]
 
-        assert [q["id"] for q in offered] == ["best", "medium", "low"]
+        assert [q["id"] for q in offered] == ["original", "best", "medium", "low"]
 
     def test_resume_starts_at_the_saved_position(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
@@ -1386,9 +1500,15 @@ class TestPlayerPage:
         ctx = get("/watch/play/512").json()
 
         assert ctx["item"]["title"] == "The Long Coast"
-        assert ctx["item"]["subtitle"] == "S1 · E2 — Episode 512"
-        assert ctx["next"] == {"href": "/watch/play/521", "label": "S2 · E1 — Episode 521"}
-        assert ctx["show_href"] == ctx["back_href"] == "/watch/show/500?season=1"
+        assert ctx["item"]["subtitle"] == "S1 · E2 · Episode 512"
+        assert ctx["next"] == {
+            "href": "/watch/play/521",
+            "label": "S2 · E1 · Episode 521",
+            "show_key": "500",
+        }
+        assert ctx["show_href"] == "/show/the-long-coast-500/season-1"
+        assert ctx["item"]["show_key"] == "500"
+        assert ctx["back_href"] == "/show/the-long-coast-500/season-1"
         assert ctx["leaving"] == {"days": 4, "keep_id": "501", "season": 1}
 
     def test_next_episode_in_another_season_carries_that_season_as_the_origin(self, get):
@@ -1472,7 +1592,7 @@ def test_gone_and_unreachable_pages_say_so_in_plain_words(
     plex.error = PlexUnavailable("Plex could not be reached")
     play = client.get("/watch/play/512")
     assert play.status_code == 200
-    assert "Can't reach Plex right now." in play.text
+    assert "Can’t reach Plex right now." in play.text
     assert re.search(r'<div [^>]*id="watch-page"[^>]* data-plex-unavailable[ >]', play.text)
 
 
@@ -1781,7 +1901,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
 
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    assert "Plex isn't set up yet." in html
+    assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
     assert "watch-row--skel" in html
     assert 'aria-label="Movies"' not in html

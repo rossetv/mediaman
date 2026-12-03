@@ -1,7 +1,7 @@
 """The player's quality choices for one Plex item, and which of them a request gets.
 
-Rows are plain JSON-ready dicts, best first: Original (only once Plex has said it would copy
-the video), Automatic, then the conversions the source is good enough for. An item Plex gives
+Rows are plain JSON-ready dicts, best first: Original, the source's video as it is, which every
+title offers, Automatic, then the conversions the source is good enough for. An item Plex gives
 no media details for gets the three basic choices.
 
 A TV's Original is the source's video as it is, where what the TV says it decodes takes it:
@@ -11,7 +11,7 @@ A TV's Original is the source's video as it is, where what the TV says it decode
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia
 
@@ -82,6 +82,13 @@ class QualityRow(TypedDict):
     detail: str
     height: int | None
     bitrate_kbps: int | None
+    #: Of Original: what sets its picture apart, "Dolby Vision" or "HDR"; empty for plain SDR.
+    picture: NotRequired[str]
+
+
+def _picture(media: PlexMedia) -> str:
+    # Plex's colour transfer only says HDR10 and HLG apart by name, which is not kept here.
+    return "Dolby Vision" if media.dovi_profile else "HDR" if media.hdr else ""
 
 
 def _height_class(media: PlexMedia) -> int | None:
@@ -109,23 +116,49 @@ def _convert_row(name: str) -> QualityRow:
 
 
 def _basic_rows() -> list[QualityRow]:
-    return [
+    """The choices where Plex gave no size or bitrate: Original, which the start decides, and
+    the basic three."""
+    rows: list[QualityRow] = [
         {
-            "id": name,
-            "kind": "convert",
-            "label": name.capitalize(),
-            "detail": f"{height}p",
-            "height": height,
-            "bitrate_kbps": kbps,
+            "id": ORIGINAL,
+            "kind": "original",
+            "label": "Original",
+            "detail": "",
+            "height": None,
+            "bitrate_kbps": None,
         }
-        for name, (height, kbps) in _BASIC.items()
     ]
+    for name, (height, kbps) in _BASIC.items():
+        rows.append(
+            {
+                "id": name,
+                "kind": "convert",
+                "label": name.capitalize(),
+                "detail": f"{height}p",
+                "height": height,
+                "bitrate_kbps": kbps,
+            }
+        )
+    return rows
+
+
+def bitrate_kbps(item: PlexItem) -> int | None:
+    """*item*'s bitrate: Plex's, or its file's size over its length where Plex's is far below
+    that; None where Plex gives none."""
+    media = item.media
+    if media is None or not media.bitrate_kbps:
+        return None
+    seconds = (media.part_duration_ms or item.duration_s * 1000) / 1000
+    if not media.part_size.isdigit() or seconds <= 0:
+        return media.bitrate_kbps
+    # Plex reports some files' bitrate many times below what they hold.
+    measured = round(int(media.part_size) * 8 / 1000 / seconds)
+    return measured if measured > 2 * media.bitrate_kbps else media.bitrate_kbps
 
 
 def too_big_to_level(item: PlexItem) -> bool:
     """Whether *item*'s video, sent as it is, is too big for its sound to be levelled."""
-    media = item.media
-    return media is not None and (media.bitrate_kbps or 0) > _LEVELLED_ORIGINAL_MAX_KBPS
+    return (bitrate_kbps(item) or 0) > _LEVELLED_ORIGINAL_MAX_KBPS
 
 
 def may_copy(item: PlexItem, *, level: bool = False) -> bool:
@@ -139,25 +172,24 @@ def may_copy(item: PlexItem, *, level: bool = False) -> bool:
     return height is not None and height <= 1080 and not (level and too_big_to_level(item))
 
 
-def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
-    """The choices for *item*; *original* is whether its video may be sent as it is."""
+def quality_rows(item: PlexItem) -> list[QualityRow]:
+    """The choices for *item*, Original among them whatever its video; whether that plays on a
+    device is for the start to say."""
     media = item.media
     height = _height_class(media) if media is not None else None
-    if media is None or height is None or not media.bitrate_kbps:
+    kbps = bitrate_kbps(item)
+    if media is None or height is None or not kbps:
         return _basic_rows()
-    rows: list[QualityRow] = []
-    if original:
-        rows.append(
-            {
-                "id": ORIGINAL,
-                "kind": "original",
-                "label": f"Original ({f'{height}p' if height >= 720 else 'SD'})",
-                "detail": _mbps(media.bitrate_kbps),
-                "height": height,
-                "bitrate_kbps": media.bitrate_kbps,
-            }
-        )
-    rows.append(
+    rows: list[QualityRow] = [
+        {
+            "id": ORIGINAL,
+            "kind": "original",
+            "label": f"Original ({f'{height}p' if height >= 720 else 'SD'})",
+            "detail": _mbps(kbps),
+            "height": height,
+            "bitrate_kbps": kbps,
+            "picture": _picture(media),
+        },
         {
             "id": "auto",
             "kind": "auto",
@@ -165,10 +197,10 @@ def quality_rows(item: PlexItem, *, original: bool = False) -> list[QualityRow]:
             "detail": "",
             "height": None,
             "bitrate_kbps": None,
-        }
-    )
+        },
+    ]
     own = min(height, 1080)
-    names = [n for n, (h, kbps) in _STEPS.items() if h <= own and kbps < media.bitrate_kbps]
+    names = [n for n, (h, step) in _STEPS.items() if h <= own and step < kbps]
     if not any(_STEPS[n][0] == own for n in names):
         # An efficient codec's bitrate can be below every step of its class; the class stays.
         names.insert(0, [n for n, (h, _) in _STEPS.items() if h == own][-1])
@@ -216,10 +248,21 @@ class Decodes:
     hdr: bool = False
     #: Dolby Vision profile 5, which has no HDR10 picture under it.
     dv5: bool = False
+    #: Dolby Digital and Dolby Digital Plus in MPEG-TS segments, and Dolby Digital Plus in
+    #: fragmented MP4 ones.
+    ac3: bool = False
+    eac3: bool = False
+    eac3_fmp4: bool = False
     #: Of a TV: it draws a text subtitle over the picture itself, so that none need be burned in.
     text_subtitles: bool = False
     #: ``TvCopy.kind`` of the copies that did not play on it.
     failed: frozenset[str] = field(default_factory=frozenset)
+
+    def surround(self, container: str) -> tuple[str, ...]:
+        """The Dolby codecs, as Plex names them, decoded in segments packaged in *container*."""
+        if container == "mp4":
+            return ("eac3",) if self.eac3_fmp4 else ()
+        return tuple(codec for codec in ("eac3", "ac3") if getattr(self, codec))
 
 
 @dataclass(frozen=True)
@@ -230,10 +273,13 @@ class TvCopy:
     kind: str
 
 
-def tv_copy(item: PlexItem, decodes: Decodes, *, level: bool) -> TvCopy | None:
+def tv_copy(
+    item: PlexItem, decodes: Decodes, *, level: bool, mp4_first: bool = False
+) -> TvCopy | None:
     """How *item*'s video goes to a TV as it is, or None where the TV is not known to play it.
 
-    With *level* the segments must be MPEG-TS, the only ones whose sound can be levelled.
+    HEVC goes in MPEG-TS segments where they play, or with *mp4_first* in MP4 ones where they
+    play unless *level* needs MPEG-TS, the only segments whose sound can be levelled.
     """
     media = item.media
     if media is None or not media.bitrate_kbps or (level and too_big_to_level(item)):
@@ -248,9 +294,8 @@ def tv_copy(item: PlexItem, decodes: Decodes, *, level: bool) -> TvCopy | None:
         copy = TvCopy("mpegts", "h264" + big)
     elif media.video_codec == "hevc":
         bits = media.bit_depth or 8
-        container = (
-            "mpegts" if decodes.hevc_ts else "mp4" if decodes.hevc_mp4 and not level else None
-        )
+        mp4 = decodes.hevc_mp4 and not level and (mp4_first or not decodes.hevc_ts)
+        container = "mp4" if mp4 else "mpegts" if decodes.hevc_ts else None
         if (
             container is None
             or bits > 10

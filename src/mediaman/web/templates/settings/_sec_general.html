@@ -3,15 +3,15 @@
 
 {% call c.setg_block("setg-general", "General & Schedule", "Server URL, scan cadence, sync, and AI recommendations") %}
 
-  {% call c.setg_card(title="Application", sub="Where Mediaman is reachable from subscribers' email clients.") %}
-    {% call c.setg_row("Base URL", "Used to build keep-links and links back to mediaman in newsletter emails. Must be reachable from outside your LAN.") %}
+  {% call c.setg_card(title="Application", sub="Where mediaman is reachable from subscribers’ email clients.") %}
+    {% call c.setg_row("Base URL", "Used to build keep-links and links back to mediaman in weekly emails. Must be reachable from outside your LAN.") %}
       <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Base URL"
              value="{{ settings.get('base_url', '') }}"
              placeholder="https://mediaman.example.com">
     {% endcall %}
   {% endcall %}
 
-  {% call c.setg_card(title="Scan schedule", sub="When the weekly deletion-review scan runs.") %}
+  {% call c.setg_card(title="Scan schedule", sub="When the weekly cleanup scan runs.") %}
     {% call c.setg_row("Scan day") %}
       {% set days = {'mon':'Monday','tue':'Tuesday','wed':'Wednesday','thu':'Thursday','fri':'Friday','sat':'Saturday','sun':'Sunday'} %}
       {% set scan_day = settings.get('scan_day', 'mon')|string|lower|replace(' ', '') %}
@@ -34,7 +34,7 @@
       <input class="inp inp--sm" type="time" id="scan_time" aria-label="Scan time" required
              value="{{ settings.get('scan_time', '09:00') }}">
     {% endcall %}
-    {% call c.setg_row("Timezone", "Used for schedule display and \"days ago\" math.") %}
+    {% call c.setg_row("Timezone", "Used for schedule display and “days ago” math.") %}
       <select class="inp inp--md" id="scan_timezone" aria-label="Timezone">
         {% set scan_zone = settings.get('scan_timezone', 'UTC') %}
         <option value="UTC"{% if scan_zone == 'UTC' %} selected{% endif %}>UTC</option>
@@ -52,7 +52,7 @@
     <button type="button" class="btn-test" id="btn-sync-library">Sync now</button>
   {% endset %}
   {% call c.setg_card(title="Library sync",
-                         sub="Keeps Mediaman's copy of your Plex library up to date between weekly scans. Never deletes anything.",
+                         sub="Keeps mediaman’s copy of your Plex library up to date between weekly scans. Never deletes anything.",
                          header_actions=sync_actions) %}
     {% call c.setg_row("Sync interval", "Syncs media items and watch history. Lower = more current, but more load on Plex.") %}
       {% set intervals = {
@@ -76,7 +76,7 @@
     {% endcall %}
   {% endcall %}
 
-  {% call c.setg_card(title="AI features", sub="GPT-powered recommendations surfaced in newsletters and on Watch.") %}
+  {% call c.setg_card(title="AI features", sub="GPT-powered recommendations surfaced in the weekly email and on Watch.") %}
     {% set sugg_on = settings.get('suggestions_enabled', True) not in (False, 'false', 'False', 0, '0') %}
     {# Hand-made rather than setg_row: the fold comes after the switch, so on a phone the switch stays by its words. #}
     <div class="setg-row">

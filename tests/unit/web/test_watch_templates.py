@@ -14,6 +14,7 @@ import jinja2
 import pytest
 
 from mediaman.web.bundles import BUNDLES
+from mediaman.web.routes.watch.all_titles import TYPES
 from tests.helpers.assets import loaded_files
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"
@@ -212,6 +213,10 @@ def test_only_what_leaves_by_tomorrow_stands_out(days: int, now: bool) -> None:
         ({"tmdb_ref": "tmdb-movie-7"}, "watch-card has-tools"),
         ({"admin": {"key": 1}}, "watch-card has-tools"),
         (
+            {"mark_kind": "movie", "mark_key": 1, "admin": {"key": 1}},
+            "watch-card has-tools has-tool-row",
+        ),
+        (
             {
                 "tmdb_ref": "tmdb-movie-7",
                 "mark_kind": "episode",
@@ -228,6 +233,9 @@ def test_a_card_says_by_its_class_how_many_buttons_stand_under_it(over: dict, cl
     assert card and card[1] == classes
     shown = html.count('class="card-tool card-tool--')
     assert ("has-tools" in classes) == (shown > 0) and ("has-three-tools" in classes) == (shown > 2)
+    # With no thumb, a touch screen shows every button in a row, not the thumb alone.
+    thumb = "card-tool--thumb" in html
+    assert ("has-tool-row" in classes) == (not thumb and shown > 1)
 
 
 def test_keep_button_only_for_cards_with_a_keep_id() -> None:
@@ -302,7 +310,7 @@ def test_banner_poster_waits_for_the_backdrop_and_every_picture_may_fail() -> No
 
     assert [re.search(r'src="([^"]*)"', i).group(1) for i in images] == [
         "/api/poster/1?kind=art",
-        "/api/poster/1",
+        "/api/poster/1?w=200",
         "/api/poster/1",
     ]
     assert ['loading="lazy"' in i for i in images] == [False, True, True]
@@ -335,22 +343,22 @@ def test_with_scripts_on_the_backdrop_waits_to_be_known_for_a_wide_picture() -> 
 def test_not_set_up_links_to_settings_for_admins_only() -> None:
     admin = _watch(watch_error="not_set_up", is_admin=True)
     viewer = _watch(watch_error="not_set_up", is_admin=False)
-    assert "Plex isn't set up yet." in admin and 'href="/settings"' in admin
-    assert "Plex isn't set up yet." in viewer and "/settings" not in viewer
+    assert "Plex isn’t set up yet." in admin and 'href="/settings"' in admin
+    assert "Plex isn’t set up yet." in viewer and "/settings" not in viewer
 
 
 def test_unreachable_offers_try_again_and_no_browse_content() -> None:
     html = _watch(watch_error="unreachable", rows=[{"title": "Movies", "items": [_card()]}])
-    assert "Can't reach Plex right now." in html
+    assert "Can’t reach Plex right now." in html
     assert "data-watch-retry" in html and "Try again" in html
     assert "watch-card" not in html
 
 
 def test_plex_notice_sits_above_the_rows_and_keeps_them() -> None:
     html = _watch(plex_unreachable=True, rows=[{"title": "Movies", "items": [_card()]}])
-    assert html.index("Can't reach Plex right now.") < html.index("Movies")
+    assert html.index("Can’t reach Plex right now.") < html.index("Movies")
     assert "data-watch-retry" in html and "watch-card" in html and "watch-search" in html
-    assert "Can't reach Plex" not in _watch(rows=[{"title": "Movies", "items": [_card()]}])
+    assert "Can’t reach Plex" not in _watch(rows=[{"title": "Movies", "items": [_card()]}])
 
 
 def test_titles_from_plex_are_escaped() -> None:
@@ -415,7 +423,7 @@ def test_card_without_time_in_its_caption_gets_it_appended():
 def test_banner_carries_a_short_line_for_phones():
     banner = {
         "title": "The Long Coast",
-        "line": 'Season 2 · Episode 4 — "Low Water" · 31 min left',
+        "line": 'Season 2 · Episode 4 · "Low Water" · 31 min left',
         "line_short": "S2 · E4 · 31 min left",
         "progress_pct": 40,
         "primary": {"label": "Resume", "href": "/watch/play/9"},
@@ -530,17 +538,18 @@ def test_banner_details_opens_the_title_overlay() -> None:
     banner = {
         "title": "The Long Coast",
         "ref": "show-500",
+        "href": "/show/the-long-coast-500",
         "line": "",
         "progress_pct": None,
         "primary": {"label": "Play", "href": "/watch/play/9"},
-        "episodes_href": "/watch/show/500",
+        "episodes_href": "/show/the-long-coast-500/season-1",
         "backdrop_url": None,
     }
     html = _watch(banner=banner)
     actions = html.split('class="watch-actions"', 1)[1].split("</div>", 1)[0]
     details = re.search(r'<a [^>]*data-title-ref="show-500"[^>]*>(?=Details</a>)', actions)
     assert details is not None
-    assert 'href="/#title=show-500"' in details.group(0)
+    assert 'href="/show/the-long-coast-500"' in details.group(0)
     assert 'data-title="The Long Coast"' in details.group(0)
     assert "watch-btn--grey" in details.group(0)
     assert "Details</a>" in actions
@@ -956,7 +965,32 @@ def test_a_card_is_drawn_with_the_person_s_rating_and_mark_and_one_tab_stop() ->
         ("tmdb-tv-7", "false", "Mark show as watched"),
     ]
     assert [c.get("data-level") for c in tree.having("data-tmdb-ref")] == ["-2", None]
-    assert [b.get("tabindex") for b in (*thumbs, *eyes)] == [None, None, "-1", "-1"]
+    assert [b.get("tabindex") for b in (*thumbs, *eyes)] == ["-1", "-1", None, None]
+
+
+@pytest.mark.parametrize(
+    ("over", "drawn"),
+    [
+        (
+            {"tmdb_ref": "tmdb-movie-7", "dismiss_ref": "show-2", "admin": {"key": 1}},
+            ["x", "more", "eye", "thumb"],
+        ),
+        ({"mark_kind": "movie", "mark_key": 1, "admin": {"key": 1}}, ["more", "eye"]),
+        ({"dismiss_ref": "show-2", "admin": {"key": 1}}, ["x", "more"]),
+    ],
+)
+def test_a_card_s_buttons_come_in_the_page_in_the_order_they_stand_on_screen(
+    over: dict, drawn: list[str]
+) -> None:
+    html = _watch(rows=[{"title": "Rows", "items": [_card(**over)]}])
+    tools = re.findall(r'<button type="button" class="card-tool card-tool--(\w+)[^>]*>', html)
+    row = re.search(r"\n\.card-tools \{([^}]*)\}", (CSS / "_watch_cards.css").read_text())
+    assert row and "row-reverse" not in row[1]
+    assert tools == drawn
+    # One Tab stop: the first drawn, at the left (a touch screen's script moves it to the thumb,
+    # which it draws alone).
+    buttons = re.findall(r'<button type="button" class="card-tool card-tool--[^>]*>', html)
+    assert ["tabindex" in b for b in buttons] == [False] + [True] * (len(drawn) - 1)
 
 
 def test_a_card_s_thumb_is_the_one_the_script_draws() -> None:
@@ -1020,3 +1054,105 @@ def test_a_long_library_row_draws_its_first_page_and_where_to_go_on() -> None:
 
     whole = _Tree(_watch(rows=[{**row, "next": None}]))
     assert len(whole.having("data-mark")) == 5 and not whole.having("data-row-next")
+
+
+def test_a_row_says_how_many_titles_it_has_beyond_those_it_draws() -> None:
+    row = {"title": "Movies", "items": [_marked(title=f"Film {n}") for n in range(5)], "total": 40}
+    [section] = _Tree(_watch(rows=[row])).having("data-row-total")
+    assert section["data-row-total"] == "40"
+
+
+def test_a_filter_of_no_titles_is_drawn_hidden_unless_it_is_the_one_shown() -> None:
+    def offered(type_: str) -> list[str]:
+        counts = {"": 5, "movies": 5, "tv": 0, "anime": 0, "unseen": 2, "kept": 0, "stale": 1}
+        grid = {"id": "library", "title": "All titles", "items": [], "total": 5}
+        html = _watch(grid={**grid, "type": type_, "counts": counts}, library_types=TYPES)
+        filters = _Tree(html).having("data-grid-filter")
+        return [f["data-grid-filter"] for f in filters if "hidden" not in f]
+
+    assert offered("") == ["", "movies", "unseen", "stale"]
+    assert offered("anime") == ["", "movies", "anime", "unseen", "stale"]
+
+
+def test_a_library_with_no_titles_has_no_filters_or_disk_line_over_its_empty_state() -> None:
+    counts = {"": 0, "movies": 0, "tv": 0, "anime": 0, "unseen": 0, "kept": 0, "stale": 0}
+    grid = {
+        "id": "library",
+        "title": "All titles",
+        "items": [],
+        "total": 0,
+        "type": "",
+        "counts": counts,
+        "fact": "0 B on disk",
+        "empty": {"title": "Your library is empty", "link": "Open Settings", "href": "/settings"},
+    }
+    html = _watch(grid=grid, library_types=TYPES)
+
+    assert "Your library is empty" in html
+    assert 'data-grid-filter=""' not in html
+    assert "0 B on disk" not in html
+
+
+def test_a_card_with_no_poster_asks_for_no_picture_and_is_tinted_by_its_title_and_kind() -> None:
+    items = [
+        _card(title="Har Har Gange", poster_url=None),
+        _card(kind="show", title="Harry", poster_url=None, href="/watch/show/15722"),
+        _card(title="Brightwater"),
+    ]
+    html = _watch(rows=[{"title": "Trending", "items": items}])
+    posters = re.findall(r'<span class="watch-card__poster"([^>]*)>\s*(<img)?', html)
+
+    assert posters == [
+        (' data-tint="1" data-noart', ""),
+        (' data-tint="1" data-tv data-noart', ""),
+        (' data-tint="2"', "<img"),
+    ]
+
+
+def test_a_banner_with_no_picture_draws_its_stand_in_tinted_by_its_title_and_kind() -> None:
+    banner = {
+        "title": "Harimogu Harry",
+        "ref": "show-26963",
+        "line": "TV",
+        "progress_pct": None,
+        "primary": {"label": "Play", "href": "/watch/play/1"},
+        "episodes_href": None,
+    }
+    html = _watch(banner=banner)
+
+    assert '<span class="watch-banner__blank" data-tint="3" data-tv aria-hidden="true">' in html
+    assert '<img class="watch-banner__' not in html
+
+
+def test_a_season_or_episode_card_stands_in_with_the_tv_glyph_and_a_film_with_the_film_one() -> (
+    None
+):
+    items = [
+        _card(kind="season", poster_url=None),
+        _card(kind="episode", poster_url=None, href=None),
+        _card(kind=None, media_type="tv_season", poster_url=None, href=None),
+        _card(poster_url=None),
+    ]
+    html = _watch(rows=[{"title": "Trending", "items": items}])
+    posters = re.findall(r'<span class="watch-card__poster"([^>]*)>', html)
+
+    assert ["data-tv" in p for p in posters] == [True, True, True, False]
+
+
+@pytest.mark.parametrize(
+    ("poster", "src"),
+    [
+        (
+            "/api/poster/1",
+            '/api/poster/1?w=200" srcset="/api/poster/1?w=200 1x, /api/poster/1?w=480 2x"',
+        ),
+        ("/api/poster/1?w=200", '/api/poster/1?w=200" alt'),
+        ("/api/watch/img/tmdb/w342/a.jpg", '/api/watch/img/tmdb/w342/a.jpg" alt'),
+    ],
+)
+def test_a_library_poster_is_asked_for_at_card_size_for_the_screen_and_a_sized_one_is_left_alone(
+    poster: str, src: str
+) -> None:
+    html = _watch(rows=[{"title": "Movies", "items": [_card(poster_url=poster)]}])
+
+    assert f'<img src="{src}' in html and 'decoding="async"' in html

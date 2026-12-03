@@ -9,7 +9,8 @@
  * `kept` is true until tv.js has it, so that the panel stays as the picture starts again. It sits in tv.js's notes
  * layer (#k), which tv.js scales to the window on every browser.
  *
- * A change goes to /api/tv/device/tracks and restarts the picture where it is. On a play someone
+ * A change goes to /api/tv/device/tracks and restarts the picture where it is, but for a subtitle
+ * the TV draws itself, which is swapped over the picture as it plays. On a play someone
  * else started it is for that play alone: the server keeps nobody's choices for it.
  */
 (function () {
@@ -39,16 +40,18 @@
   /* As the remote offers them, in its words. */
   var QUALITIES = [
     ['original', 'Original', 'As it is, where the TV plays it'],
-    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi'],
+    // A word joiner keeps Wi-Fi from breaking at its hyphen.
+    ['auto', 'Automatic', 'Converted, smoother on weak Wi-\u2060Fi'],
     ['best', '1080p', '8 Mbps'],
     ['medium', '720p', '4 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
   /* Why Original plays converted, where the person can change it. */
   var NOT_ORIGINAL = {
-    too_big_to_level: 'Too big to level — turn off Reduce loud sounds',
-    image_subtitles: 'Not with these subtitles — turn them off',
-    subtitle_unreadable: 'Not with these subtitles — turn them off',
+    too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    cannot_level: 'Can’t level its sound: turn off Reduce loud sounds',
+    image_subtitles: 'Not with these subtitles: turn them off',
+    subtitle_unreadable: 'Not with these subtitles: turn them off',
   };
 
   function element(tag, className, text) {
@@ -64,12 +67,13 @@
 
   /* Its name, and a line on what sets it apart from others of the same language. A track Plex
      gives no name is named by its language, as is audio whose layout the line says: Plex's name
-     for it, "Français (AC3 Stereo)", would say the layout twice. */
+     for it, "Français (AC3 Stereo)", would say the layout twice. Subtitles go by language alone. */
   function about(track, audio) {
     var nameless = /^Track \d+$/.test(track.label || '');
-    var unnamed = nameless || (audio && Boolean(CHANNELS[track.channels]));
-    var language = nameless ? ownName(track) : track.language_name;
-    var name = (unnamed && language) || track.label || language || track.title || (audio ? 'Audio' : 'Subtitles');
+    var unnamed = nameless || !audio || Boolean(CHANNELS[track.channels]);
+    var language = nameless || !audio ? ownName(track) : track.language_name;
+    var label = audio ? track.label : String(track.label || '').replace(/\s*\([^()]*\)$/, '');
+    var name = (unnamed && language) || label || language || track.title || (audio ? 'Audio' : 'Subtitles');
     var more = [];
     if (track.title && track.title !== name) more.push(track.title);
     if (audio && CHANNELS[track.channels]) more.push(CHANNELS[track.channels]);
@@ -78,6 +82,23 @@
     if (track.hearing_impaired) more.push('Hard of hearing');
     if (track.commentary) more.push('Commentary');
     return [name, more.join(' · ')];
+  }
+
+  /* Rows that would read the same get their format, or their place where that is the same too. */
+  function apart(words, tracks) {
+    var key = function (j, more) { return words[j].join('|') + (more ? '|' + formatOf(tracks[j]) : ''); };
+    var twin = function (at, more) {
+      for (var j = 0; j < words.length; j++) if (j !== at && key(j, more) === key(at, more)) return true;
+      return false;
+    };
+    var extra = [], i;
+    for (i = 0; i < words.length; i++) extra.push(!twin(i) ? '' : twin(i, true) ? 'Track ' + (i + 1) : formatOf(tracks[i]));
+    for (i = 0; i < words.length; i++) if (extra[i]) words[i][1] = words[i][1] ? words[i][1] + ' · ' + extra[i] : extra[i];
+  }
+
+  function formatOf(track) {
+    var named = /\(([^()]*)\)$/.exec(track.label || '');
+    return named ? named[1] : String(track.codec || '').toUpperCase();
   }
 
   /* A language in its own words, as Plex names languages: "Deutsch", not "German". A browser
@@ -147,10 +168,15 @@
       choices = [{ id: 'off', words: ['Off', ''], on: none }];
       // Those the TV cannot draw over the picture itself are burned into a converted one.
       var drawn = typeof window.VTTCue === 'function' && play.text_subtitles;
+      var named = [];
       for (i = 0; i < subtitles.length; i++) {
         var words = about(subtitles[i], false);
         if (drawn && drawn.indexOf(String(subtitles[i].id)) < 0) words[1] = (words[1] ? words[1] + ' · ' : '') + 'Plays converted';
-        choices.push({ id: String(subtitles[i].id), words: words, on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
+        named.push(words);
+      }
+      apart(named, subtitles);
+      for (i = 0; i < subtitles.length; i++) {
+        choices.push({ id: String(subtitles[i].id), words: named[i], on: play.subtitle !== undefined ? String(play.subtitle) === String(subtitles[i].id) : Boolean(subtitles[i].selected) });
       }
       column('Subtitles', 'subtitle', choices);
     }
@@ -235,7 +261,7 @@
         var ok = status === 200 && got.ok !== false;
         if (ok && !gone) {
           close();
-          // The picture starts again with the change: the next poll carries it.
+          // The next poll carries the change: the picture starts again with it, or a drawn subtitle is swapped.
           if (window.MMTV) window.MMTV.tell();
         }
         if (ok) return;

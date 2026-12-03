@@ -8,7 +8,9 @@ crash. The page names no path, exception or setting.
 from __future__ import annotations
 
 import json
+import logging
 from typing import cast
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -22,10 +24,12 @@ from starlette.types import ASGIApp
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
 from mediaman.web.responses import respond_failure
 
+logger = logging.getLogger(__name__)
+
 _MESSAGES = {
     403: ("Request blocked", "That request did not come from this site, so it was refused."),
     404: ("Page not found", "That page does not exist, or it has moved."),
-    500: ("Something went wrong", "Mediaman hit a problem loading this page. Try again shortly."),
+    500: ("Something went wrong", "mediaman hit a problem loading this page. Try again shortly."),
 }
 
 
@@ -62,6 +66,17 @@ async def _validation_error(request: Request, exc: Exception) -> Response:
     """The framework's 422, without the value that was sent: it may be a password."""
     assert isinstance(exc, RequestValidationError)
     errors = [{k: v for k, v in error.items() if k != "input"} for error in exc.errors()]
+    route = request.scope.get("route")
+    # The template, never the path: it can hold a live token or a decoded line break.
+    path = getattr(route, "path", None) or quote(request.url.path, safe="/")
+    logger.info(
+        "422 on %s: %s",
+        path,
+        ", ".join(
+            ".".join(str(part) for part in error["loc"]).encode("unicode_escape").decode()
+            for error in errors
+        ),
+    )
     # Escaped to ASCII, since the names of the fields are the caller's own text.
     body = json.dumps({"detail": jsonable_encoder(errors)})
     return Response(body, status_code=422, media_type="application/json")

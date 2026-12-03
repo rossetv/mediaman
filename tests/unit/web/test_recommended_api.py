@@ -5,6 +5,7 @@ Covers share-token minting and related guards.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -20,10 +21,6 @@ from mediaman.services.infra.http import SafeHTTPError
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.routes.download import confirm
-from mediaman.web.routes.recommended.api import (
-    reset_download_action_limiter,
-    reset_share_token_limiter,
-)
 from mediaman.web.routes.recommended.api import (
     router as rec_router,
 )
@@ -128,10 +125,6 @@ class TestDownloadRecommendationAdminEmail:
     when the admin has no email set — an admin email is never mandatory.
     """
 
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
-
     def test_movie_records_notification_with_resolved_admin_email(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
         set_user_email(conn, "admin", "admin@example.com")
@@ -203,6 +196,7 @@ class TestDownloadRecommendationAdminEmail:
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
         mock_sonarr.add_series.return_value = None
+        mock_sonarr.get_series_by_tvdb.return_value = None
 
         with patch(
             "mediaman.web.routes.recommended.api.build_sonarr_from_db",
@@ -226,6 +220,7 @@ class TestDownloadRecommendationAdminEmail:
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
         mock_sonarr.add_series.return_value = None
+        mock_sonarr.get_series_by_tvdb.return_value = None
 
         with patch(
             "mediaman.web.routes.recommended.api.build_sonarr_from_db",
@@ -243,10 +238,6 @@ class TestShareTokenCarriesNoEmail:
     """A share link goes to a friend, who can decode the token payload, so
     the minted token must never carry the admin's email address.
     """
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_share_token_limiter()
 
     @staticmethod
     def _set_base_url(conn) -> None:
@@ -275,10 +266,6 @@ class TestShareTokenCarriesNoEmail:
 class TestDownloadRecommendationAlreadyThere:
     """An Arr answering 409 says the title is already in the Arr, not on a page."""
 
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
-
     def test_movie_409_names_radarr(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
         sid = insert_suggestion(conn, title="Inception", tmdb_id=27205, media_type="movie")
@@ -302,6 +289,7 @@ class TestDownloadRecommendationAlreadyThere:
         client = _make_rec_app(conn)
         mock_sonarr = MagicMock()
         mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.side_effect = SafeHTTPError(409, "exists", "sonarr/api/v3/series")
 
         with patch(
@@ -316,10 +304,6 @@ class TestDownloadRecommendationAlreadyThere:
 
 class TestDownloadRecommendationAsksTheArrFirst:
     """Radarr and Sonarr answer 400, not 409, for a title they hold."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
 
     @staticmethod
     def _post(conn, kind, tmdb_id, arr):
@@ -344,7 +328,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_a_series_sonarr_tracks_is_already_there_without_an_add(self, conn):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.return_value = [{"tvdbId": 999}]
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999}
 
         resp = self._post(conn, "tv", 136315, sonarr)
 
@@ -365,7 +349,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_a_series_add_that_races_with_a_400_ends_as_already_there(self, conn):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.side_effect = [[], [{"tvdbId": 999}]]
+        sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999}]
         sonarr.add_series.side_effect = SafeHTTPError(400, "has already been added", "sonarr/s")
 
         resp = self._post(conn, "tv", 136315, sonarr)
@@ -380,7 +364,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         resp = self._post(conn, "movie", 27205, radarr)
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "Failed to add to download queue"
+        assert resp.json()["error"] == "Couldn’t add it to downloads. Try again."
 
     def test_a_movie_radarr_holds_unmonitored_is_remonitored_like_search(self, conn):
         radarr = MagicMock()
@@ -419,7 +403,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         resp = self._post(conn, "movie", 27205, radarr)
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "Failed to add to download queue"
+        assert resp.json()["error"] == "Couldn’t add it to downloads. Try again."
         assert conn.execute("SELECT downloaded_at FROM suggestions").fetchone()[0] is None
         radarr.unmonitor_movie.assert_called_once_with(4, max_retries=1)
         assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
@@ -436,7 +420,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_a_refused_read_of_sonarr_is_not_read_as_already_there(self, conn):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.side_effect = SafeHTTPError(409, "refused", "sonarr/s")
+        sonarr.get_series_by_tvdb.side_effect = SafeHTTPError(409, "refused", "sonarr/s")
 
         resp = self._post(conn, "tv", 136315, sonarr)
 
@@ -447,7 +431,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         arr = MagicMock()
         arr.get_movie_by_tmdb.side_effect = [None, {"id": 4, "monitored": True}]
         arr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        arr.get_series.side_effect = [[], [{"tvdbId": 999, "monitored": True}]]
+        arr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
         arr.add_movie.side_effect = arr.add_series.side_effect = SafeHTTPError(0, "timeout", "a/b")
         create_user(conn, "admin", "password1234", enforce_policy=False)
         set_user_email(conn, "admin", "admin@example.com")
@@ -490,10 +474,6 @@ class TestDownloadRecommendationAsksTheArrFirst:
 class TestDownloadSeasonsOfARecommendation:
     """The seasons a recommendation is downloaded with, checked as search checks them."""
 
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        reset_download_action_limiter()
-
     @staticmethod
     def _post(conn, sonarr, kind="tv", builder="build_sonarr_from_db", **request):
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -505,7 +485,7 @@ class TestDownloadSeasonsOfARecommendation:
     def _sonarr():
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         return sonarr
 
     @pytest.mark.parametrize(
@@ -568,3 +548,29 @@ class TestDownloadSeasonsOfARecommendation:
 
         assert resp.status_code == 200
         radarr.add_movie.assert_called_once_with(136315, "Severance")
+
+
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("radarr", "There’s no TMDB id for this film."),
+        ("sonarr", "There’s no TMDB id for this show."),
+    ],
+)
+def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str, said: str) -> None:
+    from types import SimpleNamespace
+
+    from mediaman.web.routes.recommended import api
+
+    add = getattr(api, f"_add_rec_to_{kind}")
+    with patch.object(api, f"build_{kind}_from_db", return_value=MagicMock()):
+        resp = add(
+            MagicMock(),
+            notify_email=None,
+            actor="admin",
+            row=SimpleNamespace(tmdb_id=None, title="X"),
+            mark=lambda: None,
+            secret_key="k",
+            picks=None,
+        )
+    assert json.loads(resp.body)["error"] == said

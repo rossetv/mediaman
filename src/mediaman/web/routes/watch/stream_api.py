@@ -16,8 +16,8 @@ import logging
 import sqlite3
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
-from dataclasses import asdict, replace
-from typing import Annotated, Any
+from dataclasses import asdict, dataclass, replace
+from typing import Annotated, Any, Literal
 from xml.etree.ElementTree import Element
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
@@ -26,13 +26,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
-from mediaman.core.scrub_filter import register_secret
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
-from mediaman.services.cast.tickets import Ticket, get_ticket_store
+from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
-from mediaman.services.infra import SafeHTTPClient, allowed_outbound_hosts
-from mediaman.services.infra.settings_reader import get_setting, get_string_setting
+from mediaman.services.infra.settings_reader import get_setting
 from mediaman.services.media_meta import subtitle_files
 from mediaman.services.media_meta.plex_quality import (
     ORIGINAL,
@@ -49,6 +47,7 @@ from mediaman.services.media_meta.plex_stream import (
     ASK_DEADLINE_SECONDS,
     SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
+    Seen,
     Segment,
     SegmentRead,
     StreamGone,
@@ -62,6 +61,7 @@ from mediaman.services.media_meta.plex_stream import (
     Tracks,
     TrackUnavailable,
     get_stream_manager,
+    loud_available,
     seen_in,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -78,9 +78,16 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
+from mediaman.web.encoding import takes_gzip
 from mediaman.web.repository import track_choices
-from mediaman.web.repository.watch_progress import get_progress, save_progress
+from mediaman.web.repository.watch_progress import (
+    CREDIT_SECONDS,
+    WATCHED_FRACTION,
+    get_progress,
+    save_progress,
+)
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.watch.pages import open_plex
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +101,8 @@ _PLAYED_SLACK_SECONDS = 30.0
 
 # A place this close to the saved one is the same place; a save is rounded and the video may snap.
 _SAME_PLACE_SECONDS = 0.5
+# How far short of the watched mark, or of a play's credit, a guessed place stops.
+_SHORT_OF_MARK_SECONDS = 1.0
 # Final credits marked no further into the title than this share of it are taken as a wrong marker.
 _CREDITS_AFTER_FRACTION = 0.7
 
@@ -109,7 +118,7 @@ _RETRY_AFTER_SECONDS = 2
 _waiting: Counter[str] = Counter()
 
 # The question about the title, which giving up a start does not interrupt.
-_ITEM_TIMEOUT = (3.0, 7.0)
+ITEM_TIMEOUT = (3.0, 7.0)
 
 _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 # A player asks for a window every few minutes, and again after each seek.
@@ -160,12 +169,20 @@ class DecodesIn(BaseModel):
     uhd: bool = False
     hdr: bool = False
     dv5: bool = False
+    #: Dolby Digital and Dolby Digital Plus in MPEG-TS segments, and Dolby Digital Plus in
+    #: fragmented MP4 ones.
+    ac3: bool = False
+    eac3: bool = False
+    eac3_fmp4: bool = False
     failed: list[Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]] = Field(
         default_factory=list, max_length=32
     )
 
     def decodes(self) -> Decodes:
         return Decodes(**self.model_dump(exclude={"failed"}), failed=frozenset(self.failed))
+
+    def surround(self, container: str) -> tuple[str, ...]:
+        return self.decodes().surround(container)
 
 
 class _WatchStartRequest(_StartRequest):
@@ -175,6 +192,8 @@ class _WatchStartRequest(_StartRequest):
     decodes: DecodesIn | None = None
     #: Whether the player draws a text subtitle itself, from the answer's ``subtitle_vtt``.
     text_subtitles: bool = False
+    #: "off" plays no subtitle for this start alone; what is kept for the title stays as it is.
+    subtitle: Literal["off"] | None = None
 
 
 class _ProgressRequest(BaseModel):
@@ -192,16 +211,6 @@ class _StopRequest(BaseModel):
 
     position_s: float = Field(ge=0)
     played_s: float = Field(ge=0)
-
-
-def read_plex_credentials(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
-    """Return the stored ``(plex_url, plex_token)``, or None when either is missing."""
-    url = get_string_setting(conn, "plex_url")
-    token = get_string_setting(conn, "plex_token", secret_key=secret_key)
-    if not url or not token:
-        return None
-    register_secret(token)
-    return url, token
 
 
 def _scanned_library_ids(conn: sqlite3.Connection) -> list[str]:
@@ -257,7 +266,7 @@ def _may_play_original(
     return manager.copies_video(item.rating_key, f"{media.part_id}:{media.part_size}", username)
 
 
-def _original_why(
+def original_why_for(
     manager: StreamManager,
     item: PlexItem,
     username: str,
@@ -266,21 +275,36 @@ def _original_why(
     level: bool,
     unburned: bool,
     burned_why: str,
+    mp4_first: bool = False,
 ) -> str:
-    """Why *item*'s original is not offered to *username*, as a code the player words;
-    *unburned* is whether it would be, were no subtitle burned in, and *burned_why* why one is."""
+    """Why *item*'s original does not play for *username*, as a code the player words;
+    *unburned* is whether it would, were no subtitle burned in, and *burned_why* why one is.
+    *mp4_first* is as ``tv_copy`` takes it."""
     media = item.media
     if media is None or not media.bitrate_kbps:
         return "no_details"
     if manager.failed_original(item.rating_key, username):
         return "start_failed"
-    if not may_copy(item) and (decodes is None or tv_copy(item, decodes, level=False) is None):
+    if not may_copy(item) and (
+        decodes is None or tv_copy(item, decodes, level=False, mp4_first=mp4_first) is None
+    ):
         if media.dovi_profile == 5 and (decodes is None or not decodes.dv5):
             return "dolby_vision"
         return "browser_cannot_play"
     if level and too_big_to_level(item):
         return "too_big_to_level"
-    return burned_why if unburned else "plex_converts"
+    if unburned:
+        return burned_why
+    if (
+        level
+        and mp4_first
+        and decodes is not None
+        and tv_copy(item, decodes, level=False, mp4_first=True) is not None
+    ):
+        # The browser plays it in MP4 segments alone, whose sound cannot be levelled; a cast
+        # or a TV is never told this code.
+        return "cannot_level"
+    return "plex_converts"
 
 
 @router.post("/api/watch/stream")
@@ -350,14 +374,6 @@ def _guarded_start(
         return refused
 
 
-def _open_plex(request: Request, conn: sqlite3.Connection) -> PlexWatch:
-    creds = read_plex_credentials(conn, request.app.state.config.secret_key)
-    if creds is None:
-        raise PlexNotConfigured("Plex is not set up")
-    http = SafeHTTPClient(default_timeout=_ITEM_TIMEOUT, allowed_hosts=allowed_outbound_hosts(conn))
-    return PlexWatch(*creds, http=http)
-
-
 def _progress_info(item: PlexItem) -> dict[str, Any]:
     """What a stream of *item* keeps so that its progress can be saved."""
     movie = item.type == "movie"
@@ -375,7 +391,7 @@ def previous_of(plex: PlexWatch, item: PlexItem) -> dict[str, Any] | None:
     if item.type != "episode":
         return None
     try:
-        episode = plex.previous_episode(item.rating_key)
+        episode = plex.previous_episode(item.rating_key, item)
     except PlexError:
         return None
     if episode is None:
@@ -432,6 +448,86 @@ def selected(tracks: list[Track]) -> str | None:
     return next((t["id"] for t in tracks if t["selected"]), None)
 
 
+@dataclass(frozen=True)
+class StartPlan:
+    """What a start of a title plays, found before Plex is asked to start it."""
+
+    item: PlexItem
+    audio: list[Track]
+    subtitles: list[Track]
+    seen: Seen | None
+    pick: Pick
+    # What the stream keeps on the server; none of it is in an answer.
+    info: dict[str, Any]
+    # Where each text subtitle a player may draw itself is read, by track id.
+    drawable: dict[str, dict[str, object]]
+    # A text subtitle the player would draw, but that cannot be read here, is burned in.
+    unreadable: bool
+    # The person's wish to level loud sound, and whether this server can.
+    level: bool
+    levels: bool
+
+
+def plan_start(
+    conn: sqlite3.Connection,
+    plex: PlexWatch,
+    manager: StreamManager,
+    username: str,
+    rating_key: str,
+    *,
+    reads_text: bool,
+    draws_text: bool,
+    audio_id: str | None = None,
+    subtitle: str | None = None,
+    found: Callable[[PlexItem], object] | None = None,
+) -> StartPlan | None:
+    """Plan a start of *rating_key* for *username*; None where it is not a movie or episode of
+    the scanned libraries.
+
+    *reads_text* keeps where the title's text subtitles are read, for a player that may draw them;
+    *draws_text* is whether the player draws them. *audio_id* and *subtitle* (``"off"`` for none)
+    are the tracks asked for, as ``pick_tracks`` takes them; TrackUnavailable is raised where the
+    title has no such track. *found* is given the title once it is known to play, before its
+    tracks are read.
+    """
+    mark = manager.selection_mark()
+    item = plex.get_item(rating_key, marks=True)
+    if item.type not in ("movie", "episode") or not is_in_libraries(
+        item, _scanned_library_ids(conn)
+    ):
+        return None
+    if found is not None:
+        found(item)
+    node, audio, subtitles = title_tracks(conn, plex, rating_key)
+    if (audio_id is not None and audio_id not in {t["id"] for t in audio}) or (
+        subtitle not in (None, "off") and subtitle not in {t["id"] for t in subtitles}
+    ):
+        raise TrackUnavailable("the title has no such track")
+    seen = seen_in(node, mark)
+    pick = pick_tracks(conn, username, item, audio, subtitles, audio_id=audio_id, subtitle=subtitle)
+    level = track_choices.reduces_loud(conn, username)
+    info = _progress_info(item)
+    drawable = subtitle_files.sources(node, subtitles) if reads_text else {}
+    info["text_subtitles"] = drawable
+    if pick.subtitle in drawable:
+        pick = replace(pick, drawn=True)
+    chosen = next((t for t in subtitles if t["id"] == pick.subtitle), None)
+    return StartPlan(
+        item=item,
+        audio=audio,
+        subtitles=subtitles,
+        seen=seen,
+        pick=pick,
+        info=info,
+        drawable=drawable,
+        unreadable=draws_text and chosen is not None and is_text(chosen) and not pick.drawn,
+        level=level,
+        # Where this server cannot level, nothing is levelled, so the wish keeps nothing from the
+        # original.
+        levels=level and loud_available(),
+    )
+
+
 def _start(
     request: Request,
     body: _WatchStartRequest,
@@ -442,44 +538,40 @@ def _start(
 ) -> Response:
     conn = get_db()
     try:
-        plex = _open_plex(request, conn)
-        mark = manager.selection_mark()
-        item = plex.get_item(body.rating_key, marks=True)
-        if item.type not in ("movie", "episode") or not is_in_libraries(
-            item, _scanned_library_ids(conn)
-        ):
+        plan = plan_start(
+            conn,
+            open_plex(request, conn, timeout=ITEM_TIMEOUT),
+            manager,
+            username,
+            body.rating_key,
+            reads_text=body.text_subtitles,
+            draws_text=body.text_subtitles,
+            subtitle=body.subtitle,
+        )
+        if plan is None:
             return respond_err("not_found", status=404)
-        node, audio, subtitles = title_tracks(conn, plex, body.rating_key)
-        seen = seen_in(node, mark)
-        pick = pick_tracks(conn, username, item, audio, subtitles)
-        info = _progress_info(item)
+        item, pick = plan.item, plan.pick
         if item.media is not None and item.preview_count:
             # Kept on the server for the preview route; none of it is in the answer.
-            info["preview"] = {
+            plan.info["preview"] = {
                 "part_id": item.media.part_id,
                 "part_size": item.media.part_size,
                 "count": item.preview_count,
             }
-        level = track_choices.reduces_loud(conn, username)
-        # Kept on the server for the subtitle route: where each one the player draws is read.
-        drawable = subtitle_files.sources(node, subtitles) if body.text_subtitles else {}
-        info["text_subtitles"] = drawable
-        if pick.subtitle in drawable:
-            pick = replace(pick, drawn=True)
-        chosen = next((t for t in subtitles if t["id"] == pick.subtitle), None)
-        # A text subtitle the player would draw, but that cannot be read here, is burned in.
-        unreadable = (
-            body.text_subtitles and chosen is not None and is_text(chosen) and not pick.drawn
-        )
         # Of more than plain H.264, what the browser says it decodes goes to it as it is.
         decodes = body.decodes.decodes() if body.decodes is not None else None
         # What the video could go as, were no subtitle burned in.
-        could = _may_play_original(manager, item, username, level=level)
-        could_copy = tv_copy(item, decodes, level=level) if decodes is not None else None
+        could = _may_play_original(manager, item, username, level=plan.levels)
+        # The browser takes HEVC in MP4 where it can, which an AirPlay TV plays it in alone.
+        could_copy = (
+            tv_copy(item, decodes, level=plan.levels, mp4_first=True)
+            if decodes is not None
+            else None
+        )
         # A sort this browser kept as one it could not play stays offered, not played: picked,
         # the player forgets it and asks again.
         could_fail = (
-            tv_copy(item, replace(decodes, failed=frozenset()), level=level)
+            tv_copy(item, replace(decodes, failed=frozenset()), level=plan.levels, mp4_first=True)
             if decodes is not None and could_copy is None
             else None
         )
@@ -487,22 +579,29 @@ def _start(
         original = could and not pick.burn
         copy = could_copy if not pick.burn and not original else None
         failed = could_fail if not pick.burn and not original and copy is None else None
-        rows = quality_rows(item, original=original or copy is not None or failed is not None)
+        rows = quality_rows(item)
         playable = rows if original or copy is not None else without_original(rows)
-        # Said so that the person knows how to have it.
+        # Said so that the person knows how to have it; a sort the browser kept as failing is
+        # also said by ``original_failed``, and was learned from a picture it could not play.
+        burned_why = "subtitle_unreadable" if plan.unreadable else "image_subtitles"
         original_why = (
             None
-            if any(r["kind"] == ORIGINAL for r in rows)
-            else _original_why(
+            if original or copy is not None
+            else "browser_cannot_play"
+            if failed is not None
+            else original_why_for(
                 manager,
                 item,
                 username,
                 decodes,
-                level=level,
+                level=plan.levels,
                 unburned=could or could_copy is not None or could_fail is not None,
-                burned_why="subtitle_unreadable" if unreadable else "image_subtitles",
+                burned_why=burned_why,
+                mp4_first=True,
             )
         )
+        # Whether the burned subtitle alone keeps the original from playing.
+        burn_withholds = original_why == burned_why
         quality = resolve_quality(playable, body.quality)
 
         def start(chosen: Pick) -> str:
@@ -511,7 +610,7 @@ def _start(
                 body.rating_key,
                 quality,
                 chosen.burn,
-                info,
+                plan.info,
                 fallback=resolve_quality(without_original(rows), ORIGINAL),
                 page=body.page,
                 # Plex was asked about the title first, and that may have taken long.
@@ -520,10 +619,13 @@ def _start(
                 tracks=Tracks(
                     chosen.audio,
                     chosen.subtitle if chosen.burn else None,
-                    seen,
+                    plan.seen,
                     container=copy.container if copy else None,
+                    surround=body.decodes.surround(copy.container)
+                    if copy and body.decodes is not None
+                    else (),
                 ),
-                level=level,
+                level=plan.level,
             )
 
         try:
@@ -532,8 +634,11 @@ def _start(
             # Plex would not select the tracks, or not play them: what it selects plays rather
             # than nothing, and the answer says so.
             logger.warning("watch.stream: Plex would not play the tracks picked")
-            pick = Pick(selected(audio), None)
+            pick = Pick(selected(plan.audio), None)
             stream_id = start(Pick(None, None))
+            # Nothing is burned in now: that no longer keeps the original from playing.
+            if burn_withholds:
+                original_why = None
     except TooManyStreams:
         return respond_err("too_many_streams", status=429)
     except StreamReplaced as exc:
@@ -550,7 +655,7 @@ def _start(
         playing = manager.peek(stream_id, username)
         loud = playing.loud
         if playing.quality != quality:
-            quality, rows = playing.quality, without_original(rows)
+            quality = playing.quality
             original_why = "start_failed"
     # Of an original sent as the browser said it decodes: what sort of video it is.
     copied = copy.kind if copy is not None and quality == ORIGINAL else None
@@ -558,10 +663,26 @@ def _start(
     airplay = None
     if body.airplay:
         # Bound to this one stream and this session: it ends with either, as a Cast's does. The
-        # stream is the player's, so the ticket's running out leaves it.
-        token = get_ticket_store().issue(
-            stream_id, username, session_hash, live=stream_lives, holds_stream=False
+        # stream is the player's, so the ticket's running out leaves it. Kept as a Cast is, so that
+        # a restart starts the TV's stream again, converted for a TV and its subtitle burned in.
+        recipe = Recipe(
+            body.rating_key, "best" if quality == ORIGINAL else quality, pick.audio, pick.subtitle
         )
+        store = get_ticket_store()
+        try:
+            token = store.issue(
+                stream_id,
+                username,
+                session_hash,
+                live=stream_lives,
+                holds_stream=False,
+                recipe=recipe,
+            )
+        except sqlite3.Error:
+            logger.warning("watch: an AirPlay address could not be kept past a restart")
+            token = store.issue(
+                stream_id, username, session_hash, live=stream_lives, holds_stream=False
+            )
         airplay = f"/api/cast/{token}/index.m3u8"
     return respond_ok(
         {
@@ -582,13 +703,13 @@ def _start(
             if pick.drawn and pick.subtitle is not None
             else None,
             # Those of the title's subtitles that a player can draw, which leave the picture be.
-            "text_subtitles": list(drawable),
-            "subtitle_window_s": _window_of(drawable.get(pick.subtitle or ""))
+            "text_subtitles": list(plan.drawable),
+            "subtitle_window_s": _window_of(plan.drawable.get(pick.subtitle or ""))
             if pick.drawn
             else None,
-            "subtitle_why": "subtitle_unreadable" if unreadable else None,
-            "audio_tracks": audio,
-            "subtitle_tracks": subtitles,
+            "subtitle_why": "subtitle_unreadable" if plan.unreadable else None,
+            "audio_tracks": plan.audio,
+            "subtitle_tracks": plan.subtitles,
             "loud": loud,
             "markers": [asdict(m) for m in item.markers],
             "chapters": [asdict(c) for c in item.chapters],
@@ -670,26 +791,10 @@ def playlist_answer(request: Request, text: str) -> Response:
     title's runs to hundreds of kilobytes."""
     body = text.encode()
     headers = {"Vary": "Accept-Encoding"}
-    if _takes_gzip(request.headers.get("accept-encoding", "")):
+    if takes_gzip(request.headers.get("accept-encoding", "")):
         body = gzip.compress(body, compresslevel=6, mtime=0)
         headers["Content-Encoding"] = "gzip"
     return Response(body, media_type=_PLAYLIST_TYPE, headers=headers)
-
-
-def _takes_gzip(accept_encoding: str) -> bool:
-    for part in accept_encoding.split(","):
-        coding, *params = (p.strip() for p in part.split(";"))
-        if coding.lower() != "gzip":
-            continue
-        for param in params:
-            name, _, value = param.partition("=")
-            if name.strip().lower() == "q":
-                try:
-                    return float(value) > 0
-                except ValueError:
-                    return False
-        return True
-    return False
 
 
 async def _cancel_on_disconnect(request: Request, read: SegmentRead) -> None:
@@ -906,6 +1011,47 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     )
     get_stream_manager().note_saved(username, stream, position_s, played_s)
     return watched
+
+
+def save_tv_place(
+    username: str, stream: StreamInfo, position_s: float, played_s: float, finished: bool
+) -> None:
+    """Save where a TV read to; short of the title's last segment, that guess neither marks
+    it watched nor counts as a play.
+
+    With no save of the viewing in this process, the guess only moves the stored place on, to
+    no further than the place plus the time since the viewing began, and never unwatches it."""
+    duration = stream.info.get("duration_s") or 0.0
+    mark = WATCHED_FRACTION * duration
+    credits_s = stream.info.get("credits_s")
+    if credits_s is not None:
+        mark = min(mark, credits_s)
+    floor = stream.saved_position_s
+    if floor is None:
+        try:
+            row = get_progress(get_db(), username, [stream.rating_key]).get(stream.rating_key)
+        except sqlite3.Error:
+            logger.warning("watch: the place a TV read to could not be saved")
+            return
+        floor = row.position_s if row else 0.0
+        if floor + stream.elapsed_s < position_s:
+            position_s = floor + stream.elapsed_s
+            # The time a restart took is not counted, so a cap that reaches the mark is trusted.
+            finished = finished and duration > 0 and position_s >= mark
+        position_s = max(position_s, floor)
+        if row is not None and row.watched and (not finished or duration <= 0 or position_s < mark):
+            return
+    if not finished:
+        if duration > 0:
+            position_s = min(position_s, max(mark - _SHORT_OF_MARK_SECONDS, floor))
+        credit = (
+            min(CREDIT_SECONDS, WATCHED_FRACTION * duration) if duration > 0 else CREDIT_SECONDS
+        )
+        played_s = min(played_s, credit - _SHORT_OF_MARK_SECONDS)
+    try:
+        _save(stream, username, position_s, played_s)
+    except sqlite3.Error:
+        logger.warning("watch: the place a TV read to could not be saved")
 
 
 async def _progress_body(request: Request) -> _ProgressRequest:

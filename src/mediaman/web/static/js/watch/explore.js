@@ -327,7 +327,6 @@
     return { node: node, head: head, text: text, title: title, facts: facts, host: el('div', 'explore-grid') };
   }
 
-  function plural(n) { return n === 1 ? '1 title' : n.toLocaleString() + ' titles'; }
 
   /* A person's titles are films and shows: offered for download only where both can be. */
   function notHeld() {
@@ -402,7 +401,7 @@
       var kind = known && known.types.length === 1 ? known.types[0] : filter.type;
       return sortName(filter.sort) + ' ' + TYPE_WORDS[kind] + (filter.decade ? ' of the ' + filter.decade : '') +
         (filter.where === 'library' ? ' in your library' : '') +
-        (typeof total === 'number' ? ' · ' + plural(total) : '');
+        (typeof total === 'number' ? ' · ' + core.plural(total, 'title') : '');
     }
 
     /* One order's pages; a filter changed meanwhile has its own. */
@@ -541,6 +540,11 @@
     filters.appendChild(bars.type);
     filters.appendChild(bars.sort);
     filters.appendChild(bars.where);
+    if (window.MM.swell) {
+      [bars.type, bars.sort, bars.where].forEach(function (bar) {
+        window.MM.swell.attach(bar, { items: function () { return bar.querySelectorAll('.explore-seg__item'); } });
+      });
+    }
     var years = yearsMenu(filter.decade, function (v) { change('decade', v); });
     filters.appendChild(years.node);
     // Their places are held until it is known which are offered, and whether a line pushes the grid down.
@@ -857,7 +861,7 @@
         f.title.textContent = p.name;
         address.name('person-' + id, p.name);
         address.retitle();
-        f.facts.textContent = [p.job, reply.total && reply.in_library + ' in your library, ' + more + ' more'].filter(Boolean).join(' · ');
+        f.facts.textContent = [p.job, reply.total && [reply.in_library && reply.in_library.toLocaleString('en-GB') + ' in your library', more && (reply.in_library ? more.toLocaleString('en-GB') + ' more' : core.plural(more, 'title'))].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
         if (f.facts.textContent !== was) fadeIn(f.facts);
       });
       sharpen(p.photo_url || p.profile_url);
@@ -865,7 +869,7 @@
         stage().token({ face: p.profile_url, name: p.name, person: p.name });
         name(p.name);
       }
-      say.page(p.name + ', ' + plural(reply.total));
+      say.page(p.name + ', ' + core.plural(reply.total, 'title'));
     }
 
     function fadeIn(node) {

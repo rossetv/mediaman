@@ -443,8 +443,8 @@ class TestSubmitRefusedForAHeldTitle:
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
         sonarr.add_series.side_effect = SafeHTTPError(400, "already been added", "sonarr/s")
-        held = [{"tvdbId": 999}]
-        sonarr.get_series.side_effect = [[], held, held]
+        held = {"tvdbId": 999}
+        sonarr.get_series_by_tvdb.side_effect = [None, held, held]
 
         token, resp = self._post(client, secret_key, "tv", sonarr, "build_sonarr_from_db")
 
@@ -459,8 +459,8 @@ class TestSubmitRefusedForAHeldTitle:
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
         sonarr.add_series.side_effect = SafeHTTPError(400, "already been added", "sonarr/s")
-        held = [{"tvdbId": 999, "monitored": False, "seasons": []}]
-        sonarr.get_series.side_effect = [[], held, held]
+        held = {"tvdbId": 999, "monitored": False, "seasons": []}
+        sonarr.get_series_by_tvdb.side_effect = [None, held, held]
 
         token, resp = self._post(client, secret_key, "tv", sonarr, "build_sonarr_from_db")
 
@@ -476,7 +476,7 @@ class TestSubmitRefusedForAHeldTitle:
         arr = MagicMock()
         arr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
         arr.get_movie_by_tmdb.return_value = None
-        arr.get_series.return_value = []
+        arr.get_series_by_tvdb.return_value = None
         arr.add_movie.side_effect = SafeHTTPError(400, "Invalid root folder", "arr/x")
         arr.add_series.side_effect = SafeHTTPError(400, "Invalid root folder", "arr/x")
         builder = "build_radarr_from_db" if media_type == "movie" else "build_sonarr_from_db"
@@ -497,7 +497,10 @@ class TestSubmitWhoseAddGotNoAnswer:
         arr.get_movie_by_tmdb.side_effect = [None, {"id": 7, "monitored": True} if held else None]
         arr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
         # Sonarr is asked before the add, when it holds nothing, and again after it.
-        arr.get_series.side_effect = [[], [{"tvdbId": 999, "monitored": True}] if held else []]
+        arr.get_series_by_tvdb.side_effect = [
+            None,
+            {"tvdbId": 999, "monitored": True} if held else None,
+        ]
         arr.add_movie.side_effect = arr.add_series.side_effect = self.NO_ANSWER
         return arr
 
@@ -533,7 +536,7 @@ class TestSubmitWhoseAddGotNoAnswer:
     ):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
-        sonarr.get_series.return_value = [{"tvdbId": 999, "monitored": True}]
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999, "monitored": True}
         sonarr.add_series.side_effect = self.NO_ANSWER
 
         token, resp = self._post(client, secret_key, "tv", sonarr)
@@ -548,9 +551,9 @@ class TestSubmitWhoseAddGotNoAnswer:
     ):
         sonarr = MagicMock()
         sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
-        sonarr.get_series.side_effect = [
+        sonarr.get_series_by_tvdb.side_effect = [
             self.NO_ANSWER,
-            [{"tvdbId": 999, "monitored": True}],
+            {"tvdbId": 999, "monitored": True},
         ]
         sonarr.add_series.side_effect = self.NO_ANSWER
 
@@ -573,6 +576,7 @@ class TestRetryOfAnAddThatLandedLate:
         arr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
         arr.get_movie_by_tmdb.side_effect = lambda _: held[0] if held else None
         arr.get_series.side_effect = lambda: list(held)
+        arr.get_series_by_tvdb.side_effect = lambda _tvdb: held[0] if held else None
         arr.add_movie.side_effect = arr.add_series.side_effect = self.NO_ANSWER
         arr.landed = {"id": 7, "tmdbId": 500, "tvdbId": 999, "monitored": True}
         return arr
@@ -753,7 +757,10 @@ class TestAlreadyThereAnswer:
     def _answer(self, client, token, held, media_type="movie", unread=None):
         arr = MagicMock()
         arr.get_movies.return_value = arr.get_series.return_value = [held]
-        arr.get_movie_by_tmdb.return_value = arr.get_series_by_tvdb.return_value = held
+        arr.get_movie_by_tmdb.return_value = held
+        arr.get_series_by_tvdb.side_effect = lambda tvdb: (
+            held if held.get("tvdbId") == tvdb else None
+        )
         if unread:
             arr.get_movies.side_effect = unread
         arr.get_queue.return_value = []
@@ -954,6 +961,9 @@ class TestAlreadyThereAnswer:
             return reopened, None
         poll = json.loads(found[1])
         sonarr.get_series.return_value = [{**held, "seasons": [self.WHOLE]}]
+        sonarr.get_series_by_tvdb.side_effect = lambda tvdb: (
+            {**held, "seasons": [self.WHOLE]} if tvdb == 999 else None
+        )
         status = "mediaman.web.routes.download.status.build_sonarr_from_db"
         with patch(status, return_value=sonarr):
             polled = client.get(

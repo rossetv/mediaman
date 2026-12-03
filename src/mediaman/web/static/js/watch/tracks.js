@@ -19,7 +19,8 @@
  *
  * Where the state has `loud: {on, available, busy}`, a Reduce loud sounds switch sits under the
  * audio. A press flips it, leaves the chooser open and calls `loud(on)`; while `busy` a press does
- * nothing, and where `available` is false the switch is off and cannot be pressed.
+ * nothing, and where `available` is false the switch is off and cannot be pressed. With `for`, the
+ * name of whoever else's setting it is, a label under its words says whose it is.
  *
  * Where the state names the title's `key` and watch/languages.js is there, a row under each column
  * leads on to another language: views pushed inside the same glass, which slide (or, with less
@@ -36,11 +37,14 @@
   var PICKED_MS = 170;       // the tick is seen to land before the chooser goes
   var CLOSED_MS = 120;       // and the chooser is on its way before the picture is held
   var LEAVE_MS = 260;
-  var FADE_MS = 150;
-  var LIT_MS = 3000;         // subtitles just added stay lit         // the control's words, from what played to what plays
+  var FADE_MS = 150;         // the control's words, from what played to what plays
+  var LIT_MS = 3000;         // subtitles just added stay lit
+  var ROW = 52;              // a subtitle row, and the peek of the next under a list's fade (_player.css)
+  var PEEK = 20;
   var DEFAULTS_HREF = '/?you=profile/audio';
   var LOUD = { main: 'Reduce loud sounds', sub: 'Quieter explosions, clearer speech · Stereo while on', none: 'Not available on this server' };
   var TV_ICON = 'play-on-tv'; // of _play_on.html
+  var KEYED = ['data-audio', 'data-subtitle', 'data-copy', 'data-lp-get', 'data-av-close', 'data-av-reset', 'data-av-loud'];
 
   var reduce = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
   function ms(n) { return reduce && reduce.matches ? Math.min(n, 150) : n; }
@@ -91,7 +95,7 @@
 
   /* What plays, in words. */
   function describe(state) {
-    var audio = find(state.audio_tracks, state.audio) || (state.audio_tracks || [])[0] || null;
+    var audio = find(state.audio_tracks, state.audio);
     return {
       audio: audio ? audioText(audio) : null,
       subtitle: subtitleText(state.subtitle ? find(state.subtitle_tracks, state.subtitle) : null),
@@ -100,13 +104,18 @@
 
   function langWords(code) { return (code && (nameIn(code, 'en') || code)) || ''; }
 
-  function defaultsLine(d) {
-    d = d || {};
-    var audio = d.audio_lang ? langWords(d.audio_lang) : 'each title as it comes';
-    var subs = d.subtitle_lang === 'off' ? 'subtitles off'
-      : d.subtitle_lang ? langWords(d.subtitle_lang) + ' subtitles'
-        : 'subtitles when needed';
-    return 'From your defaults: ' + audio + ', ' + subs + '.';
+  /* What the defaults gave this title, and where they found nothing to give, why. */
+  function defaultsLine(state) {
+    var d = state.defaults || {};
+    var now = describe(state);
+    var heard = (find(state.audio_tracks, state.audio) || {}).language;
+    var audio = heard ? langWords(heard) + ' audio' : '';
+    if (audio && d.audio_lang && d.audio_lang !== heard) audio += ' (no ' + langWords(d.audio_lang) + ' here)';
+    var subs = now.subtitle !== OFF ? now.subtitle.said
+      : d.subtitle_lang === 'off' ? 'subtitles off'
+        : d.subtitle_lang && d.subtitle_lang !== heard ? 'no ' + langWords(d.subtitle_lang) + ' subtitles here'
+          : 'no subtitles needed';
+    return 'From your defaults: ' + [audio, subs].filter(Boolean).join(', ') + '.';
   }
 
   /* What a change says: `what` is 'audio', 'subtitle' or 'reset'; with `failed`, what stays. */
@@ -124,12 +133,13 @@
     return state.on ? text + ' on ' + state.on + '.' : text + '. Kept for ' + state.title + '.';
   }
 
-  function span(className, text) {
-    var s = document.createElement('span');
-    if (className) s.className = className;
-    if (text) s.textContent = text;
-    return s;
+  /* A list that scrolls is marked at each end that has more, for its fade. */
+  function fadeEnds(list) {
+    list.classList.toggle('has-more-above', list.scrollTop > 1);
+    list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
   }
+
+  function span(className, text) { return MM.dom.el('span', className, text); }
 
   function create(opts) {
     var state = null;
@@ -207,11 +217,6 @@
       return b;
     }
 
-    function fadeEnds(list) {
-      list.classList.toggle('has-more-above', list.scrollTop > 1);
-      list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
-    }
-
     /* The row brought into sight within the list or columns that scroll, and nothing around them. */
     function reveal(row) {
       if (!row.getBoundingClientRect) return;
@@ -252,6 +257,23 @@
       return col;
     }
 
+    /* Side by side, the subtitles show as many whole rows as the audio column beside them is tall,
+       and a peek of the next under the fade, so that neither column stands mostly empty. Again as
+       copies on their way come and go under the audio tracks. */
+    function fitSubtitles() {
+      var cols = box ? MM.dom.qa('.player-av-col', box) : [];
+      var list = cols[1] && cols[1].querySelector('.player-av-list');
+      if (!list) return;
+      list.style.setProperty('--rows', '');
+      if (cols[1].offsetTop === cols[0].offsetTop && list.scrollHeight > list.clientHeight) {
+        var used = 0;
+        for (var n = cols[0].firstElementChild; n; n = n.nextElementSibling) used += n.offsetHeight;
+        var spare = cols[0].clientHeight - used;
+        if (spare >= ROW) list.style.setProperty('--rows', String(Math.max(3, Math.round((list.clientHeight - spare - PEEK) / ROW))));
+      }
+      fadeEnds(list);
+    }
+
     function foot() {
       var f = document.createElement('div');
       f.className = 'player-av-foot';
@@ -274,7 +296,7 @@
         words.appendChild(document.createTextNode('.'));
       } else {
         f.appendChild(MM.dom.icon('i-circle-info'));
-        words.textContent = defaultsLine(state.defaults);
+        words.textContent = defaultsLine(state);
         /* In a tab of its own, so that what plays here goes on playing. */
         link = document.createElement('a');
         link.href = DEFAULTS_HREF;
@@ -325,6 +347,13 @@
       if (off) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
       if (l.busy) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
       b.querySelector('.player-av-sub').textContent = off ? LOUD.none : LOUD.sub;
+      var who = b.querySelector('[data-av-for]');
+      if (l.for && !who) {
+        who = b.querySelector('.player-av-text').appendChild(span('player-av-tag'));
+        who.setAttribute('data-av-for', '');
+      }
+      if (who && !l.for) who.parentNode.removeChild(who);
+      else if (who) who.textContent = l.for + '’s setting · all their plays';
       b.querySelector('.tog').classList.toggle('on', on);
     }
 
@@ -361,6 +390,8 @@
         },
         close: close,
         settle: settle,
+        /* The rows under the audio tracks have changed. */
+        fit: fitSubtitles,
         busy: function (on) { if (on === undefined) return busy; busy = on; return busy; },
         byKeys: function () { return byKeys; },
         isOpen: function () { return !!box; },
@@ -417,12 +448,12 @@
 
       var more = languages();
       var audio = state.audio_tracks || [];
-      var playing = find(audio, state.audio) || audio[0];
+      var playing = find(audio, state.audio);
       var mine = (state.defaults || {}).audio_lang;
       var tagged = mine && audio.filter(function (t) { return t.language === mine && !t.commentary; })[0];
       cols.appendChild(column('audio', 'Audio', audio.map(function (t) {
         return row('audio', t.id, audioText(t), t === playing, t === tagged ? 'Your default' : '');
-      }), audio.length === 1 ? 'This title has one audio track.' : '', (more ? more.audioRows() : []).concat(loudRow())));
+      }), audio.length === 1 ? 'This title has one audio track.' : '', more ? more.audioRows(loudRow()) : loudRow()));
 
       var subs = state.subtitle_tracks || [];
       var shown = state.subtitle && find(subs, state.subtitle) ? state.subtitle : 'off';
@@ -456,6 +487,7 @@
       return {
         el: v, menu: true, label: 'Audio and subtitles', remake: menuView,
         after: function () {
+          fitSubtitles();
           MM.dom.qa('.player-av-list, .player-av-cols', v).forEach(fadeEnds);
           /* Subtitles just added are seen ticked, where the list is too long to show them. */
           var lit = v.querySelector('.lp-fresh.is-lit');
@@ -466,9 +498,8 @@
 
     /* What a control is, so that the same one is found again in a menu drawn anew. */
     function keyOf(n) {
-      var names = ['data-audio', 'data-subtitle', 'data-copy', 'data-lp-get', 'data-av-close', 'data-av-reset', 'data-av-loud'];
-      for (var i = 0; i < names.length; i++) {
-        if (n.hasAttribute && n.hasAttribute(names[i])) return '[' + names[i] + '="' + n.getAttribute(names[i]) + '"]';
+      for (var i = 0; i < KEYED.length; i++) {
+        if (n.hasAttribute && n.hasAttribute(KEYED[i])) return '[' + KEYED[i] + '="' + n.getAttribute(KEYED[i]) + '"]';
       }
       return null;
     }
@@ -499,6 +530,7 @@
       veil.className = 'player-av-veil';
       veil.setAttribute('data-av-close', '');
       veil.addEventListener('click', function () { close(true); });
+      document.addEventListener('click', outside);
       box = document.createElement('div');
       box.className = 'player-av';
       box.setAttribute('role', 'dialog');
@@ -510,6 +542,8 @@
       if (maker) {
         box.classList.add('lp-dialog');
         veil.classList.add('lp-dialog-veil');
+        // Said on the page itself, for what stands at its foot to make way (no :has() up there).
+        document.documentElement.classList.add('has-lang-sheet');
         /* No player hands it the keys here: it takes its own, before the page under it. */
         box.addEventListener('keydown', function (e) { if (key(e)) e.stopPropagation(); });
       }
@@ -547,6 +581,7 @@
       var b = box;
       var v = veil;
       var t = from;
+      document.removeEventListener('click', outside);
       box = veil = from = first = null;
       stack = [];
       fresh = null;
@@ -554,6 +589,7 @@
       t.setAttribute('aria-expanded', 'false');
       leave(b);
       leave(v);
+      if (b.classList.contains('lp-dialog')) document.documentElement.classList.remove('has-lang-sheet');
       if (opts.root) opts.root.classList.remove('has-av-open');
       if (opts.closed) opts.closed();
       if (refocus && t.isConnected !== false) t.focus({ preventScroll: true });
@@ -699,13 +735,14 @@
       if (r) choose(r);
     }
 
-    document.addEventListener('click', function (e) {
+    /* Heard only while a sheet is open, so a title that comes and goes leaves nothing on the page. */
+    function outside(e) {
       if (!box || !e.target.closest) return;
       /* A press that changed the view took its own target away. */
       if (e.target.isConnected === false) return;
       if (box.contains(e.target) || (veil && veil.contains(e.target)) || (from && from.contains(e.target)) || triggers.some(function (b) { return b.contains(e.target); })) return;
       close(false);
-    });
+    }
 
     var STOPS = '[data-av-close], [data-av-loud], .player-av-row[tabindex="0"], .player-av-link, .lp-more, .lp-pending, .lp-back, .lp-x, .lp-input, .lp-clear, .lp-seg-btn[tabindex="0"], .lp-opt[tabindex="0"], .lp-ver[tabindex="0"], .lp-act';
 
@@ -786,5 +823,5 @@
     };
   }
 
-  MM.tracks = { create: create, said: said, describe: describe, nameIn: nameIn, langWords: langWords };
+  MM.tracks = { create: create, said: said, describe: describe, nameIn: nameIn, langWords: langWords, fadeEnds: fadeEnds };
 })(window);

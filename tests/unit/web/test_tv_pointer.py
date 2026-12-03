@@ -53,7 +53,7 @@ LEAD = "Tip: to move from poster to poster with the arrows, "
         ("", GENERIC),
         (
             "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) SamsungBrowser/4.0 TV Safari/537.36",
-            LEAD + "press the Yellow button or turn on link mode in the browser’s settings.",
+            LEAD + "press the middle button of the remote to leave pointer mode.",
         ),
         ("Mozilla/5.0 (Web0S; Linux/SmartTV) Chrome/79.0", LEAD + "press any arrow on the remote."),
         (
@@ -62,11 +62,13 @@ LEAD = "Tip: to move from poster to poster with the arrows, "
         ),
     ],
 )
-def test_the_first_pointer_use_shows_a_tip_once_in_the_tvs_own_words(agent, words) -> None:
+def test_the_pointer_shows_a_tip_in_the_tvs_own_words_and_a_got_it_puts_it_away(
+    agent, words
+) -> None:
     out = _run("tip", *((agent,) if agent else ()))
     assert out["before"] == []
     assert out["shown"] == [["tvx-tip on", words + "Got it"]]
-    assert (out["dismissed"], out["again"], out["kept"]) == ([], [], "1")
+    assert (out["dismissed"], out["again"]) == ([], [])
 
 
 @pytest.mark.parametrize("how", ["click", "screen", "film", "toast"])
@@ -111,12 +113,13 @@ def test_a_drifting_pointer_over_a_card_an_arrow_paged_under_it_leaves_the_focus
         assert out[end]["focus"] == [out[end]["was"]], end
 
 
-def test_a_pointer_drifting_at_a_screens_foot_scrolls_it_a_few_times_and_then_stops() -> None:
-    assert _run("edgeDrift") == {"scrolls": 3, "errors": []}
+def test_a_pointer_drifting_at_a_screens_foot_scrolls_it_until_it_hides_and_then_stops() -> None:
+    # The pointer hides 3 s after its last real move: a rest of 0.4 s and a page each 0.35 s fit eight.
+    assert _run("edgeDrift") == {"scrolls": 8, "errors": []}
 
 
-def test_a_pointer_drifting_on_a_rows_arrow_pages_it_a_few_times_and_then_stops() -> None:
-    assert _run("arrowDrift") == {"pages": 3, "errors": []}
+def test_a_pointer_drifting_on_a_rows_arrow_pages_it_until_it_hides_and_then_stops() -> None:
+    assert _run("arrowDrift") == {"pages": 8, "errors": []}
 
 
 def test_home_rests_under_a_pointer_that_only_drifts() -> None:
@@ -131,7 +134,7 @@ def test_a_row_stays_still_under_a_pointer_and_its_arrows_page_it_rested_on_or_c
     out = _run("rows")
     assert out["start"] == {"x": "", "sides": ["can-r"]}
     assert out["hovered"] == {"focused": "f3", "x": "", "sides": ["can-r"]}
-    # A rest before it pages, then a page of six posters each turn while the pointer stays.
+    # A rest before it pages, then a page of six posters each 0.35 s while the pointer stays.
     assert out["soon"] == ""
     # The focus, gone out of sight, comes to the first card that shows whole.
     assert out["rested"] == {
@@ -139,10 +142,10 @@ def test_a_row_stays_still_under_a_pointer_and_its_arrows_page_it_rested_on_or_c
         "sides": ["can-l", "can-r"],
         "focused": "f7",
     }
-    assert out["twice"]["x"] == "translateX(-3216px)" and out["twice"]["lit"] == 1
+    assert out["twice"]["x"] == "translateX(-4824px)" and out["twice"]["lit"] == 1
     # Off the arrow, it stops; a click on the other pages back at once.
-    assert out["off"] == {"focused": "f14", "x": "translateX(-3216px)"}
-    assert out["clicked"]["x"] == "translateX(-1608px)" and out["errors"] == []
+    assert out["off"] == {"focused": "f14", "x": "translateX(-4824px)"}
+    assert out["clicked"]["x"] == "translateX(-3216px)" and out["errors"] == []
 
 
 def test_a_pointer_resting_at_the_foot_or_top_of_home_scrolls_it_a_row_the_focus_kept_in_sight() -> (
@@ -187,9 +190,9 @@ def test_a_titles_row_stays_still_under_a_pointer_and_its_arrows_page_it_as_home
 
 def test_a_pointer_hidden_at_the_foot_stops_scrolling_the_screen() -> None:
     out = _run("edgeHides")
-    # Three scrolls for the one move, then none, though the pointer stays at the foot.
-    assert out["shown"] == 3
-    assert out["later"] == 3 and out["hidden"] is True
+    # Scrolls for the one move until the pointer hides, then none, though it stays at the foot.
+    assert out["shown"] == 8
+    assert out["later"] == 8 and out["hidden"] is True
 
 
 def test_a_pointer_resting_at_the_foot_moves_nothing_in_a_panel_over_the_screen() -> None:

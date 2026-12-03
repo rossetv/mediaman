@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% from "_components.html" import icon %}
+{% import "_watch_player_next.html" as following %}
 
 {# Full-window player. The page context reaches player.js only through the
    data-attributes on #player: tojson output is safe inside single quotes. #}
 
-{% block title %}{{ item.title }} · Mediaman{% endblock %}
+{% block title %}{{ item.title }} · mediaman{% endblock %}
 {% block html_class %} class="has-player"{% endblock %}
 
 {% block head %}
@@ -146,13 +147,7 @@
       {# Audio & subtitles, filled by watch/tracks.js once a start says what the title has. #}
       <div class="player-menu-wrap player-opt player-av-wrap" data-tracks data-away-idle hidden></div>
 
-      <div class="player-slot" data-slot="next">
-      {% if next %}
-      <a class="player-btn" href="{{ next.href }}" data-next-btn data-away-idle aria-label="Next episode: {{ next.label }}" title="Next episode: {{ next.label }}">
-        {{ icon("i-forward-step") }}
-      </a>
-      {% endif %}
-      </div>
+      <div class="player-slot" data-slot="next">{{ following.next_button(next, next_state) }}</div>
 
       <div class="player-menu-wrap player-opt" data-away-idle>
         <button type="button" class="player-pill" data-menu-trigger data-quality-btn
@@ -190,23 +185,7 @@
     <span class="player-skip-fill" data-skip-fill aria-hidden="true"></span><span data-skip-text></span>{{ icon("i-forward-step") }}
   </button>
 
-  <div class="player-slot" data-slot="upnext">
-  {% if next %}
-  {% set next_key = next.href.split("?")[0].split("/")[-1] %}
-  {% set show_key = show_href.split("?")[0].split("/")[-1] %}
-  <div class="player-card player-upnext" data-upnext role="dialog" aria-label="Next episode" hidden>
-    <img class="player-still" data-still src="/api/watch/thumb/{{ next_key }}" data-fallback="/api/poster/{{ show_key }}?kind=art" alt="" hidden>
-    <p class="player-card-title">Next episode<span data-upnext-in> in <span data-countdown>10</span> s</span></p>
-    <p class="player-card-line">{{ next.label }}</p>
-    <div class="player-card-actions">
-      <button type="button" class="player-pill player-pill--primary" data-upnext-cancel>Cancel</button>
-      <button type="button" class="player-pill" data-upnext-play>
-        <span class="player-upnext-fill" data-upnext-fill aria-hidden="true"></span>Play now
-      </button>
-    </div>
-  </div>
-  {% endif %}
-  </div>
+  <div class="player-slot" data-slot="upnext">{{ following.upnext_card(next) }}</div>
 
   <p class="sr-only" role="status" data-upnext-status></p>
 
@@ -223,13 +202,17 @@
   <div class="player-card player-keys" data-keys role="dialog" aria-labelledby="player-keys-title" hidden>
     <h2 class="player-card-title" id="player-keys-title">Keyboard shortcuts</h2>
     <dl class="player-keys-list">
-      <div><dt><kbd>Space</kbd></dt><dd>Play or pause</dd></div>
+      <div><dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd>Play or pause</dd></div>
       <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 10 seconds</dd></div>
       <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume</dd></div>
       <div><dt><kbd>M</kbd></dt><dd>Mute</dd></div>
+      <div><dt><kbd>C</kbd></dt><dd>Audio and subtitles</dd></div>
       <div><dt><kbd>F</kbd></dt><dd>Full screen</dd></div>
       <div data-keys-pip hidden><dt><kbd>P</kbd></dt><dd>Picture in picture</dd></div>
       <div><dt><kbd>S</kbd></dt><dd>Skip the intro or credits</dd></div>
+      <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>On the bar: skip 10 seconds</dd></div>
+      <div><dt><kbd title="Page Up">PgUp</kbd> <kbd title="Page Down">PgDn</kbd></dt><dd>On the bar: a minute on or back</dd></div>
+      <div><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>On the bar: start or end</dd></div>
       <div><dt><kbd>?</kbd></dt><dd>These shortcuts</dd></div>
     </dl>
     <button type="button" class="player-rate-close" data-keys-close aria-label="Close" title="Close (Esc)">

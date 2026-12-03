@@ -25,7 +25,9 @@
   font-size: 12px;
   border-radius: var(--r-xs);
 }
-.dl-ep-row:hover { background: var(--rgba-overlay-xs); }
+@media (hover: hover) {
+  .dl-ep-row:hover { background: var(--rgba-overlay-xs); }
+}
 .dl-ep-number   { color: var(--t3); font-variant-numeric: tabular-nums; }
 .dl-ep-title    { color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dl-ep-row-pack .dl-ep-title { color: var(--t2); }
@@ -68,7 +70,7 @@
 /* The confirm sits in the middle of the screen like the app's other
    confirms; a long season list still scrolls from the top. */
 #abandon-modal { padding-top: 20px; }
-#abandon-modal > .modal-sheet { margin-block: auto; }
+#abandon-modal > .modal-sheet { max-width: 560px; margin-block: auto; }
 
 /* Abandon-search modal body — typography follows the page type hierarchy. */
 .abandon-modal-body { padding: 28px; }
@@ -94,6 +96,12 @@
   justify-content: flex-end;
 }
 .abandon-modal-actions .btn-spinner { margin: 0; }
+/* Its confirm is a solid red, as the app's other confirms of what cannot be taken back. */
+.abandon-modal-actions .btn--danger { background: var(--danger-solid); color: #fff; }
+@media (hover: hover) {
+  .abandon-modal-actions .btn--danger:not([aria-disabled="true"]):hover { background: var(--danger-solid-hover); }
+}
+.abandon-modal-actions .btn--danger:not([aria-disabled="true"]):active { background: var(--danger-solid-active); }
 /* What it is of: its poster, its name and how long it has been looked for. */
 .abandon-who { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .abandon-who__pic { flex: none; width: 40px; height: 60px; overflow: hidden; border-radius: var(--r-xs); background: linear-gradient(160deg, var(--s4), var(--s1)); box-shadow: inset 0 0 0 1px var(--hair); }

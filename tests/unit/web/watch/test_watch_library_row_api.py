@@ -109,7 +109,9 @@ def test_a_show_says_its_leaving_season_in_its_row_and_in_a_search(client, conn)
 def test_the_watch_pages_cursor_goes_on_where_its_first_page_ends(client, monkeypatch):
     monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 2)
     row = next(r for r in client.get("/watch").json()["rows"] if r["title"] == "Movies")
-    assert _page(client, "movies", after=row["next"])["items"] == row["items"][2:]
+    rest = _page(client, "movies", after=row["next"])["items"]
+    assert len(row["items"]) == 2
+    assert row["items"] + rest == _all(client, "movies", 2)
 
 
 def test_recently_added_pages_films_and_shows_together_without_the_older_ones(client, conn):

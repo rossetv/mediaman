@@ -34,7 +34,8 @@ def _white_glass() -> tuple[float, ...]:
     return _glass_over(WHITE, float(token("--g-a")), filtered=True)
 
 
-@pytest.mark.parametrize(("surface", "sheet"), [*SURFACES, (".cry-plate", DETAIL)], ids=lambda v: v)
+# The title's sheet is the glass's tint drawn solid (test_watch_detail_css).
+@pytest.mark.parametrize(("surface", "sheet"), SURFACES[1:], ids=lambda v: v)
 def test_each_surface_is_glass_with_the_same_filter_in_every_engine(
     surface: str, sheet: str
 ) -> None:
@@ -122,9 +123,29 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
 
 def test_close_on_a_title_keeps_its_x_at_rest_lit_and_pressed_over_a_white_picture() -> None:
     x = _colour(style(".ttl__close", DETAIL)["color"], _sheet_scope())
-    for state in (".ttl__close", ".ttl__close:is(:hover, :active)"):
-        under = _over(_colour(style(state, DETAIL)["background"], _sheet_scope()), WHITE)
+    for state, media in (
+        (".ttl__close", None),
+        (".ttl__close:active", None),
+        (".ttl__close:hover", "(hover: hover)"),
+    ):
+        under = _over(_colour(style(state, DETAIL, media)["background"], _sheet_scope()), WHITE)
         assert contrast(_over(x, under), under) >= 4.5, state
+
+
+def test_the_plate_carrying_a_preview_to_its_title_lands_as_solid_as_the_sheet() -> None:
+    # Glass at the preview, the sheet's solid fill at the page: no step in tone as it lands.
+    plate = style(".cry-plate", DETAIL)
+    assert plate["backdrop-filter"] == plate["-webkit-backdrop-filter"] == "var(--g-filter)"
+    found = re.fullmatch(r"rgb\(var\(--g-tint\) / calc\((.+)\)\)", plate["background"])
+    assert found, plate["background"]
+
+    def alpha(at: float) -> float:
+        sum_ = found[1].replace("var(--g-a)", token("--g-a")).replace("var(--cry-at, 0)", str(at))
+        return float(eval(sum_, {"__builtins__": {}}))
+
+    assert alpha(0) == float(token("--g-a"))
+    assert alpha(1) == 1
+    assert style(".ttl__sheet", DETAIL)["background"] == "var(--g-opaque)"
 
 
 def test_the_stand_ins_of_a_preview_turning_into_its_title_look_as_what_they_stand_for() -> None:
@@ -148,7 +169,7 @@ CHIPS = [
     (".ttl-rating", (".ttl-rating", ".ttl-rating--imdb")),
     (".ttl-rating", (".ttl-rating", ".ttl-rating--meta")),
     (".ttl-rating", (".ttl-rating", ".ttl-rating--rt")),
-    (".watch-btn--keep", (".watch-btn--keep",)),
+    (".watch-btn--keep.is-kept", (".watch-btn--keep", ".watch-btn--keep.is-kept")),
     (".dl-state:not(.dl-state--none)", (".dl-state--queued",)),
     (".dl-state:not(.dl-state--none)", (".dl-state--downloading",)),
     (".dl-state:not(.dl-state--none)", (".dl-state--done",)),
@@ -190,22 +211,23 @@ def test_what_lies_on_the_sheet_s_glass_is_its_tint_solid_never_a_second_glass(
     assert "backdrop-filter" not in drawn
 
 
-def test_the_title_sheet_s_own_keep_menu_is_fully_opaque_with_no_blur() -> None:
+def test_the_title_sheet_s_own_keep_menu_is_solid_with_no_blur() -> None:
     drawn = style(".ttl-facts__menu", DETAIL)
-    assert drawn["background"] == "var(--g-opaque)"
+    assert drawn["background"] == "var(--g-tip)"
+    assert re.fullmatch(r"#[0-9a-f]{6}", token("--g-tip"))
     assert "backdrop-filter" not in drawn
 
 
 def test_a_lit_item_of_the_title_s_keep_menu_is_lighter_than_the_menu_and_its_words_hold() -> None:
     scope = _sheet_scope()
     menu = _over(_colour(style(".ttl-facts__menu", DETAIL)["background"], scope), _white_glass())
-    lit = style(
-        ".ttl-facts__menu .watch-keep-menu__item:is(:hover, :focus-visible, :active)", DETAIL
-    )
-    under = _over(_colour(lit["background"], scope), menu)
-    assert sum(under) > sum(menu) and contrast(under, menu) >= 1.1
-    for word in ("var(--t1)", "var(--t2)", "var(--danger-text)"):
-        assert contrast(_over(_colour(word, scope), under), under) >= 4.5, word
+    item = ".ttl-facts__menu .watch-keep-menu__item"
+    for state, media in ((":is(:focus-visible, :active)", None), (":hover", "(hover: hover)")):
+        lit = style(item + state, DETAIL, media)
+        under = _over(_colour(lit["background"], scope), menu)
+        assert sum(under) > sum(menu) and contrast(under, menu) >= 1.1, state
+        for word in ("var(--t1)", "var(--t2)", "var(--danger-text)"):
+            assert contrast(_over(_colour(word, scope), under), under) >= 4.5, word
 
 
 @pytest.mark.parametrize(
@@ -226,12 +248,11 @@ def test_a_surface_that_hands_its_place_to_another_takes_its_blur_away_with_its_
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
-def test_a_title_opened_from_its_preview_is_glass_from_under_its_hero_down() -> None:
-    glass = style(".ttl.is-film .ttl__sheet::after", DETAIL)
+def test_a_title_opened_from_its_preview_is_filled_from_under_its_hero_down() -> None:
+    fill = style(".ttl.is-film .ttl__sheet::after", DETAIL)
     # From where the hero's foot starts to fade into it.
-    assert glass["inset"].startswith("calc(var(--ttl-hero) - var(--ttl-foot))")
-    assert glass["background"] == "var(--g-regular)"
-    assert glass["backdrop-filter"] == glass["-webkit-backdrop-filter"] == "var(--g-filter)"
+    assert fill["inset"].startswith("calc(var(--ttl-hero) - var(--ttl-foot))")
+    assert fill["background"] == style(".ttl__sheet", DETAIL)["background"]
 
 
 PARTS = ":is(.pv__shadow, .pv__shell, .pv__lift)"
@@ -252,21 +273,21 @@ def test_under_reduced_motion_a_preview_fades_in_by_its_glass_and_not_its_parent
 # A red item of a keep menu: the menu, what the item is drawn with in each state.
 DANGER = [
     ("rest", ()),
-    ("hover", ((".watch-keep-menu__item:hover", "_watch.css"),)),
-    ("pressed", ((".watch-keep-menu__item:active", "_watch.css"),)),
+    ("hover", ((".watch-keep-menu__item:hover", "_watch.css", "(hover: hover)"),)),
+    ("pressed", ((".watch-keep-menu__item:active", "_watch.css", None),)),
 ]
 
 
 @pytest.mark.parametrize(("state", "lit"), DANGER, ids=[d[0] for d in DANGER])
 def test_a_red_item_of_a_keep_menu_holds_4_5_to_1_over_a_white_page_at_rest_lit_and_pressed(
-    state: str, lit: tuple[tuple[str, str], ...]
+    state: str, lit: tuple[tuple[str, str, str | None], ...]
 ) -> None:
     menu = style(".watch-keep-menu", "_watch.css")
     fill = menu["background"]
     # Glass shows the page under it; a solid grey hides it.
     under = _white_glass() if "--g-" in fill else _over(_colour(fill, menu), (0.0, 0.0, 0.0))
     # The last rule that lights it wins: its fill takes the place of the ones before it.
-    fills = [style(selector, sheet).get("background") for selector, sheet in lit]
+    fills = [style(selector, sheet, media).get("background") for selector, sheet, media in lit]
     fills = [f for f in fills if f]
     if fills:
         under = _over(_colour(fills[-1], menu), under)
@@ -335,6 +356,11 @@ def test_on_a_phone_the_bar_s_islands_take_no_blur_under_a_title_s_sheet_in_plac
     assert calm == {
         (PHONES,): (_HELD, "isle-calm calc(var(--dur-slow) * .3) step-end forwards"),
         reduced: (_HELD, "isle-calm var(--dur) step-end forwards !important"),
+        # The bar's own sheets, over a plain dim, once it has faded in.
+        ("(max-width: 699.98px)",): (
+            "html.has-nav-sheet .nav-glass",
+            "isle-calm var(--dur) step-end forwards",
+        ),
     }
     assert re.search(
         r"@keyframes isle-calm\s*\{\s*to\s*\{\s*--isle-blur:\s*none;", text("_nav.css")

@@ -4,7 +4,8 @@
  * tv.js stays the page: it pairs, polls, resumes and plays. The app covers its idle screen alone
  * ("<TV> is ready"), and only once a "home" screen is added, while window.MMTV says the idle
  * screen is up; any other screen of tv.js (a code, a film, a wait) shows as it always has. A
- * browser below the floor, or an app that throws MAX_ERRORS times, leaves tv.js as it is.
+ * browser below the floor leaves tv.js as it is; an app that throws MAX_ERRORS times within
+ * ERROR_WINDOW_MS is put away, and the page loads itself anew once idle, a couple of times at most.
  *
  * For the other files of static/js/tv/:
  *   TV.screen.add(name, {draw(el, args), back(), key(action, e), leave(el), scroll(dir), alone})
@@ -16,8 +17,6 @@
  *   Pointer mode (html.tv-ptr) comes with a real move of a pointer and goes at the next arrow key:
  *       what the pointer is over takes the focus, a click is OK, Back shows above the first level,
  *       and a pointer resting on an element with an mmPage() (rows.js's arrows) calls it in turn.
- *       Its first use on a TV shows a tip, once, on how to switch the remote to arrows.
- *       The Home tab, pressed on Home, calls Home's back() as well.
  *   TV.screen.push(name, args), TV.screen.pop(), TV.screen.root(name, args), TV.screen.top()
  *       one history entry per level; pop() and the Back key go through history.back(), and only
  *       popstate moves, so a Back is never taken twice.
@@ -26,10 +25,8 @@
  *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
  *       as it loads is not Back; nor is an OK on what it then focuses, for OK_HOLD_MS.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
- *   TV.focus.row(el, opts), see focus.js;  TV.api.get/post, see api.js.
- *   TV.toast(words, isHtml), TV.dialog({title, text, buttons: [{label, go}], focus}), TV.esc(text).
- *   TV.safe(fn): fn, its errors counted towards giving the app up.
- *   TV.people.cold() (people.js), on a cold open: shows who is watching, or calls root('home').
+ *   TV.stopFirst(got, play): the question put before stopping someone else's film to play.
+ *   TV.safe(fn): fn, its errors counted towards putting the app away.
  *   TV.leave() hands the TV back to tv.js's screens; TV.enter() brings the app back.
  */
 (function () {
@@ -37,44 +34,99 @@
 
   var TV = window.TV = window.TV || {};
   var MAX_ERRORS = 3;
+  var ERROR_WINDOW_MS = 60000;     // this many errors within this long put the app away
+  var CRASHES = 'mm-tv-crashes';   // in session storage: the page's loads anew for that, {n, at}
+  var CRASHES_MAX = 2;             // at most this many within CRASHES_MS: then the plain page stays
+  var CRASHES_MS = 600000;
+  var IDLE_POLL_MS = 1000;
   var KEPT_ROUTE = 'mm-tv-route';  // the screens open as the page reloads, used within RESTORE_MS
   var RESTORE_MS = 60000;
   var DUR_MS = 250;                // as long as tv-app.css's slowest move
   var FADE_MS = 100;               // as long as tv-app.css's fade of a screen going
-  var WHEEL_MS = 260;              // one step per notch, so that a trackpad does not fly
+  var WHEEL_MS = 150;              // one step per notch, so that a trackpad does not fly; under a remote's own pace in link mode
   var STILL_MS = 3000;             // the pointer hides after this long still
   var REST_MS = 400;               // the pointer rests this long on a row's arrow, or a screen's top or foot, before it scrolls
-  var REPEAT_MS = 700;             // and scrolls on this often while it stays there
-  var REPEATS = 3;                 // and at most this many times for each move of the pointer
+  var REPEAT_MS = 350;             // and scrolls on this often while it stays there
   var EDGE = 32;                   // stage pixels from the top or the foot where a resting pointer scrolls the screen
-  var TIP = 'mm-tv-tip';           // the pointer's tip was shown on this TV
+  // The tip was read on this TV, or the arrows used after a pointer: it comes no more. A new key, so
+  // that a TV done with the tip's first words sees the corrected ones once.
+  var TIP_DONE = 'mm-tv-tip';
   var TIP_MS = 20000;
   var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
   var TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
+  var BACK_REPEAT_MS = 120;        // a Back this soon after another is a held key's repeat, where the TV does not say so
+  var BACK_HELD_MS = 600;          // a Back this soon after another with no keyup between is held, past a TV's first repeat
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
   var OK_HOLD_MS = 300;            // an OK this soon on what a pushed screen gave the focus to is the press that opened it, twice
+  var CHECK_MS = 20000;            // the page tells mediaman how its load went this long after it began
 
-  var errors = 0, broken = false;
+  var failures = [], broken = false, thrown = 0;
 
   function fail() {
     broken = true;
     show(false);
+    // Keys and a pointer now go to tv.js's screens alone, and still hold the reload off.
+    var stir = function () { stirredAt = Date.now(); };
+    document.addEventListener('keydown', stir, true);
+    document.addEventListener('mousemove', function (e) { if (!window.MMTV || window.MMTV.moved(e)) stir(); }, true);
+    document.addEventListener('wheel', stir, true);
+    document.addEventListener('mousewheel', stir, true);
+  }
+  /* The app is put away, and the page loads itself anew once nothing plays, no key has been pressed
+     for a while and no phone is typing to it. A page that has done so twice lately stays as it is:
+     tv.js alone. */
+  function reloadWhenIdle() {
+    setTimeout(function () {
+      try {
+        if (window.MMTV.mode() !== 'idle' || asked || Date.now() - stirredAt < QUIET_MS) { reloadWhenIdle(); return; }
+        var kept = JSON.parse(sessionStorage.getItem(CRASHES) || 'null');
+        var fresh = !(kept && Date.now() - kept.at < CRASHES_MS);
+        if (!fresh && kept.n >= CRASHES_MAX) return;
+        sessionStorage.setItem(CRASHES, JSON.stringify({ n: fresh ? 1 : kept.n + 1, at: fresh ? Date.now() : kept.at }));
+        keepRoute();
+        location.reload();
+      } catch (e) { /* With no session storage there is no telling a loop: the plain page stays. */ }
+    }, IDLE_POLL_MS);
   }
   TV.safe = function (fn) {
     return function () {
       if (broken) return undefined;
       try { return fn.apply(this, arguments); } catch (e) {
-        errors += 1;
+        var at = Date.now();
+        thrown += 1;
+        failures.push(at);
+        while (at - failures[0] >= ERROR_WINDOW_MS) failures.shift();
         if (window.console && console.error) console.error(e);
-        if (errors >= MAX_ERRORS) fail();
+        if (failures.length >= MAX_ERRORS) { fail(); reloadWhenIdle(); }
         return undefined;
       }
     };
   };
 
   TV.esc = window.MMTV && window.MMTV.esc;
+
+  /* ── the page's own check of its load, told to mediaman once ── */
+
+  var began = Date.now(), marks = {};
+  try { if (performance.timing.navigationStart) began = performance.timing.navigationStart; } catch (e) { /* From when this ran. */ }
+  function since(at) { return Math.min(3600000, Math.max(0, Math.round(at - began))); }
+  /* The first time the page got to `name`: 'poll', 'home'. */
+  TV.mark = function (name) { if (!(name in marks)) marks[name] = since(Date.now()); };
+  function tellLoad() {
+    var px = function (n) { return Math.min(16384, Math.max(0, Math.round(n) || 0)); };
+    var body = { viewport: [px(window.innerWidth), px(window.innerHeight)], dpr: Math.min(8, window.devicePixelRatio || 1), errors: Math.min(1000, thrown) };
+    if (window.screen && window.screen.width) body.screen = [px(window.screen.width), px(window.screen.height)];
+    try {
+      var timing = performance.timing;
+      if (timing.domContentLoadedEventEnd) body.dom_ms = since(timing.domContentLoadedEventEnd);
+      if (timing.loadEventEnd) body.load_ms = since(timing.loadEventEnd);
+    } catch (e) { /* A browser that keeps no timing. */ }
+    if ('poll' in marks) body.poll_ms = marks.poll;
+    if ('home' in marks) body.home_ms = marks.home;
+    TV.api.post('check', body);
+  }
 
   var root = document.documentElement;
   var app = document.getElementById('tva');
@@ -103,7 +155,7 @@
     if (want === on) return;
     on = want;
     if (want) { app.className = 'tva on'; root.classList.add('is-app'); }
-    else { app.className = 'tva'; root.classList.remove('is-app'); }
+    else { app.className = 'tva is-gone'; root.classList.remove('is-app'); }
     app.setAttribute('aria-hidden', want ? 'false' : 'true');
     if (!want) untip();
   }
@@ -136,6 +188,7 @@
   var levels = [];           // {name, args, def, el, was} for a screen, {layer, key, then, was} over one
   var backs = 0, backTimer = null, waiting = [];
   var backKeyAt = -Infinity;
+  var keyUps = false, backDown = false;    // whether the TV sends Back's keyup; Back down with none since
   var took = { on: null, at: -Infinity };  // where and when the focus came onto a pushed screen's content
 
   function topLevel() { return levels[levels.length - 1]; }
@@ -175,6 +228,73 @@
     var items = TV.focus.all();
     for (var i = 0; i < items.length; i++) if (el.contains(items[i])) return items[i];
     return null;
+  }
+  /* The focus on the tabs, drawn as one white shape that flows from tab to tab (tv-app.css). Two
+     pills of one size make it, the lead quicker, so it draws out as it goes and its ends stay round;
+     each sets off from where it is drawn, so a move made mid-flow turns back without a jump. Each
+     pill is drawn in three layers, its ring's blue, its ring's black and its white, and each layer
+     lies over both pills' layers below it, so the ring runs round the two as one.
+     Measured on the stage, which tv.js scales. With no MutationObserver each tab draws its own. */
+  function glide(tabs) {
+    if (!tabs || !window.MutationObserver) return;
+    var shape = document.createElement('span');
+    shape.className = 'tva-glide';
+    shape.setAttribute('aria-hidden', 'true');
+    var pills = [[], []];
+    var kinds = ['tva-gl-ring', 'tva-gl-ring is-lead', 'tva-gl-gap', 'tva-gl-gap is-lead', 'tva-gl-fill', 'tva-gl-fill is-lead'];
+    for (var i = 0; i < kinds.length; i++) {
+      var part = shape.appendChild(document.createElement('span'));
+      part.className = kinds[i];
+      pills[i % 2].push(part);
+    }
+    tabs.insertBefore(shape, tabs.firstChild);
+    tabs.className += ' has-glide';
+    var on = false;
+
+    // Where a pill is drawn now, mid-flow or not: its centre and its size.
+    function pose(node) {
+      var look = window.getComputedStyle(node);
+      var m = /matrix\(([^)]*)\)/.exec(look.transform || look.webkitTransform || '');
+      var v = m ? m[1].split(',') : [1, 0, 0, 1, 0, 0];
+      var w = node.offsetWidth, h = node.offsetHeight;
+      return { x: Number(v[4]) + w / 2, y: Number(v[5]) + h / 2, w: Number(v[0]) * w, h: Number(v[3]) * h };
+    }
+    function put(pill, w, h, x, y, sx, sy) {
+      var move = 'translate(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px) scale(' + sx.toFixed(4) + ',' + sy.toFixed(4) + ')';
+      for (var j = 0; j < pill.length; j++) {
+        pill[j].style.width = w + 'px';
+        pill[j].style.height = h + 'px';
+        pill[j].style.webkitTransform = pill[j].style.transform = move;
+      }
+    }
+    function follow() {
+      var at = tabs.querySelector('.tva-tab.is-f');
+      if (!at || !at.offsetWidth) {
+        // It fades where it stands.
+        if (on) shape.className = 'tva-glide';
+        on = false;
+        return;
+      }
+      // It grows as the focused tab does, which under reduced motion it does not, nor does it flow.
+      var look = window.getComputedStyle(pills[1][0]);
+      var grow = parseFloat(look.transitionDuration || look.webkitTransitionDuration) > 0 ? 1.06 : 1;
+      var w = at.offsetWidth, h = at.offsetHeight;
+      // A nudge at the bar's end moves the tab: the shape goes with it.
+      var nudge = /translate\((-?[\d.]+)px, *(-?[\d.]+)px\)/.exec(at.style.transform || at.style.webkitTransform || '');
+      var x = at.offsetLeft + (nudge ? Number(nudge[1]) : 0), y = at.offsetTop + (nudge ? Number(nudge[2]) : 0);
+      // Coming to the tabs it rises from a little under the tab; on them each pill flows on from where it is.
+      var from = [];
+      for (var k = 0; k < pills.length; k++) from.push(on ? pose(pills[k][0]) : { x: x + w / 2, y: y + h / 2, w: w * grow * 0.9, h: h * grow * 0.9 });
+      shape.className = 'tva-glide is-set' + (on ? ' is-on' : '');
+      for (k = 0; k < pills.length; k++) put(pills[k], w, h, from[k].x - w / 2, from[k].y - h / 2, from[k].w / w, from[k].h / h);
+      void shape.offsetWidth;
+      shape.className = 'tva-glide is-on';
+      for (k = 0; k < pills.length; k++) put(pills[k], w, h, x, y, grow, grow);
+      on = true;
+    }
+    var watch = new window.MutationObserver(TV.safe(follow));
+    var each = tabs.querySelectorAll('.tva-tab');
+    for (var n = 0; n < each.length; n++) watch.observe(each[n], { attributes: true, attributeFilter: ['class', 'style'] });
   }
   function tab(id, lit) {
     var node = document.getElementById(id);
@@ -236,12 +356,17 @@
     if (gone.def && gone.def.leave) gone.def.leave(gone.el);
     if (now || !node.parentNode) { if (node.parentNode) node.parentNode.removeChild(node); }
     else {
+      // What the focus was on stays lit as the layer goes, though the focus has left it.
+      var lit = gone.layer && TV.focus.current();
+      if (lit && gone.layer.contains(lit)) lit.className += ' is-kept';
       node.className += ' is-out';
       setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, DUR_MS);
     }
     if (now || !levels.length) return;
     var back = topScreen();
-    if (back && back.el.className !== 'tv-scr') {
+    // Still fading out from a push, it fades straight back from where it got to.
+    if (back && back.el.className === 'tv-scr is-going') back.el.className = 'tv-scr is-back';
+    else if (back && back.el.className !== 'tv-scr') {
       // It fades in from nothing as the one going fades, as on a push.
       back.el.className = 'tv-scr is-hid';
       void back.el.offsetWidth;
@@ -311,7 +436,11 @@
     if (backs > 0) { waiting.push(function () { TV.layer(el, opts); }); return; }
     // One that comes late, as an answer to a press, once the app has given the TV up, is not shown.
     if (left || window.MMTV.mode() !== 'idle') return;
+    // Drawn once in its first state, then let go to its resting one, which its CSS moves to as a transition.
+    el.className += ' is-in';
     over.appendChild(el);
+    void el.offsetWidth;
+    el.className = el.className.replace(' is-in', '');
     levels.push({ layer: el, key: opts.key, was: TV.focus.current() });
     entry();
     rescope();
@@ -347,6 +476,15 @@
       button.onclick = pressed(opts.buttons[i].go);
     }
     TV.layer(dim, { focus: opts.focus || 0 });
+  };
+  /* Play pressed over a film someone else is watching (`got`, the 409 in_use answer): asked first,
+     Cancel to hand, `play` once they say so. */
+  TV.stopFirst = function (got, play) {
+    TV.dialog({
+      title: 'Stop what is playing?',
+      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
+      buttons: [{ label: 'Cancel' }, { label: 'Play this', go: play }],
+    });
   };
   function pressed(go) {
     return TV.safe(function () { TV.close(go); });
@@ -401,8 +539,20 @@
     if (e.preventDefault) e.preventDefault();
     // A key may move what lies under a resting pointer (Back on Home takes it to the first row).
     aim(null);
-    if (MOVES[what]) { pointer(false); root.classList.add('tv-still'); }
-    if (what === 'back') backKeyAt = Date.now();
+    if (MOVES[what]) {
+      if (pointing) tipDone();
+      pointer(false);
+      untip();
+      root.classList.add('tv-still');
+    }
+    if (what === 'back') {
+      var gap = Date.now() - backKeyAt;
+      var again = e.repeat || gap < BACK_REPEAT_MS || (keyUps && backDown && gap < BACK_HELD_MS);
+      backKeyAt = Date.now();
+      backDown = true;
+      // A held Back is one press, not a climb out of the app.
+      if (again) return;
+    }
     var top = topLevel();
     var own = top && (top.layer ? top.key : top.def.key);
     if (own && own(what, e)) return;
@@ -414,7 +564,7 @@
   /* ── the pointer ── */
 
   var pointedFrom = null, pointedOver = null, stillTimer = null, wheelAt = 0, pointing = false;
-  var aimed = null, aimTimer = null, aimLeft = 0, tipNode = null, tipTimer = null, tipAt = 0;
+  var aimed = null, aimTimer = null, aimSpent = false, tipSeen = false, tipNode = null, tipTimer = null, tipReadTimer = null, tipAt = 0;
 
   function pointer(want) {
     if (want === pointing) return;
@@ -447,7 +597,7 @@
     // under the pointer since (a row paged, a page scrolled).
     var slid = from && document.elementFromPoint && TV.focus.under(document.elementFromPoint(from[0], from[1])) === item;
     if (item && (!was || (item !== before && !slid))) TV.focus.to(item, 'pointer');
-    aimLeft = REPEATS;
+    aimSpent = false;
     aim(pagerOf(e.target) || edgeOf(e.clientY));
   }
 
@@ -475,14 +625,15 @@
   }
 
   /* What the pointer rests on acts after REST_MS still, then each REPEAT_MS while it has further to
-     go, at most REPEATS times for each move of the pointer's. */
+     go and the pointer stays: it hides after STILL_MS, and what it rested on waits for its next move. */
   function aim(act) {
     if (act === aimed) {
-      if (act && !aimTimer && aimLeft > 0) aimTimer = setTimeout(again, REPEAT_MS);
+      if (act && !aimTimer && !aimSpent) aimTimer = setTimeout(again, REPEAT_MS);
       return;
     }
     clearTimeout(aimTimer);
     aimTimer = null;
+    aimSpent = false;
     aimed = act;
     if (act) aimTimer = setTimeout(again, REST_MS);
   }
@@ -491,7 +642,9 @@
     var top = topLevel();
     // A dialog or panel over the screen holds what is under it still.
     // With nothing further to go, it waits until the pointer moves again.
-    if (aimed && !(top && top.layer) && aimed() !== false && --aimLeft > 0) aimTimer = setTimeout(again, REPEAT_MS);
+    if (!aimed || (top && top.layer)) return;
+    if (aimed() === false) aimSpent = true;
+    else aimTimer = setTimeout(again, REPEAT_MS);
   });
   /* A click on a row's arrow pages at once: the rest that would page too waits a turn. */
   function onDown(e) {
@@ -504,46 +657,56 @@
   function tipWords() {
     var agent = (window.navigator && window.navigator.userAgent) || '';
     var lead = 'Tip: to move from poster to poster with the arrows, ';
-    if (/Tizen/i.test(agent)) return lead + 'press the Yellow button or turn on link mode in the browser’s settings.';
+    if (/Tizen/i.test(agent)) return lead + 'press the middle button of the remote to leave pointer mode.';
     if (/Web0S|webOS/i.test(agent)) return lead + 'press any arrow on the remote.';
     if (/TV ?Bro/i.test(agent)) return lead + 'turn on direct navigation in TV Bro’s menu.';
     return 'Tip: switch your remote to arrow mode to move from poster to poster.';
   }
-  /* Once on this TV, as a pointer is first used. */
+  /* As a pointer moves, once on a TV: until it has stayed up to be read, or the arrows were used
+     after a pointer. A wheel turn says nothing of pointer mode: a TV's link mode sends its arrows so. */
   function tip() {
-    try {
-      if (localStorage.getItem(TIP)) return;
-      localStorage.setItem(TIP, '1');
-    } catch (e) { return; }
+    if (tipSeen || tipNode) return;
+    try { if (localStorage.getItem(TIP_DONE)) return; } catch (e) { return; }
     tipNode = element('div', 'tvx-tip');
     tipNode.setAttribute('role', 'status');
     tipNode.appendChild(element('p', 'tvx-tip-t', tipWords()));
     var ok = tipNode.appendChild(element('button', 'tvx-tip-x', 'Got it'));
     ok.setAttribute('type', 'button');
-    ok.onclick = TV.safe(untip);
+    ok.onclick = TV.safe(function () { tipSeen = true; tipDone(); untip(); });
     over.appendChild(tipNode);
     void tipNode.offsetWidth;
     tipNode.className = 'tvx-tip on';
     tipAt = Date.now();
     tipTimer = setTimeout(TV.safe(untip), TIP_MS);
+    // Up long enough to be read, it is done with on this TV.
+    tipReadTimer = setTimeout(TV.safe(tipDone), TIP_SEEN_MS);
   }
   function untip() {
     clearTimeout(tipTimer);
     if (!tipNode) return;
+    clearTimeout(tipReadTimer);
+    if (Date.now() - tipAt >= TIP_SEEN_MS) tipSeen = true;
     var gone = tipNode;
     tipNode = null;
     gone.className = 'tvx-tip';
     setTimeout(function () { if (gone.parentNode) gone.parentNode.removeChild(gone); }, DUR_MS);
   }
+  function tipDone() {
+    try { localStorage.setItem(TIP_DONE, '1'); } catch (e) { /* It comes again at the next opening. */ }
+  }
   function onWheel(e) {
     if (!on) return;
     stirred();
-    var step = e.deltaY || -(e.wheelDelta || 0);
+    // A TV browser's link mode sends Left and Right as sideways turns, deltaX alone; wheelDelta is
+    // a sideways turn's too, so it counts only where the event has neither axis of its own.
+    var dx = e.deltaX || -(e.wheelDeltaX || 0), dy = e.deltaY || -(e.wheelDeltaY || 0);
+    if (!dx && !dy) dy = -(e.wheelDelta || 0);
     if (e.preventDefault) e.preventDefault();
     var at = Date.now();
-    if (!step || at - wheelAt < WHEEL_MS) return;
+    if ((!dx && !dy) || at - wheelAt < WHEEL_MS) return;
     wheelAt = at;
-    TV.focus.press(step > 0 ? 'down' : 'up');
+    if (Math.abs(dx) > Math.abs(dy)) TV.focus.press(dx > 0 ? 'right' : 'left');
+    else TV.focus.press(dy > 0 ? 'down' : 'up');
   }
 
   function fit() {
@@ -587,12 +750,15 @@
     } catch (e) { return null; }
   }
 
+  /* Who is watching is asked anew on a cold open, from the poll: a picker put back has no faces,
+     and a splash put back waits for a first screen that only a cold open puts up. */
+  function opensCold(name) { return name === 'who' || name === 'wait'; }
+
   function keepRoute() {
     if (!started) return;
     var route = [];
     for (var i = 0; i < levels.length; i++) if (!levels[i].layer) route.push({ name: levels[i].name, args: levels[i].args });
-    // Who is watching is asked anew on a cold open, from the poll: a picker put back has no faces.
-    if (!route.length || route[0].name === 'who') return;
+    if (!route.length || opensCold(route[0].name)) return;
     var top = topLevel(), at = top && !top.layer ? TV.focus.current() : null;
     var kept = { route: route, f: at ? TV.focus.place() : -1, at: Date.now() };
     if (at && at.mmCard && at.mmCard.ref) kept.ref = String(at.mmCard.ref);
@@ -602,22 +768,19 @@
   }
 
   /* Whether the app is in use, so that a new version waits: a key a moment ago, a menu or dialog
-     open, words in a field, or a phone asked to type. */
+     open, or a phone asked to type. Words left in a field with no key since hold nothing up. */
   function busy() {
     if (!on) return false;
     if (asked || Date.now() - stirredAt < QUIET_MS) return true;
-    for (var i = 0; i < levels.length; i++) {
-      if (levels[i].layer) return true;
-      var fields = levels[i].el.querySelectorAll('input');
-      for (var j = 0; j < fields.length; j++) if (fields[j].value) return true;
-    }
+    for (var i = 0; i < levels.length; i++) if (levels[i].layer) return true;
     return false;
   }
 
   function start() {
     started = true;
     var route = restore && restore.route;
-    restore = restore && screens[route[0].name] ? restore : null;
+    // A picker or splash an older page kept opens cold, as keepRoute would have it: the poll decides it.
+    restore = restore && !opensCold(route[0].name) && screens[route[0].name] ? restore : null;
     if (restore) {
       for (var i = 0; i < route.length && screens[route[i].name]; i++) push(route[i].name, route[i].args, i ? 'still' : 'root');
       // Where the screen's content comes late, the focus lands again as it comes.
@@ -626,8 +789,9 @@
       restore = null;
       return;
     }
+    // Who is watching puts up the first screen, maybe only once the one person is chosen.
     if (TV.people && TV.people.cold) TV.people.cold();
-    if (!levels.length) push('home', {}, 'root');
+    else push('home', {}, 'root');
   }
 
   function wire() {
@@ -640,7 +804,14 @@
     go('tva-search', function () { if (screens.search && TV.screen.top() !== 'search') push('search'); });
     go('tva-me', function () { if (TV.people && TV.people.menu) TV.people.menu(); });
     TV.focus.row(bar, { entry: entryTab });
+    glide(bar.querySelector('.tva-tabs'));
     document.addEventListener('keydown', TV.safe(onKey), true);
+    document.addEventListener('keyup', TV.safe(function (e) {
+      // A keyup with no keydown before it (a browser may send it first) says nothing of the keys.
+      if (TV.keyOf(e) !== 'back' || !backDown) return;
+      keyUps = true;
+      backDown = false;
+    }), true);
     document.addEventListener('mousemove', TV.safe(onMove), false);
     document.addEventListener('mousedown', TV.safe(onDown), false);
     // A pointer that leaves the page rests on nothing.
@@ -659,7 +830,9 @@
     window.addEventListener('pagehide', TV.safe(keepRoute), false);
     window.addEventListener('beforeunload', TV.safe(keepRoute), false);
     window.MMTV.onMode(TV.safe(check));
-    window.MMTV.onPoll(TV.safe(function (got) { asked = Boolean(got && (got.search_asked || got.search_text)); }));
+    // Not put away with the app: a phone typing holds off the reload after a crash too.
+    window.MMTV.onPoll(function (got) { TV.mark('poll'); asked = Boolean(got && (got.search_asked || got.search_text)); });
+    setTimeout(function () { try { tellLoad(); } catch (e) { /* Nothing is told. */ } }, CHECK_MS);
     window.MMTV.holdReload(TV.safe(busy));
     window.MMTV.onReload(TV.safe(keepRoute));
     var ready = TV.safe(function () {

@@ -69,6 +69,11 @@ dev = [
     # reaching for ``datetime.now()`` directly.
     "freezegun~=1.5",
 ]
+# Install with: pip install -e ".[dev,e2e]", then: playwright install chromium webkit
+# The browser tests of /tv (tests/e2e) drive the page with it. Test-only, like dev.
+e2e = [
+    "playwright~=1.65",
+]
 
 [project.urls]
 Homepage = "https://github.com/rossetv/mediaman"
@@ -100,8 +105,10 @@ testpaths = ["tests"]
 markers = [
     "unit: Unit tests (fast, no I/O)",
     "integration: Integration tests (module boundaries)",
+    "e2e: /tv in real browsers (tests/e2e); run with -m e2e once Playwright's browsers are installed",
 ]
-addopts = "-q --tb=short --strict-markers --strict-config"
+# The e2e tests need browsers, so a plain run leaves them out; `-m e2e` runs them.
+addopts = "-q --tb=short --strict-markers --strict-config -m 'not e2e'"
 filterwarnings = [
     "error",
     # Third-party deprecations we cannot fix upstream:

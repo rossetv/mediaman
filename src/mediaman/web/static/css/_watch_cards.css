@@ -11,6 +11,11 @@
 /* What a card is, or is doing, it says by a class, never by a :has() of its own: one costs every
    card of the page each time one is added, marked or pointed at. */
 .watch-card.has-tools .watch-card__sub { padding-right: 26px; min-height: 1lh; }
+/* A touch screen shows a card's buttons in a row where it has no thumb (.has-tool-row). */
+@media not all and (hover: hover) and (pointer: fine) {
+  .watch-card.has-tool-row .watch-card__sub { padding-right: 56px; }
+  .watch-card.has-tool-row.has-three-tools .watch-card__sub { padding-right: 86px; }
+}
 
 /* What an outlined thumb is filled with: the surface it stands on. */
 .ttl { --card-rest: var(--s1); }
@@ -23,7 +28,6 @@
   top: 0;
   right: -5px;
   display: flex;
-  flex-direction: row-reverse;
   align-items: center;
   height: 28px;
   margin-top: calc(150% + 1px);
@@ -50,10 +54,9 @@
   -webkit-tap-highlight-color: transparent;
   transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
 }
-/* On a touch screen the thumb alone, which comes first; the rest are in the panel it opens, if there is a thumb. */
+/* On a touch screen the thumb alone; the rest are in the panel it opens, if there is a thumb. */
 .card-tool--thumb,
-.card-tools > .card-tool:first-child:not(.card-tool--thumb),
-.card-tools > .card-tool:first-child:is([hidden], :not(.card-tool--thumb)) ~ .card-tool { display: grid; }
+.card-tools:not(.has-thumb) > .card-tool:not([hidden]) { display: grid; }
 .card-tool[hidden] { display: none; }
 .card-tool--thumb { touch-action: pan-x; }
 .card-tool::before {
@@ -72,8 +75,7 @@
 }
 /* 44px to press. */
 .card-tool::after { content: ""; position: absolute; inset: -8px -6px -8px -10px; }
-.card-tools > .card-tool:first-child:not(.card-tool--thumb)::after,
-.card-tools > .card-tool:first-child:is([hidden], :not(.card-tool--thumb)) ~ .card-tool::after { inset-inline: -7px; }
+.card-tools:not(.has-thumb) > .card-tool::after { inset-inline: -7px; }
 .card-tool > .rate-th { width: 18px; height: 17px; }
 .card-tool > .rate-th--2 { width: 21px; height: 16px; }
 .card-tool > .ico { width: 16.25px; height: 13px; }
@@ -99,8 +101,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 @media (hover: hover) and (pointer: fine) {
   .card-tool { display: grid; color: var(--t2); opacity: 0; transform: translateY(5px); }
   .card-tool::after,
-  .card-tools > .card-tool:first-child:not(.card-tool--thumb)::after,
-  .card-tools > .card-tool:first-child:is([hidden], :not(.card-tool--thumb)) ~ .card-tool::after { inset: -8px 0; }
+  .card-tools:not(.has-thumb) > .card-tool::after { inset: -8px 0; }
   .card-tool--thumb { touch-action: manipulation; }
   /* At rest, a rating that was given. */
   .card-tool--thumb:is(.is-up, .is-down) { opacity: 1; transform: none; }
@@ -165,6 +166,30 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 .card-over__b::before { content: ""; position: absolute; z-index: -1; inset: 3px; border-radius: 50%; background: var(--s4); border: 1px solid var(--hair-strong); }
 .is-lifted > .card-over:not([inert]) .card-over__b { opacity: 1; transform: none; transition-delay: 60ms; }
 .card-over__b:active { transform: scale(.9) !important; }
+/* Clear of the levels, which stand over the poster's right 49px. */
+.card-over__name {
+  width: calc(100cqi - 58px);
+  /* The gap stands outside the clamp, or the clipped box would show the top of a fifth line. */
+  margin-bottom: 6px;
+  padding-left: 5px;
+  color: var(--t1);
+  /* As small as a word of seven letters still fits on the card of a 3-column phone grid. */
+  font-size: clamp(10px, 9cqi, 14px);
+  font-weight: 700;
+  line-height: 1.15;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--scrim) 60%, transparent);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+/* Lines break only between words; a word wider than the line ends in an ellipsis, never split. */
+.card-over__word,
+.watch-card__word { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.is-lifted > .card-over:not([inert]) .card-over__name { opacity: 1; transition-delay: 60ms; }
 .card-over__b:focus-visible { outline: none; }
 .card-over__b:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: 1px; }
 .card-over__b[aria-pressed="true"] { --eye-open: none; --eye-seen: inline; color: var(--bg); }
@@ -193,9 +218,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   padding: 4px;
   border-color: var(--hair-strong);
   border-radius: 27px;
-  background: color-mix(in srgb, var(--s2) 92%, transparent);
-  -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
+  /* Solid, as a menu over glass is: on a title's sheet --s2 is a see-through veil, and the poster
+     under the levels would show through them. */
+  background: var(--g-solid);
   box-shadow: var(--shadow-card);
   opacity: 0;
   visibility: hidden;
@@ -250,9 +275,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   padding-inline: inherit;
   border-radius: var(--r-sm);
   /* Solid, as the thumbs' tips: a surface token turns into a white veil over glass. */
-  background: #2c2c30;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-card);
-  color: #fff;
+  background: var(--g-tip);
+  box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
+  color: var(--t1);
   font-weight: 500;
   line-height: 1.35;
   text-align: center;
@@ -277,6 +302,11 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-over .rate__name { display: none; }
 }
 
+/* A score stands where the poster's dark is only half there: on a light poster it takes a dark
+   edge of its own to be read. */
+.watch-card__poster > .watch-card__scores {
+  text-shadow: 0 0 1px var(--scrim), 0 0 2px var(--scrim), 0 0 4px var(--scrim), 0 0 8px color-mix(in srgb, var(--scrim) 60%, transparent);
+}
 /* They come back only once what lay over them has gone by: a level's name glides on, and the levels fold. */
 .watch-card__poster > :is(.watch-card__title, .watch-card__scores) { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }
 @media (hover: hover) and (pointer: fine) {
@@ -287,6 +317,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-over__scrim { background: linear-gradient(to left, color-mix(in srgb, var(--scrim) 72%, transparent), color-mix(in srgb, var(--scrim) 45%, transparent) 45%, color-mix(in srgb, var(--scrim) 10%, transparent)); }
   /* The levels, and a level's name, lie over the poster's words where they reach, which give way rather than peek out round them, and keep their place (watch/card-tools.js). */
   .is-lifted > .watch-card__link .watch-card__poster > .is-covered { opacity: 0; transition-delay: 0s; }
+  /* The title wraps clear of the levels, which stand over the poster's right 49px, so the card
+     still says what it is. */
+  .is-lifted > .watch-card__link .watch-card__poster > .watch-card__title { padding-right: calc(55px - var(--card-pad)); }
 }
 @media (hover: none), (pointer: coarse) {
   /* Over the buttons of the cards above it, and the closing levels of another. */
@@ -383,7 +416,6 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .card-tool::before { border: 1px solid ButtonBorder; background: ButtonFace; }
   .card-tool > .rate-th { forced-color-adjust: none; }
   .card-tool--thumb:is(.is-up, .is-down),
-  .watch-card .card-tool--thumb:is(.is-up, .is-down):hover,
   .card-tool[aria-pressed="true"] { color: Highlight; }
   .card-over__scrim { background: Canvas; opacity: 0; }
   .card-over__b { color: ButtonText; }
@@ -399,6 +431,9 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .rate__name > span { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
   .card-over .rate__name { padding-inline: 5px; }
   .watch-badge--unwatched { display: none; }
+}
+@media (hover: hover) and (forced-colors: active) {
+  .watch-card .card-tool--thumb:is(.is-up, .is-down):hover { color: Highlight; }
 }
 @media (forced-colors: active) and (hover: hover) and (pointer: fine) {
   .card-over__scrim { background: none; }

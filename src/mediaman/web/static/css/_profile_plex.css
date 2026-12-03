@@ -30,17 +30,12 @@
   .plex-link #plex-start, .plex-link #plex-retry { min-width: 143px; padding-inline: 10px; }
   .plex-link #plex-start-stop, .plex-link #plex-retry-stop { padding-inline: 10px; }
 }
-.plex-link .plex-link-done { display: flex; align-items: center; gap: 10px; padding-bottom: 4px; font-size: 15px; color: var(--t1); }
-.plex-link-done .ico { flex: none; font-size: 20px; color: var(--success); }
-.plex-link-done:not([hidden]) .ico { animation: plex-done-in var(--dur-slow) var(--ease-out); }
 .plex-link .plex-link-msg { margin-top: 12px; font-size: 13px; color: var(--danger-text); }
 .plex-link .plex-link-msg:empty { margin-top: 0; }
 .plex-link [data-plex-panel] { animation: plex-panel-in var(--dur-slow) var(--ease-out); }
 @keyframes plex-panel-in { from { opacity: 0; transform: translateY(4px); } }
-@keyframes plex-done-in { from { opacity: 0; transform: scale(.6); } }
 @media (prefers-reduced-motion: reduce) {
-  .plex-link [data-plex-panel],
-  .plex-link-done:not([hidden]) .ico { animation: none; }
+  .plex-link [data-plex-panel] { animation: none; }
 }
 .setg-pg .link-danger[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 #plex-moves { margin-top: 8px; color: var(--t1); }

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tests.unit.web._css import rgb, style, token
+from tests.unit.web._css import px, rgb, rules, style, token
 
 STYLES = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css"
 SHEETS = ("_watch_detail.css", "_watch_cast.css")
@@ -36,7 +36,8 @@ def _of(selector: str, media: str | None = None) -> str:
 
 def test_a_phone_shows_which_episodes_are_watched_or_in_progress() -> None:
     assert "display: none" not in _of(".ttl .watch-ep__state", PHONE)
-    assert "display: none" not in _of(".watch-ep__tick", PHONE)
+    assert "display: none" not in _of(".ttl .watch-eprow > .mk-ep", PHONE)
+    assert "brightness" in _of(".ttl .watch-ep--watched .watch-ep__thumb > img")
 
 
 def test_a_cut_off_description_opens_by_more_with_every_pointer_and_by_nothing_else() -> None:
@@ -92,9 +93,36 @@ def test_close_never_stands_on_a_button_that_scrolls_under_it() -> None:
     assert "scroll-padding-top: var(--ttl-bar)" in _of(".ttl", sticky)
 
 
-def test_the_watched_button_s_icon_is_the_size_of_the_others() -> None:
-    icons = ".ttl__actions .btn > .ico"
-    assert _of(".ttl__actions .watch-mark-btn__faces .ico") == _of(icons) != ""
+def test_the_title_s_mark_is_round_as_play_on_a_tv_is() -> None:
+    round_ = style(
+        ".ttl__actions > :is(.btn, .skel--pill):is(.ttl__play-on, .mk-title)", "_watch_detail.css"
+    )
+    assert (round_["width"], round_["height"], round_["border-radius"]) == ("44px", "44px", "50%")
+
+
+def test_watched_is_the_same_soft_blue_on_the_title_s_mark_and_an_episode_s() -> None:
+    title = style('.ttl__actions > .btn.mk-title[aria-pressed="true"]', "_watch_detail.css")
+    ring = style('.mk-ep[aria-pressed="true"] .mk-ep__ring', "_watch_detail.css")
+    for paint in ("background", "border-color", "color"):
+        assert title[paint] == ring[paint] and "accent" in title[paint], paint
+    # Unwatched, a ring is empty.
+    assert "background" not in style(".mk-ep__ring", "_watch_detail.css")
+
+
+def test_an_episode_s_mark_is_44px_to_press_around_a_30px_ring() -> None:
+    hit = style(".mk-ep", "_watch_detail.css")
+    ring = style(".mk-ep__ring", "_watch_detail.css")
+    assert (hit["width"], hit["height"], ring["width"], ring["height"]) == (
+        "44px",
+        "44px",
+        "30px",
+        "30px",
+    )
+
+
+def test_reduced_motion_changes_a_mark_without_drawing_or_popping_it() -> None:
+    still = style(".mk *", "_watch_detail.css", "(prefers-reduced-motion: reduce)")
+    assert (still["transition"], still["animation"]) == ("none !important", "none !important")
 
 
 def test_the_thumbs_stand_out_of_the_flow_so_their_words_move_nothing() -> None:
@@ -193,6 +221,54 @@ def test_on_a_phone_the_sheet_rises_and_falls_the_screen_s_height_not_its_own() 
         assert frame and frame[1].strip() == "transform: translateY(100dvh);", name
 
 
+def test_at_every_width_the_page_never_shows_through_the_sheet() -> None:
+    # Safari draws no blur in the scrolling overlay, so glass there shows the page's words crisp,
+    # on a tablet as on a phone.
+    for part in (".ttl__sheet", ".ttl.is-film .ttl__sheet::after"):
+        drawn = style(part, "_watch_detail.css")
+        assert drawn["background"] == "var(--g-opaque)", part
+        assert "backdrop-filter" not in drawn and "-webkit-backdrop-filter" not in drawn
+        for _, sels, decls in rules("_watch_detail.css"):
+            if part in sels:
+                assert decls.get("background", "var(--g-opaque)") == "var(--g-opaque)", part
+    assert token("--g-opaque") == "rgb(var(--g-tint))"
+
+
+def test_on_a_wide_screen_the_place_held_for_a_download_s_state_takes_the_row_as_the_state_does() -> (
+    None
+):
+    wide = "(min-width: 700px)"
+    held = ":is(.dl-state, .ttl__asking, .dl-progress):first-child"
+    assert style(f".ttl__actions > {held}", "_watch_detail.css", wide)["grid-column"] == "1 / -1"
+    # The buttons pair under it alike, an odd one out across the row.
+    pairs = f".ttl__actions:has(> {held}) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title))"
+    assert style(pairs, "_watch_detail.css", wide)["grid-column"] == "1 / -1"
+
+
+def test_on_a_wide_screen_a_download_s_block_reaches_over_the_mark_and_holds_the_mark_under_it() -> (
+    None
+):
+    wide = "(min-width: 700px)"
+    held = ":is(.dl-state, .ttl__asking, .dl-progress):first-child"
+    over = style(f".ttl__actions:has(> .mk-title) > {held}", "_watch_detail.css", wide)
+    assert over["margin-right"] == "-54px", "its right end is the mark's"
+    assert (
+        style(".ttl__actions:has(> .mk-title)", "_watch_detail.css", wide)["padding-right"]
+        == "54px"
+    )
+    # The pill, 6px, the 18px line of figures and the row's gap of 10px.
+    mark = style(
+        ".ttl__actions:has(> .dl-progress:first-child) > .mk-title", "_watch_detail.css", wide
+    )
+    assert mark["top"] == "78px"
+    block = style(".ttl__actions > .dl-progress", "_watch_detail.css")
+    assert (block["gap"], block["width"]) == ("6px", "auto")
+    assert (
+        style(".ttl__actions > .dl-progress > .dl-progress__line", "_watch_detail.css")["height"]
+        == "18px"
+    )
+
+
 def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_finger_at_once() -> (
     None
 ):
@@ -200,3 +276,81 @@ def test_the_sheet_s_handle_shows_on_a_phone_only_and_the_sheet_follows_the_fing
     grab = style(".ttl__grab", "_watch_detail.css", PHONE)
     assert (grab["display"], grab["touch-action"]) == ("block", "none")
     assert style(".ttl__sheet.is-dragged", "_watch_detail.css", PHONE)["transition"] == "none"
+
+
+def test_the_languages_line_s_buttons_start_in_line_with_its_words_when_they_wrap() -> None:
+    pad = re.search(r"padding: 0 (\d+)px", _of(".ttl__retry"))
+    assert pad
+    player = (STYLES / "_player.css").read_text(encoding="utf-8")
+    add = re.search(r"\.lp-langs-add \{([^}]*)\}", player)
+    assert add and "padding" not in add[1]
+    pulled = f"margin: -12px -{pad[1]}px"
+    assert pulled in add[1] and pulled in _of(".lp-langs-again")
+
+
+def test_the_languages_line_s_focus_rings_keep_clear_of_the_words_above_when_they_wrap() -> None:
+    # The buttons' 44px boxes reach 12px up into the line above, so a ring round the box would
+    # cross its words; the ring is drawn nearer the button's own words, inside that reach.
+    gap = px(style(".ttl__credit.lp-langs", "_watch_detail.css")["row-gap"])
+    margins = {
+        ".lp-langs-add": style(".lp-langs-add", "_player.css")["margin"],
+        ".lp-langs-again": style(".lp-langs-again", "_watch_detail.css")["margin"],
+    }
+    for button, margin in margins.items():
+        assert style(f"{button}:focus-visible", "_watch_detail.css")["outline"] == "none"
+        ring = style(f"{button}:focus-visible::after", "_watch_detail.css")
+        assert ring["border"].startswith("2px solid")
+        reach = -px(margin.split()[0]) - px(ring["inset"].split()[0])
+        assert gap - reach >= 4, (button, reach, gap)
+
+
+def test_on_a_phone_toasts_stand_clear_of_the_add_a_language_sheet_at_its_foot() -> None:
+    sheet = style(".player-av.lp-dialog", "_player.css", PHONE)
+    assert sheet["top"] == "auto" and sheet["bottom"] == "0"
+    # On Watch the stack stands at the foot; over the sheet it is carried up by its own height and
+    # the screen's, so it ends where it began, and moves there rather than jumps.
+    foot = style("html.has-watch-search .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert foot["top"] == "auto" and foot["bottom"] == "var(--toast-foot)"
+    assert "safe-area-inset-bottom" in foot["--toast-foot"]
+    # Whatever raises the foot (the TV bar, Settings' save bar) raises it by the same property, so
+    # the lift, which takes it off again, still lands the stack just under the top of the screen.
+    tv = style("html.has-tv-mini.has-watch-search .ui-toast-host", "_tv_remote.css", PHONE)
+    assert "bottom" not in tv and "68px" in tv["--toast-foot"]
+    saved = style("html[data-save-bar] .ui-toast-host", "_ui_feedback.css", PHONE)
+    assert saved["bottom"] == "var(--toast-foot)" and "--save-bar" in saved["--toast-foot"]
+    over = "html.has-watch-search.has-lang-sheet:not(.has-player):not(.has-tv-rem) .ui-toast-host"
+    host = style(over, "_ui_feedback.css", PHONE)
+    assert "top" not in host and "bottom" not in host
+    lift = host["translate"]
+    assert lift.startswith("0 calc(") and "100% - 100dvh" in lift
+    assert "safe-area-inset-top" in lift and "var(--toast-foot)" in lift
+    assert "safe-area-inset-bottom" not in lift
+    glide = style(
+        "html.has-watch-search:not(.has-player) .ui-toast-host",
+        "_ui_feedback.css",
+        f"(prefers-reduced-motion: no-preference) and {PHONE}",
+    )
+    assert glide["transition"] == "translate var(--dur-slow) var(--ease-out)"
+
+
+def test_the_add_a_language_sheet_hides_no_toast_and_leaves_the_player_its_own_place() -> None:
+    # A hidden toast could not be pressed for its Undo before it went; the player places its own.
+    over_sheet = [
+        (sel, decls)
+        for _, sels, decls in rules("_ui_feedback.css")
+        for sel in sels
+        if "has-lang-sheet" in sel
+    ]
+    assert over_sheet
+    for sel, decls in over_sheet:
+        assert "display" not in decls and "visibility" not in decls, sel
+        assert ":not(.has-player)" in sel.split()[0], sel
+
+
+def test_a_download_s_fill_shows_in_high_contrast() -> None:
+    for part in ("::-webkit-progress-value", "::-moz-progress-bar"):
+        assert "Highlight" in _of(".dl-state__fill" + part, "(forced-colors: active)")
+
+
+def test_a_downloading_pill_keeps_its_outline_in_high_contrast() -> None:
+    assert "1px solid CanvasText" in _of(".dl-state--downloading", "(forced-colors: active)")

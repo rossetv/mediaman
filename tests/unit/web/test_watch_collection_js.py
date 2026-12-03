@@ -57,8 +57,8 @@ def test_a_film_opens_its_page_and_back_finds_its_card() -> None:
     assert out["back"] is True
 
 
-def test_a_card_s_buttons_are_reached_with_the_arrow_down_and_are_no_tab_stops() -> None:
-    assert _run("tools") == {"stops": 0, "at": True, "own": False}
+def test_the_arrow_down_lands_on_a_card_s_buttons_where_tab_does() -> None:
+    assert _run("tools") == {"stops": 7, "at": True, "own": False}
 
 
 def test_the_arrow_keys_go_along_the_row_and_stop_at_its_ends() -> None:
@@ -160,7 +160,7 @@ def test_at_the_limit_the_rest_is_not_asked_for_until_tried_again() -> None:
 def test_a_repeat_of_one_films_request_does_not_stop_the_rest() -> None:
     out = _run("duplicate")
     assert out["ids"] == [2, 3]
-    assert "Duplicate request" in out["row"]
+    assert "just sent" in out["row"]
 
 
 def test_closing_while_films_are_added_lets_them_go_on_and_opening_shows_them() -> None:
@@ -301,3 +301,12 @@ def test_all_films_are_unticked_or_ticked_at_once_while_none_is_added() -> None:
 
 def test_the_row_stays_at_its_start_where_the_film_is_whole_in_view() -> None:
     assert _run("whereItStands") == [0, 0, 247]
+
+
+def test_a_film_in_the_sheet_with_no_poster_stands_in_with_its_tint() -> None:
+    stand_ins = _run("confirm")["standIns"]
+    assert stand_ins and all(tint in "012345" and noart for tint, noart in stand_ins)
+
+
+def test_a_film_in_the_sheet_asks_for_its_library_poster_at_thumbnail_size() -> None:
+    assert _run("sheetPictures") == ["/api/poster/3?w=100", "/api/watch/img/tmdb/w342/d.jpg"]

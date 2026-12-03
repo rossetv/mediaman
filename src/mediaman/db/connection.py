@@ -112,6 +112,7 @@ _ADDED_COLUMNS = (
     ("media_items", "episode_keys", "TEXT"),
     ("media_items", "year", "INTEGER"),
     ("watch_progress", "seen_at", "TEXT"),
+    ("watch_progress", "marked_at", "TEXT"),
     ("suggestions", "backdrop_url", "TEXT"),
     ("scheduled_actions", "removed_files", "TEXT"),
     ("admin_users", "role", "TEXT NOT NULL DEFAULT 'admin'"),
@@ -170,6 +171,7 @@ _ADDED_COLUMNS = (
     ("admin_users", "search_tonight", "INTEGER NOT NULL DEFAULT 1"),
     ("tvs", "viewer_id", "INTEGER REFERENCES admin_users(id) ON DELETE SET NULL"),
     ("tvs", "viewer_gone", "INTEGER NOT NULL DEFAULT 0"),
+    ("tvs", "hdr_surround", "INTEGER NOT NULL DEFAULT 1"),
     ("tv_people", "quality", "TEXT"),
 )
 
@@ -212,6 +214,14 @@ def _fill_first_listed(conn: sqlite3.Connection) -> None:
     """
     conn.execute(
         "UPDATE media_items SET first_listed_at = last_scanned_at WHERE first_listed_at IS NULL"
+    )
+
+
+def _fill_marked_at(conn: sqlite3.Connection) -> None:
+    """Take a row that only holds a mark, stored before marks were dated, as marked when seen."""
+    conn.execute(
+        "UPDATE watch_progress SET marked_at = seen_at"
+        " WHERE marked_at IS NULL AND seen_at IS NOT NULL AND updated_at <= '1971'"
     )
 
 
@@ -273,6 +283,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _add_missing_columns(conn)
         conn.executescript(_ADDED_INDEXES)
         _fill_first_listed(conn)
+        _fill_marked_at(conn)
         _fill_tried_at(conn)
         _fill_session_ids(conn)
         _take_over_plays(conn)

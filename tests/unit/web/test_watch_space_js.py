@@ -38,7 +38,7 @@ class TestMeter:
 
     def test_says_each_state_in_its_name(self):
         out = _run("meterStates")
-        said = {k: (look, label.split(". ")[0]) for k, (look, label) in out.items()}
+        said = {k: (look, label.split(". ")[0]) for k, (look, label, _) in out.items()}
         free = "Storage: 1.4 TB free of 8 TB"
         assert said == {
             "over": ("space-meter--warn", f"{free}, above your 80% limit"),
@@ -52,8 +52,15 @@ class TestMeter:
             "unread": ("space-meter--off", "Storage: the disks can’t be read"),
             "missing": ("", f"{free}, a folder is missing"),
             "off": ("", f"{free}, deletions are off"),
-            "failed": ("space-meter--off", "Storage, could not be loaded"),
+            "dry": ("", f"{free}, a dry run is on"),
+            "paused": ("", f"{free}, deletions are paused"),
+            "unplaced": ("", f"{free}, deletions are paused"),
+            "failed": ("space-meter--off", "Storage, couldn’t be loaded"),
         }
+
+    def test_off_deletions_and_a_dry_run_both_carry_the_info_mark(self):
+        marked = {k: info for k, (_, _, info) in _run("meterStates").items()}
+        assert (marked["off"], marked["dry"], marked["over"]) == (True, True, False)
 
 
 class TestPanel:
@@ -171,6 +178,10 @@ class TestStorage:
         said = ["Leaving any day", "Leaving today", "1 day left", "2 days left"]
         assert _run("heavyLeaving") == said
 
+    def test_a_titles_small_poster_is_asked_for_at_a_small_width(self):
+        srcs = _run("miniPosters")
+        assert srcs and all(src.endswith("?w=100") for src in srcs)
+
     def test_a_pinned_list_stays_whatever_the_pointer_does_until_pressed_again(self):
         assert _run("pinned") == {"held": "Big", "left": "list", "again": ALL}
 
@@ -223,8 +234,8 @@ class TestStorage:
 
     def test_no_library_paths_set_points_to_settings_and_offers_no_retry(self):
         out = _run("noPaths")
-        assert out["meter"][0] == "No library paths"
-        assert out["meter"][1].startswith("No library paths") and "Storage" in out["meter"][1]
+        assert out["meter"][0] == "Not set up"
+        assert out["meter"][1].startswith("Storage, not set up") and "Storage" in out["meter"][1]
         assert "Set library paths in Settings" in out["text"]
         assert "Can’t read" not in out["text"]
         assert out["href"] == "/settings#setg-libraries"
@@ -236,10 +247,47 @@ class TestStorage:
                 "/m/<b>x</b> is empty or not mounted: 1 scheduled deletion is waiting",
                 "/media/tv is empty or not mounted: 3 scheduled deletions are waiting",
             ],
-            "off": "Deletions are off: set MEDIAMAN_DELETE_ROOTS "
-            "to the folders mediaman may delete from.",
+            "off": "Deletions are off. To turn them on, set MEDIAMAN_DELETE_ROOTS in the "
+            "server’s environment to the folders mediaman may delete from.",
         }
         assert _run("notices") == [pane, pane]
+
+    def test_deletions_paused_on_radarr_and_sonarr_is_said_until_they_answer(self):
+        paused = "Deletions are paused: Radarr and Sonarr can’t be reached."
+        out = _run("pausedNotice")
+        assert [[paused in n for n in pane] for pane in out["was"]] == [[True], [True]]
+        assert out["back"] == [[], []]
+
+    def test_a_saved_key_that_cannot_be_read_is_told_apart_from_a_service_that_is_down(self):
+        out = _run("keyUnreadableNotice")
+        key = (
+            "Deletions are paused: the saved Radarr key can’t be read. Enter it again in Settings."
+        )
+        down = "Deletions are paused: Sonarr can’t be reached. The next scan will try again."
+        assert out["was"] == [[down, key], [down, key]]
+        # Saved again before the next scan, its key is not told as an outage.
+        saved = "The Radarr key is saved. The next scan will use it."
+        assert out["saved"] == [[down], [down]]
+        assert out["savedSaid"] == [[saved], [saved]]
+        assert out["back"] == [[down], [down]]
+
+    def test_a_series_sonarr_has_no_folder_for_pauses_tv_deletions_without_saying_sonarr_is_down(
+        self,
+    ):
+        said = (
+            "TV deletions are paused: Sonarr didn’t list one series’ files. "
+            "The next scan will try again."
+        )
+        out = _run("unplacedNotice")
+        assert [[said in n and "can’t be reached" not in n for n in pane] for pane in out] == [
+            [True],
+            [True],
+        ]
+
+    def test_the_unplaced_notice_comes_and_goes_with_its_own_state_on_an_empty_list(self):
+        out = _run("unplacedClears")
+        assert [bool(n) for n in out["was"]] == [True, True]
+        assert out["back"] == [[], []]
 
     def test_the_deletions_off_notice_names_settings_only_if_settings_can_set_the_folders(self):
         from mediaman.web.routes.settings.secrets import ALL_KEYS
@@ -290,8 +338,8 @@ class TestStorage:
             "Keep any you want to stay.See what is scheduled",
             "head": "2 titles · at least 10 GB to reclaim",
         }
-        # Only the list's own sum counts what is no longer leaving.
-        assert out["overdue"]["head"] == "1 title, 1 overdue · at least 10 GB to reclaim"
+        # The list gives the storage row's figure; what is no longer leaving is only counted.
+        assert out["overdue"]["head"] == "1 title, 1 overdue · 10 GB to reclaim"
         assert out["overdue"]["closed"] == "1 title · 10 GB to reclaim"
         assert out["overdue"]["link"] == "1 title · 10 GB to reclaim"
         assert out["overdue"]["after"] == "1 scheduled title will free 10 GB"
@@ -319,11 +367,11 @@ class TestStorage:
 class TestScheduled:
     def test_lists_every_row_and_counts_only_those_leaving(self):
         out = _run("scheduled")
-        assert out["head"] == "2 titles, 1 overdue, 1 being deleted · 40 GB to reclaim"
+        assert out["head"] == "2 titles, 1 overdue, 1 being deleted · 20 GB to reclaim"
         assert out["tab"] == "2"
         assert "2 leaving" in out["meter"]
         assert out["rows"] == [
-            "Film 1Due, the next scan will tryMovie · 10 GB · Added 11 months agoKeep",
+            "Film 1Due at the next scanMovie · 10 GB · Added 11 months agoKeep",
             "Film 2Being deleted nowMovie · 10 GB · Added 11 months agoKeep",
             "Show · Season 2Deletes tomorrowTV · 10 GB · Added 11 months agoKeep",
             '<b>"Hi"</b>Deletes in 3 daysMovie · 10 GB · Added 11 months agoKeep',
@@ -331,8 +379,12 @@ class TestScheduled:
         assert out["links"] == ["movie-1", "movie-2", "movie-3", None]
         assert out["name"] == "Keep Show, Season 2"
 
+    def test_a_row_links_its_title_by_the_title_s_readable_path(self):
+        hrefs = _run("scheduled")["hrefs"]
+        assert hrefs == ["/movie/film-1-1", "/movie/film-2-2", "/movie/show-3", None]
+
     def test_a_row_past_its_date_says_the_words_the_server_gave_it(self):
-        said = ["Leaving any day, the next scan will try", "Due, but a folder was missing"]
+        said = ["Leaving any day", "Due, but a folder was missing"]
         assert _run("overdue") == {"plain": said, "dry": said, "off": said}
 
     def test_a_keep_takes_the_row_off_everywhere_moves_to_the_next_and_undo_puts_it_back(self):
@@ -529,7 +581,7 @@ class TestRefresh:
         assert out["now"] == {
             "rows": ["Due, but a folder was missing", "Deletes tomorrow"],
             "late": [True, False],
-            "head": "1 title, 1 overdue · 20 GB to reclaim",
+            "head": "1 title, 1 overdue · 10 GB to reclaim",
             "notices": [wait + "2 scheduled deletions are waiting"],
             "storage": 1,
         }
@@ -644,6 +696,12 @@ class TestScan:
         assert out["already"]["out"][2:5] == [already, already, f"{said}, 4s"]
         assert out["already"]["stopped"] is True
 
+    def test_finished_in_counts_from_the_scans_own_start_when_it_was_already_running(self):
+        assert _run("scanFinishedInFromRealStart") == "Finished in 42s"
+
+    def test_a_running_scan_that_ends_before_the_first_look_counts_from_its_own_start(self):
+        assert _run("scanFinishedBeforeFirstPoll") == "Finished in 41s"
+
     def test_the_clock_starts_at_one_second_when_the_start_is_slow_to_answer(self):
         said = "Scanning libraries"
         assert _run("scanClockSlowStart") == [f"{said}, 1s", f"{said}, 2s"]
@@ -670,9 +728,9 @@ class TestScan:
     @pytest.mark.parametrize(
         ("end", "label", "said", "link"),
         [
-            ("skipped", "Scan now", "Scan skipped: Plex is not configured", "/settings"),
+            ("skipped", "Scan now", "Scan skipped: Plex is not set up", "/settings"),
             ("error", "Retry scan", "Scan failed: see the server log for details", None),
-            ("notStarted", "Retry scan", "Couldn't start the scan. Too many scan triggers", None),
+            ("notStarted", "Retry scan", "Couldn’t start the scan. Too many scan triggers", None),
             ("lost", "Retry scan", "Lost track of the scan. Refresh to check its status.", None),
         ],
     )
@@ -718,9 +776,9 @@ class TestScan:
                 "",
             ),
             ("stale", "Scan finished in Ns. Refresh the page to see the results.", "success"),
-            ("skipped", "Scan skipped: Plex is not configured", ""),
+            ("skipped", "Scan skipped: Plex is not set up", ""),
             ("error", "Scan failed: see the server log", "error"),
-            ("notStarted", "Couldn't start the scan. Too many scan triggers", "error"),
+            ("notStarted", "Couldn’t start the scan. Too many scan triggers", "error"),
             ("lost", "Lost track of the scan. Refresh to check its status.", "error"),
         ],
     )
@@ -734,6 +792,9 @@ class TestScan:
 
 
 class TestDeleted:
+    def test_a_deleted_show_with_no_poster_stands_in_with_its_tint_and_kind(self):
+        assert _run("deleted")["standIns"] == [[True, False, False], [True, True, True]]
+
     def test_a_row_is_downloaded_again_with_the_ids_stored_for_it(self):
         out = _run("deleted")
         payload = {"title": 'He said "Hi" & <b>', "tvdb_id": 371980, "season_number": 2}
@@ -753,7 +814,10 @@ class TestDeleted:
         assert out["rows"][1] == "OldDeleted yesterdayFreed 8.7 GB"
 
     def test_a_poster_says_nothing_beside_the_title(self):
-        assert _run("deleted")["posters"] == [["/api/poster/5", ""]]
+        assert [alt for _, alt in _run("deleted")["posters"]] == [""]
+
+    def test_a_poster_is_asked_for_at_the_size_it_is_drawn(self):
+        assert [src for src, _ in _run("deleted")["posters"]] == ["/api/poster/5?w=100"]
 
     def test_the_total_and_the_history_stand_at_the_top(self):
         out = _run("deleted")
@@ -762,7 +826,7 @@ class TestDeleted:
     def test_a_failed_one_says_why_and_can_be_pressed_again(self):
         out = _run("redownloadFails")
         assert (out["text"], out["enabled"]) == ("Radarr is not set up", True)
-        assert out["toast"]["message"] == "Couldn't re-download. Radarr is not set up"
+        assert out["toast"]["message"] == "Couldn’t re-download. Radarr is not set up"
 
     def test_nothing_deleted_yet_says_so(self):
         assert "No deletion history yet" in _run("noDeleted")

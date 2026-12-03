@@ -205,13 +205,25 @@ def test_signing_in_and_out_never_fades_an_element_whose_glass_is_its_before() -
     assert checked
 
 
+GLASS_FILLS = ("var(--g-thin)", "var(--g-regular)", "rgb(var(--g-tint) / max(.94, var(--g-a)))")
+
+
+def _pane_glass(value: str) -> str:
+    """The Profile pane's glass where *value* names it: thicker at the top, over one of the glass fills."""
+    if value != "var(--you-glass)":
+        return value
+    glass = style(".you", YOU)["--you-glass"]
+    top, _, base = glass.rpartition("), ")
+    assert top.startswith("linear-gradient(") and "var(--g-thick)" in top, glass
+    return base
+
+
 @pytest.mark.parametrize(("selector", "sheet", "fill"), SURFACES)
 def test_a_menu_and_a_toast_are_glass_with_the_same_filter_in_every_engine(
     selector: str, sheet: str, fill: str
 ) -> None:
     drawn = style(selector, sheet)
-    solid = "rgb(var(--g-tint) / max(.94, var(--g-a)))"
-    assert drawn[fill] in ("var(--g-thin)", "var(--g-regular)", solid)
+    assert _pane_glass(drawn[fill]) in GLASS_FILLS
     # Safari reads only the prefixed one; a different value would be another material there.
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "var(--g-filter)"
     assert drawn["border-top-color"] == "var(--g-lit)"
@@ -507,7 +519,9 @@ def test_a_panel_and_the_keep_menu_fade_their_own_glass(glass: str, shown: str, 
 def test_while_the_pane_changes_width_its_frame_carries_the_glass_once() -> None:
     assert style(".you.is-sizing .you__panel::before", YOU)["visibility"] == "hidden"
     fill = style(".you__frame-fill", YOU)
-    assert fill["background"] == "var(--g-regular)"
+    # The same glass as the pane's own, top and all, so the step neither lightens nor darkens it.
+    assert fill["background"] == style(".you__panel::before", YOU)["background"]
+    assert _pane_glass(fill["background"]) == "var(--g-regular)"
     assert fill["backdrop-filter"] == fill["-webkit-backdrop-filter"] == "var(--g-filter)"
     # The shadow is the shade's alone, outside the glass's clip, scaled from the side that stays:
     # on the fill it would be clipped and drawn twice, and scaled from the left it would part from
@@ -541,12 +555,12 @@ LIT = [
     (".hist[open] > .hist-sum", HISTORY, None, True),
     (".hist-sum:active", HISTORY, None, True),
     (".hist-body", HISTORY, None, True),
-    (".stx-link:hover", SETTINGS, None, True),
+    (".stx-link:hover", SETTINGS, "(hover: hover)", True),
     (".stx-link[aria-current]", SETTINGS, "(min-width: 1000px)", True),
     (":is(a, button).yo-row:hover", PROFILE, "(hover: hover)", True),
     (":is(a, button).yo-row:active", PROFILE, None, True),
     (".yo-pick-row:active", PROFILE, None, True),
-    (".setg-pg .intg-card-hd:hover", PANELS, None, True),
+    (".setg-pg .intg-card-hd:hover", PANELS, "(hover: hover)", True),
     (".dev .btn--danger", PROFILE, None, True),
     (".yo-tile:hover", PROFILE, "(hover: hover)", False),
     (".yo-tile:active", PROFILE, None, False),
@@ -581,7 +595,9 @@ def test_a_tinted_chip_on_a_panel_has_a_floor_under_its_tint(chip: str, sheet: s
     assert style(chip, sheet)["background-image"] == "var(--g-chip-floor)"
 
 
-@pytest.mark.parametrize("brand", ["plex", "sonarr", "radarr", "mailgun", "openai", "tmdb", "omdb"])
+@pytest.mark.parametrize(
+    "brand", ["plex", "sonarr", "radarr", "docker", "mailgun", "openai", "tmdb", "omdb"]
+)
 def test_a_service_s_letters_hold_on_the_lit_head_of_its_open_card(brand: str) -> None:
     letters = re.fullmatch(
         r"color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\(--t1\)\)",
@@ -593,7 +609,7 @@ def test_a_service_s_letters_hold_on_the_lit_head_of_its_open_card(brand: str) -
         share * c + (1 - share) * w
         for c, w in zip(rgb(token(letters[1])), rgb(token("--t1")), strict=True)
     )
-    head = _fill(style(".setg-pg .intg-card-hd:hover", PANELS)["background"])
+    head = _fill(style(".setg-pg .intg-card-hd:hover", PANELS, "(hover: hover)")["background"])
     row = _on(head, _on(token("--g-s2"), _side_glass()))
     floor = _on(re.search(r"rgb\([^)]*\)", token("--g-chip-floor"))[0], row)
     chip = _on(token(f"--brand-{brand}-bg"), floor)
@@ -661,11 +677,22 @@ def test_the_pane_s_views_are_clipped_to_it_so_a_step_never_draws_outside_its_gl
     assert style(".you__views", YOU)["overflow"] in ("hidden", "clip")
 
 
-def test_on_a_phone_the_glass_below_the_sheet_is_the_sheet_s_own_glass() -> None:
+def test_on_a_phone_what_is_below_the_sheet_is_drawn_as_the_sheet_is() -> None:
     below = style(".you__panel::after", YOU, PHONE)
-    sheet = style(".you__panel::before", YOU)
+    sheet = style(".you__panel::before", YOU, PHONE)
     assert below["background"] == sheet["background"]
-    assert below["backdrop-filter"] == sheet["backdrop-filter"] == "var(--g-filter)"
+    assert "backdrop-filter" not in below
+
+
+@pytest.mark.parametrize(
+    ("sheet", "selector"), [(YOU, ".you__panel::before"), (SPACE, ".space__panel")]
+)
+def test_on_a_phone_a_sheet_over_the_page_is_solid_so_nothing_reads_through_it(
+    sheet: str, selector: str
+) -> None:
+    drawn = style(selector, sheet, PHONE)
+    assert drawn["background"] == "var(--g-opaque)"
+    assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "none"
 
 
 def test_nothing_round_the_space_panel_fades_or_it_would_have_nothing_to_blur() -> None:
@@ -792,8 +819,8 @@ def _open_body() -> tuple[float, ...]:
 
 
 def test_an_open_row_s_buttons_keep_their_words_over_a_white_page_under_the_pointer() -> None:
-    for state in (".hx-acts .btn", ".hx-acts .btn:hover"):
-        lit = _on(_fill(style(state, HISTORY)["background"]), _open_body())
+    for state, media in ((".hx-acts .btn", None), (".hx-acts .btn:hover", "(hover: hover)")):
+        lit = _on(_fill(style(state, HISTORY, media)["background"]), _open_body())
         assert contrast(_on(token("--t1"), lit), lit) >= 4.5, state
 
 
@@ -1060,14 +1087,14 @@ def test_while_the_pane_changes_width_its_glass_keeps_the_pane_s_rounded_corners
 
 def test_an_open_row_s_button_lights_under_the_pointer() -> None:
     rest = _colour(_fill(style(".hx-acts .btn", HISTORY)["background"]), {})
-    lit = _colour(_fill(style(".hx-acts .btn:hover", HISTORY)["background"]), {})
+    lit = _colour(_fill(style(".hx-acts .btn:hover", HISTORY, "(hover: hover)")["background"]), {})
     assert lit[3] > rest[3]
 
 
 def test_a_filter_menu_option_under_the_pointer_keeps_its_quiet_count_over_a_white_page() -> None:
     assert style(".hx-menu", HISTORY)["backdrop-filter"] == "var(--g-filter)"
     glass = _glass_over(WHITE, float(token("--g-a")), filtered=True)
-    lit = _on(_fill(style(".hx-opt:hover", HISTORY)["background"]), glass)
+    lit = _on(_fill(style(".hx-opt:hover", HISTORY, "(hover: hover)")["background"]), glass)
     assert contrast(_on(token("--g-t3"), lit), lit) >= 4.5
 
 
@@ -1078,7 +1105,9 @@ def test_no_view_s_fade_is_forced_over_the_step_s_own() -> None:
 
 
 def _on_tint_over_white_glass(tint: str) -> tuple[float, ...]:
-    return _on(_resolve(tint), _glass_over(WHITE, float(token("--g-a")), filtered=True))
+    *channels, alpha = _colour(tint, {})
+    under = _glass_over(WHITE, float(token("--g-a")), filtered=True)
+    return tuple(alpha * c + (1 - alpha) * u for c, u in zip(channels, under, strict=True))
 
 
 @pytest.mark.parametrize(
@@ -1240,7 +1269,8 @@ def test_a_lit_control_on_a_grid_s_head_shows_lighter_than_at_rest_with_words_th
     rest = style(control, sheet)
     at_rest = _over(_colour(rest.get("background", "transparent"), scope), glass)
     for state in lit:
-        drawn = {**rest, **style(control + state, sheet)}
+        media = "(hover: hover)" if state == ":hover" else None
+        drawn = {**rest, **style(control + state, sheet, media)}
         under = _over(_colour(drawn["background"], scope), glass)
         # A solid grey over glass on a bright page shows darker than the glass, not lighter.
         assert sum(under) > sum(at_rest) and contrast(under, at_rest) >= 1.1, control + state

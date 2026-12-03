@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "_share.html" as share %}
 
-{% block title %}Unsubscribe · Mediaman{% endblock %}
+{% block title %}Unsubscribe · mediaman{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">
@@ -14,7 +14,7 @@
 <div class="login-page share-note">
   <div class="login-card">
     {{ share.mark("mail") }}
-    <h1>Stop the weekly mail?</h1>
+    <h1>Stop the weekly email?</h1>
     <p>It will no longer be sent to <b>{{ email }}</b></p>
     <div class="share-note__acts">
       <form method="POST" action="/unsubscribe" data-submit-guard>

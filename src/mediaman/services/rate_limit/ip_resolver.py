@@ -264,43 +264,43 @@ _shared_watched = False
 _SHARED_GATEWAY_WARNING = (
     "Every client so far has reached mediaman from %s, the default gateway of the "
     "network it runs on, so they all share one address and one set of rate limits: "
-    "one person's failed sign-ins lock everyone out. If a reverse proxy sits at that "
+    "one person’s failed sign-ins lock everyone out. If a reverse proxy sits at that "
     "address, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman runs in a container "
-    "on a bridge network, run the container with host networking so each client's "
+    "on a bridge network, run the container with host networking so each client’s "
     "own address reaches it."
 )
 _SHARED_NETWORK_WARNING = (
     "Every client so far has reached mediaman from %s, the base address of a network "
-    "it is on (such as a Docker bridge), not a device's own address, so they all share "
-    "one address and one set of rate limits: one person's failed sign-ins lock everyone "
-    "out. If mediaman runs in a container, run it with host networking so each client's "
+    "it is on (such as a Docker bridge), not a device’s own address, so they all share "
+    "one address and one set of rate limits: one person’s failed sign-ins lock everyone "
+    "out. If mediaman runs in a container, run it with host networking so each client’s "
     "own address reaches mediaman."
 )
 _SHARED_NETWORKS_WARNING = (
     "Every client so far has reached mediaman from %s, the base addresses of networks "
     "it is on (such as Docker bridges), not devices' own addresses, so they all share "
-    "those addresses and their rate limits: one person's failed sign-ins lock everyone "
-    "out. If mediaman runs in a container, run it with host networking so each client's "
+    "those addresses and their rate limits: one person’s failed sign-ins lock everyone "
+    "out. If mediaman runs in a container, run it with host networking so each client’s "
     "own address reaches mediaman."
 )
 _SHARED_GATEWAY_AND_NETWORKS_WARNING = (
     "Every client so far has reached mediaman from %s, the default gateway of the network "
     "it runs on, or from %s, not from devices' own addresses, so they all share those "
-    "addresses and their rate limits: one person's failed sign-ins lock everyone out. If a "
+    "addresses and their rate limits: one person’s failed sign-ins lock everyone out. If a "
     "reverse proxy sits at the gateway, list it in MEDIAMAN_TRUSTED_PROXIES. If mediaman "
-    "runs in a container, run it with host networking so each client's own address "
+    "runs in a container, run it with host networking so each client’s own address "
     "reaches mediaman."
 )
 _UNLISTED_PROXY_WARNING = (
     "Every client so far has reached mediaman from %s, which sends X-Forwarded-For "
     "but is not in MEDIAMAN_TRUSTED_PROXIES, so they all share one address and one "
-    "set of rate limits: one person's failed sign-ins lock everyone out. List that "
+    "set of rate limits: one person’s failed sign-ins lock everyone out. List that "
     "proxy in MEDIAMAN_TRUSTED_PROXIES."
 )
 _UNLISTED_PROXIES_WARNING = (
     "Every client so far has reached mediaman from %s, which send X-Forwarded-For "
     "but are not in MEDIAMAN_TRUSTED_PROXIES, so they all share those addresses and "
-    "their rate limits: one person's failed sign-ins lock everyone out. List those "
+    "their rate limits: one person’s failed sign-ins lock everyone out. List those "
     "proxies in MEDIAMAN_TRUSTED_PROXIES."
 )
 

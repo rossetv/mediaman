@@ -7,11 +7,13 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 Object.defineProperty(Node.prototype, 'hidden', {
@@ -127,9 +129,9 @@ function load(opts = {}) {
     },
     post(url, body) {
       posts.push([url, body]);
-      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post })) : Promise.resolve({ ok: true });
+      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says })) : Promise.resolve({ ok: true });
     },
-    messageOf: (_e, fallback) => fallback,
+    messageOf: (e, fallback) => (e && e.says) || fallback,
   };
   const watchers = new Set();
   const ctx = {
@@ -156,7 +158,7 @@ function load(opts = {}) {
     MMWatch: {},
   };
   ctx.window = ctx;
-  ctx.MM.downloading = { importing };
+  ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
   if (opts.tvs) ctx.MM.playOn = { button(href, className) { const b = doc.createElement('button'); b.className = className; b.setAttribute('data-play-on', href); return b; } };
   ['core/dom.js', ...(opts.modals ? ['modal-a11y.js'] : []), 'watch/core.js', 'watch/keep.js', ...(opts.ratings ? ['ratings.js', 'watch/card-tools.js', 'watch/marks.js'] : []), ...(opts.grid ? ['watch/rows-load.js', 'watch/grid.js'] : []), 'watch/carry.js', 'watch/preview.js'].forEach((f) => {
@@ -654,6 +656,24 @@ const scenarios = {
     menu.remove();
     return { title, over, scrolled, top, escClosed, escTaken: esc.stopped, pinch, underMenu };
   },
+  /* Over a settled preview of a detail's own card, a scroll notch down opens that card as it does on a page;
+     one up, or one before the preview has settled, scrolls the detail. */
+  async inDetailWheel() {
+    const out = {};
+    for (const [name, wait, dy] of [['notch', 1100, 120], ['early', 600, 120], ['up', 1100, -120]]) {
+      const h = load({ reduced: true });
+      h.ttl.appendChild(build(h.doc, ['div', { class: 'watch-row__scroll' }, card('coll', 'Orbit', { ref: 'movie-2' })]));
+      h.doc.documentElement.classList.add('has-ttl');
+      h.ttl.scrollTop = 300;
+      let opened = 0;
+      h.link('coll').addEventListener('click', () => { opened++; });
+      await h.rest('coll', wait);
+      const kept = h.wheel(dy);
+      await h.pass(50);
+      out[name] = { kept, opened, top: h.ttl.scrollTop };
+    }
+    return out;
+  },
   async hidden() {
     const h = await trailer();
     const before = !!h.frame();
@@ -680,6 +700,23 @@ const scenarios = {
     h.pv().querySelector('.pv__first').click();
     out.posts = h.posts;
     return out;
+  },
+  // The panel is at most 480 wide, so a big screen does not ask for a bigger backdrop.
+  async artOnABigScreen() {
+    const h = load();
+    h.ctx.innerWidth = 1920;
+    h.ctx.devicePixelRatio = 2;
+    await h.rest('film');
+    return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
+  },
+  // The banner's own title reuses the picture the banner already loaded.
+  async artOfTheBanner() {
+    const h = load();
+    const banner = build(h.doc, ['img', { class: 'watch-banner__bg watch-banner__bg--art', src: '/api/poster/1?kind=art' }]);
+    banner.currentSrc = '/api/poster/1?kind=art&w=1920';
+    h.doc.body.appendChild(banner);
+    await h.rest('film');
+    return h.pv().querySelectorAll('.pv__art').map((n) => n.getAttribute('src'));
   },
   async trailerWaits() {
     const h = load();
@@ -769,6 +806,33 @@ const scenarios = {
       const label = h.text('.pv__first');
       const again = h.pv().querySelector('.pv__first').getAttribute('aria-disabled') !== 'true';
       out[status] = [label, again, h.toasts.length];
+    }
+    return out;
+  },
+  // What a failed download is told as, to a viewer, who is not told which service failed, and to an admin.
+  async downloadFailsToast() {
+    const out = {};
+    for (const admin of [false, true]) {
+      const h = load({ post: 500, says: 'Radarr is full.', ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
+      await h.rest('outside');
+      h.pv().querySelector('.pv__first').click();
+      await h.pass(50);
+      out[admin ? 'admin' : 'viewer'] = h.toasts;
+    }
+    return out;
+  },
+  // A refusal that is final (a 4xx but 429) carries no try again; a viewer is not told which service refused it.
+  async downloadFails4xx() {
+    const out = {};
+    const cases = { bare: [404, undefined], named: [404, 'The download service doesn’t know this show.'], again: [429, 'That request was just sent. Wait a moment before trying again.'] };
+    for (const admin of [false, true]) {
+      for (const [name, [post, says]] of Object.entries(cases)) {
+        const h = load({ post, says, ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
+        await h.rest('outside');
+        h.pv().querySelector('.pv__first').click();
+        await h.pass(50);
+        out[(admin ? 'admin ' : 'viewer ') + name] = h.toasts;
+      }
     }
     return out;
   },
@@ -898,6 +962,16 @@ const scenarios = {
     h.pv().querySelector('[data-preview-more]').click();
     h.doc.querySelector('.pv-menu [data-act="details"]').click();
     return { opened: h.details, open: h.title() };
+  },
+  // A card with no poster: its preview stands in with the card's tint and kind until a wide picture comes.
+  async standIn() {
+    const h = load();
+    const box = h.link('show').querySelector('.watch-card__poster');
+    box.querySelector('img').remove();
+    [['data-tint', '3'], ['data-tv', ''], ['data-noart', '']].forEach(([name, value]) => box.setAttribute(name, value));
+    await h.rest('show');
+    const pic = h.pv().querySelector('.pv__picture');
+    return [pic.getAttribute('data-tint'), pic.hasAttribute('data-tv'), pic.hasAttribute('data-noart')];
   },
   async picture() {
     const h = load();
@@ -1533,6 +1607,32 @@ const scenarios = {
     };
     const left = [season(1, true), season(2, false), season(3, false)];
     return [await of(left, false), await of(left, true), await of([season(1, true)], false)];
+  },
+  /* A pill shows a check once the title is there, a clock while it is on its way. */
+  async pillIcons() {
+    const out = {};
+    for (const state of ['in_library', 'queued']) {
+      const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, download: { ...OUTSIDE.download, state } } } });
+      await h.rest('outside', 1000);
+      out[state] = h.pv().querySelector('.pv__state use').getAttribute('href');
+    }
+    const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, sonarr_tracked: true } } });
+    await h.rest('outside', 1000);
+    out.tracked = h.pv().querySelector('.pv__state use').getAttribute('href');
+    return out;
+  },
+  /* The card is lifted when it closes: it folds to the card's box as it settles, not the lifted one. */
+  async foldsToSettledCard() {
+    const h = load();
+    const poster = h.link('film').querySelector('.watch-card__poster');
+    poster.getBoundingClientRect = () => ({ left: 100, top: 300, width: 154.5, height: 231.75, right: 254.5, bottom: 531.75 });
+    Object.defineProperty(poster, 'offsetWidth', { value: 150 });
+    Object.defineProperty(poster, 'offsetHeight', { value: 225 });
+    await h.rest('film');
+    const open = h.doc.querySelector('.pv');
+    const opening = open.style['--pv-from'];
+    h.fire(h.doc.documentElement, 'pointerleave', {});
+    return { opening, closing: open.style['--pv-from'] };
   },
   /* Many titles rested on: the first is asked about again, the latest is still held. */
   async many() {

@@ -24,7 +24,7 @@ def _heads(groups) -> list[str]:
 def test_an_admin_sees_everybody_s_downloads_grouped_with_who_asked_and_the_speed() -> None:
     groups = _run("admin")["groups"]
     assert _heads(groups) == [
-        "Downloading218.4 MB/s",
+        "Downloading218.4\u00a0MB/s",
         "Importing1",
         "Needs attention1",
         "Waiting to download2",
@@ -47,9 +47,75 @@ def test_an_admin_sees_everybody_s_downloads_grouped_with_who_asked_and_the_spee
 def test_an_admin_is_offered_try_again_and_abandon_only_where_the_server_allows_them() -> None:
     groups = _run("admin")["groups"]
     acts = {r["top"]: r["acts"] for g in groups for r in g["rows"] if r["acts"]}
-    assert acts == {"T4": ["Try again"], "T5": ["Abandon"]}
+    assert acts == {"T4": ["Try T4 again"], "T5": ["Abandon T5"]}
+
+
+def test_abandon_opens_its_dialog_and_try_again_asks_before_it_is_sent() -> None:
     out = _run("tryAgain")
-    assert out["posted"] == [["/api/downloads/4/try-again", {"arr_id": 9}], ["abandon", "5"]]
+    assert out["asked"]["posted"] == [["abandon", "5"]]
+    assert out["asked"]["label"] == "Confirm: try T4 again"
+    assert out["asked"]["focused"] is True
+    assert out["asked"]["held"] is True
+    assert out["posted"] == [["abandon", "5"], ["/api/downloads/4/try-again", {"arr_id": 9}]]
+
+
+def test_once_tried_again_the_row_says_it_is_searching_again_and_offers_it_no_more() -> None:
+    row = _run("tryAgain")["row"]
+    assert row["line"] == "Searching again soon"
+    assert row["acts"] == []
+
+
+def test_a_confirmed_try_again_hands_the_focus_to_the_panel_not_the_row() -> None:
+    assert _run("tryAgain")["focused"] == "dl-pop__panel"
+
+
+def test_after_a_reload_the_server_s_word_says_a_search_is_coming_to_everyone() -> None:
+    out = _run("retryPending")
+    assert (out["admin"]["line"], out["admin"]["acts"]) == ("Searching again soon", [])
+    assert out["viewer"]["line"] == "Searching again soon"
+
+
+def test_a_try_again_the_server_did_not_take_is_offered_again_on_the_next_answer() -> None:
+    out = _run("tryAgainNotTaken")
+    assert out["marked"]["line"] == "Searching again soon"
+    assert out["olderAnswer"]["line"] == "Searching again soon"
+    assert out["nextAnswer"]["line"] == "Stalled: no progress for 6 hours"
+    assert out["nextAnswer"]["acts"] == ["Try T4 again"]
+
+
+def test_a_try_again_asked_about_is_let_go_by_escape_or_a_press_elsewhere() -> None:
+    out = _run("tryAgainLetGo")
+    assert out["afterEscape"] == {"label": "Try T4 again", "taken": True, "focused": True}
+    assert out["idleEscape"] is False
+    assert out["afterPress"] == "Try T4 again"
+    assert out["posted"] == []
+
+
+def test_an_item_that_needs_attention_is_never_offered_abandon() -> None:
+    assert _run("attentionAbandon") == []
+
+
+def test_the_panel_stops_asking_while_the_tab_is_hidden_and_asks_at_once_when_shown() -> None:
+    out = _run("hidden")
+    assert out["open"] == {"asks": 1, "pending": 1}
+    assert out["hiding"] == 0
+    assert out["whileHidden"] == 1
+    assert out["shown"] == 2
+    assert out["pending"] == 1
+
+
+def test_an_answer_that_comes_while_the_tab_is_hidden_asks_for_no_other() -> None:
+    assert _run("hiddenAnswer") == 0
+
+
+def test_a_row_with_no_poster_draws_the_stand_in_a_card_draws() -> None:
+    rows = [r for g in _run("admin")["groups"] for r in g["rows"]]
+    assert [r["top"] for r in rows if r["noart"]] == [
+        "T5",
+        "BrightwaterS1 E7 · Tomorrow",
+        "Orchard RoadFri",
+        "Kite SeasonFri 18 Dec",
+    ]
 
 
 def test_a_viewer_sees_only_their_own_and_never_what_radarr_says_or_who_asked() -> None:
@@ -82,7 +148,8 @@ def test_nothing_downloading_says_so_in_the_reader_s_own_words() -> None:
 
 def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_own() -> None:
     out = _run("first")
-    assert out["groups"] == [
+    # Its own that are done are drawn too, as Ready (proved on their own below).
+    assert [g for g in out["groups"] if not g["head"].startswith("Ready")] == [
         {
             "head": "Downloading1",
             "rows": [
@@ -91,14 +158,24 @@ def test_before_its_answer_the_panel_draws_what_the_pill_knows_of_the_reader_s_o
                     "line": "18 min left",
                     "hint": None,
                     "who": None,
-                    "href": "/#title=tmdb-movie-1",
+                    "href": "/movie/dune-tmdb1",
                     "poster": None,
                     "acts": [],
+                    "play": None,
+                    "noart": True,
+                    "tv": False,
+                    "tone": "dl-pop__line",
                 }
             ],
             "when": [],
         }
     ]
+
+
+def test_a_reopened_panel_draws_what_the_pill_knows_not_the_last_opening_s_answer() -> None:
+    out = _run("reopen")
+    assert out["first"] == [["T10%"]]
+    assert out["again"] == [["Dune40%"]]
 
 
 def test_the_panel_draws_the_small_poster_and_the_same_one_once_its_own_answer_is_in() -> None:
@@ -126,3 +203,88 @@ def test_an_address_or_picture_off_this_site_is_never_used() -> None:
 
 def test_a_service_that_does_not_answer_is_said_at_the_top() -> None:
     assert _run("outage") == "Downloads aren’t available right now"
+
+
+def test_a_panel_that_cannot_vouch_for_the_downloads_never_says_nothing_is_downloading() -> None:
+    out = _run("unknown")
+    assert out["failed"] == "Can’t check downloads right now."
+    assert out["outage"] == "Radarr can’t be reached"
+
+
+def test_titles_the_pill_says_are_ready_are_listed_first_with_play_where_playable() -> None:
+    groups = _run("ready")["admin"]["groups"]
+    rows = {r["top"]: r for r in groups[0]["rows"]}
+    # Only the reader's own, as the pill announces them: an admin too.
+    assert list(rows) == ["Glass Harbour", "Elsewhere", "Quiet Show"]
+    assert groups[0]["head"] == "Ready3"
+    harbour = rows["Glass Harbour"]
+    assert (harbour["line"], harbour["href"]) == ("Ready to watch", "/movie/glass-harbour-tmdb7")
+    assert (harbour["play"], harbour["acts"]) == ("/watch/movie/7", ["Play Glass Harbour"])
+    # Not playable yet: in its normal group, said so in a neutral colour, with nothing to play.
+    waiting = groups[1]["rows"][0]
+    assert (groups[1]["head"], waiting["top"]) == ("Importing1", "Low Tide")
+    assert (waiting["line"], waiting["acts"], waiting["tone"]) == (
+        "In your library soon",
+        [],
+        "dl-pop__line",
+    )
+    assert rows["Glass Harbour"]["tone"] == "dl-pop__line is-ready"
+    # An address off this site is never offered.
+    assert rows["Elsewhere"]["play"] is None
+
+
+def test_a_viewer_is_shown_only_their_own_ready_titles_and_no_empty_card_beside_them() -> None:
+    out = _run("ready")["viewer"]
+    assert [r["top"] for r in out["groups"][0]["rows"]] == [
+        "Glass Harbour",
+        "Elsewhere",
+        "Quiet Show",
+    ]
+    assert "Nothing downloading" not in out["words"]
+
+
+def test_a_title_the_pill_hears_is_ready_is_drawn_without_waiting_for_the_next_answer() -> None:
+    assert _run("readyLater") == ["Ready1"]
+
+
+def test_a_poll_that_fails_later_says_so_and_keeps_the_last_list() -> None:
+    out = _run("laterFailure")
+    assert out["empty"] == {"words": "Can’t check downloads right now.", "heads": []}
+    listed = out["listed"]
+    assert listed["words"].startswith("Can’t check downloads right now.")
+    assert listed["heads"][0] == "Downloading218.4\u00a0MB/s"
+
+
+def test_a_failed_asking_is_said_to_an_admin_and_a_viewer_alike() -> None:
+    out = _run("failureByRole")
+    for role in ("admin", "viewer"):
+        assert out[role]["first"] == "Can’t check downloads right now."
+        assert out[role]["later"] == "Can’t check downloads right now."
+
+
+def test_a_show_with_no_poster_gets_the_tv_glyph_not_the_film_one() -> None:
+    rows = {r["top"]: r for r in _run("ready")["admin"]["groups"][0]["rows"]}
+    assert rows["Quiet Show"]["tv"] is True
+    assert rows["Quiet Show"]["href"] == "/show/quiet-show-tmdb5"
+    assert rows["Elsewhere"]["tv"] is False
+
+
+def test_an_admin_s_row_links_to_its_page_in_radarr_or_sonarr_and_a_viewer_s_never_does() -> None:
+    out = _run("arrLink")
+    assert out["admin"] == [
+        {
+            "href": "http://radarr.lan:7878/movie/dune-2021",
+            "target": "_blank",
+            "rel": "noopener noreferrer",
+            "label": "View T1 in Radarr",
+            "title": "View in Radarr",
+        },
+        {
+            "href": "https://sonarr.example/series/bluey",
+            "target": "_blank",
+            "rel": "noopener noreferrer",
+            "label": "View T2 in Sonarr",
+            "title": "View in Sonarr",
+        },
+    ]
+    assert out["viewer"] == []
