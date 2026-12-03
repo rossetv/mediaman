@@ -3639,11 +3639,58 @@ const scenarios = {
     t.video.fire('playing');
     await t.step(5000);
     t.answers.poll = [502, null];
-    const from = t.video.currentTime;
+    const from = t.video.currentTime, end = from + 10;
+    t.video.buffered = { length: 1, start: () => 0, end: () => end };
     t.video.error = { code: 2 };
     t.video.fire('error');
-    await t.step(8000);
-    return { ran: Math.round(t.video.currentTime - from), frame: t.node('fr').className };
+    // It plays what it holds, as a browser does, and stops where that ends.
+    for (let i = 0; i < 70; i += 1) {
+      await t.step(200);
+      if (t.video.time >= end) { t.video.time = end; t.video.stuck = true; }
+    }
+    const stopped = t.video.currentTime;
+    // mediaman back, the stream is loaded anew from where the picture stopped.
+    t.video.stuck = false;
+    t.answers.poll = () => ready({ play: t.now });
+    await t.step(4000);
+    return {
+      ran: Math.round(stopped - from),
+      from: Math.round(t.video.sets[t.video.sets.length - 1] || 0), stopped: Math.round(stopped),
+    };
+  },
+  // Plex fails every segment of the film, each start again too, for over three minutes; the
+  // server keeps a play the TV says failed as failed. What shows at one minute, and at three.
+  async plexDownLong() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    let plays = 1;
+    t.answers.poll = () => {
+      const last = t.last('poll');
+      const error = last && last.body.report && last.body.report.error;
+      if (error) t.now = { ...t.now, state: 'failed', error, url: null };
+      return ready({ play: t.now });
+    };
+    t.answers.ask = () => { t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4', start_s: 100 }); return { ok: true }; };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    const words = new Set();
+    const said = {};
+    for (let at = 0; at <= 186000; at += 1000) {
+      if (at % 4000 === 0) { t.video.error = null; t.video.fire('loadedmetadata'); }
+      if (at % 4000 === 2000) fail();
+      await t.step(1000);
+      if (at >= 4000 && t.node('nw').className === 'nw on') words.add(t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+      if (at === 60000) said.minute = t.says();
+      if (at === 170000) said.late = t.says();
+    }
+    said.end = t.says();
+    return { said, words: [...words], ended: t.html().includes('>Try again</button>') };
   },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
@@ -3735,6 +3782,8 @@ const scenarios = {
         await t.step(1500);
         await fails();
       }
+      // Plex's, it is tried again for three minutes before it is given up on.
+      await t.step(180000);
       // As the server keeps it: why the TV said it gave up, else that it could not play it.
       t.now = { ...t.now, state: 'failed', error: t.last('poll').body.report.error || 'tv', url: null };
       await t.step(1500);
