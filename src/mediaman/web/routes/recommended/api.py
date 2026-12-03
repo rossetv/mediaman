@@ -175,7 +175,7 @@ def _add_rec_to_radarr(
         return respond_failure("Downloads aren’t set up for movies.", status=200)
     tmdb_id = row.tmdb_id
     if not tmdb_id:
-        return respond_failure("No TMDB ID for this movie", status=200)
+        return respond_failure("There’s no TMDB id for this film.", status=200)
     safe_title = _sanitise_title(row.title)
     try:
         outcome = add_or_remonitor_movie(client, tmdb_id, safe_title)
@@ -239,7 +239,7 @@ def _add_rec_to_sonarr(
         return respond_failure("Downloads aren’t set up for shows.", status=200)
     tmdb_id = row.tmdb_id
     if not tmdb_id:
-        return respond_failure("No TMDB ID for this show", status=200)
+        return respond_failure("There’s no TMDB id for this show.", status=200)
     safe_title = _sanitise_title(row.title)
     results = client.lookup_by_tmdb_id(tmdb_id, endpoint="/api/v3/series/lookup")
     if not results:
