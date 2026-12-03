@@ -3513,7 +3513,7 @@ const scenarios = {
     await t.step(4000);
     const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
     fail();
-    const seen = [];
+    const seen = [], pages = new Set();
     let at = 0;
     // Twelve seconds: before the TV gives up on it.
     for (let i = 0; i < 300; i += 1) {
@@ -3524,10 +3524,11 @@ const scenarios = {
       await t.step(40);
       at += 40;
       seen.push(t.node('nw').className);
+      if (seen.length > 1 && seen[0] === 'nw on') pages.add(t.win.MMTV.mode());
     }
     const first = seen.indexOf('nw on');
     const offs = seen.slice(first).filter((c, i, all) => i > 0 && c !== 'nw on' && all[i - 1] === 'nw on').length;
-    return { first, offs, asks: t.paths('ask').length, says: t.says() };
+    return { first, offs, asks: t.paths('ask').length, says: t.says(), pages: [...pages] };
   },
   // As cutSteady, but the third restart plays on: the picture and the pill as it does, every 40 ms.
   async cutRecovers() {
@@ -3594,8 +3595,55 @@ const scenarios = {
     await t.step(1000);
     return {
       long, asks: t.paths('ask').map((c) => c.body.what), src: t.video.attrs.src || null,
-      paused: t.video.paused, wait: t.html().includes('id="wl"'), screen: t.win.MMTV.mode(), controls: t.ov(), pill: t.node('nw').className,
+      paused: t.video.paused, stop: t.html().includes('>Stop</button>'), screen: t.win.MMTV.mode(), pill: t.node('nw').className,
     };
+  },
+  // mediaman itself goes: the film's next segment fails, and then its polls, for 20 s; then it
+  // comes back and the film plays on. What the pill says throughout, every 200 ms.
+  async outage() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    t.video.stuck = true;
+    await t.step(2000);
+    t.video.error = { code: 2 };
+    t.video.fire('error');
+    t.answers.poll = [502, null];
+    const said = new Set();
+    const look = () => { if (t.node('nw').className === 'nw on') said.add(t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()); };
+    for (let i = 0; i < 100; i += 1) { await t.step(200); look(); }
+    const during = [...said];
+    said.clear();
+    t.answers.poll = () => ready({ play: t.now });
+    await t.step(3000);
+    t.video.error = null;
+    t.video.stuck = t.video.paused = false;
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    for (let i = 0; i < 30; i += 1) { await t.step(200); look(); }
+    return { during, after: [...said] };
+  },
+  // A stream that fails while the TV still holds half a minute of it: where the picture goes on to.
+  async breakAhead() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    t.answers.poll = [502, null];
+    const from = t.video.currentTime;
+    t.video.error = { code: 2 };
+    t.video.fire('error');
+    await t.step(8000);
+    return { ran: Math.round(t.video.currentTime - from), frame: t.node('fr').className };
   },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
