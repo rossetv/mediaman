@@ -265,7 +265,7 @@
         announce(byId('plex-status'),
           name === 'failed' ? byId('plex-failed').textContent
             : name === 'waiting' ? byId('plex-lead').textContent
-              : name === 'linked' && justLinked ? 'Your Plex account ' + byId('plex-done-name').textContent + ' is linked.'
+              : name === 'linked' && justLinked ? 'Your Plex account ' + byId('plex-name').textContent + ' is linked.'
                 : SAY[name] || '');
       }
       if (held && MAIN[name]) {
@@ -376,9 +376,6 @@
     function showLink(link, quiet) {
       eased(function () {
         byId('plex-name').textContent = link.name;
-        byId('plex-done-name').textContent = link.name;
-        byId('plex-done').hidden = !justLinked;
-        byId('plex-linked').hidden = byId('plex-linked-when').hidden = justLinked;
         byId('plex-since').textContent = MM.dom.dayTime(link.linked_at);
         byId('plex-read').textContent = link.reading
           ? 'Reading your plays…'

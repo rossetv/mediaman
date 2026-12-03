@@ -748,6 +748,13 @@ const scenarios = {
     await settle();
     return { shown, asked, open: h.rows().filter((r) => r.open).map((r) => r.getAttribute('data-event')), url: h.url(), own: h.own };
   },
+  pagePastTheEnd: async () => {
+    const h = open({ search: '?page=9', items: [], total: 150 });
+    const asked = h.asked.map((a) => a.url);
+    h.asked[0].resolve(page([6], null, 150, 6));
+    await settle();
+    return { asked, url: h.url(), own: h.own };
+  },
   scroller: async () => {
     const h = open({ cursor: 'c1', total: 4 });
     const windowScroll = (h.listeners.scroll || []).length;

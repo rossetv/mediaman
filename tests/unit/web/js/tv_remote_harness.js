@@ -3253,6 +3253,22 @@ scenarios.keysShown = async () => {
   return out;
 };
 
+/* More's title and the keys' own heading, with and without the volume's note above the keys. */
+scenarios.moreHeads = async () => {
+  const out = {};
+  for (const [name, opts] of [
+    ['keys', { mouse: true }],
+    ['both', { mouse: true, tvs: [aTv({ can_volume: false })] }],
+    ['note', { coarse: true, tvs: [aTv({ can_volume: false })] }],
+  ]) {
+    const p = await page(opts);
+    await p.open();
+    await p.press('[data-menu="more"]');
+    out[name] = [p.$('[data-po-title]').textContent, !p.$('[data-po-keys]').hidden && !p.$('[data-po-keys-head]').hidden];
+  }
+  return out;
+};
+
 /* Tab and Shift+Tab go round Quality's own buttons, and Escape gives the focus back to its pill. */
 scenarios.menuFocus = async () => {
   const p = await page({ mouse: true });

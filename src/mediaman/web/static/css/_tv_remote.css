@@ -273,19 +273,13 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem .player-pill { gap: 8px; height: 46px; font-size: 14px; }
 .tv-rem .player-av-btn.player-pill { flex: 1; min-width: 0; padding: 0 14px; justify-content: center; }
 .tv-rem .player-av-btn .player-av-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* What plays, subtitles too, at every width: the pill has the room the player's bar has not. Off
-   is said as well, which the chooser's own label leaves out. */
-.tv-rem .player-av-more { display: inline; }
-.tv-rem .player-av-more:empty::before { content: " · Subtitles off"; }
+/* The pill names the audio alone, with the player's CC mark while subtitles are on: the card is
+   500px at most and shares its row with two more pills, so a full "audio · subtitles" cuts mid-word. */
+.tv-rem .player-av-more { display: none; }
+.tv-rem .player-av-btn:has(.player-av-more:not(:empty))::after { content: "CC"; }
 .tv-rem__pill.player-pill { flex: none; padding: 0 16px; }
 /* Quality says what plays, in figures of one width, so the pill keeps its size as it changes. */
 .tv-rem__q > span { font-variant-numeric: tabular-nums; }
-/* On a phone the tracks pill names the audio alone, with the player's CC mark while subtitles are
-   on: the row holds three pills. */
-@media (max-width: 699.98px) {
-  .tv-rem .player-av-more { display: none; }
-  .tv-rem .player-av-btn:has(.player-av-more:not(:empty))::after { content: "CC"; }
-}
 /* Alone, where the title has no tracks to choose, it takes the row. */
 .tv-rem__tools:has(.player-av-wrap[hidden]) .tv-rem__pill.player-pill { flex: 1; }
 .tv-rem .player-pill .ico { font-size: 16px; color: var(--t2); }
@@ -680,6 +674,8 @@ html.has-ttl.has-tv-mini .ttl { padding-bottom: calc(82px + max(16px, env(safe-a
 /* On its side there is room for the words and the buttons only. */
 @media (max-height: 520px) {
   .tv-mini__pic, .tv-mini .tv-mini__other { display: none; }
+  /* Room inside the key's ring, which the picture gave before. */
+  .tv-mini__open { padding-inline: 8px; }
 }
 /* A short phone in landscape: the mini player leaves the right for its buttons. */
 @media (max-height: 520px) and (max-width: 699.98px) {
@@ -701,6 +697,9 @@ html.has-tv-rem .ui-toast-host {
 html.has-tv-remote .tv-mini { opacity: 0; }
 /* A phone, or a short touch screen: no more than two layers of glass. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
+  /* The card is solid on its side as it is upright: with no picture on it, the page's words would
+     read through its glass wherever the blur is not drawn. */
+  .tv-rem__glass { background: rgb(var(--g-tint)); -webkit-backdrop-filter: none; backdrop-filter: none; }
   /* What opens over the remote is solid, and opaque: the remote's controls would show through. */
   .tv-rem :is(.player-av, .player-card, .player-menu, .tv-po) {
     background: rgb(var(--g-tint));

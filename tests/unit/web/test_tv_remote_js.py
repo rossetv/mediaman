@@ -1626,6 +1626,16 @@ def test_more_lists_the_keys_only_where_there_is_a_keyboard() -> None:
     assert _run("keysShown") == {"mouse": True, "touch": False}
 
 
+def test_more_is_titled_keys_with_no_second_keys_heading_unless_the_volume_note_comes_first() -> (
+    None
+):
+    assert _run("moreHeads") == {
+        "keys": ["Keys", False],
+        "both": ["More", True],
+        "note": ["More", False],
+    }
+
+
 def test_the_arrows_in_a_menu_with_no_rows_leave_the_focus_on_its_close_button() -> None:
     assert _run("menuNoRows") == {"rows": 0, "open": True, "focus": True}
 

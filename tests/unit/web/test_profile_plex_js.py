@@ -252,16 +252,11 @@ def test_coming_back_asks_at_once_past_a_stuck_check_and_tells_what_to_do() -> N
     assert (out["focusAlone"], out["waits"]) == (1, [2000])
 
 
-def test_a_new_link_is_celebrated_by_name_until_the_page_is_shown_again() -> None:
+def test_a_new_link_reads_as_a_reopened_one_does_and_is_still_announced_by_name() -> None:
     out = _run("success")
-    assert (out["done"], out["name"], out["since"], out["kept"]) == (
-        True,
-        "<b>amy</b>",
-        False,
-        True,
-    )
+    assert (out["since"], out["name"], out["tick"]) == (True, "<b>amy</b>", False)
     assert "<b>amy</b>" in out["said"]
-    assert (out["later"], out["sinceLater"]) == (False, True)
+    assert out["later"] == {"since": True, "name": "<b>amy</b>"}
 
 
 def test_a_password_that_is_due_is_asked_first_and_its_press_opens_the_tab() -> None:
