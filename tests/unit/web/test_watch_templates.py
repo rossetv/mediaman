@@ -261,6 +261,48 @@ def test_progress_and_watched_marks_follow_the_card() -> None:
     assert ">Watched<" in html
 
 
+_TOGETHER = {
+    "names": ["Nat <3"],
+    "short": "With Nat <3",
+    "long": "With Nat <3",
+    "avatar": "/api/avatar/2",
+}
+
+
+def test_a_card_watched_together_says_with_whom_on_its_poster_and_no_other_does() -> None:
+    html = _watch(
+        rows=[
+            {"title": "Continue watching", "items": [_card(progress_pct=38, together=_TOGETHER)]},
+            {"title": "Movies", "items": [_card(), _card(together=None)]},
+        ]
+    )
+    assert html.count('class="watch-card__with"') == 1
+    assert (
+        '<span class="watch-card__with" title="With Nat &lt;3">'
+        '<img src="/api/avatar/2" alt="" loading="lazy" decoding="async">'
+        '<span class="watch-card__with-name">With Nat &lt;3</span></span>'
+    ) in re.sub(r">\s+<", "><", html)
+
+
+def test_the_banner_says_with_whom_after_its_label_and_only_when_watched_together() -> None:
+    banner = {
+        "kicker": "Continue watching",
+        "title": "The Long Coast",
+        "line": "Season 2 · Episode 4",
+        "progress_pct": 38,
+        "primary": {"label": "Resume", "href": "/watch/play/9?resume=1"},
+        "episodes_href": None,
+        "backdrop_url": None,
+    }
+    assert "watch-banner__with" not in _watch(banner=banner)
+    assert "watch-banner__with" not in _watch(banner={**banner, "together": None})
+    html = re.sub(r">\s+<", "><", _watch(banner={**banner, "together": _TOGETHER}))
+    assert (
+        '<span class="watch-banner__with"><span aria-hidden="true">·</span>'
+        '<img src="/api/avatar/2" alt="" decoding="async">With Nat &lt;3</span>'
+    ) in html
+
+
 def test_banner_shows_episodes_button_only_when_given() -> None:
     banner = {
         "kicker": "Continue watching",

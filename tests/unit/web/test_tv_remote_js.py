@@ -1694,3 +1694,177 @@ def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_redu
 
 def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
     assert _run("chipWhose") == ["maren’s · ", "Living room"]
+
+
+# ── whom it is watched with ──
+
+_ASK = {"text": "Watching with someone?", "chips": [["wil", "false", "/a/wil.png"]], "acts": []}
+_TICKED = {"text": "Watching with", "chips": [["wil", "true", "/a/wil.png"]], "acts": []}
+_NOBODY = {"label": "Who’s watching", "open": "false", "on": False, "face": None}
+_WITH_WIL = {
+    "label": "Watching with wil, change",
+    "open": "false",
+    "on": True,
+    "face": "/a/wil.png",
+}
+_EPISODE = "S1 · E4 · The Grafting Knife"
+_TIE = ["/api/tvs/7/together", {"play_id": "p1", "person": "wil", "on": True}]
+
+
+def _together(name: str, *args: str):
+    return _run("together", name, *args)
+
+
+def test_a_play_they_started_asks_once_whom_it_is_watched_with_and_goes_by_itself() -> None:
+    out = _together("asks")
+    assert out["row"] == _ASK
+    assert out["who"] == {**_NOBODY, "open": "true"}
+    assert out["sub"] == _EPISODE
+    # It stands in the place of the line under the picture, which is back once it has gone.
+    assert out["hidesTheLine"] and out["lineBack"]
+    assert out["stillAt8s"]
+    assert out["after"] is None and out["whoAfter"] == _NOBODY
+    # Neither a later poll nor the remote opened again asks a second time, and nothing was sent.
+    assert out["later"] is None and out["reopened"] is None
+    assert out["sent"] == []
+
+
+def test_a_play_that_does_not_ask_shows_only_the_button_and_a_tv_of_one_person_not_that() -> None:
+    assert _together("unasked") == {"row": None, "who": _NOBODY}
+    assert _together("alone") == {"row": None, "who": None}
+
+
+def test_a_press_ticks_at_once_tells_the_server_once_and_the_line_then_goes() -> None:
+    out = _together("tick")
+    assert out["atOnce"] == _TICKED
+    assert out["subAtOnce"] == _EPISODE + " · with wil"
+    assert out["sent"] == [_TIE]
+    assert out["sentOnce"] == 1
+    assert out["row"] == _TICKED
+    assert out["who"] == {**_WITH_WIL, "open": "true"}
+    assert out["stillAt8s"] and out["after"] is None
+    assert out["subAfter"] == _EPISODE + " · with wil"
+    assert out["whoAfter"] == _WITH_WIL
+
+
+@pytest.mark.parametrize(
+    ("answer", "sent", "toasts"),
+    [("yes", 2, ["Marked your earlier episodes as watched for wil."]), ("no", 1, [])],
+)
+def test_their_earlier_episodes_are_offered_after_the_tick_and_copied_only_on_a_yes(
+    answer: str, sent: int, toasts: list[str]
+) -> None:
+    out = _together("offer", answer)
+    assert out["ticked"] == _TICKED
+    assert out["offer"] == {
+        "text": "Copy your earlier episodes to wil?",
+        "chips": [],
+        "acts": ["Copy", "No"],
+    }
+    # A key held down on the button the offer took the place of copies nothing.
+    assert out["tooSoon"] == 1
+    assert out["after"] == _TICKED
+    assert out["sent"][0] == _TIE
+    assert len(out["sent"]) == sent
+    if sent == 2:
+        assert out["sent"][1] == ["/api/tvs/7/together/copy", {"play_id": "p1", "person": "wil"}]
+    # What the other had seen of them is not said.
+    assert out["toasts"] == toasts
+
+
+def test_an_offer_left_alone_goes_with_the_line_and_copies_nothing() -> None:
+    assert _together("offerLeft") == {
+        "offered": True,
+        "row": None,
+        "sent": 1,
+        "sub": _EPISODE + " · with wil",
+    }
+
+
+def test_a_title_watched_together_before_is_asked_ticked_and_a_press_unticks_it() -> None:
+    out = _together("sticky")
+    assert out["row"] == _TICKED
+    assert out["who"] == {**_WITH_WIL, "open": "true"}
+    assert out["sub"] == _EPISODE + " · with wil"
+    assert out["unticked"] == _ASK
+    assert out["sent"] == [[_TIE[0], {**_TIE[1], "on": False}]]
+    assert out["subAfter"] == _EPISODE
+    assert out["whoAfter"] == {**_NOBODY, "open": "true"}
+
+
+def test_anothers_play_asks_whether_they_watch_too_and_they_join_only_themselves() -> None:
+    out = _together("join")
+    assert out["row"] == {
+        "text": "wil is playing this. Watching too?",
+        "chips": [["Me too", "false", "/a/nat.png"]],
+        "acts": [],
+    }
+    assert out["sub"] == _EPISODE + " · wil’s"
+    assert out["sent"] == [[_TIE[0], {"play_id": "p1", "person": "nat", "on": True}]]
+    assert out["joined"] == _TICKED
+    assert out["subAfter"] == _EPISODE + " · wil’s, with you"
+    assert out["whoAfter"] == {**_WITH_WIL, "open": "true"}
+
+
+def test_anothers_title_is_asked_of_once_and_not_again_at_each_next_episode() -> None:
+    out = _together("joinOnce")
+    assert out["first"] and out["next"] is None and out["other"]
+    assert out["who"]["label"] == "Who’s watching"
+
+
+def test_a_play_they_watch_too_already_is_not_asked_of_them_again() -> None:
+    assert _together("joined") == {
+        "row": None,
+        "who": _WITH_WIL,
+        "sub": _EPISODE + " · wil’s, with you",
+    }
+
+
+def test_the_round_button_shows_the_line_and_the_keyboard_goes_into_it_and_holds_it() -> None:
+    out = _together("button")
+    assert out["opened"] == _ASK
+    assert out["who"] == {**_NOBODY, "open": "true"}
+    assert out["focusByPointer"] is None
+    assert out["closed"] is None
+    assert out["focus"] == "wil"
+    assert out["heldByKeyboard"]
+    assert out["afterBlur"] is None
+
+
+def test_the_next_episode_does_not_ask_and_says_whom_it_is_still_watched_with() -> None:
+    assert _together("nextPlay") == {
+        "row": None,
+        "sub": "S1 · E5 · The Grafting Knife · with wil",
+        "who": _WITH_WIL,
+    }
+
+
+def test_a_tick_the_server_refuses_is_undone_and_said() -> None:
+    out = _together("refused")
+    assert out["row"] == _ASK
+    assert out["sub"] == _EPISODE
+    assert len(out["toasts"]) == 1 and out["toasts"][0].startswith("! ")
+
+
+def test_nothing_is_asked_over_what_went_wrong() -> None:
+    out = _together("overTrouble")
+    assert out["before"]
+    assert out["lost"] is None
+    assert out["line"].startswith("Living room isn’t answering")
+    # The button stays while the play may come back; a play that failed has none.
+    assert out["who"] == _NOBODY
+    assert out["byHand"]
+    assert out["failed"] == {"row": None, "who": None}
+
+
+def test_several_people_stay_on_one_line_and_are_named_as_a_group() -> None:
+    out = _together("many")
+    assert out["many"] and not out["one"]
+    assert out["chips"] == ["wil", "sof", "max"]
+    assert out["sub"] == _EPISODE + " · with wil and 2 others"
+    assert out["who"]["label"] == "Watching with wil and 2 others, change"
+    assert out["two"] == _EPISODE + " · with wil and sof"
+
+
+def test_the_offer_takes_the_lines_place_with_a_rise_and_without_one_under_reduced_motion() -> None:
+    assert _together("still") == {"offer": ["Copy", "No"], "swap": False, "movesSwap": True}

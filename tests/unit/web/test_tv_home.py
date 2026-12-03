@@ -32,6 +32,33 @@ def test_home_draws_its_good_rows_leaves_out_a_bad_one_and_focuses_the_first_car
     assert out["errors"] == []
 
 
+def test_a_title_watched_together_says_with_whom_on_its_card_and_in_the_hero() -> None:
+    out = _run("together")
+    # The face is of the first named, where this TV has it; the words stand alone where not.
+    assert out["cards"] == [
+        {"text": "With nat", "face": "/a/nat.png", "plain": False},
+        {"text": "With zed +1", "face": None, "plain": True},
+    ]
+    assert out["labels"] == ["Title c1, with nat", "Title c2, with zed +1"]
+    assert out["hero"] == {"text": "With nat", "face": "/a/nat.png", "plain": False}
+    assert out["kick"] == ["Continue watchingWith nat"]
+    # No card of another row has one.
+    assert out["marks"] == 2
+    assert out["broken"] == {"text": "With nat", "face": None, "plain": True}
+    assert out["errors"] == []
+
+
+def test_the_mark_of_a_title_watched_together_is_readable_from_the_sofa() -> None:
+    mark = style(".tvc-with", "tv-rows.css")
+    assert (mark["position"], mark["font-size"]) == ("absolute", "22px")
+    assert int(mark["font-size"][:-2]) >= 22
+    # Longer names are cut short inside the picture and never widen it.
+    assert (mark["overflow"], mark["text-overflow"]) == ("hidden", "ellipsis")
+    edge = 2 * int(mark["left"][:-2])
+    assert int(mark["max-width"][:-2]) + edge == int(style(".tvc-pic", "tv-rows.css")["width"][:-2])
+    assert int(style(".tvc-w .tvc-with", "tv-rows.css")["max-width"][:-2]) + edge == 420
+
+
 def test_the_hero_changes_only_once_the_focus_rests_and_cross_fades_to_one_picture() -> None:
     out = _run("hero")
     assert (out["soon"], out["passing"]) == ("Title c1", "Title c1")

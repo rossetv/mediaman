@@ -1325,7 +1325,8 @@ def _move_progress(
     media_item_id: str,
     show_rating_key: str | None,
 ) -> None:
-    """Store *row* of a person's progress, and what they dismissed, under the new keys.
+    """Store *row* of a person's progress, what they dismissed and whom they watch the title with,
+    under the new keys.
 
     Where the person has progress there already, the later place stays, and
     neither row's mark nor its play counted for cleanup is lost.
@@ -1372,6 +1373,20 @@ def _move_progress(
     conn.execute(
         "DELETE FROM watch_dismissed WHERE username = ? AND title_key = ?",
         (row["username"], old_title),
+    )
+    # Those the person watches the title with stay so, under its new key.
+    of_theirs = (
+        "title_key = ? AND (SELECT id FROM admin_users WHERE username = ?) IN (user_id, with_id)"
+    )
+    # rationale: the interpolated condition is a fixed string; every value is bound
+    conn.execute(  # nosec B608
+        "INSERT OR IGNORE INTO watch_together (title_key, user_id, with_id, created_at) "
+        f"SELECT ?, user_id, with_id, created_at FROM watch_together WHERE {of_theirs}",
+        (new_title, old_title, row["username"]),
+    )
+    # rationale: as above
+    conn.execute(  # nosec B608
+        f"DELETE FROM watch_together WHERE {of_theirs}", (old_title, row["username"])
     )
 
 

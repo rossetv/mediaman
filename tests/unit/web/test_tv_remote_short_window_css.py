@@ -47,3 +47,29 @@ def test_the_remote_on_a_phone_on_its_side_is_a_solid_sheet_as_it_is_upright() -
     glass = style(".tv-rem__glass", "_tv_remote.css", "(max-height: 500px) and (pointer: coarse)")
     assert glass["background"] == "rgb(var(--g-tint))"
     assert glass["backdrop-filter"] == glass["-webkit-backdrop-filter"] == "none"
+
+
+def test_the_line_that_asks_whom_it_is_watched_with_takes_the_lines_place_and_no_more() -> None:
+    line, asks = style(".tv-rem__say", "_tv_remote.css"), style(".tv-rem__with", "_tv_remote.css")
+    # Both lie in one cell of the same height, so the card does not move as one gives way.
+    assert style(".tv-rem__mid", "_tv_remote.css")["display"] == "grid"
+    assert style(".tv-rem__mid > *", "_tv_remote.css")["grid-area"] == "1 / 1"
+    assert asks["min-height"] == line["min-height"] and asks["padding"] == line["padding"]
+    # Two lines of its words fit that height, and several people scroll on one line.
+    words = 2 * px(asks["font-size"]) * float(asks["line-height"])
+    assert words + px(asks["padding"].split()[0]) <= px(asks["min-height"])
+    assert style(".tv-rem__with.is-many", "_tv_remote.css")["overflow-x"] == "auto"
+    assert style(".tv-rem__with.is-many > *", "_tv_remote.css")["flex"] == "none"
+
+
+def test_a_person_s_button_on_the_remote_has_a_hit_area_of_a_finger() -> None:
+    button = style(".tv-rem__who", "_tv_remote.css")
+    reach = style(".tv-rem__who::after", "_tv_remote.css")["inset"].split()[0]
+    assert px(button["height"]) + 2 * abs(px(reach)) >= 44
+
+
+def test_less_motion_stills_the_tick_and_the_rise_of_the_line_that_asks() -> None:
+    still = "(prefers-reduced-motion: reduce)"
+    rule = _of(".tv-rem__with.is-swap > *", still, REMOTE)
+    assert "animation: none" in rule
+    assert _of(".tv-rem__who:active", still, REMOTE).count("transform: none") == 1

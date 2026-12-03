@@ -60,6 +60,8 @@ Open one film of a series to see the others, and fetch the missing ones together
 
 Open `/tv` in the TV's browser and type the code it shows into your phone. That TV is then yours: press Play on a TV, on a film's page or in the player, and choose it. While that TV plays, the phone is its remote, and you can lock it or put it away.
 
+A TV can be paired with several people. When two of you watch something on it together, say so on the remote: it asks “Watching with someone?” as you start a title, and whoever else is paired with the TV can say “Me too” on theirs. From then on that title's place is kept for each of you, whoever presses Play, on any TV you are both paired with. What either of you watches elsewhere, on a phone or on a TV the other is not paired with, stays your own.
+
 Play on also lists AirPlay and Chromecast, which need no pairing:
 
 - AirPlay: Safari on an iPhone, iPad or Mac, and a TV with AirPlay, such as an Apple TV. The player must stay open: leaving it stops the film.

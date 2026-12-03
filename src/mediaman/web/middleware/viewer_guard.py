@@ -98,6 +98,8 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/tvs/{tv_id}/play"),
         ("POST", "/api/tvs/{tv_id}/commands"),
         ("POST", "/api/tvs/{tv_id}/search"),
+        ("POST", "/api/tvs/{tv_id}/together"),
+        ("POST", "/api/tvs/{tv_id}/together/copy"),
         ("GET", "/api/tvs/{tv_id}/chapter/{rating_key}/{n}.jpg"),
         ("GET", "/api/watch/stream/{stream_id}/preview/{n}"),
         ("GET", "/api/watch/stream/{stream_id}/chapter/{n}.jpg"),

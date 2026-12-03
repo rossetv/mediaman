@@ -87,6 +87,15 @@
 .tvc-w .tvc-img { object-position: 50% 22%; }
 .tvc-w .tvc-pic:after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 130px; background: linear-gradient(0deg, rgba(0, 0, 0, .8), rgba(0, 0, 0, 0)); }
 .tvc-bar { position: absolute; z-index: 2; left: 20px; right: 20px; bottom: 16px; }
+/* Whom the person watches it with: a face and a name, on its Continue watching card and after the hero's kicker. */
+.tvc-with { position: absolute; z-index: 2; left: 12px; top: 12px; max-width: 216px; height: 40px; line-height: 40px; padding: 0 16px 0 5px;
+  -webkit-box-sizing: border-box; box-sizing: border-box; border-radius: 980px; background: rgba(0, 0, 0, .66); color: #fff;
+  font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tvc-with img, .tvh-with img { width: 30px; height: 30px; margin: -3px 9px 0 0; border-radius: 50%; vertical-align: middle; }
+.tvc-with.is-plain { padding-left: 16px; }
+.tvc-w .tvc-with { max-width: 396px; }
+.tvh-with:before { content: '\00b7'; margin: 0 14px; }
+.tvh-with img { margin: -4px 10px 0 0; }
 
 .tvc-dl .tvc-pic:after { content: ''; position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, .58); }
 .tvc-st { position: absolute; z-index: 2; left: 50%; top: 50%; height: 44px; line-height: 44px; margin: -22px 0 0; min-width: 180px; max-width: 236px;
