@@ -3133,8 +3133,8 @@
 
   /* Why seasons were not asked for: a viewer is not told which service failed. */
   function failedAsking(err) {
-    var plain = core.viewerRefusal(err);
-    return plain ? 'Couldn’t add those. ' + plain : MM.api.messageOf(err, 'That didn’t work.');
+    var why = core.viewerRefusal(err) || MM.api.messageOf(err, '');
+    return 'Couldn’t add those.' + (why ? ' ' + why : '');
   }
 
   /* The Arr refused the request itself, or the server answered 4xx (a 429 aside): asking the same

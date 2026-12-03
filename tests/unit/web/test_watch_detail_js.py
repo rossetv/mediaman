@@ -512,7 +512,7 @@ def test_a_refused_ask_is_final_for_a_4xx_but_a_429_can_be_tried_again() -> None
     assert out["404"]["retry"] is False
     assert out["422"]["retry"] is False
     assert out["429"]["retry"] is True
-    assert "Not that one." in out["404"]["said"]
+    assert out["404"]["said"] == "Couldn’t add those. Not that one."
 
 
 def test_a_download_error_stands_above_the_list_of_seasons() -> None:
@@ -737,7 +737,7 @@ def test_seasons_are_asked_for_once_and_only_the_one_that_failed_again() -> None
 
 def test_a_refused_season_offers_no_retry_and_one_that_failed_does() -> None:
     out = _run("seasonsRefused")
-    assert out["refused"] == {"said": "Season 4 is leaving.", "retry": False}
+    assert out["refused"] == {"said": "Couldn’t add those. Season 4 is leaving.", "retry": False}
     taken = out["taken"]
     assert (taken["chip"][1], taken["retry"]) == ("Asked for", True)
     assert "Season 4 is asked for." in taken["said"] and "ouldn" not in taken["said"]
@@ -780,8 +780,8 @@ def test_no_answer_is_told_from_one_that_says_nothing() -> None:
     again = "Try again"
     assert _run("seasonsUnsure")["worded"] == [
         "No answer came." + again,
-        "That didn’t work." + again,
-        "That didn’t work.",
+        "Couldn’t add those." + again,
+        "Couldn’t add those.",
     ]
 
 
