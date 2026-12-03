@@ -3591,7 +3591,8 @@ const scenarios = {
     await t.step(63000);
     const long = t.html().includes('>Stop</button>');
     load();
-    await t.step(2000);
+    // Past the two seconds that hold the long wait's page through a start again that fails.
+    await t.step(3000);
     t.key(OK);
     await t.step(1000);
     return {
@@ -3764,7 +3765,8 @@ const scenarios = {
       await t.step(45000);
       const again = asks(t).length;
       t.answers.ask = { ok: true };
-      await t.step(45000);
+      // A little past the 45 s without a picture that is the next break, from the last ask.
+      await t.step(46000);
       const back = asks(t).length;
       t.now = film({ play_id: 'p2', copied, start_s: 100.6 });
       await t.step(2500);
@@ -3843,6 +3845,60 @@ const scenarios = {
   // it waits, and where it stands three minutes on.
   // mediaman restarts as the film plays: its stream breaks, and the next poll is answered by the
   // new run, which goes on with it. What the pill says, every 200 ms for 10 s.
+  // Plex out of reach entirely: a film that played, or one that never did (`how` 'never'), is
+  // kept failed by the server as unreachable, each try again failing the same. What it says while
+  // it tries by itself, and once it has stopped trying.
+  async plexUnreachable(how) {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = [502, { ok: false, error: 'unreachable' }];
+    t.answers.play = [502, { ok: false, error: 'unreachable' }];
+    t.now = film({ copied: 'hevc-mp4' });
+    t.video.stuck = how === 'never';
+    t.run();
+    await t.step(50);
+    if (how !== 'never') {
+      t.video.fire('loadedmetadata');
+      t.video.fire('playing');
+      await t.step(5000);
+    }
+    t.now = film({ copied: 'hevc-mp4', state: 'failed', error: 'unreachable', url: null });
+    await t.step(10000);
+    const trying = t.says();
+    await t.step(240000);
+    return { trying, over: t.says() };
+  },
+  // Past the long wait's minute, a start again plays a second of what it holds and fails again:
+  // whether the long wait's page, with its Stop, stays the whole time, every 40 ms.
+  async longBlip() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    fail();
+    await t.step(63000);
+    const before = t.html().includes('>Stop</button>');
+    let gone = 0;
+    t.video.error = null;
+    t.video.stuck = t.video.paused = false;
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    for (let i = 0; i < 100; i += 1) {
+      if (i === 25) t.video.stuck = true;
+      if (i === 40) fail();
+      await t.step(40);
+      if (!t.html().includes('>Stop</button>')) gone += 1;
+    }
+    return { before, gone };
+  },
   async restartBlip() {
     const t = tv({ kept: 'old', can: HEVC_TV });
     let run = 'b1';
