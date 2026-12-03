@@ -124,6 +124,13 @@ def test_a_restart_that_plays_on_shows_its_film_under_the_pill_till_it_has_playe
     assert out["after"] == {"at": 7960, "pill": "nw", "frame": ""}
 
 
+@pytest.mark.parametrize("after", ["500", "1500"])
+def test_ok_as_a_film_starts_moving_under_the_long_wait_s_page_does_not_stop_it(after) -> None:
+    out = _run("cutLongRecovers", after)
+    assert out["long"]
+    assert "stop" not in out["asks"] and out["src"] and not out["paused"]
+
+
 def test_ok_as_a_film_comes_back_from_a_long_wait_for_plex_does_not_stop_it() -> None:
     out = _run("cutLongRecovers")
     assert out["long"]
