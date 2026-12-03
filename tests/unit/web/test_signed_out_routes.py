@@ -82,6 +82,8 @@ _BODIES = {
     ("POST", "/api/tvs/{tv_id}/play"): {"rating_key": "1"},
     ("POST", "/api/tvs/{tv_id}/commands"): {"kind": "pause"},
     ("POST", "/api/tvs/{tv_id}/search"): {"text": "x"},
+    ("POST", "/api/tvs/{tv_id}/together"): {"play_id": "p" * 22, "person": "x", "on": True},
+    ("POST", "/api/tvs/{tv_id}/together/copy"): {"play_id": "p" * 22, "person": "x"},
 }
 
 

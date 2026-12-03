@@ -213,7 +213,10 @@
     pointer-events: none;
   }
 }
-.watch-banner__kicker { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
+.watch-banner__kicker { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
+/* Whom the person watches it with, after the kicker's words. */
+.watch-banner__with { display: inline-flex; align-items: center; gap: 6px; }
+.watch-banner__with > img { width: 18px; height: 18px; border-radius: 50%; }
 /* A title clamps to --title-lines. A clamp can cut inside a word, so a long title gets smaller
    text and enough lines to fit. The padding keeps the last line's descenders unclipped. */
 .watch-banner__title {
@@ -558,6 +561,31 @@
 .watch-badge__word { overflow: hidden; text-overflow: ellipsis; }
 /* Leaving is the first of them and Watched the last: watch/card-tools.js puts one that comes later in its place. */
 .watch-card__poster > :is(.watch-badge--leaving, .watch-badge--state, .watch-badge--new) ~ .watch-badge--watched { top: 36px; }
+/* Whom the person watches it with, on its Continue watching poster: a face and a name. Under a Leaving badge, which is as wide as the poster. */
+.watch-card__with {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 16px);
+  height: 22px;
+  padding: 0 8px 0 2px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--scrim) 72%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--t1);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.watch-card__with > img { flex: none; width: 18px; height: 18px; border-radius: 50%; }
+.watch-card__with-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.watch-card__poster > .watch-badge--leaving ~ .watch-card__with { top: 36px; }
 /* A caption of two parts is one line. Where both do not fit, the lines are laid out from the foot up
    and the one that shows is the tail; the lead is clipped and still read out. So it is inside a tail of two. */
 .watch-card__sub:has(> .watch-card__lead),
@@ -595,6 +623,8 @@
   .watch-badge { font-size: 10px; line-height: 1.2; padding: 3px 7px; border-radius: var(--r-md); max-width: calc(100% - 12px); }
   .watch-badge--leaving { --badge-pad: 3px 7px; --badge-r: var(--r-md); left: 6px; right: 6px; max-width: none; padding: 0; }
   .watch-badge--watched { right: 6px; gap: 4px; }
+  .watch-card__with { top: 6px; left: 6px; max-width: calc(100% - 12px); height: 20px; padding-right: 7px; font-size: 10px; }
+  .watch-card__with > img { width: 16px; height: 16px; }
   :is(.watch-badge--watched, .watch-badge--unwatched) > .ico { font-size: 12px; }
 }
 /* A state pill on a poster under about 120px, three across a phone, keeps its words clear of its

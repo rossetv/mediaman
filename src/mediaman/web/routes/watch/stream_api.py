@@ -1013,6 +1013,44 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     return watched
 
 
+def save_for_other(
+    stream: StreamInfo, username: str, position_s: float, played_s: float, *, joining: bool = False
+) -> None:
+    """Save where *stream*, another person's, is as *username*'s place too: they watch it together.
+
+    *stream* is as it was before its own person's place was saved. *joining*: they watch it from
+    now, so where it is becomes their place though nothing has played since. Their own stream of
+    the title, should they have one, is left as it is.
+    """
+    info = stream.info
+    conn = get_db()
+    row = get_progress(conn, username, [stream.rating_key]).get(stream.rating_key)
+    if row is not None:
+        # As for the stream's own person: nothing played since, and a mark, a mark taken back or
+        # a dismissal stands.
+        last = stream.saved_position_s
+        still = (
+            not joining
+            and played_s <= stream.saved_played_s
+            and last is not None
+            and abs(position_s - last) < _SAME_PLACE_SECONDS
+        )
+        if still or abs(position_s - row.position_s) < _SAME_PLACE_SECONDS:
+            return
+    save_progress(
+        conn,
+        username=username,
+        rating_key=stream.rating_key,
+        media_item_id=info.get("media_item_id"),
+        show_rating_key=info.get("show_rating_key"),
+        position_s=position_s,
+        duration_s=info.get("duration_s") or 0,
+        played_s=min(played_s, stream.elapsed_s + _PLAYED_SLACK_SECONDS),
+        now=now_utc(),
+        credits_s=info.get("credits_s"),
+    )
+
+
 def save_tv_place(
     username: str, stream: StreamInfo, position_s: float, played_s: float, finished: bool
 ) -> None:

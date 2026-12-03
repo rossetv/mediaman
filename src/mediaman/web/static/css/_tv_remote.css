@@ -188,6 +188,52 @@ html.has-tv-remote { overflow: hidden; }
 /* A chapter's name never takes a second line; the whole of it is still read out. */
 .tv-rem__say.is-one-line > [data-hint] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
+/* Whom its person watches it with, asked in the line's place for a few seconds: the two lie in one
+   cell, so that the card keeps its height as one gives way to the other. */
+.tv-rem__mid { display: grid; }
+.tv-rem__mid > * { grid-area: 1 / 1; min-width: 0; }
+.tv-rem__mid.has-with > .tv-rem__say { opacity: 0; }
+.tv-rem__with { display: flex; align-items: center; justify-content: center; gap: 6px 10px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.25; color: var(--t2); text-align: center; transition: opacity var(--dur-fast) var(--ease-out); animation: tv-rise var(--dur-slow) var(--ease-out); }
+.tv-rem__with[hidden] { display: none; }
+.tv-rem__with.is-leaving { animation: tv-sink var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
+.tv-rem__with.is-swap > * { animation: tv-rise var(--dur-slow) var(--ease-out); }
+.tv-rem:has(.player-bubble:not([hidden])) .tv-rem__with { opacity: 0; pointer-events: none; }
+/* The words take a second line before a button does: two fit the line's height. */
+.tv-rem__with > span { min-width: 0; text-wrap: balance; }
+/* More people than the line holds: it scrolls sideways, centred while they fit. */
+.tv-rem__with.is-many { justify-content: flex-start; margin-bottom: -4px; padding: 6px 16px 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.tv-rem__with.is-many::-webkit-scrollbar { display: none; }
+.tv-rem__with.is-many > * { flex: none; }
+.tv-rem__with.is-many > :first-child { margin-left: auto; }
+.tv-rem__with.is-many > :last-child { margin-right: auto; }
+.tv-rem__with > .tv-rem__act { margin-left: 0; }
+.tv-rem__with > .tv-rem__act + .tv-rem__act { margin-left: -6px; }
+/* One of the TV's people: their face, their name, and a ring that fills as they are ticked. */
+.tv-rem__who { position: relative; display: inline-flex; align-items: center; flex: none; gap: 7px; max-width: 100%; height: 34px; padding: 0 10px 0 4px; border-radius: var(--r-pill); background: var(--g-s4); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur) var(--ease-out); }
+.tv-rem__who::after { content: ""; position: absolute; inset: -5px -3px; }
+.tv-rem__who > img { flex: none; width: 26px; height: 26px; border-radius: 50%; }
+.tv-rem__who > img[hidden] { display: none; }
+.tv-rem__who > img[hidden] + span { margin-left: 8px; }
+.tv-rem__who > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-rem__who > i { flex: none; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--t3); background: transparent center / 14px no-repeat; transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out); }
+@media (hover: hover) {
+  .tv-rem__who:hover { background: var(--g-s5); }
+}
+.tv-rem__who:active { transform: scale(.96); }
+.tv-rem__who[aria-pressed="true"] { background: var(--rgba-accent-bg-hover); }
+.tv-rem__who[aria-pressed="true"] > i { border-color: transparent; background-color: var(--accent); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.4l2.6 2.6L12 5.4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); animation: tv-tick var(--dur-slow) var(--rem-spring); }
+/* The second of two answers: no more than words, so that the first reads as the one to press. */
+.tv-rem__act--quiet { margin-left: 0; background: none; color: var(--t2); }
+@media (hover: hover) {
+  .tv-rem__act--quiet:hover { background: var(--g-s3); }
+}
+.tv-rem__act:disabled { opacity: .5; pointer-events: none; }
+/* The round button that opens it: the face of whom it is watched with, ringed, once someone is. */
+.tv-rem__round--who > img { position: absolute; inset: 7px; width: 30px; height: 30px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); animation: tv-pop var(--dur-slow) var(--rem-spring); }
+.tv-rem__round--who > img[hidden] { display: none; }
+.tv-rem__round--who.is-on > .ico { visibility: hidden; }
+.tv-rem__round--who[aria-expanded="true"] { background: var(--g-s5); color: var(--t1); }
+
 /* The seek bar: larger than the player's, as it is the main thing on a remote. */
 .tv-rem__seek { padding-top: 2px; }
 .tv-rem .player-seek { height: 40px; }
@@ -422,7 +468,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   .tv-rem__title { display: block; font-size: 17px; white-space: nowrap; text-overflow: ellipsis; }
   .tv-rem__sub { margin-top: 0; font-size: 13px; }
   .tv-rem__mid { grid-area: mid; }
-  .tv-rem__say { justify-content: flex-start; text-align: left; }
+  .tv-rem__say, .tv-rem__with { justify-content: flex-start; text-align: left; }
   .tv-rem__seek { grid-area: seek; align-self: end; }
   .tv-rem__ctl { grid-area: ctl; align-self: center; }
   .tv-rem__skip-slot { height: 44px; padding: 0; }
@@ -719,8 +765,10 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 }
 /* Less motion: what comes and goes fades, and nothing moves, turns or springs. */
 @media (prefers-reduced-motion: reduce) {
-  .tv-rem__skip, .tv-rem__panel, .tv-mini, .tv-rem__ring { animation: tv-fade var(--dur-fast) var(--ease-out); }
+  .tv-rem__skip, .tv-rem__panel, .tv-mini, .tv-rem__ring, .tv-rem__with, .tv-rem__round--who > img { animation: tv-fade var(--dur-fast) var(--ease-out); }
   .tv-rem__skip.is-leaving, .tv-rem__panel.is-leaving, .tv-mini.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; }
+  .tv-rem__with.is-swap > *, .tv-rem__who[aria-pressed="true"] > i { animation: none; }
+  .tv-rem__who:active { transform: none; }
   .tv-rem__ring::after, .tv-rem__say-ico.is-spin, .tv-mini .player-btn-ring, .tv-rem .player-btn-ring, .tv-rem .player-seek-thumb.is-pending::after { animation: loading-pulse 1.6s ease-in-out infinite; }
   .tv-dot.is-warn, .tv-rem.is-load .tv-rem__art::after, .tv-rem__play.is-morph .ico, .tv-po .player-menu-item[aria-checked="true"] .player-menu-tick { animation: none; }
   .tv-rem__btn.is-pressed::after, .tv-rem__round.is-pressed::after { animation: none; }

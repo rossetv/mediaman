@@ -1777,6 +1777,26 @@ const HOME = {
       errors: t.errors,
     };
   },
+  // A title watched together says with whom on its card and in the hero: the face the TV has of
+  // the first of them, and the words alone where it has none or the picture fails.
+  async together() {
+    const answer = HOME_ROWS();
+    answer.hero = cardOf('c1', { progress: 0.4, together: { label: 'With nat', names: ['nat'] } });
+    answer.rows[0].items = [answer.hero, cardOf('c2', { progress: 0.75, together: { label: 'With zed +1', names: ['zed', 'nat'] } })];
+    const t = await homeOpened({ answer, script: "TV.people = { avatarOf: function (n) { return n === 'nat' ? '/a/nat.png' : null; } };" });
+    const mark = (n) => (n ? { text: n.textContent, face: n.querySelector('img') ? n.querySelector('img').src : null, plain: n.classList.contains('is-plain') } : null);
+    const cont = t.cardsIn(0);
+    const out = {
+      cards: cont.map((c) => mark(c.querySelector('.tvc-with'))),
+      labels: cont.map((c) => c.getAttribute('aria-label')),
+      hero: mark(t.find('.tvh-with')[0]), kick: t.text('.tvh-kick'),
+      marks: t.find('.tvc-with').length,
+    };
+    const broke = t.find('.tvc-with')[0]; if (broke && broke.querySelector('img')) broke.querySelector('img').onerror();
+    out.broken = mark(t.find('.tvc-with')[0]);
+    out.errors = t.errors;
+    return out;
+  },
   // The hero waits for the focus to rest before it changes.
   async hero() {
     const t = await homeOpened();

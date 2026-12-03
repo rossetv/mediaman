@@ -389,6 +389,7 @@
   window.MMTV.onPlayStart(function () { if (!opened) played = true; });
 
   TV.people = {
+    avatarOf: avatarOf,
     cold: function () {
       opened = true;
       if (seen) decide();

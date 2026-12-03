@@ -345,7 +345,18 @@ def _card(
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
         "state": _coming(state, done),
+        "together": _watched_with(held, raw.get("together")),
     }
+
+
+def _watched_with(held: repo.Tv, shared: Any) -> dict[str, Any] | None:
+    """Whom a card's person watches its title with, of this TV's people: the TV has their
+    pictures, and a play on it is theirs too. Those of another TV are not named on this one."""
+    if not isinstance(shared, dict):
+        return None
+    here = set(repo.people(get_db(), held.id))
+    names = [name for name in shared["names"] if name in here]
+    return {"label": pages.with_words(names)[0], "names": names} if names else None
 
 
 def _on_its_way(raws: Any) -> list[Any]:

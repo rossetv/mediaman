@@ -74,6 +74,7 @@ async function page(opts = {}) {
   const doc = makeDocument();
   if (opts.player) parse(doc, '<div id="player"></div>', doc.body);
   parse(doc, TEMPLATE, doc.body);
+  if (opts.me) doc.querySelector('#tv-mini').setAttribute('data-me', opts.me);
   doc.hidden = false;
   let clock = 1e12;
   let timers = [];
@@ -144,6 +145,14 @@ async function page(opts = {}) {
       if (api.then) api.then();
       throw new APIError(why, 409);
     }
+    // Who a play is watched with, as the server keeps it: its person's company, or the one who joins.
+    if (/\/together$/.test(url)) {
+      if (api.withHold) await new Promise((r) => { api.withHold.push(r); });
+      if (tv.play.mine === false) tv.play.joined = body.on;
+      else tv.play.together = (tv.play.together || []).filter((n) => n !== body.person).concat(body.on ? [body.person] : []);
+      return { tv: copy(tv), offer: !!api.offers && body.on };
+    }
+    if (/\/together\/copy$/.test(url)) return {};
     if (opts.sheet && /\/play$/.test(url)) {
       // As it begins there, it ends on the TV it was on.
       if (api.gives) Object.assign(api.tvs[0], { play: null, last: { ...aPlay(), reason: 'moved' } });
@@ -424,6 +433,230 @@ const SKIPS = {
 /* Moves recorded rather than run: each element's animations, with their keyframes, and a way to end
    them all. The bar and the card stand where they would on a laptop; what is moved reads as
    half-way where it is asked mid-move. */
+/* A play on a TV that nat shares with wil, the remote open: the line that asks whom it is watched
+   with, and the round button that shows it. */
+async function watching(play, more = {}) {
+  const p = await page({
+    me: 'nat',
+    tvs: [aTv({ people: ['nat', 'wil'], avatars: { nat: '/a/nat.png', wil: '/a/wil.png', sof: '/a/sof.png' }, ...more.tv,
+      play: aPlay({ mine: true, by: 'nat', asks: true, together: [], joined: false, ...play }) })],
+    ...more.page,
+  });
+  await p.open();
+  await p.pass(100);
+  p.row = () => {
+    const row = p.$('[data-with]');
+    if (row.hidden || row.classList.contains('is-leaving')) return null;
+    return {
+      text: row.querySelector('[data-with-text]').textContent,
+      chips: row.querySelectorAll('[data-with-who]').map((b) => [b.querySelector('span').textContent, b.getAttribute('aria-pressed'), b.querySelector('img').getAttribute('src')]),
+      acts: row.querySelectorAll('[data-with-copy]').map((b) => b.textContent),
+    };
+  };
+  p.who = () => {
+    const b = p.$('[data-who]');
+    return b.hidden ? null : { label: b.getAttribute('aria-label'), open: b.getAttribute('aria-expanded'), on: b.classList.contains('is-on'), face: p.$('[data-who-face]').hidden ? null : p.$('[data-who-face]').getAttribute('src') };
+  };
+  p.sub = () => p.$('[data-subtitle]').textContent;
+  p.asked = () => p.api.calls.filter((c) => c.method === 'POST' && /\/together/.test(c.url)).map((c) => [c.url, c.body]);
+  return p;
+}
+const WITH = {
+  // Asked of a play they started: once, and it goes by itself.
+  async asks() {
+    const p = await watching({});
+    const out = { row: p.row(), who: p.who(), sub: p.sub(), hidesTheLine: p.$('.tv-rem__mid').classList.contains('has-with') };
+    await p.pass(8000);
+    out.stillAt8s = !!p.row();
+    await p.pass(2000);
+    out.after = p.row();
+    out.whoAfter = p.who();
+    out.lineBack = !p.$('.tv-rem__mid').classList.contains('has-with');
+    await p.pass(30000);
+    out.later = p.row();
+    await p.press('[data-close]');
+    await p.pass(400);
+    await p.open();
+    await p.pass(400);
+    out.reopened = p.row();
+    out.sent = p.asked();
+    return out;
+  },
+  // Not asked: the next episode by itself, or a play it is too late to ask of.
+  async unasked() {
+    const p = await watching({ asks: false });
+    return { row: p.row(), who: p.who() };
+  },
+  // Nobody else is on the TV: nothing to ask, and no button for it.
+  async alone() {
+    const p = await watching({}, { tv: { people: ['nat'] } });
+    return { row: p.row(), who: p.who() };
+  },
+  // A press ticks at once, before the server has said so, and tells the server.
+  async tick() {
+    const p = await watching({}, { page: { withHold: [] } });
+    await p.press('[data-with-who="wil"]');
+    const out = { atOnce: p.row(), subAtOnce: p.sub(), sent: p.asked() };
+    // A second press while the first is out is not sent.
+    await p.press('[data-with-who="wil"]');
+    out.sentOnce = p.asked().length;
+    p.api.withHold.shift()();
+    await p.pass(100);
+    out.row = p.row();
+    out.who = p.who();
+    out.sub = p.sub();
+    await p.pass(8000);
+    out.stillAt8s = !!p.row();
+    await p.pass(2000);
+    out.after = p.row();
+    out.subAfter = p.sub();
+    out.whoAfter = p.who();
+    return out;
+  },
+  // Their earlier episodes are offered to whoever they have just ticked, once the tick was seen.
+  async offer(answer) {
+    const p = await watching({}, { page: { offers: true } });
+    await p.press('[data-with-who="wil"]');
+    await p.pass(200);
+    const out = { ticked: p.row() };
+    await p.pass(300);
+    out.offer = p.row();
+    // A press as the offer takes the button's place, as of a key held down, answers nothing.
+    await p.press('[data-with-copy="yes"]');
+    out.tooSoon = p.asked().length;
+    await p.pass(500);
+    await p.press('[data-with-copy="' + answer + '"]');
+    await p.pass(100);
+    out.after = p.row();
+    out.sent = p.asked();
+    out.toasts = p.toasts;
+    return out;
+  },
+  // The offer waits for its answer no longer than the line does.
+  async offerLeft() {
+    const p = await watching({}, { page: { offers: true } });
+    await p.press('[data-with-who="wil"]');
+    await p.pass(700);
+    const offered = !!p.row().acts.length;
+    await p.pass(10000);
+    return { offered, row: p.row(), sent: p.asked().length, sub: p.sub() };
+  },
+  // A title watched together before: they are ticked as it is asked, and a press unticks.
+  async sticky() {
+    const p = await watching({ together: ['wil'] });
+    const out = { row: p.row(), who: p.who(), sub: p.sub() };
+    await p.press('[data-with-who="wil"]');
+    await p.pass(100);
+    out.unticked = p.row();
+    out.sent = p.asked();
+    out.subAfter = p.sub();
+    out.whoAfter = p.who();
+    return out;
+  },
+  // Another's play: whether they watch it too is asked of them, and is theirs alone to say.
+  async join() {
+    const p = await watching({ mine: false, by: 'wil', asks: false });
+    const out = { row: p.row(), who: p.who(), sub: p.sub() };
+    await p.press('[data-with-who="nat"]');
+    await p.pass(100);
+    out.joined = p.row();
+    out.sent = p.asked();
+    out.subAfter = p.sub();
+    out.whoAfter = p.who();
+    return out;
+  },
+  // Asked once of a title: the next episode by itself does not ask whoever let the first go by.
+  async joinOnce() {
+    const p = await watching({ mine: false, by: 'wil', asks: false, show_ref: 'show-77' });
+    const first = !!p.row();
+    await p.pass(10000);
+    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, show_ref: 'show-77', mine: false, by: 'wil', asks: false, together: [], joined: false });
+    await p.pass(3000);
+    const next = p.row();
+    // Another title of theirs is asked of.
+    p.api.tvs[0].play = aPlay({ play_id: 'p3', rating_key: '7001', show_ref: 'show-78', mine: false, by: 'wil', asks: false, together: [], joined: false });
+    await p.pass(3000);
+    return { first, next, other: !!p.row(), who: p.who() };
+  },
+  // One they watch already is not asked of them again.
+  async joined() {
+    const p = await watching({ mine: false, by: 'wil', asks: false, joined: true });
+    return { row: p.row(), who: p.who(), sub: p.sub() };
+  },
+  // The round button shows the line and puts it away; the keyboard goes into it and holds it.
+  async button() {
+    const p = await watching({ asks: false });
+    await p.press('[data-who]', { detail: 1 });
+    const out = { opened: p.row(), who: p.who(), focusByPointer: p.doc.activeElement.getAttribute('data-with-who') };
+    await p.press('[data-who]', { detail: 1 });
+    await p.pass(400);
+    out.closed = p.row();
+    await p.press('[data-who]', { detail: 0 });
+    out.focus = p.doc.activeElement.getAttribute('data-with-who');
+    await p.pass(20000);
+    out.heldByKeyboard = !!p.row();
+    p.doc.activeElement.blur();
+    await p.pass(3000);
+    out.afterBlur = p.row();
+    return out;
+  },
+  // The next episode is another play: the line of the last goes, and who watches stays.
+  async nextPlay() {
+    const p = await watching({});
+    await p.press('[data-with-who="wil"]');
+    await p.pass(100);
+    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, mine: true, by: 'nat', asks: false, together: ['wil'], joined: false });
+    await p.pass(3000);
+    return { row: p.row(), sub: p.sub(), who: p.who() };
+  },
+  // A press the server refuses is undone and said.
+  async refused() {
+    const p = await watching({}, { page: { refuseNext: ['not_playing'] } });
+    await p.press('[data-with-who="wil"]');
+    await p.pass(100);
+    return { row: p.row(), sub: p.sub(), toasts: p.toasts };
+  },
+  // What went wrong is the line's to say: nothing is asked over it.
+  async overTrouble() {
+    const p = await watching({});
+    const before = !!p.row();
+    Object.assign(p.api.tvs[0], { on: false, lost_s: 30 });
+    await p.pass(3000);
+    const out = { before, lost: p.row(), line: p.line(), who: p.who() };
+    // Its button still shows it, over the trouble, to whoever asks for it.
+    await p.press('[data-who]', { detail: 1 });
+    await p.pass(3000);
+    out.byHand = !!p.row();
+    const failed = await watching({ state: 'failed', error: 'unplayable' });
+    out.failed = { row: failed.row(), who: failed.who() };
+    return out;
+  },
+  // More people than fit stay on one line, and those ticked are named in order.
+  async many() {
+    const p = await watching({}, { tv: { people: ['nat', 'wil', 'sof', 'max'] } });
+    const out = { many: p.$('[data-with]').classList.contains('is-many'), chips: p.row().chips.map((c) => c[0]) };
+    for (const who of ['wil', 'sof', 'max']) { await p.press('[data-with-who="' + who + '"]'); await p.pass(100); }
+    out.sub = p.sub();
+    out.who = p.who();
+    const two = await watching({ together: ['wil', 'sof'] }, { tv: { people: ['nat', 'wil', 'sof'] } });
+    out.two = two.sub();
+    const one = await watching({});
+    out.one = one.$('[data-with]').classList.contains('is-many');
+    return out;
+  },
+  // With less motion the line turns into the offer without a rise.
+  async still() {
+    const p = await watching({}, { page: { offers: true, still: true } });
+    await p.press('[data-with-who="wil"]');
+    await p.pass(700);
+    const out = { offer: p.row().acts, swap: p.$('[data-with]').classList.contains('is-swap') };
+    const moves = await watching({}, { page: { offers: true } });
+    await moves.press('[data-with-who="wil"]');
+    await moves.pass(700);
+    out.movesSwap = moves.$('[data-with]').classList.contains('is-swap');
+    return out;
+  },
+};
 const BAR = { left: 340, top: 822, width: 760, height: 62 };
 const CARD = { left: 450, top: 214, width: 540, height: 670 };
 function moving(p) {
@@ -698,6 +931,7 @@ const scenarios = {
     return out;
   },
   async skip(name) { return SKIPS[name](); },
+  async together(name, ...args) { return WITH[name](...args); },
   async idle() {
     const p = await page({ tvs: [aTv({ play: null })] });
     await p.pass(120000);

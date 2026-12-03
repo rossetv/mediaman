@@ -63,6 +63,13 @@
   var LOST_LINE_S = 15; // that a TV no longer heard is said to be reconnected to, before it is said not to answer
   var HINTED = 'mm.tv.hinted';
   var HINT_MS = 6000; // that the first remote says the TV carries on
+  var WITH_MS = 9000; // that the line asks whom it is watched with, from the last press on it
+  var WITH_HELD_MS = 2000; // and on, while the pointer or the keyboard is in it
+  var WITH_KEPT_MS = 4000; // that a press on it stands for what the server has not said yet
+  var WITH_ASKED = 'mm-tv-with'; // the play this page last asked it of by itself
+  var WITH_TICK_MS = 450; // that a tick is looked at before the line asks what follows from it
+  var WITH_SETTLE_MS = 400; // that an offer stands before a press answers it
+  var WITH_ASKED_MAX = 12;
   var FAILS = 2; // polls in a row before it is said
   /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
      this near the edge of an intro or the credits is cut on that edge. */
@@ -144,6 +151,7 @@
   var els = {
     title: $('[data-title]'), subtitle: $('[data-subtitle]'), hint: $('[data-hint]'), say: $('[data-say]'),
     sayIco: $('[data-say-ico]'), retry: $('[data-retry]'),
+    who: $('[data-who]'), whoFace: $('[data-who-face]'), withRow: $('[data-with]'),
     ring: $('[data-ring]'), mid: $('[data-mid]'), bottom: $('[data-bottom]'), top: $('[data-head]'), ctl: $('[data-ctl]'),
     seekRow: $('[data-seek-row]'), seek: $('[data-seek]'), played: $('[data-played]'), thumb: $('[data-thumb]'),
     marks: $('[data-marks]'), hover: $('[data-seek-hover]'), bubble: $('[data-bubble]'), sum: $('[data-sum]'),
@@ -321,6 +329,7 @@
     }
     if (!before || !p || before.play_id !== p.play_id) {
       wants = {};
+      withSet = {};
       line = [];
       endDrag(false);
       dropKeySeek();
@@ -1376,6 +1385,246 @@
     setHidden(els.retry, !s.retry);
   }
 
+  /* ── whom it is watched with ── */
+
+  var withRow = null; // the line that asks, while it shows: {play, offer, copying, shape, timer}
+  var withSet = {}; // by name: what a press set that the server has not said yet: {play, on, until, sent}
+  var withAsked = []; // what was asked already: a play of their own, or another's title
+  try { withAsked = (global.sessionStorage.getItem(WITH_ASKED) || '').split('\n').filter(Boolean); } catch (e) { /* asked again on the next page */ }
+  /* What is asked once: of their own play, each one; of another's, its title, so that the next
+     episode by itself does not ask again whoever let the first go by. */
+  function withKey(p) { return p.mine !== false ? p.play_id : 'of ' + (p.show_ref || p.rating_key); }
+
+  /* The TV's other people: whom a play on it can be watched with. */
+  function company() {
+    return tv && !isCast() && tv.people ? tv.people.filter(function (n) { return n !== me; }) : [];
+  }
+  function canWatchWith(p) { return !!p && !gone && !coming && p.state !== 'failed' && company().length > 0; }
+  function namesOf(list) { return list.length < 3 ? list.join(' and ') : list[0] + ' and ' + (list.length - 1) + ' others'; }
+  function faceOf(who) { return (tv && tv.avatars && tv.avatars[who]) || ''; }
+  /* Whether *who* watches the play with its person: as last pressed here, till the server says so. */
+  function withOn(p, who) {
+    var real = who === me ? !!p.joined : (p.together || []).indexOf(who) !== -1;
+    var set = withSet[who];
+    if (!set) return real;
+    if (set.play !== p.play_id || now() > set.until || set.sent && set.on === real) { delete withSet[who]; return real; }
+    return set.on;
+  }
+  /* Whom the one who looks watches the play with: its person's company, or its person. */
+  function watchedWith(p) {
+    if (p.mine === false) return withOn(p, me) ? [p.by] : [];
+    return company().filter(function (n) { return withOn(p, n); });
+  }
+
+  function holdWith(ms) {
+    if (!withRow) return;
+    clearTimeout(withRow.timer);
+    withRow.timer = setTimeout(function () {
+      if (!withRow) return;
+      // The keyboard in it holds it; a finger's press leaves no such focus on a phone's button.
+      var at = document.activeElement;
+      var held = withRow.copying || !!at && els.withRow.contains(at) && at.matches(':focus-visible');
+      if (held) holdWith(WITH_HELD_MS);
+      else closeWith();
+    }, ms || WITH_MS);
+  }
+  /* *byItself*: asked of a play once, wherever its remote is open. */
+  function openWith(p, byItself) {
+    withRow = { play: p.play_id, offer: null, offeredAt: 0, copying: false, shape: '', timer: null, heldAt: 0, plain: false };
+    if (byItself) {
+      withAsked = withAsked.filter(function (k) { return k !== withKey(p); }).concat(withKey(p)).slice(-WITH_ASKED_MAX);
+      try { global.sessionStorage.setItem(WITH_ASKED, withAsked.join('\n')); } catch (e) { /* asked again on the next page */ }
+    }
+    enter(els.withRow);
+    els.mid.classList.add('has-with');
+    els.say.inert = true;
+    holdWith();
+  }
+  function closeWith(atOnce) {
+    if (!withRow) return;
+    clearTimeout(withRow.timer);
+    withRow = null;
+    var held = els.withRow.contains(document.activeElement);
+    if (atOnce) { enter(els.withRow); els.withRow.hidden = true; } else leave(els.withRow);
+    els.mid.classList.remove('has-with');
+    els.say.inert = false;
+    attr(els.who, 'aria-expanded', 'false');
+    if (held && isOpen && !els.who.hidden) els.who.focus({ preventScroll: true });
+  }
+
+  function withChip(who) {
+    var chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'tv-rem__who';
+    chip.setAttribute('data-with-who', who);
+    var face = chip.appendChild(document.createElement('img'));
+    face.alt = '';
+    face.addEventListener('error', function () { face.hidden = true; });
+    chip.appendChild(document.createElement('span'));
+    chip.appendChild(document.createElement('i')).setAttribute('aria-hidden', 'true');
+    return chip;
+  }
+  function withAct(words, quiet, key) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tv-rem__act' + (quiet ? ' tv-rem__act--quiet' : '');
+    b.setAttribute('data-with-copy', key);
+    b.textContent = words;
+    return b;
+  }
+  /* The line's words and buttons: made anew only as what it is of changes, so that a tick is drawn
+     on the button pressed. */
+  function drawWith(p) {
+    var row = els.withRow;
+    var mine = p.mine !== false;
+    var people = mine ? company() : [me];
+    var shape = withRow.offer ? 'offer\n' + withRow.offer : ['ask', mine].concat(people).join('\n');
+    if (shape !== withRow.shape) {
+      var first = !withRow.shape;
+      // The keyboard stays in the line as what it holds changes.
+      var keyed = row.contains(document.activeElement);
+      withRow.shape = shape;
+      row.textContent = '';
+      row.appendChild(document.createElement('span')).setAttribute('data-with-text', '');
+      if (withRow.offer) {
+        row.appendChild(withAct('Copy', false, 'yes'));
+        row.appendChild(withAct('No', true, 'no'));
+      } else people.forEach(function (who) { row.appendChild(withChip(who)); });
+      // More people than the line holds are scrolled to: it stays one line.
+      row.classList.toggle('is-many', !withRow.offer && people.length > 1);
+      row.scrollLeft = 0;
+      if (keyed) row.querySelector('button').focus({ preventScroll: true });
+      // What it turns into rises in its place, as the line itself did.
+      if (!first && !calm()) {
+        row.classList.remove('is-swap');
+        void row.offsetWidth;
+        row.classList.add('is-swap');
+      }
+    }
+    var text = row.querySelector('[data-with-text]');
+    if (withRow.offer) {
+      MM.dom.setText(text, 'Copy your earlier episodes to ' + withRow.offer + '?');
+      MM.dom.qa('[data-with-copy]', row).forEach(function (b) { b.disabled = withRow.copying; });
+      return;
+    }
+    var any = false;
+    MM.dom.qa('[data-with-who]', row).forEach(function (chip) {
+      var who = chip.getAttribute('data-with-who');
+      var on = withOn(p, who);
+      any = any || on;
+      // Their own button says who they join, and once they have, whom they watch it with.
+      var shown = mine ? who : on ? p.by : me;
+      var face = chip.querySelector('img');
+      var src = faceOf(shown);
+      if (face.getAttribute('src') !== src) {
+        face.hidden = !src;
+        if (src) face.setAttribute('src', src);
+        else face.removeAttribute('src');
+      }
+      MM.dom.setText(chip.querySelector('span'), mine || on ? shown : 'Me too');
+      attr(chip, 'aria-pressed', String(on));
+    });
+    MM.dom.setText(text, any ? 'Watching with' : mine ? 'Watching with someone?' : p.by + ' is playing this. Watching too?');
+  }
+
+  function renderWith(p) {
+    var can = isOpen && canWatchWith(p);
+    setHidden(els.who, !can);
+    if (!can) { closeWith(true); return; }
+    // Why the play waits, or what went wrong, is the line's to say.
+    var said = sayFor(p);
+    var plain = !said.tone && !said.retry;
+    // It gives way to trouble that begins; opened over trouble by its button, it stays.
+    if (withRow && plain) withRow.plain = true;
+    if (withRow && (withRow.play !== p.play_id || !plain && withRow.plain)) closeWith();
+    var unasked = withAsked.indexOf(withKey(p)) === -1 && (p.mine !== false ? !!p.asks : !p.joined);
+    if (!withRow && plain && unasked && !menuOpen) openWith(p, true);
+    if (withRow) drawWith(p);
+    var them = watchedWith(p);
+    var face = them.length ? faceOf(them[0]) : '';
+    if (els.whoFace.getAttribute('src') !== face) {
+      if (face) els.whoFace.setAttribute('src', face);
+      else els.whoFace.removeAttribute('src');
+    }
+    setHidden(els.whoFace, !face);
+    els.who.classList.toggle('is-on', them.length > 0);
+    attr(els.who, 'aria-label', them.length ? 'Watching with ' + (p.mine === false ? p.by : namesOf(them)) + ', change' : 'Who’s watching');
+    attr(els.who, 'title', them.length ? 'Watching with ' + (p.mine === false ? p.by : namesOf(them)) : 'Who’s watching');
+    attr(els.who, 'aria-expanded', String(!!withRow));
+  }
+
+  /* The round button: the line that asks, shown or put away. *keyed*: by the keyboard, which goes
+     to the line's first button. */
+  function toggleWith(keyed) {
+    var p = play();
+    if (withRow) { closeWith(); return; }
+    if (!canWatchWith(p)) return;
+    openWith(p, false);
+    render();
+    var first = keyed && els.withRow.querySelector('button');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function setWith(who) {
+    var p = play();
+    if (!p || !tv || !withRow || withSet[who] && !withSet[who].sent) return;
+    var id = tv.id, playId = p.play_id, at = now();
+    var on = !withOn(p, who);
+    var set = withSet[who] = { play: playId, on: on, until: at + ANSWER_MS + WITH_KEPT_MS, sent: false };
+    holdWith();
+    render();
+    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/together', { play_id: playId, person: who, on: on }).then(function (data) {
+      set.sent = true;
+      set.until = now() + WITH_KEPT_MS;
+      if (data.tv && tv && tv.id === id) hear(data.tv, at);
+      render();
+      // Their own earlier episodes, offered to whoever they have just said watches it too: once
+      // the tick has been seen.
+      if (data.offer) setTimeout(function () {
+        if (!withRow || withRow.play !== playId || withRow.offer) return;
+        withRow.offer = who;
+        withRow.offeredAt = now();
+        holdWith();
+        render();
+      }, Math.max(0, WITH_TICK_MS - (now() - at)));
+    }, function (err) {
+      if (withSet[who] === set) delete withSet[who];
+      render();
+      refuse(err);
+    });
+  }
+
+  function copyWith(yes) {
+    var p = play();
+    var who = withRow && withRow.offer;
+    // A key held down on the button the offer took the place of answers nothing.
+    if (!who || withRow.copying || now() - withRow.offeredAt < WITH_SETTLE_MS) return;
+    function back() {
+      if (!withRow) return;
+      withRow.offer = null;
+      withRow.copying = false;
+      holdWith();
+      render();
+    }
+    if (!yes || !p || !tv) { back(); return; }
+    withRow.copying = true;
+    render();
+    MM.api.post(LIST + '/' + encodeURIComponent(tv.id) + '/together/copy', { play_id: p.play_id, person: who }).then(function () {
+      back();
+      say('Marked your earlier episodes as watched for ' + who + '.');
+    }, function (err) {
+      back();
+      refuse(err);
+    });
+  }
+
+  // A mouse moving over the line keeps it; one left lying on it does not.
+  els.withRow.addEventListener('pointermove', function (e) {
+    if (!withRow || e.pointerType !== 'mouse' || now() - withRow.heldAt < 1000) return;
+    withRow.heldAt = now();
+    holdWith();
+  });
+
   var playIcon = '';
   function renderRemote(p) {
     var what = about();
@@ -1384,9 +1633,10 @@
     var loading = coming || !bad && !!p && isLoading(p);
     MM.dom.setText(els.title, what.title);
     attr(els.title, 'title', what.title || '');
-    // Another person's play says whose it is.
+    // Another person's play says whose it is; one watched together, with whom.
+    var withThem = p && what === p ? watchedWith(p) : [];
     var sub = [episode(what) ? code(what, ' · ') + (what.episode_title ? ' · ' + what.episode_title : '') : what.year ? String(what.year) : '',
-      what.mine === false && what.by ? what.by + '’s' : ''].filter(Boolean).join(' · ');
+      what.mine === false && what.by ? what.by + '’s' + (withThem.length ? ', with you' : '') : withThem.length ? 'with ' + namesOf(withThem) : ''].filter(Boolean).join(' · ');
     MM.dom.setText(els.subtitle, sub);
     setHidden(els.subtitle, !sub);
     setHidden(els.keysEp, !episode(what));
@@ -1396,6 +1646,7 @@
     root.classList.toggle('is-paused', !bad && !!p && (isPaused() || p.state === 'still'));
     setHidden(els.ring, !(loading || !bad && !!p && p.state === 'buffering'));
     renderSay(p);
+    renderWith(p);
 
     // Where it plays, and whether it answers.
     var theirs = !!p && p.mine === false;
@@ -2568,6 +2819,9 @@
     else if (hit('[data-next]')) stepTo(1);
     else if (hit('[data-skip]')) skipOn();
     else if (hit('[data-retry]')) { if (retryFn) retryFn(); }
+    else if (hit('[data-who]')) toggleWith(!e.detail);
+    else if (hit('[data-with-who]')) setWith(hit('[data-with-who]').getAttribute('data-with-who'));
+    else if (hit('[data-with-copy]')) copyWith(hit('[data-with-copy]').getAttribute('data-with-copy') === 'yes');
     else if (hit('[data-play-on]')) choose();
     else if (hit('[data-bring]')) bring();
     else if (hit('[data-stop]')) stop();
@@ -3148,6 +3402,7 @@
     asks = false;
     leave(els.card);
     els.ctl.classList.remove('has-panel');
+    closeWith(true);
     hintNow = false;
     reach();
     document.documentElement.classList.remove('has-tv-remote');
