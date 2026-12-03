@@ -101,6 +101,11 @@ def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_come
     assert (out["shown"], out["after"]) == ("", "")
 
 
+def test_the_wait_for_plex_stays_on_screen_through_restarts_that_play_a_moment() -> None:
+    out = _run("cutSteady")
+    assert out["first"] == 0 and out["offs"] == 0
+
+
 @pytest.mark.parametrize("when", ["shown", "frozen"])
 def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_not_kept(
     when,

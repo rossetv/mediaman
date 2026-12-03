@@ -1539,7 +1539,7 @@
     netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
     // mediaman answers as its stream stops: it is Plex that stopped sending it.
-    if (netBroke && !cutAt && begunOf === play.play_id) cutAt = now();
+    if (netBroke && !cutAt && !away && begunOf === play.play_id) cutAt = now();
     if (breaks > 2 && netBroke && (tries < 2 || waitWhy)) {
       tries += 1;
       place = from;
@@ -1721,7 +1721,7 @@
       if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
-      if (cutAt && counted - countedAtLoad > CUT_OVER_S) cutAt = 0;
+      if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = 0; show(); }
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }
@@ -2479,6 +2479,8 @@
       var lost = (breaks && netBroke && begunOf === play.play_id) || cutAt;
       if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
+      // A restart that plays what it holds for a moment is still the wait for Plex: no blink of the film.
+      if (cutAt) return 'buf';
       if (stalled && (faltering() || shown === 'buf') && !landingQuiet()) return 'buf';
       return upCard && upCard.play === play.play_id ? 'credits' : 'play';
     }
@@ -2612,14 +2614,17 @@
   /* The wait's pill stands in the corner of the controls' title: the title shows only once the
      pill has gone. */
   var pillGone = 0;          // when the pill is off the screen, Infinity while it shows
+  var cornerTimer = null;
   function corner() {
+    clearTimeout(cornerTimer);
+    cornerTimer = null;
     var top = document.getElementById('tp');
     if (!top) return;
     var clear = now() >= pillGone;
     // Gone at once, as a title drawn anew would otherwise fade from where the pill is; back with a fade.
     top.style.transition = clear && !calm() ? 'opacity .25s cubic-bezier(.2, .8, .2, 1)' : 'none';
     top.style.opacity = clear ? '' : '0';
-    if (!clear && pillGone !== Infinity) setTimeout(corner, pillGone - now());
+    if (!clear && pillGone !== Infinity) cornerTimer = setTimeout(corner, pillGone - now());
   }
   function still() {
     var frame = document.getElementById('fr');

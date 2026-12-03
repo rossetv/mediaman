@@ -3496,6 +3496,39 @@ const scenarios = {
     await t.step(4000);
     return { says: t.says(), pill: t.text('nw'), top: (t.style('tp') || {}).opacity };
   },
+  // A film the TV plays itself whose stream Plex stops sending: each load of it fails a moment
+  // after it is described, through the TV's restarts by itself. The pill, every 40 ms.
+  async cutSteady() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    let plays = 1;
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = () => { t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4', start_s: 100 }); return { ok: true }; };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    fail();
+    const seen = [];
+    let at = 0;
+    // Twelve seconds: before the TV gives up on it.
+    for (let i = 0; i < 300; i += 1) {
+      // Each load plays what it holds for a moment, then stops at the segment Plex fails.
+      if (at % 2000 === 0) { t.video.error = null; t.video.stuck = t.video.paused = false; t.video.fire('loadedmetadata'); t.video.fire('playing'); }
+      if (at % 2000 === 480) t.video.stuck = true;
+      if (at % 2000 === 1000) fail();
+      await t.step(40);
+      at += 40;
+      seen.push(t.node('nw').className);
+    }
+    const first = seen.indexOf('nw on');
+    const offs = seen.slice(first).filter((c, i, all) => i > 0 && c !== 'nw on' && all[i - 1] === 'nw on').length;
+    return { first, offs, asks: t.paths('ask').length, says: t.says() };
+  },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     t.answers.poll = () => ready({ play: t.now });
