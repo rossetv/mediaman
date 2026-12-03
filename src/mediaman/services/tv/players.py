@@ -654,8 +654,16 @@ class Players:
                 raise Stale("something else plays")
             if after is not None and (tv.play is not None or tv.last_id != after):
                 raise Stale("something has started since")
-            if tv.play is not None:
-                was = tv.play
+            # A start again from where what it replaces had got to is there already: should it never
+            # load, a stop or a TV gone quiet still leaves that place.
+            was = tv.play
+            play.placed = (
+                was is not None
+                and was.rating_key == play.rating_key
+                and (was.placed or was.sought is not None)
+                and play.start_s == was.place_s
+            )
+            if was is not None:
                 if was.rating_key == play.rating_key:
                     play.played_s = max(play.played_s, was.played_s)
                 if was.user == play.user:
