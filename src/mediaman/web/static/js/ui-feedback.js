@@ -230,7 +230,8 @@
     // At most three at once, two on a phone, and never a stack taller than the
     // host's height budget. The new toast always stays. Plain toasts go first,
     // then older errors, and only then (on a phone, short of room) the oldest with an action;
-    // on a phone the newest error stays.
+    // on a phone the newest error stays, and a plain toast
+    // with no plain one before it gives way rather than an action.
     var phone = window.matchMedia('(max-width: 600px), (max-height: 420px)').matches;
     var most = phone ? 2 : 3;
     var live = function () {
@@ -263,6 +264,7 @@
         var victim =
           spare.filter(function (c) { return !is(c, 'ui-toast--error') && !is(c, 'ui-toast--action'); })[0] ||
           spare.filter(function (c) { return is(c, 'ui-toast--error'); })[0] ||
+          (crowded && !is(node, 'ui-toast--error') && !is(node, 'ui-toast--action') && !is(node, 'ui-toast--stay') && node) ||
           (crowded && spare.filter(unfocused)[0]);
         if (!victim) break;
         dismissToast(victim);
