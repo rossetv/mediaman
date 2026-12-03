@@ -490,6 +490,18 @@ def test_a_show_plex_does_not_answer_for_offers_try_again_focused_which_reads_it
 
 
 @pytest.mark.parametrize(
+    ("error", "words"),
+    [("gone", "not in the library any more"), ("not_set_up", "Plex isn’t set up yet")],
+)
+def test_a_show_plex_no_longer_has_or_is_not_set_up_for_says_so_with_no_try_again(
+    error: str, words: str
+) -> None:
+    out = _title("plexRefused", error)
+    assert words in out["note"] and "Try again" not in out["buttons"]
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
     ("how", "said"), [("none", "did not answer"), ("started", ""), ("raced", "")]
 )
 def test_a_play_the_tv_never_starts_says_so_once_its_buttons_are_free_again(how, said) -> None:

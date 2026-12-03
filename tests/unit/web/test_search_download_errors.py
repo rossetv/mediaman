@@ -90,6 +90,16 @@ def test_arr_error_in_tvdb_lookup_is_a_plain_502(conn):
     assert b"secret internal detail" not in resp.body
 
 
+def test_a_show_with_no_tvdb_id_is_refused_in_a_full_sentence(conn):
+    sonarr = MagicMock()
+    sonarr.lookup_series_by_tmdb.return_value = {"title": "Show"}
+    body = MagicMock(tmdb_id=5, title="Show")
+    with patch(f"{_MODULE}.build_sonarr_from_db", return_value=sonarr):
+        resp = dl._submit_tv(conn, "k", body, None, "admin")
+    assert resp.status_code == 422
+    assert b"There\xe2\x80\x99s no TVDB id for this show." in resp.body
+
+
 def test_arr_error_in_tracked_check_is_a_plain_503(conn):
     sonarr = MagicMock()
     sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 10}

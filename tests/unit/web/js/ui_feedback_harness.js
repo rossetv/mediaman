@@ -275,6 +275,9 @@ const onPhone = () => ({
   phoneUndo: stays(['1 Undo', '2 Undo', '3 Undo'], true),
   undoStays: stays(['1 Undo', 'a', 'b'], true),
   errorStays: stays(['1 Undo', 'Error', '2 Undo'], true),
+  errorUndoUndo: stays(['Error', '1 Undo', '2 Undo'], true),
+  undoErrorPlain: stays(['1 Undo', 'Error', 'a'], true),
+  undoOverError: stays(['a', 'Error', '1 Undo', 'Error'], true),
   errorLast: stays(['Error', 'a', 'b'], true),
   errorOverUndo: stays(['Error', '1 Undo', 'a'], true),
 });

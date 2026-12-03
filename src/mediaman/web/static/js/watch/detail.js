@@ -3133,12 +3133,17 @@
 
   /* Why seasons were not asked for: a viewer is not told which service failed. */
   function failedAsking(err) {
-    var plain = core.viewerRefusal(err);
-    return plain ? 'Couldn’t add those. ' + plain : MM.api.messageOf(err, 'That didn’t work.');
+    var why = core.viewerRefusal(err) || MM.api.messageOf(err, '');
+    return 'Couldn’t add those.' + (why ? ' ' + why : '');
   }
 
-  /* The Arr refused the request itself: asking the same again would be refused again. */
-  function refusedOutright(err) { return !!(err && err.data && err.data.retry === false); }
+  /* The Arr refused the request itself, or the server answered 4xx (a 429 aside): asking the same
+     again would be refused again. */
+  function refusedOutright(err) {
+    if (!err) return false;
+    if (err.data && err.data.retry === false) return true;
+    return err.status >= 400 && err.status < 500 && err.status !== 429;
+  }
 
   /* What came of asking for *numbers*: each season's own result, or, without one, *ok* for all.
      *final*: the refusal would come again, so it is not offered again. */

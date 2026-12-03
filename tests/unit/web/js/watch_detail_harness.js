@@ -1970,6 +1970,23 @@ const scenarios = {
     return { again: await run(true), final: await run(false) };
   },
 
+  // A 4xx other than 429 is the server's final word: its sentence stays and no Try again is offered; a 429 can be retried.
+  async seasonsRefusedByStatus() {
+    const out = {};
+    for (const status of [404, 422, 429]) {
+      const err = new APIError(status, 'refused', 'Not that one.');
+      const p = load({ routes: { '/api/watch/title/tmdb-tv-90': asked('tmdb-tv-90', {}) }, posted: { '/api/search/download': err } });
+      p.run();
+      p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
+      await settle();
+      click(p.doc, p.q('.season-chip[data-season="4"]'));
+      click(p.doc, p.q('[data-ttl-act="ask-seasons"]'));
+      await settle();
+      out[status] = { said: p.text('.season-pick__out'), retry: !!p.q('[data-ttl-act="ask-again"]') };
+    }
+    return out;
+  },
+
   // A viewer whose add is refused for good is told so, and is offered no try again.
   async downloadRefusedForViewer() {
     const refused = new APIError(502, 'arr_failed', "Radarr didn't take it.");

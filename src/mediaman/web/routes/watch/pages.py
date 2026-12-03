@@ -1452,8 +1452,8 @@ def _episode_row(
         "number": episode.index,
         "title": episode.title,
         "minutes": _minutes(episode.duration_s),
-        # A still drawn at most 176 px wide.
-        "thumb_url": f"/api/watch/thumb/{episode.rating_key}?w=360",
+        # A still drawn at most 176 px wide; none where Plex has none, which would only be a 404.
+        "thumb_url": f"/api/watch/thumb/{episode.rating_key}?w=360" if episode.thumb else None,
         "key": episode.rating_key,
         "state": state,
         "watched": seen,
