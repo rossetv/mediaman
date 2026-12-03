@@ -68,7 +68,7 @@ const scenarios = {
   // Radarr never answers: the asks stop after a few, and Download is offered with a line saying why it waited.
   async arrSilent() {
     let asks = 0;
-    const p = load({ routes: { ['/api/watch/title/' + REF]: () => { asks++; return Promise.resolve(JSON.parse(JSON.stringify(withDownload({ state: null, answered: false })))); } },
+    const p = load({ admin: true, routes: { ['/api/watch/title/' + REF]: () => { asks++; return Promise.resolve(JSON.parse(JSON.stringify(withDownload({ state: null, answered: false })))); } },
       posted: { '/api/search/download': new APIError(502, 'arr_failed', 'Radarr did not answer') } });
     p.run();
     await openCard(p, REF);
