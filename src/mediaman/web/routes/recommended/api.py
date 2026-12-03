@@ -172,7 +172,7 @@ def _add_rec_to_radarr(
     """
     client = build_radarr_from_db(conn, secret_key)
     if not client:
-        return respond_failure("Downloads aren’t set up for movies", status=200)
+        return respond_failure("Downloads aren’t set up for movies.", status=200)
     tmdb_id = row.tmdb_id
     if not tmdb_id:
         return respond_failure("No TMDB ID for this movie", status=200)
@@ -194,7 +194,7 @@ def _add_rec_to_radarr(
         return _already_there(row)
     if outcome == "bad_entry":
         return respond_failure(
-            "The download service has this movie, but not in a way that can be used", status=502
+            "The download service has this movie, but not in a way that can be used.", status=502
         )
     logger.info("Added movie '%s' (tmdb:%s) to Radarr", safe_title, tmdb_id)
     with conn:
@@ -236,14 +236,14 @@ def _add_rec_to_sonarr(
     """
     client = build_sonarr_from_db(conn, secret_key)
     if not client:
-        return respond_failure("Downloads aren’t set up for shows", status=200)
+        return respond_failure("Downloads aren’t set up for shows.", status=200)
     tmdb_id = row.tmdb_id
     if not tmdb_id:
         return respond_failure("No TMDB ID for this show", status=200)
     safe_title = _sanitise_title(row.title)
     results = client.lookup_by_tmdb_id(tmdb_id, endpoint="/api/v3/series/lookup")
     if not results:
-        return respond_failure("The download service doesn’t know this show", status=200)
+        return respond_failure("The download service doesn’t know this show.", status=200)
     # Filter for the entry whose tmdbId matches the requested id — Sonarr may
     # return results in a different order on different instances.
     matched = next(
