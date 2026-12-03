@@ -176,7 +176,7 @@ def test_a_link_that_cannot_work_again_offers_no_retry(answers: dict) -> None:
     for answer, said in (
         ("Token expired or invalid", "This link does not work any more."),
         ("This download link has already been used", "been used already"),
-        ("The download service doesn’t know this show", "Ask whoever sent you this link."),
+        ("The download service doesn’t know this show.", "Ask whoever sent you this link."),
         ("No TVDB ID found for this series", "Ask whoever sent you this link."),
     ):
         seen = answers[answer]

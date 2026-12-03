@@ -416,7 +416,7 @@ def _submit_to_sonarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
         results = client.lookup_by_tmdb_id(tmdb_id, endpoint="/api/v3/series/lookup")
         if not results:
             _unmark_token_used(token)
-            return respond_failure("The download service doesn’t know this show", status=404)
+            return respond_failure("The download service doesn’t know this show.", status=404)
         tvdb_id = results[0].get("tvdbId")
         if not tvdb_id:
             _unmark_token_used(token)
