@@ -42,6 +42,11 @@ def test_a_busy_tv_asks_before_stopping_what_plays_and_plays_only_when_told() ->
     assert kept["dialog"] is None
 
 
+def test_a_film_several_watch_together_is_said_to_play_for_them_all() -> None:
+    assert "is playing for bob and amy." in _run("titleBusy", "Cancel|amy")["asked"]
+    assert "is playing for bob and 2 others." in _run("titleBusy", "Cancel|amy,cat")["asked"]
+
+
 def test_home_and_a_title_ask_the_same_before_stopping_a_film_with_cancel_first() -> None:
     out = _run("busyDialogs")
     assert out["home"] == out["title"]

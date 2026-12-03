@@ -106,6 +106,8 @@
   };
 
   TV.esc = window.MMTV && window.MMTV.esc;
+  /* Several people as one: two are both named, more are counted. */
+  TV.namesOf = function (list) { return list.length < 3 ? list.join(' and ') : list[0] + ' and ' + (list.length - 1) + ' others'; };
 
   /* ── the page's own check of its load, told to mediaman once ── */
 
@@ -482,7 +484,7 @@
   TV.stopFirst = function (got, play) {
     TV.dialog({
       title: 'Stop what is playing?',
-      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
+      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by ? TV.namesOf([got.by].concat(got.together || [])) : 'someone else') + '. Stop it and play this?',
       buttons: [{ label: 'Cancel' }, { label: 'Play this', go: play }],
     });
   };
