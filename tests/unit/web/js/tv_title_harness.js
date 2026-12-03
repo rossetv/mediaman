@@ -324,6 +324,11 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // A library show Plex has no answer for that a second ask can change: `error` is its plex_error.
+  async plexRefused(error) {
+    const t = await titled('show-5', { 'app/title/show-5': SHOW({ play: null, plex_error: error, seasons: [], episodes: [], cast: [] }) });
+    return { buttons: t.labels(), note: t.note(), errors: t.errors };
+  },
   // A film with nothing under its buttons (`how` 'bare'), or with its cast ('cast').
   async bare(how) {
     const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(how === 'bare' ? { cast: [] } : {}) });
