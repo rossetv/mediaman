@@ -2576,6 +2576,15 @@
     var frame = document.getElementById('fr');
     clearTimeout(waitTimer);
     if (name === 'buf') {
+      // A restart that plays again shows its film at once: only the pill stays, till it has played a while.
+      var flowing = cutAt && ready && !stalled;
+      if (flowing) {
+        if (frame && frame.className === 'on') frame.className = '';
+        var dark = document.getElementById('wl');
+        if (dark) dark.className = 'wl';
+        tellPill(pill, waitWords(), 'nw on');
+        return;
+      }
       if (shown !== 'buf') {
         waitFrom = now();
         // A skip's black is held: a still would be of what it jumped from.
