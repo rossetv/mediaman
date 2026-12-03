@@ -31,6 +31,11 @@
   var PUT_AGAIN_MS = 1500;
   var GIVE_UP_MS = 4000;
   var BROKEN_MS = 45000;
+  var PILL_OUT_MS = 600;     // as long as tv.css's fade of the wait's pill
+  var CUT_GAP_MS = 5000;     // a film Plex stopped sending is started again at once, then this later, then twice as long,
+  var CUT_GAP_MAX_MS = 30000; // up to this: well inside mediaman's limit on what a TV asks
+  var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
+  var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
@@ -499,8 +504,11 @@
     polling = true;
     polledAt = now();
     pollsSent += 1;
+    var sentAt = polledAt;
     send('poll', token, data, 10000, function (status, got, retry) {
       polling = false;
+      if (status === 200 && cutSeen && sentAt >= cutSeen) { cutAt = cutSeen; cutSeen = 0; }
+      else if (status !== 200 && status !== 429) cutAt = cutSeen = 0;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
       // A mediaman rolled back to before the poll took `held` refuses it: refused twice in a row,
@@ -626,12 +634,12 @@
   }
 
   /* A film stopped through a long wait while mediaman could not be told: mediaman is told where it got to, and that it stopped, once it answers. */
-  var letGo = null;          // {id, report, held, asking}
+  var letGo = null;          // {id, report, held, asking, play}
 
   function letItGo() {
     var at = null;
-    if (loaded === play.play_id) try { at = report(); at.state = 'paused'; } catch (e) { at = null; }
-    letGo = { id: play.play_id, report: at, held: false, asking: false };
+    if (loaded === play.play_id || cutAt) try { at = report(); at.state = 'paused'; } catch (e) { at = null; }
+    letGo = { id: play.play_id, report: at, held: false, asking: false, play: play };
     play = null;
     unload();
     pickingUp = false;
@@ -651,7 +659,10 @@
       mine.asking = true;
       send('ask', token, { play_id: mine.id, what: 'stop' }, 10000, function (status) {
         mine.asking = false;
-        if (status === 200) tell();
+        if (status !== 200) return;
+        tell();
+        // Stopped where mediaman was told it got to: a title beneath shows that place.
+        hook('end', mine.play);
       });
     }
     got.play = got.resume = null;
@@ -760,6 +771,9 @@
     var was = play;
     play = next;
     if (!next) {
+      cutAt = cutSeen = cutTries = 0;
+      clearTimeout(againTimer);
+      againTimer = null;
       if (was) {
         unload(); dropLettered();
         if (mode !== 'conn' && mode !== 'code' && mode !== 'taken') mode = 'idle';
@@ -777,6 +791,7 @@
     if (!was) cameFrom(next);
     if (!was || was.play_id !== next.play_id) {
       if (!was || was.play_id !== retryOf || was.rating_key !== next.rating_key) retriesOver();
+      if (!was || was.rating_key !== next.rating_key) { cutAt = cutSeen = cutTries = 0; clearTimeout(againTimer); againTimer = null; }
       unload();
       rouse();
       asked = null;
@@ -860,8 +875,14 @@
     }
     var wish = { play_id: id, what: what };
     if (what === 'again') wish.paused = Boolean(byItself) && !wanted;
+    // Where it stopped, which the last poll may be seconds behind: the place the title then offers.
+    // With nothing loaded, as Plex is waited for, it is the place kept.
+    if (stop && play.url) try { wish.report = report(); wish.report.state = 'paused'; } catch (e) { /* Nothing to report. */ }
     if (convertedOf === id) wish.decodes = decodes();
-    send('ask', token, wish, stop ? 10000 : ASK_MS, function (status, got) {
+    var wait = stop ? 10000 : ASK_MS;
+    send('ask', token, wish, wait, function answered(status, got) {
+      // A mediaman rolled back to before a Stop said where it stopped refuses that: asked again without.
+      if (status === 422 && wish.report) { delete wish.report; send('ask', token, wish, wait, answered); return; }
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
@@ -1085,8 +1106,9 @@
     var code = video.error && video.error.code;
     if (code === 3) return true;
     // A native player says the same of segments that stopped coming: a format that played here, as
-    // it waited, or before a break, or with its picture shown, was refused for its network.
-    var played = stalled || breaks || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0);
+    // it waited, or before a break, or before Plex stopped sending it, or with its picture shown,
+    // was refused for its network.
+    var played = stalled || breaks || cutAt || (video.getVideoPlaybackQuality && video.getVideoPlaybackQuality().totalVideoFrames > 0);
     return code === 4 && (ready || described === loaded) && !played;
   }
 
@@ -1271,6 +1293,13 @@
   video.addEventListener('seeking', askCues);
   video.addEventListener('loadedmetadata', placeCues);
 
+  /* Whether the browser holds more of the film past where it stands. */
+  function ahead() {
+    var held = video.buffered, at = video.currentTime;
+    if (!held || typeof held.length !== 'number') return false;
+    for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return true;
+    return false;
+  }
   /* Whether the video holds nothing past where it stands: what froze it is what has not come. */
   function starved() {
     var held = video.buffered, at = video.currentTime;
@@ -1280,6 +1309,7 @@
   }
 
   function unload() {
+    heldOut = false;
     landed();
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = false;
@@ -1507,7 +1537,7 @@
       volume: video.volume, muted: Boolean(video.muted), can_volume: canVolume,
     };
     if (overAt !== null && ranOut === play.play_id) out.counted = true;
-    if (broken && cutOffOf === play.play_id) out.error = begunOf === play.play_id ? 'cut_off' : 'not_coming';
+    if (broken && cutOffOf === play.play_id) out.error = begunOf === play.play_id || cutAt ? 'cut_off' : 'not_coming';
     return out;
   }
 
@@ -1520,12 +1550,41 @@
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
   var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
+  var cutAt = 0;             // when Plex stopped sending a film that had played, through its starts again by itself
+  var cutSeen = 0;           // when such a film's stream stopped, till a poll sent since says mediaman answers
+  var heldOut = false;       // a stream that stopped coming, played on to the end of what the TV holds of it
+  var againTimer = null;     // the next start again of a film Plex stopped sending
+  var cutTries = 0;          // of those, so far
+  var cutAskedAt = 0;        // when the last of them was asked for
   function broke(decoded) {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
+    // What it holds yet is played first, while it plays: the break is taken where that runs out.
+    if (!decoded && ready && wanted && !stalled && ahead()) { heldOut = true; return; }
+    heldOut = false;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
     netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
+    // Plex's, once a poll sent since then is answered: with mediaman out of reach, it is not.
+    if (netBroke && !cutAt && !cutSeen && !away && begunOf === play.play_id) { cutSeen = now(); tell(); }
+    // Plex's, it is tried again till the wait for it is given up on, each try further apart.
+    if (breaks > 2 && netBroke && cutAt) {
+      if (againTimer) return;
+      var id = play.play_id;
+      var tryAgain = function () {
+        againTimer = null;
+        if (!play || play.play_id !== id || broken || !cutAt) return;
+        cutTries += 1;
+        cutAskedAt = movedAt = now();
+        waitAsk = id;
+        ask('again', true);
+      };
+      place = from;
+      var wait = cutTries ? cutAskedAt + Math.min(CUT_GAP_MAX_MS, CUT_GAP_MS * Math.pow(2, cutTries - 1)) - now() : 0;
+      if (wait > 0) againTimer = setTimeout(tryAgain, wait);
+      else tryAgain();
+      return;
+    }
     if (breaks > 2 && netBroke && (tries < 2 || waitWhy)) {
       tries += 1;
       place = from;
@@ -1548,6 +1607,8 @@
     there = false;
     stalled = true;
     reloadDue = true;
+    // Whatever it holds past here is not played on behind the wait's still: it starts again from here.
+    try { video.pause(); } catch (e) { /* Nothing plays. */ }
     falteredAt = now();
     show();
   }
@@ -1650,6 +1711,15 @@
   function tick() {
     var at = now(), since = Math.min(2000, Math.max(0, at - lastTick));
     lastTick = at;
+    // hls.js asks for a segment again for half a minute before it gives up, and each start again
+    // by itself has three of those: past this long, the film is said to have stopped coming.
+    if (cutAt && play && loaded === play.play_id && !broken && asked !== play.play_id && at - cutAt > CUT_MS) {
+      broken = true;
+      cutOffOf = play.play_id;
+      tell();
+      show();
+    }
+    if (heldOut && loaded && (stalled || !ahead())) broke(false);
     if (loaded && overAt === null && !broken && !reloadDue) {
       var time = video.currentTime;
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
@@ -1698,6 +1768,8 @@
       // A minute played since the stream was last loaded anew forgives the breaks before it.
       if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
+      // A restart that plays a moment and fails again is the same wait for Plex.
+      if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }
@@ -2452,9 +2524,11 @@
       if (state === 'upnext') return 'next';
       if (state === 'still' || state === 'ended') return state;
       if (broken || overAt !== null) return 'soon';
-      var lost = breaks && netBroke && begunOf === play.play_id;
+      var lost = (breaks && netBroke && begunOf === play.play_id) || cutAt;
       if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
+      // The wait for Plex holds its page till the film has played a while: no flip with the controls.
+      if (cutAt) return 'buf';
       if (stalled && (faltering() || shown === 'buf') && !landingQuiet()) return 'buf';
       return upCard && upCard.play === play.play_id ? 'credits' : 'play';
     }
@@ -2510,6 +2584,7 @@
       if (name === 'next' || name === 'credits') drain();
     }
     waiting(name);
+    corner();
     if (name !== shown) {
       shown = name;
       pageUp(name !== 'idle');
@@ -2537,6 +2612,7 @@
   function waitWords() {
     if (pickingUp && !away) return resumingFrom ? ['mediaman restarted', 'Picking up ' + esc(endedWith.title) + ' where you were.'] : ['Picking up ' + esc(endedWith.title) + ' where you were.', ''];
     if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
+    if (cutAt && !away) return ['Plex stopped sending the picture', 'Your place is kept. Trying again by itself.'];
     if (!away) return ['Waiting for the network', ''];
     return ['Waiting for the network', offline() ? 'Trying again by itself.' : 'mediaman isn&rsquo;t answering yet. Trying again by itself.'];
   }
@@ -2548,6 +2624,18 @@
     var frame = document.getElementById('fr');
     clearTimeout(waitTimer);
     if (name === 'buf') {
+      // A restart that plays shows its film, live and undimmed, under the pill: no still, no Stop.
+      if (cutAt && ready && !stalled) {
+        if (frame && frame.className === 'on') frame.className = '';
+        if (waitLong) {
+          waitLong = false;
+          stage.innerHTML = drawn = PAGES.buf();
+          focus = 0;
+          paint();
+        }
+        tellPill(pill, waitWords(), 'nw on');
+        return;
+      }
       if (shown !== 'buf') {
         waitFrom = now();
         // A skip's black is held: a still would be of what it jumped from.
@@ -2577,9 +2665,26 @@
     var said = words ? '<b class="ec"><i></i></b><span class="nwt"><span>' + words[0] + '</span>' + (words[1] && '<span class="nws">' + words[1] + '</span>') + '</span>' : pillSaid;
     // Drawn again only as its words change, so that a reader says them once.
     if (said !== pillSaid) pill.innerHTML = pillSaid = said;
+    if (look === 'nw on') pillGone = Infinity;
+    else if (pill.className === 'nw on') pillGone = now() + (calm() ? 0 : PILL_OUT_MS);
     if (pill.className === look) return;
     pill.className = look;
     room();
+  }
+  /* The wait's pill stands in the corner of the controls' title: the title shows only once the
+     pill has gone. */
+  var pillGone = 0;          // when the pill is off the screen, Infinity while it shows
+  var cornerTimer = null;
+  function corner() {
+    clearTimeout(cornerTimer);
+    cornerTimer = null;
+    var top = document.getElementById('tp');
+    if (!top) return;
+    var clear = now() >= pillGone;
+    // Gone at once, as a title drawn anew would otherwise fade from where the pill is; back with a fade.
+    top.style.transition = clear && !calm() ? 'opacity .25s cubic-bezier(.2, .8, .2, 1)' : 'none';
+    top.style.opacity = clear ? '' : '0';
+    if (!clear && pillGone !== Infinity) cornerTimer = setTimeout(corner, pillGone - now());
   }
   function still() {
     var frame = document.getElementById('fr');
@@ -2778,7 +2883,8 @@
     else if (what === 'k') { if (upCard) upCard.until = 0; ask('next'); }
     else if (what === 'w') watchCredits();
     else if (what === 'c') ask('cancel');
-    else if (what === 'r') { tries = 0; ask('again'); }
+    // Tried again by hand, a film Plex stopped sending has its wait for Plex begin anew.
+    else if (what === 'r') { tries = cutTries = 0; if (cutAt) cutAt = now(); ask('again'); }
     else if (what === 's') ask('stop');
     else if (what === 'e') { if (!stopping) backToApp(true); }
     else if (what === 'x') { if (mayLetGo()) letItGo(); }

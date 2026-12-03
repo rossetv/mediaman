@@ -275,6 +275,8 @@ class _Ask(_Body):
     ticket: str = Field(default="", max_length=2048)
     position_s: _Seconds | None = None
     decodes: _TvDecodesIn | None = None
+    #: Of a ``stop``: where the TV stopped, which its last poll may be seconds behind.
+    report: _ReportIn | None = None
 
 
 class _Pair(_Body):
@@ -687,6 +689,8 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
         # What failed as the TV asks is of now, whatever it was told to forget before.
         decodes = _switched(body.decodes.decodes(), repo.hdr_surround(get_db(), held.id))
         get_players().note_decodes(key, decodes, settled=True)
+    if body.what == "stop" and body.report is not None:
+        get_players().poll(key, ack=0, active=False, report=Report(**body.report.model_dump()))
     if body.what == "resume":
         done = _resume(request, held, body)
     else:

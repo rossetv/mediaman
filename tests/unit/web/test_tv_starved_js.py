@@ -23,7 +23,7 @@ def _run(what: str, held: str):
 def test_an_original_starved_of_its_stream_is_started_again_as_it_is_never_converted() -> None:
     out = _run("original", "none")
     assert out["asks"] and not out["converted"] and out["kept"] is None
-    assert out["waiting"].startswith("Waiting for the network")
+    assert out["waiting"].startswith("Plex stopped sending the picture")
 
 
 def test_a_converted_stream_starved_of_its_stream_waits_on_rather_than_saying_it_cant_play() -> (
@@ -31,7 +31,7 @@ def test_a_converted_stream_starved_of_its_stream_waits_on_rather_than_saying_it
 ):
     out = _run("converted", "none")
     assert out["erredAt"] is None or out["erredAt"] > 200
-    assert out["waiting"].startswith("Waiting for the network") and out["kept"] is None
+    assert out["waiting"].startswith("Plex stopped sending the picture") and out["kept"] is None
 
 
 def test_a_stream_that_never_comes_back_ends_on_why_not_on_the_tvs_picture() -> None:

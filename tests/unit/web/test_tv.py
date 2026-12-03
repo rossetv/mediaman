@@ -1306,6 +1306,16 @@ def test_the_place_is_saved_as_the_persons_own(tv, home, amy, conn, clock):
     assert get_progress(conn, "amy", ["101"])["101"].position_s == 410
 
 
+def test_a_stop_from_the_tv_saves_where_the_tv_stopped_not_its_last_poll(tv, home, amy, conn):
+    _play(amy, home)
+    playing = tv.poll()["play"]["play_id"]
+    tv.poll("playing", 27, 27)
+    # Stopped between polls, past where a title offers Resume.
+    report = {"play_id": playing, "state": "paused", "position_s": 31, "played_s": 31}
+    assert tv.ask("stop", report=report).status_code == 200
+    assert get_progress(conn, "amy", ["101"])["101"].position_s == 31
+
+
 def test_a_stop_of_mediaman_keeps_the_place_of_what_plays(tv, home, amy, conn):
     _play(amy, home, position_s=200)
     tv.poll("playing", 207, 7)

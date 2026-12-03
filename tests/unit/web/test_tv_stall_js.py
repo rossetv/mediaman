@@ -28,7 +28,8 @@ def test_a_stream_lost_in_a_wait_is_started_again_from_its_place_and_its_format_
     # Asked once, playing on from where it was, with nothing said of what this TV decodes.
     assert out["asked"] == [{"play_id": "p1", "what": "again", "paused": False}]
     assert 100 <= out["start"] < 102 and out["src"]
-    assert out["waiting"] == out["says"] == "Waiting for the network"
+    said = "Plex stopped sending the picture Your place is kept. Trying again by itself."
+    assert out["waiting"] == out["says"] == said
 
 
 def test_a_stream_lost_in_a_wait_that_cannot_reach_plex_says_so() -> None:
@@ -43,7 +44,7 @@ def test_a_wait_with_plex_out_of_reach_says_so_and_goes_on_trying_until_it_start
     assert "Trying again by itself" in out["down"]
     assert (out["again"], out["back"]) == (2, 3)
     assert "error" not in out["reports"] and out["src"]
-    assert out["says"].startswith("Waiting for the network")
+    assert out["says"].startswith("Plex stopped sending the picture")
 
 
 @pytest.mark.parametrize("plex", ["network", "down"])
@@ -54,17 +55,111 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
     assert out["moving"] == "playing"
     assert out["asks"] == [{"play_id": "p1", "what": "again", "paused": False}]
     assert "error" not in out["reports"] and out["kept"] is None
-    said = "Waiting for the network" if plex == "network" else "mediaman couldn’t reach Plex"
+    said = (
+        "Plex stopped sending the picture" if plex == "network" else "mediaman couldn’t reach Plex"
+    )
     assert out["says"].startswith(said)
 
 
-def test_a_stream_that_never_comes_though_plex_started_it_each_time_says_it_never_came() -> None:
+def test_a_film_whose_starts_again_never_come_says_it_stopped_coming() -> None:
     out = _run("hlsFails", "again")
-    assert [ask["play_id"] for ask in out["asks"]] == ["p1", "p2"]
-    # Plex answered every start, and nothing of the last came: the TV says so, not that Plex was out
-    # of reach or that the TV could not open the picture.
-    assert "couldn’t get it from Plex" in out["says"]
+    # Plex's, it is started again till its three minutes are up, every play in turn.
+    assert [ask["play_id"] for ask in out["asks"]][:3] == ["p1", "p2", "p3"]
+    # It played before Plex stopped sending it: it stopped coming, not that it never started, nor
+    # that Plex was out of reach or that the TV could not open the picture.
+    assert (
+        "This stopped coming" in out["says"]
+        and "couldn’t get the rest of it from Plex" in out["says"]
+    )
     assert "reach Plex" not in out["says"] and "open the picture" not in out["says"]
+
+
+def test_a_film_plex_stopped_sending_says_so_while_it_tries_again_and_gives_up_in_time() -> None:
+    out = _run("hlsCut")
+    assert out["early"].startswith("Plex stopped sending the picture")
+    assert "Trying again by itself" in out["early"]
+    # Its new stream has not played yet, but it is the same film going on, not a start.
+    assert out["restarted"].startswith("Plex stopped sending the picture")
+    assert "is starting it" not in out["restarted"]
+    assert out["error"] and "open the picture" not in out["late"]
+    assert ">Try again<" in out["html"] and ">Back<" in out["html"]
+    # Tried again by hand, it is still Plex that is waited for, never this TV's picture.
+    assert out["retried"].startswith("Plex stopped sending the picture")
+    assert out["blamed"] is None
+
+
+def test_a_film_plex_stopped_sending_is_never_blamed_on_the_tv_as_it_starts_again() -> None:
+    out = _run("nativeCut")
+    assert out["kept"] is None and "tv" not in out["errors"]
+    assert out["says"].startswith("Plex stopped sending the picture")
+
+
+def test_a_restart_that_plays_a_moment_before_failing_again_still_says_plex_stopped() -> None:
+    out = _run("nativeCutBlip")
+    assert out["says"].startswith("Plex stopped sending the picture")
+
+
+def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_comes_back() -> None:
+    out = _run("waitOverTitle")
+    assert (
+        out["waiting"]["pill"] == "nw on" and "Waiting for the network" in out["waiting"]["words"]
+    )
+    # Drawn again as the pill fades, the title waits for it to go before it shows.
+    assert out["fading"] == {"pill": "nw", "title": "0"}
+    assert (out["shown"], out["after"]) == ("", "")
+
+
+def test_the_wait_for_plex_stays_on_screen_through_restarts_that_play_a_moment() -> None:
+    out = _run("cutSteady")
+    assert out["first"] == 0 and out["offs"] == 0
+    # One page behind it, not the controls each time a restart plays a moment.
+    assert out["pages"] == ["buf"]
+
+
+def test_a_restart_that_plays_on_shows_its_film_under_the_pill_till_it_has_played_a_while() -> None:
+    out = _run("cutRecovers")
+    assert out["frozen"] == 0 and out["pill"] == ["nw on"]
+    assert out["after"] == {"at": 7960, "pill": "nw", "frame": ""}
+
+
+def test_ok_as_a_film_comes_back_from_a_long_wait_for_plex_does_not_stop_it() -> None:
+    out = _run("cutLongRecovers")
+    assert out["long"]
+    assert "stop" not in out["asks"] and out["src"] and not out["paused"]
+    # The wait's page holds under the pill, its Stop gone with the dark.
+    assert (out["screen"], out["stop"], out["pill"]) == ("buf", False, "nw on")
+
+
+def test_mediaman_out_of_reach_is_never_said_to_be_plex_before_or_after() -> None:
+    out = _run("outage")
+    assert not any("Plex" in said for said in out["during"] + out["after"])
+    assert any("Waiting for the network" in said for said in out["during"])
+
+
+def test_a_stream_that_fails_with_more_of_it_in_hand_plays_that_and_goes_on_from_its_end() -> None:
+    out = _run("breakAhead")
+    # It plays to within the last two seconds it holds, and the stream loaded anew starts where
+    # the picture stopped: nothing played twice.
+    assert out["ran"] >= 8 and out["from"] == out["stopped"]
+
+
+def test_plex_failing_every_segment_is_tried_again_for_three_minutes_before_the_error() -> None:
+    out = _run("plexDownLong")
+    assert out["words"] and all(
+        w.startswith("Plex stopped sending the picture") for w in out["words"]
+    )
+    assert "Try again" not in out["said"]["minute"] and "Try again" not in out["said"]["late"]
+    # A film that played: it stopped coming, not that it did not start.
+    assert out["ended"] and "This stopped coming" in out["said"]["end"]
+    # Started again no faster than one ask in 5 s, further apart as it goes on.
+    assert out["gaps"] and min(out["gaps"]) >= 5000 and max(out["gaps"]) >= 20000
+
+
+def test_a_film_stopped_while_plex_is_waited_for_tells_mediaman_where_it_got_to() -> None:
+    out = _run("cutStop")
+    assert out["long"] and ["paused", out["at"]] in out["told"]
+    # Told once its stop is answered, so that a title beneath shows Resume at that place.
+    assert out["ended"] == [1]
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])

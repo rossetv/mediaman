@@ -327,7 +327,7 @@ def _resolve_tvdb_id(
         return None, respond_failure("The download service doesn’t know this show", status=404)
     tvdb_id_raw = lookup.get("tvdbId")
     if not isinstance(tvdb_id_raw, int) or tvdb_id_raw <= 0:
-        return None, respond_failure("No TVDB ID for this series", status=422)
+        return None, respond_failure("There’s no TVDB id for this show.", status=422)
     return tvdb_id_raw, None
 
 

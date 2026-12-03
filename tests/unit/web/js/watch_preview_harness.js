@@ -129,9 +129,9 @@ function load(opts = {}) {
     },
     post(url, body) {
       posts.push([url, body]);
-      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post })) : Promise.resolve({ ok: true });
+      return opts.post ? Promise.reject(Object.assign(new Error('http'), { status: opts.post, says: opts.says })) : Promise.resolve({ ok: true });
     },
-    messageOf: (_e, fallback) => fallback,
+    messageOf: (e, fallback) => (e && e.says) || fallback,
   };
   const watchers = new Set();
   const ctx = {
@@ -813,7 +813,7 @@ const scenarios = {
   async downloadFailsToast() {
     const out = {};
     for (const admin of [false, true]) {
-      const h = load({ post: 500, ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
+      const h = load({ post: 500, says: 'Radarr is full.', ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
       await h.rest('outside');
       h.pv().querySelector('.pv__first').click();
       await h.pass(50);

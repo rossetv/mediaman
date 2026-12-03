@@ -1023,7 +1023,9 @@
     }, function (err) {
       unkeep(p.card.ref);
       if (p.card.pick) unkeep(p.card.pick);
-      core.toast(core.viewerRefusal(err) ? 'Couldn’t add ' + d.title + '. ' + core.viewerRefusal(err) : MM.api.messageOf(err, 'Couldn’t add ' + d.title + '. Try again.'), { variant: err && err.status === 409 ? 'info' : 'error' });
+      var already = err && err.status === 409;
+      var why = core.viewerRefusal(err) || MM.api.messageOf(err, 'Try again.');
+      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '. ' + why, { variant: already ? 'info' : 'error' });
       if (err && err.status === 409) d.download.state = 'queued';
     }).then(function () {
       p.sending = false;
