@@ -3571,7 +3571,7 @@ const scenarios = {
   },
   // A film Plex stopped sending whose stream comes to nothing past the long wait's minute, so its
   // Stop shows; then it plays on, and OK is pressed within the pill's last seconds.
-  async cutLongRecovers() {
+  async cutLongRecovers(after) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     let plays = 1;
     t.answers.poll = () => ready({ play: t.now });
@@ -3592,7 +3592,7 @@ const scenarios = {
     const long = t.html().includes('>Stop</button>');
     load();
     // Past the two seconds that hold the long wait's page through a start again that fails.
-    await t.step(3000);
+    await t.step(Number(after) || 3000);
     t.key(OK);
     await t.step(1000);
     return {

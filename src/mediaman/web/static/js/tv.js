@@ -35,6 +35,7 @@
   var CUT_GAP_MS = 5000;     // a film Plex stopped sending is started again at once, then this later, then twice as long,
   var CUT_GAP_MAX_MS = 30000; // up to this: well inside mediaman's limit on what a TV asks
   var LONG_HOLD_S = 2;       // played this long, a film back from a long wait for Plex shows under its pill
+  var holdOver = false;      // OK pressed as it plays within that hold: it shows at once
   var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
   var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
@@ -2640,7 +2641,8 @@
     if (name === 'buf') {
       // A restart that plays shows its film, live and undimmed, under the pill: no still, no Stop.
       // The long wait's page, with its Stop, is held through a start again that plays a moment.
-      if (cutAt && ready && !stalled && !(waitLong && counted - countedAtLoad < LONG_HOLD_S)) {
+      if (cutAt && ready && !stalled && !(waitLong && counted - countedAtLoad < LONG_HOLD_S && !holdOver)) {
+        holdOver = false;
         if (frame && frame.className === 'on') frame.className = '';
         if (waitLong) {
           waitLong = false;
@@ -2902,7 +2904,8 @@
     else if (what === 'r') { tries = cutTries = 0; if (cutAt) cutAt = now(); ask('again'); }
     else if (what === 's') ask('stop');
     else if (what === 'e') { if (!stopping) backToApp(true); }
-    else if (what === 'x') { if (mayLetGo()) letItGo(); }
+    // With the film moving again under the long wait's page, its Stop shows the film rather than stop it.
+    else if (what === 'x') { if (cutAt && ready && !stalled) { holdOver = true; show(); } else if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
     else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what, flat), true);
     else if (what === 't') openTracks();
