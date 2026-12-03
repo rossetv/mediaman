@@ -3669,7 +3669,12 @@ const scenarios = {
       if (error) t.now = { ...t.now, state: 'failed', error, url: null };
       return ready({ play: t.now });
     };
-    t.answers.ask = () => { t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4', start_s: 100 }); return { ok: true }; };
+    const asked = [];
+    t.answers.ask = () => {
+      asked.push(t.win.Date.now());
+      t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4', start_s: 100 });
+      return { ok: true };
+    };
     t.now = film({ copied: 'hevc-mp4' });
     t.run();
     await t.step(50);
@@ -3681,16 +3686,50 @@ const scenarios = {
     const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
     const words = new Set();
     const said = {};
-    for (let at = 0; at <= 186000; at += 1000) {
-      if (at % 4000 === 0) { t.video.error = null; t.video.fire('loadedmetadata'); }
-      if (at % 4000 === 2000) fail();
-      await t.step(1000);
+    // Each load of it fails at once, as Plex answers a segment with an error.
+    for (let at = 0; at <= 186000; at += 500) {
+      if (at % 1000 === 0) { t.video.error = null; t.video.fire('loadedmetadata'); }
+      else fail();
+      await t.step(500);
       if (at >= 4000 && t.node('nw').className === 'nw on') words.add(t.node('nw').innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
       if (at === 60000) said.minute = t.says();
       if (at === 170000) said.late = t.says();
     }
     said.end = t.says();
-    return { said, words: [...words], ended: t.html().includes('>Try again</button>') };
+    const gaps = asked.slice(1).map((at, i) => at - asked[i]);
+    return { said, words: [...words], ended: t.html().includes('>Try again</button>'), gaps };
+  },
+  // A film Plex stopped sending, started again by the server as a play with no stream yet, and
+  // stopped from the long wait's page: where mediaman is told it got to.
+  async cutStop() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const at = t.video.currentTime;
+    t.video.error = { code: 4 };
+    t.video.paused = true;
+    t.video.fire('pause');
+    t.video.fire('error');
+    await t.step(1500);
+    t.now = film({ play_id: 'p2', copied: 'hevc-mp4', start_s: at, url: null, state: 'starting' });
+    await t.step(63000);
+    const long = t.html().includes('>Stop</button>');
+    // The page beneath, a title, reads itself again as the film ends: after mediaman has it stopped.
+    const ended = [];
+    t.win.MMTV.onPlayEnd(() => ended.push(t.paths('ask').filter((c) => c.body.what === 'stop').length));
+    t.answers.ask = () => { t.now = null; return { ok: true }; };
+    t.key(OK);
+    await t.step(4000);
+    const told = [...t.paths('poll'), ...t.paths('ask')].map((c) => c.body.report).filter((r) => r && r.play_id === 'p2' && r.state !== 'loading');
+    return { long, at: Math.round(at), told: told.map((r) => [r.state, Math.round(r.position_s)]), ended };
   },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
