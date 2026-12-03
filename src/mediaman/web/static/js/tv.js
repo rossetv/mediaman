@@ -507,7 +507,8 @@
     var sentAt = polledAt;
     send('poll', token, data, 10000, function (status, got, retry) {
       polling = false;
-      if (status === 200 && cutSeen && sentAt >= cutSeen) { cutAt = cutSeen; cutSeen = 0; }
+      // Answered by the run of mediaman the stream broke under: a new run is a restart, not Plex.
+      if (status === 200 && cutSeen && sentAt >= cutSeen) { if (got.boot === boot) cutAt = cutSeen; cutSeen = 0; }
       else if (status !== 200 && status !== 429) cutAt = cutSeen = 0;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
@@ -1567,13 +1568,13 @@
     breaks += 1;
     // Plex's, once a poll sent since then is answered: with mediaman out of reach, it is not.
     if (netBroke && !cutAt && !cutSeen && !away && begunOf === play.play_id) { cutSeen = now(); tell(); }
-    // Plex's, it is tried again till the wait for it is given up on, each try further apart.
-    if (breaks > 2 && netBroke && cutAt) {
+    // Plex's, each break has it tried again, further apart each time, till the wait is given up on.
+    if (netBroke && cutAt) {
       if (againTimer) return;
       var id = play.play_id;
       var tryAgain = function () {
         againTimer = null;
-        if (!play || play.play_id !== id || broken || !cutAt) return;
+        if (!play || play.play_id !== id || broken || !cutAt || play.state === 'failed') return;
         cutTries += 1;
         cutAskedAt = movedAt = now();
         waitAsk = id;
@@ -1620,6 +1621,9 @@
   }
   function begun() {
     begunOf = play && play.play_id;
+    // It plays again: no start again is waited for.
+    clearTimeout(againTimer);
+    againTimer = null;
     retriesOver();
     if (!ready) begunThere = false;
     triesAnew();
@@ -1714,6 +1718,8 @@
     // hls.js asks for a segment again for half a minute before it gives up, and each start again
     // by itself has three of those: past this long, the film is said to have stopped coming.
     if (cutAt && play && loaded === play.play_id && !broken && asked !== play.play_id && at - cutAt > CUT_MS) {
+      clearTimeout(againTimer);
+      againTimer = null;
       broken = true;
       cutOffOf = play.play_id;
       tell();
