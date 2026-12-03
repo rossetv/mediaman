@@ -1,7 +1,7 @@
 /* Playing on a Chromecast or a TV with Google Cast: a way of Play on (watch/play-on.js), and what
  * keeps a title's place and goes on with it while the TV plays and no player follows it. The script
- * is on a page only where an admin allows Google's; Google's own is asked for when somebody opens
- * Play on, or while a title plays on a TV.
+ * is on a page only where an admin allows Google's; Google's own is asked for once the page is idle,
+ * so that the TVs are known by the time somebody opens Play on, or while a title plays on a TV.
  *
  *   MM.castSender.now()        what plays where no player of this page follows it, or null
  *   MM.castSender.over()       how the last such play went by itself, or null
@@ -13,7 +13,8 @@
  *   MM.castSender.stop()       a promise of {position_s, saved}
  *   MM.castSender.holds(key)   whether this browser plays the title on a TV
  *
- * The TV gets the address of one stream, with a ticket in it, and no session. That address is never
+ * The TV gets the address of one stream, with a ticket in it, and no session; the ticket reads the
+ * stream's text subtitles too, given to the TV as tracks it shows or hides as it plays. That address is never
  * stored here: a page that comes later reads it from the TV. What is stored is bound to the account
  * that is signed in, and is not there for another.
  *
@@ -47,8 +48,11 @@
   var STOP_WAIT_MS = 10000;
   var START_WAIT_MS = 120000;
   var PAGE_WAIT_MS = 15000;
+  var PRESSES_SETTLE_MS = 300;
   /* How long Chrome may search before there is no TV. */
   var SEARCH_MS = 4000;
+  /* How long after it opens a page that is never idle loads Google's script all the same. */
+  var IDLE_MS = 3000;
   var COUNTDOWN_MS = 10000;
   /* Where the person skips them by themselves, an intro or credits a scene follows count down
      this long first, as in the player, and a press keeps them. */
@@ -270,6 +274,8 @@
     var rec = readStored(RECORD);
     if (account && rec && rec.account && rec.account !== account) forgetStored();
   }
+  /* Whether this browser noted a play, of this account or another, as the page opened. */
+  var noted = readStored(RECORD) !== null;
   forgetOthers();
 
   /* ---- a play ------------------------------------------------------------- */
@@ -567,8 +573,11 @@
     var info = ms.media || {};
     /* A receiver that is not Google's own may not give back what it was sent beside the address. */
     return !!info.customData && info.customData.stream === stream.stream_id ||
-      !!stream.url && info.contentId === stream.url;
+      !!stream.url && (info.contentId === stream.url || info.contentId === masterOf(stream.url));
   }
+
+  /* The stream with its text subtitles as a group, beside its own address. */
+  function masterOf(url) { return new URL('master.m3u8', url).href; }
 
   /* What the TV has named so far: nothing, where it has not spoken. */
   function mediaOn(session) { return session.getSessionObj().media || []; }
@@ -618,7 +627,9 @@
     noteKept(p);
 
     var cast = global.chrome.cast.media;
-    var info = new cast.MediaInfo(p.stream.url, HLS);
+    /* A subtitle read in windows is whole only in the master playlist's group. */
+    var group = (stream.text_subtitles_windowed || []).length > 0;
+    var info = new cast.MediaInfo(group ? masterOf(p.stream.url) : p.stream.url, HLS);
     info.streamType = cast.StreamType.BUFFERED;
     if (p.duration) info.duration = p.duration;
     info.metadata = metadataOf(p.title, p.stream.url);
@@ -626,6 +637,7 @@
     var request = new cast.LoadRequest(info);
     request.currentTime = p.place;
     request.autoplay = !p.paused;
+    if (!group) textTracks(p, stream, info, request);
 
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(failed, LOAD_WAIT_MS);
@@ -639,6 +651,11 @@
         var ms = mediaOf(p.session, p.stream);
         if (!ms) { failed(); return; }
         p.attach(ms);
+        if (group && stream.subtitle_vtt) {
+          var shown = trackOf(p, stream.subtitle);
+          if (shown === null) { burnedIn(p, stream).then(resolve, reject); return; }
+          ms.editTracksInfo(new cast.EditTracksInfoRequest([shown]), function () {}, function () {});
+        }
         p.ready = 1;
         p.emit('loadedmetadata', 'durationchange');
         p.update();
@@ -648,8 +665,86 @@
     });
   }
 
+  /* The text subtitles the server leaves out of the picture go to the TV as tracks of their own,
+     read by the stream's ticket, so that one is turned on or off there as the stream plays on. */
+  function textTracks(p, stream, info, request) {
+    var ids = stream.text_subtitles || [];
+    if (!ids.length) return;
+    var cast = global.chrome.cast.media;
+    var named = {};
+    (stream.subtitle_tracks || []).forEach(function (t) { named[t.id] = t; });
+    info.tracks = ids.map(function (id, i) {
+      var track = new cast.Track(i + 1, cast.TrackType.TEXT);
+      track.trackContentId = subtitleUrl(p, id);
+      track.trackContentType = 'text/vtt';
+      track.subtype = cast.TextTrackType.SUBTITLES;
+      track.name = named[id] ? named[id].label : '';
+      if (named[id] && named[id].language) track.language = named[id].language;
+      return track;
+    });
+    var shown = stream.subtitle_vtt ? ids.indexOf(stream.subtitle) : -1;
+    request.activeTrackIds = shown === -1 ? [] : [shown + 1];
+  }
+
+  function subtitleUrl(p, id) { return new URL('subtitles/' + id + '.vtt', p.stream.url).href; }
+
+  /* The id of the TV's track that shows subtitle `id`: one given beside the stream, or one of
+     its master playlist's group; null where the TV lists none. */
+  function trackOf(p, id) {
+    var urls = [subtitleUrl(p, id), new URL('subtitles/' + id + '.m3u8', p.stream.url).href];
+    var tracks = safely(function () { return p.ms.media.tracks || []; }, []);
+    var track = tracks.filter(function (t) {
+      return urls.indexOf(safely(function () { return new URL(t.trackContentId, p.stream.url).href; }, '')) !== -1;
+    })[0];
+    return track ? track.trackId : null;
+  }
+
+  /* A TV that lists none of the group's tracks has the subtitle drawn into the picture instead. */
+  function burnedIn(p, stream) {
+    var old = p.stream.stream_id;
+    return openStream(p.title.rating_key, stream.quality || 'auto', stream.subtitle, stream.audio, true).then(function (data) {
+      stopOnServer(old);
+      return load(p, Object.assign({}, stream, {
+        stream_id: data.stream_id, url: data.url, expires_in_s: data.expires_in_s, position_s: p.at(),
+        text_subtitles: data.text_subtitles, text_subtitles_windowed: data.text_subtitles_windowed,
+        subtitle_vtt: data.subtitle_vtt,
+      }));
+    });
+  }
+
+  /* The ids of the TV's tracks that show `subtitle` ("off" for none) as the stream plays on, or
+     null where only another stream can: one burned into the picture, or not given as a track. */
+  function tracksFor(p, subtitle) {
+    var given = p.keep && p.keep.given || {};
+    function idOf(id) { return trackOf(p, id); }
+    if (given.subtitle && idOf(given.subtitle) === null) return null;
+    if (subtitle === 'off') return [];
+    var id = subtitle ? idOf(subtitle) : null;
+    return id === null ? null : [id];
+  }
+
+  function showSubtitle(p, subtitle, ids) {
+    var ms = p.ms;
+    return new Promise(function (resolve, reject) {
+      var over = within(function (ok) {
+        if (!ok) { reject(refusal('failed', NOT_TAKEN)); return; }
+        if (p.done || ms !== p.ms) { reject(refusal('superseded')); return; }
+        var keep = p.keep || {};
+        p.keep = Object.assign({}, keep, {
+          subtitle: subtitle,
+          given: Object.assign({}, keep.given, { subtitle: subtitle === 'off' ? null : subtitle }),
+        });
+        note(p);
+        noteKept(p);
+        changed();
+        resolve();
+      });
+      ms.editTracksInfo(new global.chrome.cast.media.EditTracksInfoRequest(ids), function () { over(true); }, function () { over(false); });
+    });
+  }
+
   /* As the player names an episode; of a film the line is its year. */
-  function episodeOf(line) { return /^(?:S(\d+) · )?E(\d+)(?: — (.*))?$/.exec(line || ''); }
+  function episodeOf(line) { return /^(?:S(\d+) · )?E(\d+)(?: [·—] (.*))?$/.exec(line || ''); }
 
   /* The TV's words and picture: the poster is read by the stream's own ticket, as the TV has no
      session. */
@@ -1116,7 +1211,7 @@
       return;
     }
     p.auto++;
-    goOn(p, { next: true }).catch(function () {
+    goOn(p, { next: true, auto: true }).catch(function () {
       /* It waits for a press. */
       if (p.done || !p.wait) return;
       p.wait = { kind: 'upnext', until: null };
@@ -1146,8 +1241,9 @@
     });
   }
 
-  function openStream(key, quality, subtitle, audio) {
-    var ask = { rating_key: key, quality: quality, page: me, asked_s: 0 };
+  /* `burn` draws the subtitle into the picture, for a TV that cannot show it as a track. */
+  function openStream(key, quality, subtitle, audio, burn) {
+    var ask = { rating_key: key, quality: quality, page: me, asked_s: 0, text_tracks: !burn };
     if (subtitle) ask.subtitle = subtitle;
     if (audio) ask.audio = audio;
     return limited(START_WAIT_MS, function (signal) {
@@ -1163,6 +1259,9 @@
     var keep = p.keep || {};
     var step = change.next ? keep.next : change.previous ? keep.previous : null;
     if (p.lost !== null || (change.next || change.previous ? !step : !!p.wait)) return Promise.reject(refusal('failed', NOT_TAKEN));
+    var onlySubtitle = Object.keys(change).every(function (k) { return k === 'subtitle'; });
+    var ids = onlySubtitle && p.ms && !p.changing ? tracksFor(p, change.subtitle) : null;
+    if (ids) return showSubtitle(p, change.subtitle, ids);
     var asked = {
       quality: change.quality || keep.quality || 'auto',
       /* A subtitle of null asks for the person's own choice, kept on the server. */
@@ -1173,15 +1272,24 @@
     if (step && asked.subtitle !== 'off') asked.subtitle = null;
     if (step) asked.audio = null;
     return swap(p, function (stale) {
+      /* The stream is asked for while the episode's page is read, once presses settle: each
+         stream asked for starts one on Plex. An episode that begins by itself had no press. */
       var page = step ? readPage(step.rating_key) : Promise.resolve(null);
-      return page.then(function (about) {
+      var settled = step && !change.auto ? new Promise(function (resolve) { setTimeout(resolve, PRESSES_SETTLE_MS); }) : Promise.resolve();
+      var opened = settled.then(function () {
         if (stale()) throw refusal('superseded');
+        return openStream(step ? String(step.rating_key) : p.title.rating_key, asked.quality, asked.subtitle, asked.audio);
+      });
+      var taken = false;
+      return Promise.all([page, opened]).then(function (both) {
+        var about = both[0];
+        taken = true;
         if (about && typeof change.position_s === 'number') about.start_s = change.position_s;
         else if (about && change.previous) about.start_s = 0;
-        return openStream(about ? about.title.rating_key : p.title.rating_key, asked.quality, asked.subtitle, asked.audio).then(function (data) {
-          return put(p, stale, data, about, asked);
-        });
+        return put(p, stale, both[1], about, asked);
       }).catch(function (err) {
+        /* A stream opened for a page that never came plays nowhere. */
+        if (!taken) opened.then(function (data) { stopOnServer(data.stream_id); }, function () {});
         /* What was refused may have ended the stream that plays. */
         var old = !stale() && !step && bringBack(p, stale);
         return Promise.resolve(old).then(function () { throw err; });
@@ -1227,6 +1335,13 @@
       duration_s: data.duration_s,
       paused: about ? false : p.paused,
       title: about ? about.title : p.title,
+      text_subtitles: data.text_subtitles,
+      text_subtitles_windowed: data.text_subtitles_windowed,
+      subtitle: data.subtitle,
+      subtitle_vtt: data.subtitle_vtt,
+      subtitle_tracks: data.subtitle_tracks,
+      quality: asked.quality,
+      audio: asked.audio,
     }).then(function () {
       p.cut = false;
       p.mine = true;
@@ -1544,6 +1659,13 @@
       release: release,
       watched: watched,
     });
+    /* On a player's page, where Play on is pressed; not where a play was noted, as the script
+       joins what plays; nor once it failed: a press asks again. */
+    if (!noted && document.getElementById('player')) {
+      var preload = function () { if (!failed) loadSdk().catch(function () {}); };
+      if (global.requestIdleCallback) global.requestIdleCallback(preload, { timeout: IDLE_MS });
+      else setTimeout(preload, IDLE_MS);
+    }
   }
 
   /* What plays with no player, once it is known to be this person's. */

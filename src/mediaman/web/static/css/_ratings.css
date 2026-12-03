@@ -189,10 +189,10 @@
   translate: -50% 0;
   padding: 4px 10px;
   border-radius: var(--r-sm);
-  /* Solid, not a surface token: over glass those turn into a white veil the white words sink into. */
-  background: #2c2c30;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-card);
-  color: #fff;
+  /* Solid, not a see-through surface token: over glass those turn into a white veil the white words sink into. */
+  background: var(--g-tip);
+  box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card);
+  color: var(--t1);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.5;
@@ -237,7 +237,11 @@
   .rate.has .rate__b:not(.is-on) > :is(.rate-th, .rate__lab) { opacity: 1; }
   .rate__b { forced-color-adjust: none; color: ButtonText; background: ButtonFace; }
   .rate__b.is-on { --b-bg: Highlight; color: HighlightText; background: Highlight; }
+}
+@media (hover: hover) and (forced-colors: active) {
   .rate__b:not(.is-on):hover { --b-bg: ButtonFace; color: Highlight; background: ButtonFace; }
+}
+@media (forced-colors: active) {
   .rate__b:focus-visible { outline-color: Highlight; }
   .rate__b:not(.is-on):focus-visible { color: ButtonText; }
   .rate__b.pop::before,

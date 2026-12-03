@@ -88,7 +88,7 @@ def test_the_next_page_is_asked_for_once_and_lists_no_event_twice() -> None:
 def test_a_list_whose_oldest_event_is_today_ends_without_naming_today() -> None:
     assert _run("endOfToday") == [
         "That is everything.",
-        "That is everything, back to 24 November 2026.",
+        "That is everything, back to 24 Nov.",
     ]
 
 
@@ -160,6 +160,8 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "ana cleared the leaving list",
         "ana reset the password of eve",
         "mediaman left Film 1 monitored: Sonarr/Radarr may download it again",
+        "mediaman unmonitored Film 1 in Sonarr/Radarr once it answered",
+        "mediaman found Film 1 no longer in Sonarr/Radarr, so it will not download it again",
         "ana finished Show",
         "ana started Film",
         "ana watched 2 episodes of Show",
@@ -215,6 +217,10 @@ def test_a_slow_answer_to_a_filter_keeps_the_list_a_moment_then_shows_rows_to_co
 
 def test_the_count_of_a_filtered_list_says_of_how_many() -> None:
     assert _run("count") == "2 of 1,340 events"
+
+
+def test_a_single_match_among_many_events_says_events() -> None:
+    assert _run("countOne") == "1 of 265 events"
 
 
 def test_days_the_wrong_way_round_are_told_and_not_asked_for() -> None:
@@ -402,6 +408,13 @@ def test_an_event_in_the_address_opens_its_row_and_loads_its_page_when_not_liste
     assert out["own"] == []
 
 
+def test_a_page_past_the_end_leaves_the_address_naming_the_page_shown() -> None:
+    out = _run("pagePastTheEnd")
+    assert out["asked"] == ["/api/history?page=9"]
+    assert out["url"] == "http://mm.test/history?page=6"
+    assert out["own"] == []
+
+
 def test_more_is_asked_for_as_the_panes_scroller_nears_the_end_and_not_the_window() -> None:
     assert _run("scroller") == {
         "windowScroll": 0,
@@ -502,6 +515,34 @@ def test_a_row_of_kinds_wider_than_the_pane_has_mouse_arrows_that_page_it_and_sh
 
 def test_with_reduced_motion_the_kinds_arrows_jump_rather_than_glide() -> None:
     assert [s["behavior"] for s in _run("kindArrowsReduced")["scrolled"]] == ["auto"]
+
+
+def test_a_kind_picked_past_the_rows_end_glides_clear_of_its_arrow_and_the_row_keeps_its_place() -> (
+    None
+):
+    out = _run("kindPicked")
+    # Nothing moves until the counts that widen the pills are in: the row lands once.
+    assert out["early"] == []
+    # The last pill, 410px into a 400px row scrolled 50px, comes in to 76px short of the end,
+    # where the arrow's fade has ended.
+    assert out["scrolled"] == [{"left": 86, "behavior": "smooth"}]
+    assert out["kept"] == 50
+    # A kind already in full view moves nothing.
+    assert out["inView"] == []
+
+
+def test_a_kind_picked_with_reduced_motion_jumps_into_view() -> None:
+    assert [s["behavior"] for s in _run("kindPickedReduced")["scrolled"]] == ["auto"]
+
+
+def test_a_kind_picked_on_a_touch_screen_clears_only_the_rows_fade() -> None:
+    assert [s["left"] for s in _run("kindPickedTouch")["scrolled"]] == [30]
+
+
+def test_a_kind_in_the_address_is_in_view_as_the_pane_is_shown() -> None:
+    out = _run("kindPickedOnShow")
+    assert out["hidden"] == []
+    assert out["scrolled"] == [{"left": 136, "behavior": "auto"}]
 
 
 def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:

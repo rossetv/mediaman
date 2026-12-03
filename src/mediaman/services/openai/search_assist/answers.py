@@ -3,8 +3,12 @@ TMDB says which of them are real."""
 
 from __future__ import annotations
 
+import json
+import logging
+import math
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -28,8 +32,9 @@ from mediaman.services.watch_catalog import (
 
 from .taste import Taste, checked_line, clean_list, clean_text, data_block, words
 
-_ASK_FOR = 40
-MAX_TITLES = 36
+logger = logging.getLogger(__name__)
+
+_ASK_FOR = 24
 #: TMDB checks of one answer at once, each a search and the details of what it found. At 1
 #: they run one after another in the run's own thread.
 CHECKERS = 6
@@ -124,7 +129,7 @@ _RULES = f"""Answer with up to {_ASK_FOR} titles, the best fit first.
 - Only real, released movies and TV shows that you are sure exist. Never invent one to fill a gap.
 - Every title must fit all of what is asked. Fewer titles, or none, is better than a poor fit.
 - No adult titles. At most two of one franchise. Nothing under "disliked" and little like it.
-- "reason" is one plain British English sentence of at most 120 characters that says how this title fits what is asked, specific to it. No hype, no plot past the set-up, and nothing about the reader.
+- "reason" is one plain British English sentence of at most 90 characters that says how this title fits what is asked, specific to it. No hype, no plot past the set-up, and nothing about the reader.
 - Also give 3 or 4 chips: short ways (2 to 4 words) to narrow this answer, such as "Under 100 minutes" or "Funnier".
 - Also give one heading: a plain title of at most 50 characters for the titles you give, such as "Netflix originals worth your time".
 - If no title fits, give instead 2 or 3 simpler searches, each the same wish with one part dropped.
@@ -178,15 +183,142 @@ def _prompt(question: Question, taste: Taste) -> str:
 
 def _texts(items: list[dict[str, object]], kind: str, max_len: int) -> list[str]:
     found: dict[str, str] = {}
+    refused: list[object] = []
     for item in items:
-        if item.get("kind") == kind and (text := checked_line(item.get("text"), max_len)):
+        if item.get("kind") != kind:
+            continue
+        if text := checked_line(item.get("text"), max_len):
             found.setdefault(text.casefold(), text)
+        else:
+            refused.append(item.get("text"))
+    if refused:
+        logger.info(
+            "Search answer left out %d %s that may not be shown: %r", len(refused), kind, refused
+        )
     return list(found.values())[:_MAX_CHIPS]
 
 
 def _year(value: object) -> int | None:
     valid = isinstance(value, int) and not isinstance(value, bool) and 1880 <= value <= 2100
     return value if valid else None  # type: ignore[return-value]
+
+
+class _Stopped(Exception):
+    """The run was stopped while the model was answering."""
+
+
+class _Failed(Exception):
+    """TMDB failed too often for the answer to be checked."""
+
+
+class _Checks:
+    """The TMDB checks of one answer's titles, each begun as its title arrives, kept in the
+    model's order; at most *CHECKERS* at once, or one after another in the caller's thread."""
+
+    def __init__(
+        self,
+        client: TmdbClient,
+        question: Question,
+        taste: Taste,
+        clock: Callable[[], float],
+        stopped: Callable[[], bool],
+        found_so_far: Callable[[list[AnswerTitle]], None],
+    ) -> None:
+        self._client, self._question, self._taste = client, question, taste
+        # *stopped* may read the run's own database connection: it is called in its thread only.
+        self._clock, self._stopped, self._found_so_far = clock, stopped, found_so_far
+        self._pool = (
+            ThreadPoolExecutor(max_workers=CHECKERS, thread_name_prefix="assist-check")
+            if CHECKERS > 1
+            else None
+        )
+        self._lock = threading.Lock()
+        self._taken: set[str] = set()
+        self._checked: dict[int, AnswerTitle] = {}
+        self._going: set[Future[None]] = set()
+        self._waiting: list[tuple[int, dict[str, object]]] = []
+        self.failures = 0
+        self.ends_at = math.inf
+        #: Set by the run's own thread: the run's stop can be read only there.
+        self.stop = threading.Event()
+
+    def take(self, item: dict[str, object]) -> None:
+        """Begin the check of *item*, when it is a title not taken before and there is room."""
+        if item.get("kind", "title") != "title":
+            return
+        named = json.dumps(item, sort_keys=True, default=str)
+        if named in self._taken or len(self._taken) >= _ASK_FOR or self.failures >= _FAILURES_MAX:
+            return
+        if self._pool is None and self._clock() >= self.ends_at:
+            return
+        at = len(self._taken)
+        self._taken.add(named)
+        if self._pool is None:
+            self._check(at, item)
+            return
+        self._waiting.append((at, item))
+        self.start()
+
+    def start(self) -> None:
+        """Begin the checks waiting, while fewer than *CHECKERS* are going. Only the run's own
+        thread begins one, so none begins after it has seen a stop."""
+        if self._pool is None or self.stop.is_set():
+            return
+        if self._waiting and self._stopped():
+            self.stop.set()
+            return
+        while self._waiting and len(self.going()) < CHECKERS:
+            at, item = self._waiting.pop(0)
+            with self._lock:
+                self._going.add(self._pool.submit(self._check, at, item))
+
+    def _check(self, at: int, item: dict[str, object]) -> None:
+        """Check *item* and keep what TMDB found: its future ends only once that is kept."""
+        # A check that waited its turn past a stop asks TMDB nothing.
+        if self.stop.is_set():
+            return
+        try:
+            title = _checked(self._client, item, self._question)
+        except (SafeHTTPError, requests.RequestException, ValueError, TmdbUnavailable):
+            self._failed()
+            return
+        except Exception:
+            logger.exception("Search answer check of a title broke")
+            self._failed()
+            return
+        if title is None or _skipped(title, self._question):
+            return
+        reason, lead = _honest(title["reason"], self._taste)
+        if not reason:
+            return
+        title["reason"], title["reason_lead"] = reason, lead
+        with self._lock:
+            if not self.stop.is_set():
+                self._checked[at] = title
+                self._found_so_far(_in_order(self._checked))
+
+    def _failed(self) -> None:
+        # Counted as checks end, so the first two to fail end it, whichever they are.
+        with self._lock:
+            self.failures += 1
+
+    def going(self) -> set[Future[None]]:
+        """The checks not yet ended, however each ended."""
+        with self._lock:
+            self._going = {f for f in self._going if not f.done()}
+            return set(self._going)
+
+    def waiting(self) -> bool:
+        return bool(self._waiting)
+
+    def close(self) -> list[AnswerTitle]:
+        """The titles found so far; a check still running ends on its own, and counts no more."""
+        self.stop.set()
+        with self._lock:
+            titles = _in_order(self._checked)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+        return titles
 
 
 def make_answer(
@@ -204,81 +336,76 @@ def make_answer(
     """The answer to *question*; None when TMDB could not be asked, or it was *stopped*.
     No titles at all means nothing real fits. Raises OpenAIUnavailable when the model gave
     no answer. *stage* is told each step as it begins: "taste", "choosing", "checking".
-    *found_so_far* is told the titles checked so far, in the model's order, as they come."""
+    *found_so_far* is told the titles checked so far, in the model's order, as they come:
+    each title is checked as soon as the model has given it."""
     stage("taste")
     known = taste()
     prompt = _prompt(question, known)
     if stopped():
         return None
     stage("choosing")
-    items = ask_openai(prompt, conn, secret_key=secret_key)
-    if stopped():
-        return None
-    stage("checking")
-    ends_at = clock() + _CHECK_S
-    named = [i for i in items[: _ASK_FOR * 2] if i.get("kind", "title") == "title"][:_ASK_FOR]
-    waiting = list(enumerate(named))
-    going: dict[Future[AnswerTitle | None], int] = {}
-    checked: dict[int, AnswerTitle] = {}
-    failures = 0
-    pool = (
-        ThreadPoolExecutor(max_workers=CHECKERS, thread_name_prefix="assist-check")
-        if CHECKERS > 1
-        else None
-    )
+    checks = _Checks(client, question, known, clock, stopped, found_so_far)
 
-    def start(item: dict[str, object]) -> Future[AnswerTitle | None]:
-        if pool is not None:
-            return pool.submit(_checked, client, item, question)
-        done: Future[AnswerTitle | None] = Future()
-        try:
-            done.set_result(_checked(client, item, question))
-        except Exception as exc:  # rationale: raised again where the result is read
-            done.set_exception(exc)
-        return done
+    def listening() -> None:
+        if stopped():
+            checks.stop.set()
+            raise _Stopped
+        if checks.failures >= _FAILURES_MAX:
+            raise _Failed
+
+    def heard(item: dict[str, object]) -> None:
+        listening()
+        checks.take(item)
 
     try:
-        while (
-            failures < _FAILURES_MAX and len(_in_order(checked)) < MAX_TITLES and clock() < ends_at
-        ):
+        try:
+            items = ask_openai(
+                prompt,
+                conn,
+                secret_key=secret_key,
+                kind="answer",
+                effort="low",
+                on_item=heard,
+                on_event=listening,
+            )
+        except (_Stopped, _Failed):
+            return None
+        if stopped():
+            return None
+        stage("checking")
+        checks.ends_at = clock() + _CHECK_S
+        # What was not given while the answer came, such as all of it with web search on.
+        for item in items:
+            checks.take(item)
+        while checks.failures < _FAILURES_MAX:
             if stopped():
+                checks.stop.set()
                 return None
-            while waiting and len(going) < max(CHECKERS, 1):
-                at, item = waiting.pop(0)
-                going[start(item)] = at
-            if not going:
+            if clock() >= checks.ends_at:
                 break
-            timeout = min(_POLL_S, max(0.0, ends_at - clock()))
-            done, _ = wait(going, timeout=timeout, return_when=FIRST_COMPLETED)
-            for future in done:
-                at = going.pop(future)
-                try:
-                    title = future.result()
-                except (SafeHTTPError, requests.RequestException, ValueError, TmdbUnavailable):
-                    # Counted as checks end, so the first two to fail end it, whichever they are.
-                    failures += 1
-                    continue
-                if title is None or _skipped(title, question):
-                    continue
-                reason, lead = _honest(title["reason"], known)
-                if reason:
-                    title["reason"], title["reason_lead"] = reason, lead
-                    checked[at] = title
-            if done:
-                found_so_far(_in_order(checked))
+            checks.start()
+            going = checks.going()
+            if not going and not checks.waiting():
+                break
+            timeout = min(_POLL_S, max(0.0, checks.ends_at - clock()))
+            wait(going, timeout=timeout, return_when=FIRST_COMPLETED)
+        if stopped():
+            return None
     finally:
-        if pool is not None:
-            # A check still running ends on its own; nothing waits for it.
-            pool.shutdown(wait=False, cancel_futures=True)
-    titles = _in_order(checked)[:MAX_TITLES]
-    if failures and not titles:
+        titles = checks.close()
+    if checks.failures and not titles:
         return None
-    return AssistAnswer(
+    answer = AssistAnswer(
         titles=titles,
         chips=_texts(items, "chip", _CHIP_LEN) if titles else [],
         instead=[] if titles else _texts(items, "instead", 60),
         heading=_heading(items) if titles else None,
     )
+    if titles and not (answer["chips"] and answer["heading"]):
+        logger.info(
+            "Search answer came back with %s", "no chips" if not answer["chips"] else "no heading"
+        )
+    return answer
 
 
 def _heading(items: list[dict[str, object]]) -> str | None:

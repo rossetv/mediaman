@@ -36,6 +36,16 @@ def test_the_words_sent_with_the_phone_ask_are_cut_without_splitting_an_emoji() 
     assert out == {"length": 199, "lone": False, "whole": True}
 
 
+def test_words_typed_on_the_tv_go_to_its_phones_once_typing_rests_and_theirs_are_not_sent_back():
+    out = _run("phoneTyped")
+    assert out == {"mine": ["du"], "field": "dune", "after": ["du"]}
+
+
+def test_a_poll_sent_before_the_tvs_words_were_answered_does_not_bring_back_the_old_words() -> None:
+    # The one search after is the far one, asked as typing rests.
+    assert _run("phoneOvertaken") == {"seen": ["dune"], "again": ["app/search?q=dune"]}
+
+
 def test_a_poll_in_flight_does_not_undo_the_phone_ask_and_running_out_says_so() -> None:
     out = _run("phoneStale")
     assert out["first"] == "Stop typing on your phone"
@@ -115,3 +125,42 @@ def test_with_the_library_found_a_film_database_down_adds_a_note_and_keeps_the_r
 
 def test_a_search_that_found_nothing_says_so_where_the_film_database_answered() -> None:
     assert _run("filmsDown", "fine")["note"] == "Nothing found for “zzz”."
+
+
+def test_up_from_any_card_of_the_first_results_row_goes_to_the_search_tab() -> None:
+    out = _run("upFromRow")
+    assert out["cards"] == 3 and out["where"] == [True, True, True]
+
+
+def test_new_words_keep_the_last_note_dimmed_till_the_answer_replaces_it() -> None:
+    out = _run("noteHeld")
+    said = "Nothing found for “zzz”."
+    assert out["first"] == {"text": said, "stale": False}
+    assert out["waiting"] == {"text": said, "stale": True}
+    assert out["answered"] == {"text": "Nothing found for “zzzz”.", "stale": False}
+    assert out["ghosts"] == 0
+
+
+def test_a_note_the_answer_does_not_replace_fades_out_as_a_copy_where_it_stood() -> None:
+    out = _run("noteFades")
+    assert out["nothing"]["text"] == "Nothing found for “zzz”."
+    assert out["going"] == {
+        "note": {"text": "", "stale": False},
+        "ghost": "Nothing found for “zzz”.",
+        "top": out["stood"],
+    }
+    assert out["after"] == 1 and out["errors"] == []
+
+
+def test_rows_an_answer_replaces_fade_out_where_they_stood_and_cannot_be_reached() -> None:
+    out = _run("rowsFade")
+    assert out["going"] == {"count": 1, "reach": [0], "shown": ["Abd"], "kept": True}
+    assert out["after"] == 1 and out["gone"] is True
+    assert out["errors"] == []
+
+
+def test_the_librarys_nothing_with_the_whole_answer_still_to_come_keeps_the_dimmed_note() -> None:
+    out = _run("noteBlink")
+    assert out["near"] == {"text": "Nothing found for “zzz”.", "stale": True}
+    assert out["ghosts"] == 0
+    assert out["answered"] == {"text": "Nothing found for “zzzz”.", "stale": False}

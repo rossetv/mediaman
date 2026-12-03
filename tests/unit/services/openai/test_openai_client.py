@@ -139,7 +139,8 @@ class TestCallOpenAi:
         ):
             assert call_openai("hello", conn) == []
 
-        assert [r.args for r in caplog.records if r.levelno == logging.INFO] == [(len(items),)]
+        usable = [r for r in caplog.records if "held nothing usable" in r.msg]
+        assert [(r.levelno, r.args) for r in usable] == [(logging.INFO, (len(items),))]
 
     def test_a_call_waits_two_minutes_and_is_sent_once(self, conn, monkeypatch):
         sent = []
@@ -417,3 +418,185 @@ def test_an_answer_that_is_not_json_is_one_plain_warning(conn, fake_http, fake_r
         assert call_openai("p", conn) == []
     [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert (record.levelno, record.exc_info) == (logging.WARNING, None)
+
+
+ITEMS = [
+    {"kind": "heading", "text": 'Heists {with} "quotes"'},
+    {"kind": "title", "title": "Heat", "year": 1995, "media_type": "movie", "reason": "A } brace"},
+    {"kind": "title", "title": "Thief", "year": 1981, "media_type": "movie", "reason": "Cool"},
+]
+USAGE = {
+    "input_tokens": 1200,
+    "output_tokens": 900,
+    "output_tokens_details": {"reasoning_tokens": 300},
+}
+
+
+def _streamed(text, *, end="response.completed"):
+    """The events of an answer whose text arrives a few characters at a time."""
+    deltas = [
+        {"type": "response.output_text.delta", "delta": text[at : at + 7]}
+        for at in range(0, len(text), 7)
+    ]
+    done = {**_answer([]), "usage": USAGE}
+    done["output"][0]["content"][0]["text"] = text
+    return [{"type": "response.created", "response": {}}, *deltas, {"type": end, "response": done}]
+
+
+class TestStreamedAnswer:
+    @pytest.fixture(autouse=True)
+    def _nothing_refused(self, monkeypatch, conn):
+        monkeypatch.setattr(client_mod, "_refused_key", None)
+        insert_settings(conn, openai_api_key="sk-test")
+
+    @staticmethod
+    def _serve(monkeypatch, events, heard):
+        sent: dict = {}
+
+        def post(_path, *, on_event=None, **kw):
+            sent.update(kw["json"])
+            for event in events:
+                on_event(json.dumps(event))
+                heard.append(("event", event["type"]))
+
+        monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", post)
+        return sent
+
+    def test_every_event_is_told_to_on_event_so_it_can_end_the_call(self, conn, monkeypatch):
+        heard: list = []
+        self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS})), heard)
+        events: list = []
+
+        def stop_after_three():
+            events.append(1)
+            if len(events) == 3:
+                raise RuntimeError("stop")
+
+        with pytest.raises(RuntimeError):
+            ask_openai("p", conn, on_item=lambda _item: None, on_event=stop_after_three)
+        # The stop came before any title: three events in, not at the first item.
+        assert len(events) == 3
+        assert not [h for h in heard if h[1] == "response.completed"]
+
+    def test_each_item_is_given_as_soon_as_its_object_ends(self, conn, monkeypatch):
+        heard: list = []
+        sent = self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS})), heard)
+        found = ask_openai("p", conn, on_item=lambda item: heard.append(("item", item)))
+
+        assert sent["stream"] is True
+        assert found == ITEMS
+        assert [h[1] for h in heard if h[0] == "item"] == ITEMS
+        # Every item came before the stream ended, the last one before its final events.
+        assert heard.index(("item", ITEMS[-1])) < heard.index(("event", "response.completed")) - 1
+
+    @pytest.mark.parametrize("end", ["response.failed", "response.incomplete", "error"])
+    def test_a_stream_that_ends_without_an_answer_is_no_answer(self, conn, monkeypatch, end):
+        events = _streamed(json.dumps({"items": ITEMS})[:40], end=end)
+        self._serve(monkeypatch, events, [])
+        with pytest.raises(OpenAIUnavailable) as raised:
+            ask_openai("p", conn, on_item=lambda _item: None)
+        assert raised.value.refused is False
+
+    def test_a_line_after_the_answer_that_is_not_an_event_does_not_lose_it(self, conn, monkeypatch):
+        events = _streamed(json.dumps({"items": ITEMS}))
+
+        def post(_path, *, on_event=None, **_kw):
+            for event in events:
+                on_event(json.dumps(event))
+            on_event("[DONE]")
+
+        monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", post)
+        assert ask_openai("p", conn, on_item=lambda _item: None) == ITEMS
+
+    def test_a_stream_cut_off_before_its_end_is_no_answer(self, conn, monkeypatch):
+        self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS}))[:-1], [])
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, on_item=lambda _item: None)
+
+    def test_with_web_search_on_nothing_is_given_before_the_whole_answer_is_checked(
+        self, conn, monkeypatch, fake_http, fake_response
+    ):
+        insert_settings(conn, openai_web_search_enabled="true")
+        hostile = [*ITEMS, {"kind": "title", "title": "[x](https://evil.test)"}]
+        fake_http.queue("POST", fake_response(json_data=_answer(hostile)))
+        heard: list = []
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, use_web_search=True, on_item=heard.append)
+        assert heard == []
+
+
+class TestReasoningEffort:
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch, conn):
+        monkeypatch.setattr(client_mod, "_refused_key", None)
+        insert_settings(conn, openai_api_key="sk-test")
+
+    def test_an_effort_asked_for_is_sent_and_none_is_sent_otherwise(
+        self, conn, fake_http, fake_response
+    ):
+        fake_http.queue("POST", fake_response(json_data=_answer([])))
+        fake_http.queue("POST", fake_response(json_data=_answer([])))
+        ask_openai("p", conn, effort="low")
+        ask_openai("p", conn)
+        first, second = (kw["json"] for _method, _url, kw in fake_http.calls)
+        assert first["reasoning"] == {"effort": "low"}
+        assert "reasoning" not in second
+
+
+class TestSearchModel:
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch, conn):
+        monkeypatch.setattr(client_mod, "_refused_key", None)
+        insert_settings(conn, openai_api_key="sk-test", openai_model="gpt-6.2-astra")
+
+    def _models(self, conn, fake_http, fake_response, setting):
+        """The model each kind of call is sent to, with the search model set to *setting*."""
+        if setting is not None:
+            _put(conn, "openai_search_model", setting)
+        kinds = ("picks", "answer", "phrases")
+        for _ in kinds:
+            fake_http.queue("POST", fake_response(json_data=_answer([])))
+        for kind in kinds:
+            ask_openai("p", conn, kind=kind, effort=None if kind == "picks" else "low")
+        return dict(
+            zip(kinds, (kw["json"]["model"] for _m, _u, kw in fake_http.calls), strict=True)
+        )
+
+    @pytest.mark.parametrize(
+        ("setting", "search"),
+        [
+            (None, "gpt-6.1-terra"),
+            ("gpt-6-luna", "gpt-6-luna"),
+            ("", "gpt-6.2-astra"),
+            ("gpt-5.5", "gpt-6.1-terra"),
+        ],
+    )
+    def test_search_calls_use_the_search_model_and_picks_the_main_one(
+        self, conn, fake_http, fake_response, setting, search
+    ):
+        assert self._models(conn, fake_http, fake_response, setting) == {
+            "picks": "gpt-6.2-astra",
+            "answer": search,
+            "phrases": search,
+        }
+
+
+def test_each_call_logs_its_kind_model_time_and_tokens_but_not_the_prompt(
+    conn, monkeypatch, caplog
+):
+    monkeypatch.setattr(client_mod, "_refused_key", None)
+    insert_settings(conn, openai_api_key="sk-test")
+    TestStreamedAnswer._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS})), [])
+    with caplog.at_level(logging.INFO, logger=client_mod.__name__):
+        ask_openai("a secret question", conn, kind="answer", on_item=lambda _item: None)
+
+    [line] = [r.getMessage() for r in caplog.records if "kind=answer" in r.getMessage()]
+    for fact in (
+        "model=gpt-6.1-terra",
+        "seconds=",
+        "input=1200",
+        "output=900",
+        "reasoning=300",
+    ):
+        assert fact in line
+    assert "secret" not in caplog.text

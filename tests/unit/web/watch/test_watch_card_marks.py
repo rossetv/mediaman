@@ -139,7 +139,10 @@ def test_titles_outside_the_library_say_it(marked, tmdb):
 
 
 def test_a_further_page_of_a_row_says_it(marked, tmdb, monkeypatch):
-    found = {"results": [{"id": 12, "title": "Brand New"}], "total_pages": 9}
+    found = {
+        "results": [{"id": 12, "title": "Brand New", "poster_path": "/p.jpg"}],
+        "total_pages": 9,
+    }
     monkeypatch.setattr(tmdb, "_get", lambda *_a: found)
     row = {"row": "popular_movies", "page": 2}
     items = marked.get("/api/watch/discover", params=row).json()["items"]

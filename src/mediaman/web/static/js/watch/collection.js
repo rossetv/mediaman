@@ -36,7 +36,7 @@
   var view = null;  // the row last drawn: { ref, coll, holder, node, cards, scroller, stale, at, gen, waits }
   var line = Promise.resolve(); // the films asked for, one after another
 
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var plural = core.plural;
 
   function day(iso) {
     return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -256,7 +256,6 @@
   function cardOf(v, film) {
     var card = watch.browse.card(film);
     card.setAttribute('role', 'listitem');
-    core.toArray(card.querySelectorAll('.card-tool')).forEach(function (b) { b.tabIndex = -1; });
     var link = linkOf(card);
     link.setAttribute('data-ttl-act', 'film-' + film.ref);
     link.tabIndex = -1;
@@ -321,7 +320,7 @@
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     var i = v.cards.findIndex(function (c) { return c.contains(e.target); });
     if (i >= 0 && e.key === 'ArrowDown' && e.target === linkOf(v.cards[i])) {
-      var tool = core.controlIn(v.cards[i], '.card-tool');
+      var tool = core.controlIn(v.cards[i], core.TOOL_STOP);
       if (tool && tool !== e.target) {
         e.preventDefault();
         tool.focus({ preventScroll: true });
@@ -556,15 +555,15 @@
     item.shown = '';
     mark.appendChild(item.sign);
     row.appendChild(mark);
-    var poster = el('span', 'coll-item__poster');
-    poster.setAttribute('aria-hidden', 'true');
     var src = core.safePath(f.poster_url);
+    var poster = core.standIn(el('span', 'coll-item__poster'), f, src);
+    poster.setAttribute('aria-hidden', 'true');
     if (src) {
       var img = el('img');
       img.alt = '';
       img.loading = 'lazy';
       img.setAttribute('data-broken-on-error', '');
-      img.setAttribute('src', src);
+      img.setAttribute('src', core.posterAt(src, 100));
       poster.appendChild(img);
     }
     row.appendChild(poster);

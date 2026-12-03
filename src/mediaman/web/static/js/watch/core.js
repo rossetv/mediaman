@@ -6,14 +6,67 @@
 
   function byId(id) { return document.getElementById(id); }
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function toArray(list) { return Array.prototype.slice.call(list); }
+
+  /* "1 season", "3 seasons": *many* is the word for more than one, where it is not *one* and an s. */
+  function plural(n, one, many) { n = Number(n || 0); return n.toLocaleString('en-GB') + ' ' + (n === 1 ? one : many || one + 's'); }
+
+  /* A poster's title, a box for each word, as _watch_card.html draws it: a line breaks only
+     between words, and a word wider than the poster ends in an ellipsis. */
+  function posterTitle(text) {
+    var title = el('span', 'watch-card__title');
+    String(text || '').trim().split(/\s+/).forEach(function (word, i) {
+      if (!word) return;
+      if (i) title.appendChild(document.createTextNode(' '));
+      title.appendChild(el('span', 'watch-card__word', word));
+    });
+    return title;
+  }
+
+  /* The download state on a poster, or null when the title can be downloaded. *inLibrary* counts
+     as Ready where nothing is downloading or wrong with it. */
+  function stateBadge(state, pct, inLibrary) {
+    var look;
+    var kind;
+    var text;
+    var said = '';
+    // All of it is in and still in the queue: the import is all that is left.
+    if (window.MM.downloading.importing(state, pct)) {
+      look = 'i-arrow-down';
+      kind = 'downloading';
+      text = 'Importing';
+    } else if (state === 'downloading') {
+      look = 'i-arrow-down';
+      kind = 'downloading';
+      if (typeof pct === 'number') {
+        said = 'Downloading ';
+        text = pct + '%';
+      } else {
+        text = 'Downloading';
+      }
+    } else if (state === 'queued') {
+      look = 'i-clock';
+      kind = 'queued';
+      text = window.MM.downloading.label.queued;
+    } else if (state === 'needs_attention') {
+      look = 'i-triangle-exclamation';
+      kind = 'queued';
+      text = window.MM.downloading.label.needs_attention;
+    } else if (inLibrary || state === 'in_library' || state === 'partial') {
+      look = 'i-check';
+      kind = 'in';
+      text = 'Ready';
+    } else {
+      return null;
+    }
+    var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);
+    badge.appendChild(window.MM.dom.icon(look));
+    if (said) badge.appendChild(el('span', 'sr-only', said));
+    badge.appendChild(document.createTextNode(text));
+    return badge;
+  }
 
   var copies = 0;
 
@@ -39,6 +92,19 @@
   function safePath(value) {
     return typeof value === 'string' && value.charAt(0) === '/' &&
       value.charAt(1) !== '/' && value.charAt(1) !== '\\' && !/[\t\n\r]/.test(value) ? value : '';
+  }
+
+  /* A library poster at *width*, not the full 600; TMDB's, and one already sized, are left alone. */
+  function posterAt(url, width) {
+    return url.indexOf('/api/poster/') === 0 && url.indexOf('?') < 0 ? url + '?w=' + width : url;
+  }
+
+  /* Give *img* the poster *url* at the width a card draws it, up to about 180 CSS pixels: 200 on a
+     1x screen, 480 on a 2x or 3x one. TMDB's, and one already sized, come as they are. */
+  function cardPoster(img, url) {
+    var at = posterAt(url, 200);
+    img.setAttribute('src', at);
+    if (at !== url) img.setAttribute('srcset', at + ' 1x, ' + posterAt(url, 480) + ' 2x');
   }
 
   function toast(message, opts) {
@@ -68,6 +134,17 @@
   }
 
   /* ── Motion ── */
+
+  /* What a viewer is told when the server could not add a title: never which service it was, and a
+     try again only where one could work. Null for an admin, who is told the reason, and for any answer
+     that is not the server's failing. */
+  function viewerRefusal(err) {
+    var node = document.getElementById('watch-page-data');
+    var admin = false;
+    try { admin = !!(node && JSON.parse(node.textContent).is_admin); } catch (e) { admin = false; }
+    if (admin || !err || !(err.status >= 500)) return null;
+    return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
+  }
 
   function reduceMotion() {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -182,11 +259,6 @@
       if (keep && keep.contains(active)) active.focus({ preventScroll: true });
     }
     fade.waiting.forEach(function (resolve) { resolve(); });
-  }
-
-  /* End at once the cross-fade *node* stands in, if any. */
-  function endSwap(node) {
-    if (node && node.parentNode) endFade(node.parentNode);
   }
 
   /* Swap *oldNode* for *newNode* in place: both sit in one grid cell while
@@ -353,6 +425,38 @@
     return box;
   }
 
+  /* Which of six tints a title's stand-in takes, the same as _watch_card.html's tint(): a hash of
+     its letters, so it keeps one tint wherever it is drawn. */
+  var TINT_LETTERS = ' 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  function tint(title) {
+    var h = 0;
+    Array.from(String(title || '')).forEach(function (c) { h = (h * 31 + TINT_LETTERS.indexOf(c) + 2) % 9973; });
+    return String(h % 6);
+  }
+
+  /* Whether a title is a show, by its kind, its ref or its library media type: the same
+     rule as _watch_card.html's tv_mark(). */
+  function isTv(item) {
+    return /^(show|season|episode)$/.test(item.kind || '') || /^(show|tmdb-tv)-/.test(item.ref || '') ||
+      /^(tv|show|series|season|tv_season|anime_season)$/.test(item.media_type || '');
+  }
+
+  /* Readies *box* to stand in for *item*'s picture: with none (*src* empty), or once it fails
+     (broken-poster.js), it is a gradient in the title's tint with a glyph of its kind. */
+  function standIn(box, item, src) {
+    box.setAttribute('data-tint', tint(item.title));
+    if (isTv(item)) box.setAttribute('data-tv', '');
+    else box.removeAttribute('data-tv');
+    if (src) box.removeAttribute('data-noart');
+    else box.setAttribute('data-noart', '');
+    return box;
+  }
+
+  /* A card's empty poster, the markup of _watch_card.html's. */
+  function posterBox(item) {
+    return standIn(el('span', 'watch-card__poster'), item, safePath(item.poster_url));
+  }
+
   /* Give a card its mark, its thumb and its eye, the markup of _watch_card.html's tools(). */
   function addMarks(card, poster, item) {
     var mark = markOf(item);
@@ -372,7 +476,12 @@
     eyeFor(addTool(card, item.title, 'eye', markLabel(mark), 'i-eye'), mark, !!item.watched);
   }
 
-  /* One of a card's buttons under its poster. They are one Tab stop, which the arrow keys move. */
+  /* A card's buttons under its poster are one Tab stop, the first drawn (watch/card-tools.js), which
+     the arrow keys move from. */
+  var TOOL_STOP = '.card-tool:not([tabindex="-1"])';
+
+  /* One of them, put before those it has, and so their Tab stop: the first given, the thumb where
+     there is one, stands at the end. */
   function addTool(card, title, kind, label, iconName) {
     var tools = card.querySelector('.card-tools');
     if (!tools) {
@@ -384,10 +493,12 @@
     var b = el('button', 'card-tool card-tool--' + kind);
     b.type = 'button';
     b.setAttribute('aria-label', label);
-    if (tools.children.length) b.setAttribute('tabindex', '-1');
+    toArray(tools.children).forEach(function (n) { n.setAttribute('tabindex', '-1'); });
     if (iconName) b.appendChild(window.MM.dom.icon(iconName));
-    tools.appendChild(b);
+    if (kind === 'thumb') tools.classList.add('has-thumb');
+    tools.insertBefore(b, tools.firstChild);
     card.classList.add('has-tools');
+    card.classList.toggle('has-tool-row', !tools.classList.contains('has-thumb') && tools.children.length > 1);
     card.classList.toggle('has-three-tools', tools.children.length > 2);
     return b;
   }
@@ -406,9 +517,10 @@
     button.setAttribute('title', markAction(watched));
   }
 
-  /* What of a card takes the focus: *selector*'s button of it, where that shows, or its first. */
+  /* What of a card takes the focus: *selector*'s button of it, where that shows, or its buttons' Tab
+     stop, or its link. */
   function controlIn(card, selector) {
-    return toArray(card.querySelectorAll(selector)).concat(toArray(card.querySelectorAll('.card-tool')), toArray(card.querySelectorAll('.watch-card__link')))
+    return toArray(card.querySelectorAll(selector)).concat(toArray(card.querySelectorAll(TOOL_STOP)), toArray(card.querySelectorAll('.watch-card__link')))
       .filter(function (n) { return n.getClientRects().length > 0 && !n.closest('.card-over'); })[0] || null;
   }
 
@@ -424,25 +536,94 @@
     return b;
   }
 
-  /* An episode's toggle: the eye, and the word once watched. */
-  function markToggle(mark, watched, name) {
-    var b = toggle('watch-mark', mark, watched, 'Mark ' + name + ' as watched', name);
-    b.setAttribute('title', markAction(watched));
-    b.appendChild(window.MM.dom.icon('i-eye'));
-    b.appendChild(el('span', 'watch-mark__word', 'Watched'));
+  /* The marks of a title's page, one look for all: an eye or an empty ring that asks, and a check
+     that draws itself in once watched. Each has a tip, as the rating thumbs do, with its words for
+     either state; which shows follows aria-pressed, however it changes. */
+  var UNMARK_TIP = 'Watched · Mark as not watched';
+
+  function markOn(className, mark, watched, label, name, tip) {
+    var b = toggle('mk ' + className, mark, watched, label, name);
+    var t = el('span', 'mk-tip' + (tip[2] ? ' mk-tip--end' : ''));
+    t.setAttribute('aria-hidden', 'true');
+    t.appendChild(el('span', 'mk-tip__off', tip[0]));
+    t.appendChild(el('span', 'mk-tip__on', tip[1]));
+    // Just pressed, the toast says what was done; the tip waits until the pointer leaves, or with no
+    // pointer on it the focus. The page drawn again under the pointer takes the focus from it in Chromium.
+    var over = false;
+    b.addEventListener('click', function () {
+      b.classList.add('is-said');
+      b.style.removeProperty('--delay'); // a press changes it at once, whatever came down the page before
+    });
+    b.addEventListener('mouseenter', function () { over = true; });
+    b.addEventListener('mouseleave', function () {
+      over = false;
+      b.classList.remove('is-said');
+    });
+    b.addEventListener('blur', function () { if (!over) b.classList.remove('is-said'); });
+    b.appendChild(t);
     return b;
   }
 
-  /* A button toggle: both its labels are laid out, so its width never changes. */
-  function markButton(className, mark, watched, name, label) {
-    var b = toggle(className + ' watch-mark-btn', mark, watched, label, name);
-    var faces = el('span', 'watch-mark-btn__faces');
-    [['off', label], ['on', 'Watched']].forEach(function (f) {
-      var face = faces.appendChild(el('span', 'watch-mark-btn__' + f[0]));
-      face.appendChild(window.MM.dom.icon('i-eye'));
-      face.appendChild(document.createTextNode(f[1]));
+  function drawnCheck() { return window.MM.dom.icon('i-check-draw', 'mk-check'); }
+
+  /* The title's: a round button whose eye turns into the check. */
+  function markButton(mark, watched, name, label) {
+    var b = markOn('btn btn--lg watch-btn--grey mk-title', mark, watched, label, name, [label, UNMARK_TIP]);
+    var face = b.appendChild(el('span', 'mk-title__face'));
+    face.appendChild(window.MM.dom.icon('i-eye', 'mk-eye'));
+    face.appendChild(drawnCheck());
+    return b;
+  }
+
+  /* A season's: quiet words on its line of facts, which say what it is once watched. */
+  function markWords(mark, watched, name, episodes) {
+    var b = markOn('mk-season', mark, watched, 'Mark ' + name + ' as watched', name,
+      [episodes > 1 ? 'Mark all ' + episodes + ' episodes as watched' : 'Mark season as watched', 'Mark season as not watched', true]);
+    var face = b.appendChild(el('span', 'mk-season__ico'));
+    face.appendChild(window.MM.dom.icon('i-eye', 'mk-eye'));
+    face.appendChild(drawnCheck());
+    b.appendChild(el('span', 'mk-season__off', 'Mark season watched'));
+    b.appendChild(el('span', 'mk-season__on', 'Season watched'));
+    return b;
+  }
+
+  /* Beside the marks of a title page: an episode's row steps back once it is watched, and a
+     season's pill takes a check, each saying so to a screen reader. */
+  function rowWatched(row, watched) {
+    var a = row.querySelector('.watch-ep');
+    var title = a && a.querySelector('.watch-ep__title');
+    if (!title) return;
+    a.classList.toggle('watch-ep--watched', watched);
+    var said = title.querySelector('.sr-only');
+    if (watched && !said) title.appendChild(el('span', 'sr-only', ', watched'));
+    else if (!watched && said) said.remove();
+  }
+
+  function pillWatched(pill, watched) {
+    var check = pill.querySelector('.watch-pill__mark');
+    if (watched && !check) {
+      pill.setAttribute('aria-label', pill.textContent + ', watched');
+      pill.appendChild(window.MM.dom.icon('i-check-draw', 'watch-pill__mark'));
+    } else if (!watched && check) {
+      check.remove();
+      pill.removeAttribute('aria-label');
+    }
+  }
+
+  /* The season pills mark *b* covers: a show's, all of them; a season's, its own. */
+  function pillsOf(b) {
+    var mark = b.getAttribute('data-mark-toggle') || '';
+    var ttl = b.closest('.ttl');
+    if (!ttl || !/^(show|season)\//.test(mark)) return [];
+    return toArray(ttl.querySelectorAll('.watch-pill')).filter(function (p) {
+      return /^show\//.test(mark) || p.getAttribute('data-season-mark') === mark;
     });
-    b.appendChild(faces);
+  }
+
+  /* An episode's: an empty ring, filled with the check once watched. */
+  function markToggle(mark, watched, name) {
+    var b = markOn('mk-ep', mark, watched, 'Mark ' + name + ' as watched', name, ['Mark as watched', UNMARK_TIP, true]);
+    b.appendChild(el('span', 'mk-ep__ring')).appendChild(drawnCheck());
     return b;
   }
 
@@ -576,21 +757,36 @@
     caption: caption,
     watchedBadge: watchedBadge,
     scores: scores,
+    posterBox: posterBox,
+    standIn: standIn,
+    isTv: isTv,
+    tint: tint,
     addMarks: addMarks,
     addMore: addMore,
     controlIn: controlIn,
+    TOOL_STOP: TOOL_STOP,
     markLabel: markLabel,
     markAction: markAction,
     markToggle: markToggle,
     markButton: markButton,
+    markWords: markWords,
+    rowWatched: rowWatched,
+    pillWatched: pillWatched,
+    pillsOf: pillsOf,
     byId: byId,
     el: el,
     aiLabel: aiLabel,
     sparkle: sparkle,
     toArray: toArray,
+    plural: plural,
+    posterTitle: posterTitle,
+    stateBadge: stateBadge,
     copy: copy,
     safePath: safePath,
+    posterAt: posterAt,
+    cardPoster: cardPoster,
     toast: toast,
+    viewerRefusal: viewerRefusal,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,
     token: token,
@@ -602,7 +798,6 @@
     drawTools: drawTools,
     spareFocus: spareFocus,
     swap: swap,
-    endSwap: endSwap,
     flip: flip
   };
 })();

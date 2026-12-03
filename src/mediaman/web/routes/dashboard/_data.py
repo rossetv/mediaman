@@ -27,6 +27,7 @@ from mediaman.core.format import (
     title_from_audit_detail,
 )
 from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.scanner.arr_dates import read_held, read_unplaced, read_unreachable
 from mediaman.scanner.repository import read_delete_allowed_roots_setting, read_setting
 from mediaman.scanner.runner import read_disk_threshold
 from mediaman.services.infra import (
@@ -78,16 +79,30 @@ def _days_until(execute_at: datetime | None, now: datetime) -> str:
 
 
 def _due_label(
-    deletions_off: bool, dry_run: bool, waiting_folder: str | None, leaving: bool
+    deletions_off: bool,
+    dry_run: bool,
+    unreachable: str | None,
+    held_by: str | None,
+    unplaced: bool,
+    waiting_folder: str | None,
+    leaving: bool,
 ) -> str:
     """Say why a deletion whose date has passed is still to come."""
     if deletions_off:
         return "Due, but deletions are off"
     if dry_run:
         return "Due, but dry run is on"
+    if unreachable:
+        return f"Due, but {unreachable} can’t be reached"
+    if held_by == "Radarr":
+        return "Held: Radarr has no file date"
+    if held_by == "Sonarr":
+        return "Held: Sonarr didn’t list its files"
+    if unplaced:
+        return "Due, but TV deletions are paused"
     if waiting_folder:
         return "Due, but a folder was missing"
-    return ("Leaving any day" if leaving else "Due") + ", the next scan will try"
+    return "Leaving any day" if leaving else "Due at the next scan"
 
 
 def _waiting_folders(conn: sqlite3.Connection) -> dict[int, str]:
@@ -114,6 +129,9 @@ def _fetch_scheduled(conn: sqlite3.Connection) -> list[dict[str, object]]:
     waiting = _waiting_folders(conn)
     deletions_off = not read_delete_allowed_roots_setting(conn, quiet=True)
     dry_run = read_setting(conn, "dry_run") == "true"
+    unreachable = read_unreachable(conn)
+    held = read_held(conn)
+    unplaced = read_unplaced(conn)
 
     items = []
     for row in rows:
@@ -124,6 +142,7 @@ def _fetch_scheduled(conn: sqlite3.Connection) -> list[dict[str, object]]:
             type_label = f"{type_label} · S{row.season_number}"
         execute_at = parse_iso_utc(row.execute_at)
         state = "leaving" if row.sa_id in leaving else "deleting" if row.deleting else "overdue"
+        service = "Radarr" if is_movie else "Sonarr"
 
         items.append(
             {
@@ -141,7 +160,15 @@ def _fetch_scheduled(conn: sqlite3.Connection) -> list[dict[str, object]]:
                 ),
                 "season_number": None if is_movie else row.season_number,
                 "countdown": (
-                    _due_label(deletions_off, dry_run, waiting.get(row.sa_id), state == "leaving")
+                    _due_label(
+                        deletions_off,
+                        dry_run,
+                        service if service in unreachable else None,
+                        service if row.media_item_id in held[service] else None,
+                        unplaced and not is_movie,
+                        waiting.get(row.sa_id),
+                        state == "leaving",
+                    )
                     if state == "overdue" or (execute_at is not None and execute_at < now)
                     else _days_until(execute_at, now)
                 ),
@@ -258,6 +285,8 @@ def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[d
             ):
                 continue
 
+            # The library row is gone once its title is deleted, so the stored type is the one left.
+            media_type = row.media_type or (stored.media_type if stored else None)
             rk = row.plex_rating_key or rk_from_audit_detail(row.detail)
             # Drawn at most 44 CSS px wide, in the Storage page's list.
             poster_url = f"/api/poster/{rk}?w=100" if rk else ""
@@ -267,7 +296,8 @@ def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[d
                     "id": row.audit_id,
                     "media_item_id": row.media_item_id,
                     "title": title,
-                    "media_type": row.media_type or "",
+                    "media_type": media_type or "",
+                    "kind": "movie" if normalise_media_type(media_type) == "movie" else "show",
                     "poster_url": poster_url,
                     "deleted_ago": days_ago(row.created_at),
                     "reclaimed": format_bytes(row.space_reclaimed_bytes),

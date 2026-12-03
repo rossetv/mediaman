@@ -13,7 +13,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import _arr, _explore, _gate, _library, _title_meta
+from mediaman.services.watch_catalog import _arr, _discover, _explore, _gate, _library, _title_meta
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes.watch import catalog_api, explore_api
@@ -94,7 +94,10 @@ def _movies(*ids, pages=1):
 class TestExplore:
     def test_a_card_is_the_one_discover_gives_the_same_title(self, viewer, conn, tmdb):
         mark_watched(conn, "viewer", [MarkTarget("100", "100", None, 0)], now_utc())
-        tmdb["/discover/movie"] = tmdb["/trending/all/week"] = _movies(11, 12, 13)
+        movies = _movies(11, 12, 13)
+        for movie in movies["results"]:
+            movie["poster_path"] = "/p.jpg"
+        tmdb["/discover/movie"] = tmdb["/trending/all/week"] = movies
         tmdb["/movie/popular"] = tmdb["/tv/popular"] = 500
 
         body = viewer.get(EXPLORE, params={"genre": "horror"}).json()
@@ -481,11 +484,25 @@ class TestInLibrary:
         body = viewer.get(EXPLORE, params={"genre": "horror", "where": "library"}).json()
 
         assert [(i["ref"], i["href"], i["watched"], i["in_library"]) for i in body["items"]] == [
-            ("tmdb-movie-11", "/watch/movie/100", True, True),
-            ("tmdb-movie-12", "/watch/movie/101", False, True),
+            ("tmdb-movie-11", "/movie/film-11-100", True, True),
+            ("tmdb-movie-12", "/movie/film-12-101", False, True),
         ]
         assert body["library"] == {"ready": True, "known": 2, "total": 2, "titles": 2}
         assert (body["where"], body["total"], body["next_page"]) == ("library", 2, None)
+
+    def test_a_held_card_whose_poster_tmdb_lacked_shows_the_one_its_page_has(
+        self, viewer, tmdb, filled, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(_discover, "_POSTER_LIMITER", RateLimiter(100, 60, key="actor"))
+        # The pages the fill read have gone from the cache; the lists still lack the poster.
+        for held in (tmp_path / "watch_cache" / "meta").iterdir():
+            held.unlink()
+        tmdb["/movie/11"] = {**tmdb["/movie/11"], "poster_path": "/held.jpg"}
+
+        body = viewer.get(EXPLORE, params={"genre": "horror", "where": "library"}).json()
+
+        by_ref = {i["ref"]: i["poster_url"] for i in body["items"]}
+        assert by_ref["tmdb-movie-11"] == "/api/watch/img/tmdb/w342/held.jpg"
 
     def test_a_held_card_has_what_a_discover_card_has_and_no_more(self, viewer, conn, tmdb, filled):
         tmdb["/discover/movie"] = _movies(99)

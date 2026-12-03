@@ -229,6 +229,12 @@ def _reset_download_progress():
 
 
 @pytest.fixture(autouse=True)
+def _rebuild_the_queue_each_poll(monkeypatch):
+    """A test changes what Radarr says between two polls; the queue is not held over them."""
+    monkeypatch.setattr("mediaman.web.routes.downloads._BUILT_HOLD_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _reset_download_strips():
     """What one test's downloads read left in the shared strips must not answer the next test's."""
     from mediaman.services.downloads import strip

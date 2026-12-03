@@ -9,11 +9,11 @@ from typing import Any
 
 import requests
 
+from mediaman.core.time import iso_date
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.tmdb import TmdbClient, dicts
 
 from ._discover import _CARD_FIELDS, _DAY, _cached, _failure, _is_gone, details
-from ._explore import _iso_date
 from ._shape import tmdb_id_of
 
 _wall = time.time
@@ -46,7 +46,7 @@ def film_collection(
             film_id: {
                 **{f: p[f] for f in _CARD_FIELDS if f in p},
                 "media_type": "movie",
-                "release_date": _iso_date(p.get("release_date")),
+                "release_date": iso_date(p.get("release_date")),
             }
             for p in dicts(payload["parts"])
             if not p.get("adult") and (film_id := tmdb_id_of(p)) is not None

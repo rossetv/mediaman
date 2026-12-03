@@ -3,13 +3,15 @@
 Both libraries are pulled whole on each build, which is too slow to repeat on every
 discover row, search and title open. A download started from Watch calls
 ``invalidate()`` so the next answer shows it queued rather than the held state.
-A service that cannot be reached counts as empty: its titles carry no download state.
-A Sonarr that gave no answer is asked again sooner, alone. While a service gives none, the view is
-built behind the pages, which are given what is held.
+A service that gives no answer keeps what the view before had of it, for up to ``OLD_S``; with
+none, its titles carry no download state. It is asked again in seconds, Sonarr alone when only it
+gave none. Views are built behind the pages, without a page's time limit, and a page that cannot
+wait for one is given the last one built.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
 import threading
@@ -20,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import cast
 
 from mediaman.services.arr import build as arr_build
+from mediaman.services.arr import time_left
 from mediaman.services.arr._types import ArrQueueItem, SonarrSeries
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.seasons import (
@@ -131,10 +134,10 @@ class _Held:
     #: When both are asked again, and when Sonarr alone is if that is sooner.
     until: float
     again: float
-
-    def lacks_an_answer(self) -> bool:
-        """Whether a service that is set up gave none."""
-        return not {"radarr", "sonarr"} <= self.view.answering | self.view.not_set_up
+    #: When what the view has of each answering service was read.
+    read_at: Mapping[str, float] = field(default_factory=dict)
+    #: The services set up that gave no answer when it was built.
+    failed: frozenset[str] = frozenset()
 
 
 def _client(
@@ -144,6 +147,7 @@ def _client(
 ) -> ArrClient | None:
     try:
         return build(conn, secret_key)
+    # rationale: a bad stored setting must not stop the page; the title shows no arr state.
     except Exception:
         logger.warning("watch: an arr client cannot be set up", exc_info=True)
         return None
@@ -153,6 +157,7 @@ def _radarr(client: ArrClient | None) -> tuple[RadarrCaches, bool]:
     """Radarr's caches, and whether it is set up and answered."""
     try:
         return build_radarr_cache(client), client is not None
+    # rationale: whatever Radarr or its cache fails with, titles still render without its state.
     except Exception:
         logger.warning("watch: Radarr unavailable; titles show no Radarr state", exc_info=True)
         return build_radarr_cache(None), False
@@ -202,6 +207,7 @@ def _sonarr(client: ArrClient | None) -> _Sonarr:
         read = _SonarrRead(client)
         caches = build_sonarr_cache(cast(ArrClient, read))
         return _Sonarr(caches, queued_seasons(read.queue), frozenset(read.odd_shows), True)
+    # rationale: whatever Sonarr or its cache fails with, titles still render without its state.
     except Exception:
         logger.warning("watch: Sonarr unavailable; titles show no Sonarr state", exc_info=True)
         return none
@@ -214,17 +220,19 @@ def arr_view(
     clock: Callable[[], float] = time.monotonic,
     wait_s: float | None = None,
 ) -> ArrView:
-    """The held view, or one built now. With *wait_s* a view not there by then goes on being
-    built in the background, and an empty one that answers for neither service comes back; one
-    is built there at a time, however often the view is dropped meanwhile. While a service gives
-    no answer it is asked there too, and what is held comes back without *wait_s* when it is slow."""
-    late = ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+    """The held view, or one built now in the background. A caller waits for it no longer than
+    *wait_s* nor the time ``answer_within`` set, then is given the view last built, or an empty one
+    that answers for neither service. With *wait_s* one is built at a time, however often the view
+    is dropped meanwhile. A held view past its time is built anew behind the pages, which wait
+    for it no longer than ``RETRY_WAIT_S`` and are given the held one meanwhile."""
     with _lock:
         held, now = _memo.get("arr"), clock()
         if held is not None and now < held.again:
             return held.view
-        if held is not None and not held.lacks_an_answer():
-            held = None
+        last = held or _memo.get("last")
+        late = (
+            last.view if last else ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+        )
         old = held is not None and wait_s is None and now >= held.until + OLD_S
         if held is not None and wait_s is None:
             late, wait_s = held.view, RETRY_WAIT_S
@@ -242,20 +250,19 @@ def arr_view(
             wait_s = max(RETRY_WAIT_S, began + OLD_WAIT_S - now)
     if owner:
         try:
-            # Built here: the connection is this thread's own.
-            if held is not None and held.until <= now:
+            # The clients are made here: the connection is this thread's own.
+            if held is not None and (held.until <= now or "radarr" in held.failed):
                 held = None
             radarr = None if held else _client(arr_build.build_radarr_from_db, conn, secret_key)
             sonarr = _client(arr_build.build_sonarr_from_db, conn, secret_key)
             args = (future, generation, radarr, sonarr, clock, held)
-            if wait_s is None:
-                _build(*args)
-            else:
-                threading.Thread(target=_build, args=args, name="watch-arr", daemon=True).start()
+            # A new thread is outside the page's time limit, so a slow library is still read whole.
+            threading.Thread(target=_build, args=args, name="watch-arr", daemon=True).start()
         except BaseException as exc:
             _failed(future, generation, exc)
+    waits = [s for s in (wait_s, time_left()) if s is not None]
     try:
-        return future.result(wait_s)
+        return future.result(min(waits) if waits else None)
     except TimeoutError:
         return late
 
@@ -276,41 +283,90 @@ def _build(
     clock: Callable[[], float],
     held: _Held | None,
 ) -> None:
-    """Build the view; with *held* from what that has of Radarr."""
+    """Build the view; with *held* from what that has of Radarr. A service that gives no answer
+    keeps what the view before had of it, for as long as that is not ``OLD_S`` old."""
     try:
         if radarr_client is None or sonarr_client is None:
             radarr, radarr_answered = _radarr(radarr_client)
             sonarr = _sonarr(sonarr_client)
         else:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="watch-sonarr") as pool:
-                sonarr_read = pool.submit(_sonarr, sonarr_client)
+                sonarr_read = pool.submit(contextvars.copy_context().run, _sonarr, sonarr_client)
                 radarr, radarr_answered = _radarr(radarr_client)
                 sonarr = sonarr_read.result()
+        fresh = ArrView(
+            {**radarr, **sonarr.caches}, season_queue=sonarr.queue, odd_shows=sonarr.odd_shows
+        )
+        with _lock:
+            now = clock()
+            before = _memo.get("arr") or _memo.get("last")
+            parts = {
+                "radarr": _part("radarr", radarr_client, radarr_answered, fresh, now, before, held),
+                "sonarr": _part("sonarr", sonarr_client, sonarr.answered, fresh, now, before),
+            }
+            view = ArrView(
+                cast(ArrCaches, {**parts["radarr"].caches, **parts["sonarr"].caches}),
+                frozenset(name for name, part in parts.items() if part.read_at is not None),
+                frozenset(name for name, part in parts.items() if part.not_set_up),
+                generation,
+                parts["sonarr"].view.season_queue,
+                parts["sonarr"].view.odd_shows,
+            )
+            if _building.get(generation, (None,))[0] is future:
+                del _building[generation]
+                if _generation[0] == generation:
+                    failed = frozenset(name for name, part in parts.items() if part.failed)
+                    until = max(held.until, now + RETRY_S) if held else now + TTL_S
+                    read_at = {n: p.read_at for n, p in parts.items() if p.read_at is not None}
+                    again = now + RETRY_S if failed else until
+                    _memo["arr"] = _Held(view, until, again, read_at, failed)
+                    _memo.pop("last", None)
+        future.set_result(view)
+    # rationale: whatever breaks, callers waiting on the build must be let go.
     except BaseException as exc:
+        logger.warning("watch: the Radarr and Sonarr view could not be built", exc_info=True)
         _failed(future, generation, exc)
-        return
-    caches: ArrCaches = {**radarr, **sonarr.caches}
-    radarr_set_up = radarr_client is not None
-    if held is not None:
-        caches = {**held.view.caches, **sonarr.caches}
-        radarr_answered = "radarr" in held.view.answering
-        radarr_set_up = "radarr" not in held.view.not_set_up
-    answering = frozenset(
-        name for name, ok in (("radarr", radarr_answered), ("sonarr", sonarr.answered)) if ok
-    )
-    set_up = (("radarr", radarr_set_up), ("sonarr", sonarr_client is not None))
-    not_set_up = frozenset(name for name, ok in set_up if not ok)
-    view = ArrView(caches, answering, not_set_up, generation, sonarr.queue, sonarr.odd_shows)
-    known = "sonarr" in answering | not_set_up
-    with _lock:
-        if _building.get(generation, (None,))[0] is future:
-            del _building[generation]
-            if _generation[0] == generation:
-                now = clock()
-                until = max(held.until, now + RETRY_S) if held else now + TTL_S
-                _memo["arr"] = _Held(view, until, until if known else now + RETRY_S)
-                _memo.pop("last", None)
-    future.set_result(view)
+
+
+@dataclass(frozen=True, slots=True)
+class _Part:
+    """What a view has of one service."""
+
+    view: ArrView
+    caches: Mapping[str, object]
+    #: When it was read; None for a service with nothing to show.
+    read_at: float | None
+    not_set_up: bool = False
+    failed: bool = False
+
+
+def _part(
+    name: str,
+    client: ArrClient | None,
+    answered: bool,
+    fresh: ArrView,
+    now: float,
+    before: _Held | None,
+    taken: _Held | None = None,
+) -> _Part:
+    """*name*'s part of a view: as just read, or, where it gave no answer, kept from *before*;
+    from *taken* where it was not asked."""
+    if taken is not None:
+        read_at = taken.read_at.get(name)
+        not_set_up = name in taken.view.not_set_up
+        return _Part(taken.view, _of(name, taken.view), read_at, not_set_up)
+    if client is None:
+        return _Part(fresh, _of(name, fresh), None, not_set_up=True)
+    if answered:
+        return _Part(fresh, _of(name, fresh), now)
+    read_at = before.read_at.get(name) if before else None
+    if before is not None and read_at is not None and now - read_at < OLD_S:
+        return _Part(before.view, _of(name, before.view), read_at, failed=True)
+    return _Part(fresh, _of(name, fresh), None, failed=True)
+
+
+def _of(name: str, view: ArrView) -> dict[str, object]:
+    return {key: value for key, value in view.caches.items() if key.startswith(name)}
 
 
 def _failed(future: Future[ArrView], generation: int, exc: BaseException) -> None:

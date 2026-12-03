@@ -10,7 +10,6 @@
  *
  * Exposes:
  *   MM.settings.sections.init()
- *   MM.settings.sections.show(path)
  */
 (function () {
   'use strict';
@@ -152,6 +151,5 @@
 
   MM.settings.sections = {
     init: init,
-    show: show,
   };
 })();

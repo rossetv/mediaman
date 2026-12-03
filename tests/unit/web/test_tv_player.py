@@ -209,6 +209,10 @@ def test_a_phone_taking_over_is_told_and_the_tv_comes_back_to_the_same_screen() 
     assert out["focused"] and out["refocused"] == out["focused"]
 
 
+def test_the_app_stays_in_the_page_while_it_fades_out_over_a_film() -> None:
+    assert _run("appFadesOut")["kept"] >= 150
+
+
 def test_a_film_the_tv_started_itself_brings_no_toast() -> None:
     assert _run("takeover", "tv")["during"]["toast"] == "tvx-toast"
 
@@ -356,6 +360,24 @@ def test_a_track_plex_gives_no_name_is_named_in_its_own_language_as_plex_names_o
     assert any("Deutsch" in o for o in names) and not any("German" in o for o in names)
 
 
+def test_subtitles_go_by_their_language_in_its_own_words_not_their_format_when_unshared() -> None:
+    names = _run("subtitleNames")
+    assert any(o.endswith("Français") for o in names)
+    assert any("English" in o and "Hard of hearing" in o for o in names)
+    assert any(o.endswith("Unknown") for o in names)
+    assert not any(re.search(r"SRT|PGS|ASS|\(", o) for o in names), names
+
+
+def test_subtitles_that_would_read_the_same_are_told_apart_by_format_then_by_place() -> None:
+    assert _run("subtitleTwins") == [
+        "Off",
+        "EnglishTrack 1",
+        "EnglishPGS",
+        "EnglishTrack 3",
+        "Français",
+    ]
+
+
 def test_a_file_that_listens_after_the_first_poll_is_given_it_at_once() -> None:
     assert _run("lateListener") == ["Living room"]
 
@@ -379,7 +401,69 @@ def test_the_tv_tells_what_its_browser_decodes_less_what_did_not_play_on_it_late
         "uhd": False,
         "hdr": False,
         "dv5": False,
+        "ac3": False,
+        "eac3": False,
+        "eac3_fmp4": False,
     }
+
+
+@pytest.mark.parametrize(("version", "after"), [("1.7.4", True), ("1.5.20", False)])
+def test_a_tv_on_hls_js_tells_hevc_in_mpeg_ts_once_an_hls_js_that_demuxes_it_has_come(
+    version, after
+) -> None:
+    assert _copies("hlsHevc", version) == {"before": False, "after": after}
+
+
+def test_the_tv_tells_the_dolby_sound_its_browser_decodes() -> None:
+    assert _copies("sound", "own") == {"ac3": True, "eac3": True, "eac3_fmp4": True}
+    assert _copies("sound", "none") == {"ac3": False, "eac3": False, "eac3_fmp4": False}
+
+
+def test_a_dolby_copy_with_no_sound_decoded_is_asked_for_again_in_stereo_once_and_kept() -> None:
+    out = _copies("silent", "0", "proven")
+    [asked] = out["first"]
+    assert (asked["what"], asked["paused"]) == ("again", False)
+    sound = ("ac3", "eac3", "eac3_fmp4")
+    assert [asked["decodes"][k] for k in sound] == [False, False, False]
+    assert out["kept"].startswith("surround@")
+    assert out["after"] == 1
+    assert [out["told"][k] for k in sound] == [False, False, False]
+    assert "surround" not in out["told"]["failed"]
+
+
+def test_a_count_that_never_rose_on_this_tv_is_not_taken_for_no_sound() -> None:
+    out = _copies("silent", "0")
+    assert (out["first"], out["kept"], out["counts"], out["told"]["eac3"]) == ([], None, None, True)
+
+
+def test_a_proof_kept_from_sound_not_sent_as_dolby_is_forgotten_and_its_stereo_runs_out_alone() -> (
+    None
+):
+    out = _copies("silent", "0", "old")
+    assert out["oldCounts"] is None
+    assert (out["first"], out["counts"]) == ([], None)
+    # Stereo already kept stays until its days are up.
+    assert "surround@" in out["kept"] and out["firstTold"]["eac3"] is False
+
+
+def test_a_count_seen_rising_on_surround_sound_is_remembered_for_the_plays_after() -> None:
+    assert _copies("counted", "6")["counts"]
+
+
+def test_a_count_seen_rising_on_stereo_sound_is_not_taken_as_proof_for_dolby() -> None:
+    assert _copies("counted", "2")["counts"] is None
+
+
+@pytest.mark.parametrize("sent", ["none", "aac", "old"])
+def test_a_count_rising_on_a_surround_track_not_sent_as_dolby_proves_nothing(sent) -> None:
+    # Converted by the server (none), sent as many-channel AAC, or from a server that does not say.
+    assert _copies("counted", "6", sent)["counts"] is None
+
+
+@pytest.mark.parametrize("bytes_", ["4096", "none"])
+def test_a_dolby_copy_whose_sound_decodes_or_is_not_counted_stays_as_it_is(bytes_) -> None:
+    out = _copies("silent", bytes_)
+    assert (out["first"], out["kept"], out["told"]["eac3"]) == ([], None, True)
 
 
 def test_an_original_the_browser_cannot_decode_is_asked_for_converted_once_and_kept() -> None:
@@ -441,7 +525,104 @@ def test_a_converted_stream_that_errors_is_loaded_again_and_nothing_is_kept() ->
 def test_a_tv_told_to_forget_a_sort_it_kept_as_failing_says_once_that_it_forgot(how, left) -> None:
     out = _copies("forget", how)
     assert out["before"] == ["hevc-mp4", "h264"]
-    # The first poll after says so; those after it do not.
+    # The first poll after says so, with what is left; those after it say nothing more.
     assert out["after"][0] == [left, True]
-    assert all(entry == [left, False] for entry in out["after"][1:])
+    assert all(entry == [None, False] for entry in out["after"][1:])
     assert len(out["after"]) > 1
+
+
+def test_an_original_that_keeps_stalling_is_asked_again_converted_and_not_kept_as_failed() -> None:
+    out = _copies("stalls")
+    assert [a["what"] for a in out["asks"]] == ["again"]
+    assert out["kept"] is None
+
+
+@pytest.mark.parametrize("how", ["seeks", "apart"])
+def test_waits_after_a_seek_or_a_long_play_apart_do_not_convert_an_original(how) -> None:
+    assert _copies("stallsNotCounted", how)["asks"] == []
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "image_subtitles",
+        "too_big_to_level",
+        "subtitle_unreadable",
+        "no_details",
+        # Known before it starts that this TV, or Plex, converts it: nothing failed.
+        "browser_cannot_play",
+        "dolby_vision",
+        "plex_converts",
+    ],
+)
+def test_a_play_converted_as_expected_says_nothing_of_a_fallback(why) -> None:
+    assert not _copies("said", f"why:{why}")["shown"]
+    assert _copies("said", "why:start_failed")["shown"]
+
+
+def test_an_original_that_failed_to_start_says_so_unless_a_quality_was_picked_by_hand() -> None:
+    said = _copies("said", "server")
+    assert said["shown"] and said["text"].endswith("Original didn’t play on this TV. Playing 1080p")
+    assert not _copies("said", "hand")["shown"]
+    assert not _copies("said", "original")["shown"]
+
+
+@pytest.mark.parametrize("play", ["new", "same"])
+def test_an_original_that_fails_here_says_so_on_the_converted_play_that_replaces_it(play) -> None:
+    out = _copies("fellBack", play)
+    assert out["asked"] == ["again"]
+    assert out["shown"] and out["text"].endswith("Original didn’t play on this TV. Playing 1080p")
+
+
+@pytest.mark.parametrize("how", ["copy", "start"])
+def test_a_later_play_of_a_title_whose_original_failed_does_not_say_so_again(how) -> None:
+    assert _copies("fellBackLater", how) == {"first": True, "gone": True, "later": False}
+
+
+def test_titles_the_server_failed_to_start_played_in_turn_say_so_once_each() -> None:
+    assert _copies("startFailedInTurn") == [True, True, False]
+
+
+def test_an_original_that_failed_here_is_said_on_the_play_that_runs_after_a_retry() -> None:
+    out = _copies("fellBackRetried")
+    assert out["shown"] and out["text"].endswith("Original didn’t play on this TV. Playing 1080p")
+
+
+def test_the_notice_names_the_quality_the_server_converted_to_over_the_picture_width() -> None:
+    said = _copies("said", "named")
+    assert said["text"].endswith("Playing 720p")
+
+
+def test_what_the_tv_decodes_is_told_once_then_only_after_a_gap_a_restart_or_a_change() -> None:
+    out = _copies("once")
+    assert out["start"][0] and not any(out["start"][1:]) and len(out["start"]) > 1
+    # A failed poll may be mediaman going down: the next that is answered tells it all again.
+    assert out["failed"][0] and not any(out["failed"][1:])
+    # The first answer from a new run of mediaman is followed by a poll that tells it.
+    assert out["restarted"][:2] == [False, True] and not any(out["restarted"][2:])
+    assert out["sort"].count(True) == 1 and out["last"] == ["hevc-mp4"]
+
+
+@pytest.mark.parametrize(
+    ("how", "told"),
+    [
+        ("hdr", True),
+        ("sdr", False),
+        # Chrome before 98, as on LG's webOS, knows no dynamic-range query: Main 10 stands for HDR.
+        ("old", True),
+        ("old8", False),
+    ],
+)
+def test_hdr_is_told_from_the_display_or_on_an_older_browser_from_main10(how, told) -> None:
+    out = _copies("hdr", how)
+    assert out["told"] is told
+    # An HDR copy that does not decode is asked for converted, its sort told as failed.
+    assert out["failed"] == [["hevc-10-hdr-mp4"]]
+
+
+def test_a_tv_whose_settings_turn_hdr_and_surround_off_says_it_decodes_neither() -> None:
+    off = _copies("switched", "off")
+    assert off["first"] is True
+    assert [off[k] for k in ("hdr", "ac3", "eac3", "eac3_fmp4")] == [False] * 4
+    on = _copies("switched", "on")
+    assert [on[k] for k in ("hdr", "ac3", "eac3", "eac3_fmp4")] == [True] * 4

@@ -242,6 +242,23 @@ def test_a_step_to_a_group_on_its_way_slides_the_old_view_out_and_puts_the_focus
     assert (out["came"], out["title"]) == (["history"], "History")
 
 
+def test_stepping_back_to_a_view_that_is_in_ends_the_wait_for_the_group_left_behind() -> None:
+    out = _run("steppedAway")
+    assert out["waiting"] == [True, "history"]
+    assert out["after"] == [False, None]
+    assert out["on"] == ["profile"]
+
+
+def test_the_first_open_fades_the_view_in_over_the_skeleton_and_drops_it_when_done() -> None:
+    out = _run("firstOpenFades")
+    for how in ("full", "calm"):
+        assert out[how]["before"] is True
+        assert out[how]["fade"] == [[[0, 1], 150]], how
+        assert out[how]["goes"] == [[[1, 0], 150]], how
+        assert out[how]["during"] == [True, "profile", True], how
+        assert out[how]["after"] == [False, None], how
+
+
 def test_a_pull_down_on_the_content_at_its_top_closes_the_sheet_and_a_scroll_does_not() -> None:
     out = _run("pullFromContent")
     assert out["top"]["kept"] == [True, True, True]
@@ -408,3 +425,33 @@ def test_the_page_is_not_marked_while_another_group_loads_or_after_it_fails() ->
         "failed": False,
         "title": "Profile",
     }
+
+
+def test_on_a_phone_the_open_pane_marks_the_page_for_the_bar_under_it() -> None:
+    out = _run("navSheet")
+    assert out == {
+        "before": False,
+        "open": True,
+        # past the phone's width the pane is a side panel, and back again a sheet
+        "widened": False,
+        "narrowed": True,
+        # closed by its button, or by going back
+        "closed": False,
+        "back": False,
+        "wide": False,
+    }
+
+
+def test_close_answers_whether_the_pane_went_or_was_kept_for_unsaved_changes() -> None:
+    out = _run("closeAnswers")
+    assert (out["kept"], out["discarded"], out["clean"], out["shut"]) == (False, True, True, False)
+    assert out["at"] == "/"
+
+
+def test_a_tap_on_the_closing_pane_is_swallowed_and_one_on_the_profile_button_opens_it_again() -> (
+    None
+):
+    out = _run("tapWhileClosing")
+    assert out["away"] == [True, 0]
+    assert out["onPanel"] is True
+    assert out["button"] == [True, 1]

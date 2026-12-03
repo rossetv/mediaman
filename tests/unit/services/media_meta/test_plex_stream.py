@@ -104,6 +104,8 @@ class FakePlex:
         self.decides_by_selection = False
         #: Segment reads answered 502 before the rest are served.
         self.fail_segments = 0
+        #: The status Plex answers a ping with.
+        self.ping_status = 200
 
     def metadata(self) -> bytes:
         streams = "".join(
@@ -163,6 +165,8 @@ class FakePlex:
             variant = self.variant or f"session/{session}/base/index.m3u8"
             master = f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\n{variant}\n"
             return FakeResponse(200, master.encode())
+        if path == f"{TRANSCODE}/ping" and self.ping_status != 200:
+            return FakeResponse(self.ping_status)
         if path in (f"{TRANSCODE}/ping", f"{TRANSCODE}/stop"):
             return FakeResponse(200)
         if path == "/transcode/sessions":
@@ -1313,6 +1317,72 @@ def test_pings_use_a_short_timeout(manager, plex, clock):
     assert plex.calls_to("ping")[0]["timeout"][1] <= 5
 
 
+def test_a_ping_plex_answers_404_drops_the_stream_once_without_a_stop(manager, plex, clock, caplog):
+    tv = _start(manager, tv=plex_stream.TvTracks())
+    manager.playlist(tv, "alice")
+    plex.ping_status = 404
+
+    with caplog.at_level(logging.INFO):
+        manager.reap(clock.now)
+        manager.reap(clock.now)
+
+    assert len(plex.calls_to("ping")) == 1
+    assert plex.calls_to("stop") == []
+    with pytest.raises(StreamGone):
+        manager.get(tv, "alice")
+    gone = [r for r in caplog.records if "no longer on Plex" in r.getMessage()]
+    assert [r.levelno for r in gone] == [logging.INFO]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize("status", [500, 502])
+def test_a_ping_plex_fails_with_a_server_error_keeps_the_stream(manager, plex, clock, status):
+    stream_id = _start(manager)
+    plex.ping_status = status
+
+    manager.reap(clock.now)
+
+    manager.get(stream_id, "alice")
+
+
+def test_a_ping_that_times_out_keeps_the_stream(manager, plex, clock):
+    stream_id = _start(manager)
+    plex.unreachable = True
+
+    manager.reap(clock.now)
+
+    manager.get(stream_id, "alice")
+
+
+def test_a_404_ping_for_a_stream_stopped_meanwhile_does_not_fail(manager, plex, clock):
+    stream_id = _start(manager)
+    plex.ping_status = 404
+    plex.on_call = lambda path: manager.stop(stream_id, "alice") if path.endswith("/ping") else None
+
+    manager.reap(clock.now)
+
+    with pytest.raises(StreamGone):
+        manager.get(stream_id, "alice")
+
+
+def test_a_404_ping_does_not_drop_the_stream_that_replaced_it(manager, plex, clock):
+    first = _start(manager)
+    plex.ping_status = 404
+    replaced: list[str] = []
+
+    def replace(path: str) -> None:
+        if path.endswith("/ping") and not replaced:
+            plex.ping_status = 200
+            manager.stop(first, "alice")
+            replaced.append(_start(manager))
+
+    plex.on_call = replace
+
+    manager.reap(clock.now)
+
+    manager.get(replaced[0], "alice")
+
+
 def test_a_reaper_round_stops_pinging_when_plex_is_slow(manager, plex, clock):
     for key in ("1", "2", "3"):
         _start(manager, rating_key=key)
@@ -1338,15 +1408,21 @@ def test_stop_all_stops_every_live_stream_on_plex(manager, plex):
 
 def test_stop_all_gives_up_waiting_on_a_hung_plex(manager, plex):
     release = threading.Event()
+    finished = []
     _start(manager)
-    plex.on_call = lambda path: release.wait(10) if path.endswith("/stop") else None
 
-    began = time.monotonic()
+    def hang(path):
+        if path.endswith("/stop"):
+            release.wait(10)
+            finished.append(True)
+
+    plex.on_call = hang
+
     manager.stop_all(budget=0.2)
-    waited = time.monotonic() - began
+    still_held = not finished  # returned while Plex's answer was still held
     release.set()
 
-    assert waited < 3
+    assert still_held
 
 
 def test_a_two_hour_pause_still_credits_the_whole_viewing(manager, clock):
@@ -2959,6 +3035,18 @@ def test_a_tvs_original_has_plex_copy_its_video_in_the_container_the_tv_plays(
     assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
 
 
+def test_an_original_copied_as_the_device_decodes_it_lets_plex_copy_10_bit_hevc(manager, plex):
+    plex.decision = _decision()
+
+    _start(manager, quality="original", fallback="best", tracks=plex_stream.Tracks(container="mp4"))
+
+    profile = plex.calls_to("decision")[-1]["params"]["X-Plex-Client-Profile-Extra"]
+    assert (
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+        "&name=video.bitDepth&value=10&replace=true)" in profile.split("+")
+    )
+
+
 def test_a_tvs_original_plex_would_not_copy_plays_as_every_tv_does(manager, plex):
     plex.decision = _decision("transcode")
 
@@ -3069,3 +3157,178 @@ def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, 
     held[0].close()
     assert _segment(levelling, stream_id, "alice", "00000.ts")[0].startswith(b"levelled")
     held[1].close()
+
+
+@pytest.fixture
+def estimates(manager, monkeypatch) -> list[tuple[str, str, float, float, bool]]:
+    """The places the manager saves by itself, as (user, item, place, played, whether the TV
+    read the last segment)."""
+    saved: list[tuple[str, str, float, float, bool]] = []
+
+    def save(user, stream, position_s, played_s, finished):
+        saved.append((user, stream.rating_key, position_s, played_s, finished))
+
+    monkeypatch.setattr(manager, "_place_saver", save)
+    return saved
+
+
+def _tv_reads(manager: StreamManager, stream_id: str, *names: str) -> None:
+    for name in names:
+        read = SegmentRead(stream_id, "alice", by_tv=True)
+        manager.claim_read(read)
+        try:
+            _whole(manager, read, name)
+        finally:
+            manager.release_read(read)
+
+
+def _ten_second_segments(count: int) -> str:
+    return (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(count))
+        + "#EXT-X-ENDLIST\n"
+    )
+
+
+def _tv_read_after_a_save(
+    manager: StreamManager, plex, clock, saved_s: float, wall_s: float, *names: str
+) -> None:
+    """A TV's stream whose page saved at *saved_s*, then *wall_s* later the TV read *names*,
+    and was reaped."""
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), saved_s, saved_s)
+    clock.now += wall_s
+    _tv_reads(manager, stream_id, *names)
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+    assert manager.reap() == 1
+
+
+def test_a_tv_s_place_is_a_buffer_short_of_its_last_read_and_a_seek_back_lowers_it(
+    manager, plex, clock, estimates
+):
+    _tv_read_after_a_save(manager, plex, clock, 0.0, 1000, "00050.ts", "00010.ts")
+
+    # The last read starts 100 seconds in, and the TV may hold 30 of them ahead.
+    assert estimates == [("alice", "123", 70.0, 70.0, False)]
+
+
+def test_a_tv_s_place_goes_no_further_than_the_time_since_the_last_save(
+    manager, plex, clock, estimates
+):
+    _tv_read_after_a_save(manager, plex, clock, 10.0, 100, "00050.ts")
+
+    assert estimates == [("alice", "123", 110.0, 110.0, False)]
+
+
+def test_a_tv_s_place_is_never_behind_the_last_save(manager, plex, clock, estimates):
+    _tv_read_after_a_save(manager, plex, clock, 400.0, 1000, "00010.ts")
+
+    assert estimates == [("alice", "123", 400.0, 400.0, False)]
+
+
+def test_a_tv_that_read_the_title_s_last_segment_is_said_to_have(manager, plex, clock, estimates):
+    _tv_read_after_a_save(manager, plex, clock, 0.0, 2000, "00099.ts")
+
+    assert estimates == [("alice", "123", 960.0, 960.0, True)]
+
+
+def test_a_tv_s_stream_gone_quiet_has_its_place_saved_once_and_plays_on(
+    manager, plex, clock, estimates
+):
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 0.0, 0.0)
+    clock.now += 1000
+    _tv_reads(manager, stream_id, "00050.ts")
+    clock.now += 5 * 60
+
+    assert manager.reap() == 0
+    clock.now += 60
+    manager.reap()
+
+    assert estimates == [("alice", "123", 470.0, 470.0, False)]
+    assert manager.get(stream_id, "alice").rating_key == "123"
+
+
+def test_saving_the_places_keeps_where_a_live_tv_s_stream_read_to(manager, plex, clock, estimates):
+    plex.child_playlist = _ten_second_segments(100)
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 0.0, 0.0)
+    clock.now += 1000
+    _tv_reads(manager, stream_id, "00050.ts")
+
+    manager.save_places()
+
+    assert estimates == [("alice", "123", 470.0, 470.0, False)]
+    assert manager.get(stream_id, "alice").rating_key == "123"
+
+
+def test_an_ended_stream_a_tv_read_is_saved_as_a_reaped_one(manager, clock, estimates):
+    stream_id = _start(manager)
+    manager.playlist(stream_id, "alice", by_tv=True)
+    _tv_reads(manager, stream_id, "00001.ts")
+
+    manager.end(stream_id, "alice")
+
+    assert estimates == [("alice", "123", 0.0, 0.0, True)]
+
+
+def test_a_stream_whose_page_saved_as_the_tv_read_keeps_the_page_s_place(manager, clock, estimates):
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+    _tv_reads(manager, stream_id, "00001.ts")
+    clock.now += 5
+    manager.note_saved("alice", manager.get(stream_id, "alice"), 4.0, 4.0)
+    clock.now += plex_stream.TV_IDLE_TIMEOUT_SECONDS + 1
+
+    manager.reap()
+
+    assert estimates == []
+
+
+def test_a_stream_its_own_player_read_saves_no_place_by_itself(manager, clock, estimates):
+    stream_id = _start(manager)
+    _segment(manager, stream_id, "alice", "00001.ts")
+    clock.now += plex_stream.IDLE_TIMEOUT_SECONDS + 1
+
+    manager.reap()
+
+    assert estimates == []
+
+
+@pytest.mark.parametrize("container", ["mpegts", "mp4"])
+def test_an_original_for_a_player_that_decodes_dolby_sound_keeps_its_channels(
+    manager, plex, container
+):
+    plex.decision = _decision()
+
+    _start(
+        manager,
+        quality="original",
+        tv=plex_stream.TvTracks(container=container, surround=("eac3", "ac3")),
+    )
+
+    params = plex.calls_to("decision")[-1]["params"]
+    profile = params["X-Plex-Client-Profile-Extra"]
+    assert f"container={container}&videoCodec=h264,hevc&audioCodec=eac3,ac3,aac" in profile
+    assert "audio.channels" not in profile and "audioChannelCount" not in params
+    assert params["directStreamAudio"] == "1"
+    assert (
+        "add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound"
+        "&name=video.bitDepth&value=10&replace=true)" in profile.split("+")
+    )
+
+
+def test_an_original_whose_sound_is_levelled_stays_stereo_where_dolby_sound_plays(levelling, plex):
+    plex.decision = _decision()
+
+    _start(
+        levelling,
+        quality="original",
+        tv=plex_stream.TvTracks(surround=("eac3",)),
+        level=True,
+    )
+
+    params = plex.calls_to("decision")[-1]["params"]
+    assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
+    assert "audioCodec=aac&" in params["X-Plex-Client-Profile-Extra"]

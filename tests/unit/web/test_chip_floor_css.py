@@ -42,7 +42,7 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
 @pytest.mark.parametrize(
     ("tint", "sheet"),
     [
-        (".watch-btn--keep:hover", "_watch_detail.css"),
+        (".watch-btn--keep.is-kept:hover", "_watch_detail.css"),
         (".ttl-rating--imdb", "_watch_detail.css"),
         (".ttl-rating--rt", "_watch_detail.css"),
         (".ttl-rating--tmdb", "_watch_detail.css"),
@@ -54,13 +54,23 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
         (".yo-role__pill.is-admin", "_profile.css"),
         *(
             (f".setg-pg .gy-{brand}", "_settings_pg_panels.css")
-            for brand in ("plex", "sonarr", "radarr", "nzbget", "mailgun", "openai", "tmdb", "omdb")
+            for brand in (
+                "plex",
+                "sonarr",
+                "radarr",
+                "nzbget",
+                "docker",
+                "mailgun",
+                "openai",
+                "tmdb",
+                "omdb",
+            )
         ),
     ],
 )
 def test_a_floored_chip_s_other_tint_keeps_the_floor_under_it(tint: str, sheet: str) -> None:
     # The background shorthand would reset the floor's layer to none.
-    drawn = style(tint, sheet)
+    drawn = style(tint, sheet, "(hover: hover)" if ":hover" in tint else None)
     assert "background" not in drawn and "background-color" in drawn, drawn
 
 
@@ -116,7 +126,7 @@ SHEET_ORDER = [
 # rules are for every button, in places the Keep pill is not.
 FLOORS = {
     (".ttl__cert", "_watch_detail.css"): [],
-    (".watch-btn--keep", "_watch_detail.css"): ["ttl-facts__btn"],
+    (".watch-btn--keep.is-kept", "_watch_detail.css"): ["ttl-facts__btn"],
     (".ttl-rating", "_watch_detail.css"): [
         "ttl-rating--imdb",
         "ttl-rating--rt",
@@ -143,7 +153,17 @@ FLOORS = {
     ): ["hx-group", "hx-chip", "is-set"],
     (".setg-pg .glyph", "_settings_pg_panels.css"): [
         f"gy-{brand}"
-        for brand in ("plex", "sonarr", "radarr", "nzbget", "mailgun", "openai", "tmdb", "omdb")
+        for brand in (
+            "plex",
+            "sonarr",
+            "radarr",
+            "nzbget",
+            "docker",
+            "mailgun",
+            "openai",
+            "tmdb",
+            "omdb",
+        )
     ],
     (".setg-pg .intg-card-hd .conn", "_settings_pg_panels.css"): ["ok", "warn", "err", "untested"],
     (".setg-pg .intg-card .intg-why", "_settings_pg_panels.css"): ["is-warn"],
@@ -231,3 +251,9 @@ def test_no_rule_for_a_floored_chip_s_own_classes_wipes_the_floor(floored: str, 
         and (_specificity(selector), pos) > (weight, where)
     ]
     assert not wiping, wiping
+
+
+def test_a_filter_chip_button_answers_a_tap_over_the_chip_s_own_rim() -> None:
+    rim = style(".hx-chip > button::after", "_history.css", "(pointer: coarse)")
+    assert rim["position"] == "absolute"
+    assert rim["inset"] == "-1px 0"

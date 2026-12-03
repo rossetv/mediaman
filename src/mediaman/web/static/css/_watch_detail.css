@@ -34,8 +34,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   backdrop-filter: var(--g-dim-blur);
   transition: opacity var(--dur) var(--ease-out);
 }
-/* Glass, which fades and moves itself: glass under a fading parent has nothing to blur. What sits
-   on it takes veils for its fills, quiet words and coloured ones lifted, and rings in the lifted blue. */
+/* The glass's tint, solid: Safari draws no blur inside the scrolling overlay, and the page's words
+   would show through. What sits on it takes veils for its fills, quiet words and coloured ones
+   lifted, and rings in the lifted blue. It fades and moves itself. */
 .ttl__sheet {
   --s1: var(--g-s1);
   --s2: var(--g-s2);
@@ -52,9 +53,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   position: relative;
   width: 100%;
   max-width: 980px;
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
+  background: var(--g-opaque);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: var(--r-lg);
@@ -73,6 +72,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-leaving > * { pointer-events: none; }
 .ttl.is-leaving + .ttl__dim { animation: ttl-fade-out var(--dur) var(--ease-out) both; }
 .ttl.is-leaving .ttl__sheet { animation: ttl-sheet-out var(--dur) var(--ease-out) both; }
+/* Growing out of its card or shrinking back into it (watch/detail.js moves it), it holds every press, so none
+   reaches the page; it lets one on a card through to the card. Its glass, once whole, is pressed where it is
+   drawn, and those under it are not. Its way across the page scrolls nothing sideways. */
+.ttl:is(.is-growing, .is-shrinking) { overflow-x: hidden; }
+.ttl:is(.is-growing, .is-shrinking) > * { pointer-events: none; }
+.ttl:is(.is-growing.is-solid, .is-shrinking) > .ttl__sheet { pointer-events: auto; }
+.ttl.is-entering.is-growing .ttl__sheet,
+.ttl.is-leaving.is-shrinking .ttl__sheet { animation: none; }
 /* Another page takes the place of what is under it: it steps back, and returns the way it went. */
 .ttl.is-aside { pointer-events: none; }
 .ttl.is-aside .ttl__sheet { transform: translateY(14px) scale(.97); opacity: 0; }
@@ -128,7 +135,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-trailer .ttl__close { translate: none; }
 /* Darker, never lighter: the sheet's fills are white veils, and the white X would be lost in one
    over a pale picture. */
-.ttl__close:is(:hover, :active) { background: color-mix(in srgb, var(--scrim) 72%, transparent); }
+.ttl__close:active { background: color-mix(in srgb, var(--scrim) 72%, transparent); }
+@media (hover: hover) { .ttl__close:hover { background: color-mix(in srgb, var(--scrim) 72%, transparent); } }
 .ttl__close:active { transform: scale(.94); }
 .ttl__close:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
@@ -170,6 +178,16 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-short .ttl__poster { display: none; }
 .ttl__hero:has(> .ttl__hero-skel[hidden]):not(:has(> img:not([hidden])))::before {
   background: radial-gradient(ellipse at 75% 40%, var(--hero-hi) 0%, var(--hero-mid) 45%, var(--s1) 80%);
+}
+/* In the title's tint, with the glyph of its kind where the poster would stand (_watch.css). */
+.ttl__hero[data-tint]:has(> .ttl__hero-skel[hidden]):not(:has(> img:not([hidden])))::before {
+  background:
+    var(--glyph) right 32px bottom 50% / auto min(96px, 60%) no-repeat,
+    radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--s1)) 0%, color-mix(in srgb, var(--tint) 16%, var(--s1)) 45%, var(--s1) 80%);
+}
+/* On a phone the title and the close button take that place. */
+@media (max-width: 599.98px) {
+  .ttl__hero[data-tint]:has(> .ttl__hero-skel[hidden]):not(:has(> img:not([hidden])))::before { background: radial-gradient(ellipse at 75% 40%, color-mix(in srgb, var(--tint) 42%, var(--s1)) 0%, color-mix(in srgb, var(--tint) 16%, var(--s1)) 45%, var(--s1) 80%); }
 }
 /* With no wide picture the poster stands beside the title, whole and at its own shape. */
 .ttl__poster {
@@ -373,7 +391,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-carried .ttl__head::before { visibility: hidden; } /* at once, which their opacity is not */
 .ttl.is-carried .ttl__body { position: relative; z-index: 2; }
 /* The sheet's glass while the sheet is a window: the preview's below it, and the sheet's above. */
-.cry-plate { position: fixed; z-index: var(--z-modal-backdrop); top: 0; left: 0; border-radius: var(--r-lg); background: var(--g-regular); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); contain: layout style; pointer-events: none; }
+/* Its tint goes from the preview's glass to the sheet's solid as it lands. */
+.cry-plate { position: fixed; z-index: var(--z-modal-backdrop); top: 0; left: 0; border-radius: var(--r-lg); background: rgb(var(--g-tint) / calc(var(--g-a) + (1 - var(--g-a)) * var(--cry-at, 0))); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); contain: layout style; pointer-events: none; }
 .cry-plate::before,
 .cry-plate::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .cry-plate::before { box-shadow: 0 0 0 1px var(--g-edge), var(--shadow-card), 0 0 70px 10px color-mix(in srgb, var(--scrim) 65%, transparent); opacity: calc(1 - var(--cry-at)); }
@@ -408,9 +427,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl.is-carried .ttl__meta > span:first-child::before { visibility: hidden; }
 .cry-word { display: inline-block; transform-origin: 0 0; white-space: pre; }
 /* Open: the preview's picture shows through the hero until the page's own comes over it. */
-/* Its glass under the hero alone, so the picture there is not blurred into it. */
+/* Its fill under the hero alone, so the picture there shows. */
 .ttl.is-film .ttl__sheet { isolation: isolate; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.ttl.is-film .ttl__sheet::after { content: ""; position: absolute; z-index: -1; inset: calc(var(--ttl-hero) - var(--ttl-foot)) 0 0; -webkit-mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); background: var(--g-regular); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); pointer-events: none; }
+.ttl.is-film .ttl__sheet::after { content: ""; position: absolute; z-index: -1; inset: calc(var(--ttl-hero) - var(--ttl-foot)) 0 0; -webkit-mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); mask-image: linear-gradient(transparent, #000 var(--ttl-foot)); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); background: var(--g-opaque); pointer-events: none; }
 .ttl.is-film .ttl__sheet::before { visibility: hidden; }
 .ttl.is-film .ttl__hero::before { background: none; }
 .ttl.is-film .ttl__hero > .ttl__hero-skel { visibility: hidden; }
@@ -420,7 +439,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 
 .ttl__body { display: flex; flex-direction: column; gap: 32px; padding: 16px 32px 40px; }
 .ttl__lead { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 40px; }
-@media (min-width: 900px) { .ttl--admin .ttl__lead { grid-template-columns: minmax(0, 1fr) 280px; } }
+/* The admin's column is wide enough for its longest label on one line. */
+@media (min-width: 900px) { .ttl--admin .ttl__lead { --ttl-side: 300px; grid-template-columns: minmax(0, 1fr) var(--ttl-side); column-gap: 32px; } }
 .ttl__main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .ttl__under { display: flex; flex-direction: column; gap: 12px; }
 .ttl__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -428,17 +448,32 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__actions .btn { min-height: 44px; }
 .ttl__actions .watch-btn--play,
 .ttl__actions .watch-btn--grey,
+.ttl__actions .ttl__like,
 .ttl__actions .btn--primary { padding-inline: 24px; font-size: 16px; }
 .ttl__actions .btn--primary { font-weight: 600; }
-.ttl__actions .btn > .ico,
-.ttl__actions .watch-mark-btn__faces .ico { font-size: 13px; }
+.ttl__actions .btn > .ico { font-size: 13px; }
 .ttl__actions .skel--pill { flex: none; }
-.ttl__actions > :is(.btn, .skel--pill).ttl__play-on { flex: 0 0 44px; min-width: 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+.ttl__actions > :is(.btn, .skel--pill):is(.ttl__play-on, .mk-title) { flex: 0 0 44px; min-width: 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .ttl__actions > .btn.ttl__play-on > .ico { width: 1.35em; height: 1.35em; font-size: 19px; }
 .ttl__actions > .ttl__play-on.is-on { color: var(--accent-hi); }
 @media (max-width: 699.98px) {
   .ttl__actions > :is(.watch-btn--play, .skel--pill):has(+ .ttl__play-on:not([hidden])) { flex-basis: calc(100% - 54px); }
+  /* The mark beside the button before it, as Play on a TV is beside Play; beside both, after them. */
+  .ttl__actions > :has(+ .mk-title):not(.ttl__play-on) { flex-basis: calc(100% - 54px); }
+  .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden]) + .mk-title) { flex-basis: calc(100% - 108px); }
 }
+
+/* The title's mark: round, by Play on a TV, with the same glass; watched, a soft blue with a check
+   that draws itself in where the eye was. */
+.ttl__actions > .btn.mk-title { border: 1px solid transparent; transition: var(--btn-moves), border-color var(--dur) var(--ease-out); }
+.mk-title__face { display: grid; place-items: center; width: 20px; height: 20px; }
+.mk-title__face > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
+.ttl__actions > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: 16px; }
+.mk-title .mk-check { width: 20px; height: 20px; opacity: 0; transform: scale(.6); }
+.ttl__actions > .btn.mk-title[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
+@media (hover: hover) { .ttl__actions > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
+.mk-title[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
+.mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
 .ttl__download[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 .ttl__download[aria-busy="true"] { cursor: progress; }
 .ttl__download .btn-spinner { margin-right: 0; }
@@ -447,10 +482,24 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__share-group > .ico { width: var(--share-icon); font-size: 13px; }
 .ttl__share::after { content: attr(data-widest); grid-area: 1 / 1; height: 0; overflow: hidden; visibility: hidden; padding-inline-start: calc(var(--share-icon) + var(--share-gap)); }
 .ttl__share[aria-disabled="true"] { cursor: progress; }
-/* Its see-through green lies on a dark floor, so the word holds over the glass on a light page. */
-.watch-btn--keep { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); min-height: 44px; padding-inline: 20px; font-size: 16px; font-weight: 600; }
-.watch-btn--keep:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); }
+/* Keep is a grey button as the others are, and green once the title is kept: its see-through green
+   lies on a dark floor, so the word holds over the glass on a light page. */
+.watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: 16px; }
+@media (hover: hover) { .watch-btn--keep:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); } }
+.watch-btn--keep.is-kept { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); }
+@media (hover: hover) { .watch-btn--keep.is-kept:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); } }
 .watch-btn--keep .watch-keep__chev { font-size: 10px; }
+/* Titles like this one, found by the AI: its violet, and its sparkle twinkling once as it comes and
+   as it is pointed at; a sparkle that goes on twinkling is the AI thinking. */
+.ttl__like { background-image: linear-gradient(100deg, color-mix(in srgb, var(--purple) 30%, transparent), color-mix(in srgb, var(--pink) 22%, transparent)), var(--g-chip-floor); color: var(--ai-pill-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); }
+@media (hover: hover) {
+  .ttl__like:hover { background-color: color-mix(in srgb, var(--purple) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 55%, transparent), 0 0 18px -4px color-mix(in srgb, var(--purple) 60%, transparent); }
+}
+.ttl__like > .ico { color: color-mix(in srgb, var(--pink) 40%, var(--t1)); }
+@media (prefers-reduced-motion: no-preference) {
+  .ttl__like { transition: var(--btn-moves), box-shadow var(--dur) var(--ease-out); }
+  .ttl__like.is-twinkle > .ico { --ai-twinkle-lg: ai-twinkle-big .9s ease-in-out 1; --ai-twinkle-sm: ai-twinkle-small .9s ease-in-out 1; }
+}
 .watch-btn--keep:focus-visible,
 .ttl__actions .btn:focus-visible,
 .dl-state:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
@@ -492,7 +541,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__under[hidden] + .rate + :not(.ttl__ratings) { margin-top: 30px; }
 }
 @media (min-width: 900px) {
-  .ttl--admin .ttl__main > :is(.rate, .ttl__rate-skel) { right: auto; left: calc(100% + 40px); width: 280px; }
+  .ttl--admin .ttl__main > :is(.rate, .ttl__rate-skel) { right: auto; left: calc(100% + 32px); width: var(--ttl-side); }
   .ttl--admin .ttl__main > .rate > .rate__set { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
   .ttl--admin .ttl__main > .rate .rate__b { width: auto; }
   .ttl--admin .ttl__rate-skel > .skel--pill { width: 100%; }
@@ -519,19 +568,48 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__error > span { min-width: 0; overflow-wrap: anywhere; }
 .ttl__retry { flex: none; min-height: 44px; padding: 0 4px; color: var(--accent); font-weight: 500; }
 .ttl__retry:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
+/* Languages that could not be read: quiet words, and a Try again that keeps the line's height and,
+   wrapped, starts in line with the words. */
+.lp-langs.is-failed > .lp-langs-words { color: var(--t3); }
+.lp-langs-again { margin: -12px -4px; }
+/* Their 44px boxes reach 12px into the lines around them, so the ring is drawn round the words
+   alone and, wrapped, keeps clear of the line above. */
+.ttl__credit.lp-langs { row-gap: 10px; }
+.lp-langs-add, .lp-langs-again { position: relative; }
+.lp-langs-add:focus-visible, .lp-langs-again:focus-visible { outline: none; }
+.lp-langs-add:focus-visible::after, .lp-langs-again:focus-visible::after { content: ""; position: absolute; inset: 6px -2px; border: 2px solid var(--g-focus); border-radius: var(--r-xs); pointer-events: none; }
 .ttl__sec-title { font-size: 19px; font-weight: 600; margin-bottom: 14px; }
 .ttl__sec-title:focus { outline: none; }
 .ttl__sec-skel { width: 80px; height: 18px; margin-bottom: 16px; }
 .ttl-skel-lines { display: flex; flex-direction: column; gap: 10px; max-width: 68ch; }
 
-/* The buttons of a title in the library: two rows of one width. */
+/* The buttons of a title: two columns of one width, Play sharing the first cell with Play on, and
+   an odd one out across the row. The skeletons' widths are for the row on a phone. */
 @media (min-width: 700px) {
-  .ttl__actions.has-play-on { max-width: 472px; }
-  .ttl__actions.has-play-on:has(> :is(.watch-btn--keep, .ttl__keep-skel)) { max-width: 500px; }
-  .ttl__actions.has-play-on:has(> .watch-btn--keep):has(> [data-mark-toggle^="show/"]),
-  .ttl__actions.has-play-on:has(> .ttl__keep-skel--show) { max-width: 530px; }
-  .ttl__actions.has-play-on > :is(.btn, .skel):not(.ttl__play-on) { flex: 1 1 auto; }
-  .ttl__actions.has-play-on > :is(.watch-btn--keep, .ttl__keep-skel) { flex: 0 0 auto; }
+  .ttl__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 480px; }
+  .ttl__actions > :is(.btn, .skel):not(.ttl__play-on, .mk-title) { min-width: 0; padding-inline: 16px; }
+  .ttl__actions > .skel:not(.ttl__play-on) { width: auto !important; min-width: 0 !important; }
+  .ttl__actions > :first-child { grid-area: 1 / 1; }
+  .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden])) { margin-right: 54px; }
+  .ttl__actions > .ttl__play-on { grid-area: 1 / 1; justify-self: end; }
+  /* The cells are counted without the mark, which stands outside them. */
+  .ttl__actions:not(.has-play-on) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)),
+  .ttl__actions.has-play-on > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)):not(:nth-child(2)) { grid-column: 1 / -1; }
+  /* A download's state has a row of its own, so that it stays on one line; the rest pair under it.
+     So has its place while it is asked whether the title is out, so the rest stay put when it comes. */
+  .ttl__actions > :is(.dl-state, .ttl__asking, .dl-progress):first-child { grid-column: 1 / -1; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(odd of :not(.mk-title)):not(:first-child) { grid-column: auto; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child) > :nth-last-child(1 of :not(.mk-title)):nth-child(even of :not(.mk-title)) { grid-column: 1 / -1; }
+  /* It reaches over the mark's column too, so its ends are the ends of the row under it. */
+  .ttl__actions:has(> .mk-title) > :is(.dl-state, .ttl__asking, .dl-progress):first-child { margin-right: -54px; }
+  /* The mark at the end of the first row of two, beside the button before it; with only Play and
+     Play on a TV before it, in the second cell; under a download's state, on the row after it. */
+  .ttl__actions:has(> .mk-title) { position: relative; max-width: 534px; padding-right: 54px; }
+  .ttl__actions > .mk-title { position: absolute; top: 0; right: 0; }
+  .ttl__actions > .mk-title:last-child:nth-child(2 of :not(.ttl__play-on)) { right: auto; left: calc(50% - 22px); }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > .mk-title { top: 54px; }
+  /* Under a download's pill and its figures: 44 + 6 + 18, and the row's gap. */
+  .ttl__actions:has(> .dl-progress:first-child) > .mk-title { top: 78px; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -555,6 +633,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .dl-state--none { border: 1px solid var(--hair-strong); color: var(--t2); }
 .dl-state:not(.dl-state--none) { background-image: var(--g-chip-floor); }
 .dl-progress { display: flex; flex-direction: column; gap: 8px; width: min(380px, 100%); }
+/* On a title the progress fills the pill itself, its figures under it, the block as wide as the row. */
+.ttl__actions > .dl-progress { gap: 6px; width: auto; min-width: 0; }
+.ttl__actions > .dl-progress > .dl-progress__line { height: 18px; min-height: 0; line-height: 18px; }
+.dl-state--downloading { position: relative; isolation: isolate; overflow: hidden; }
+.dl-state__fill { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border: 0; border-radius: inherit; background: transparent; -webkit-appearance: none; appearance: none; }
+.dl-state__fill::-webkit-progress-bar { background: transparent; }
+.dl-state__fill::-webkit-progress-value { background: var(--rgba-accent-bg-hover); }
+.dl-state__fill::-moz-progress-bar { background: var(--rgba-accent-bg-hover); }
 .dl-progress .watch-bar--banner { width: 100%; }
 .dl-progress .watch-bar--banner::-webkit-progress-value { background: var(--accent); }
 .dl-progress .watch-bar--banner::-moz-progress-bar { background: var(--accent); }
@@ -619,7 +705,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-chip[aria-disabled="true"] .season-chip__box { background: transparent; border-color: transparent; color: transparent; font-size: 14px; }
 .season-chip[aria-disabled="true"][data-state="none"][data-icon="i-check"] { grid-template-columns: minmax(0, 1fr); }
 .season-chip[aria-disabled="true"][data-state="none"][data-icon="i-check"] .season-chip__box { display: none; }
-.season-chip[data-state="held"] .season-chip__box { background: var(--success); border-color: var(--success); color: #00210b; font-size: 10px; }
+.season-chip[data-state="held"] .season-chip__box { background: var(--success); border-color: var(--success); color: var(--bg); font-size: 10px; }
 .season-chip[data-state="coming"] .season-chip__box { color: var(--accent); }
 .season-chip[data-state="queued"] .season-chip__box { color: var(--warning); }
 .season-chip[data-icon="i-lock"] .season-chip__box { color: var(--t3); }
@@ -637,10 +723,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 
 .ttl-facts { align-self: start; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; background: var(--s2); border: 1px solid var(--hair); border-radius: var(--r-lg); }
 .ttl-facts__eyebrow { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--t3); }
-/* The labels' column is set, so that they wrap the same before and after the facts come. */
-.ttl-facts__list { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 9px 16px; font-size: 14px; }
-@media (min-width: 360px) and (max-width: 899.98px) { .ttl-facts__list { grid-template-columns: max-content minmax(0, 1fr); } }
+/* The labels' column is as wide as the longest of them, which are the same before and after the
+   facts come; on the narrowest phones it is set, and they wrap. */
+.ttl-facts__list { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 9px 12px; font-size: 14px; }
 .ttl-facts__list dt { color: var(--t3); text-wrap: balance; }
+@media (min-width: 360px) {
+  .ttl-facts__list { grid-template-columns: max-content minmax(0, 1fr); }
+  .ttl-facts__list dt { white-space: nowrap; }
+}
 .ttl-facts__list dd { text-align: right; color: var(--t1); font-variant-numeric: tabular-nums; }
 .ttl-facts__sub { display: block; font-size: 12px; color: var(--t3); }
 .ttl-facts .is-danger { color: var(--danger-text); }
@@ -651,33 +741,41 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl-facts__skel { width: 72px; height: .8em; margin-block: calc((1lh - .8em) / 2); }
 .ttl-facts__foot > .skel--pill { width: 100%; height: 44px; }
 .ttl-facts__error { flex-wrap: wrap; font-size: 13px; }
-.ttl-facts__foot { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.ttl-facts__foot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding-top: 12px; border-top: 1px solid var(--hair); }
 .ttl-facts__btn { min-height: 44px; font-size: 14px; padding-inline: 12px; }
 .ttl-facts__btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.ttl-facts__keep { position: relative; display: grid; }
+.ttl-facts__keep { display: grid; }
+/* Over the facts, as wide as they are, so that none of them shows half covered beside it: two to a
+   row, so that it stays in the panel, and under the buttons where the facts are too short even so.
+   Remove keep, apart, across its row. A step
+   lighter than the panel and solid: on the sheet's glass no second layer, and none of the sheet's
+   words through it. */
 .ttl-facts__menu {
   position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
+  bottom: calc(100% + 8px);
+  left: -4px;
+  right: -4px;
   z-index: 5;
-  min-width: 170px;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   padding: 6px;
-  background: var(--g-opaque); /* on the sheet's glass: no second layer, and none of the sheet's words through it */
+  background: var(--g-tip);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: var(--r-md);
   box-shadow: var(--g-inset), var(--g-shadow);
   opacity: 0;
-  transform: translateY(4px) scale(.98);
-  transform-origin: bottom left;
+  transform: translateY(6px) scale(.98);
+  transform-origin: 25% 100%;
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
+.ttl-facts__menu > .watch-keep-menu__item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ttl-facts__menu.is-below { top: calc(100% + 8px); bottom: auto; transform: translateY(-6px) scale(.98); transform-origin: 25% 0; }
 .ttl-facts__menu.is-open { opacity: 1; transform: none; }
 /* A light step over the menu, pressed too: a quiet or a red word on it still holds over a white page. */
-.ttl-facts__menu .watch-keep-menu__item:is(:hover, :focus-visible, :active) { background: var(--s2); }
+.ttl-facts__menu .watch-keep-menu__item:is(:focus-visible, :active) { background: var(--s2); }
+@media (hover: hover) { .ttl-facts__menu .watch-keep-menu__item:hover { background: var(--s2); } }
 
 /* ── Episodes ── */
 
@@ -698,10 +796,36 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* With nothing under it, the text stands at the picture's middle. */
 .ttl .watch-ep:not(:has(> .watch-ep__about)) { grid-template-areas: "num thumb text"; grid-template-rows: auto; }
 .ttl .watch-ep:not(:has(> .watch-ep__about)) > .watch-ep__text { align-self: center; }
-.ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 116px; align-items: start; margin-inline: -12px; }
+.ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 60px; align-items: start; margin-inline: -12px; }
 /* At the picture's middle, where they stay as the row grows. */
 .ttl .watch-ep__num { display: flex; align-items: center; justify-content: flex-end; height: calc(var(--ep-thumb) * 9 / 16); }
-.ttl .watch-eprow > .watch-mark { grid-area: 1 / 2; margin-top: 40px; }
+.ttl .watch-eprow > .mk-ep { grid-area: 1 / 2; justify-self: center; margin-top: 40px; }
+
+/* An episode's mark: one ring at the row's end, 44px to press. */
+.mk-ep { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--t3); }
+.mk-ep__ring {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--t1) 20%, transparent);
+  transition: background-color 200ms var(--ease-out) var(--delay, 0ms), border-color 200ms var(--ease-out) var(--delay, 0ms), color 200ms var(--ease-out) var(--delay, 0ms), transform 200ms var(--ease-out);
+}
+.mk-ep .mk-check { width: 16px; height: 16px; }
+/* Under the pointer the row shows its ring a little more, and the ring the check it would get. */
+@media (hover: hover) {
+  .watch-eprow:hover > .mk-ep:not([aria-pressed="true"]) .mk-ep__ring { border-color: var(--hair-hover); }
+  .mk-ep:not([aria-pressed="true"]):hover .mk-ep__ring { border-color: color-mix(in srgb, var(--t1) 55%, transparent); color: var(--t2); }
+  .mk-ep:not([aria-pressed="true"]):hover .mk-check { stroke-dashoffset: 0; opacity: .7; transition-delay: 0s; }
+  .mk-ep[aria-pressed="true"]:hover .mk-ep__ring { background: color-mix(in srgb, var(--accent) 36%, transparent); }
+}
+.mk-ep:focus-visible { outline: none; }
+.mk-ep:focus-visible .mk-ep__ring { outline: 2px solid var(--g-focus); outline-offset: 3px; }
+.mk-ep:active .mk-ep__ring { transform: scale(.88); }
+.mk-ep[aria-pressed="true"] .mk-ep__ring { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
+.mk-ep.is-popped { animation: none; }
+.mk-ep.is-popped .mk-ep__ring { animation: mk-pop 320ms var(--ease-out) var(--delay, 0ms) backwards; }
 .ttl .watch-eprow:has(> .watch-ep:focus-visible),
 .ttl .watch-eprow:has(> .watch-ep--in-progress),
 .ttl .watch-eprow:has(> .watch-ep--next) { background: var(--s2); }
@@ -757,11 +881,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* What a picture says of its episode. */
 .watch-ep__noart { position: absolute; inset: 0; margin: auto; font-size: 22px; color: var(--t3); opacity: .5; }
 .ttl .watch-ep__thumb > img { position: relative; transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
-.ttl .watch-ep--watched .watch-ep__thumb > img { filter: brightness(.6); }
-.watch-ep__tick,
+/* Watched, a row steps back a little; its name says so to a screen reader. */
+.ttl .watch-ep--watched .watch-ep__thumb > img { filter: brightness(.72) saturate(.8); }
+.ttl .watch-ep__title { transition: color var(--dur) var(--ease-out); }
+.ttl .watch-ep--watched .watch-ep__title { color: var(--t2); }
 .watch-ep__play { position: absolute; z-index: 2; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--scrim) 72%, transparent); color: var(--t1); }
-.watch-ep__tick { right: 6px; bottom: 6px; width: 22px; height: 22px; font-size: 11px; transition: opacity var(--dur-fast) var(--ease-out); }
-.watch-ep__thumb:has(> .watch-bar) > .watch-ep__tick { bottom: 18px; }
 .watch-ep__play {
   inset: 0;
   width: 40px;
@@ -788,7 +912,45 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__season { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
 .ttl__season > .watch-episodes { grid-row: 3; }
 .ttl__season-about { margin-bottom: 14px; max-width: 68ch; }
-.ttl__season-line { display: flex; gap: 14px; }
+.ttl__season-line { display: flex; align-items: center; gap: 14px; min-height: 32px; }
+/* Its line runs the panel's width, for the season's mark to stand at its end. */
+.ttl__season-about:has(.mk-season) { max-width: none; }
+.ttl__season-about:has(.mk-season) > .ttl__season-text { max-width: 68ch; }
+
+/* A season's mark: quiet words at the end of its line of facts, not a second heading. Its words
+   change and it grows or shrinks to its left, so nothing after it moves. */
+.mk-season {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  margin: -6px -10px -6px auto;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  color: var(--t3);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.mk-season::after { content: ""; position: absolute; inset: -6px 0; } /* 44px to press */
+@media (hover: hover) { .mk-season:hover { background: var(--s2); color: var(--t1); } }
+.mk-season:active { background: var(--s3); }
+.mk-season:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.mk-season__ico { display: grid; place-items: center; width: 16px; height: 16px; }
+.mk-season__ico > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
+.mk-season .mk-eye { font-size: 13px; }
+.mk-season .mk-check { width: 16px; height: 16px; opacity: 0; transform: scale(.6); }
+.mk-season[aria-pressed="true"] { color: var(--t2); }
+@media (hover: hover) { .mk-season[aria-pressed="true"]:hover { color: var(--t1); } }
+.mk-season[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
+.mk-season[aria-pressed="true"] .mk-check { opacity: 1; transform: none; color: var(--accent-hi); }
+.mk-season[aria-pressed="true"] > .mk-season__off,
+.mk-season:not([aria-pressed="true"]) > .mk-season__on { display: none; }
+.mk-season__on,
+.mk-season__off { animation: fade-in 200ms var(--ease-out); }
+/* Its tip stands beside it on its own line: above, it would cover the end of the seasons' row. */
+.mk-season .mk-tip { right: calc(100% + 8px); bottom: auto; top: 50%; translate: 0 -50%; transform: translateX(4px); }
 .ttl__season-more { position: relative; font-size: 13px; font-weight: 500; color: var(--accent); white-space: nowrap; }
 .ttl__season-more::after { content: ""; position: absolute; inset: -12px; }
 .ttl__season-more:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
@@ -818,6 +980,17 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* The seasons stand on one line that scrolls to the sheet's edges, as the rows do to the screen's. */
 .ttl-seasons { --pad: 32px; margin: 0 calc(-1 * var(--pad)) 8px; }
 .ttl .watch-seasons { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
+/* Where there are more seasons the line fades out at its edge, so that a season cut there says
+   so; with a mouse, the half under the arrow is clear, so that no season stands under it. */
+.ttl-seasons { --ttl-fade: 48px; --ttl-clear: 0; }
+@media (hover: hover) and (pointer: fine) { .ttl-seasons { --ttl-fade: 80px; --ttl-clear: .5; } }
+.ttl-seasons.has-prev > .watch-row__scroll { --watch-fade-l: var(--ttl-fade); }
+.ttl-seasons.has-next > .watch-row__scroll { --watch-fade-r: var(--ttl-fade); }
+.ttl-seasons > .watch-row__scroll {
+  --ttl-line-cut: linear-gradient(90deg, transparent calc(var(--watch-fade-l) * var(--ttl-clear)), #000 var(--watch-fade-l), #000 calc(100% - var(--watch-fade-r)), transparent calc(100% - var(--watch-fade-r) * var(--ttl-clear)));
+  -webkit-mask-image: var(--ttl-line-cut);
+  mask-image: var(--ttl-line-cut);
+}
 /* The words change as their ground is half way, so that they never stand on their own colour. */
 .ttl .watch-pill { flex: none; scroll-snap-align: start; white-space: nowrap; transition: background-color var(--dur-fast) linear, color 0s calc(var(--dur-fast) / 2), transform var(--dur-fast) var(--ease-out); }
 /* In the sheet's own edge, so that they never stand on a season. */
@@ -826,8 +999,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl-seasons > .watch-row__arrow--next { right: 2px; }
 .ttl__sec-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
 .ttl__sec-head > .ttl__sec-title { margin: 0 auto 0 0; }
-.ttl__season-mark { min-height: 44px; padding-inline: 18px; font-size: 14px; }
-.ttl__season-mark:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .ttl__error + .watch-episodes { margin-top: 10px; }
 
 /* ── Load failed ── */
@@ -895,19 +1066,22 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl-rating__full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ttl-rating__brief::after { content: attr(data-brief); }
   .ttl__body { padding: 8px 20px calc(36px + env(safe-area-inset-bottom, 0px)); gap: 28px; }
-  /* Two to a row where their labels fit it; each row is filled. */
+  /* Play across the sheet, sharing its row with Play on alone; the rest two to a row, an odd one
+     out, or one too wide for half the row, across it. */
   .ttl__actions > .btn,
   .ttl__actions > .dl-state,
-  .ttl__actions > .skel--pill { flex: 1 1 120px; min-width: max-content; padding-inline: 12px; }
+  .ttl__actions > .skel--pill { flex: 1 1 calc(50% - 5px); min-width: max-content; padding-inline: 10px; font-size: 15px; }
   .ttl__actions > :first-child { flex-basis: 100%; }
-  .ttl .watch-ep { --ep-thumb: 116px; --ep-num: 20px; --ep-gap: 12px; --ep-pad: 8px; grid-template-areas: "num thumb text" "about about about"; grid-template-rows: auto; row-gap: 6px; }
-  .ttl .watch-ep__text { align-self: center; gap: 3px 8px; }
+  .ttl__actions > .dl-progress > .dl-state { padding-inline: 10px; font-size: 15px; }
+  .ttl .watch-ep { --ep-thumb: 116px; --ep-num: 20px; --ep-gap: 12px; --ep-pad: 8px; }
+  .ttl .watch-ep__text { gap: 3px 8px; }
   /* Over the title, which has little width beside the picture. */
   .ttl .watch-ep__state { order: -1; padding: 2px 8px; font-size: 11px; }
   .ttl .watch-ep__num { padding: 0; font-size: 14px; }
   .ttl .watch-eprow { margin-inline: -8px; }
-  .ttl .watch-eprow > .watch-mark { margin-top: 20px; }
-  .ttl .watch-ep__more { margin-left: 8px; }
+  .ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 48px; }
+  .ttl .watch-eprow > .mk-ep { margin-top: 20px; }
+  .ttl .watch-ep__more { margin-left: calc(8px + 20px + 116px + 2 * 12px); }
   .ttl .watch-ep.is-long > .watch-ep__about { margin-bottom: 24px; }
   .ttl .watch-ep__play { width: 34px; height: 34px; }
   .ttl-epskel { grid-template-columns: 116px minmax(0, 1fr); gap: 12px; padding-left: 32px; }
@@ -931,14 +1105,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .has-ask.has-starts .season-pick__summary { min-height: 3lh; }
 }
 
-/* The eye alone beside an episode, without its word: its filled ring says it. */
-@media (max-width: 899.98px) {
-  .ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; }
-  .ttl .watch-eprow .watch-mark__word { display: none; }
-  .ttl .watch-eprow .watch-mark[aria-pressed="true"] { padding: 0; }
-  .ttl .watch-eprow .watch-mark::before { inset: 4px; }
-}
-
 /* A phone held sideways: the sheet takes the whole height. */
 @media (max-height: 500px) {
   .ttl { padding-block: 0; }
@@ -958,8 +1124,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl.is-trailer .ttl__hero { min-height: min(calc(56.25vw + var(--ttl-bar) + var(--ttl-gap)), calc(100vh - 48px)); }
 }
 
-/* Phones, either way up: the dim and the sheet are two blurred layers already, so Close and the
-   trailer's frame on the sheet take none of their own. The share page's Close has no sheet under it. */
+/* Phones, either way up: Close and the trailer's frame on the sheet take no blur of their own.
+   The share page's Close has no sheet under it. */
 @media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
   .ttl .ttl__close,
   .ttl__player { -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -992,6 +1158,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-chip[data-state="pick"]:not([aria-checked="true"]) .ico { visibility: hidden; }
   .dl-progress .watch-bar--banner::-webkit-progress-value { background: Highlight; }
   .dl-progress .watch-bar--banner::-moz-progress-bar { background: Highlight; }
+  .dl-state__fill::-webkit-progress-value { background: Highlight; }
+  .dl-state__fill::-moz-progress-bar { background: Highlight; }
+  .dl-state--downloading { border: 1px solid CanvasText; }
 }
 
 /* Reduced motion: the overlay still fades in and out, without moving. */
@@ -1006,11 +1175,17 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-pick__out > .fade-in,
   .ttl__under > .fade-in { animation-delay: 0s; }
   .ttl .watch-eprow,
-  .ttl .watch-eprow:hover,
   .ttl .watch-eprow:has(> .watch-ep:active),
-  .ttl .watch-eprow:hover .watch-ep__thumb > img,
   .ttl .watch-ep__play { transform: none; }
   .ttl__season.is-arriving > *,
   .ttl__season.is-arriving .watch-eprow { animation: none !important; }
-  .ttl.is-aside .ttl__sheet { transform: none; }
+  .ttl.is-aside .ttl__sheet,
+  .ttl-facts__menu { transform: none; }
+  /* A mark changes state, and nothing draws, pops or slides. */
+  .mk,
+  .mk * { transition: none !important; animation: none !important; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .ttl .watch-eprow:hover,
+  .ttl .watch-eprow:hover .watch-ep__thumb > img { transform: none; }
 }

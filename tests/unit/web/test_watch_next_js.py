@@ -33,6 +33,14 @@ def test_one_page_at_a_time_each_from_the_cursor_the_last_gave() -> None:
     assert out["cards"] == 24
 
 
+def test_the_placeholders_stay_under_the_new_cards_while_another_page_will_be_asked() -> None:
+    out = _run("placeholdersStay")
+    assert out["landed"][:3] == ["card"] * 3
+    assert set(out["landed"][3:]) == {"skel"}
+    assert (out["asked"], out["next"]) == (2, 6)
+    assert out["far"] == 0
+
+
 def test_a_title_the_grid_holds_is_not_added_again() -> None:
     assert _run("noTitleTwice") == [f"tmdb-movie-{n}" for n in range(10)]
 

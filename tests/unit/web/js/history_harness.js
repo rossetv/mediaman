@@ -91,6 +91,9 @@ function open(opts) {
   })]));
   group.appendChild(build(doc, ['div', { class: 'hx-veil' }]));
   group.appendChild(build(doc, ['div', { class: 'hx-menu' }]));
+  const groups = root.querySelector('.hx-groups');
+  groups.scrollLeft = 0;
+  groups.scrollBy = () => {};
   /* The end of the list is far down, so nothing more is asked for until a test scrolls. */
   const more = root.querySelector('.hx-more');
   let far = true;
@@ -316,6 +319,8 @@ const scenarios = {
       sec('user.created', 'ana', '/a/1', { summary: 'root (admin)' }), sec('reauth.granted', 'ana', '/a/1'), sec('scan.cleared', 'ana', '/a/1'),
       sec('user.password_reset', 'ana', '/a/1', { summary: 'eve' }),
       item(1, { action: 'unmonitor_skipped', actor: null, avatar: null }),
+      item(1, { action: 'delete_unmonitored', action_label: 'delete_unmonitored', actor: null, avatar: null }),
+      item(1, { action: 'delete_unlisted', action_label: 'delete_unlisted', actor: null, avatar: null }),
       play(), play({ finished: false, media_type: 'movie', episodes: [], line_title: 'Film' }),
       play({ episodes: [{ label: 'S1E2', finished: true }, { label: 'S1E3', finished: true }] }),
       item(1, { action: 'never_heard_of', action_label: 'never heard of' }),
@@ -632,6 +637,12 @@ const scenarios = {
     await settle();
     return h.q('.hx-sum').firstChild.textContent;
   },
+  countOne: async () => {
+    const h = open({ search: '?action=kept', filters: { action: 'kept' }, total: 1 });
+    h.asked[0].resolve(page([1], null, 265));
+    await settle();
+    return h.q('.hx-sum').firstChild.textContent;
+  },
   wrongDates: () => {
     const h = open({});
     h.press('[data-menu="date"]');
@@ -736,6 +747,13 @@ const scenarios = {
     h.asked[0].resolve(page([6, 7, 8], null, 30, 2));
     await settle();
     return { shown, asked, open: h.rows().filter((r) => r.open).map((r) => r.getAttribute('data-event')), url: h.url(), own: h.own };
+  },
+  pagePastTheEnd: async () => {
+    const h = open({ search: '?page=9', items: [], total: 150 });
+    const asked = h.asked.map((a) => a.url);
+    h.asked[0].resolve(page([6], null, 150, 6));
+    await settle();
+    return { asked, url: h.url(), own: h.own };
   },
   scroller: async () => {
     const h = open({ cursor: 'c1', total: 4 });
@@ -895,6 +913,47 @@ const scenarios = {
     return out;
   },
   kindArrowsReduced: () => scenarios.kindArrows(true),
+  /* A 400px row of three 140px pills, the last past its end: the kind picked is scrolled clear of
+     the arrows (or, with none, of the fade), and the row keeps its place as its pills are drawn again. */
+  kindPicked: async (opts) => {
+    const { reduced, arrows = true, search = '' } = opts || {};
+    const rect = Node.prototype.getBoundingClientRect;
+    Node.prototype.getBoundingClientRect = function () {
+      if (this.matches('.hx-groups')) return { left: 0, right: 400, width: 400, top: 0, bottom: 40 };
+      if (!this.hasAttribute('data-group')) return rect.call(this);
+      const left = 20 + this.parentNode.children.indexOf(this) * 150 - this.parentNode.scrollLeft;
+      return { left, right: left + 140, width: 140, top: 4, bottom: 36 };
+    };
+    const h = open({ reduced, search, filters: search ? { action: 'plays' } : {}, shown: !search });
+    const g = h.q('.hx-groups');
+    const scrolled = [];
+    g.scrollBy = (o) => scrolled.push(o);
+    h.root.querySelectorAll('.hx-kinds-arrow').forEach((b) => Object.defineProperty(b, 'offsetWidth', { get: () => (arrows ? 32 : 0) }));
+    const counted = { options: [{ value: 'kept', label: 'Kept', count: 4 }, { value: 'plays', label: 'Plays', count: 2 }] };
+    // The counts widen the pills, so the row moves once they are in, and only then.
+    const pick = async (v) => {
+      h.pick('action', v);
+      const early = scrolled.splice(0);
+      h.asked[h.asked.length - 1].resolve(page([8], null));
+      await settle();
+      h.kinds[h.kinds.length - 1].resolve(counted);
+      await settle();
+      return { early, then: scrolled.splice(0) };
+    };
+    if (search) {
+      h.kinds[0].resolve(counted);
+      await settle();
+      const hidden = scrolled.splice(0);
+      h.show(true);
+      return { hidden, scrolled };
+    }
+    g.scrollLeft = 50;
+    const plays = await pick('plays');
+    return { early: plays.early, scrolled: plays.then, kept: g.scrollLeft, inView: (await pick('kept')).then };
+  },
+  kindPickedReduced: () => scenarios.kindPicked({ reduced: true }),
+  kindPickedTouch: () => scenarios.kindPicked({ arrows: false }),
+  kindPickedOnShow: () => scenarios.kindPicked({ search: '?action=plays' }),
   handTyped: () => ['?since=20261110', '?since=2026-11-12%2010:00', '?since=2026-02-30', '?until=2026-02-30T10:00', '?since=2026-11-01T24:00', '?since=2026-11-01'].map((search) => {
     const h = open({ search });
     return [h.q('[data-menu="date"]').textContent, h.asked.map((a) => a.url), h.url().split('/history')[1]];

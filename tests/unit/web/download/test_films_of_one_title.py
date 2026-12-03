@@ -179,13 +179,13 @@ def test_of_two_shows_of_one_title_the_one_picked_is_abandoned(downloads):
     downloads.sonarr.get_series.return_value = [_show(3), _show(4)]
     answer = downloads.abandon("sonarr:Twin", seasons=[1], arr_id=4)
     assert answer.status_code == 200
-    downloads.sonarr.unmonitor_season.assert_called_once_with(4, 1)
+    downloads.sonarr.unmonitor_seasons.assert_called_once_with(4, [1])
 
 
 def test_of_two_shows_of_one_title_none_is_abandoned_when_none_was_picked(downloads):
     downloads.sonarr.get_series.return_value = [_show(3), _show(4)]
     assert downloads.abandon("sonarr:Twin", seasons=[1]).status_code == 409
-    downloads.sonarr.unmonitor_season.assert_not_called()
+    downloads.sonarr.unmonitor_seasons.assert_not_called()
 
 
 def test_a_film_keeps_its_id_from_searching_to_downloading(downloads):
@@ -370,4 +370,4 @@ def test_a_film_whose_number_radarr_gave_to_another_since_is_not_abandoned(downl
 def test_a_show_whose_number_sonarr_gave_to_another_since_is_not_abandoned(downloads):
     downloads.sonarr.get_series.return_value = [{**_show(3), "title": "Other"}]
     assert downloads.abandon("sonarr:Twin", seasons=[1], arr_id=3).status_code == 404
-    downloads.sonarr.unmonitor_season.assert_not_called()
+    downloads.sonarr.unmonitor_seasons.assert_not_called()

@@ -102,7 +102,7 @@ def test_the_system_s_colours_keep_the_eye_and_the_button_drawn() -> None:
 
 
 def test_a_long_unbroken_word_in_a_refusal_breaks_inside_the_card() -> None:
-    assert style(".error-msg", _LOGIN)["overflow-wrap"] == "anywhere"
+    assert style(".login-msg", _LOGIN)["overflow-wrap"] == "anywhere"
 
 
 def test_a_sign_in_field_draws_one_ring_over_its_border_as_the_password_form_does() -> None:

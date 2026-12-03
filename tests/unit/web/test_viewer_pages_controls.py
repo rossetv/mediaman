@@ -159,7 +159,7 @@ def test_the_downloads_api_still_lists_the_items_for_a_viewer(make_client):
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
 def test_the_downloads_api_tells_every_role_of_an_outage_and_never_all_caught_up(make_client, role):
-    line = "Can't reach Radarr and Sonarr"
+    line = "Can’t reach Radarr and Sonarr"
     down = dict(_payload(), hero=None, queue=[], outage=line, subtitle=line)
     with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=down):
         api = make_client(downloads_router, role).get("/api/downloads")
@@ -169,13 +169,13 @@ def test_the_downloads_api_tells_every_role_of_an_outage_and_never_all_caught_up
     if role == "admin":
         assert body["outage"] == line
     else:
-        assert body["outage"] == "Downloads aren't available"
+        assert body["outage"] == "Downloads aren’t available"
         assert "Radarr and Sonarr" not in api.text
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
 def test_the_downloads_api_names_a_refused_key_to_an_admin_alone(make_client, role):
-    line = "Can't sign in to Radarr"
+    line = "Can’t sign in to Radarr"
     down = dict(_payload(), hero=None, queue=[], outage=line, subtitle=line, refused=["Radarr"])
     with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=down):
         body = make_client(downloads_router, role).get("/api/downloads").json()

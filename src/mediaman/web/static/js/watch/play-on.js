@@ -35,8 +35,10 @@
  *                 TVs; its sub is shown while something plays elsewhere. "Here" is then this device, so
  *                 what plays is "Playing now"
  *   foot          optional: a line said below the rows, in place of pairing a TV
- *   within        optional: an element the sheet opens over the foot of, centred, rather than by its
- *                 button, from 700 px wide
+ *   into, grow    optional: the sheet is put in `into`, opened without taking the page, and
+ *                 grow(sheet) places it and shows it come; it gives back a function that is called
+ *                 with what removes the sheet, as it closes, and shows it go. Otherwise it opens by
+ *                 its button, and below 700 px from the bottom edge
  *
  * The TVs are those of GET /api/tvs. Where mediaman has no such route there are none.
  *
@@ -54,6 +56,7 @@
   var LOOK_MS = 5000;
   var SLOW_MS = 3000;         // the browser's own ways wait no longer for the TVs
   var START_WAIT_MS = 125000;
+  var CALL_OFF_MS = 4000;     // that This device waits for a TV's start to be called off, and then for its stop
   /* A TV just paired is heard of with its next question. */
   var FRESH_MS = 6000;
   var FRESH_EVERY_MS = 800;
@@ -77,7 +80,7 @@
     unreachable: 'mediaman couldn’t reach Plex. Wait a moment, then try again.',
     not_found: 'It is no longer in the library, or the TV is no longer yours.',
     not_set_up: 'Plex isn’t set up.',
-    track_unavailable: 'Those subtitles can’t be played.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute, then try again.',
     network_error: 'mediaman didn’t answer. Check that this device is online, then try again.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
@@ -184,7 +187,7 @@
       new Date(at.getFullYear(), at.getMonth(), at.getDate())) / DAY_MS);
     if (days <= 0) return 'Last seen today, ' + time;
     if (days < 7) return 'Last seen ' + at.toLocaleDateString('en-GB', { weekday: 'long' }) + ', ' + time;
-    return 'Last seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+    return 'Last seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   }
 
   function about(tv) {
@@ -216,94 +219,39 @@
     };
   }
 
-  /* What is said where *s* was of another copy: what asking came to, or that one is coming. */
-  function copySaid(s, out, ask) {
-    var next = { id: s.id, title: out.title, line: [out.line], bad: !out.coming, seen: true };
-    if (out.coming) next.downloads = true;
-    else if (out.playAgain && s.playAgain) {
-      next.again = s.playAgain;
-      next.againLabel = 'Try playing again';
-    } else if (out.retry) {
-      next.another = ask;
-      next.anotherLabel = 'Try again';
-      next.deleted = !!out.deleted;
-    }
-    return next;
+  var swap = null;            // the swap of a title that cannot play, while it is followed
+  function endSwap() {
+    if (swap) swap.close();
+    swap = null;
   }
 
-  /* Radarr or Sonarr deletes the copy of the title *key* and is asked for one without Dolby
-     Vision in its place; what that came to is said where the refusal *s* was. */
-  function anotherCopy(s, key, title, ask) {
-    if (s.asking) return;
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    var asked = sheet && sheet.node.querySelector('[data-key="another"]');
-    if (asked) s.width = asked.offsetWidth;
-    if (s.deleted) { replace(s, key, title, ask); return; }
-    // The sheet is modal: the question is asked in it, where the refusal was.
-    var q = MM.anotherCopy.question(title);
-    var no = function () {
-      say = s;
-      draw();
-      var asked = sheet && sheet.node.querySelector('[data-key="another"]');
-      if (asked) asked.focus({ preventScroll: true });
-    };
-    say = { id: s.id, title: q.title, line: [q.body], seen: true, question: { no: no, yes: function () { replace(s, key, title, ask); } } };
-    draw();
-    // A stray second press lands on No.
-    var cancel = sheet && sheet.node.querySelector('[data-key="no"]');
-    if (cancel) cancel.focus({ preventScroll: true });
-  }
-
-  /* *answered* is whether the question was asked in the sheet; a toast's Try again has it asked
-     over the page, where the copy is not deleted yet. */
-  function replace(s, key, title, ask, answered) {
-    say = s;
-    MM.anotherCopy.ask(key, title, function () {
-      s.asking = true;
-      if (sheet && say === s) {
-        draw();
-        // The sheet holds the focus while the button cannot.
-        sheet.node.focus({ preventScroll: true });
-      }
-    }, { answered: answered !== false, deleted: !!s.deleted }).then(function (out) {
-      s.asking = false;
-      if (!out) {
-        if (sheet && say === s) draw();
-        return;
-      }
-      // The sheet closed meanwhile: what came of it is a toast.
-      if (!sheet) {
-        if (!global.UIFeedback) return;
-        var next = copySaid(s, out, ask);
-        global.UIFeedback.toast(out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line, out.coming ? {} : {
-          variant: 'error',
-          action: out.retry ? { label: 'Try again', onClick: function () { replace(next, key, title, ask, false); } } : null,
-        });
-        return;
-      }
-      if (say !== s) return;
-      say = copySaid(s, out, ask);
-      draw();
-    });
-  }
-
-  /* A refusal of *code* for the title *key* on *where* that another copy could mend offers it, or
-     says one is on its way. */
+  /* A refusal *s* of *code* for the title *key* on *where* that another copy could mend offers it,
+     and one press starts the swap: its steps and what it came to are said where the refusal was,
+     as the server has them, with Play to start the title again once the new copy is in. */
   function offerCopy(s, code, key, where) {
-    if (code !== 'unplayable_dolby_vision_5' || !key) return s;
-    var host = sheet && sheet.host;
-    var title = host && host.title ? host.title() : '';
-    s.line = [MM.anotherCopy.why('on ' + where)];
-    s.note = MM.anotherCopy.NOTE;
-    s.another = function ask() { anotherCopy(say, key, title, ask); };
-    MM.anotherCopy.state(key).then(function (was) {
-      if (say !== s || !(was.coming || was.tried)) return;
-      if (was.coming) {
-        say = copySaid(s, MM.anotherCopy.COMING, null);
-        say.seen = false;
-      } else s.anotherLabel = 'Try again';
+    if (!/^unplayable/.test(code || '') || !key) return s;
+    var why = code === 'unplayable_dolby_vision_5'
+      ? 'Its Dolby Vision picture can’t play on ' + where + ', and Plex can’t convert it.'
+      : 'Plex can’t play this file.';
+    s.line = [why];
+    s.swap = key;
+    // Nothing to follow where the sheet is gone: the refusal is a toast.
+    if (!sheet) return s;
+    endSwap();
+    var follower = swap = MM.anotherCopy.follow(key, function (v) {
+      // Something else has been said where the refusal was.
+      if (swap !== follower || !say || say.swap !== key) return;
+      if (v.kind === 'offer') {
+        // The offer waits for the first answer: a title that cannot be swapped is never offered.
+        say = Object.assign({}, s, { line: [why].concat(v.error ? [' ' + v.error] : []), note: v.note, anotherLabel: v.label,
+          another: function () { follower.press(); }, seen: say.name === v.name });
+      } else {
+        say = { id: s.id, swap: key, name: v.name, title: v.title, line: [v.line], note: v.note || '', seen: false,
+          again: v.done ? s.playAgain : null, againLabel: 'Play' };
+      }
+      say.name = v.name;
       draw();
-    });
+    }, { reason: why, failed: true });
     return s;
   }
 
@@ -417,6 +365,19 @@
     return settled();
   }
 
+  /* What is starting is called off for This device, said at once and waited for a few seconds at most.
+     A TV that has not answered by then is told to stop what it has begun: its start goes on at the
+     server once this page has gone, and nothing would stop it then. */
+  function callOff() {
+    var tv = (tvs || []).filter(function (t) { return idOf(t) === wait; })[0];
+    if (global.UIFeedback) global.UIFeedback.toast('Stopping the TV…');
+    var off = cancel().then(function () { return true; });
+    return Promise.race([off, later(CALL_OFF_MS)]).then(function (done) {
+      if (done || !tv) return undefined;
+      return Promise.race([MM.api.post(tvUrl(tv) + '/commands', { kind: 'stop' }), later(CALL_OFF_MS)]);
+    });
+  }
+
   function tvWith(key) {
     return (tvs || []).filter(function (tv) {
       return isPlaying(tv) && String(tv.play.rating_key) === String(key);
@@ -469,6 +430,7 @@
           line: [told ? told.line : (FAILED[code] || 'Choose it again in a moment.') + (err && err.left || UNCHANGED)],
           bad: true,
           again: FOR_GOOD[code] ? null : function () { startWay(way); },
+          playAgain: function () { startWay(way); },
         }, code, host.what().rating_key, way.label));
       }
       draw();
@@ -513,18 +475,26 @@
         chosen();
         var place;
         var told;
-        return Promise.all([titleOf(what.rating_key), host.before ? host.before(way) : undefined]).then(function (both) {
+        /* What plays is stopped first; the title's page is read meanwhile. */
+        var stopped = Promise.resolve(host.before ? host.before(way) : undefined);
+        var opened = stopped.then(function (at) {
           if (!wanted()) throw cancelled();
-          told = both[0];
-          place = [both[1], what.position_s, told.place].filter(function (s) { return typeof s === 'number'; })[0];
           var body = {
             rating_key: what.rating_key, quality: what.quality || 'auto', page: pageName(),
             asked_s: (now() - began) / 1000,
           };
           if (what.subtitle) body.subtitle = what.subtitle;
-          return MM.api.post(CAST_URL, body);
-        }).then(function (data) {
-          streamId = data.stream_id;
+          /* A Chromecast shows a text subtitle as a track of its own; AirPlay plays the stream only. */
+          if (way.id === 'cast') body.text_tracks = true;
+          return MM.api.post(CAST_URL, body).then(function (data) {
+            streamId = data.stream_id;
+            return { at: at, data: data };
+          });
+        });
+        return Promise.all([titleOf(what.rating_key), opened]).then(function (both) {
+          told = both[0];
+          place = [both[1].at, what.position_s, told.place].filter(function (s) { return typeof s === 'number'; })[0];
+          var data = both[1].data;
           if (!wanted()) throw cancelled();
           kept = {
             quality: data.quality, subtitle: what.subtitle || null, audio: data.audio || null, played_s: 0,
@@ -542,9 +512,14 @@
           return {
             stream_id: data.stream_id, url: global.location.origin + data.url, expires_in_s: data.expires_in_s, position_s: place,
             duration_s: data.duration_s, paused: false, title: about,
+            quality: data.quality, audio: data.audio, subtitle: data.subtitle, subtitle_vtt: data.subtitle_vtt,
+            subtitle_tracks: data.subtitle_tracks, text_subtitles: data.text_subtitles,
+            text_subtitles_windowed: data.text_subtitles_windowed,
           };
         }).catch(function (err) {
           endStream();
+          /* Opened after what failed: it plays nowhere. */
+          opened.then(endStream, function () {});
           throw err.code ? err : Object.assign(new Error('failed'), { code: err.error || 'failed' });
         });
       },
@@ -576,12 +551,7 @@
 
   /* ---- building the sheet ----------------------------------------------- */
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = global.MM.dom.el;
 
   function button(className, text, fn) {
     var b = el('button', className, text);
@@ -621,23 +591,8 @@
     });
     if (s.note) box.appendChild(el('small', 'play-on__say-note', s.note));
     // A note stands on a line of its own already.
-    if ((s.again || s.take || s.another || s.downloads || s.question) && !s.note) box.appendChild(el('br'));
-    if (s.question) {
-      addKeyed(box, 'no', 'btn btn--ghost btn--sm', 'Cancel', s.question.no);
-      addKeyed(box, 'yes', 'btn btn--danger btn--sm', 'Replace copy', s.question.yes);
-    }
-    if (s.another) {
-      var label = s.asking ? 'Asking…' : s.anotherLabel || 'Get another copy';
-      var b = addKeyed(box, 'another', 'btn btn--primary btn--sm', label, s.another);
-      b.disabled = !!s.asking;
-      // Waiting, it keeps its width, so that nothing beside it moves.
-      if (s.asking && s.width) b.style.minWidth = s.width + 'px';
-    }
-    if (s.downloads) {
-      addKeyed(box, 'downloads', 'btn btn--secondary btn--sm', 'Open Downloads', function () {
-        global.location.href = MM.anotherCopy.DOWNLOADS;
-      });
-    }
+    if ((s.again || s.take || s.another) && !s.note) box.appendChild(el('br'));
+    if (s.another) addKeyed(box, 'another', 'btn btn--primary btn--sm', s.anotherLabel || 'Get another copy', s.another);
     if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', s.againLabel || 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });
@@ -1044,23 +999,12 @@
   /* By its button; below 700 px the stylesheet makes it a sheet at the bottom. */
   function place() {
     /* Its button may be gone meanwhile, with the card it was on or for the remote's: it stays. */
-    if (!sheet || !sheet.btn.isConnected || !sheet.btn.getClientRects().length) return;
+    if (!sheet || sheet.host.grow || !sheet.btn.isConnected || !sheet.btn.getClientRects().length) return;
     var s = sheet.node.style;
-    s.left = s.top = s.bottom = s.maxHeight = '';
+    s.left = s.top = s.bottom = s.maxHeight = s.width = '';
     sheet.node.classList.remove('is-full');
     if (global.innerWidth < 700) return;
     var w = sheet.node.offsetWidth;
-    var within = sheet.host.within;
-    if (within && within.getClientRects().length) {
-      var box = within.getBoundingClientRect();
-      var tall = box.bottom - Math.max(12, box.top) - 24;
-      if (sheet.node.scrollHeight > tall) { sheet.node.classList.add('is-full'); return; }
-      s.left = Math.max(12, Math.min(global.innerWidth - w - 12, (box.left + box.right - w) / 2)) + 'px';
-      s.bottom = global.innerHeight - box.bottom + 12 + 'px';
-      s.top = 'auto';
-      s.maxHeight = Math.min(620, tall) + 'px';
-      return;
-    }
     var r = sheet.btn.getBoundingClientRect();
     var left = sheet.btn.hasAttribute('data-play-on-left') ? r.left : r.right - w;
     s.left = Math.max(12, Math.min(global.innerWidth - w - 12, left)) + 'px';
@@ -1092,9 +1036,13 @@
     sheet = { node: node, btn: btn, host: host, pairing: null, rows: {}, order: [], none: {}, over: false, waits: false, top: 0 };
     say = null;
     limit = false;
-    document.body.appendChild(node);
+    (host.into || document.body).appendChild(node);
     draw();
-    node.showModal();
+    if (host.grow) {
+      node.setAttribute('aria-modal', 'true');
+      node.show();
+      sheet.shrink = host.grow(node);
+    } else node.showModal();
     node.focus({ preventScroll: true });
     place();
     btn.setAttribute('aria-expanded', 'true');
@@ -1160,14 +1108,22 @@
     if (!was || was.node.open) return;
     sheet = null;
     say = null;
+    endSwap();
     clearInterval(poll);
     global.removeEventListener('resize', place);
     was.btn.setAttribute('aria-expanded', 'false');
-    sink(was.node, was.top);
+    if (was.shrink) {
+      // Closed, it is drawn on as it goes back into its pill.
+      was.node.classList.add('is-leaving');
+      was.node.inert = true;
+      was.shrink(function () { was.node.remove(); });
+    } else {
+      sink(was.node, was.top);
+      setTimeout(function () { was.node.remove(); }, LEAVE_MS);
+    }
     /* Safari focuses no button that is clicked, and playing elsewhere has another one. */
     var back = [was.btn].concat(MM.dom.qa('[data-play-on]')).filter(function (b) { return b.getClientRects().length; })[0];
     if (back) back.focus({ preventScroll: true });
-    setTimeout(function () { was.node.remove(); }, LEAVE_MS);
   }
 
   /* A dialog leaves the top of the page at once: what sinks away stays there, out of reach. */
@@ -1225,7 +1181,8 @@
         here: function () {
           var tv = tvWith(key);
           function go() { global.location.href = playerOf(key); }
-          if (wait) cancel();
+          // What was starting is called off, and stopped where it began, before the player opens.
+          if (wait) callOff().then(go, go);
           else if (tv) stopTv(tv).then(go, go);
           else if (castNow(key)) MM.castSender.stop().then(go, go);
           /* Of another tab: the player asks. */

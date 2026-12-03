@@ -2,7 +2,7 @@
  * settings/integrations.js — Integrations settings module.
  *
  * Responsibilities:
- *   - Connection-status pills (shared updater for intg-card + ov-status), and why a check failed
+ *   - Each service's answer: its row's dot (and the overview's tile), and why a check failed
  *   - A Save beside the Test of an open card that holds edits
  *   - Manual test buttons (<button data-test-service="…">), which test the saved settings
  *   - Auto-test configured services on page load, and those a save has changed
@@ -15,6 +15,7 @@
  *   MM.api  (core/api.js)
  *   MM.dom  (core/dom.js)
  *   MM.settings.savebar.isEdited (settings/savebar.js)
+ *   MM.settings.overview.paintService (settings/overview.js)
  *   window.UIFeedback (toasts)
  *
  * Exposes:
@@ -47,6 +48,8 @@
   /* How a service stands, in a word, on its pill; an open card says a longer answer above its fields.
      `refused` is a service that answered but turned the key, token or login away: drawn as `err`, marked apart. */
   var SHORT = { ok: 'Connected', err: 'Not answering', refused: 'Key refused', warn: 'Rate limited', off: 'Not set up' };
+
+  function isProblem(tone) { return tone === 'err' || tone === 'refused' || tone === 'warn' || tone === 'off'; }
 
   /* The failures of the pills in the page: those not answering and those that refused the key. */
   function failures() {
@@ -93,10 +96,8 @@
       save.type = 'button';
       save.className = 'btn btn--primary intg-save';
       save.textContent = 'Save';
-      save.addEventListener('click', function () {
-        var bar = document.getElementById('btn-save');
-        if (bar) bar.click();
-      });
+      // The bar's own Save would take a click made here for a key press, and bring the phone's keyboard back.
+      save.addEventListener('click', function (e) { MM.settings.savebar.save(e.detail === 0); });
       btn.parentNode.insertBefore(save, btn);
     }
     // Saved, the button goes; the focus it held moves on to Test.
@@ -139,7 +140,7 @@
     checks.forEach(function (c, idx) {
       var run = begin(c.service);
       if (!c.fields.every(valueOf)) {
-        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not configured');
+        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not set up');
         return;
       }
       MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');
@@ -168,11 +169,11 @@
   var picks = { known: false, running: false, nextAt: null, hasKey: false, on: false };
   var picksTimer = null;
 
-  /* "14 h" or "25 min": how long until *iso*. */
+  /* "14 h" or "75 min": how long until *iso*; minutes below two hours, so it never reads shorter than it is. */
   function waitText(iso) {
     var minutes = Math.ceil((new Date(iso).getTime() - Date.now()) / 60000);
     if (!(minutes > 0)) return '';
-    return (minutes >= 60 ? Math.ceil(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
+    return (minutes >= 120 ? Math.round(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
   }
 
   function picksButton() { return document.getElementById('btn-refresh-picks'); }
@@ -368,29 +369,30 @@
 
   MM.settings.integrations = {
 
+    /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
+       and an optional service left unset shows nothing. */
     setConnStatus: function (service, tone, label) {
+      var word = SHORT[tone] || label;
+      var optional = AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
         if (tone === 'refused') el.classList.add('err', 'is-refused');
         else el.classList.add(tone);
-        var word = SHORT[tone] || label;
-        el.querySelectorAll('[data-conn-label]').forEach(function (span) { span.textContent = word; });
-      });
-      drawWhy(service, tone, label, SHORT[tone] || label);
-      document.querySelectorAll('[data-ov-service="' + service + '"]').forEach(function (el) {
+        el.hidden = tone === 'off' && optional;
+        el.setAttribute('title', word);
         var dot = el.querySelector('.conn-dot');
         if (dot) {
-          /* Toggle CSS modifier classes instead of writing inline styles.
-             Classes .ok/.err/.warn are defined in _base.css; .off is already there. */
-          dot.classList.remove('ok', 'err', 'warn', 'off');
-          if (tone === 'refused') dot.classList.add('err');
-          else if (tone === 'ok' || tone === 'err' || tone === 'warn' || tone === 'off') {
-            dot.classList.add(tone);
-          }
+          dot.setAttribute('role', 'img');
+          dot.setAttribute('aria-label', word);
         }
-        var stEl = el.querySelector('[data-ov-status]');
-        if (stEl) stEl.textContent = label;
+        el.querySelectorAll('[data-conn-label]').forEach(function (span) {
+          span.textContent = word;
+          span.hidden = !isProblem(tone);
+          span.setAttribute('aria-hidden', 'true');
+        });
       });
+      drawWhy(service, tone, label, word);
+      if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word, optional);
       MM.settings.integrations.paintListCount();
       // OpenAI took the saved key, which the server has forgotten refusing.
       if (service === 'openai' && tone === 'ok' && aiRefused) {
@@ -538,7 +540,7 @@
             if (failed) {
               syncBtn.textContent = failed.toLocaleString('en-GB') + ' failed';
               window.UIFeedback.error((synced ? 'Synced ' + items : 'Nothing synced') + ', ' +
-                failed.toLocaleString('en-GB') + ' failed. Mediaman’s log says which.',
+                failed.toLocaleString('en-GB') + ' failed. mediaman’s log says which.',
                 { duration: 8000 });
             } else if (!synced) {
               syncBtn.textContent = '0 synced';

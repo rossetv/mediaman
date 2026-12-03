@@ -4,7 +4,8 @@
  * The field is a real <input> so the remote's own microphone can dictate into it; it takes the
  * browser's focus only when OK is pressed on it, so arrowing past never opens a TV's own keyboard.
  * Each change asks the library at once, and TMDB too once typing rests. "Type on your phone" asks
- * the TV's phones for the words, which come back on tv.js's poll as search_text.
+ * the TV's phones for the words, which come back on tv.js's poll as search_text; words typed here
+ * meanwhile go to the phones' box.
  */
 (function () {
   'use strict';
@@ -18,7 +19,9 @@
   var CARD_PX = 264;       // a card and its margin
   var SEEN_PX = 866;       // of the results, what the stage shows below their top
   var UNDER_BAR_PX = 90;   // a row brought up stops this far down, clear of the top bar's shade
+  var FADE_MS = 250;       // as long as tv-search.css's fade of what goes
   var SLOW_MS = 300;       // an answer longer in coming than this says "Searching…"
+  var TELL_MS = 300;       // typing here at rest this long, while phones are asked, shows them the words
   var HEADINGS = { library: 'In your library', elsewhere: 'Not in your library' };
 
   var can = null;          // what this TV may do (GET me): {ai: bool}, once known
@@ -43,7 +46,7 @@
     button.mmRef = c.ref;
     button.setAttribute('type', 'button');
     button.setAttribute('data-f', '');
-    var pic = button.appendChild(element('span', 'tv-sc-pic'));
+    var pic = TV.rows.standIn(button.appendChild(element('span', 'tv-sc-pic')), c.title || '', c.kind === 'show');
     pic.appendChild(element('span', 'tv-sc-alt', c.title || ''));
     // Where the picture is missing, the title stands in its place, and is not said again under it.
     if (!c.poster) pic.classList.add('is-none');
@@ -80,7 +83,7 @@
     if (was && has && was.key === keyOf(heading, cards)) { was.box.classList.remove('is-stale'); return; }
     var at = TV.focus.current();
     var focused = was && within(at, was.box);
-    if (was) { s.right.removeChild(was.box); delete s.rows[id]; }
+    if (was) { leave(was.box, was.box.offsetTop || 0); delete s.rows[id]; }
     if (!has) { if (focused) toNearest(s); return; }
     var box = element('section', 'tv-sr');
     box.appendChild(element('h2', 'tv-sr-h', heading));
@@ -103,6 +106,15 @@
     s.right.insertBefore(box, after);
     s.rows[id] = { box: box, track: track, key: keyOf(heading, cards), heading: heading, cards: cards };
     if (focused) TV.focus.to(sameCard(track, at.mmRef, indexIn(was.track, at)));
+  }
+
+  /* `box` fades out where it stands, out of the flow and out of the focus's reach, as what replaces it comes in. */
+  function leave(box, top) {
+    var cards = box.querySelectorAll('[data-f]');
+    for (var i = 0; i < cards.length; i++) cards[i].removeAttribute('data-f');
+    box.style.top = top + 'px';
+    box.className += ' is-leaving';
+    setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, FADE_MS);
   }
 
   function indexIn(track, card) {
@@ -155,9 +167,18 @@
     return null;
   }
 
+  /* The note says `text`, or goes: a copy of it fades out where it stood, so that the rows do not move as it goes. */
   function say(s, text) {
-    s.note.textContent = text || '';
-    if (text) s.note.removeAttribute('hidden'); else s.note.setAttribute('hidden', '');
+    var note = s.note;
+    if (!text && note.getAttribute('hidden') === null) {
+      var top = note.offsetTop || 0;
+      var copy = element('p', note.className, note.textContent);
+      s.right.insertBefore(copy, note);
+      leave(copy, top);
+    }
+    note.classList.remove('is-stale');
+    note.textContent = text || '';
+    if (text) note.removeAttribute('hidden'); else note.setAttribute('hidden', '');
   }
 
   /* ── asking ── */
@@ -188,6 +209,7 @@
     s.asked = null;
     row(s, 'ask', '', null);
     showAsk(s, q);
+    tellSoon(s);
     if (!q) {
       row(s, 'library', '', null);
       row(s, 'elsewhere', '', null);
@@ -197,7 +219,8 @@
     // What is shown was found for other words: dimmed till the answer, and gone where none will come.
     stale(s, 'library');
     if (q.length >= FAR_MIN) stale(s, 'elsewhere'); else row(s, 'elsewhere', '', null);
-    say(s, '');
+    // What the note said was for other words: dimmed with the rows, till this search's answer.
+    s.note.classList.add('is-stale');
     var seq = s.seq;
     find(s, q, seq, true);
     if (q.length >= FAR_MIN) s.rest = setTimeout(TV.safe(function () { find(s, q, seq, false); }), REST_MS);
@@ -223,7 +246,8 @@
       var down = !near && got.elsewhere_failed === true;
       if (down) say(s, none ? 'Can’t reach the film database right now. Try again in a moment.' : 'The film database can’t be reached, so only your library is shown.');
       else if (none && (!near || q.length < FAR_MIN)) say(s, 'Nothing found for “' + q + '”.');
-      else if (!anyStale(s)) say(s, '');
+      // The library's nothing, with the whole answer to come, leaves the note as it is: it may say as much again.
+      else if (!anyStale(s) && !(near && none && q.length >= FAR_MIN)) say(s, '');
     });
   }
 
@@ -314,7 +338,7 @@
     var on = !s.phoneOn;
     var text = unsplit(s.field.value.slice(0, 200));
     // Till the stop is answered, a poll that finds no ask is the stop finishing, not the ask running out.
-    if (!on) s.stopping = true;
+    if (!on) { s.stopping = true; clearTimeout(s.tell); }
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (!on) s.stopping = false;
       if (now !== s) return;
@@ -325,8 +349,26 @@
     });
   }
 
-  /* What a phone typed, as tv.js's poll brings it. */
-  function polled(answer) {
+  /* Words typed here while phones are asked go to them, one request at a time, the newest last.
+     `s.typed` is what the server holds: a phone's words brought by the poll are not sent back. */
+  function tellSoon(s) {
+    clearTimeout(s.tell);
+    if (s.phoneOn) s.tell = setTimeout(TV.safe(function () { tellPhones(s); }), TELL_MS);
+  }
+  function tellPhones(s) {
+    var text = unsplit(s.field.value.slice(0, 200));
+    if (now !== s || !s.phoneOn || s.stopping || s.telling || text === s.typed) return;
+    s.telling = true;
+    TV.api.post('search-ask', { on: true, text: text, typed: true }, function (status) {
+      s.telling = false;
+      s.toldAt = window.MMTV && window.MMTV.pollsSent ? window.MMTV.pollsSent() : 0;
+      if (status === 200) s.typed = text;
+      if (status === 200 && unsplit(s.field.value.slice(0, 200)) !== text) tellPhones(s);
+    });
+  }
+
+  /* What a phone typed, as tv.js's poll brings it: the `sent`th poll sent. */
+  function polled(answer, sent) {
     var s = now;
     if (answer && answer.state === 'ready') viewer = answer.viewer ? answer.viewer.id : null;
     if (!s || !answer || answer.state !== 'ready') return;
@@ -341,6 +383,8 @@
     if (s.phoneOn) s.phoneSeen = true;
     var text = answer.search_text;
     if (!s.phoneOn || typeof text !== 'string' || text === s.typed) return;
+    // A poll sent before the TV's own words were answered may bring the words they replaced.
+    if (s.telling || sent <= s.toldAt) return;
     s.typed = text;
     if (text === s.field.value) return;
     s.field.value = text;
@@ -359,7 +403,7 @@
   }
 
   function draw(el, args) {
-    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
+    var s = { el: el, args: args, rows: {}, seq: 0, rest: null, tell: null, telling: false, toldAt: 0, asked: null, phoneOn: false, phoneSeen: false, typed: null, lastLeft: null, askNo: 0 };
     now = s;
     // Its own box: the shell moves the screen in by the screen's own class.
     var page = el.appendChild(element('div', 'tv-search'));
@@ -422,7 +466,7 @@
     find(s, q, s.seq, q.length < FAR_MIN, true);
   }
 
-  /* Enter in the field: TMDB at once, the field let go, and the focus on what was found. */
+  /* Enter in the field: the whole search at once, TMDB too, and the field let go. */
   function submit(s) {
     var q = query(s);
     clearTimeout(s.rest);
@@ -451,7 +495,7 @@
     }
     if (onLeft && what === 'down' && within(at, s.phone.parentNode)) return true;
     if (onRight && what === 'left' && items[0] === at) { TV.focus.to(s.lastLeft || s.field); return true; }
-    if (onRight && what === 'up' && at === firstRight(s)) {
+    if (onRight && what === 'up' && firstRight(s) && line === firstRight(s).parentNode) {
       TV.focus.to(document.getElementById('tva-search'));
       return true;
     }
@@ -492,6 +536,7 @@
       }
       kept = { who: viewer, q: s.field.value, rows: rows };
       clearTimeout(s.rest);
+      clearTimeout(s.tell);
       if (s.phoneOn) TV.api.post('search-ask', { on: false });
     },
   });

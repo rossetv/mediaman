@@ -35,7 +35,8 @@ function page(markup, files) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  files.forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, 'settings', f + '.js'), 'utf8'), ctx));
+  // Every section's notes come from settings/rows.js.
+  new Set(['rows', ...files]).forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, 'settings', f + '.js'), 'utf8'), ctx));
   const id = (x) => doc.getElementById(x);
   const fire = (el, type, more) => (el.listeners[type] || []).forEach((f) => f(Object.assign({ target: el, preventDefault() {} }, more)));
   return { doc, ctx, id, fire, click: (el) => click(doc, el) };

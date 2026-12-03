@@ -31,7 +31,7 @@ function pick(value, text) {
   return ['button', { class: 'yo-pick-row', role: 'radio', 'data-subs': value, 'aria-checked': 'false', tabindex: '-1' }, ['span', {}, text]];
 }
 
-function page(held, { put = null, fails = false, more = {} } = {}) {
+function page(held, { put = null, fails = false, more = {}, hold = false } = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { id: 'you' }, ['button', { 'data-you-back': '' }], ['div', { 'data-you-group': 'profile' },
     row('account-row-audio', 'profile/audio'), row('account-row-subs', 'profile/subtitles'),
@@ -44,6 +44,7 @@ function page(held, { put = null, fails = false, more = {} } = {}) {
       ['div', { class: 'yo-fold-in', 'data-sub-fold': '' }, row('account-row-sublang', 'profile/subtitles/language')]],
     ['div', { class: 'you-view', 'data-view': 'profile/subtitles/language' }, ...languages()]]]));
   const puts = [];
+  const replies = [];
   const toasts = [];
   const timers = [];
   const answer = () => ({ ...held, languages: LANGUAGES, ...more });
@@ -53,6 +54,7 @@ function page(held, { put = null, fails = false, more = {} } = {}) {
       put: (url, body) => {
         puts.push([url, body]);
         if (fails) return Promise.reject(new Error('No luck'));
+        if (hold) return new Promise((resolve) => { replies.push(() => { Object.assign(held, body); resolve(answer()); }); });
         Object.assign(held, body);
         return Promise.resolve(answer());
       },
@@ -70,7 +72,7 @@ function page(held, { put = null, fails = false, more = {} } = {}) {
   const view = (v) => $('[data-view="' + v + '"]');
   const skip = $('#account-skip');
   return {
-    doc, puts, toasts, $, view,
+    doc, puts, toasts, $, view, replies,
     skipState: () => ({ checked: skip.getAttribute('aria-checked'), on: skip.classList.contains('on') }),
     async pressSkip() { click(doc, skip); await settle(); timers.splice(0).forEach((fn) => fn()); },
     pressSkipNow() { click(doc, skip); },
@@ -160,6 +162,20 @@ const scenarios = {
     await settle();
     p.wait();
     return { at, puts: p.puts, audio: p.value('account-row-audio'), toasts: p.toasts };
+  },
+
+  // Two picks on their way, answered in the other order: the last pick is what stays.
+  async pickOvertaken() {
+    const p = page({ audio_lang: 'en', subtitle_lang: null }, { hold: true });
+    await settle();
+    click(p.doc, p.rowOf('profile/audio', 'data-audio-lang', 'fr'));
+    click(p.doc, p.rowOf('profile/audio', 'data-audio-lang', 'de'));
+    p.replies[1]();
+    await settle();
+    p.replies[0]();
+    await settle();
+    p.wait();
+    return { checked: p.checked('profile/audio'), audio: p.value('account-row-audio'), toasts: p.toasts };
   },
 
   async pickFails() {

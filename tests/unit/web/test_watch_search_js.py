@@ -11,6 +11,7 @@ import pytest
 
 from tests.helpers.node_batch import run_node
 from tests.unit.web._css import px, style
+from tests.unit.web._css import rules as css_rules
 
 HARNESS = Path(__file__).parent / "js" / "watch_search_harness.js"
 
@@ -279,7 +280,8 @@ def test_enter_searches_at_once_and_on_a_phone_puts_the_keyboard_away() -> None:
 def test_a_search_in_the_address_opens_on_its_results_with_the_rows_never_shown() -> None:
     out = _run("openedOnResults")
     assert out["urls"] == ["/api/watch/search?q=orchard", "/api/watch/search/tmdb?q=orchard"]
-    assert out["before"] == {"results": False, "browse": True, "skeleton": True}
+    assert out["before"] == {"results": False, "browse": True, "skeleton": False}
+    assert out["waited"] is True
     assert out["clear"] is True
     assert out["after"] == {"results": False, "browse": True, "titles": ["Orchard Keepers"]}
     assert out["cleared"] == {"results": True, "browse": False}
@@ -382,6 +384,28 @@ def test_the_column_beside_the_grid_goes_only_once_it_is_known_to_stay_empty() -
     }
 
 
+def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -> None:
+    out = _run("firstDrawWaits")
+    assert out["narrow"] == [True, "results", 1, ["In your library", "Available to download"]]
+    assert out["wide"] == [True, True, "Nothing in your library matches"]
+    assert out["slow"] == [["In your library", "Available to download"], True]
+    assert out["titled"] == [True, 1]
+    assert out["typed"] == [True, ["In your library", "Available to download"]]
+
+
+def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_answers_first() -> (
+    None
+):
+    out = _run("firstWaitsForLibrary")
+    assert out["early"] == [True, 0, ["In your library", "Available to download"], 0]
+    assert out["late"] == [True, 0, ["In your library", "Available to download"], 0]
+    assert out["slow"] == [["In your library", "Available to download"], True]
+
+
+def test_the_library_landing_under_a_shown_skeleton_glides_what_follows_into_place() -> None:
+    assert _run("libraryLandingGlidesHeading") == {"opened": True, "typed": True}
+
+
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
     out = _run("phraseResults")
     assert out["urls"][2] == "/api/watch/explore?genre=action&type=movie"
@@ -410,12 +434,36 @@ def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_i
     assert out["open"] == [True, False, False, "true", "true"]
     assert out["tile"] == [["watch-option-genre-action=true"], "watch-option-genre-action"]
     assert out["dropped"] == [[], True]
-    assert out["closed"] == [False, False, None, False]
+    # The sheet closes and the focus stays in the field, so Tab goes on from there.
+    assert out["closed"] == [False, False, None, True]
     assert out["script"] is False
+    # With nothing left to undo and no sheet, Escape is left to the page.
+    assert out["left"] == [True, False, True, True]
     assert out["row"] == ["watch-option-c-action=true"]
     assert out["none"] == []
     assert out["cleared"] == ["", "browse", True]
     assert out["opened"] == "/genre/action"
+
+
+def test_escape_in_an_empty_field_closes_what_is_open_keeps_the_focus_and_then_is_the_page_s() -> (
+    None
+):
+    out = _run("escapeInEmptyField")
+    # Each row: Escape taken, focus in the field, field open, sheet on.
+    # A category's page on a desk: the first Escape goes on to the page, which goes back.
+    assert out["deskPage"]["first"] == [False, True, True, False]
+    # On a phone the open field covers the bar: the first closes it and the next is the page's.
+    assert out["phonePage"]["before"] == [True, True, False]
+    assert out["phonePage"]["first"] == [True, True, False, False]
+    assert out["phonePage"]["second"] == [False, True, False, False]
+    # Over the rows the first closes the sheet, the focus left in the field.
+    assert out["deskSheet"]["before"] == [True, True, True]
+    assert out["deskSheet"]["first"] == [True, True, True, False]
+    assert out["deskSheet"]["second"] == [False, True, True, False]
+    assert out["phoneSheet"]["first"] == [True, True, False, False]
+    assert out["phoneSheet"]["second"] == [False, True, False, False]
+    # A letter typed after opens the field again.
+    assert out["phoneSheet"]["typed"][:2] == [True, True]
 
 
 def test_slash_goes_to_the_field_but_not_from_a_field_or_behind_a_dialog() -> None:
@@ -892,7 +940,19 @@ def test_the_place_of_late_categories_is_held_and_the_highlight_stays_where_it_w
     assert out["before"] == ["watch-option-try-2", heads, [12, 6, 2]]
     assert out["after"] == ["watch-option-try-2", True, [0, 0, 2]]
     assert out["entered"] == "top rated sci-fi"
-    assert out["failed"] == ["watch-sheet__title", "watch-tries"] * 2
+    assert out["failed"] == ["results-fail"] + ["watch-sheet__title", "watch-tries"] * 2
+
+
+def test_categories_that_fail_say_so_and_try_again_asks_once_more() -> None:
+    out = _run("categoriesRetried")
+    assert out["line"] == "Couldn’t load the categories just now."
+    assert out["option"] == "option"  # the arrows reach it, and Return presses it
+    # Said once: the sheet drawn again keeps the line, no longer an alert to say again.
+    assert out["alert"] == "alert"
+    assert out["kept"] == [True, True, None]
+    assert out["reached"] is True
+    assert out["waiting"] == [0, True]
+    assert out["tiles"] is True
 
 
 def test_a_category_s_name_is_not_said_to_match_nothing_while_the_categories_cannot_be_had() -> (
@@ -1010,6 +1070,8 @@ def test_words_changed_again_before_they_were_seen_are_never_faded_out() -> None
     assert out["later"]["old"] == [second] and out["later"]["coming"] == 1
     # Without motion the words change at once, with nothing fading.
     assert out["reduced"] == {"hint": first, "old": 0, "moved": 0}
+    # Words not yet in view, as a phone's field grows, change at once: no ghost of them fades out.
+    assert out["unseen"] == {"hint": first, "old": 0, "moved": 0}
 
 
 def test_only_words_that_fit_stand_in_the_empty_field() -> None:
@@ -1062,40 +1124,34 @@ def test_the_bar_s_elements_stand_in_the_order_they_are_read_at_every_width() ->
     assert (out["back"], out["focused"]) == (wide, True)
 
 
-def test_the_meter_makes_room_only_where_the_open_field_would_cover_it() -> None:
-    out = _run("barMakesRoom")
-    assert out["covered"] == [False, True, False]
-    for free in ("clear", "narrow"):
-        assert out[free] == [False, False, False]
-    # Its words came while the field was open.
-    assert out["grows"] == [False, False, True, False]
+def test_the_open_field_on_a_desktop_leaves_the_meter_showing() -> None:
+    # It stops short of the island, so nothing there gives way to it; only below the desktop
+    # breakpoint, where the open field takes the whole line, is the island faded.
+    for where, selectors, decls in css_rules("_watch_search.css"):
+        if decls.get("opacity") == "0" and any("space-meter" in s for s in selectors):
+            bounds = [re.fullmatch(r"\(max-width: ([\d.]+)px\)", w) for w in where]
+            assert bounds and all(bounds), (where, selectors)
+            assert all(float(m.group(1)) < 1100 for m in bounds if m), (where, selectors)
 
 
-def test_what_the_open_field_covers_comes_back_with_the_focus() -> None:
-    out = _run("barGivesBack")
-    assert out["wide"] == [[True, True], [False, False], [True, True]]
-    # Nothing covers the meter of a phone, nor the profile button of a wide bar.
-    assert out["phone"] == [[True, False], [True, False], [True, False]]
-    assert out["clear"] == [[True, True], [True, True], [True, True]]
-
-
-def test_what_the_open_field_covers_can_have_the_focus() -> None:
+def test_what_the_phones_open_field_fades_it_fades_by_opacity_and_not_by_visibility() -> None:
     sheet = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch_search.css"
     rules = re.findall(
         r"([^{}]*(?:space-meter|nav-end|brand)[^{}]*) \{([^}]*)\}", sheet.read_text()
     )
     hidden = [body for _, body in rules if "opacity: 0" in body]
-    # the wide open field's meter, a laptop's meter under the focused field, and the brand's glass
-    assert len(hidden) == 3 and not [body for body in hidden if "visibility" in body]
+    assert hidden and not [body for body in hidden if "visibility" in body]
     # Faded, never hidden, and a pointer passes through the whole of each to the field.
     letting = {sel.strip() for sel, body in rules if "pointer-events: none" in body}
-    assert ".wbar.is-wide-open .space-meter" in letting
-    assert ".wbar:has(> .watch-search.is-focus) > .nav-end > .space-meter" in letting
     assert ".wbar:has(> .watch-search.is-focus) > :is(.brand, .nav-end)" in letting
 
 
 def test_the_field_is_measured_again_when_the_bars_padding_moves_the_islands() -> None:
     assert _run("barPaddingWatched") is True
+
+
+def test_the_meter_and_the_download_chip_beside_it_are_watched_for_the_room_they_leave() -> None:
+    assert _run("meterRoomWatched") == [True, True]
 
 
 def test_the_field_stays_between_the_brand_and_the_meter_which_drops_its_words_for_it() -> None:
@@ -2046,6 +2102,30 @@ def test_a_favourite_tile_s_second_line_has_room_to_stand_whole_on_the_narrowest
 
 def test_the_tab_names_a_search_and_a_like_page_and_follows_the_words() -> None:
     out = _run("tabNames")
-    assert out["search"] == "Search: har · Mediaman"
-    assert out["typed"] == "Search: harbour · Mediaman"
-    assert out["like"] == "Like Nine Locks · Mediaman"
+    assert out["search"] == "Search: har · mediaman"
+    assert out["typed"] == "Search: harbour · mediaman"
+    assert out["like"] == "Like Nine Locks · mediaman"
+
+
+def test_a_picture_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
+    out = _run("standIns")
+    assert out["mini"] == [[True, True, True]]
+    assert out["cards"] and all(card[:2] == [True, True] for card in out["cards"])
+    assert out["because"] == [True, True, True]
+
+
+def test_the_poster_beside_because_you_like_is_asked_for_at_thumbnail_size() -> None:
+    assert _run("becausePicture") == "/api/poster/5?w=100"
+
+
+def test_a_found_poster_s_title_breaks_only_between_its_words() -> None:
+    word = "watch-card__word"
+    assert _run("titleWords") == [
+        [[word, "Orchard"], [word, "Supercalifragilistic"]],
+        [[word, "Supercalifragilistic"], [word, "Road"]],
+    ]
+
+
+def test_the_field_is_shown_once_its_room_is_measured() -> None:
+    # Hidden till then (_watch_search.css), so it is never seen to move into its room.
+    assert _run("barFit") is True

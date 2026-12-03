@@ -100,6 +100,21 @@ def test_on_a_phone_the_pill_is_its_sparkle_alone() -> None:
     _sparkle_alone(PHONE)
 
 
+def test_on_a_phone_the_sparkle_has_a_finger_sized_hit_area_it_does_not_show() -> None:
+    block = " ".join(_media_blocks(CSS, PHONE))
+    pill = " ".join(
+        b for heads, b in _rules(block) if any(h.endswith(".watch-search__ai") for h in heads)
+    )
+    assert _decl(pill, "position") == "relative" and _decl(pill, "overflow") == "visible"
+    reach = " ".join(
+        b
+        for heads, b in _rules(block)
+        if any(h.endswith(".watch-search__ai::after") for h in heads)
+    )
+    # 44px high; 44px wide, ending short of the clear button 6px along.
+    assert _decl(reach, "inset") == "-7px -6px -7px -8px" and _decl(reach, "position") == "absolute"
+
+
 def test_the_pill_has_an_edge_and_the_system_s_colours_in_forced_colours() -> None:
     forced = " ".join(_media_blocks(CSS, "(forced-colors: active)"))
     body = _body(forced, PILL)

@@ -15,6 +15,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -43,7 +44,7 @@ from mediaman.web.repository.recommended import fetch_recommendations, group_int
 from mediaman.web.repository.seen_titles import PersonMarks, person_marks
 from mediaman.web.repository.watch_progress import continue_watching
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
-from mediaman.web.routes._ids import RowId
+from mediaman.web.routes._ids import TMDB_ID_MAX, RowId
 from mediaman.web.routes.watch.card_marks import CardMarks, card_marks, marked, scored, tmdb_ref
 from mediaman.web.routes.watch.catalog_api import _arr, held_fields
 from mediaman.web.routes.watch.pages import (
@@ -63,6 +64,7 @@ _ACCOUNT_HEADER = "X-Assist-Account"
 _OWNED_CHIP = "Only in your library"
 # Plays worth making phrases from, when nothing was searched for.
 _MIN_PLAYS = 3
+_STOP_POLL_S = 0.25
 _TMDB_TIMEOUT_S = 5.0
 _LIKE_REF_RE = re.compile(r"^(movie|show)-([0-9]{1,18})$|^tmdb-(movie|tv)-([0-9]{1,10})$")
 _PUNCT_RE = re.compile(r"[^\w\s']+")
@@ -116,7 +118,7 @@ class _NamedTitle(BaseModel):
     """The title a question names, as the page found it."""
 
     model_config = ConfigDict(extra="forbid")
-    tmdb_id: Annotated[int, Field(ge=1, le=9_999_999_999)]
+    tmdb_id: Annotated[int, Field(ge=1, le=TMDB_ID_MAX)]
     kind: Literal["movie", "tv", "show"]
     title: Annotated[str, Field(min_length=1, max_length=repo.PHRASE_MAX)]
 
@@ -387,6 +389,23 @@ def api_set_history(body: _HistoryBody, username: str = Depends(get_current_user
     )
 
 
+def _stop_check(conn: sqlite3.Connection, user_id: int, run_id: int) -> Callable[[], bool]:
+    """Whether the run was ended. Asked once per streamed token, so the database is read at most
+    every _STOP_POLL_S; Stop still takes hold within that."""
+    last = -_STOP_POLL_S
+    ended = False
+
+    def stopped() -> bool:
+        nonlocal last, ended
+        now = time.monotonic()
+        if not ended and now - last >= _STOP_POLL_S:
+            last = now
+            ended = repo.run_status(conn, user_id, run_id, now_utc()) != "running"
+        return ended
+
+    return stopped
+
+
 def _start_thread(
     request: Request,
     user_id: int,
@@ -404,10 +423,7 @@ def _start_thread(
             logger.warning("search assist: the database could not be opened", exc_info=True)
             return
         try:
-            work(
-                conn,
-                lambda: repo.run_status(conn, user_id, run_id, now_utc()) != "running",
-            )
+            work(conn, _stop_check(conn, user_id, run_id))
         except Exception:  # rationale: background job runner; the run is recorded as failed
             logger.exception("search assist: a run failed")
         finally:
@@ -426,9 +442,14 @@ def _played(conn: sqlite3.Connection, username: str) -> list[str]:
 
 
 def _taste(conn: sqlite3.Connection, user_id: int, username: str) -> ai.Taste:
+    """Their taste, with what they marked watched counted as played, newest first: the model
+    leaves out all they have seen, not only what they played."""
     plays = person_plays(conn, username)
     left = [p.title for p in plays if p.note.startswith("left")]
-    return repo.taste_of(conn, user_id, [p.title for p in plays], left)
+    seen = sorted(
+        plays + marked_titles(conn, username, plays), key=lambda p: p.last_played, reverse=True
+    )
+    return repo.taste_of(conn, user_id, [p.title for p in seen if p.title], left)
 
 
 def _make_phrases_later(
@@ -804,6 +825,13 @@ def _shown(
     marks = card_marks(own, client)
 
     def cards(answer: dict[str, Any]) -> list[dict[str, object]]:
+        catalog.hold_posters(
+            client,
+            [
+                {"id": t["tmdb_id"], "media_type": t["media_type"], "poster_path": t["poster_path"]}
+                for t in answer["titles"]
+            ],
+        )
         kept = [
             (level < 0, t)
             for t in answer["titles"]
@@ -945,9 +973,9 @@ def api_tonight_elsewhere(
     cards: dict[tuple[str, int], dict[str, object]] = {}
     picks: list[dict[str, object]] = []
     listed: list[dict[str, object]] = []
-    for item, into in [(i, picks) for i in _picks(conn, username, own)] + [
-        (i, listed) for i in shelves
-    ]:
+    pending = [(i, picks) for i in _picks(conn, username, own)] + [(i, listed) for i in shelves]
+    catalog.hold_posters(client, [i for i, _ in pending])
+    for item, into in pending:
         card = catalog.tmdb_card(item, index, arr)
         # Downloaded and on its way to the library is the library's already.
         if card is None or card["in_library"] or card.get("download_state") in _HELD:
@@ -1079,7 +1107,7 @@ def _tonight_card(
     c: tonight.Candidate, held: Callable[[str | None], dict[str, object]]
 ) -> dict[str, object]:
     kind, _, key = c.ref.partition("-")
-    href = catalog.library_href(c.ref) or "/"
+    season = c.episode[0] if c.episode else None
     return {
         **held(c.ref),
         "ref": c.ref,
@@ -1087,14 +1115,14 @@ def _tonight_card(
         "title": c.title,
         "year": c.year,
         "minutes": c.minutes,
-        "season": c.episode[0] if c.episode else None,
+        "season": season,
         "episode": c.episode[1] if c.episode else None,
         "partway": c.tier == 0,
         "left": c.left,
         "genre": next(iter(c.facts.genres), None) if c.facts else None,
         "reason": c.reason,
         "poster_url": poster_url(key),
-        "href": f"{href}?season={c.episode[0]}" if c.episode else href,
+        "href": catalog.library_href(c.ref, c.title, year=c.year, season=season) or "/",
         "in_library": True,
         "tmdb_ref": tmdb_ref(c.key),
         "level": c.level or None,

@@ -75,19 +75,21 @@
     var active = document.activeElement;
     var had = gone && !thumb.hidden && (active === thumb || (open && open.card === card && open.over.contains(active)));
     thumb.hidden = gone;
+    thumb.parentNode.classList.toggle('has-thumb', !gone);
     moveStop(card);
     if (had) {
       if (open && open.card === card) shut();
-      var next = toArray(card.querySelectorAll('.card-tool')).filter(function (b) { return !b.hidden && b.getClientRects().length > 0; })[0];
-      (next || card.querySelector('.watch-card__link')).focus({ preventScroll: true });
+      (core.controlIn(card, core.TOOL_STOP) || card.querySelector('.watch-card__link')).focus({ preventScroll: true });
     }
     thumb.setAttribute('aria-label', 'Rate ' + titleOf(card) + (level ? ': ' + nameOf(level) : ''));
   }
 
-  /* The buttons' one Tab stop, where the card has one, is the first of them there is. */
+  /* The buttons' one Tab stop, where the card has one (a row's are reached by the arrow keys alone),
+     is the first drawn: the leftmost, or on a touch screen the thumb, drawn alone. */
   function moveStop(card) {
     var tools = toArray(card.querySelectorAll('.card-tool'));
-    var first = tools.filter(function (b) { return !b.hidden; })[0];
+    var thumb = thumbOf(card);
+    var first = !mouse() && thumb && !thumb.hidden ? thumb : tools.filter(function (b) { return !b.hidden; })[0];
     var stop = tools.filter(function (b) { return b.getAttribute('tabindex') !== '-1'; })[0];
     if (!first || !stop || first === stop) return;
     stop.setAttribute('tabindex', '-1');
@@ -327,10 +329,23 @@
     var over = el('div', 'card-over');
     over.appendChild(el('span', 'card-over__scrim'));
     var column = el('div', 'card-over__col');
-    toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).reverse().forEach(function (b) { column.appendChild(copyTool(b)); });
+    // Over a touch screen's scrim the poster's own title is too dim to read: its name stands over
+    // the buttons, clear of the levels.
+    var name = el('span', 'card-over__name');
+    titleOf(card).split(/\s+/).forEach(function (word, i) {
+      if (i) name.appendChild(document.createTextNode(' '));
+      name.appendChild(el('span', 'card-over__word', word));
+    });
+    name.setAttribute('aria-hidden', 'true');
+    column.appendChild(name);
+    toArray(card.querySelectorAll('.card-tool:not([data-card-rate])')).forEach(function (b) { column.appendChild(copyTool(b)); });
     var named = [null, null];
-    // The levels stand over the poster's words while it is lifted, and the name of one beside them.
-    function measure() { cover(named[0], named[1], posterWords(card), card.classList.contains('is-lifted') && set.node); }
+    // The levels stand over the poster's scores while it is lifted, and the name of one beside them
+    // over its words; the title gives way to that name alone, so the card still says what it is.
+    function measure() {
+      cover(named[0], named[1], posterWords(card, 'title'));
+      cover(named[0], named[1], posterWords(card, 'scores'), card.classList.contains('is-lifted') && set.node);
+    }
     var set = ratings.mount(refOf(card), {
       variant: 'lift',
       label: 'Your rating of ' + titleOf(card),
@@ -403,8 +418,8 @@
 
   /* With a mouse, a level's name stands over these; a touch screen's stands at the top, and only
      the badges give way to it. */
-  function posterWords(card) {
-    return toArray(card.querySelectorAll('.watch-card__poster > .watch-card__title, .watch-card__poster > .watch-card__scores'));
+  function posterWords(card, part) {
+    return toArray(card.querySelectorAll('.watch-card__poster > .watch-card__' + part));
   }
 
   /* Those of *lines* the name of level *b* lies over, or the *column* of levels when one is given,
@@ -676,9 +691,8 @@
     var card = tool.closest('.watch-card');
     var tools = toArray(card.querySelectorAll('.card-tool')).filter(function (b) { return b.getClientRects().length > 0; });
     var i = tools.indexOf(tool);
-    // They stand from the right to the left.
-    var to = e.key === 'ArrowLeft' ? tools[(i + 1) % tools.length]
-      : e.key === 'ArrowRight' ? tools[(i - 1 + tools.length) % tools.length]
+    var to = e.key === 'ArrowLeft' ? tools[(i - 1 + tools.length) % tools.length]
+      : e.key === 'ArrowRight' ? tools[(i + 1) % tools.length]
       : e.key === 'ArrowUp' ? card.querySelector('.watch-card__link')
       : e.key === 'ArrowDown' ? card.querySelector('.watch-keep') : undefined;
     if (to === undefined || to === tool) return;

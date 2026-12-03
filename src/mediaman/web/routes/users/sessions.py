@@ -61,7 +61,7 @@ _SESSION_SAFE_KEYS = (
 @rate_limit(_SESSIONS_LIST_LIMITER, key="actor")
 def api_list_sessions(
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     session_token: str | None = Cookie(default=None),
 ) -> Response:
     """List active sessions for the signed-in user.
@@ -73,7 +73,7 @@ def api_list_sessions(
     conn = get_db()
     safe = [
         {key: row.get(key) for key in _SESSION_SAFE_KEYS}
-        for row in list_sessions_for(conn, admin, current_token=session_token)
+        for row in list_sessions_for(conn, username, current_token=session_token)
     ]
     return JSONResponse({"sessions": safe})
 
@@ -81,7 +81,7 @@ def api_list_sessions(
 @router.post("/api/users/sessions/revoke-others")
 def api_revoke_other_sessions(
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     session_token: str | None = Cookie(default=None),
 ) -> Response:
     """Revoke every session for the signed-in user except the current one. Requires a recent
@@ -91,7 +91,7 @@ def api_revoke_other_sessions(
     reserved = _reserve(
         request,
         _SESSIONS_REVOKE_LIMITER,
-        admin,
+        username,
         session_token,
         "session.revoke_all",
         what="Too many tries.",
@@ -102,19 +102,19 @@ def api_revoke_other_sessions(
     # Drop reauth tickets for this user before destroying their sessions
     # so a thief who held a ticket cannot perform one last privileged
     # action between the destroy and the new-session create.
-    revoke_all_reauth_for(conn, admin)
+    revoke_all_reauth_for(conn, username)
     ends = remembered_until(conn, session_token)
     # Counted before the delete: a session idle past its window but not yet swept was not signed in.
-    ended = _others_signed_in(conn, admin, session_token)
-    destroy_all_sessions_for(conn, admin)
-    end_plays_of(admin)
+    ended = _others_signed_in(conn, username, session_token)
+    destroy_all_sessions_for(conn, username)
+    end_plays_of(username)
     # A TV goes on as a person with no session of theirs: it is to be paired again.
-    leave_every_tv(request, admin)
+    leave_every_tv(request, username)
     client_ip = get_client_ip(request)
 
     new_token = create_session(
         conn,
-        admin,
+        username,
         user_agent=request.headers.get("user-agent", ""),
         client_ip=client_ip,
         remember=ends is not None,
@@ -129,11 +129,11 @@ def api_revoke_other_sessions(
         }
     )
     set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
-    logger.info("session.revoke_all user=%s revoked=%d", _sanitise_log_field(admin), ended)
+    logger.info("session.revoke_all user=%s revoked=%d", _sanitise_log_field(username), ended)
     security_event(
         conn,
         event="session.revoke_all",
-        actor=admin,
+        actor=username,
         ip=client_ip,
         detail={"revoked": ended},
     )
@@ -149,7 +149,7 @@ def api_revoke_other_sessions(
 def api_revoke_session(
     public_id: str,
     request: Request,
-    admin: str = Depends(get_current_user),
+    username: str = Depends(get_current_user),
     session_token: str = Cookie(default=""),
 ) -> Response:
     """End one other session of the signed-in user. Requires a recent reauth ticket, so a stolen
@@ -159,7 +159,7 @@ def api_revoke_session(
     reserved = _reserve(
         request,
         _SESSIONS_REVOKE_LIMITER,
-        admin,
+        username,
         session_token,
         "session.revoke_one",
         what="Too many tries.",
@@ -168,15 +168,15 @@ def api_revoke_session(
         return reserved
     try:
         outcome = end_other_session(
-            get_db(), admin, public_id, current_token=session_token, ip=get_client_ip(request)
+            get_db(), username, public_id, current_token=session_token, ip=get_client_ip(request)
         )
     except sqlite3.Error:
-        logger.exception("session.revoke_one failed user=%s", _sanitise_log_field(admin))
+        logger.exception("session.revoke_one failed user=%s", _sanitise_log_field(username))
         return respond_err(
-            "internal_error", status=500, message="Could not sign that device out. Try again."
+            "internal_error", status=500, message="Couldn’t sign that device out. Try again."
         )
     if outcome == "current":
-        _SESSIONS_REVOKE_LIMITER.release(admin, reserved)
+        _SESSIONS_REVOKE_LIMITER.release(username, reserved)
         return respond_err(
             "current_session", status=400, message="Use Sign out to end this session."
         )

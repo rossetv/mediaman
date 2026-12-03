@@ -46,7 +46,7 @@ from mediaman.services.downloads.notifications import (
 )
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.middleware import get_optional_admin_from_token
+from mediaman.web.auth.middleware import get_optional_user_from_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.library_api._redownload_match import _redownload_audit_id
@@ -300,7 +300,7 @@ def _submit_to_radarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
     client = build_radarr_from_db(conn, secret_key)
     if not client:
         _unmark_token_used(token)
-        return respond_failure("Downloads aren't set up", status=503)
+        return respond_failure("Downloads aren’t set up", status=503)
 
     try:
         outcome = add_or_remonitor_movie(client, tmdb_id, title, keep_filed=True)
@@ -407,7 +407,7 @@ def _submit_to_sonarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
     client = build_sonarr_from_db(conn, secret_key)
     if not client:
         _unmark_token_used(token)
-        return respond_failure("Downloads aren't set up", status=503)
+        return respond_failure("Downloads aren’t set up", status=503)
 
     season = payload["season"]
     season_number = season.season_number if season else None
@@ -416,7 +416,7 @@ def _submit_to_sonarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
         results = client.lookup_by_tmdb_id(tmdb_id, endpoint="/api/v3/series/lookup")
         if not results:
             _unmark_token_used(token)
-            return respond_failure("The download service doesn't know this show", status=404)
+            return respond_failure("The download service doesn’t know this show.", status=404)
         tvdb_id = results[0].get("tvdbId")
         if not tvdb_id:
             _unmark_token_used(token)
@@ -626,7 +626,7 @@ def _handle_already_exists_error(
     # captures the user-facing failure separately, so operators
     # who need the stack can dial up the log level.
     logger.debug("Download token submit failed for '%s': %s", title, exc, exc_info=True)
-    return respond_failure("The download service didn't take it", status=502)
+    return respond_failure("The download service didn’t take it", status=502)
 
 
 def _note_asker(
@@ -661,7 +661,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         raise RuntimeError("payload is None after validate_token_request — invariant violated")
     exp_value = payload.get("exp", 0)
     # Before the claim: a failed read must not leave the link used.
-    actor = get_optional_admin_from_token(request.cookies.get("session_token"), request=request)
+    actor = get_optional_user_from_token(request.cookies.get("session_token"), request=request)
     # Phase 1 of the 2-phase reservation: claim the token in the DB
     # *before* doing any Arr work.
     claim_err = _claim_token(token, exp_value)
@@ -712,7 +712,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         # caught here, which is the intended control-flow behaviour.
         _unmark_token_used(token)
         logger.debug("Download token submit failed for '%s': %s", title, exc, exc_info=True)
-        return respond_failure("The download service didn't take it", status=502)
+        return respond_failure("The download service didn’t take it", status=502)
     finally:
         # A failed request may have added the title too.
         drop_arr_cache()

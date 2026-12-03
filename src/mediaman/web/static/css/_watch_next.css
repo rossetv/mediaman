@@ -92,7 +92,9 @@
 }
 .wn-top .ico { font-size: 11px; transform: rotate(180deg); }
 .wn-top.is-on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
-.wn-top:hover { background: color-mix(in srgb, var(--s4) 88%, transparent); }
+@media (hover: hover) {
+  .wn-top:hover { background: color-mix(in srgb, var(--s4) 88%, transparent); }
+}
 .wn-top:active { transform: translate(-50%, 0) scale(.96); }
 .wn-top:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 3px; }
 @media (max-width: 599.98px) { .wn-top { height: 44px; padding: 0 18px 0 15px; } }

@@ -138,7 +138,10 @@ class Node {
   closest(sel) { for (let a = this; a && a.nodeType === 1; a = a.parentNode) if (a.matches(sel)) return a; return null; }
   querySelectorAll(sel) { return this.descendants().filter((e) => e.matches(sel)); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+  addEventListener(t, fn, how) {
+    (this.listeners[t] = this.listeners[t] || []).push(fn);
+    if (how === true || (how && how.capture)) (this.captures = this.captures || new Set()).add(fn);
+  }
   removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
   // With doc.mouse, as the mouse's CSS hides a far card's buttons that show only under the mouse or the focus.
   focus() { if (!(this.ownerDocument.mouse && hiddenFar(this))) this.ownerDocument.activeElement = this; }
@@ -197,13 +200,31 @@ function build(doc, spec) {
 }
 
 /* Bubble a click from *target* up to the document. */
-function click(doc, target, extra) {
-  const e = { target, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...extra };
-  for (let a = target; a; a = a.parentNode) { e.currentTarget = a; (a.listeners.click || []).forEach((fn) => fn(e)); }
-  (doc.listeners.click || []).forEach((fn) => fn(e));
+/* An event of *type* on *target*: down through the listeners that capture it, then up. Only a
+   capturing listener's stop is kept: pages long tested here stop clicks as they bubble and count
+   on the document hearing them anyway. */
+function fire(doc, target, type, extra) {
+  let stopped = false;
+  const e = { type, target, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { stopped = true; }, ...extra };
+  const path = [];
+  for (let a = target; a; a = a.parentNode) path.push(a);
+  const heard = (a, capturing) => (a.listeners[type] || []).filter((fn) => !!(a.captures && a.captures.has(fn)) === capturing);
+  for (const a of path.slice().reverse()) {
+    if (stopped) return;
+    e.currentTarget = a;
+    heard(a, true).forEach((fn) => fn(e));
+  }
+  if (stopped) return;
+  for (const a of path) {
+    e.currentTarget = a;
+    heard(a, false).forEach((fn) => fn(e));
+  }
+  (doc.listeners[type] || []).forEach((fn) => fn(e));
 }
+
+function click(doc, target, extra) { fire(doc, target, 'click', extra); }
 
 const flush = () => new Promise((r) => setImmediate(r));
 async function settle() { for (let i = 0; i < 6; i++) await flush(); }
 
-module.exports = { Node, makeDocument, build, click, flush, settle };
+module.exports = { Node, makeDocument, build, click, fire, flush, settle };

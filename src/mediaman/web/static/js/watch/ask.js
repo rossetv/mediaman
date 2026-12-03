@@ -17,8 +17,8 @@
   var safePath = core.safePath;
 
   var URL = '/api/search/assist';
-  var POLL_MS = 1200;
-  var SLOW_MS = 12000;
+  var POLL_MS = 500;
+  var SLOW_MS = 30000;
   var STOPPING_MS = 1500; // between tries while the call of a stopped question ends
   var STOPPING_TRIES = 60;
   var AI_MS = 180000; // the longest a question is waited for, its tries and polls together: covers the model's own timeout plus the answer check
@@ -569,10 +569,7 @@
     return b;
   }
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function orb(icon) {
     var node = el('span', 'ask__orb');
@@ -584,12 +581,12 @@
   /* "Because you like" the title a question names, with its poster. */
   function because(like) {
     var node = el('span', 'ask__because');
-    var pic = node.appendChild(el('span', 'ask__because-pic'));
-    pic.setAttribute('aria-hidden', 'true');
     var src = safePath(like.poster_url);
+    var pic = node.appendChild(core.standIn(el('span', 'ask__because-pic'), like, src));
+    pic.setAttribute('aria-hidden', 'true');
     if (src) {
       var img = pic.appendChild(el('img'));
-      img.src = src;
+      img.src = core.posterAt(src, 100);
       img.alt = '';
       img.setAttribute('data-broken-on-error', '');
     }
@@ -681,9 +678,9 @@
     var ready = all.filter(isHeld).length;
     var get = all.filter(function (t) { return !isHeld(t) && can[t.kind] !== false; }).length;
     var parts = [];
-    if (ready) parts.push(ready === n && n > 1 ? 'all ready to watch' : ready + ' ready to watch');
-    if (get) parts.push(get + ' to download');
-    return n + (n === 1 ? ' title' : ' titles') + (parts.length ? ' · ' + parts.join(', ') : '');
+    if (ready) parts.push(ready === n && n > 1 ? 'all ready to watch' : ready.toLocaleString('en-GB') + ' ready to watch');
+    if (get) parts.push(get.toLocaleString('en-GB') + ' to download');
+    return core.plural(n, 'title') + (parts.length ? ' · ' + parts.join(', ') : '');
   }
 
   /* Marks *node* as the AI's pick, once, with why in its preview and its page. */
@@ -705,7 +702,7 @@
     var search = window.MMWatch.search;
     var node = isHeld(t) ? search.heldCard(Object.assign({}, t, { ref: refOf(t) }), true) : search.tmdbCard(t);
     if (t.in_library && t.kind === 'show' && t.season_count) {
-      core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + t.season_count + (t.season_count === 1 ? ' season' : ' seasons'));
+      core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + core.plural(t.season_count, 'season'));
     }
     markPick(node, t);
     addWhy(node, t);
@@ -735,8 +732,8 @@
     var node = el('div', 'watch-card watch-card--skel ask__skel');
     node.setAttribute('aria-hidden', 'true');
     node.appendChild(el('span', 'skel skel--poster'));
-    node.appendChild(el('span', 'skel skel--line'));
-    node.appendChild(el('span', 'skel skel--line'));
+    // The card's sub-line, then its why: two lines, or three on a phone.
+    for (var i = 0; i < 4; i++) node.appendChild(el('span', 'skel skel--line'));
     return node;
   }
 
@@ -782,11 +779,12 @@
         if (!s || !s.others.some(function (t) { return t.ref === e.detail.ref; })) return s;
         return { owned: s.owned, others: s.others.map(now), lead: s.lead };
       }
+      var before = item.shown;
       var all = item.shown === item.base;
       item.base = set(item.base);
       item.shown = all ? item.base : set(item.shown);
+      if (item.shown !== before) changed(item);
     });
-    views.forEach(function (v) { if (v.item) v.draw(); });
   });
 
   /* ── The place of a question ── */
@@ -803,6 +801,9 @@
     var inside = host.appendChild(el('div', 'ask__in'));
     var v = { host: host, item: null, draw: draw, row: row, show: show, hide: hide };
     var can = opts.can || {};
+    // An empty row of the chips' height: the answer's own chips take its place when they come.
+    var held = el('div', 'refine is-held');
+    held.setAttribute('aria-hidden', 'true');
     var drawn = null; // what *inside* holds: { item, phase, shape, part, grid, head, ... }
     views.push(v);
 
@@ -811,6 +812,7 @@
     function fill(item, phase, nodes, part, head) {
       var had = inside.contains(document.activeElement);
       nodes = nodes.filter(Boolean);
+      if (part && (phase === 'thinking' || phase === 'new')) nodes.splice(1, 0, held);
       core.toArray(inside.children).forEach(function (node) { if (nodes.indexOf(node) < 0) node.remove(); });
       nodes.forEach(function (node, i) {
         var at = inside.children[i] || null;
@@ -932,8 +934,11 @@
       h.kicker.textContent = KICKERS[phase] || 'AI';
       h.title.textContent = titleOf(item, phase);
       var asked = phase === 'answer' && item.kind === 'ask' && item.heading && item.value.length > LONG_Q ? '“' + item.value + '”' : '';
+      // While it looks, the line the answer will name the question on keeps its room.
+      var holds = phase !== 'answer' && item.kind === 'ask' && item.value.length > LONG_Q;
       h.asked.textContent = asked;
-      h.asked.hidden = !asked;
+      h.asked.hidden = !asked && !holds;
+      h.asked.classList.toggle('is-held', !asked && holds);
       setLine(h, lineOf(item, phase));
       var like = named(item);
       if (like && !h.words.querySelector('.ask__because')) h.words.appendChild(because(like));
@@ -966,7 +971,14 @@
 
     function drawGrid(item) {
       if (!drawn || !drawn.grid) return;
-      window.MMWatch.search.glide(drawn.grid, gridRows(item, drawn.phase), null, STAGGER_MS);
+      var grid = drawn.grid;
+      var was = grid.offsetHeight;
+      window.MMWatch.search.glide(grid, gridRows(item, drawn.phase), null, STAGGER_MS);
+      // The outlines left over go as the grid draws in to its height, so what is under it eases up.
+      var now = grid.offsetHeight;
+      if (now < was && grid.animate && !core.reduceMotion()) {
+        grid.animate([{ height: was + 'px' }, { height: now + 'px' }], { duration: 300, easing: core.token('--ease-out', 'ease-out') });
+      }
     }
 
     /* One quiet line where the answer would be: why there is none, and the way on. */
@@ -1008,7 +1020,7 @@
       if (item.waiting) return 'Finishing your last question first…';
       var stage = item.stage || 'taste';
       var text = stage === 'taste' && !(state && state.records) ? 'Reading your question…' : STAGES[stage] || STAGES.taste;
-      return item.slow ? text + ' This one is taking longer than usual.' : text;
+      return item.slow ? 'This one is taking longer than usual.' : text;
     }
 
     /* The step it is at, in place of the one before. */
@@ -1165,7 +1177,6 @@
     canAsk: canAsk,
     autoOk: autoOk,
     shaped: shaped,
-    failing: failing,
     record: record,
     forget: forget,
     kept: kept,
@@ -1177,7 +1188,6 @@
     stop: stop,
     asking: asking,
     view: view,
-    dur: dur,
     similarOf: similarOf,
     lookSimilar: lookSimilar
   };

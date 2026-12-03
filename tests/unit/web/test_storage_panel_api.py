@@ -6,6 +6,7 @@ Admin only, at the API itself and not just behind the viewer guard.
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 from datetime import timedelta
@@ -17,6 +18,8 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.delete_root_state import write_delete_root_state
 from mediaman.core.time import now_utc
+from mediaman.crypto import encrypt_value
+from mediaman.scanner.arr_dates import write_held, write_unreachable
 from mediaman.services.infra.storage import disk_reads
 from mediaman.web.repository.watch_library import pending_deletions, scanned_library_ids
 from mediaman.web.routes.dashboard import _data
@@ -436,6 +439,124 @@ class TestNotices:
 
         assert get("/api/dashboard/stats")["deletions_off"] is (not roots)
 
+    def test_a_service_the_last_scan_could_not_reach_is_told_until_a_scan_reaches_it(
+        self, get, conn, disks
+    ):
+        write_unreachable(conn, ["Radarr", "Sonarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_unreachable"] == ["Radarr", "Sonarr"]
+
+        write_unreachable(conn, [])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_unreachable"] == []
+
+    def test_a_key_the_last_scan_could_not_read_is_told_apart_from_an_outage(
+        self, get, conn, disks
+    ):
+        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(conn, radarr_api_key=ct, encrypted=1)
+        write_unreachable(conn, ["Radarr", "Sonarr"], unreadable=["Radarr"])
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_key_unreadable"]) == (
+            ["Radarr", "Sonarr"],
+            ["Radarr"],
+        )
+
+        write_unreachable(conn, ["Sonarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_key_unreadable"] == []
+
+    def test_a_key_saved_again_since_the_scan_is_no_longer_told_as_unreadable(
+        self, get, conn, disks, secret_key
+    ):
+        def save(key: str) -> None:
+            ct = encrypt_value("radarr-key", key, conn=conn, aad=b"radarr_api_key")
+            conn.execute("DELETE FROM settings WHERE key = 'radarr_api_key'")
+            insert_settings(conn, radarr_api_key=ct, encrypted=1)
+
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        save("fedcba9876543210" * 4)
+        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
+        conn.commit()
+        assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
+
+        save(secret_key)
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert body["arr_key_unreadable"] == []
+        # Its deletions still wait for the next scan to reach it, which will use the key saved.
+        assert body["arr_unreachable"] == ["Radarr"]
+        assert body["arr_key_saved"] == ["Radarr"]
+
+    def test_polling_an_unreadable_key_does_not_log_a_warning_each_time(
+        self, get, conn, disks, caplog
+    ):
+        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(conn, radarr_api_key=ct, encrypted=1)
+        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
+        conn.commit()
+
+        with caplog.at_level(logging.WARNING):
+            for _ in range(3):
+                assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
+
+        # The scan that found it already said so; the panel's polls add nothing.
+        assert not [r for r in caplog.records if "decrypt" in r.getMessage()]
+
+    def test_the_hold_for_a_series_sonarr_has_no_folder_for_is_told_apart_from_an_outage(
+        self, get, conn, disks
+    ):
+        write_unreachable(conn, [], unplaced=True)
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_unplaced"]) == ([], True)
+
+        write_unreachable(conn, ["Radarr"])
+        conn.commit()
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
+
+    def test_the_unplaced_hold_has_its_own_row_and_an_old_sentinel_in_the_unreachable_row_is_ignored(
+        self, get, conn, disks
+    ):
+        insert_settings(conn, arr_unreachable='["Radarr", "Sonarr series"]')
+        body = get("/api/dashboard/stats")
+        assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
+
+        write_unreachable(conn, ["Radarr"], unplaced=True)
+        conn.commit()
+        assert (
+            conn.execute("SELECT value FROM settings WHERE key = 'arr_unreachable'").fetchone()[0]
+            == '["Radarr"]'
+        )
+        assert get("/api/dashboard/stats")["arr_unplaced"] is True
+
+    def test_a_title_past_its_date_held_by_an_unplaced_series_says_so_for_tv_only(
+        self, get, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
+        insert_settings(conn, plex_libraries='["1"]')
+        _schedule(conn, "20", days=-2, media_type="movie")
+        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
+        write_unreachable(conn, [], unplaced=True)
+        conn.commit()
+
+        items = {
+            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
+        }
+
+        assert items["21"] == "Due, but TV deletions are paused"
+        assert "Sonarr" not in items["20"]
+
+    @pytest.mark.parametrize("state", ["not json", '{"Radarr": 1}', '["Plex", 3]'])
+    def test_a_malformed_record_of_unreachable_services_names_none(self, get, conn, disks, state):
+        insert_settings(conn, arr_unreachable=state)
+
+        assert get("/api/dashboard/stats")["arr_unreachable"] == []
+
     @pytest.mark.parametrize(("value", "on"), [("true", True), ("false", False), (None, False)])
     def test_a_dry_run_is_told_as_the_scanner_reads_it(self, get, conn, disks, value, on):
         if value:
@@ -551,7 +672,7 @@ class TestScheduled:
             (
                 {},
                 "/media",
-                {"Due, but a folder was missing", "Leaving any day, the next scan will try"},
+                {"Due, but a folder was missing", "Leaving any day"},
             ),
         ],
     )
@@ -572,6 +693,42 @@ class TestScheduled:
 
         assert items.pop("22") == "Deletes in 5 days"
         assert set(items.values()) == countdowns
+
+    def test_a_title_past_its_date_says_the_service_it_waits_for_and_only_its_kind_does(
+        self, get, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
+        insert_settings(conn, plex_libraries='["1"]')
+        _schedule(conn, "20", days=-2, media_type="movie")
+        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
+        write_unreachable(conn, ["Radarr"])
+        conn.commit()
+
+        items = {
+            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
+        }
+
+        assert items["20"] == "Due, but Radarr can’t be reached"
+        assert "Radarr" not in items["21"]
+
+    def test_a_title_held_for_its_own_arr_date_says_so_and_no_other_does(
+        self, get, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
+        insert_settings(conn, plex_libraries='["1"]')
+        _schedule(conn, "20", days=-2, media_type="movie")
+        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
+        _schedule(conn, "22", days=-2, media_type="movie")
+        write_held(conn, {"Radarr": ["20"], "Sonarr": ["21", "22"]})
+        conn.commit()
+
+        items = {
+            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
+        }
+
+        assert items["20"] == "Held: Radarr has no file date"
+        assert items["21"] == "Held: Sonarr didn’t list its files"
+        assert "Held" not in items["22"]
 
     @pytest.mark.parametrize(
         "state",

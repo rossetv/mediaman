@@ -124,7 +124,7 @@ def late() -> dict:
 def test_a_title_already_on_its_way_gets_its_progress_and_not_a_failure(answers: dict) -> None:
     seen = answers["queued"]
 
-    assert seen["step"] == "Searching" and not seen["alert"]
+    assert seen["step"] == "Looking for a copy" and not seen["alert"]
     assert "already on its way" in seen["words"]
     assert len(seen["polls"]) == 1 and "poll_token=p3" in seen["polls"][0]
 
@@ -157,8 +157,8 @@ def test_a_title_already_there_is_said_where_the_button_was_and_is_no_failure(
     ("answer", "why"),
     [
         ("unanswered", "Could not reach mediaman."),
-        ("The download service didn't take it", "Try again in a moment."),
-        ("Downloads aren't set up", "Try again in a moment."),
+        ("The download service didn’t take it", "Try again in a moment."),
+        ("Downloads aren’t set up", "Try again in a moment."),
         (_LIMITED, "Try again in a moment."),
     ],
 )
@@ -167,7 +167,7 @@ def test_a_failure_worth_retrying_keeps_a_button_and_the_focus(
 ) -> None:
     seen = answers[answer]
 
-    assert f"The download could not start. {why}" in seen["words"] and seen["alert"]
+    assert f"Couldn’t start the download. {why}" in seen["words"] and seen["alert"]
     assert seen["buttons"] == ["Try again"] and seen["busy"] is None
     assert seen["focus"] == "Try again"
 
@@ -176,7 +176,7 @@ def test_a_link_that_cannot_work_again_offers_no_retry(answers: dict) -> None:
     for answer, said in (
         ("Token expired or invalid", "This link does not work any more."),
         ("This download link has already been used", "been used already"),
-        ("The download service doesn't know this show", "Ask whoever sent you this link."),
+        ("The download service doesn’t know this show.", "Ask whoever sent you this link."),
         ("No TVDB ID found for this series", "Ask whoever sent you this link."),
     ):
         seen = answers[answer]
@@ -198,7 +198,7 @@ def test_no_failure_the_server_words_for_an_admin_reaches_a_guest(answers: dict)
 def test_a_refusal_that_gives_no_reason_does_not_say_to_try_again(answers: dict) -> None:
     seen = answers["wordless"]
 
-    assert seen["alert"] and "could not start" in seen["words"]
+    assert seen["alert"] and "Couldn’t start the download" in seen["words"]
     assert "again" not in seen["words"]
 
 
@@ -218,14 +218,14 @@ def test_pressing_keeps_the_focus_sends_once_and_can_be_tried_again() -> None:
     assert out["failed"]["posted"] == 1
     assert out["second"] == _BUSY
     assert out["done"]["posted"] == 2 and out["to"] == "/download/t"
-    assert out["done"]["step"] == "Searching"
+    assert out["done"]["step"] == "Looking for a copy"
     assert all("poll_token=p2" in url for url in out["polls"])
 
 
 def test_the_press_leaves_the_title_and_puts_the_steps_in_the_button_s_place(run: dict) -> None:
     seen = run["searching"]
 
-    assert seen["title"] == "Film" and seen["step"] == "Searching"
+    assert seen["title"] == "Film" and seen["step"] == "Looking for a copy"
     assert "Download" not in seen["buttons"] and not seen["bar"]
     assert seen["focus"] and seen["focus"].startswith("Asked for")
 
@@ -234,9 +234,9 @@ def test_the_steps_the_bar_and_the_colour_follow_the_download(run: dict) -> None
     steps = {k: (v["step"], v["bar"], v["said"]) for k, v in run.items() if v["step"]}
 
     assert steps == {
-        "searching": ("Searching", False, "Searching"),
+        "searching": ("Looking for a copy", False, "Looking for a copy"),
         "queued": ("Queued", False, "Queued"),
-        "searchedAgain": ("Searching", False, "Searching"),
+        "searchedAgain": ("Looking for a copy", False, "Looking for a copy"),
         "downloading": ("Downloading", True, "Downloading"),
         "later": ("Downloading", True, "Downloading"),
         "unanswered": ("Downloading", True, "Downloading"),
@@ -315,13 +315,13 @@ def test_the_episodes_come_go_and_stay_as_the_person_left_them() -> None:
         "shown": True,
         "open": False,
         "summary": "2 episodes",
-        "rows": ["Queued", "Searching"],
+        "rows": ["Queued", "Looking for a copy"],
     }
     assert out["after"] == {
         "shown": True,
         "open": True,
         "summary": "3 episodes",
-        "rows": ["Ready", "Searching", "Queued"],
+        "rows": ["Ready", "Looking for a copy", "Queued"],
     }
     (closing, opening) = out["eased"]
     assert closing == opening[::-1] and closing[0] == {"height": "20px"}
@@ -348,12 +348,36 @@ def test_an_answer_that_a_newer_one_overtook_is_not_drawn(late: dict) -> None:
     assert "Updates have stopped" not in late["overtaken"]["words"]
 
 
+def test_a_poll_token_that_ran_out_reloads_the_page_once(late: dict) -> None:
+    assert late["reloaded"]["reloads"] == 1
+    assert "Updates have stopped" not in late["reloaded"]["words"]
+    assert late["expiredAgain"] == 2
+
+
+def test_a_second_refusal_shows_the_reload_notice_and_does_not_loop(late: dict) -> None:
+    assert late["stopped"]["reloads"] == 1
+
+
 def test_when_updates_stop_the_last_progress_stays_and_a_reload_is_offered(late: dict) -> None:
     seen = late["stopped"]
 
     assert "Updates have stopped. Reload the page" in seen["words"]
     assert "You can close this page" not in seen["words"]
     assert seen["figures"].startswith("34%") and not seen["polling"]
+
+
+@pytest.fixture(scope="module")
+def reconnecting() -> dict:
+    return _run("reconnecting", download_state="queued", media_type="tv")
+
+
+def test_failed_polls_in_a_row_say_reconnecting_and_a_good_one_clears_it(
+    reconnecting: dict,
+) -> None:
+    assert "Reconnecting" not in reconnecting["twice"]["words"]
+    assert "Reconnecting…" in reconnecting["thrice"]["words"] and reconnecting["thrice"]["polling"]
+    assert "Reconnecting" not in reconnecting["back"]["words"]
+    assert "You can close this page" in reconnecting["back"]["words"]
 
 
 @pytest.fixture(scope="module")
@@ -460,3 +484,10 @@ def test_closing_the_trailer_twice_at_once_never_leaves_the_page(way: str, twice
 
 def test_enter_held_on_close_does_not_go_on_to_the_trailer_button(twice: dict) -> None:
     assert twice["enter"] == {"held": True, "typed": False}
+
+
+def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
+    seen = _run("reconnectingThenUnknown", download_state="queued", media_type="tv")
+
+    assert "Reconnecting…" in seen["words"]
+    assert "You can close this page" not in seen["words"]

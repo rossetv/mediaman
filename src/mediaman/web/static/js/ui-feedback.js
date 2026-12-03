@@ -30,6 +30,9 @@
  *
  *   window.UIFeedback.dismiss(node)   takes away a toast, as toast() returned it
  *
+ *   window.UIFeedback.hold(true)      hides the toasts, whose time stops; hold(false)
+ *                                     shows them again, each with its full time
+ *
  *   window.UIFeedback.error(message)  — shorthand for toast(msg, { variant: 'error' })
  *
  * Requires: core/dom.js (MM.dom.holdPage), for confirm().
@@ -37,18 +40,7 @@
 (function (global) {
   'use strict';
 
-  function el(tag, props, children) {
-    var n = document.createElement(tag);
-    if (props) {
-      for (var k in props) {
-        if (k === 'class') n.className = props[k];
-        else if (k === 'text') n.textContent = props[k];
-        else n.setAttribute(k, props[k]);
-      }
-    }
-    (children || []).forEach(function (c) { if (c) n.appendChild(c); });
-    return n;
-  }
+  var el = global.MM.dom.el;
 
   // Remove `node` once its exit transition ends; the timeout covers a
   // transition that never runs (hidden tab, no change in computed style).
@@ -79,10 +71,62 @@
     return max;
   }
 
+  var seen = new WeakMap();   // each toast's box as it was before a change
+  var slides = new WeakMap(); // the slide each toast is running
+  var sliding = false;
+
+  // Runs *change* to the stack and slides every toast that stayed from where it
+  // was to where it now is, instead of letting it jump. Under reduced motion
+  // the stack just changes.
+  function slide(change) {
+    var host = document.getElementById('ui-toast-host');
+    if (sliding || !host) { change(); return; }
+    var kids = Array.prototype.slice.call(host.children);
+    kids.forEach(function (c) {
+      seen.set(c, c.getBoundingClientRect());
+      if (slides.has(c)) slides.get(c).cancel();
+    });
+    var fading = kids.filter(function (c) { return c.classList.contains('is-leaving'); });
+    var was = host.getBoundingClientRect();
+    sliding = true;
+    try { change(); } finally { sliding = false; }
+    // One already fading is pinned in the host, which grows and shrinks with the stack: it is moved
+    // back by as much, so it stays where it stood. By the host's move, not its own box, which its
+    // fade's transform shifts.
+    var now = host.getBoundingClientRect();
+    fading.forEach(function (c) {
+      c.style.top = (parseFloat(c.style.top) + was.top - now.top) + 'px';
+      c.style.left = (parseFloat(c.style.left) + was.left - now.left) + 'px';
+    });
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    kids.forEach(function (c) {
+      if (!c.parentNode || !c.animate || c.classList.contains('is-leaving')) return;
+      var dy = seen.get(c).top - c.getBoundingClientRect().top;
+      if (Math.abs(dy) < 1) return;
+      // `translate`, not `transform`: the toast's own fade-in owns transform.
+      var ease = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
+      slides.set(c, c.animate({ translate: ['0 ' + dy + 'px', '0 0'] }, { duration: 180, easing: ease || 'ease-out' }));
+    });
+  }
+
+  // A leaving toast fades where it is, out of the flow, so it holds no slot.
+  function pin(node) {
+    var r = seen.get(node) || node.getBoundingClientRect();
+    node.style.position = 'absolute';
+    node.style.margin = '0';
+    node.style.width = r.width + 'px';
+    var h = node.parentNode.getBoundingClientRect();
+    node.style.top = (r.top - h.top) + 'px';
+    node.style.left = (r.left - h.left) + 'px';
+  }
+
   function dismissToast(node) {
     if (node.classList.contains('is-leaving')) return;
-    node.classList.add('is-leaving');
-    node.classList.remove('is-visible');
+    slide(function () {
+      node.classList.add('is-leaving');
+      node.classList.remove('is-visible');
+      if (node.parentNode) pin(node);
+    });
     removeAfterExit(node);
     tellShortcut();
   }
@@ -96,8 +140,7 @@
   function ensureToastHost() {
     var host = document.getElementById('ui-toast-host');
     if (!host) {
-      host = el('div', { id: 'ui-toast-host', class: 'ui-toast-host',
-                         role: 'status', 'aria-live': 'polite' });
+      host = el('div', 'ui-toast-host', null, { id: 'ui-toast-host', role: 'status', 'aria-live': 'polite' });
       toastHome().appendChild(host);
       ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (name) {
         document.addEventListener(name, rehome);
@@ -161,23 +204,20 @@
     opts = opts || {};
     var variant = opts.variant || 'info';
     var host = ensureToastHost();
-    var node = el('div', {
-      class: 'ui-toast ui-toast--' + variant,
-      role: variant === 'error' ? 'alert' : 'status'
-    });
+    var node = el('div', 'ui-toast ui-toast--' + variant, null, { role: variant === 'error' ? 'alert' : 'status' });
     // One that stays is never dropped to make room: it says what is still true.
     if (opts.stay) node.classList.add('ui-toast--stay');
     var action = opts.action;
     if (action && action.label && typeof action.onClick === 'function') {
       node.classList.add('ui-toast--action');
-      var btn = el('button', { type: 'button', class: 'ui-toast__action', text: action.label });
+      var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
       if (opts.dialog) raisedFrom.set(btn, opts.dialog);
       btn.addEventListener('click', function () {
         if (node.classList.contains('is-leaving')) return;
         dismissToast(node);
         action.onClick();
       });
-      node.appendChild(el('span', { class: 'ui-toast__msg', text: message }));
+      node.appendChild(el('span', 'ui-toast__msg', message));
       node.appendChild(btn);
     } else {
       action = null;
@@ -188,8 +228,10 @@
       listenForUndo();
     }
     // At most three at once, two on a phone, and never a stack taller than the
-    // host's height budget. The new toast always stays; the oldest non-error goes
-    // first, an error only (with its normal fade) when all are errors.
+    // host's height budget. Plain toasts go first, then older errors, and only
+    // then the oldest Undo. A new Undo or error always stays; a plain one with
+    // no plain toast before it gives way itself rather than an Undo. On a phone
+    // the newest error on screen is kept.
     var phone = window.matchMedia('(max-width: 600px), (max-height: 420px)').matches;
     var most = phone ? 2 : 3;
     var live = function () {
@@ -197,54 +239,75 @@
         return !c.classList.contains('is-leaving');
       });
     };
-    host.appendChild(node);
-    tellShortcut();
-    // Toasts already fading out leave the height measure: they are going.
+    // Leaving toasts are out of the flow, so only the live ones take room.
     var overBudget = function () {
-      var leaving = Array.prototype.filter.call(host.children, function (c) {
-        return c.classList.contains('is-leaving');
-      });
-      leaving.forEach(function (c) { c.style.display = 'none'; });
-      var over = host.scrollHeight > host.clientHeight;
-      leaving.forEach(function (c) { c.style.display = ''; });
-      return over;
+      var cs = getComputedStyle(host);
+      var toasts = live();
+      var used = toasts.reduce(function (sum, c) { return sum + c.offsetHeight; }, 0);
+      return used + (toasts.length - 1) * (parseFloat(cs.rowGap) || 0) > parseFloat(cs.maxHeight);
     };
     var others = function () {
       return live().filter(function (c) { return c !== node && !c.classList.contains('ui-toast--stay'); });
     };
-    var kids = others();
-    while (kids.length > 0 && (live().length > most || overBudget())) {
-      // A toast with an action is never evicted while its time runs, but on a
-      // phone two of them leave no room: the newer takes the older one's place.
-      var plain = kids.filter(function (c) {
-        return !c.classList.contains('ui-toast--action');
-      });
-      var victim = plain.filter(function (c) {
-        return !c.classList.contains('ui-toast--error');
-      })[0] || plain[0];
-      if (!victim && phone && live().length > most) {
-        victim = kids.filter(function (c) { return !c.contains(document.activeElement); })[0];
+    var is = function (c, cls) { return c.classList.contains(cls); };
+    slide(function () {
+      host.appendChild(node);
+      tellShortcut();
+      var kids = others();
+      while (kids.length > 0 && (live().length > most || overBudget())) {
+        var crowded = live().length > most;
+        var unfocused = function (c) { return !c.contains(document.activeElement); };
+        // On a phone the newest error on screen is kept, so it is never lost unseen.
+        var errors = kids.filter(function (c) { return is(c, 'ui-toast--error'); });
+        var kept = phone && crowded && !is(node, 'ui-toast--error') ? errors[errors.length - 1] : null;
+        var spare = kids.filter(function (c) { return c !== kept; });
+        var victim =
+          spare.filter(function (c) { return !is(c, 'ui-toast--error') && !is(c, 'ui-toast--action'); })[0] ||
+          spare.filter(function (c) { return is(c, 'ui-toast--error'); })[0] ||
+          (crowded && !is(node, 'ui-toast--error') && !is(node, 'ui-toast--action') && !is(node, 'ui-toast--stay') && node) ||
+          (crowded && spare.filter(unfocused)[0]);
+        if (!victim) break;
+        dismissToast(victim);
+        kids = others();
       }
-      if (!victim) break;
-      dismissToast(victim);
-      kids = others();
-    }
+    });
     // Animate in on next frame
     requestAnimationFrame(function () { node.classList.add('is-visible'); });
     var duration = opts.duration || (action ? 8000 : 4000);
+    var runs = 0; // only the newest wait expires it
+    function run(ms) {
+      var mine = ++runs;
+      if (!held) setTimeout(function () { if (mine === runs) expire(); }, ms);
+    }
+    restarts.set(node, function () { run(duration); });
     function expire() {
       // Never take the button away from someone about to press it, nor an
       // error from under the pointer of someone reading it. A touch screen's
       // sticky :hover after a tap does not count as a pointer.
       var pointerHover = window.matchMedia('(hover: hover)').matches && node.matches(':hover');
       if ((action && node.contains(document.activeElement)) || ((action || variant === 'error') && pointerHover)) {
-        setTimeout(expire, 2000);
+        run(2000);
         return;
       }
       dismissToast(node);
     }
-    setTimeout(expire, duration);
+    run(duration);
     return node;
+  }
+
+  var held = false;
+  var restarts = new WeakMap(); // each toast's timer, started again with its full time
+
+  function hold(on) {
+    if (!!on === held) return;
+    held = !!on;
+    var host = document.getElementById('ui-toast-host');
+    if (!host) return;
+    host.style.visibility = held ? 'hidden' : '';
+    Array.prototype.forEach.call(host.children, function (c) {
+      var restart = restarts.get(c);
+      if (restart && !c.classList.contains('is-leaving')) restart();
+    });
   }
 
   var asked = 0;
@@ -256,25 +319,18 @@
       var id = 'ui-confirm-' + (++asked);
       var titleId = id + '-title';
       var bodyId = id + '-body';
-      var overlay = el('div', {
-        class: 'ui-confirm-overlay',
-        role: 'dialog',
-        'aria-modal': 'true',
-        'aria-labelledby': titleId
-      });
-      var card = el('div', { class: 'ui-confirm-card' });
-      var h = el('h3', { id: titleId, class: 'ui-confirm-title', text: opts.title || 'Are you sure?' });
-      var p = el('p', { id: bodyId, class: 'ui-confirm-body' });
+      var overlay = el('div', 'ui-confirm-overlay', null, { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId });
+      var card = el('div', 'ui-confirm-card');
+      var h = el('h3', 'ui-confirm-title', opts.title || 'Are you sure?', { id: titleId });
+      var p = el('p', 'ui-confirm-body', null, { id: bodyId });
       if (opts.body) {
         p.textContent = opts.body;
         overlay.setAttribute('aria-describedby', bodyId);
       }
-      var actions = el('div', { class: 'ui-confirm-actions' });
-      var cancelBtn = el('button', { type: 'button', class: 'btn btn--ghost',
-                                     text: opts.cancelLabel || 'Cancel' });
+      var actions = el('div', 'ui-confirm-actions');
+      var cancelBtn = el('button', 'btn btn--ghost', opts.cancelLabel || 'Cancel', { type: 'button' });
       var confirmClass = 'btn ' + (opts.confirmVariant === 'danger' ? 'btn--danger' : 'btn--accent-soft');
-      var confirmBtn = el('button', { type: 'button', class: confirmClass,
-                                      text: opts.confirmLabel || 'Confirm' });
+      var confirmBtn = el('button', confirmClass, opts.confirmLabel || 'Confirm', { type: 'button' });
       actions.appendChild(cancelBtn);
       actions.appendChild(confirmBtn);
       card.appendChild(h);
@@ -342,6 +398,7 @@
     },
     toast: toast,
     dismiss: dismissToast,
+    hold: hold,
     error: function (msg) { return toast(msg, { variant: 'error' }); },
     success: function (msg) { return toast(msg, { variant: 'success' }); }
   };

@@ -4,7 +4,7 @@
 'use strict';
 const { tv, ready } = require('./tv_harness');
 
-const STATES = ['downloading', 'importing', 'queued', 'needs_attention', 'searching', 'wanted', null];
+const STATES = ['downloading', 'importing', 'queued', 'needs_attention', 'searching', 'wanted', 'stuck', 'finding_copy', null];
 const card = (n, state) => ({ ref: 'movie-' + n, rating_key: null, title: 'Title ' + n, year: 2024, kind: 'movie', poster: null, progress: null, state });
 const cards = () => STATES.map((state, i) => card(i + 1, state));
 

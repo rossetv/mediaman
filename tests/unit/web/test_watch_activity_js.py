@@ -140,6 +140,8 @@ def test_without_it_the_server_and_plex_are_shares_and_nothing_is_turned_into_gb
     assert out["tiles"][1:] == ["of the server", "of the server"]
     assert out["fig"] == "50%"
     assert out["keys"] == [["Plex", "6%"], ["Everything else", "44%"], ["Free", "50%"]]
+    # The size comes from Docker: there is nothing to set.
+    assert "memory" in out["quiet"] and "Settings" not in out["quiet"]
 
 
 def test_a_cpu_figure_plex_left_out_reads_as_a_dash_and_plex_is_not_said_to_be_down():
@@ -219,6 +221,10 @@ def test_every_network_scale_reads_as_a_round_figure_down_up_and_halfway():
         labels = [seen["top"], seen["up"], *seen["ticks"][:2], seen["ticks"][3]]
         assert all(_honest(t) for t in labels), seen
         assert seen["ticks"][0] == seen["top"]
+
+
+def test_the_cpu_and_memory_graphs_scale_to_the_peak_not_to_the_whole_machine():
+    assert _read("stackScales") == [["20%", "2 GB"], ["40%", "8 GB"], ["100%", "16 GB"]]
 
 
 def test_with_up_not_known_no_up_scale_is_shown():
@@ -394,10 +400,21 @@ def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_
 
 def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
     out = _run("askingGoesOn")
-    assert out["before"] == {"asked": 2, "say": "Activity could not be loaded"}
+    assert out["before"] == {"asked": 2, "say": "Couldn’t load activity"}
     assert out["drawn"] is True
     assert out["after"] == 3  # the answer that mends it, then two more that fail
     assert out["foot"] == "Can’t reach mediaman · trying again"
+
+
+def test_the_failure_notice_is_not_rebuilt_while_the_asking_keeps_failing():
+    assert _run("failureKept") == {"same": True}
+
+
+def test_try_again_is_busy_while_it_asks_and_ready_again_in_place_when_it_fails():
+    out = _run("retryBusy")
+    assert out["busy"] == {"busy": "true", "disabled": "true", "more": 0}
+    assert out["after"] == {"busy": None, "disabled": None}
+    assert (out["sameAlert"], out["sameButton"], out["focused"]) == (True, True, True)
 
 
 def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():

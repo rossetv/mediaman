@@ -20,6 +20,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Annotated, Any, cast
@@ -32,6 +33,7 @@ from mediaman.core.time import now_iso, now_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.arr import answer_within
 from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.services.downloads.notifications import has_unsent_notification
 from mediaman.services.infra import disk_cache
@@ -42,6 +44,8 @@ from mediaman.services.media_meta.plex_watch import (
     PlexError,
     PlexItemNotFound,
     PlexSeason,
+    PlexShow,
+    PlexWatch,
     is_in_libraries,
 )
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -146,6 +150,8 @@ _OUTAGE_STREAK = 3
 _OUTAGE_PAUSE_SECONDS = 60.0
 _unanswered_streak = 0
 _outage_until = 0.0
+# A show's Plex reads run on these threads while the request asks TMDB.
+_SHOW_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-show")
 
 
 class _OutsideLibraries(Exception):
@@ -159,7 +165,8 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
 
 
 def _arr(request: Request, conn: sqlite3.Connection) -> catalog.ArrView:
-    return catalog.arr_view(conn, request.app.state.config.secret_key)
+    with answer_within():
+        return catalog.arr_view(conn, request.app.state.config.secret_key)
 
 
 @router.get("/api/watch/search/tmdb")
@@ -399,7 +406,7 @@ def api_watch_discover(
         {
             "id": shelf_id,
             "title": title,
-            "items": scored(conn, [marked(card, marks) for card in row_cards]),
+            "items": scored(conn, [marked(card, marks) for card in _postered(row_cards)]),
             "next_page": 2,
         }
         for (shelf_id, title, _), row_cards in zip(shelves, cards, strict=True)
@@ -470,8 +477,13 @@ def _discover_page(
         return respond_err("tmdb_request_failed", status=502)
     [cards] = _discover_cards(request, conn, client, username, [found])
     marks = card_marks(seen_titles.person_marks(conn, username), client)
-    items = scored(conn, [marked(card, marks) for card in cards])
+    items = scored(conn, [marked(card, marks) for card in _postered(cards)])
     return respond_ok({"tmdb_configured": True, "items": items, "next_page": next_page})
+
+
+def _postered(cards: list[dict[str, object]]) -> list[dict[str, object]]:
+    """A discover row suggests no title it cannot show a poster of."""
+    return [card for card in cards if card["poster_url"]]
 
 
 def _title_is_paused(pause_key: tuple[int, str]) -> bool:
@@ -863,6 +875,42 @@ def _described_rows(
     return rows
 
 
+def _read_show(
+    plex: PlexWatch,
+    show_key: str,
+    libraries: list[str],
+    progress: dict[str, WatchProgress],
+    origin: str,
+    counted: lib.ShowSeen | None,
+) -> tuple[
+    PlexShow,
+    dict[str, str] | None,
+    PlexSeason | None,
+    list[PlexEpisode],
+    dict[str, list[PlexEpisode]],
+]:
+    """What a show's title reads of Plex: the show, its main button, the season it opens on
+    with that season's episodes, and every season's episodes read on the way, by season key."""
+    show = plex.get_show(show_key)
+    if not is_in_libraries(show, libraries):
+        raise _OutsideLibraries(show_key)
+    episodes_cache: dict[str, list[PlexEpisode]] = {}
+    if show.seasons and show.last_episodes is not None:
+        episodes_cache[show.seasons[-1].rating_key] = show.last_episodes
+
+    def episodes_of(season_key: str) -> list[PlexEpisode]:
+        if season_key not in episodes_cache:
+            episodes_cache[season_key] = plex.get_season_episodes(season_key)
+        return episodes_cache[season_key]
+
+    primary, primary_season = _primary_episode(plex, show, progress, episodes_of, origin, counted)
+    selected = next((s for s in show.seasons if s.index == primary_season), None)
+    if selected is None and show.seasons:
+        selected = show.seasons[0]
+    episodes = episodes_of(selected.rating_key) if selected else []
+    return show, primary, selected, episodes, episodes_cache
+
+
 def _show_title(
     request: Request,
     conn: sqlite3.Connection,
@@ -887,36 +935,32 @@ def _show_title(
     tmdb_seasons: list[dict[str, Any]] = []
     arr_view = begin_arr_view(conn, request.app.state.config.secret_key)
     origin = title_path(ref, listed.title)
+    progress = seen_titles.with_covered(
+        conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
+    )
+    reading: Future[Any] | None = None
+    show: PlexShow | None = None
     try:
         plex = open_plex(request, conn)
-        show = plex.get_show(listed.key)
-        if not is_in_libraries(show, libraries):
-            raise _OutsideLibraries(listed.key)
-        episodes_cache: dict[str, list[PlexEpisode]] = {}
-
-        def episodes_of(season_key: str) -> list[PlexEpisode]:
-            if season_key not in episodes_cache:
-                episodes_cache[season_key] = plex.get_season_episodes(season_key)
-            return episodes_cache[season_key]
-
-        progress = seen_titles.with_covered(
-            conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
+        reading = _SHOW_READS.submit(
+            _read_show, plex, listed.key, libraries, progress, origin, counted
         )
-        primary, primary_season = _primary_episode(
-            plex, show, progress, episodes_of, origin, counted
-        )
-        selected = next((s for s in show.seasons if s.index == primary_season), None)
-        if selected is None and show.seasons:
-            selected = show.seasons[0]
-        episodes = episodes_of(selected.rating_key) if selected else []
     except PlexError as exc:
-        show = None
         out["plex_error"] = _plex_error(exc)
+    # TMDB is asked while Plex is read.
+    tmdb_id = _show_tmdb_id(request, conn, client, listed) if client is not None else None
+    fields: dict[str, Any] | None = None
+    if client is not None and tmdb_id is not None:
+        with contextlib.suppress(catalog.TmdbUnavailable):
+            fields = catalog.details(client, "tv", tmdb_id)
+    if reading is not None:
+        try:
+            show, primary, selected, episodes, episodes_cache = reading.result()
+        except PlexError as exc:
+            out["plex_error"] = _plex_error(exc)
     if show is not None:
         season_watched = {
-            s.rating_key: _season_watched(
-                episodes_cache.get(s.rating_key), progress, counted, s.index
-            )
+            s.rating_key: _season_watched(episodes_cache.get(s.rating_key), progress, counted, s)
             for s in show.seasons
         }
         out.update(
@@ -946,31 +990,26 @@ def _show_title(
             episodes=_described_rows(episodes, progress, origin, None),
         )
     fill_show_leaving(out, conn, libraries, listed.key, is_admin)
-    tmdb_id = _show_tmdb_id(request, conn, client, listed) if client is not None else None
-    if client is not None and tmdb_id is not None:
-        try:
-            fields = _apply_tmdb(out, request, conn, client, "tv", tmdb_id)
-        except catalog.TmdbUnavailable:
-            pass
-        else:
-            counts = {s["number"]: s["episode_count"] for s in fields["tmdb_seasons"]}
+    if client is not None and tmdb_id is not None and fields is not None:
+        _fill_fields(out, request, conn, "tv", tmdb_id, fields)
+        counts = {s["number"]: s["episode_count"] for s in fields["tmdb_seasons"]}
+        for season in out["seasons"]:
+            if season["episode_count"] is None:
+                season["episode_count"] = counts.get(season["number"])
+        if show is not None and selected is not None:
+            found = None
+            if not _is_described(selected, episodes):
+                try:
+                    found = _tmdb_season(client, tmdb_id, selected.index, episodes, wait=False)
+                except disk_cache.Refused:
+                    out["words_pending"] = True
             for season in out["seasons"]:
-                if season["episode_count"] is None:
-                    season["episode_count"] = counts.get(season["number"])
-            if show is not None and selected is not None:
-                found = None
-                if not _is_described(selected, episodes):
-                    try:
-                        found = _tmdb_season(client, tmdb_id, selected.index, episodes, wait=False)
-                    except disk_cache.Refused:
-                        out["words_pending"] = True
-                for season in out["seasons"]:
-                    if season["selected"]:
-                        season.update(_season_about(selected, episodes, found))
-                out["episodes"] = _described_rows(episodes, progress, origin, found)
-            tmdb_seasons = fields["tmdb_seasons"]
-            if show is not None:
-                out["more_seasons"] = missing_seasons(out["seasons"], tmdb_seasons)
+                if season["selected"]:
+                    season.update(_season_about(selected, episodes, found))
+            out["episodes"] = _described_rows(episodes, progress, origin, found)
+        tmdb_seasons = fields["tmdb_seasons"]
+        if show is not None:
+            out["more_seasons"] = missing_seasons(out["seasons"], tmdb_seasons)
     fill_season_status(
         out,
         conn,
@@ -1483,7 +1522,11 @@ def api_watch_title_season(
         season = next((s for s in show.seasons if s.index == number), None)
         if season is None:
             return not_found()
-        episodes = plex.get_season_episodes(season.rating_key)
+        episodes = (
+            show.last_episodes
+            if season is show.seasons[-1] and show.last_episodes is not None
+            else plex.get_season_episodes(season.rating_key)
+        )
     except PlexItemNotFound:
         return not_found()
     except PlexError as exc:
@@ -1512,7 +1555,7 @@ def api_watch_title_season(
     return respond_ok(
         {
             "key": season.rating_key,
-            "watched": _season_watched(episodes, progress, None, number),
+            "watched": _season_watched(episodes, progress, None, season),
             **_season_about(season, episodes, found),
             "episode_count": len(episodes),
             "episodes": _described_rows(episodes, progress, origin, found),

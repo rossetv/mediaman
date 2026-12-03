@@ -104,3 +104,17 @@ def test_the_server_can_level_only_with_a_leveller(leveller, monkeypatch):
     init_stream_manager(lambda: (PLEX_URL, TOKEN), leveller=leveller)
 
     assert (without, plex_stream.loud_available()) == (False, True)
+
+
+@pytest.mark.parametrize(("decision", "sent"), [("copy", "eac3"), ("transcode", None)])
+def test_a_stream_says_the_codec_of_its_sound_only_where_plex_sends_it_as_it_is(
+    levelling, plex, decision, sent
+):
+    plex.decision = (
+        f'<MediaContainer><Media><Stream id="6" streamType="2" selected="1" codec="eac3"'
+        f' decision="{decision}"/></Media></MediaContainer>'
+    ).encode()
+
+    stream_id = _start(levelling)
+
+    assert levelling.get(stream_id, "alice").sound_copied == sent

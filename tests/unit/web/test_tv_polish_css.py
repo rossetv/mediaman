@@ -4,6 +4,8 @@ with their heading, and a long name that ends in an ellipsis rather than a cut."
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from tests.unit.web._css import px, rules, style
@@ -135,3 +137,73 @@ def test_a_long_name_on_whos_watching_ends_in_an_ellipsis() -> None:
     assert name["display"] == "-webkit-box"
     assert name["-webkit-line-clamp"] == "2"
     assert name["overflow"] == "hidden"
+
+
+def _selectors(sheet: str) -> list[str]:
+    return [sel for _, sels, _ in rules(sheet) for sel in sels]
+
+
+def test_a_search_card_without_art_gets_the_glyph_and_its_name_at_the_foot() -> None:
+    """A search result with no picture stands in as a row's card does: the film or show glyph
+    above, the name at the foot of the box and not in its middle."""
+    app = _selectors("tv-app.css")
+    assert ".tv-sc-pic[data-tint].is-none:before" in app
+    assert ".tv-sc-pic[data-tv].is-none:before" in app
+    foot = [
+        d
+        for _, sels, d in rules("tv-app.css")
+        if ".tv-sc-pic[data-tint].is-none .tv-sc-alt" in sels
+    ]
+    assert foot and foot[0]["top"] == "auto" and foot[0]["bottom"] == "0"
+
+
+RING = 7  # the focus ring's reach outside a card's picture, as tv-app.css draws it
+
+
+def _scale(transform: str) -> float:
+    return float(re.fullmatch(r"scale\(([\d.]+)\)", transform)[1])
+
+
+@pytest.mark.parametrize(
+    ("sheet", "card", "wide", "focused", "gap"),
+    [
+        (
+            "tv-title.css",
+            ".tva .tvt-card",
+            ".tvt-card.is-wide",
+            ".tva .tvt-card.is-wide.is-f",
+            "margin-right",
+        ),
+        (
+            "tv-rows.css",
+            ".tva .tvc",
+            ".tva .tvc-w, .tvc-w .tvc-pic, .tvc-w:before",
+            ".tva .tvc-w.is-f",
+            "margin",
+        ),
+    ],
+)
+def test_a_focused_wide_card_keeps_its_ring_clear_of_the_next_card(sheet, card, wide, focused, gap):
+    width = px(style(wide.split(", ")[0], sheet)["width"])
+    room = style(card, sheet)[gap].split()
+    space = px(room[1] if len(room) > 1 else room[0])
+    grown = width * (_scale(style(focused, sheet)["transform"]) - 1) / 2
+    assert space - grown - RING >= 8
+    # Under reduced motion it does not grow at all.
+    reduced = "(prefers-reduced-motion: reduce)"
+    assert style(focused, sheet, reduced)["transform"] == "none"
+
+
+def test_the_focused_item_of_the_profile_menu_is_ringed_as_every_other_target_is() -> None:
+    assert style(".tvx .tvp-item.is-f", "tv-people.css").get("box-shadow", "") != "none"
+
+
+def test_the_pairing_screens_buttons_are_bold_as_the_apps_are() -> None:
+    assert style(".b", "tv.css")["font-weight"] == style(".tvx-btn", "tv-app.css")["font-weight"]
+
+
+@pytest.mark.parametrize("media", [None, "(prefers-reduced-motion: reduce)"])
+def test_the_heros_words_are_gone_in_the_frame_the_rows_start_up_over_them(media) -> None:
+    # The rows' first frame already covers the words: a fade of any length leaves a ghost.
+    words = style(".tvh.is-deep .tvh-txt", "tv-rows.css", media)
+    assert words["transition-duration"] == "0s"

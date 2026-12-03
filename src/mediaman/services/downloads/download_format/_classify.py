@@ -42,11 +42,6 @@ def extract_poster_url(images: Sequence[_ArrLike] | None) -> str:
     return ""
 
 
-def _format_release_date(dt: datetime) -> str:
-    """Format as '14 Jun 2099' via format_day_month; %-d is a GNU-only strftime extension."""
-    return format_day_month(dt)
-
-
 def _release_dates(movie: _ArrLike, *keys: str) -> list[datetime]:
     """The dates of *keys* that parse, without the year-9999 sentinel and other absurd ones."""
     max_year = now_utc().year + _MAX_FUTURE_YEARS
@@ -114,7 +109,7 @@ def classify_movie_upcoming(movie: _ArrLike) -> tuple[bool, str]:
 
     released = next_movie_release(movie)
     if released is not None:
-        return True, f"Releases {_format_release_date(released)}"
+        return True, f"Releases {format_day_month(released)}"
     return True, "Not yet released"
 
 
@@ -169,11 +164,11 @@ def classify_series_upcoming(
 
     if status == "upcoming":
         if future_airs:
-            return True, f"Premieres {_format_release_date(min(future_airs))}"
+            return True, f"Premieres {format_day_month(min(future_airs))}"
         return True, "Not yet aired"
 
     if future_airs and not has_aired:
-        return True, f"Premieres {_format_release_date(min(future_airs))}"
+        return True, f"Premieres {format_day_month(min(future_airs))}"
 
     if none_aired and not has_aired and status != "ended":
         return True, "Not yet aired"
@@ -306,7 +301,7 @@ PASSING_HOLDS = ("recently aired", "try again later")
 
 
 # What a download whose client the service cannot reach says, where the service says nothing.
-CLIENT_UNAVAILABLE = "Can't reach the download client"
+CLIENT_UNAVAILABLE = "Can’t reach the download client"
 
 
 def _not_the_release_at(text: str) -> int:

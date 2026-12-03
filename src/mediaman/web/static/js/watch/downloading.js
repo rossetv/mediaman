@@ -12,6 +12,7 @@
   var core = window.MMWatch.core;
   var el = core.el;
   var icon = window.MM.dom.icon;
+  var LABEL = window.MM.downloading.label;
   var toArray = core.toArray;
 
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/;
@@ -62,13 +63,6 @@
 
   /* ── What a card says ── */
 
-  /* As the server words it, and every card: "<1m left", "20 min left", "1 h 5 min left". */
-  function left(minutes) {
-    if (minutes < 1) return '<1m left';
-    if (minutes < 60) return minutes + ' min left';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') + ' left';
-  }
-
   /* [what stands out, the rest] */
   function says(item) {
     if (item.state === 'ready') return ['', item.line || 'Ready to watch'];
@@ -76,13 +70,13 @@
     /* What Radarr or Sonarr says is wrong is told to an admin alone. */
     // One mediaman stopped replacing says so alone: the reason is in the grid's menu.
     if (item.state === 'needs_attention' && !item.fixing && item.line) return [item.line, ''];
-    if (item.state === 'needs_attention') return [item.fixing || item.line || 'Needs attention', item.attention ? ' · ' + item.attention : ''];
-    if (item.state === 'finding_copy') return ['', 'Finding another copy'];
+    if (item.state === 'needs_attention') return [item.fixing || item.line || LABEL.needs_attention, item.attention ? ' · ' + item.attention : ''];
+    if (item.state === 'finding_copy') return ['', LABEL.finding_copy];
     // One paused in NZBGet says so on its line.
-    if (item.state === 'queued') return ['', item.line || 'Queued'];
-    if (item.state === 'stuck') return ['', 'Nothing found yet' + (item.line ? ' · ' + item.line : '')];
-    if (item.state === 'searching') return ['', 'Looking for a copy'];
-    return [item.percent + '%', typeof item.minutes_left === 'number' ? ' · ' + left(item.minutes_left) : ''];
+    if (item.state === 'queued') return ['', item.line || LABEL.queued];
+    if (item.state === 'stuck') return ['', LABEL.stuck + (item.line ? ' · ' + item.line : '')];
+    if (item.state === 'searching') return ['', LABEL.searching];
+    return [item.percent + '%', typeof item.minutes_left === 'number' ? ' · ' + window.MM.downloading.left(item.minutes_left) : ''];
   }
 
   /* says(), with the seasons of a show it is of until it is done. */
@@ -120,6 +114,7 @@
     var want = art || poster;
     if (want === img.getAttribute('data-of')) return;
     img.setAttribute('data-of', want);
+    if (pic) core.standIn(img.parentNode, item, want);
     img.removeAttribute('data-broken');
     img.removeAttribute('data-next-src');
     if (art && poster) img.setAttribute('data-next-src', poster);
@@ -538,15 +533,15 @@
     link.setAttribute('href', core.safePath(item.href));
     link.setAttribute('data-title-ref', item.ref);
     link.setAttribute('data-kind', item.kind === 'movie' ? 'movie' : 'show');
-    var poster = link.appendChild(el('span', 'watch-card__poster'));
+    var poster = link.appendChild(core.posterBox(item));
     var src = core.safePath(item.poster_url);
     if (src) {
       var img = poster.appendChild(el('img', 'is-loaded'));
-      img.setAttribute('src', src);
+      core.cardPoster(img, src);
       img.setAttribute('alt', '');
       img.setAttribute('data-broken-on-error', '');
     }
-    poster.appendChild(el('span', 'watch-card__title', item.title));
+    poster.appendChild(core.posterTitle(item.title));
     poster.appendChild(el('span', 'watch-badge watch-badge--new', 'New'));
     link.appendChild(el('span', 'watch-card__sub', item.kind === 'movie' ? 'Movie' : 'TV'));
     core.addMarks(card, poster, item);
@@ -651,14 +646,6 @@
     line: function (item) { return says(item).join(''); },
     ref: refOf,
     href: hrefOf,
-    /* A card's top as the row draws it, for the grid; paint() draws it anew. */
-    card: function (item) {
-      var node = build(item);
-      paint(node, item, false);
-      return node;
-    },
-    paint: paint,
-    items: function () { return last ? last.items : []; }
   };
   window.MM.downloading.subscribe(draw);
   starting = false;

@@ -12,6 +12,9 @@
  *   importing(state, percent)   all of it is in and the import is all that is
  *                  left, which every page says as "Importing", with no time left.
  *
+ *   label[state]   what every page calls a download in that state.
+ *   left(minutes)  "<1m left", "20 min left", "1 h 5 min left".
+ *
  * lost: mediaman itself has stopped answering, and the rest is as it last was;
  * signedOut: because nobody is signed in any more.
  */
@@ -50,7 +53,7 @@
 
   function busy() {
     var sum = state.summary;
-    return sum.active > 0 || sum.ready > 0 || Date.now() < eagerUntil ||
+    return sum.active > 0 || Date.now() < eagerUntil ||
       state.items.some(function (item) { return item.state === 'queued'; });
   }
 
@@ -175,6 +178,14 @@
     now: now,
     hear: hear,
     lose: function () { lose(); },
+    label: {
+      needs_attention: 'Needs attention',
+      finding_copy: 'Finding another copy',
+      searching: 'Looking for a copy',
+      stuck: 'Looking for a copy',
+      queued: 'Queued'
+    },
+    left: function (minutes) { return minutes < 1 ? '<1m left' : window.MM.dom.minutes(minutes) + ' left'; },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }
   };
 })();

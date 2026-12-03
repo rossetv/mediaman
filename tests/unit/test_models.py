@@ -160,6 +160,11 @@ class TestSettingsUpdate:
         with pytest.raises(ValidationError):
             SettingsUpdate(scan_timezone="")
 
+    @pytest.mark.parametrize("name", ["a" * 300, "/etc/localtime", "../UTC"])
+    def test_timezone_the_system_cannot_look_up_is_rejected(self, name):
+        with pytest.raises(ValidationError):
+            SettingsUpdate(scan_timezone=name)
+
     def test_crlf_in_timezone_rejected(self):
         with pytest.raises(ValidationError):
             SettingsUpdate(scan_timezone="Europe/London\nevil")

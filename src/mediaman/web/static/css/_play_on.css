@@ -1,5 +1,6 @@
 /* PLAY ON — the sheet that lists where a title can play: a menu by its button, below 700 px a
-   sheet at the bottom. watch/play-on.js builds and places it. */
+   sheet at the bottom; or, on the TV remote, a card grown out of its pill (tv-remote.js places it).
+   watch/play-on.js builds it. */
 
 .play-on-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 
@@ -58,14 +59,18 @@
 .play-on__head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding-left: 12px; font-size: 15px; font-weight: 600; }
 .play-on__head > span { flex: 1; min-width: 0; }
 .play-on__head button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 15px; color: var(--t2); transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
-.play-on__head button:hover { color: var(--t1); background: var(--hair); }
+@media (hover: hover) {
+  .play-on__head button:hover { color: var(--t1); background: var(--hair); }
+}
 .play-on__head button:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .play-on__head .play-on__back { margin-left: -12px; }
 
 .play-on__list { margin: 0; padding: 0; list-style: none; }
 .play-on__row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px; border-radius: var(--r-sm); text-align: left; transition: background var(--dur-fast) var(--ease-out); }
-.play-on__row:hover,
 .play-on__row:focus-visible { background: var(--hair-strong); }
+@media (hover: hover) {
+  .play-on__row:hover { background: var(--hair-strong); }
+}
 .play-on__row:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .play-on__row:active { background: var(--rgba-overlay-lg); }
 .play-on__icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-md); background: var(--s3); color: var(--t2); }
@@ -129,6 +134,8 @@
 .play-on__ok .ico { font-size: 20px; color: var(--success); }
 
 @media (max-width: 699.98px) {
+  /* As the other sheets of a phone: up from the foot by its whole height, and solid, so that what is
+     under its foot (the player's controls) never reads through. */
   .play-on {
     inset: auto 0 0;
     width: 100%;
@@ -138,7 +145,12 @@
     padding: 8px max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     border-bottom-width: 0;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
+  .play-on[open] { animation: play-on-up var(--dur-slow) var(--ease-push); }
+  .play-on:popover-open { animation: play-on-down var(--dur) var(--ease-exit) forwards; }
   .play-on::before { content: ''; display: block; width: 36px; height: 4px; margin: 4px auto; border-radius: var(--r-pill); background: var(--hair-strong); }
   /* A plain dim, so the sheet's glass has the page to show. */
   .play-on::backdrop { background: var(--g-dim); animation: play-on-dim var(--dur) var(--ease-out); }
@@ -153,6 +165,14 @@
     backdrop-filter: none;
   }
 }
+@keyframes play-on-up { from { transform: translateY(100%); } }
+@keyframes play-on-down { to { transform: translateY(100%); } }
+/* On the TV remote: a card out of its pill, with no handle; tv-remote.js places it and moves it, and
+   shows it as it goes back into its pill. */
+.tv-rem .play-on { right: auto; max-width: none; padding: 6px; border-bottom-width: 1px; border-radius: 20px; }
+.tv-rem .play-on[open] { animation: none; }
+.tv-rem .play-on::before { content: none; }
+.tv-rem .play-on.is-leaving { display: block; }
 /* A phone held sideways: tighter, so that a question under a row fits without scrolling. */
 @media (min-width: 700px) and (max-height: 500px) {
   .play-on__row { min-height: 44px; padding-block: 2px; }
@@ -162,6 +182,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .play-on,
+  .play-on[open],
   .play-on::backdrop,
   .play-on__say.is-new,
   .play-on__text small.is-new { animation: none; }

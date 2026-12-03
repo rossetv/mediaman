@@ -84,37 +84,21 @@ def disk_usage_allowed_roots() -> list[Path]:
 def resolve_safe_readonly_path(raw: str, roots: list[Path]) -> Path | None:
     """Resolve *raw* and verify it is safe to **stat** (read-only callers only).
 
-    Named ``…_readonly_path`` to make the scope explicit at every call site:
-    this helper resolves with a per-component ``is_symlink``-then-``resolve``
-    walk that carries a small, accepted TOCTOU window (see below) which is
-    tolerable only because the sole caller — the disk-usage endpoint — merely
-    *stats* the result. A **destructive** caller must NOT use this; deletion
-    paths resolve roots through the fd-based ``O_NOFOLLOW`` validation in
-    ``mediaman.services.infra.storage._delete_roots`` instead, which closes
-    the window this function leaves open.
+    Only for callers that merely *stat* the result (the disk-usage endpoint): the
+    per-component ``is_symlink``-then-``resolve`` walk leaves a small TOCTOU
+    window. A **destructive** caller must NOT use this; deletion resolves roots
+    through the fd-based ``O_NOFOLLOW`` validation in
+    ``mediaman.services.infra.storage._delete_roots``, which closes it.
 
-    Returns the resolved ``Path`` if it sits within one of
-    *roots*, or ``None`` if:
+    Returns the resolved ``Path``, or ``None`` if:
 
     * *raw* cannot be parsed as a path.
-    * Any component in the chain is a symlink (symlink traversal is
-      blocked entirely rather than followed).
+    * Any component in the chain is a symlink (blocked, not followed).
     * The resolved path is not a descendant of any allowed root.
 
-    Note on the per-component symlink walk: there is a small TOCTOU
-    window between the per-component ``is_symlink`` check and the
-    final ``resolve()`` — an attacker who can rename a directory into
-    a symlink between the two syscalls could in theory bypass the
-    component check. The risk is bounded by the strict-descendant
-    check at the end (the resolved path must still sit inside a
-    configured root, so any swap would have to land *inside* that
-    root to be useful), and this helper is only called from the
-    disk-usage endpoint which is read-only — the worst-case failure
-    is reading stat data from an unintended path within a configured
-    root, not arbitrary file disclosure. For a destructive operation
-    we'd need the fd-based ``O_NOFOLLOW`` pattern used by
-    ``mediaman.services.infra.storage``, but the read-only
-    nature of this caller makes the upgrade a non-priority.
+    A swap inside the TOCTOU window must still land inside a configured root, so
+    the worst case is stat data from another path under that root, not
+    arbitrary file disclosure.
     """
     try:
         candidate = Path(raw)

@@ -11,7 +11,8 @@ from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 QUALITIES = [
-    "AutomaticConverted, smoother on weak Wi-Fi",
+    # A word joiner after the hyphen: "Wi-Fi" never breaks across two lines.
+    "AutomaticConverted, smoother on weak Wi-\u2060Fi",
     "1080p8 Mbps",
     "720p4 Mbps",
     "480p1.5 Mbps",
@@ -31,6 +32,7 @@ def _pick(how: str):
     [
         ("plain", "OriginalAs it is, where the TV plays it"),
         ("converted", "OriginalPlays as Automatic on this TV"),
+        ("unlevelled", "OriginalCan’t level its sound: turn off Reduce loud sounds"),
     ],
 )
 def test_the_panel_offers_the_remotes_qualities_and_sends_the_one_picked(how, original) -> None:

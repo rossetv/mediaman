@@ -224,3 +224,8 @@ def test_what_waits_for_the_photo_flying_home_is_told_once_it_lands() -> None:
 
 def test_the_person_page_is_told_when_the_photo_lands_and_at_once_where_none_flies() -> None:
     assert _run("landing") == {"flies": [False, True], "still": [True, True]}
+
+
+def test_a_known_for_title_with_no_poster_stands_in_with_its_tint_and_kind() -> None:
+    # Undertow has its poster; Low Water, a show, has none.
+    assert _run("rest")["full"]["standIns"] == [[True, False, False], [True, True, True]]

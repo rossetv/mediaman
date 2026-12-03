@@ -41,6 +41,22 @@
 </div>
 {%- endmacro %}
 
+{# Which of six tints a title's stand-in takes, the same as watch/core.js's tint(): a hash of its
+   letters, so it keeps one tint wherever it is drawn. #}
+{% macro tint(title) -%}
+  {%- set letters = " 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" -%}
+  {%- set hash = namespace(h=0) -%}
+  {%- for c in (title or "") %}{% set hash.h = (hash.h * 31 + letters.find(c) + 2) % 9973 %}{% endfor -%}
+  {{ hash.h % 6 }}
+{%- endmacro %}
+
+{# " data-tv" for a show, by its kind, its ref or its library media type: the same rule as
+   watch/core.js's isTv(). #}
+{% macro tv_mark(item) -%}
+  {%- if item.kind in ("show", "season", "episode") or (item.ref or title_ref(item)|string).startswith(("show-", "tmdb-tv-"))
+     or item.media_type in ("tv", "show", "series", "season", "tv_season", "anime_season") %} data-tv{% endif -%}
+{%- endmacro %}
+
 {# The title id a library card's detail opens with: movie-<key> or show-<key>,
    from its /watch/movie or /watch/show link. A card that plays (Continue
    watching) has none. #}
@@ -107,11 +123,11 @@
 {%- set mark = item.mark_kind ~ "/" ~ item.mark_key if item.mark_key else item.tmdb_ref -%}
 {%- if mark or item.admin -%}
 {%- set kind = item.mark_kind if item.mark_key else "show" if (mark or "").startswith("tmdb-tv-") else "movie" -%}
-<div class="card-tools" role="toolbar" aria-label="{{ item.title }}">
-  {%- if item.tmdb_ref %}<button type="button" class="card-tool card-tool--thumb{% if item.level %} {{ 'is-up' if item.level > 0 else 'is-down' }}{{ ' is-double' if item.level in (2, -2) }}{% endif %}" data-card-rate aria-expanded="false" aria-label="Rate {{ item.title }}{% if item.level %}: {{ {2: 'I love it', 1: 'I like it', -1: 'Not for me', -2: 'Strong no'}[item.level] }}{% endif %}">{{ thumb(item.level or 1, item.level, cuts) }}</button>{% endif %}
-  {%- if mark %}<button type="button" class="card-tool card-tool--eye"{% if item.tmdb_ref %} tabindex="-1"{% endif %} data-mark-toggle="{{ mark }}" aria-pressed="{{ 'true' if item.watched else 'false' }}" aria-label="Mark {{ kind ~ ' ' if kind != 'movie' else '' }}as watched" title="Mark as {{ 'not ' if item.watched else '' }}watched">{{ icon("i-eye") }}</button>{% endif %}
-  {%- if item.admin %}<button type="button" class="card-tool card-tool--more"{% if mark %} tabindex="-1"{% endif %} data-watch-more aria-haspopup="menu" aria-expanded="false" aria-label="More for {{ item.title }}">{{ icon("i-ellipsis") }}</button>{% endif %}
-  {%- if item.dismiss_ref %}<button type="button" class="card-tool card-tool--x"{% if mark %} tabindex="-1"{% endif %} data-watch-dismiss="{{ item.dismiss_ref }}" data-mark-name="{{ item.title }}" aria-label="Dismiss {{ item.title }} from Continue watching" title="Dismiss">{{ icon("i-xmark") }}</button>{% endif -%}
+<div class="card-tools{% if item.tmdb_ref %} has-thumb{% endif %}" role="toolbar" aria-label="{{ item.title }}">
+  {%- if item.dismiss_ref %}<button type="button" class="card-tool card-tool--x" data-watch-dismiss="{{ item.dismiss_ref }}" data-mark-name="{{ item.title }}" aria-label="Dismiss {{ item.title }} from Continue watching" title="Dismiss">{{ icon("i-xmark") }}</button>{% endif %}
+  {%- if item.admin %}<button type="button" class="card-tool card-tool--more"{% if item.dismiss_ref %} tabindex="-1"{% endif %} data-watch-more aria-haspopup="menu" aria-expanded="false" aria-label="More for {{ item.title }}">{{ icon("i-ellipsis") }}</button>{% endif %}
+  {%- if mark %}<button type="button" class="card-tool card-tool--eye"{% if item.dismiss_ref or item.admin %} tabindex="-1"{% endif %} data-mark-toggle="{{ mark }}" aria-pressed="{{ 'true' if item.watched else 'false' }}" aria-label="Mark {{ kind ~ ' ' if kind != 'movie' else '' }}as watched" title="Mark as {{ 'not ' if item.watched else '' }}watched">{{ icon("i-eye") }}</button>{% endif %}
+  {%- if item.tmdb_ref %}<button type="button" class="card-tool card-tool--thumb{% if item.level %} {{ 'is-up' if item.level > 0 else 'is-down' }}{{ ' is-double' if item.level in (2, -2) }}{% endif %}" tabindex="-1" data-card-rate aria-expanded="false" aria-label="Rate {{ item.title }}{% if item.level %}: {{ {2: 'I love it', 1: 'I like it', -1: 'Not for me', -2: 'Strong no'}[item.level] }}{% endif -%}">{{ thumb(item.level or 1, item.level, cuts) }}</button>{% endif -%}
 </div>
 {%- endif -%}
 {%- endmacro %}
@@ -150,13 +166,15 @@
    keep id. #}
 {% macro card(item, keep=false, cuts=none) -%}
 {%- set tools_shown = [item.tmdb_ref, item.mark_key or item.tmdb_ref, item.admin, item.dismiss_ref]|select|list|length -%}
-<article class="watch-card{% if item.mark_key or item.tmdb_ref or item.admin %} has-tools{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}" {% if item.leaving_id %}data-leaving-id="{{ item.leaving_id }}" data-leaving-seasons="{{ (item.leaving_seasons or [])|tojson|forceescape }}"{% else %}data-keep-id="{{ item.keep_id or '' }}"{% endif %}{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
+<article class="watch-card{% if item.mark_key or item.tmdb_ref or item.admin %} has-tools{% if tools_shown > 1 and not item.tmdb_ref %} has-tool-row{% endif %}{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}" {% if item.leaving_id %}data-leaving-id="{{ item.leaving_id }}" data-leaving-seasons="{{ (item.leaving_seasons or [])|tojson|forceescape }}"{% else %}data-keep-id="{{ item.keep_id or '' }}"{% endif %}{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
   {% set ref = title_ref(item) %}
   <a class="watch-card__link"{% if item.href %} href="{{ item.href }}"{% else %} tabindex="0"{% endif %}{% if ref %} data-title-ref="{{ ref }}"{% endif %}>
-    <span class="watch-card__poster">
-      {% if item.poster_url %}<img src="{{ item.poster_url }}" alt="" loading="lazy" data-broken-on-error>{% endif %}
+    {#- With no picture, or one that fails, the poster is a gradient in its title's tint, with a glyph of its kind. #}
+    <span class="watch-card__poster" data-tint="{{ tint(item.title) }}"{{ tv_mark(item) }}{% if not item.poster_url %} data-noart{% endif %}>
+      {%- if item.poster_url %}{% set sized = item.poster_url.startswith('/api/poster/') and '?' not in item.poster_url %}
+      <img src="{{ item.poster_url }}{{ '?w=200' if sized }}"{% if sized %} srcset="{{ item.poster_url }}?w=200 1x, {{ item.poster_url }}?w=480 2x"{% endif %} alt="" loading="lazy" decoding="async" data-broken-on-error>{% endif %}
       {{ scores(item) }}
-      <span class="watch-card__title">{{ item.title }}</span>
+      <span class="watch-card__title">{% for word in item.title.split() %}{% if not loop.first %} {% endif %}<span class="watch-card__word">{{ word }}</span>{% endfor %}</span>
       {% if item.leaving_days is not none %}{{ leaving_badge(item.leaving_days, item.leaving_season) }}{% endif %}
       {{ state_badge(item) }}
       {% if item.watched %}{{ watched_badge() }}{% endif %}
@@ -174,7 +192,7 @@
 {% macro error_state(error, is_admin=false) -%}
 <section class="watch-state" role="status">
   {% if error == "not_set_up" %}
-  <h1 class="watch-state__title">Plex isn't set up yet.</h1>
+  <h1 class="watch-state__title">Plex isn’t set up yet.</h1>
   {% if is_admin %}
   <p class="watch-state__text">Connect it in Settings to start watching.</p>
   <a class="btn btn--lg watch-btn--play" href="/settings">Open Settings</a>
@@ -182,7 +200,7 @@
   <p class="watch-state__text">Ask whoever runs mediaman to set it up.</p>
   {% endif %}
   {% else %}
-  <h1 class="watch-state__title">Can't reach Plex right now.</h1>
+  <h1 class="watch-state__title">Can’t reach Plex right now.</h1>
   <p class="watch-state__text">Check back in a moment.</p>
   <button type="button" class="btn btn--lg watch-btn--play" data-watch-retry>Try again</button>
   {% endif %}

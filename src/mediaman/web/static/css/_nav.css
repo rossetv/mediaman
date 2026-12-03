@@ -2,6 +2,8 @@
 :root { --nav-h: calc(72px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 699.98px) { :root { --nav-h: calc(64px + env(safe-area-inset-top, 0px)); } }
 
+/* The islands' fill: a colour, so that it can move from glass to solid as one (under a sheet). */
+@property --isle { syntax: "<color>"; inherits: true; initial-value: transparent; }
 /* The bar draws no row of its own: islands of glass float over the top of the page, a picture
    runs up under them, and what scrolls passes between them. */
 .nav-glass {
@@ -17,6 +19,8 @@
   align-items: center;
   gap: 16px;
   padding: env(safe-area-inset-top, 0px) var(--pad) 0;
+  /* Nothing in it, an island's swell at the screen's edge among them, makes the page wider. */
+  overflow-x: clip;
   pointer-events: none;
 }
 .nav-glass > * { pointer-events: auto; }
@@ -91,6 +95,8 @@
   transition: box-shadow var(--dur-slow) var(--ease-out);
 }
 .nav-glass:not(.is-scrolled) .brand::before { box-shadow: var(--g-inset); }
+/* Where the browser put the page back, until the person moves it (nav.js): no fade in or out. */
+.nav-glass.is-still .brand::before { transition: none; }
 /* The name's blue is lifted on its glass: the brand's own blue is under 3:1 there over a white page. */
 .nav-glass .brand .wm-man { stroke: var(--g-accent-text); }
 /* Inside the island, on its glass, as the profile button's is: outside it the ring lies on the page. */
@@ -135,12 +141,19 @@
   border-radius: var(--r-pill);
 }
 .nav-end .space-meter { min-height: 44px; margin-left: 1px; }
-/* The search field stops short of the island, but eases to its place on a spring after the island
-   has grown, as when the download chip comes: the island stays over a field that is not open, so
-   the meter is never covered. The open field spreads over it on purpose (_watch_search.css). */
+/* The island stays over the bar's end, the meter in it, however the field opens: the field stops short
+   of it and eases to its place on a spring after the island has grown, as when the download chip
+   comes. */
 .wbar:not(:has(> .watch-search:is(.is-open, .is-focus))) > .nav-end { position: relative; z-index: 2; }
+/* Where the field stands, and how wide it opens: its right edge keeps the bar's gap from the island
+   (--r is the island's edge less 2px), the field narrowing round its middle where the island
+   would reach it. Never narrower than it stands shut. */
 @media (min-width: 1100px) {
-  .nav-glass.wbar .watch-search { left: clamp(var(--l) + var(--wshut) / 2, 50%, var(--r) - 8px - var(--wshut) / 2); }
+  .nav-glass.wbar {
+    --wmid: clamp(var(--l) + var(--wshut) / 2, var(--w) / 2, var(--r) - 8px - var(--wshut) / 2);
+    --wopen: max(var(--wshut), min(640px, var(--w) - 420px, 2 * (var(--r) - 6px - var(--wmid))));
+  }
+  .nav-glass.wbar .watch-search { left: var(--wmid); }
 }
 
 /* Profile button: avatar, name and a chevron at the end of the bar. Below 900px
@@ -170,28 +183,28 @@
 .profile-btn > .ico { font-size: 10px; transition: transform var(--dur) var(--ease-out); }
 .profile-btn[aria-expanded="true"] > .ico { transform: rotate(180deg); }
 
-/* A lit pill grows out to the island's edge round the profile button and the storage meter under
-   a pointer, as the search field grows (on Watch, on its spring: _watch_space.css). It grows by a
-   transform, so nothing beside it moves. */
+/* The item lit at the island's end, inside its edge: under a pointer, the keyboard or a press, and
+   while what it opens lies below the bar (not a phone's sheet, nor the pane Watch opens over it).
+   The island swells round it as it lights (core/swell.js). */
 .profile-btn::before,
-.space-meter::before {
+.space-meter::before,
+.dl-chip::before {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -1px -1px -1px -2px;
+  inset: 0;
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--t1) 9%, transparent);
-  border: 1px solid color-mix(in srgb, var(--t1) 12%, transparent);
-  border-top-color: color-mix(in srgb, var(--t1) 22%, transparent);
+  background: radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--t1) 13%, transparent), transparent 75%), color-mix(in srgb, var(--t1) 6%, transparent);
   opacity: 0;
-  transform: scale(.9, .82);
   pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+  transition: opacity var(--dur) var(--ease-out);
 }
-.profile-btn[aria-expanded="true"]::before,
 .profile-btn:active::before,
-.space-meter[aria-expanded="true"]::before,
-.space-meter:active::before { opacity: 1; transform: none; }
+.space-meter:active::before { opacity: 1; }
+@media (min-width: 700px) {
+  .nav-glass:not(.wbar) .profile-btn[aria-expanded="true"]::before,
+  .space-meter[aria-expanded="true"]::before { opacity: 1; }
+}
 .profile-ava { transition: transform var(--dur-slow) var(--ease-out); }
 @media (hover: hover) {
   .profile-btn:hover { color: var(--t1); }
@@ -200,7 +213,7 @@
   .profile-btn:hover::before,
   .profile-btn:focus-visible::before,
   .space-meter:hover::before,
-  .space-meter:focus-visible::before { opacity: 1; transform: none; }
+  .space-meter:focus-visible::before { opacity: 1; }
   /* The picture's edge lit. */
   .profile-btn:hover .avatar { outline-color: color-mix(in srgb, var(--t1) 45%, transparent); }
   /* The picture comes forward; the chevron points down. */
@@ -212,7 +225,6 @@
 .profile-btn[aria-expanded="true"] .avatar { outline-color: var(--t1); }
 @media (max-width: 899.98px) {
   .profile-btn { padding: 0; }
-  .profile-btn::before { inset: -1px; }
   .profile-btn-name,
   .profile-btn > .ico { display: none; }
   .profile-btn:focus-visible .profile-ava { transform: none; }
@@ -262,8 +274,9 @@
   flex: none;
   width: 0;
   margin-left: -4px;
-  overflow: hidden;
-  border-radius: var(--r-pill);
+  /* Cut to its width while it opens, never above or below, where the chip's lens passes the
+     island's edge; once open, not at all. */
+  clip-path: inset(-24px 0);
   opacity: 0;
   visibility: hidden;
   transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
@@ -271,11 +284,15 @@
 }
 .dl-chip-slot.is-on {
   margin-left: 0;
+  clip-path: inset(-24px -24px);
   opacity: 1;
   visibility: visible;
   transition: width var(--dur) var(--ease-out), margin var(--dur) var(--ease-out),
-              opacity var(--dur) var(--ease-out);
+              opacity var(--dur) var(--ease-out), clip-path 0s linear var(--dur);
 }
+/* Drawn open by the server, before nav.js has put a pixel width on it: as wide as the chip from the
+   first frame, so the bar does not shift when the script arrives. */
+.dl-chip-slot.is-on:not([style]) { width: auto; }
 .dl-chip {
   position: relative;
   isolation: isolate;
@@ -294,30 +311,16 @@
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.dl-chip::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--t1) 9%, transparent);
-  border: 1px solid color-mix(in srgb, var(--t1) 12%, transparent);
-  border-top-color: color-mix(in srgb, var(--t1) 22%, transparent);
-  opacity: 0;
-  transform: scale(.9, .82);
-  pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out);
-}
 .dl-chip[aria-expanded="true"],
 .dl-chip.is-ready { color: var(--t1); }
-.dl-chip[aria-expanded="true"]::before,
-.dl-chip:active::before { opacity: 1; transform: none; }
+.dl-chip:active::before { opacity: 1; }
+@media (min-width: 700px) { .dl-chip[aria-expanded="true"]::before { opacity: 1; } }
 .dl-chip:active { transform: scale(.97); }
 .dl-chip:focus-visible { outline-offset: -2px; border-radius: var(--r-pill); }
 @media (hover: hover) {
   .dl-chip:hover { color: var(--t1); }
   .dl-chip:hover::before,
-  .dl-chip:focus-visible::before { opacity: 1; transform: none; }
+  .dl-chip:focus-visible::before { opacity: 1; }
 }
 .dl-chip__icon { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
 .dl-chip.is-ready .dl-chip__icon { display: none; }
@@ -411,9 +414,8 @@
   max-height: calc(100vh - var(--nav-h) - 16px);
   max-height: calc(100dvh - var(--nav-h) - 16px);
   opacity: 0;
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
+  /* Solid: where blur is weak or missing, the page's words read through a tint. */
+  background: var(--g-opaque);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: var(--r-lg);
@@ -470,8 +472,8 @@
   transition: background var(--dur-fast) var(--ease-out);
 }
 .dl-pop__item.is-coming { align-items: center; }
-a.dl-pop__item:hover,
 a.dl-pop__item:focus-visible { background: var(--s3); }
+@media (hover: hover) { a.dl-pop__item:hover { background: var(--s3); } }
 .dl-pop__item:focus-visible { outline-offset: -2px; }
 .dl-pop__poster { flex: none; width: 36px; height: 54px; overflow: hidden; border-radius: 5px; background: var(--s3); }
 .dl-pop__item.is-coming .dl-pop__poster { width: 30px; height: 45px; margin: 0 3px; }
@@ -486,6 +488,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 .dl-pop__line { font-size: 13px; line-height: 1.4; color: var(--t2); font-variant-numeric: tabular-nums; }
 .dl-pop__line.is-looking { color: var(--g-warning-text); }
 .dl-pop__line.is-alert { color: var(--danger-text); }
+.dl-pop__line.is-ready { color: color-mix(in srgb, var(--success) 50%, var(--t1)); }
 .dl-pop__hint,
 .dl-pop__who { font-size: 12px; line-height: 1.45; color: var(--t3); }
 .dl-pop__who { display: flex; align-items: center; gap: 7px; }
@@ -500,25 +503,54 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   animation: dl-pop-run 1.8s linear infinite;
 }
 @keyframes dl-pop-run { from { background-position: -100% 0; } to { background-position: 200% 0; } }
-.dl-pop__acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 12px 8px 60px; }
+/* A row's controls are round icons at its end, over the room its link leaves them, so the link's
+   light runs under them. */
+.dl-pop__row { position: relative; }
+.dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 56px; }
+.dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 96px; }
+.dl-pop__acts { position: absolute; top: 50%; right: 12px; display: flex; gap: 6px; transform: translateY(-50%); }
 .dl-pop__act {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  min-height: 32px;
-  padding: 0 14px 0 12px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
   border-radius: var(--r-pill);
-  background: var(--s3);
+  background: color-mix(in srgb, var(--t1) 9%, transparent);
   font-size: 13px;
   font-weight: 600;
-  color: var(--t1);
-  transition: background var(--dur-fast) var(--ease-out);
+  color: var(--t2);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.dl-pop__act > .ico { font-size: 11px; }
-.dl-pop__act:hover { background: var(--s4); }
-.dl-pop__act.is-danger { background: var(--rgba-danger-bg); color: var(--danger-text); }
-.dl-pop__act.is-danger:hover { background: var(--rgba-danger-bg-hover); }
-.dl-pop__act:active { transform: scale(.97); }
+.dl-pop__act > .ico { font-size: 13px; }
+.dl-pop__act:focus-visible { background: color-mix(in srgb, var(--t1) 16%, transparent); color: var(--t1); }
+.dl-pop__act.is-abandon:focus-visible { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
+/* Play, as the Watch page's ready row and the chip draw it: white, the one thing to press. */
+.dl-pop__act.is-play,
+.dl-pop__act.is-play:focus-visible { background: var(--t1); color: #000; }
+.dl-pop__act.is-play > .ico { margin-left: 2px; }
+@media (hover: hover) {
+  .dl-pop__act:hover { background: color-mix(in srgb, var(--t1) 16%, transparent); color: var(--t1); }
+  .dl-pop__act.is-abandon:hover { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
+  .dl-pop__act.is-play:hover { background: color-mix(in srgb, var(--t1) 82%, transparent); color: #000; }
+}
+.dl-pop__act:focus-visible { outline-offset: 2px; }
+.dl-pop__act:active { transform: scale(.92); }
+/* Try again, pressed once: the question, a white pill as the chip's Play, to be pressed again. */
+.dl-pop__act.is-armed,
+.dl-pop__act.is-armed:focus-visible { padding: 0 14px 0 12px; background: var(--t1); color: #000; animation: dl-pop-ask var(--dur) var(--ease-out); }
+.dl-pop__act.is-armed > .ico { font-size: 11px; }
+@keyframes dl-pop-ask { from { opacity: .4; transform: scale(.9); } }
+/* It lies over the row's end, so nothing in the row moves: the words it covers fade out under it. */
+.dl-pop__row:has(.dl-pop__act.is-armed) .dl-pop__text {
+  -webkit-mask-image: linear-gradient(to left, transparent 64px, #000 88px);
+  mask-image: linear-gradient(to left, transparent 64px, #000 88px);
+}
+/* A finger's reach on a touch screen wider than a phone, without the icon growing. */
+@media (pointer: coarse) { .dl-pop__act::after { content: ""; position: absolute; inset: -5px; } }
 .dl-pop__note { margin: 8px 12px; font-size: 13px; line-height: 1.4; color: var(--g-warning-text); }
 .dl-pop__note.is-quiet { color: var(--t3); }
 .dl-pop__empty { display: flex; align-items: center; gap: 14px; margin: 8px 4px 4px; padding: 14px 16px; border-radius: var(--r-md); background: color-mix(in srgb, var(--t1) 6%, transparent); }
@@ -596,18 +628,21 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 }
 .profile-item > .ico { font-size: 15px; flex-shrink: 0; }
 #profile-ready > .ico { color: var(--success); }
-.profile-item:hover,
 .profile-item:active,
 .profile-item:focus-visible { color: var(--t1); background: var(--s3); }
+@media (hover: hover) {
+  .profile-item:hover { color: var(--t1); background: var(--s3); }
+}
 .profile-item:focus-visible { outline-offset: -2px; border-radius: var(--r-sm); }
 .profile-item[aria-current] { color: var(--t1); background: var(--s4); }
 .profile-item--danger,
-.profile-item--danger:hover,
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { color: var(--danger-text); }
-.profile-item--danger:hover,
 .profile-item--danger:active,
 .profile-item--danger:focus-visible { background: var(--rgba-danger-bg); }
+@media (hover: hover) {
+  .profile-item--danger:hover { color: var(--danger-text); background: var(--rgba-danger-bg); }
+}
 
 /* Phones: a bottom sheet over a dimmed page. */
 @media (max-width: 699.98px) {
@@ -683,17 +718,19 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     justify-content: center;
     transform: none;
     padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
-    transition: background-color var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+    transition: background-color var(--dur-slow) var(--ease-exit), visibility 0s linear var(--dur-slow);
   }
   .dl-pop[open] { background-color: var(--g-dim); transition: background-color var(--dur) var(--ease-out); }
+  /* The sheet slides from the foot and back, as the Profile and Storage sheets do; it does not fade. */
   .dl-pop__panel {
     width: 100%;
     max-width: 520px;
     max-height: calc(100dvh - 24px);
-    transform: translateY(24px);
-    transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+    opacity: 1;
+    transform: translateY(calc(100% + 8px));
+    transition: transform var(--dur-slow) var(--ease-exit);
   }
-  .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+  .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur-slow) var(--ease-out); }
   .dl-pop__head { padding: 16px 12px 6px 20px; }
   .dl-pop__title { font-size: 20px; }
   .dl-pop__sub { font-size: 13px; }
@@ -704,7 +741,10 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__line { font-size: 14px; }
   .dl-pop__hint,
   .dl-pop__who { font-size: 13px; }
-  .dl-pop__act { min-height: 44px; font-size: 14px; }
+  .dl-pop__row:has(> .dl-pop__acts) > .dl-pop__item { padding-right: 64px; }
+  .dl-pop__row:has(> .dl-pop__acts > .dl-pop__act + .dl-pop__act) > .dl-pop__item { padding-right: 114px; }
+  .dl-pop__act { min-width: 44px; height: 44px; font-size: 14px; }
+  .dl-pop__act > .ico { font-size: 15px; }
   /* Ready, on a phone: the tick alone, its words in its label and the toast. A phone has no room
      for the meter's bar and figure beside it, so the figure stays, whole, and the bar gives way. */
   .dl-chip__say,
@@ -729,7 +769,6 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
   .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
   .dl-chip,
-  .dl-chip::before,
   .dl-chip:active,
   .dl-pop,
   .dl-pop[open],
@@ -742,18 +781,19 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip__dot,
   .dl-pop__bar > i { transition: none; }
   .dl-pop__act:active { transform: none; }
+  .dl-pop__act.is-armed { animation: none; }
   .nav-glass .brand { transition: none; }
-  .nav-back:hover > .ico { transform: none; }
-  /* The pill still lights, but nothing grows. */
-  .profile-btn::before,
-  .space-meter::before,
-  .profile-btn:hover .profile-ava,
-  .profile-btn:focus-visible .profile-ava,
-  .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
+  /* The item still lights, but nothing grows. */
+  .profile-btn:focus-visible .profile-ava { transform: none; }
   .profile-menu,
   .profile-panel,
   .dl-pop__panel { transform: none; }
   .avatar--pic img.is-new { animation: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .nav-back:hover > .ico,
+  .profile-btn:hover .profile-ava,
+  .profile-btn:hover:not([aria-expanded="true"]) > .ico { transform: none; }
 }
 
 /* Forced colours drop the backgrounds that mark the current page. */
@@ -770,6 +810,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop__bar > i,
   .dl-pop__bar.is-importing > i { background: Highlight; forced-color-adjust: none; }
   .dl-pop__act { border: 1px solid ButtonText; }
+  .dl-pop__act.is-armed { border-color: Highlight; }
 }
 
 /* Where glass cannot be drawn, or is not wanted, the glass tokens turn solid (_tokens.css). */
@@ -808,10 +849,14 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   background: var(--t1);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.ui-toast--ready .ui-toast__action:hover,
 .ui-toast--ready .ui-toast__action:active { background: none; color: #000; }
-.ui-toast--ready .ui-toast__action:hover::before,
+@media (hover: hover) {
+  .ui-toast--ready .ui-toast__action:hover { background: none; color: #000; }
+}
 .ui-toast--ready .ui-toast__action:active::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+@media (hover: hover) {
+  .ui-toast--ready .ui-toast__action:hover::before { background: color-mix(in srgb, var(--t1) 82%, transparent); }
+}
 .ui-toast--ready .ui-toast__action > .ico { font-size: 10px; }
 .ui-toast__close {
   flex: none;
@@ -825,8 +870,10 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   color: var(--t2);
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.ui-toast__close:hover,
 .ui-toast__close:active { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .ui-toast__close:hover { background: var(--s4); color: var(--t1); }
+}
 @media (pointer: coarse), (max-width: 600px) {
   .ui-toast__close { width: 44px; height: 44px; margin-block: -12px; }
   .ui-toast--ready .ui-toast__action { min-height: 44px; margin-block: -12px; }
@@ -835,6 +882,27 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 /* Phones: the brand, then round islands to press. */
 @media (max-width: 699.98px) {
   .nav-glass { gap: 8px; }
+  /* Once the page moves, what scrolls passes close under the islands' words: the whole bar turns
+     solid, so no heading reads through between or behind them, even blurred; at the top it is
+     clear again. It is drawn by a layer of its own, as the bar itself holds what is fixed in it,
+     and takes the islands' blur, calmed with theirs. */
+  .nav-glass::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: var(--isle-blur);
+    backdrop-filter: var(--isle-blur);
+    border-bottom: 1px solid var(--g-edge);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease-out);
+  }
+  .nav-glass.is-scrolled::before { opacity: 1; }
+  .nav-glass.is-still::before { transition: none; }
+  /* Its field does not grow here, so its fill alone moves. */
+  .nav-glass.wbar .watch-search::before { transition: background-color var(--dur-slow) var(--ease-out); }
   .nav-glass .brand { font-size: 20px; }
   .nav-back { padding: 0 18px 0 14px; font-size: 15px; }
   .nav-glass .avatar { width: 32px; height: 32px; }
@@ -860,6 +928,12 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 699.98px), (prefers-reduced-motion: reduce) and (max-height: 500px) and (pointer: coarse) {
   html.has-ttl :is(.nav-glass[inert], [inert] .nav-glass) { animation: isle-calm var(--dur) step-end forwards !important; }
+}
+/* The downloads sheet and the profile menu, over a plain dim (nav.js): the page would read through
+   the bar's glass with no blur, so it turns solid as the dim fades in, and only then drops its blur. */
+@media (max-width: 699.98px) {
+  .nav-glass { transition: --isle var(--dur) var(--ease-out); }
+  html.has-nav-sheet .nav-glass { --isle: var(--g-solid); animation: isle-calm var(--dur) step-end forwards; }
 }
 /* A phone zoomed in: the profile button, the only way to the other pages, keeps its place. The
    logo goes first, then the word beside the way back (still read out), then the meter. */
@@ -893,7 +967,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   html.is-arriving .nav-glass .brand .wm-man > path { animation: wm-draw calc(var(--dur) * 1.75) var(--dur-slow) var(--ease-out) backwards; }
   /* Late by --dur-fast, with the name, so its outline does not stand empty before what it holds. */
   html.is-arriving .nav-glass .nav-end { animation: mm-fade-in var(--dur-slow) var(--dur-fast) var(--ease-out) backwards; }
-  html.is-arriving .nav-glass .profile-ava .avatar { animation: mm-pop-in calc(var(--dur) * 1.5) var(--ease-spring, var(--ease-out)) backwards; }
+  html.is-arriving .nav-glass .profile-ava .avatar { animation: mm-pop-in calc(var(--dur) * 1.5) var(--ease-out) backwards; }
   html.is-arriving .nav-glass :is(.profile-btn-name, .profile-btn > .ico) { animation: mm-fade-in var(--dur) var(--dur-fast) var(--ease-out) backwards; }
   html.is-arriving .nav-glass .space-meter { animation: mm-fade-in var(--dur) var(--dur-fast) var(--ease-out) backwards; }
   /* The search field moves as one, but fades its glass and what is on it: glass under a fading
@@ -914,7 +988,8 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   html.is-leaving .nav-glass .watch-search { animation: mm-lift-move var(--dur-slow) calc(var(--dur) * 2.2) var(--ease-out) both; }
   html.is-leaving .nav-glass .watch-search::before,
   html.is-leaving .nav-glass .watch-search > * { animation: mm-out var(--dur-slow) calc(var(--dur) * 2.2) var(--ease-out) both; }
-  html.is-leaving .nav-glass .nav-end { animation: mm-out var(--dur-slow) calc(var(--dur) * 3.25) var(--ease-out) both; }
+  html.is-leaving .nav-glass .nav-end,
+  html.is-leaving .nav-glass::before { animation: mm-out var(--dur-slow) calc(var(--dur) * 3.25) var(--ease-out) both; }
   html.is-leaving .nav-glass .brand .wm-man > path { animation: wm-draw var(--dur-slow) calc(var(--dur) * 3) var(--ease-out) reverse both; }
   html.is-leaving .nav-glass .brand .wm-media > path { animation: wm-draw calc(var(--dur) * 1.5) calc(var(--dur) * 3.4) var(--ease-out) reverse both; }
   html.is-leaving .nav-glass .brand .wm-media > circle { animation: wm-dot calc(var(--dur) * 1.5) calc(var(--dur) * 3.4) var(--ease-out) reverse both; }

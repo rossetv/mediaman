@@ -7,11 +7,13 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const HOUR = 3600 * 1000;
@@ -140,7 +142,7 @@ function load(opts = {}) {
     removeEventListener() {},
   };
   ctx.window = ctx;
-  ctx.MM.downloading = { importing };
+  ctx.MM.downloading = { importing, label, left };
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL };
   pageApi.window = pageApi;
@@ -360,17 +362,28 @@ const scenarios = {
   },
 
   // Posters far off lose their picture and get it back near; the cards stay.
+  // With argv[3] 'own', each a library poster, which has widths to choose from.
   async farPosters() {
-    const p = loadPages(movies(...range(0, 100)), { 2: { items: [], next_page: null } });
+    const own = process.argv[3] === 'own';
+    const p = loadPages(movies(...range(0, 100)).map((m) => (own ? { ...m, poster_url: '/api/poster/1' } : m)), { 2: { items: [], next_page: null } });
     await settle();
     const scroller = scrollerOf(p, 'popular_movies');
-    const src = (i) => scroller.querySelectorAll('.watch-card')[i].querySelector('img').getAttribute('src');
+    const src = (i) => scroller.querySelectorAll('.watch-card')[i].querySelector('img').getAttribute(own ? 'srcset' : 'src');
     await scroll(scroller, 0);
     const atStart = [src(0), src(99)];
     await scroll(scroller, 99 * CARD_PX - VIEW_PX);
     const atEnd = [src(0), src(98)];
     await scroll(scroller, 0);
     return { atStart, atEnd, back: src(0), cards: scroller.querySelectorAll('.watch-card').length };
+  },
+
+  // A library poster is asked for at card size; TMDB's own are left as they come.
+  async cardPosters() {
+    const own = (ref, url) => card('tmdb-movie-' + ref, { poster_url: url });
+    const p = loadPages([own('1', '/api/poster/1'), own('2', '/api/poster/2?w=200'), card('tmdb-movie-3')], { 2: { items: [], next_page: null } });
+    await settle();
+    const scroller = scrollerOf(p, 'popular_movies');
+    return [...scroller.querySelectorAll('.watch-card')].map((c) => [c.querySelector('img').getAttribute('src'), c.querySelector('img').getAttribute('srcset')]);
   },
 
   // The picks go on to older batches from the one the row starts at, past one that is gone.
@@ -515,7 +528,7 @@ const scenarios = {
       hrefs: trending.querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('href')),
       kinds: p.doc.querySelectorAll('[data-discover-row] [data-title-ref]').map((a) => [a.getAttribute('data-title-ref'), a.getAttribute('data-kind')]),
       badges: ['movie-11', 'tmdb-movie-2', 'tmdb-tv-3', 'tmdb-movie-4'].map((r) => badgeOf(p.doc, r)),
-      hostileTitle: trending.querySelectorAll('.watch-card__title')[3].childNodes.map((n) => n.nodeType),
+      hostileTitle: trending.querySelectorAll('.watch-card__title')[3].querySelectorAll('*').filter((n) => !n.classList.contains('watch-card__word') || n.children.length).length,
       arrows: p.doc.querySelectorAll('[data-discover-row] .watch-row__viewport').map((v) => v.querySelectorAll('.watch-row__arrow').length),
     };
   },
@@ -1275,6 +1288,16 @@ const scenarios = {
   cardStop: async () => load().ctx.MMWatch.browse.card(card('movie-11', { in_library: true, mark_kind: 'movie', mark_key: '11', tmdb_ref: 'tmdb-movie-11' }))
     .querySelectorAll('.card-tool').map((b) => b.getAttribute('tabindex')),
 
+  // The tint of each of the titles the test names, as the cards built here take it.
+  tints: async () => JSON.parse(process.argv[3]).map((title) => load().ctx.MMWatch.core.tint(title)),
+
+  // A title with no poster: no picture is asked for, and its box says its tint and kind.
+  noArt: async () => [card('tmdb-movie-5', { title: 'Har Har Gange', poster_url: null }), card('tmdb-tv-6', { kind: 'show', title: 'Harry', poster_url: null }),
+    card('tmdb-movie-7', { title: 'Brightwater' })].map((item) => {
+    const poster = load().ctx.MMWatch.browse.card(item).querySelector('.watch-card__poster');
+    return [!!poster.querySelector('img'), poster.hasAttribute('data-noart'), poster.getAttribute('data-tint'), poster.hasAttribute('data-tv')];
+  }),
+
   // A pick has its thumb and eye whether the library holds it or not.
   async pickMore() {
     const p = load({ routes: {
@@ -1302,6 +1325,15 @@ const scenarios = {
   },
 
   // What critics scored each title, over its poster before its name; nothing where none is known.
+  // A long title on a poster: each word in a box of its own, so a line breaks only between words.
+  async titleWords() {
+    const items = [card('tmdb-movie-1', { title: 'Supercalifragilistic  Nights ' })];
+    const discover = { ...DISCOVER, rows: [{ id: 'trending', title: 'Trending this week', items }] };
+    const p = load({ routes: { 'GET /api/watch/discover': () => Promise.resolve(discover) } });
+    await settle();
+    const title = p.doc.querySelector('[data-discover-row="trending"] .watch-card__title');
+    return { words: title.children.map((w) => [w.className, w.textContent]), text: title.textContent };
+  },
   async scores() {
     const items = [
       card('tmdb-movie-1', { rt: 85, imdb: '7.8' }),

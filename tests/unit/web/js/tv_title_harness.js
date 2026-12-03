@@ -2,9 +2,9 @@
 // come into the library, the Keep of a show's seasons, a season that fails to load or answers late
 // and a title mediaman cannot read. Usage: node --expose-internals tv_title_harness.js <scenario> [arg]
 'use strict';
-const { tv, ready, SCREENS, OK } = require('./tv_harness');
+const { tv, ready, film, SCREENS, OK } = require('./tv_harness');
 
-const DOWN = 40, LEFT = 37;
+const DOWN = 40, LEFT = 37, RIGHT = 39;
 
 const MOVIE = (more) => ({
   ok: true, ref: 'movie-101', kind: 'movie', in_library: true, library_ref: 'movie-101', title: 'Glass Orchard', year: 2024,
@@ -21,14 +21,22 @@ const SHOW = (more) => MOVIE({
   ...more,
 });
 
-// The title `ref` opened over Home, with `answers` as the server's.
-async function titled(ref, answers) {
+// The title `ref` opened over Home, with `answers` as the server's. `laid`: its cards have the
+// width tv-title.css gives them, and 26 px to the next, as a TV lays them out.
+async function titled(ref, answers, laid) {
   const t = tv({ kept: 'tok', app: { script: SCREENS } });
   t.answers.poll = () => ready({ play: null });
   t.answers['app/home'] = { rows: [] };
   Object.assign(t.answers, answers);
   t.run();
   await t.step(50);
+  if (laid) {
+    const make = t.appDoc.createElement;
+    t.appDoc.createElement = (tag) => Object.defineProperties(make(tag), {
+      offsetWidth: { get() { return /\bis-wide\b/.test(this.className) ? 420 : 0; } },
+      offsetLeft: { get() { return this.parentNode ? this.parentNode.children.indexOf(this) * (this.offsetWidth + 26) : 0; } },
+    });
+  }
   t.win.TV.screen.push('title', { ref });
   await t.step(400);
   const doc = t.appDoc;
@@ -135,6 +143,56 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // The focus resting on a season's tab asks for the seasons beside it ahead; passing over a tab
+  // asks for nothing, and one asked ahead is drawn without being asked again.
+  async seasonAhead() {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ season_count: 3, seasons: [SEASON(1, true), SEASON(2, false), SEASON(3, false)] }),
+      'app/title/show-5/season/2': { ok: true, episodes: [EPISODE(1), EPISODE(2)] },
+      'app/title/show-5/season/3': { ok: true, episodes: [EPISODE(1)] },
+    });
+    const asked = () => [2, 3].map((n) => t.paths('app/title/show-5/season/' + n).length);
+    const out = { opened: asked() };
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[0]);
+    await t.step(400);
+    out.rested = asked();
+    t.key(RIGHT);
+    await t.step(100);
+    out.passing = asked();
+    await t.step(400);
+    out.moved = { asked: asked(), eps: t.labels('.is-eps .tvt-card .tvt-cap'), on: t.appDoc.querySelector('.tvt-tab.is-on').textContent };
+    out.errors = t.errors;
+    return out;
+  },
+  // A season asked ahead whose answer is still out when it is chosen: the answer that is out serves
+  // (`how`: 'ok', or 'fail' for a first answer that fails, so that the choice asks again; 'away'
+  // for the person going back to season 1 and onto an episode before the answer comes).
+  async aheadChosen(how) {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ season_count: 2 }),
+    });
+    let calls = 0;
+    t.answers['app/title/show-5/season/2'] = () => (++calls === 1 && how === 'fail'
+      ? [502, { ok: false, error: 'unreachable' }, null, 700]
+      : [200, { ok: true, episodes: [EPISODE(1), EPISODE(2)] }, null, calls === 1 ? 700 : 50]);
+    t.win.TV.focus.to(t.appDoc.querySelectorAll('.tvt-tab')[0]);
+    await t.step(350);
+    t.hit('Season 2', '.tvt-tab');
+    await t.step(50);
+    const out = { waiting: t.appDoc.querySelector('.is-eps .tvt-track').textContent, asked: t.paths('app/title/show-5/season/2').length };
+    if (how === 'away') {
+      t.hit('Season 1', '.tvt-tab');
+      await t.step(50);
+      t.win.TV.focus.to(t.appDoc.querySelectorAll('.is-eps .tvt-card')[1]);
+    }
+    await t.step(1000);
+    out.eps = t.labels('.is-eps .tvt-card .tvt-cap');
+    out.on = t.appDoc.querySelector('.tvt-tab.is-on').textContent;
+    out.focus = t.focus();
+    out.asked = t.paths('app/title/show-5/season/2').length;
+    out.errors = t.errors;
+    return out;
+  },
   // A season that fails to load offers Try again in its row; pressed, it asks again.
   async seasonFails() {
     const t = await titled('show-5', {
@@ -220,6 +278,82 @@ const SCENARIOS = {
     t.fireWin('pagehide');
     out.asked = t.sent.map((c) => c.path).filter((p) => p.indexOf('app/title') === 0);
     out.kept = JSON.parse(t.store['mm-tv-route']).route.pop().args.ref;
+    out.errors = t.errors;
+    return out;
+  },
+  // The row slid along to an episode, another season is chosen: its episodes are put in place at
+  // once. Each move of the row is told with the transition it had as it was made.
+  async seasonStill() {
+    const t = await titled('show-5', {
+      'app/title/show-5': SHOW({ episodes: [1, 2, 3, 4, 5].map(EPISODE) }),
+      'app/title/show-5/season/2': { ok: true, episodes: [EPISODE(1), EPISODE(2)] },
+    }, true);
+    const track = t.appDoc.querySelector('.is-eps .tvt-track');
+    const moves = [];
+    let shown = track.style.transform;
+    Object.defineProperty(track.style, 'transform', {
+      get: () => shown,
+      set: (how) => { shown = how; moves.push({ how, transition: track.style.transition || '' }); },
+    });
+    t.win.TV.focus.to(track.children[3]);
+    await t.step(50);
+    const slid = moves.length;
+    t.hit('Season 2', '.tvt-tab');
+    await t.step(400);
+    return { slid, switched: moves.slice(slid), transition: track.style.transition || '', errors: t.errors };
+  },
+  // A library show Plex does not answer for: Try again, focused, reads it again (`how`: 'back'
+  // for Plex answering by then, 'still' for it still not answering).
+  async plexDown(how) {
+    const down = SHOW({ play: null, plex_error: 'unreachable', seasons: [], episodes: [], cast: [] });
+    const t = await titled('show-5', { 'app/title/show-5': down });
+    const out = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    t.answers['app/title/show-5'] = [200, how === 'back' ? SHOW() : down, null, 300];
+    t.hit('Try again');
+    await t.step(50);
+    out.asking = t.note();
+    // Pressed again while Plex is asked: nothing more is asked.
+    t.key(OK);
+    // Plex has answered by now, and the asking still shows.
+    await t.step(450);
+    out.held = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    await t.step(800);
+    out.after = { buttons: t.labels(), note: t.note(), focus: t.focus() };
+    out.page = t.appDoc.querySelector('.tvt-page').className;
+    out.asked = t.paths('app/title/show-5').length;
+    out.errors = t.errors;
+    return out;
+  },
+  // A library show Plex has no answer for that a second ask can change: `error` is its plex_error.
+  async plexRefused(error) {
+    const t = await titled('show-5', { 'app/title/show-5': SHOW({ play: null, plex_error: error, seasons: [], episodes: [], cast: [] }) });
+    return { buttons: t.labels(), note: t.note(), errors: t.errors };
+  },
+  // A film with nothing under its buttons (`how` 'bare'), or with its cast ('cast').
+  async bare(how) {
+    const t = await titled('movie-101', { 'app/title/movie-101': MOVIE(how === 'bare' ? { cast: [] } : {}) });
+    return { page: t.appDoc.querySelector('.tvt-page').className, focus: t.focus(), errors: t.errors };
+  },
+  // A play the server took, after which the TV plays nothing (`how` 'none'), or starts it
+  // ('started'), or starts it before the server's answer is in and stops it soon after ('raced').
+  async playUnstarted(how) {
+    const raced = how === 'raced';
+    const t = await titled('movie-101', {
+      'app/title/movie-101': MOVIE(), play: raced ? [200, { ok: true, id: 1 }, null, 2500] : { ok: true, id: 1 },
+    });
+    if (raced) t.answers.poll = () => ready({ play: film() });
+    t.hit('Resume');
+    await t.step(50);
+    if (how === 'started') t.answers.poll = () => ready({ play: film() });
+    if (raced) {
+      await t.step(4000);
+      t.answers.poll = () => ready({ play: null });
+    }
+    await t.step(8500);
+    const out = { said: t.toast() };
+    t.hit('Resume');
+    await t.step(50);
+    out.plays = t.paths('play').length;
     out.errors = t.errors;
     return out;
   },

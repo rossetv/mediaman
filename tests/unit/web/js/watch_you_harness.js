@@ -92,6 +92,7 @@ function open(url, opts = {}) {
         ['button', { class: 'you__back is-off', id: 'up', 'data-you-back': '' }, ['span', { class: 'you__back-label', id: 'up-label' }]],
         ['h2', { class: 'you__title', id: 'title', tabindex: '-1' }],
         ['button', { class: 'you__close', id: 'x', 'data-you-close': '' }]],
+      ['div', { class: 'you__wait', id: 'wait' }],
       ['div', { class: 'you__views', id: 'views' }]]]));
   const $ = (id) => doc.getElementById(id);
   layout(doc, opts);
@@ -99,10 +100,12 @@ function open(url, opts = {}) {
   const widths = [];
   const media = (q) => ({
     get matches() { return /reduce/.test(q) ? !!opts.calm : /min-width/.test(q) ? !!opts.wide : !!opts.phone; },
-    addEventListener: (t, fn) => { if (/min-width/.test(q)) widths.push(fn); },
+    addEventListener: (t, fn) => { if (/min-width/.test(q)) widths.push(fn); else if (/max-width/.test(q)) phones.push(fn); },
   });
+  const phones = [];
   // The window made wide or narrow, and what listens to its width told.
   const resize = (wide) => { opts.wide = wide; widths.forEach((fn) => fn({ matches: wide })); };
+  const toPhone = (phone) => { opts.phone = phone; phones.forEach((fn) => fn({ matches: phone })); };
   const go = (by) => {
     const to = tab.index + by;
     if (to < 0 || to >= tab.entries.length || by === 0) return;
@@ -189,7 +192,7 @@ function open(url, opts = {}) {
   };
   const late = () => { for (let n = 0; n < 5; n++) timers.filter((t) => t.on).forEach((t) => { t.on = false; t.fn(); }); };
   const api = {
-    doc, tab, $, ctx, fetched, assets, loaded, toasts, told, assigned, timers, clock, winListeners, resize, release, animations,
+    doc, tab, $, ctx, fetched, assets, loaded, toasts, told, assigned, timers, clock, winListeners, resize, toPhone, release, animations,
     idle: async () => { idles.splice(0).forEach((fn) => fn({ didTimeout: false, timeRemaining: () => 50 })); await api.settle(); },
     you: ctx.MM.you,
     at: () => tab.entries[tab.index].url,
@@ -257,6 +260,22 @@ const scenarios = {
     await p.step(-1);
     await p.answer(true);
     return { asked, kept, discarded: { at: p.at(), title: p.title(), discarded: state.discarded } };
+  },
+
+  // What close() answers: false when Keep editing keeps the pane, true once it goes, false when shut.
+  async closeAnswers() {
+    const { p } = await dirtyEmail();
+    const kept = p.you.close();
+    await p.answer(false);
+    const discarded = p.you.close();
+    await p.answer(true);
+    const plain = open('/');
+    plain.you.go('profile');
+    await plain.settle();
+    const clean = plain.you.close();
+    await plain.settle();
+    const shut = plain.you.close();
+    return { kept: await kept, discarded: await discarded, clean: await clean, shut: await shut, at: p.at() };
   },
 
   async everyWayOut() {
@@ -440,6 +459,23 @@ const scenarios = {
     return { dragged, pressed: [p.you.shown('profile'), p.at()] };
   },
 
+  // A tap on the pane on its way out is kept from the page behind; one on the profile button opens it again.
+  async tapWhileClosing() {
+    const p = open('/');
+    p.you.go('profile');
+    await p.settle();
+    await p.click('x');
+    const btn = p.$('btn');
+    let reopened = 0;
+    btn.click = () => { reopened++; };
+    btn.getBoundingClientRect = () => ({ top: 10, bottom: 50, left: 1000, right: 1100, width: 100, height: 40 });
+    const away = p.event('click', p.$('veil'), { clientX: 300, clientY: 300, button: 0 });
+    const onPanel = p.event('click', p.$('panel'), { clientX: 1200, clientY: 300, button: 0 });
+    const afterAway = reopened;
+    const on = p.event('click', p.$('veil'), { clientX: 1050, clientY: 30, button: 0 });
+    return { away: [away.defaultPrevented, afterAway], onPanel: onPanel.defaultPrevented, button: [on.defaultPrevented, reopened] };
+  },
+
   // With nothing unsaved, as while a picture is sent, Up and the close button still work.
   // A view a step below another: Up and Escape go back to that one, not to the hub.
   async nestedProfile() {
@@ -480,6 +516,7 @@ const scenarios = {
     const waiting = [p.at(), p.you.shown('history'), p.$('you').classList.contains('is-loading')];
     p.release();
     await p.settle();
+    p.animations.forEach((a) => a.finish());
     return { waiting, came: [p.title(), p.$('you').classList.contains('is-loading')], told: p.told, fetched: p.fetched };
   },
 
@@ -574,6 +611,46 @@ const scenarios = {
     await p.settle();
     const came = p.doc.querySelectorAll('.you-view.is-on').map((v) => v.getAttribute('data-view'));
     return { waiting, came, title: p.title() };
+  },
+
+  // Stepped to a group on its way, then back to a view that is in: the skeleton goes.
+  async steppedAway() {
+    const p = open('/', { hold: true });
+    p.you.go('profile');
+    await p.settle();
+    p.release();
+    await p.settle();
+    p.you.go('history');
+    await p.settle();
+    const root = p.$('you');
+    const waiting = [root.classList.contains('is-loading'), root.getAttribute('data-wait')];
+    p.you.go('profile');
+    await p.settle();
+    return { waiting, after: [root.classList.contains('is-loading'), root.getAttribute('data-wait')], on: p.doc.querySelectorAll('.you-view.is-on').map((v) => v.getAttribute('data-view')) };
+  },
+
+  // The first open: the view fades in over the skeleton, which goes when the fade is done.
+  async firstOpenFades() {
+    const out = {};
+    for (const calm of [false, true]) {
+      const p = open('/', { hold: true, calm });
+      p.you.go('profile');
+      await p.settle();
+      const root = p.$('you');
+      const loading = () => root.classList.contains('is-loading');
+      const before = loading();
+      p.animations.length = 0;
+      p.release();
+      await p.settle();
+      const view = p.doc.querySelector('.you-view[data-view="profile"]');
+      const fades = p.animations.filter((a) => a.el === view && a.frames[0].opacity !== undefined);
+      const during = [loading(), root.getAttribute('data-wait'), view.classList.contains('is-on')];
+      const gone = p.animations.filter((a) => a.el === p.$('wait') && a.frames[0].opacity !== undefined);
+      const goes = gone.map((a) => [a.frames.map((f) => f.opacity), a.opts.duration]);
+      fades.forEach((a) => a.finish());
+      out[calm ? 'calm' : 'full'] = { before, fade: fades.map((a) => [a.frames.map((f) => f.opacity), a.opts.duration]), goes, during, after: [loading(), root.getAttribute('data-wait')] };
+    }
+    return out;
   },
 
   // On a phone a pull down on the content, scrolled to its top, takes the sheet with it and closes it.
@@ -716,6 +793,33 @@ scenarios.formFootWait = async () => {
   p.release();
   await p.settle();
   return { form, waiting, failed: marked(), title: p.title() };
+};
+
+// Open on a phone, the pane is a sheet over the whole screen and the page is marked for the bar
+// under it; on a wider screen, or once it closes any way, it is not.
+scenarios.navSheet = async () => {
+  const marked = (p) => p.doc.documentElement.classList.contains('has-nav-sheet');
+  const p = open('/', { phone: true });
+  const out = { before: marked(p) };
+  p.you.go('profile');
+  await p.settle();
+  out.open = marked(p);
+  p.toPhone(false);
+  out.widened = marked(p);
+  p.toPhone(true);
+  out.narrowed = marked(p);
+  p.you.close();
+  await p.settle();
+  out.closed = marked(p);
+  p.you.go('history');
+  await p.settle();
+  await p.step(-1);
+  out.back = marked(p);
+  const q = open('/', {});
+  q.you.go('profile');
+  await q.settle();
+  out.wide = marked(q);
+  return out;
 };
 
 const name = process.argv[2];

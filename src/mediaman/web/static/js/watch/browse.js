@@ -61,37 +61,6 @@
 
   /* ── Cards ── */
 
-  /* The download state on a poster, or null when the title can be downloaded. */
-  function badge(state, pct, inLibrary) {
-    var node;
-    var importing = window.MM.downloading.importing(state, pct);
-    if (state === 'downloading' || importing) {
-      node = el('span', 'watch-badge watch-badge--state watch-badge--downloading');
-      node.appendChild(icon('i-arrow-down'));
-      if (importing) {
-        node.appendChild(document.createTextNode('Importing'));
-      } else if (typeof pct === 'number') {
-        node.appendChild(el('span', 'sr-only', 'Downloading '));
-        node.appendChild(document.createTextNode(pct + '%'));
-      } else {
-        node.appendChild(document.createTextNode('Downloading'));
-      }
-    } else if (state === 'queued') {
-      node = el('span', 'watch-badge watch-badge--state watch-badge--queued');
-      node.appendChild(icon('i-clock'));
-      node.appendChild(document.createTextNode('Queued'));
-    } else if (state === 'needs_attention') {
-      node = el('span', 'watch-badge watch-badge--state watch-badge--queued');
-      node.appendChild(icon('i-triangle-exclamation'));
-      node.appendChild(document.createTextNode('Needs attention'));
-    } else if (inLibrary || state === 'in_library' || state === 'partial') {
-      node = el('span', 'watch-badge watch-badge--state watch-badge--in');
-      node.appendChild(icon('i-check'));
-      node.appendChild(document.createTextNode('Ready'));
-    }
-    return node || null;
-  }
-
   /* One poster card, the markup of _watch_card.html's card(). The link
      keeps a real address for a new tab; a plain click opens the detail. */
   function card(item) {
@@ -101,26 +70,28 @@
     if (item.keep_id) article.setAttribute('data-keep-id', item.keep_id);
     if (item.leaving_id) watch.search.setLeaving(article, item);
     var link = el('a', 'watch-card__link');
-    link.setAttribute('href', safePath(item.href) || '/#title=' + ref);
+    if (!safePath(item.href)) address.name(ref, item.title, item.year, item.kind);
+    link.setAttribute('href', safePath(item.href) || address.path('/#title=' + ref));
     link.setAttribute('data-title-ref', ref);
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
     if (item.in_library) link.setAttribute('data-in-library', '');
     if (item.tmdb_id > 0) link.setAttribute('data-tmdb-id', String(Number(item.tmdb_id)));
     if (PICK_RE.test(item.pick_ref || '')) link.setAttribute('data-pick-ref', item.pick_ref);
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var src = safePath(item.poster_url);
     if (src) {
       var img = el('img');
-      img.setAttribute('src', src);
+      core.cardPoster(img, src);
       img.setAttribute('alt', '');
       img.setAttribute('loading', 'lazy');
+      img.setAttribute('decoding', 'async');
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
-    poster.appendChild(el('span', 'watch-card__title', String(item.title || '')));
-    [watch.search.leavingBadge(item), badge(item.download_state, item.download_pct, item.in_library)].forEach(function (b) {
+    poster.appendChild(core.posterTitle(item.title));
+    [watch.search.leavingBadge(item), core.stateBadge(item.download_state, item.download_pct, item.in_library)].forEach(function (b) {
       if (b) poster.appendChild(b);
     });
     link.appendChild(poster);
@@ -162,7 +133,7 @@
       var poster = link.querySelector('.watch-card__poster');
       if (!poster) return;
       var old = poster.querySelector('.watch-badge--state');
-      var fresh = badge(detail.download_state, detail.download_pct, link.hasAttribute('data-in-library'));
+      var fresh = core.stateBadge(detail.download_state, detail.download_pct, link.hasAttribute('data-in-library'));
       if (old && fresh) old.replaceWith(fresh);
       else if (old) old.remove();
       else if (fresh) poster.appendChild(fresh);
@@ -1127,7 +1098,7 @@
     if (own) refreshOwn(own);
   });
 
-  watch.browse = { card: card, badge: badge };
+  watch.browse = { card: card };
 
   var landing = takeLanding();
   var slot = byId('watch-discover-slot');

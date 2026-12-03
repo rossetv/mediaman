@@ -240,30 +240,14 @@ def maybe_trigger_search(
     - the item's film or show is in *searched*, the ``(service, id)`` of those already
       searched for in this pass; one searched for here is added to it
 
-    Locking discipline:
-
-    * The input coercion and cheap guards run first, in
-      ``_parse_trigger_inputs``, with no lock held.
-    * The DB read is performed BEFORE acquiring the lock so that a slow
-      SQLite query for one dl_id cannot serialise every other dl_id's
-      throttle check across all workers — one blocked read would otherwise
-      starve sibling workers' in-memory throttle lookups for entirely
-      unrelated items.
-    * Only the in-memory snapshot work — reading the cache, deciding
-      whether the throttle window has expired, and reserving the slot
-      — runs under the lock (phase 1, inline below).
-    * The Radarr/Sonarr HTTP call runs entirely outside the lock so a
-      slow upstream cannot starve other workers' throttle reads (phase 2,
-      inline below).
-    * Each attempt registers a unique reservation token; rollback on
-      failure compares against that token instead of float-equality on
-      the timestamp, so a sibling worker overwriting the slot can no
-      longer silently no-op the rollback — the token check distinguishes
-      our own attempt from a sibling's fresh reservation that landed
-      between our phase-1 reserve and phase-3 rollback.
-    * After the network call ``_commit_or_rollback_reservation``
-      re-acquires the lock to update memory, and either persists the
-      success or rolls back the reservation on failure (phase 3).
+    Locking: the guards and the DB read run before the lock, so a slow SQLite
+    read for one dl_id cannot stall every other item's throttle check. Under the
+    lock only the in-memory throttle check and slot reservation run; the
+    Radarr/Sonarr call runs outside it, so a slow upstream cannot starve other
+    workers. Each attempt holds a unique reservation token, and rollback after a
+    failure compares tokens, not timestamps, so it cannot undo a sibling's fresh
+    reservation. ``_commit_or_rollback_reservation`` re-takes the lock to record
+    the result and persists it on success.
     """
     inputs = _parse_trigger_inputs(item, matched_nzb, secret_key)
     if inputs is None:
@@ -605,7 +589,7 @@ def _partial_due(
             conn,
             dl_id,
             PARTIAL_STOPPED_ACTION,
-            f"Still can't find {episodes} of '{title}' after 2 weeks. Stopped searching;"
+            f"Still can’t find {episodes} of '{title}' after 2 weeks. Stopped searching;"
             " mediaman searches again when one of them arrives",
         )
     logger.info(

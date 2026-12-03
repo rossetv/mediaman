@@ -709,12 +709,11 @@ const scenarios = {
     const linked = { configured: true, link: { ...LINK, name: '<b>amy</b>' }, attempt: null };
     answers[GET] = [linked];
     await click('plex-confirm');
-    const out = { done: !at('plex-done').hidden, name: at('plex-done-name').textContent, said: said.slice(-1)[0], since: !at('plex-linked').hidden };
-    await tick();
-    out.kept = !at('plex-done').hidden;
+    const words = () => ({ since: at('plex-since').textContent !== '', name: at('plex-name').textContent });
+    const out = { ...words(), tick: !!doc.getElementById('plex-done'), said: said.slice(-1)[0] };
     listeners.pageshow({ persisted: true });
     await flush();
-    return { ...out, later: !at('plex-done').hidden, sinceLater: !at('plex-linked').hidden };
+    return { ...out, later: words() };
   },
   async repeat() {
     await load(NONE);

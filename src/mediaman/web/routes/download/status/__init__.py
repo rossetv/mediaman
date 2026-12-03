@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.crypto import generate_poll_token, validate_poll_token
 from mediaman.db import get_db
-from mediaman.services.arr import ArrError
+from mediaman.services.arr import ArrError, answer_within
 from mediaman.services.arr.build import (
     build_nzbget_from_db,
     build_radarr_from_db,
@@ -38,10 +38,11 @@ from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.downloads.strip import WAITING_LINE
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.middleware import get_optional_admin
+from mediaman.web.auth.middleware import get_optional_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
+from mediaman.web.routes._ids import TMDB_ID_MAX
 from mediaman.web.routes.download._cache_keys import _key_fingerprint
 from mediaman.web.routes.download._season import season_of_media_id
 from mediaman.web.routes.downloads_strip import library_of, library_title
@@ -294,18 +295,19 @@ def _cached_status(
 
 
 @router.get("/api/download/status")
+@answer_within()
 def download_status(
     request: Request,
     service: Literal["radarr", "sonarr"],
-    tmdb_id: int = Query(..., gt=0),
+    tmdb_id: int = Query(..., gt=0, le=TMDB_ID_MAX),
     poll_token: str | None = None,
-    admin: str | None = Depends(get_optional_admin),
+    username: str | None = Depends(get_optional_user),
 ) -> JSONResponse:
     """Poll download progress for a recently requested item.
 
     Unauthenticated callers must supply a poll_token (short-lived, service/tmdb-bound) from
-    the submit endpoint; admins may poll without one. service and tmdb_id are constrained so
-    malformed callers get a 422 instead of a placeholder response.
+    the submit endpoint; a signed-in user may poll without one. service and tmdb_id are
+    constrained so malformed callers get a 422 instead of a placeholder response.
     """
     config = request.app.state.config
 
@@ -329,7 +331,7 @@ def download_status(
 
     renewal_due = False
     poll_first_issued = 0
-    if not admin:
+    if not username:
         # Unauthenticated polling must use a short-lived poll_token.  The
         # long-lived download token is not accepted for status polling — it
         # is single-use and only valid for the /download/{token} POST.
@@ -350,12 +352,11 @@ def download_status(
     try:
         # The cache exists to bound the request-amplification attack
         # surface of unauthenticated polls (a public link with a
-        # poll_token times the rate limit). Admins are already trusted
-        # and rate-limited; bypassing the cache for them keeps the
-        # admin UI showing fresh data without the slight staleness an
-        # admin tab would otherwise see, and avoids stale-cache
-        # surprises in admin-driven test suites.
-        if admin:
+        # poll_token times the rate limit). Signed-in users are already
+        # trusted and rate-limited; bypassing the cache for them keeps
+        # the page showing fresh data without the slight staleness a
+        # cached answer would otherwise show.
+        if username:
             if service == "radarr":
                 result = _radarr_status(conn, config.secret_key, tmdb_id)
             else:
@@ -376,7 +377,7 @@ def download_status(
         # and surface as a 500 to the polling client.
         logger.exception("download_status error (service=%s tmdb_id=%s)", service, tmdb_id)
         result = _UNKNOWN_ITEM
-    if not admin or get_user_role(conn, admin) != "admin":
+    if not username or get_user_role(conn, username) != "admin":
         # What Radarr or Sonarr says is wrong is an admin's to read and act on.
         result = {**result, "arr_source": "", "attention": "", "attention_hint": ""}
 

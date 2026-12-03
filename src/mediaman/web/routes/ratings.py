@@ -74,7 +74,7 @@ def rate_limited(limiter: RateLimiter, key: str) -> JSONResponse:
 
 def _no_tmdb_id() -> JSONResponse:
     return respond_err(
-        "no_tmdb_id", status=409, message="This title can't be rated: it has no TMDB match."
+        "no_tmdb_id", status=409, message="This title can’t be rated: it has no TMDB match."
     )
 
 

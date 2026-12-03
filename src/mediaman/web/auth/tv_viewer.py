@@ -48,9 +48,11 @@ IMG_KINDS = frozenset(
 TV_ONLY: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/api/tv/device/code"),
+        ("POST", "/api/tv/device/code/drop"),
         ("POST", "/api/tv/device/poll"),
         ("POST", "/api/tv/device/ask"),
         ("POST", "/api/tv/device/unpair"),
+        ("POST", "/api/tv/device/check"),
         ("GET", "/api/tv/device/art/{play_id}"),
         ("GET", "/api/tv/device/avatar/{tv_id}/{user_id}"),
         ("GET", "/api/tv/device/me"),
@@ -100,6 +102,9 @@ VIEWER_TWINS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("POST", "/api/tv/device/app/request"): (("POST", "/api/search/download"),),
     ("POST", "/api/tv/device/app/another-copy/{rating_key}"): (
         ("POST", "/api/watch/another-copy/{rating_key}"),
+    ),
+    ("GET", "/api/tv/device/app/another-copy/{rating_key}"): (
+        ("GET", "/api/watch/another-copy/{rating_key}"),
     ),
 }
 

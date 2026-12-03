@@ -8,7 +8,7 @@
    settings page, and the `.link-danger` ghost button used by user
    and subscriber rows. The chrome/primitives (section list,
    save bar, card, row, input, field, toggle, conn, btn-test,
-   disk-badge, reauth-sheet) live in _settings_pg.css. */
+   reauth-sheet) live in _settings_pg.css. */
 
 .setg-pg .ov-hero {
   display: grid; gap: 16px;
@@ -50,6 +50,7 @@
   font-size: 12.5px; color: var(--t2);
 }
 .setg-pg .ov-storage .chips > :only-child { grid-column: 1 / -1; }
+.setg-pg .ov-storage .chip-note { color: var(--t3); }
 .setg-pg .ov-storage .chip-dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%;
   margin-right: 7px; vertical-align: middle;
@@ -57,8 +58,8 @@
 .setg-pg .ov-storage .chip-dot--loading { background: var(--t4); }
 
 .setg-pg .ov-scan {
-  background: linear-gradient(180deg, rgba(41,151,255,.05), rgba(41,151,255,0) 80%), var(--s1);
-  border-color: rgba(41,151,255,.14);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent) 0%, transparent) 80%), var(--s1);
+  border-color: color-mix(in srgb, var(--accent) 14%, transparent);
   min-height: 0;
   padding: 22px 28px 20px;
 }
@@ -70,39 +71,61 @@
 .setg-pg .ov-scan .ov-foot { padding-top: 14px; }
 .setg-pg .ov-scan .when b { color: var(--t1); font-weight: 500; }
 
-.setg-pg .ov-status {
+/* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
+   A tile is the way to its service's row; one with a problem says it in words. */
+.setg-pg .ov-services {
   margin-top: 16px;
   background: var(--s1);
   border: 1px solid var(--hair);
   border-radius: var(--r-lg);
-  padding: 18px 22px;
-  display: grid; gap: 8px 24px;
-  grid-template-columns: repeat(4, 1fr);
+  padding: 24px 20px 14px;
 }
-@media (max-width: 900px) { .setg-pg .ov-status { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 520px) { .setg-pg .ov-status { grid-template-columns: 1fr; } }
-.setg-pg .ov-status-item {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 6px 0; min-width: 0;
+.setg-pg .ov-services-hd {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px;
+  padding: 0 8px 12px;
 }
-.setg-pg .ov-status-item .glyph {
-  width: 26px; height: 26px; border-radius: var(--r-xs);
-  display: grid; place-items: center;
-  font-size: 11px; font-weight: 700;
-  font-family: var(--font-display);
-  flex-shrink: 0;
+/* Named as the cards above are. */
+.setg-pg .ov-services-hd h3 { font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; }
+.setg-pg .ov-services-sum { font-size: 13px; color: var(--t3); }
+.setg-pg .ov-services-grid {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; gap: 2px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
-.setg-pg .ov-status-item .nm { font-size: 13px; font-weight: 500; color: var(--t1); display: inline-flex; align-items: center; gap: 5px; }
-.setg-pg .ov-status-item .st { font-size: 11px; color: var(--t3); margin-top: 1px; }
-.setg-pg .ov-status-item .conn-dot { flex-shrink: 0; }
+.setg-pg .ov-svc {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 6px 8px;
+  border-radius: var(--r-sm);
+  color: var(--t1); text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
+}
+/* The same gentle lift as the other tiles that open something. */
+@media (hover: hover) {
+  .setg-pg .ov-svc:hover { background: var(--rgba-overlay-xs); transform: translateY(-1px); }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .setg-pg .ov-svc:hover { transform: none; }
+}
+.setg-pg .ov-svc:active { background: var(--rgba-overlay-sm); }
+.setg-pg .ov-svc:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.setg-pg .ov-svc .glyph {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.setg-pg .ov-svc .nm { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setg-pg .ov-svc-word { font-size: 12.5px; font-weight: 600; color: var(--warning); white-space: nowrap; }
+.setg-pg :is([data-tone="err"], [data-tone="refused"]) > .ov-svc .ov-svc-word { color: var(--danger-text); }
+.setg-pg .ov-svc .conn-dot { flex-shrink: 0; }
 
-/* On glass a brand's letters are lifted toward white and its tint gets a floor, so each holds 4.5:1
+/* On glass a brand's mark is lifted toward white and its tint gets a floor, so each holds 4.5:1
    over a white page on the lit row of an open card. */
 .setg-pg .glyph { background-image: var(--g-chip-floor); }
+.setg-pg .glyph .logo { width: 58%; height: 58%; fill: currentColor; }
 .setg-pg .gy-plex    { background-color: var(--brand-plex-bg);    color: color-mix(in srgb, var(--brand-plex) 65%, var(--t1)); }
 .setg-pg .gy-sonarr  { background-color: var(--brand-sonarr-bg);  color: color-mix(in srgb, var(--brand-sonarr) 65%, var(--t1)); }
 .setg-pg .gy-radarr  { background-color: var(--brand-radarr-bg);  color: color-mix(in srgb, var(--brand-radarr) 65%, var(--t1)); }
-.setg-pg .gy-nzbget  { background-color: var(--rgba-overlay-sm); color: var(--t2); }
+.setg-pg .gy-nzbget  { background-color: var(--brand-nzbget-bg);  color: color-mix(in srgb, var(--brand-nzbget) 65%, var(--t1)); }
+.setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
 .setg-pg .gy-openai  { background-color: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
 .setg-pg .gy-tmdb    { background-color: var(--brand-tmdb-bg);    color: color-mix(in srgb, var(--brand-tmdb) 65%, var(--t1)); }
@@ -126,7 +149,10 @@
   padding: 10px var(--intg-gutter);
   cursor: pointer;
 }
-.setg-pg .intg-card-hd:hover, .setg-pg .intg-card:not(.is-collapsed) > .intg-card-hd { background: var(--s2); }
+.setg-pg .intg-card:not(.is-collapsed) > .intg-card-hd { background: var(--s2); }
+@media (hover: hover) {
+  .setg-pg .intg-card-hd:hover { background: var(--s2); }
+}
 /* The title is the fold's button; its ring goes round the whole header, which a click also folds. */
 .setg-pg .intg-fold { text-align: inherit; letter-spacing: inherit; }
 .setg-pg .intg-fold:focus-visible { outline: 0; }
@@ -141,25 +167,30 @@
 .setg-pg .intg-card-hd:active { background: var(--rgba-overlay-xs); }
 .setg-pg .intg-card-hd .glyph {
   width: 34px; height: 34px; border-radius: 9px;
-  display: grid; place-items: center;
-  font-weight: 700; font-size: 13px; letter-spacing: -.02em;
-  font-family: var(--font-display); flex-shrink: 0;
+  display: grid; place-items: center; flex-shrink: 0;
 }
 /* The name and what it is for keep the room; the answer and the chevron stay on the row's right. */
 .setg-pg .intg-card-hd .hd-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .setg-pg .intg-card-hd .h-info { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .setg-pg .intg-card-hd .h-info h3 { font-size: 15px; font-weight: 400; letter-spacing: -.01em; font-family: var(--font-text); }
 .setg-pg .intg-card-hd .h-info .sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A phone has no hover to read the rest of it by, so it wraps in full. */
+@media (max-width: 699.98px) {
+  .setg-pg .intg-card-hd .h-info .sub { white-space: normal; overflow: visible; text-overflow: clip; }
+}
 .setg-pg .intg-card-hd .hd-actions { flex: none; display: flex; gap: 10px; align-items: center; max-width: 48%; }
 .setg-pg .intg-card-hd .hd-btns { display: flex; gap: 10px; align-items: center; margin-left: auto; }
-/* The answer as a pill; an open card shows all of a long one. */
+/* The answer: a dot alone while all is well, and a pill with the dot and its word for a problem. */
 .setg-pg .intg-card-hd .conn {
-  min-width: 0; padding: 3px 10px; border-radius: 11px;
-  font-size: 12px; font-weight: 600; line-height: 1.35; color: var(--t2); background: var(--s4);
+  min-width: 0; padding: 3px 10px 3px 8px; border-radius: 11px;
+  font-size: 12px; font-weight: 600; line-height: 1.35; white-space: nowrap; color: var(--t2); background: var(--s4);
   background-image: var(--g-chip-floor);
 }
-.setg-pg .intg-card-hd .conn .conn-dot { display: none; }
-.setg-pg .intg-card-hd .conn.ok { color: var(--success); background-color: var(--rgba-success-bg); }
+.setg-pg .intg-card-hd .conn.off .conn-dot { background: var(--warning); box-shadow: var(--glow-warning); }
+/* Room round the lone dot for its tooltip, with nothing drawn behind it. */
+.setg-pg .intg-card-hd .conn.ok, .setg-pg .intg-card-hd .conn.untested {
+  padding: 8px; background-color: transparent; background-image: none;
+}
 .setg-pg .intg-card-hd .conn.warn { color: var(--warning); background-color: var(--rgba-warning-bg); }
 .setg-pg .intg-card-hd .conn.err { color: var(--danger-text); background-color: var(--rgba-danger-bg); }
 .setg-pg .intg-card-hd .intg-chev {
@@ -210,12 +241,14 @@
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out),
               border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.setg-pg .lib-pill:hover { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .setg-pg .lib-pill:hover { background: var(--s3); color: var(--t1); }
+}
 .setg-pg .lib-pill:active { background: var(--s4); color: var(--t1); transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .setg-pg .lib-pill:active { transform: none; } }
 .setg-pg .lib-pill.on {
-  background: rgba(41,151,255,.12); color: var(--accent-text);
-  border-color: rgba(41,151,255,.4);
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   background-image: var(--g-chip-floor); background-repeat: no-repeat;
 }
 @media (forced-colors: active) {
@@ -307,7 +340,9 @@
   border-radius: var(--r-sm);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.setg-pg .sub-row:hover { background: var(--s3); }
+@media (hover: hover) {
+  .setg-pg .sub-row:hover { background: var(--s3); }
+}
 .setg-pg .sub-row .av {
   width: 30px; height: 30px; border-radius: 50%;
   display: grid; place-items: center;
@@ -329,7 +364,9 @@
   border-radius: var(--r-pill); background: transparent;
   flex-shrink: 0;
 }
-.setg-pg .sub-row .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+@media (hover: hover) {
+  .setg-pg .sub-row .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+}
 .setg-pg .sub-add { display: flex; gap: 10px; margin-top: 14px; }
 .setg-pg .sub-add .inp { flex: 1; }
 
@@ -353,10 +390,14 @@
   background: transparent;
   transition: background var(--dur-fast) var(--ease-out);
 }
-.setg-pg .recipient-item:hover { background: var(--s3); }
+@media (hover: hover) {
+  .setg-pg .recipient-item:hover { background: var(--s3); }
+}
 .setg-pg .recipient-item:active { background: var(--s4); }
-.setg-pg .recipient-item:has(input:checked) { background: rgba(0,113,227,.08); }
-.setg-pg .recipient-item:has(input:checked):hover { background: rgba(0,113,227,.14); }
+.setg-pg .recipient-item:has(input:checked) { background: color-mix(in srgb, var(--accent-cta) 8%, transparent); }
+@media (hover: hover) {
+  .setg-pg .recipient-item:has(input:checked):hover { background: color-mix(in srgb, var(--accent-cta) 14%, transparent); }
+}
 .setg-pg .recipient-item label {
   cursor: pointer; flex: 1; color: var(--t1);
   font-family: var(--font-text);
@@ -368,37 +409,134 @@
 
 .setg-pg .usr-profile-link { margin: 0 0 14px; }
 
+/* The Team list: one even row a person, in columns that line up down the list — the picture,
+   the name over the email and date, the role, then the ⋯ menu of the rest. */
 .setg-pg .usr-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px;
-  padding: 14px 0;
+  display: grid; grid-template-columns: 38px minmax(0, 1fr) auto 32px; align-items: center; column-gap: 14px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--hair);
 }
 .setg-pg .usr-row:last-child { border-bottom: 0; }
 .setg-pg .usr-row .avatar { width: 38px; height: 38px; font-size: 14px; }
-.setg-pg .usr-row .usr-meta { flex: 1; min-width: 0; }
-.setg-pg .usr-row .usr-name { font-size: 14px; font-weight: 500; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; overflow-wrap: anywhere; }
-.setg-pg .usr-row .usr-sub { font-size: 11.5px; color: var(--t3); margin-top: 3px; overflow-wrap: anywhere; }
-.setg-pg .usr-row .usr-joined { white-space: nowrap; }
-.setg-pg .usr-row .usr-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex-shrink: 0; white-space: nowrap; }
-.usr-plex { display: flex; width: fit-content; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 5px; font-size: 12px; color: var(--t2); }
-.usr-plex > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); background: var(--rgba-overlay-md); font-weight: 500; }
-.usr-plex .ico { font-size: 10px; color: var(--t3); }
-.usr-plex.is-leaving {
-  overflow: hidden; opacity: 0; margin-top: 0;
-  transition: height var(--dur) var(--ease-out),
-              opacity var(--dur-fast) var(--ease-out),
-              margin var(--dur) var(--ease-out);
-}
-/* Wide enough for the longest label each button shows, so a pending label never moves what sits beside it. */
-.setg-pg .usr-row [data-user-action="role"] { min-width: 8.2em; }
-.setg-pg .usr-row [data-user-action="delete"] { min-width: 6.75em; }
-.setg-pg .usr-row .pill { flex-shrink: 0; }
-.setg-pg .usr-row .usr-email, .setg-pg .usr-row .usr-fold { flex: 0 0 100%; min-width: 0; margin: 12px 0 0; }
+/* The name with the Plex badge after it, over the email and the date. */
+.setg-pg .usr-meta { min-width: 0; display: grid; grid-template-columns: minmax(0, max-content) 1fr; align-items: center; column-gap: 6px; }
+.setg-pg .usr-meta > .usr-plex { grid-row: 1; grid-column: 2; justify-self: start; }
+.setg-pg .usr-sub { grid-column: 1 / -1; }
+.setg-pg .usr-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; }
+.setg-pg .usr-sub { display: flex; min-width: 0; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--t3); white-space: nowrap; }
+/* The name and the email shorten with an ellipsis; the badges and the date keep their place. */
+.setg-pg .usr-name-txt,
+.setg-pg .usr-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setg-pg .usr-joined { flex: none; white-space: pre; }
 .setg-pg .usr-row .you-pill {
-  font-size: 10px; font-weight: 600;
-  padding: 2px 8px; border-radius: var(--r-pill);
+  flex: none;
+  font-size: 10px; font-weight: 600; line-height: 16px;
+  padding: 0 7px; border-radius: var(--r-pill);
   background: var(--rgba-accent-bg); color: var(--accent-text); background-image: var(--g-chip-floor);
   letter-spacing: -.01em;
+}
+.setg-pg .usr-plex {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 7px; border-radius: var(--r-pill);
+  font-size: 10.5px; font-weight: 600; line-height: 16px;
+  background: var(--rgba-overlay-md); color: var(--t2);
+}
+.setg-pg .usr-plex .ico { font-size: 9px; color: var(--t3); }
+.setg-pg .usr-plex.is-leaving {
+  opacity: 0; transform: scale(.9);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out), height var(--dur) var(--ease-out);
+}
+.setg-pg .usr-row .usr-email, .setg-pg .usr-row .usr-fold { grid-column: 1 / -1; min-width: 0; margin: 12px 0 0; }
+/* A row's menu may stand past the card's edge, so the card does not clip it. */
+.setg-pg .setg-card:has(#user-list) { overflow: visible; }
+
+/* The role: anyone else's is a pill that opens the choice of it, so it has a chevron;
+   your own, which you cannot change, is its words alone at the row's end, where the ⋯ of
+   the others stand, ending where their dots end. */
+.setg-pg .usr-role {
+  position: relative; justify-self: end;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 6.6em; height: 28px; padding: 0 11px;
+  border-radius: var(--r-pill); background: var(--rgba-overlay-md);
+  font-size: 12px; font-weight: 600; color: var(--t2); white-space: nowrap;
+  transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.setg-pg .usr-row > span.usr-role { grid-column: -3 / -1; min-width: 0; height: auto; padding: 0 8px 0 0; background: none; font-size: 13px; font-weight: 500; }
+.setg-pg button.usr-role.is-admin { background: var(--rgba-accent-chip); color: var(--accent-text); }
+.setg-pg button.usr-role { padding-right: 9px; cursor: pointer; }
+.setg-pg button.usr-role .ico { font-size: 9px; opacity: .7; }
+.setg-pg button.usr-role[aria-expanded="true"] { background: var(--rgba-overlay-lg); }
+@media (hover: hover) {
+  .setg-pg button.usr-role:hover { background: var(--rgba-overlay-lg); }
+}
+.setg-pg button.usr-role.is-admin[aria-expanded="true"] { background: var(--rgba-accent-bg-hover); }
+@media (hover: hover) {
+  .setg-pg button.usr-role.is-admin:hover { background: var(--rgba-accent-bg-hover); }
+}
+.setg-pg button.usr-role::after { content: ""; position: absolute; inset: -4px -2px; }
+@media (forced-colors: active) {
+  .setg-pg button.usr-role { border: 1px solid CanvasText; }
+}
+
+/* The ⋯ button: a quiet circle, lit while its menu is open, reached from 44px. */
+.setg-pg .usr-pop { position: relative; justify-self: end; }
+.setg-pg .usr-more-btn {
+  position: relative; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: transparent; color: var(--t2);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.setg-pg .usr-more-btn::after { content: ""; position: absolute; inset: -6px; }
+.setg-pg .usr-more-btn .ico { font-size: 15px; }
+.setg-pg .usr-more-btn[aria-expanded="true"] { background: var(--s3); color: var(--t1); }
+@media (hover: hover) {
+  .setg-pg .usr-more-btn:hover { background: var(--s3); color: var(--t1); }
+}
+@media (forced-colors: active) {
+  .setg-pg .usr-more-btn { border: 1px solid ButtonText; }
+}
+
+/* Its menu: solid over the glass sheet, under the button, or over it near the section's end.
+   It grows from the button's corner; with reduced motion it only fades. */
+.setg-pg .usr-menu {
+  position: absolute; z-index: var(--z-dropdown); top: calc(100% + 6px); right: 0;
+  min-width: 196px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--g-opaque);
+  border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-md);
+  box-shadow: var(--g-inset), var(--g-shadow);
+  opacity: 0; transform: translateY(-4px) scale(.97); transform-origin: top right;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.setg-pg .usr-pop.is-above .usr-menu { top: auto; bottom: calc(100% + 6px); transform: translateY(4px) scale(.97); transform-origin: bottom right; }
+.setg-pg .usr-menu.is-open { opacity: 1; transform: none; pointer-events: auto; }
+.setg-pg .usr-menu-item {
+  display: flex; align-items: center; gap: 11px;
+  min-height: 38px; padding: 0 12px; border-radius: var(--r-xs);
+  font-size: 14px; color: var(--t1); text-align: left; white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.setg-pg .usr-menu-item .ico { flex: none; width: 15px; font-size: 13px; color: var(--t3); }
+.setg-pg .usr-menu-item:focus-visible { background: var(--s3); outline-offset: -2px; }
+@media (hover: hover) {
+  .setg-pg .usr-menu-item:hover { background: var(--s3); outline: none; }
+}
+.setg-pg .usr-menu-item.is-danger,
+.setg-pg .usr-menu-item.is-danger .ico { color: var(--danger-text); }
+.setg-pg .usr-menu-item.is-danger:focus-visible { background: var(--rgba-danger-bg-soft); }
+@media (hover: hover) {
+  .setg-pg .usr-menu-item.is-danger:hover { background: var(--rgba-danger-bg-soft); }
+}
+.setg-pg .usr-menu-sep { height: 1px; margin: 4px 8px; background: var(--hair); }
+.setg-pg .usr-menu-item[aria-checked] .ico { color: var(--accent-text); }
+.setg-pg .usr-menu-item[aria-checked="false"] .ico { visibility: hidden; }
+.setg-pg .usr-role + .usr-menu { min-width: 150px; }
+@media (prefers-reduced-motion: reduce) {
+  .setg-pg .usr-menu, .setg-pg .usr-pop.is-above .usr-menu { transform: none; }
+}
+@media (forced-colors: active) {
+  .setg-pg .usr-menu-item:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 .setg-pg .inline-form {
@@ -419,6 +557,23 @@
 .setg-pg .inline-form-msg ul { margin: 6px 0 0 16px; padding: 0; font-size: 12px; color: var(--danger-text); }
 /* Red is all that marks a note as an error; forced colours drop it, so a bar stands in. */
 .setg-pg .fld-sub.is-err { color: var(--danger-text); }
+.setg-pg :is(#newsletter-recipient-note, #newsletter-base-note) > .fld-sub { margin-top: 8px; }
+/* Try again, after a list or the libraries could not load: a word in the note's line. */
+.setg-pg .setg-retry {
+  position: relative; padding: 0; margin-left: 2px;
+  font: inherit; font-weight: 600; color: var(--accent-text);
+  background: none; border-radius: var(--r-xxs);
+}
+@media (hover: hover) {
+  .setg-pg .setg-retry:hover { text-decoration: underline; }
+}
+.setg-pg .setg-retry[aria-disabled="true"] { color: var(--t3); cursor: progress; text-decoration: none; }
+.setg-pg .setg-retry::after { content: ""; position: absolute; inset: -6px -8px; }
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg .setg-retry::after { inset: -14px -8px; }
+}
+/* Where the focus goes once a Try again has filled its list; the list, not a control, so no ring. */
+.setg-pg :is(#user-list, #subscriber-list, #newsletter-recipient-list, #plex-library-pills):focus { outline: none; }
 @media (forced-colors: active) {
   .setg-pg .fld-sub.is-err { border-inline-start: 3px solid CanvasText; padding-inline-start: 8px; }
 }
@@ -460,8 +615,9 @@
   background: transparent; padding: 0 12px; border-radius: var(--r-pill);
   transition: background var(--dur-fast) var(--ease-out);
 }
-.setg-pg .link-danger:hover { background: var(--rgba-danger-bg-soft); }
-.setg-pg .usr-plex .link-danger { position: relative; min-height: 26px; padding: 0 9px; }
+@media (hover: hover) {
+  .setg-pg .link-danger:hover { background: var(--rgba-danger-bg-soft); }
+}
 /* In forced colours a button with no border reads as plain text. */
 @media (forced-colors: active) {
   .setg-pg .link-danger { border: 1px solid ButtonText; }
@@ -469,22 +625,15 @@
 
 /* A pressed button that is working keeps the focus, so it is dimmed instead of disabled. */
 .setg-pg .tv-li .btn[aria-disabled="true"],
-.setg-pg .usr-row [aria-disabled="true"] { opacity: .55; cursor: progress; }
+.setg-pg .usr-row :is(.usr-more-btn, .usr-role)[aria-disabled="true"] { opacity: .55; cursor: progress; }
 
 /* Rows added or removed in place fade in, or fold away, instead of the list jumping. */
 .setg-pg .sub-row.is-entering,
 .setg-pg .tv-li.is-entering,
 .setg-pg .usr-row.is-entering { animation: setg-row-in var(--dur-slow) var(--ease-out); }
 @keyframes setg-row-in { from { opacity: 0; transform: translateY(-4px); } }
-/* A changed role fades its pill in where the old one stood. */
-.setg-pg .usr-row .pill.is-changed { animation: setg-pill-in var(--dur-slow) var(--ease-out); }
-@keyframes setg-pill-in { from { opacity: 0; transform: scale(.92); } }
-@media (prefers-reduced-motion: reduce) {
-  .setg-pg .usr-row .pill.is-changed { animation: none; }
-}
 .setg-pg .sub-row.is-leaving,
 .setg-pg .tv-li.is-leaving,
-.setg-pg .tv-ppl.is-leaving,
 .setg-pg .tv-ppl li.is-leaving,
 .setg-pg .usr-row.is-leaving {
   overflow: hidden; opacity: 0;
@@ -496,23 +645,36 @@
 }
 /* The list's 6px gap folds away with the row. */
 .setg-pg .sub-row.is-leaving { margin-top: -6px; }
-.setg-pg .tv-ppl.is-leaving { margin-top: 0; }
 
-/* Every role pill in one column, the same whether its row has actions after it or not (your own has none). */
+/* Each column as wide as its widest row, so the roles line up whatever each one says. */
 @media (min-width: 700px) {
-  .setg-pg #user-list { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .setg-pg #user-list { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto 32px; column-gap: 14px; }
   .setg-pg #user-list > * { grid-column: 1 / -1; }
-  .setg-pg .usr-row { display: grid; grid-template-columns: subgrid; }
-  .setg-pg .usr-row .pill { justify-self: start; }
-  .setg-pg .usr-row .usr-email, .setg-pg .usr-row .usr-fold { grid-column: 1 / -1; }
+  .setg-pg .usr-row { grid-template-columns: subgrid; }
 }
 
+/* On a phone the role and the menu share the name's line, and the Plex badge, the email and
+   the date run the whole width under them, so a long name still fits. Their 44px reach overlaps
+   the row's padding, not the line. The gaps are margins: a row with no badge has an empty
+   column for it, and a gap there would push its email off the name's edge. */
 @media (max-width: 699.98px) {
-  /* Name and email take the first line; the role and actions wrap under them. */
-  .setg-pg .usr-row { column-gap: 12px; }
-  .setg-pg .usr-row .usr-meta { flex-basis: calc(100% - 50px); }
-  .setg-pg .usr-row .pill { margin: 8px 0 0 50px; }
-  .setg-pg .usr-row .usr-actions { flex-wrap: wrap; flex-shrink: 1; justify-content: flex-end; gap: 8px 6px; margin: 8px 0 0 auto; }
+  .setg-pg .usr-row {
+    grid-template-columns: 48px auto minmax(0, 1fr) auto 32px;
+    grid-template-areas: "av name name role more" "av plex sub sub sub";
+    column-gap: 0; padding: 14px 0;
+  }
+  .setg-pg .usr-row .avatar { grid-area: av; }
+  .setg-pg .usr-meta { display: contents; }
+  .setg-pg .usr-name { grid-area: name; min-height: 32px; }
+  .setg-pg .usr-meta > .usr-plex { grid-area: plex; margin: 2px 6px 0 0; }
+  .setg-pg .usr-sub { grid-area: sub; margin-top: 2px; }
+  .setg-pg .usr-row > .usr-role,
+  .setg-pg .usr-row > .usr-pop:not(.usr-more) { grid-area: role; margin-left: 10px; }
+  .setg-pg .usr-more { grid-area: more; margin-left: 10px; }
+}
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg button.usr-role::after { inset: -8px -4px; }
+  .setg-pg .usr-menu-item { min-height: 44px; }
 }
 
 @media (max-width: 520px) {
@@ -537,11 +699,7 @@
   .setg-pg .btn--sm,
   .setg-pg .recipient-toggles .btn { min-height: 44px; }
   .setg-pg .link-danger,
-  .setg-pg .sub-row .link-danger,
-  .setg-pg .usr-actions .btn { min-height: 44px; }
-  /* The target is 44px tall; the row need not be. */
-  .setg-pg .usr-plex .link-danger { min-height: 28px; }
-  .usr-plex .link-danger::after { content: ""; position: absolute; inset: -8px -4px; }
+  .setg-pg .sub-row .link-danger { min-height: 44px; }
 }
 
 /* Wide enough for "Test saved" and "Select recipients", so the label changing moves nothing. */
@@ -566,9 +724,17 @@
 }
 .setg-pg .tv-ico .ico { width: 20px; height: 20px; }
 .setg-pg .tv-txt { flex: 1; min-width: 0; }
-.setg-pg .tv-lbl { font-size: 14px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
-.setg-pg .tv-sub { font-size: 13px; line-height: 1.45; color: var(--t3); margin-top: 2px; overflow-wrap: anywhere; }
+.setg-pg .tv-lbl { font-size: 15px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
+/* A TV's on/off dot follows the last word of its name, however it wraps. */
+.setg-pg .tv-lbl + .conn-dot { margin: 0 7px 0 9px; vertical-align: .1em; }
+/* When an off TV was last on, in words a touch screen can read without the dot's tooltip;
+   its gap is the dot's, so where it wraps it starts flush under the name. */
+.setg-pg .tv-seen { font-size: 13px; color: var(--t3); white-space: nowrap; }
 .setg-pg .tv-acts { flex: none; display: flex; gap: 8px; }
+.setg-pg .tv-acts .ico { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  .setg-pg .tv-acts .btn--icon { width: 44px; height: 44px; }
+}
 .setg-pg .tv-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; min-width: 0; }
 .setg-pg .tv-edit .inp { width: 100%; max-width: 320px; }
 .setg-pg .tv-err { flex: 1 0 100%; margin-top: 8px; font-size: 13px; line-height: 1.45; color: var(--danger-text); }
@@ -581,50 +747,44 @@
 .setg-pg .tv-sure > div { display: flex; gap: 8px; margin-top: 10px; }
 .setg-pg .tv-empty { padding: 26px 20px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--t2); }
 .setg-pg .tv-empty b { display: block; color: var(--t1); font-weight: 600; font-size: 15px; }
-.setg-pg .tv-empty .btn { margin-top: 12px; }
-/* The pair row's words start where the TV names do, past their 38px icon and its gap;
-   with no TV listed there is nothing to line up with. */
-.setg-pg .tv-pair:has(+ #tv-list-wrap > .tv-list) > :first-child { padding-left: 52px; }
 .setg-pg .tv-pair + #tv-list-wrap { border-top: 1px solid var(--hair); }
+/* A list that did not load: its line clear of the rule above, with room for Try again's reach. */
+.setg-pg #tv-list-wrap > .fld-sub { padding: 14px 0 6px; }
+/* On a phone what follows the list would cover the lower half of that reach, so the line holds all of it. */
+@media (max-width: 699.98px), (pointer: coarse) {
+  .setg-pg #tv-list-wrap > .fld-sub { padding-bottom: 14px; }
+}
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */
 .setg-pg #tv-list-wrap:focus { outline: none; }
-/* What Chromecast lets in, folded under its switch: the full width, so it always wraps under it. */
-.setg-pg .tv-fold .fold-more-list { max-width: 62ch; padding-bottom: 4px; line-height: 1.45; color: var(--t2); }
-.setg-pg .tv-fold .fold-more-list li + li { margin-top: 4px; }
-.setg-pg .tv-fold .fold-more-list li::marker { color: var(--t3); }
 .setg-pg .tv-needs { list-style: none; margin: 0; padding: 0; }
 .setg-pg .tv-needs > .setg-row:first-child { border-top: 0; }
 .setg-pg .tv-sure.is-leaving { pointer-events: none; animation: tv-go var(--dur) var(--ease-out) forwards; }
 @keyframes tv-come { from { opacity: 0; transform: translateY(6px); } }
 @keyframes tv-go { to { opacity: 0; transform: translateY(6px); } }
-@keyframes tv-fade { from { opacity: 0; } }
 @media (max-width: 699.98px) {
-  .setg-pg .tv-in { flex-wrap: wrap; }
-  .setg-pg .tv-in > .tv-txt { flex-basis: calc(100% - 60px); }
-  .setg-pg .tv-acts { width: 100%; padding-left: 52px; }
-  .setg-pg .tv-acts .btn { flex: 1; padding-inline: 8px; }
   .setg-pg .tv-sure { margin-left: 0; }
   .setg-pg .tv-sure .btn { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .setg-pg .tv-sure, .setg-pg .tv-sure.is-leaving { animation: none; }
-  /* The fold opens at once here; what it holds still fades in, without moving. Important, as the
-     page-wide reduced-motion rule would otherwise cut the fade to nothing. */
-  .setg-pg .tv-fold[open] > ul { animation: tv-fade var(--dur) var(--ease-out) !important; }
 }
-.setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; list-style: none; padding: 0; }
+/* Who it is paired with, under the name, past the tile. */
+.setg-pg .tv-ppl { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 52px; list-style: none; padding: 0; }
 .setg-pg .tv-ppl li {
-  display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 3px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px;
   max-width: 100%; border-radius: 999px; background: var(--s3); color: var(--t1); font-size: 13px;
   overflow-wrap: anywhere;
 }
+.setg-pg .tv-ppl li:has(.tv-ppl__x) { padding-right: 3px; }
 .setg-pg .tv-ppl .avatar { width: 24px; height: 24px; font-size: 11px; }
 .setg-pg .tv-ppl__x {
   display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%;
   background: transparent; color: var(--t3); cursor: pointer;
 }
-.setg-pg .tv-ppl__x:hover { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .setg-pg .tv-ppl__x:hover { background: var(--s4); color: var(--t1); }
+}
 .setg-pg .tv-ppl__x .ico { width: 12px; height: 12px; }
 @media (pointer: coarse) {
   .setg-pg .tv-ppl__x { width: 44px; height: 44px; margin: -10px -10px -10px -8px; }

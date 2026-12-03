@@ -48,13 +48,14 @@ function load(files, extra) {
 function card(doc, parent, service, title) {
   return parent.appendChild(build(doc, ['div', { class: 'intg-card is-collapsed', id: 'intg-' + service },
     ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' },
-      ['div', { class: 'glyph', 'aria-hidden': 'true' }, title[0]],
+      ['div', { class: 'glyph', 'aria-hidden': 'true' }, ['svg', { class: 'logo' }]],
       ['div', { class: 'hd-main' },
         ['div', { class: 'h-info' },
           ['h3', {}, ['button', { class: 'intg-fold', 'aria-expanded': 'false', 'aria-controls': 'intg-body-' + service }, title]],
           ['div', { class: 'sub' }, 'What it does']],
         ['div', { class: 'hd-actions' },
-          ['span', { class: 'conn', 'data-conn': service }, ['span', { 'data-conn-label': '' }, 'Untested']],
+          ['span', { class: 'conn untested', 'data-conn': service },
+            ['span', { class: 'conn-dot' }], ['span', { 'data-conn-label': '' }, 'Untested']],
           ['div', { class: 'hd-btns' },
             ['button', { class: 'btn-test', 'data-test-service': service, 'aria-label': 'Test ' + title }, 'Test'],
             ['svg', { class: 'intg-chev' }]]]]],
@@ -111,9 +112,60 @@ const scenarios = {
     set('plex', 'err', 'The service refused the request: check the API key and the address.'); out.err = said();
     set('plex', 'warn', 'Rate limited'); out.warn = said();
     set('plex', 'ok', 'Connected'); out.ok = said();
-    set('plex', 'off', 'Not configured'); out.off = said();
+    set('plex', 'off', 'Not set up'); out.off = said();
     set('plex', 'untested', 'Testing…'); out.testing = said();
     return out;
+  },
+
+  // How a row draws each answer: a dot named by its word, the word shown beside it only for a problem.
+  async dots() {
+    const p = load(['integrations.js']);
+    const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' }]));
+    const plex = card(p.doc, page, 'plex', 'Plex');
+    const docker = card(p.doc, page, 'docker', 'Docker');
+    const look = (c) => {
+      const pill = c.querySelector('[data-conn]');
+      const dot = pill.querySelector('.conn-dot');
+      const word = pill.querySelector('[data-conn-label]');
+      return { shown: !pill.hidden, role: dot.getAttribute('role'), name: dot.getAttribute('aria-label'),
+        tip: pill.getAttribute('title'), word: word.hidden ? null : word.textContent };
+    };
+    const set = p.ctx.MM.settings.integrations.setConnStatus;
+    const out = {};
+    set('plex', 'ok', 'Connected'); out.ok = look(plex);
+    set('plex', 'err', 'The service refused the request.'); out.err = look(plex);
+    set('plex', 'refused', 'Key refused'); out.refused = look(plex);
+    set('plex', 'warn', 'Rate limited'); out.warn = look(plex);
+    set('plex', 'off', 'Not set up'); out.off = look(plex);
+    set('plex', 'untested', 'Testing…'); out.testing = look(plex);
+    set('docker', 'off', 'Not set up'); out.optionalOff = look(docker);
+    set('docker', 'ok', 'Connected'); out.optionalOk = look(docker);
+    return out;
+  },
+
+  // The overview's services after each has answered as `tones` says: each tile, and the line above them.
+  async overview(tones) {
+    const p = load(['overview.js', 'integrations.js']);
+    const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'mailgun', 'openai', 'tmdb', 'omdb'];
+    const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
+      ['p', { id: 'ov-services-sum' }, 'Checking services…'],
+      ['ul', {}, ...services.map((s) => ['li', Object.assign({ 'data-ov-service': s }, s === 'docker' ? { 'data-optional': '' } : {}),
+        ['a', { class: 'ov-svc', href: '#intg-' + s },
+          ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
+          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])]]));
+    const set = p.ctx.MM.settings.integrations.setConnStatus;
+    Object.keys(tones).forEach((s) => set(s, tones[s], tones[s] === 'ok' ? 'Connected' : 'Something went wrong'));
+    const tiles = {};
+    grid.querySelectorAll('[data-ov-service]').forEach((li) => {
+      const a = li.querySelector('a');
+      const word = li.querySelector('[data-ov-word]');
+      const dot = li.querySelector('.conn-dot');
+      tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
+        href: a.getAttribute('href'), word: word.hidden ? null : word.textContent,
+        name: dot.getAttribute('aria-label'), bad: a.classList.contains('is-bad'),
+      };
+    });
+    return { summary: p.doc.getElementById('ov-services-sum').textContent, tiles };
   },
 
   // The open card's Save, as drawn for a card with edits and one without, and what pressing it does.
@@ -123,8 +175,9 @@ const scenarios = {
     card(p.doc, page, 'sonarr', 'Sonarr');
     const radarr = card(p.doc, page, 'radarr', 'Radarr');
     const bar = p.doc.body.appendChild(build(p.doc, ['button', { id: 'btn-save' }, 'Save']));
-    let saved = 0;
-    bar.addEventListener('click', () => { saved += 1; });
+    const saved = [];
+    p.ctx.MM.settings.savebar.save = (fromKeyboard) => { saved.push(fromKeyboard); };
+    void bar;
     p.ctx.MM.settings.toggles.init();
     p.ctx.MM.settings.integrations.paintTests();
     const shown = (svc) => {
@@ -134,7 +187,8 @@ const scenarios = {
     const out = { sonarr: shown('sonarr'), radarr: shown('radarr') };
     const btn = radarr.querySelector('.intg-save');
     btn.focus();
-    click(p.doc, btn);
+    click(p.doc, btn, { detail: 1 });
+    click(p.doc, btn, { detail: 0 });
     out.saved = saved;
     // The save stored the edits: the card is clean, and the focus moves on to Test.
     p.ctx.MM.settings.savebar.isEdited = () => false;

@@ -6,6 +6,9 @@ import logging
 import sqlite3
 import threading
 import time
+from concurrent.futures import Future
+from dataclasses import replace
+from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as ET
@@ -15,14 +18,17 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.config import Config
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.main import create_app
 from mediaman.services.cast import tickets
 from mediaman.services.cast.tickets import TICKET_SECONDS, TicketStore
-from mediaman.services.media_meta import plex_stream
+from mediaman.services.cast.tracks import Pick
+from mediaman.services.media_meta import plex_stream, subtitle_files
 from mediaman.services.media_meta.plex_stream import (
     IDLE_TIMEOUT_SECONDS,
     TV_IDLE_TIMEOUT_SECONDS,
+    StreamInfo,
     StreamManager,
 )
 from mediaman.services.media_meta.plex_watch import (
@@ -31,6 +37,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.services.rate_limit import limiters
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.password_hash import (
     change_password,
@@ -48,10 +55,13 @@ from mediaman.web.auth.session_store import (
 from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.repository import track_choices
+from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes import auth as auth_routes
 from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.watch import stream_api
+from mediaman.web.routes.watch.stream_api import save_tv_place
+from tests.unit.services.media_meta.test_subtitle_files import _fake, tiny_mkv
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 TOKEN = "tok-Cq52-only-in-tests"
@@ -70,6 +80,13 @@ ITEM = """<MediaContainer librarySectionID="{section}"><Video type="movie" ratin
 <Chapter tag="The boat" startTimeOffset="0" endTimeOffset="3000000"/>
 <Chapter tag="The shore" startTimeOffset="3000000" endTimeOffset="6000000"/>
 </Video></MediaContainer>"""
+
+# A subtitle file beside the video, which Plex gives whole.
+BESIDE = (
+    '<Stream id="33" streamType="3" codec="srt" key="/library/streams/33" languageCode="eng"'
+    ' displayTitle="English (SRT External)"/>'
+)
+SIDECAR = b"1\r\n00:00:02,499 --> 00:00:06,416\r\nSigns.\r\n\r\n"
 
 
 class FakeResponse:
@@ -91,10 +108,13 @@ class FakePlex:
         self.knows_tracks = True
         self.subtitle_decision = "burn"
         self.reads_fail = False
+        self.playlist = PLAYLIST
         self.refusal = ""
         self.on_start = lambda: None
         #: What the decision says of the video: "copy", "transcode", or nothing of it.
         self.video_decision = ""
+        #: More of the decision's audio track, as its codec and what Plex does with it.
+        self.audio_decided = ""
 
     def request(self, method, url, *, params=None, headers=None, **kwargs):
         path, params = urlsplit(url).path, dict(params or {})
@@ -108,7 +128,7 @@ class FakePlex:
             return FakeResponse(
                 200,
                 f'<MediaContainer {self.refusal}><Media selected="1">{video}'
-                f'<Stream id="{audio}" streamType="2" selected="1"/>'
+                f'<Stream id="{audio}" streamType="2" selected="1" {self.audio_decided}/>'
                 f'<Stream id="{sub}" streamType="3" decision="{self.subtitle_decision}"/></Media>'
                 "</MediaContainer>".encode(),
             )
@@ -118,8 +138,10 @@ class FakePlex:
                 200, f"#EXTM3U\nsession/{params['session']}/base/index.m3u8".encode()
             )
         if path.endswith("/base/index.m3u8"):
-            return FakeResponse(500 if self.reads_fail else 200, PLAYLIST.encode())
-        if path.endswith("/base/00000.ts"):
+            return FakeResponse(500 if self.reads_fail else 200, self.playlist.encode())
+        if path.startswith("/library/streams/"):
+            return FakeResponse(200, SIDECAR)
+        if path.endswith(".ts") and "/base/" in path:
             return FakeResponse(500 if self.reads_fail else 200, b"video bytes")
         return FakeResponse(200, b"<MediaContainer/>")
 
@@ -147,7 +169,9 @@ def plex(monkeypatch, clock) -> FakePlex:
         "resolve_safe_outbound_url",
         lambda url, **kwargs: (True, "plex-lan.example.test", ("203.0.113.5",)),
     )
-    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    manager = StreamManager(
+        lambda: (PLEX_URL, TOKEN), session=fake, clock=clock, place_saver=save_tv_place
+    )
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock))
     monkeypatch.setattr(plex_stream, "SEGMENT_RETRY_SECONDS", 0)
@@ -286,26 +310,59 @@ def test_a_slow_plex_naming_the_previous_episode_does_not_stretch_the_ask_past_i
     assert body["url"]
 
 
+def test_the_previous_episode_is_asked_for_while_the_stream_starts(alice, plex, monkeypatch):
+    asked = threading.Event()
+    monkeypatch.setattr(cast, "previous_of", lambda plex, item: asked.set() or {"title": "x"})
+    seen_at_start = []
+    plex.on_start = lambda: seen_at_start.append(asked.wait(2))
+    assert _cast(alice)["previous"] == {"title": "x"}
+    assert seen_at_start == [True]
+
+
+@pytest.mark.parametrize("refused", ["track", "plex"])
+def test_a_start_refused_early_cancels_its_previous_episode_lookup(
+    alice, plex, monkeypatch, refused
+):
+    queued: list[Future] = []
+
+    class Lookups:
+        def submit(self, *args):
+            queued.append(Future())
+            return queued[-1]
+
+    monkeypatch.setattr(cast, "_lookups", Lookups())
+    if refused == "plex":
+        plex.knows_tracks = False
+        resp = _start(alice, audio="22")
+    else:
+        resp = _start(alice, subtitle="999")
+
+    assert resp.status_code == 409
+    assert [asked.cancelled() for asked in queued] == [True]
+
+
 def test_repeated_slow_previous_episode_lookups_do_not_pile_up_threads(monkeypatch):
     held = threading.Event()
     monkeypatch.setattr(cast, "previous_of", lambda plex, item: held.wait(30) or None)
     before = threading.active_count()
     try:
         for _ in range(12):
-            assert cast._previous_within(None, "item", 0.01) is None
+            asked = cast._lookups.submit(cast.previous_of, None, "item")
+            assert cast._previous_within(asked, 0.01) is None
         assert threading.active_count() - before <= 2
     finally:
         held.set()
 
 
-def test_the_previous_episode_is_not_asked_for_once_the_deadline_is_spent(monkeypatch):
-    asked = []
-    monkeypatch.setattr(
-        cast, "previous_of", lambda plex, item: asked.append(item) or {"title": "x"}
-    )
-    assert cast._previous_within(None, "item", 0) is None
-    assert asked == []
-    assert cast._previous_within(None, "item", 5) == {"title": "x"}
+def test_the_previous_episode_is_not_waited_for_once_the_deadline_is_spent(monkeypatch):
+    held = threading.Event()
+    asked = cast._lookups.submit(held.wait, 30)
+    try:
+        began = time.monotonic()
+        assert cast._previous_within(asked, -1) is None
+        assert time.monotonic() - began < 1
+    finally:
+        held.set()
 
 
 def test_a_segment_may_be_kept_by_the_tv_alone_and_not_by_a_proxy(alice, tv):
@@ -429,6 +486,174 @@ def test_a_cast_lost_in_a_restart_or_to_the_reaper_is_only_gone(alice, clock, mo
         resp = _progress(alice, stream_id)
         assert (resp.status_code, resp.json()["error"]) == (410, "gone")
         assert "reason" not in resp.json()
+
+
+def _quiet_phone(alice, tv, conn, clock, plex, wall_s: float, segment: int):
+    """The row of a cast of the 6000 second film whose phone saved 5 seconds in and went
+    quiet; *wall_s* later its TV read *segment*, of ten seconds each, and it was reaped."""
+    plex.playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
+        + "#EXT-X-ENDLIST\n"
+    )
+    started = _cast(alice)
+    _progress(alice, started["stream_id"])
+    clock.now += wall_s
+    url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
+    assert tv.get(url).status_code == 200
+    _reaped(alice, conn, clock, started)
+    return conn.execute(
+        "SELECT position_s, watched, credited_at FROM watch_progress WHERE rating_key = '101'"
+    ).fetchone()
+
+
+@pytest.mark.parametrize(
+    ("wall_s", "place"),
+    [
+        # The read starts 1000 seconds in, and the TV may hold 30 of them ahead.
+        (2000, 970.0),
+        # Saved at 5, ten minutes before.
+        (600, 605.0),
+    ],
+)
+def test_a_cast_whose_phone_went_quiet_keeps_a_place_short_of_what_the_tv_read(
+    alice, tv, conn, clock, plex, wall_s, place
+):
+    row = _quiet_phone(alice, tv, conn, clock, plex, wall_s, 100)
+
+    assert row["position_s"] == place
+
+
+def test_a_cast_whose_tv_never_read_the_end_is_neither_watched_nor_counted_as_a_play(
+    alice, tv, conn, clock, plex
+):
+    row = _quiet_phone(alice, tv, conn, clock, plex, 6000, 590)
+
+    assert (row["watched"], row["credited_at"]) == (0, None)
+    assert row["position_s"] < 0.9 * 6000
+
+
+def test_a_cast_whose_tv_read_the_last_segment_is_watched(alice, tv, conn, clock, plex):
+    row = _quiet_phone(alice, tv, conn, clock, plex, 6000, 599)
+
+    assert row["watched"] == 1
+    assert row["credited_at"] is not None
+
+
+def _unsaved_cast(
+    alice,
+    tv,
+    conn,
+    clock,
+    plex,
+    stored_s: float | None,
+    segment: int,
+    wall_s: float = 60,
+    *,
+    marked: bool = False,
+):
+    """The row of a cast of the 6000 second film, whose credits begin at 5000, stored at
+    *stored_s* before, and *marked* watched, that no page saved; *wall_s* in its TV read
+    *segment*, of ten seconds each, and it was reaped."""
+    if stored_s is not None:
+        save_progress(
+            conn,
+            username="alice",
+            rating_key="101",
+            media_item_id=None,
+            show_rating_key=None,
+            position_s=stored_s,
+            duration_s=6000,
+            played_s=0,
+            now=now_utc(),
+        )
+    if marked:
+        conn.execute("UPDATE watch_progress SET watched = 1")
+        conn.commit()
+    plex.playlist = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+        + "".join(f"#EXTINF:10.0,\n{n:05d}.ts\n" for n in range(600))
+        + "#EXT-X-ENDLIST\n"
+    )
+    started = _cast(alice)
+    clock.now += wall_s
+    url = started["url"].replace("index.m3u8", f"seg/{segment:05d}.ts")
+    assert tv.get(url).status_code == 200
+    _reaped(alice, conn, clock, started)
+    return conn.execute(
+        "SELECT position_s, watched, credited_at FROM watch_progress WHERE rating_key = '101'"
+    ).fetchone()
+
+
+@pytest.mark.parametrize("stored_s", [None, 1000.0])
+def test_a_cast_no_page_saved_keeps_no_place_past_where_it_began_and_the_time_since(
+    alice, tv, conn, clock, plex, stored_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, 599)
+
+    assert row["watched"] == 0
+    assert row["position_s"] <= (stored_s or 0.0) + 60
+
+
+def test_a_cast_no_page_saved_resumed_near_the_end_is_watched_once_its_tv_reads_the_end(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 599)
+
+    assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_never_moves_a_watched_place_back(alice, tv, conn, clock, plex):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 5900.0, 590)
+
+    assert (row["position_s"], row["watched"]) == (5900.0, 1)
+
+
+@pytest.mark.parametrize(
+    ("stored_s", "segment", "wall_s"), [(0, 1, 60), (0, 560, 6000), (3000, 540, 2600)]
+)
+def test_a_cast_no_page_saved_leaves_a_title_marked_watched_watched(
+    alice, tv, conn, clock, plex, stored_s, segment, wall_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, segment, wall_s, marked=True)
+
+    assert row["watched"] == 1
+
+
+def test_a_cast_no_page_saved_of_a_title_marked_watched_that_reads_the_end_saves_it(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, 0, 599, 6000, marked=True)
+
+    assert (row["position_s"], row["watched"]) == (5960.0, 1)
+
+
+@pytest.mark.parametrize(
+    ("stored_s", "wall_s"),
+    [
+        # Short of the mark where the stream stopped for a restart, and played through.
+        (2990, 2955),
+        (4999, 455),
+        (4900, 1040),
+        # An ending watched again.
+        (4000, 1900),
+    ],
+)
+def test_a_cast_no_page_saved_resumed_short_of_the_mark_is_watched_once_its_tv_reads_the_end(
+    alice, tv, conn, clock, plex, stored_s, wall_s
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, stored_s, 599, wall_s)
+
+    assert row["watched"] == 1
+    assert row["credited_at"] is not None
+
+
+def test_a_cast_no_page_saved_whose_tv_read_only_the_end_is_not_counted_as_a_play(
+    alice, tv, conn, clock, plex
+):
+    row = _unsaved_cast(alice, tv, conn, clock, plex, None, 599, wall_s=400)
+
+    assert (row["watched"], row["credited_at"]) == (0, None)
 
 
 def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
@@ -613,6 +838,8 @@ def test_past_the_limit_on_failures_every_bad_request_is_refused_alike(
     url = _cast(alice)["url"]
     destroy_session(conn, alice.cookies["session_token"])
     monkeypatch.setattr(cast._FAILURE_LIMITER, "_max_attempts", 1)
+    now = time.monotonic()
+    monkeypatch.setattr(limiters, "time", SimpleNamespace(monotonic=lambda: now))
     never = f"/api/cast/{'x' * 43}/index.m3u8"
     tv.get(never)
     ended, unknown = tv.get(url), tv.get(never)
@@ -841,7 +1068,7 @@ def episodes(monkeypatch):
         root = ET.fromstring(text.format(key=key, section="1"))
         return root, root[0]
 
-    def previous_episode(self, key):
+    def previous_episode(self, key, current=None):
         if state["fails"]:
             raise PlexUnavailable("no")
         return PlexEpisode("100", 3, "Seeds", 2880, None, season_index=1)
@@ -918,6 +1145,21 @@ def test_a_track_the_title_does_not_have_is_refused_before_anything_starts(alice
     resp = _start(alice, **choice)
     assert (resp.status_code, resp.json()["error"]) == (409, "track_unavailable")
     assert plex.calls == []
+
+
+@pytest.mark.parametrize("choice", [{"audio": "31"}, {"subtitle": "999"}])
+def test_a_track_the_title_does_not_have_is_refused_before_tracks_are_picked_or_read(
+    alice, plex, monkeypatch, choice
+):
+    worked: list[str] = []
+    monkeypatch.setattr(
+        stream_api, "pick_tracks", lambda *a, **k: worked.append("pick") or Pick(None, None)
+    )
+    monkeypatch.setattr(subtitle_files, "sources", lambda *a: worked.append("read") or {})
+
+    resp = _start(alice, text_tracks=True, **choice)
+
+    assert (resp.status_code, worked) == (409, [])
 
 
 @pytest.mark.parametrize("choice", [{"audio": "22"}, {"subtitle": "32"}])
@@ -1225,7 +1467,9 @@ def kept(monkeypatch, clock):
 def _restart(monkeypatch, clock) -> FakePlex:
     """A new run of mediaman on the same database, as after a kill: nothing held in memory."""
     fake = FakePlex()
-    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=fake, clock=clock)
+    manager = StreamManager(
+        lambda: (PLEX_URL, TOKEN), session=fake, clock=clock, place_saver=save_tv_place
+    )
     monkeypatch.setattr(plex_stream, "_manager", manager)
     monkeypatch.setattr(tickets, "_store", TicketStore(clock=clock, db=get_db))
     return fake
@@ -1252,6 +1496,19 @@ def test_a_cast_goes_on_after_a_restart_with_the_same_title_quality_and_tracks(
     assert (params["subtitles"], params["videoResolution"]) == ("burn", "1280x720")
     assert "X-Plex-Client-Profile-Extra" in params
     assert _ticket(url) not in "\n".join(conn.iterdump())
+
+
+def test_an_airplay_tv_goes_on_after_a_restart_with_the_players_title_and_quality(
+    alice, tv, clock, kept, monkeypatch
+):
+    url = _watch(alice, airplay=True, quality="medium")["airplay"]
+    assert tv.get(_segment_url(url)).status_code == 200
+    again = _restart(monkeypatch, clock)
+    for path in (url, _segment_url(url)):
+        assert tv.get(path).status_code == 200, path
+    assert _starts(again) == 1
+    params = again.decision()
+    assert (params["path"], params["videoResolution"]) == ("/library/metadata/101", "1280x720")
 
 
 def test_a_cast_that_goes_on_after_a_restart_reduces_loud_sounds_as_its_person_now_asks(
@@ -1727,3 +1984,258 @@ def test_a_cast_that_lost_its_stream_as_it_started_again_is_forgotten(
     )
     assert read == [404]
     assert _kept_rows(conn) == 0
+
+
+@pytest.mark.parametrize("body", [{}, {"quality": "auto"}])
+def test_an_automatic_cast_answers_automatic_and_says_what_plays(alice, plex, body):
+    started = _cast(alice, **body)
+
+    assert started["quality"] == "auto"
+    assert started["played_quality"] == "best"
+
+
+@pytest.fixture
+def beside(monkeypatch):
+    monkeypatch.setitem(globals(), "ITEM", ITEM.replace("</Part>", f"{BESIDE}</Part>"))
+
+
+def test_a_cast_that_takes_text_tracks_has_a_subtitle_beside_the_video_left_out_of_the_picture(
+    alice, plex, beside
+):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+
+    decided = plex.decision()
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert (started["subtitle"], started["subtitle_burned"], started["text_subtitles"]) == (
+        "33",
+        False,
+        ["33"],
+    )
+    assert started["subtitle_vtt"] == started["url"].replace("index.m3u8", "subtitles/33.vtt")
+
+
+@pytest.mark.parametrize(("subtitle", "text_tracks"), [("31", True), ("33", False)])
+def test_a_subtitle_inside_the_video_or_one_for_a_cast_without_text_tracks_is_burned_in(
+    alice, plex, beside, subtitle, text_tracks
+):
+    started = _cast(alice, subtitle=subtitle, text_tracks=text_tracks)
+
+    decided = plex.decision()
+    assert (decided["subtitles"], decided["subtitleStreamID"]) == ("burn", subtitle)
+    assert (started["subtitle_burned"], started["subtitle_vtt"]) == (True, None)
+
+
+def test_the_chromecast_reads_the_whole_subtitle_with_its_ticket_from_any_origin(alice, tv, beside):
+    vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
+
+    resp = tv.get(vtt)
+    preflight = tv.options(vtt)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/vtt")
+    assert "00:00:02.499 --> 00:00:06.416" in resp.text and TOKEN not in resp.text
+    assert resp.headers["access-control-allow-origin"] == "*"
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "*"
+
+
+def test_a_cast_whose_subtitle_is_a_track_goes_on_after_a_restart_with_it_unburned_and_readable(
+    alice, tv, clock, kept, monkeypatch, beside
+):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+    again = _restart(monkeypatch, clock)
+
+    assert tv.get(started["url"]).status_code == 200
+    decided = next(p for path, p in again.calls if path == f"{TRANSCODE}/decision")
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert tv.get(started["subtitle_vtt"]).status_code == 200
+
+
+@pytest.fixture
+def inside(monkeypatch, tmp_path):
+    """Subtitle 31 is text inside the video file, which is read here in windows."""
+    video = tmp_path / "Film (2024).mkv"
+    video.write_bytes(tiny_mkv([(2499, 6416, "Signs.")]))
+    _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(subtitle_files, "_unreadable", {})
+    item = ITEM.replace('<Part id="7">', f'<Part id="7" file="{video}">').replace(
+        '<Stream id="31" streamType="3"', '<Stream id="31" streamType="3" index="2" codec="srt"'
+    )
+    monkeypatch.setitem(globals(), "ITEM", item)
+
+
+def _master(url: str) -> str:
+    return url.replace("index.m3u8", "master.m3u8")
+
+
+def test_a_cast_that_takes_text_tracks_has_a_subtitle_inside_the_video_left_out_of_the_picture(
+    alice, plex, inside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+
+    decided = plex.decision()
+    assert decided["subtitles"] == "none" and "subtitleStreamID" not in decided
+    assert (started["subtitle_burned"], started["text_subtitles_windowed"]) == (False, ["31"])
+    assert started["master_url"] == _master(started["url"])
+
+
+def test_the_master_playlist_offers_the_stream_with_its_text_subtitles_as_a_group(
+    alice, tv, inside, beside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+
+    master = tv.get(started["master_url"])
+
+    assert master.status_code == 200
+    assert master.headers["content-type"] == "application/vnd.apple.mpegurl"
+    assert master.headers["access-control-allow-origin"] == "*"
+    lines = master.text.splitlines()
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA:TYPE=SUBTITLES")]
+    assert [m.split('URI="')[1] for m in media] == ['subtitles/31.m3u8"', 'subtitles/33.m3u8"']
+    assert len({m.split("NAME=")[1].split(",")[0] for m in media}) == 2
+    variant = lines.index(next(line for line in lines if line.startswith("#EXT-X-STREAM-INF")))
+    assert 'SUBTITLES="' in lines[variant] and lines[variant + 1] == "index.m3u8"
+    assert TOKEN not in master.text and "plex-lan" not in master.text
+
+
+def test_a_subtitle_inside_the_video_is_given_in_windows_the_tv_reads_with_its_ticket(
+    alice, tv, inside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    playlist_url = urljoin(_master(started["url"]), "subtitles/31.m3u8")
+
+    playlist = tv.get(playlist_url)
+    uris = [line for line in playlist.text.splitlines() if line and not line.startswith("#")]
+    durations = [
+        float(line.split(":")[1].rstrip(","))
+        for line in playlist.text.splitlines()
+        if line.startswith("#EXTINF")
+    ]
+    window = tv.get(urljoin(playlist_url, uris[1]))
+
+    assert playlist.status_code == 200 and "#EXT-X-ENDLIST" in playlist.text
+    assert uris[:2] == ["31.vtt?from=0&ts=1", "31.vtt?from=300&ts=1"]
+    assert sum(durations) == pytest.approx(6000)
+    assert window.status_code == 200 and "In it." in window.text
+
+
+def test_a_subtitle_window_of_a_stream_in_mpeg_ts_says_where_its_time_starts_in_the_segments(
+    alice, tv, inside, beside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    base = urljoin(_master(started["url"]), "subtitles/")
+
+    for window in (tv.get(base + "31.vtt?from=0&ts=1"), tv.get(base + "33.vtt?ts=1")):
+        assert window.status_code == 200
+        assert window.text.startswith(
+            "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n\n"
+        )
+        assert int(window.headers["content-length"]) == len(window.content)
+
+
+@pytest.mark.parametrize(
+    "head", [b"\xef\xbb\xbfWEBVTT\n", b"WEBVTT\r\n", b"\xef\xbb\xbfWEBVTT\r\n", b"WEBVTT - Kind\n"]
+)
+def test_a_subtitle_window_whose_header_line_differs_still_says_where_its_time_starts(
+    alice, tv, inside, beside, monkeypatch, head
+):
+    made = cast.stream_subtitle
+
+    def headed(*args, **kwargs):
+        answer = made(*args, **kwargs)
+        answer.body = head + bytes(answer.body).split(b"\n", 1)[1]
+        answer.headers["content-length"] = str(len(answer.body))
+        return answer
+
+    monkeypatch.setattr(cast, "stream_subtitle", headed)
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
+
+    assert window.status_code == 200
+    assert window.content.startswith(head + b"X-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000\n")
+    assert window.content.count(b"X-TIMESTAMP-MAP") == 1
+    assert int(window.headers["content-length"]) == len(window.content)
+
+
+def test_the_whole_subtitle_a_chromecast_side_loads_has_no_timestamp_map(alice, tv, beside):
+    vtt = _cast(alice, subtitle="33", text_tracks=True)["subtitle_vtt"]
+
+    assert "X-TIMESTAMP-MAP" not in tv.get(vtt).text
+
+
+def test_a_subtitle_of_a_stream_in_fragmented_mp4_has_no_timestamp_map(
+    alice, tv, inside, monkeypatch
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    manager = cast.get_stream_manager()
+    real = manager.peek
+    monkeypatch.setattr(
+        type(manager),
+        "peek",
+        lambda self, *a: (
+            lambda s: replace(s, quality="original", info={**s.info, "container": "mp4"})
+        )(real(*a)),
+    )
+
+    window = tv.get(urljoin(_master(started["url"]), "subtitles/31.vtt?from=0&ts=1"))
+
+    assert window.status_code == 200 and "X-TIMESTAMP-MAP" not in window.text
+
+
+def _master_of(names: dict, tracks: list[str]) -> list[str]:
+    stream = StreamInfo(
+        rating_key="1",
+        quality="best",
+        info={"text_subtitles": dict.fromkeys(tracks, "x"), "subtitle_names": names},
+    )
+    return cast._master_playlist(stream).splitlines()
+
+
+def test_a_master_playlist_label_cannot_break_out_of_its_quotes_or_line():
+    lines = _master_of(
+        {"1": ['En"glish\nINJECTED\x07\x7f', "en"], "2": ["Bad", "en\nX"], "3": ["Ok", "pt-BR"]},
+        ["1", "2", "3"],
+    )
+
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA")]
+    assert len(media) == 3 and not any(line.startswith("INJECTED") for line in lines)
+    assert 'NAME="EnglishINJECTED"' in media[0]
+    assert "LANGUAGE" not in media[1] and 'LANGUAGE="pt-BR"' in media[2]
+
+
+def test_a_hundred_and_fifty_tracks_of_one_label_are_all_named_apart():
+    tracks = [str(i) for i in range(1, 151)]
+
+    lines = _master_of({t: ["English", "en"] for t in tracks}, tracks)
+
+    names = [m.split('NAME="')[1].split('"')[0] for m in lines if m.startswith("#EXT-X-MEDIA")]
+    assert len(names) == len(set(names)) == 150
+
+
+def test_a_subtitle_beside_the_video_is_one_segment_of_the_whole_title(alice, tv, beside):
+    started = _cast(alice, subtitle="33", text_tracks=True)
+
+    playlist = tv.get(urljoin(_master(started["url"]), "subtitles/33.m3u8"))
+
+    assert [line for line in playlist.text.splitlines() if not line.startswith("#")] == [
+        "33.vtt?ts=1"
+    ]
+    assert "#EXTINF:6000.000," in playlist.text
+
+
+def test_a_subtitle_the_stream_does_not_hold_has_no_playlist(alice, tv, inside):
+    started = _cast(alice, text_tracks=True)
+
+    assert tv.get(urljoin(_master(started["url"]), "subtitles/32.m3u8")).status_code == 404
+
+
+def test_a_cast_whose_subtitle_inside_the_video_is_a_track_reads_it_after_a_restart(
+    alice, tv, clock, kept, monkeypatch, inside
+):
+    started = _cast(alice, subtitle="31", text_tracks=True)
+    _restart(monkeypatch, clock)
+
+    playlist = tv.get(urljoin(_master(started["url"]), "subtitles/31.m3u8"))
+
+    assert playlist.status_code == 200
+    assert tv.get(started["url"].replace("index.m3u8", "subtitles/31.vtt")).status_code == 200

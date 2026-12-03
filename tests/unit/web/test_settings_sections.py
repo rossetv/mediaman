@@ -13,15 +13,16 @@ from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.rate_limit import limiters
 from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
-from mediaman.web.routes.settings import _SERVICE_TESTERS, _TEST_CACHE, router
+from mediaman.web.routes.settings import router
+from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
 
 
 @pytest.fixture(autouse=True)
 def _no_cached_tests():
-    _TEST_CACHE.clear()
+    TEST_CACHE.clear()
     yield
-    _TEST_CACHE.clear()
+    TEST_CACHE.clear()
 
 
 @pytest.fixture
@@ -224,10 +225,10 @@ def test_a_test_that_outlives_a_save_is_not_kept_for_the_new_settings(client, mo
         assert client.put("/api/settings", json=body).status_code == 200
         return JSONResponse({"ok": True})
 
-    monkeypatch.setitem(_SERVICE_TESTERS, "openai", saved_meanwhile)
+    monkeypatch.setitem(TESTERS, "openai", saved_meanwhile)
     assert client.post("/api/settings/test/openai").json()["ok"] is True
     monkeypatch.setitem(
-        _SERVICE_TESTERS, "openai", lambda _settings: JSONResponse({"ok": False, "error": "x"})
+        TESTERS, "openai", lambda _settings: JSONResponse({"ok": False, "error": "x"})
     )
     assert client.post("/api/settings/test/openai").json()["ok"] is False
 
@@ -240,7 +241,7 @@ def test_a_test_that_a_save_did_not_touch_is_kept(client, monkeypatch) -> None:
         assert client.put("/api/settings", json={"scan_time": "10:00"}).status_code == 200
         return JSONResponse({"ok": True})
 
-    monkeypatch.setitem(_SERVICE_TESTERS, "openai", tester)
+    monkeypatch.setitem(TESTERS, "openai", tester)
     for _ in range(2):
         assert client.post("/api/settings/test/openai").json()["ok"] is True
     assert len(runs) == 1
@@ -272,7 +273,7 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
     body = client.put("/api/settings", json={key: "http://no.such.host.invalid/"}).json()
     assert body["error"] == "ssrf_blocked"
     assert body["message"].startswith(label + " ")
-    assert "can't be found" in body["message"]
+    assert "can’t be found" in body["message"]
     assert key not in body["message"]
 
 

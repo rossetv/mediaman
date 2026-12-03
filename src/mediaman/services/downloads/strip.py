@@ -41,7 +41,7 @@ MAX_ITEMS = 20
 # to abandon the title. Everybody sees how often it was searched for.
 STUCK_AFTER_SEARCHES = 9
 
-STALE_LINE = "Can't check downloads"
+STALE_LINE = "Can’t check downloads"
 # For a release whose name says nothing that a person could read.
 UNNAMED = "A download"
 
@@ -476,6 +476,7 @@ class Shared:
         made = None
         try:
             made = make(before)
+        # rationale: the strip is optional chrome; a failed read keeps the last one and retries.
         except Exception:
             logger.warning("Failed to read what is downloading", exc_info=True)
         finally:

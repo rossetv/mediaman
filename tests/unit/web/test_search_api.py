@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.services.arr import ArrConfigError
 from mediaman.services.arr.base import ArrClient, ArrUpstreamError, SeasonsNotListed
 from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError, disk_cache
@@ -784,6 +785,11 @@ def _tmdb_tv_payload():
 
 
 class TestDetailEndpoint:
+    def test_an_id_past_any_tmdb_id_is_refused_before_tmdb_is_asked(self, authed_client, fake_http):
+        resp = authed_client.get("/api/search/detail/movie/10000000000")
+        assert resp.status_code == 422
+        assert fake_http.calls == []
+
     @patch("mediaman.web.routes.search.detail.fetch_ratings", return_value={})
     def test_an_adult_title_is_not_found(self, _ratings, authed_client, fake_http, fake_response):
         fake_http.default(fake_response(json_data=_tmdb_movie_payload() | {"adult": True}))
@@ -1042,7 +1048,7 @@ class TestDownloadEndpoint:
         )
 
         assert resp.status_code == 502
-        assert resp.json()["error"] == "Radarr didn't take it."
+        assert resp.json()["error"] == "Radarr didn’t take it."
         radarr.unmonitor_movie.assert_called_once_with(77, max_retries=1)
 
     _PATH_REFUSAL = (
@@ -1053,7 +1059,7 @@ class TestDownloadEndpoint:
     def _refused_show(self, client, mock_build_sonarr, error):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series.side_effect = error
         mock_build_sonarr.return_value = sonarr
         return client.post(
@@ -1069,7 +1075,7 @@ class TestDownloadEndpoint:
 
         assert resp.status_code == 502
         assert resp.json()["error"] == (
-            "Sonarr didn't take it: Folder '…/Brightwater' is not writable by user 'abc'"
+            "Sonarr didn’t take it: Folder '…/Brightwater' is not writable by user 'abc'"
         )
         assert resp.json()["retry"] is False
 
@@ -1082,7 +1088,7 @@ class TestDownloadEndpoint:
         error = SafeHTTPError(400, self._PATH_REFUSAL, "sonarr/api/v3/series")
         resp = self._refused_show(authed_client, mock_build_sonarr, error)
 
-        assert resp.json()["error"] == "Sonarr didn't take it."
+        assert resp.json()["error"] == "Sonarr didn’t take it."
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
     def test_a_refusal_sonarr_may_not_repeat_can_be_tried_again(
@@ -1095,10 +1101,38 @@ class TestDownloadEndpoint:
         assert "retry" not in resp.json()
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_service_set_up_wrong_tells_an_admin_and_offers_no_try_again(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = ArrConfigError("Sonarr has no root folder. Add one in Sonarr's settings.")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert "has no root folder" in resp.json()["error"]
+        assert resp.json()["retry"] is False
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_an_odd_answer_is_not_shown_to_an_admin_in_mediaman_s_own_words(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = ArrUpstreamError("Arr returned null for /api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert resp.json()["error"] == "Sonarr didn’t take it."
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
+    def test_a_refusal_for_asking_too_often_can_be_tried_again(
+        self, mock_build_sonarr, authed_client
+    ):
+        error = SafeHTTPError(429, "slow down", "sonarr/api/v3/series")
+        resp = self._refused_show(authed_client, mock_build_sonarr, error)
+
+        assert "retry" not in resp.json()
+
+    @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
     def test_tv_all_seasons_flow(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series.return_value = {"id": 42}
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1118,7 +1152,7 @@ class TestDownloadEndpoint:
     def test_tv_selective_seasons_flow(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series_with_seasons.return_value = {"id": 42}
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1142,7 +1176,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series_with_seasons.side_effect = SeasonsNotListed([2])
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1150,7 +1184,7 @@ class TestDownloadEndpoint:
             json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": [2]},
         )
         assert resp.status_code == 422
-        assert resp.json()["error"] == "Season 2 can't be asked for yet."
+        assert resp.json()["error"] == "Season 2 can’t be asked for yet."
         assert resp.json()["ok"] is False
 
     @patch("mediaman.web.routes.search.download.build_sonarr_from_db")
@@ -1159,7 +1193,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1175,25 +1209,25 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
             json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": []},
         )
         assert resp.status_code == 400
-        assert resp.json()["error"] == "Pick at least one season"
+        assert resp.json()["error"] == "Pick at least one season."
         sonarr.add_series.assert_not_called()
         sonarr.add_series_with_seasons.assert_not_called()
 
     @pytest.mark.parametrize(
         ("picked", "missing", "message"),
         [
-            ([1, 2], [2], "Season 2 can't be asked for yet. Untick it to add the rest."),
+            ([1, 2], [2], "Season 2 can’t be asked for yet. Untick it to add the rest."),
             (
                 [1, 2, 3],
                 [2, 3],
-                "Seasons 2 and 3 can't be asked for yet. Untick them to add the rest.",
+                "Seasons 2 and 3 can’t be asked for yet. Untick them to add the rest.",
             ),
         ],
     )
@@ -1203,7 +1237,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         sonarr.add_series_with_seasons.side_effect = SeasonsNotListed(missing)
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
@@ -1219,7 +1253,7 @@ class TestDownloadEndpoint:
     ):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1232,7 +1266,7 @@ class TestDownloadEndpoint:
     def test_tv_empty_search_seasons_rejected(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
-        sonarr.get_series.return_value = []
+        sonarr.get_series_by_tvdb.return_value = None
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",
@@ -1252,7 +1286,7 @@ class TestDownloadEndpoint:
     def test_tv_already_tracked_blocked(self, mock_build_sonarr, authed_client):
         sonarr = MagicMock()
         sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "BB"}
-        sonarr.get_series.return_value = [{"tvdbId": 999, "title": "BB"}]
+        sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999, "title": "BB"}
         mock_build_sonarr.return_value = sonarr
         resp = authed_client.post(
             "/api/search/download",

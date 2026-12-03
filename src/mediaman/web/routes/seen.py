@@ -41,7 +41,7 @@ def _named(username: str, ref: str) -> RatedTitle | JSONResponse:
     if ref not in found:
         return not_found()
     return found[ref] or respond_err(
-        "no_tmdb_id", status=409, message="This title can't be marked: it has no TMDB match."
+        "no_tmdb_id", status=409, message="This title can’t be marked: it has no TMDB match."
     )
 
 
@@ -117,7 +117,7 @@ def api_mark_seen(
         return respond_err(
             "seasons_unknown",
             status=503,
-            message="This show can't be marked now: its seasons aren't known.",
+            message="This show can’t be marked now: its seasons aren’t known.",
         )
     if fields is not None and title.title is None:
         title = RatedTitle(title.media_type, title.tmdb_id, fields["title"] or None, fields["year"])

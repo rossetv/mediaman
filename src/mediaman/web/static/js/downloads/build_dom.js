@@ -10,12 +10,7 @@
   window.MM = window.MM || {};
   MM.downloads = MM.downloads || {};
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
-  }
+  var el = window.MM.dom.el;
 
   function buildBar(cls, label) {
     var bar = el('div', cls);
@@ -66,7 +61,7 @@
       : state === 'almost_ready' ? 'Importing'
       : state === 'downloading' ? (ep.progress || 0) + '%'
       : state === 'queued' ? 'Queued'
-      : state === 'needs_attention' ? 'Needs attention' : 'Searching');
+      : state === 'needs_attention' ? 'Needs attention' : 'Looking for a copy');
   }
 
   /* The list is rebuilt when the set of episodes has changed and patched

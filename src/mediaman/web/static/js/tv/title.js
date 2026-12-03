@@ -20,6 +20,7 @@
   var EDGE = 1728;            // a row's width inside the 96 px margins
   var BIG_LINE = 120;         // taller than one line of an 84 px name (94 px), short of two (181)
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
+  var RETRY_MS = 800;         // a Try again shows it is asking at least this long
   var KEEP_DAYS = [7, 30, 90];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
@@ -63,6 +64,7 @@
     made.setAttribute('type', 'button');
     made.setAttribute('data-f', '');
     if (small) made.appendChild(node('small', '', small));
+    made.mmKey = 'button ' + label;
     made.onclick = TV.safe(go);
     return made;
   }
@@ -140,8 +142,10 @@
     return [cards.length > 1 ? (cards[1].offsetLeft || 0) - (cards[0].offsetLeft || 0) : width, width];
   }
 
-  /* After the cards are in: pictures near `at` load, and coming into the row lands on it. */
+  /* After the cards are in: pictures near `at` load, and coming into the row lands on it, at once. */
   function ready(track, at) {
+    var look = track.style;
+    look.webkitTransition = look.transition = 'none';
     track.mmPager.shift(0);
     move(track, 'translateX(0px)');
     if (at > 0 && track.children[at]) {
@@ -150,6 +154,8 @@
     } else {
       track.mmLast = -1;
     }
+    void track.offsetWidth;
+    look.webkitTransition = look.transition = '';
     wake(track, at);
   }
 
@@ -175,9 +181,11 @@
   /* A title's card, opening it. */
   function titleCard(track, item, sub) {
     var ref = item.library_ref || item.ref;
-    return card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
+    var made = card(track, 'poster', item.poster || item.poster_url, item.title, item.title, sub, function () {
       if (ref) TV.screen.push('title', { ref: ref, title: item.title, kind: item.kind });
     });
+    TV.rows.standIn(made.mmPic, item.title, item.kind === 'show' || item.kind === 'tv');
+    return made;
   }
 
   /* Whether the app's focus is lost to the top bar, or nowhere: a screen whose content came late
@@ -217,7 +225,7 @@
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
   TV.detail = {
-    node: node, button: button, Page: Page, strip: strip, ready: ready, card: card, titleCard: titleCard,
+    node: node, Page: Page, strip: strip, ready: ready, titleCard: titleCard,
     show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
     plural: plural,
   };
@@ -251,6 +259,7 @@
   function kickOf(kind) { return kind === 'show' ? 'Show' : 'Film'; }
 
   function open(s) {
+    s.bare = false;
     s.el.textContent = '';
     s.el.appendChild(node('div', 'tvt-art'));
     s.page = new Page(s.el);
@@ -263,35 +272,52 @@
     load(s, false);
   }
 
+  /* Plex asked again; its button is busy until the answer is shown. */
+  function retry(s, btn) {
+    if (s.hold) return;
+    s.hold = Date.now() + RETRY_MS;
+    btn.textContent = 'Trying…';
+    btn.className += ' is-busy';
+    s.note.textContent = 'Asking Plex again…';
+    load(s, false);
+  }
+
   /* `listed` is what the title's own ref answered, where `ref` is the library's title it is in. */
   function load(s, quiet, ref, listed) {
     ref = ref || s.args.ref || '';
     TV.api.get('app/title/' + encodeURIComponent(ref), function (status, got) {
-      if (s.gone) return;
-      var ok = status === 200 && got.ok !== false;
-      var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
-      // Found in the library since it was listed: it opens as the library's title, which plays.
-      if (held !== ref && held !== got.ref && HELD.test(held) && !HELD.test(ref)) {
-        load(s, quiet, held, got);
-        return;
-      }
-      if (ok) {
-        s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
-        fill(s, got);
-        return;
-      }
-      // The library's title failing, the title opens as it was listed.
-      if (listed) { fill(s, listed); return; }
-      if (quiet) return;
-      s.page.node.textContent = '';
-      var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
-      head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
-      if (s.args.title) nameOf(head, s.args.title);
-      var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
-        : trouble(status, { gone: 'This title is not here any more.', other: 'This title could not be opened.',
-          down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
-      failed(head, why, function () { open(s); });
+      var wait = (s.hold || 0) - Date.now();
+      if (wait > 0) setTimeout(TV.safe(function () { loaded(s, quiet, ref, listed, status, got); }), wait);
+      else loaded(s, quiet, ref, listed, status, got);
     });
+  }
+
+  function loaded(s, quiet, ref, listed, status, got) {
+    if (s.gone) return;
+    var ok = status === 200 && got.ok !== false;
+    var held = ok && typeof got.library_ref === 'string' ? got.library_ref : '';
+    // Found in the library since it was listed: it opens as the library's title, which plays.
+    if (held !== ref && held !== got.ref && HELD.test(held) && !HELD.test(ref)) {
+      load(s, quiet, held, got);
+      return;
+    }
+    s.hold = 0;
+    if (ok) {
+      s.args.ref = HELD.test(held) && held === got.ref ? held : ref;
+      fill(s, got);
+      return;
+    }
+    // The library's title failing, the title opens as it was listed.
+    if (listed) { fill(s, listed); return; }
+    if (quiet) return;
+    s.page.node.textContent = '';
+    var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
+    head.appendChild(node('div', 'tvt-kick', s.args.kind ? kickOf(s.args.kind) : '\u00a0'));
+    if (s.args.title) nameOf(head, s.args.title);
+    var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
+      : trouble(status, { gone: 'This title is not here any more.', other: 'This title couldn’t be opened.',
+        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
+    failed(head, why, function () { open(s); });
   }
 
   /* The episode a show's main button plays, or the film; null when nothing can play. */
@@ -311,9 +337,12 @@
 
   function fill(s, d) {
     var refresh = Boolean(s.data) && !unplaced() && s.el.contains(TV.focus.current());
-    var place = refresh ? TV.focus.place() : -1;
+    // Drawn again, the focus goes back to what it was on, found by what it is: a button may have come before it.
+    var key = refresh ? TV.focus.current().mmKey : null, place = refresh ? TV.focus.place() : -1;
     s.data = d;
     s.seasons = {};
+    s.ahead = {};
+    s.waiting = null;
     s.leaving = d.kind === 'show' ? (d.leaving_seasons || []).slice() : d.leaving ? [d.leaving] : [];
     s.go = playOf(d);
     s.next = d.kind === 'show' && s.go ? s.go.key : null;
@@ -321,13 +350,17 @@
 
     var art = s.el.appendChild(node('div', 'tvt-art'));
     var backdrop = usable(d.backdrop_url) || usable(d.poster_url);
+    TV.rows.standIn(art, d.title || s.args.title, d.kind === 'show');
     if (backdrop) show(art, backdrop);
+    else art.classList.add('is-none');
     s.page = new Page(s.el);
 
     var head = s.page.node.appendChild(node('div', 'tvt-head is-set'));
     var kick = kickOf(d.kind);
     head.appendChild(node('div', 'tvt-kick', d.in_library ? kick : kick + ' · Not in your library'));
     var name = String(d.title || s.args.title || '');
+    // Shown by the CSS once the art is missing or broken, as Home's hero shows one.
+    TV.rows.standIn(head.appendChild(node('span', 'tvt-blank is-none')), name, d.kind === 'show');
     nameOf(head, name);
     head.appendChild(facts(d));
     if (d.overview) head.appendChild(node('p', 'tvt-ov', d.overview));
@@ -340,14 +373,26 @@
     for (var i = 0; i < (d.seasons || []).length; i++) if (d.seasons[i].key) shown.push(d.seasons[i]);
     if (d.kind === 'show' && shown.length) seasons(s, low, shown, d);
     cast(s, low, d.cast || []);
+    // The head rises only where it moves, between the top and the foot; drawn again in place it stays still.
+    var bare = !low.firstChild;
+    s.page.node.className += (bare ? ' is-bare' : '') + (bare !== s.bare ? ' is-rise' : '');
+    s.bare = bare;
     actions(s);
 
-    if (refresh && place >= 0) TV.focus.settle(place);
+    var same = key ? keyed(s.el, key) : null;
+    if (same) TV.focus.to(same);
+    else if (refresh && place >= 0) TV.focus.settle(place);
     else if (unplaced() && titles[titles.length - 1] === s && TV.screen.top() === 'title') {
       var first = s.el.querySelector('[data-f]');
       if (first) TV.focus.to(first);
     }
     TV.screen.ready(s.el);
+  }
+
+  function keyed(el, key) {
+    var items = el.querySelectorAll('[data-f]');
+    for (var i = 0; i < items.length; i++) if (items[i].mmKey === key) return items[i];
+    return null;
   }
 
   function facts(d) {
@@ -373,6 +418,9 @@
       var go = s.go;
       button(row, go.label, go.left, function () { play(s, go.key, null); }, 'is-pri');
       if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
+    } else if (d.in_library && d.plex_error === 'unreachable') {
+      // Only Plex not answering can change by asking again.
+      button(row, 'Try again', '', function () { retry(s, this); }, 'is-pri');
     }
     var picks = pickable(s);
     var flight = !d.in_library && d.download && d.download.state;
@@ -407,11 +455,11 @@
   }
 
   var STATES = {
-    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Needs attention',
+    downloading: 'Downloading', queued: 'Queued', searching: 'Looking for a copy', stuck: 'Looking for a copy',
     needs_attention: 'Needs attention', in_library: 'Arriving soon', partial: 'Partly downloaded',
-    finding_copy: 'Looking for a copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
+    finding_copy: 'Finding another copy', asked: 'Asked for', importing: 'Importing', wanted: 'Wanted',
   };
-  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, asked: 1, searching: 1, importing: 1, wanted: 1 };
+  var COMING = { downloading: 1, queued: 1, needs_attention: 1, finding_copy: 1, stuck: 1, asked: 1, searching: 1, importing: 1, wanted: 1 };
   function stateOf(dl) {
     var said = STATES[dl.state] || 'On its way';
     if (dl.state !== 'downloading' || typeof dl.pct !== 'number') return said;
@@ -441,9 +489,16 @@
     return '';
   }
 
+  /* Why a library title has no Play, by what Plex answered, as the web's title page says it. */
+  var PLEX_SAYS = {
+    unreachable: 'Plex is not answering, so this can’t play now.',
+    not_set_up: 'Plex isn’t set up yet, so this can’t be played.',
+    gone: 'This is not in the library any more.',
+  };
+
   function noteOf(s) {
     var d = s.data, going = leavingShown(s);
-    if (!s.go && d.in_library && d.plex_error) return 'Plex is not answering, so this cannot play now.';
+    if (!s.go && d.in_library && d.plex_error) return PLEX_SAYS[d.plex_error] || PLEX_SAYS.unreachable;
     var kept = s.kept ? (s.kept.season !== undefined && s.kept.season !== null ? 'Season ' + s.kept.season + ' kept' : 'Kept') + ' for ' + s.kept.days + ' days' : '';
     if (!going || going.days === undefined || going.days === null) return kept;
     var when = going.days <= 0 ? 'today' : going.days === 1 ? 'tomorrow' : 'in ' + going.days + ' days';
@@ -462,26 +517,29 @@
     not_found: 'This is not in the library any more.',
   };
 
+  var starts = 0;
+  if (window.MMTV && window.MMTV.onPlayStart) window.MMTV.onPlayStart(function () { starts += 1; });
+
   function play(s, key, from, sure) {
     if (s.playing) return;
     s.playing = true;
+    // Read before asking: a poll can bring the play in before the answer does.
+    var was = starts;
     TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
       if (status === 200) {
-        setTimeout(function () { s.playing = false; }, BUSY_MS);
+        setTimeout(TV.safe(function () {
+          s.playing = false;
+          if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);
+        }), BUSY_MS);
         return;
       }
       s.playing = false;
       if (status === 409 && NO_VIEWER[got.error]) return;
       if (status === 409 && got.error === 'in_use') {
-        TV.dialog({
-          title: 'Stop what is playing?',
-          text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
-          buttons: [{ label: 'Play this', go: function () { play(s, key, from, true); } }, { label: 'Cancel' }],
-          focus: 1,
-        });
+        TV.stopFirst(got, function () { play(s, key, from, true); });
         return;
       }
-      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'This could not start. Try again.'));
+      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
     });
   }
 
@@ -508,7 +566,11 @@
         clearTimeout(s.rest);
         // A pointer paging the tabs, or resting on one, picks no season: a click or OK does.
         if (how === 'pointer') return;
-        s.rest = setTimeout(TV.safe(function () { choose(s, shown[at]); }), REST_MS);
+        s.rest = setTimeout(TV.safe(function () {
+          choose(s, shown[at]);
+          askAhead(s, shown[at - 1]);
+          askAhead(s, shown[at + 1]);
+        }), REST_MS);
       },
     });
     s.tabs = tabs;
@@ -516,6 +578,7 @@
       var coming = COMING[shown[i].status] ? ' · ' + STATES[shown[i].status] : '';
       var tab = button(tabs, seasonName(shown[i]) + coming, '', chooser(s, shown[i]), shown[i].watched ? 'tvt-tab is-seen' : 'tvt-tab');
       tab.mmNumber = shown[i].number;
+      tab.mmKey = 'season ' + shown[i].number;
     }
     // A pointer pages the tabs as it does a row of cards.
     tabs.mmPager = TV.rows.pager(holder, tabs, function () { return spread(tabs); }, function () {});
@@ -545,6 +608,7 @@
     for (var i = 0; i < tabs.length; i++) tabs[i].classList[tabs[i].mmNumber === season.number ? 'add' : 'remove']('is-on');
     var heading = s.eps.section.querySelector('.tvt-h') || s.eps.section.insertBefore(node('h2', 'tvt-h'), s.eps.section.firstChild);
     heading.textContent = (season.name || 'Season ' + season.number) + (season.episode_count ? ' · ' + plural(season.episode_count, 'episode', 'episodes') : '');
+    s.waiting = null;
     if (s.seasons[season.number]) episodes(s, s.seasons[season.number]);
     else askSeason(s, season);
     actions(s);
@@ -559,9 +623,13 @@
     // The last season's row may have been slid along: the words stand at its start.
     ready(track, 0);
     if (back) TV.focus.to(tabOf(s, season.number) || s.el.querySelector('[data-f]'));
+    s.waiting = season.number;
+    // Asked ahead and still out: that answer draws it.
+    if (s.ahead[season.number]) return;
     TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
       // An answer to a season asked for twice, the first already in, would redraw it from under the focus.
       if (s.gone || s.season !== season.number || s.seasons[season.number]) return;
+      s.waiting = null;
       if (status === 200 && got.ok !== false) {
         s.seasons[season.number] = got.episodes || [];
         episodes(s, s.seasons[season.number]);
@@ -570,10 +638,35 @@
       var back = track.contains(TV.focus.current());
       track.textContent = '';
       // As tall as the episodes would be, so that nothing under it moves.
-      var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'This season could not be loaded.',
+      var retry = retryIn(track.appendChild(node('div', 'tvt-wait')), status === 0 ? OFFLINE : 'Couldn’t load this season.',
         function () { askSeason(s, season); });
       TV.focus.row(retry.parentNode, { onFocus: function (item, at, how) { if (how !== 'pointer') s.page.reach(s.eps.section); } });
       if (back) TV.focus.to(retry);
+    });
+  }
+
+  /* A season beside the one rested on, asked for before the focus comes to it; a failure leaves
+     it to be asked again then. */
+  function askAhead(s, season) {
+    if (!season || season.in_library === false || s.seasons[season.number] || s.ahead[season.number]) return;
+    var asked = s.ahead;
+    asked[season.number] = true;
+    TV.api.get('app/title/' + encodeURIComponent(s.args.ref) + '/season/' + season.number, function (status, got) {
+      if (s.gone || s.ahead !== asked || s.seasons[season.number]) return;
+      var waited = s.waiting === season.number;
+      if (status !== 200 || got.ok === false) {
+        asked[season.number] = false;
+        // Chosen while it was out: asked again, so that its failure is said where the person is.
+        if (waited) askSeason(s, season);
+        return;
+      }
+      s.seasons[season.number] = got.episodes || [];
+      // Chosen while it was out and still waiting: it stands in for the ask that was not made.
+      // Anything else on screen, a Try again or an episode of another season, is left as it is.
+      if (waited) {
+        s.waiting = null;
+        episodes(s, s.seasons[season.number]);
+      }
     });
   }
 
@@ -607,6 +700,8 @@
     var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, ep.title ? label : '', function () {
       if (ep.key) play(s, String(ep.key), going ? null : 0);
     });
+    made.mmKey = 'episode ' + ep.key;
+    TV.rows.standIn(made.mmPic, s.data.title || s.args.title, true);
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
     if (going && ep.progress_pct) {
       var bar = made.mmPic.appendChild(node('span', 'tvt-bar')).appendChild(node('i'));
@@ -627,9 +722,11 @@
   }
 
   function face(track, who) {
-    return card(track, 'face', who.profile || who.profile_url, window.MMTV.initials(who.name, 2), who.name, who.character, function () {
+    var made = card(track, 'face', who.profile || who.profile_url, window.MMTV.initials(who.name, 2), who.name, who.character, function () {
       TV.screen.push('person', { id: who.person_id, name: who.name });
     });
+    made.mmKey = 'person ' + who.person_id;
+    return made;
   }
 
   /* ── request ── */
@@ -687,18 +784,15 @@
       ask.classList[chosen.length ? 'remove' : 'add']('is-off');
       ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
     };
-    var toggle = function (chip, number) {
-      return function () {
-        var at = -1;
-        for (var i = 0; i < chosen.length; i++) if (chosen[i] === number) at = i;
-        if (at >= 0) chosen.splice(at, 1); else chosen.push(number);
-        chip.classList[at >= 0 ? 'remove' : 'add']('is-on');
-        count();
-      };
+    // Pressed, a chip is `this`.
+    var toggle = function () {
+      var at = chosen.indexOf(this.mmNumber);
+      if (at >= 0) chosen.splice(at, 1); else chosen.push(this.mmNumber);
+      this.classList[at >= 0 ? 'remove' : 'add']('is-on');
+      count();
     };
     for (var i = 0; i < list.length; i++) {
-      var chip = button(chips, seasonName(list[i]), '', null, 'tvt-chip is-on');
-      chip.onclick = TV.safe(toggle(chip, list[i].number));
+      button(chips, seasonName(list[i]), '', toggle, 'tvt-chip is-on').mmNumber = list[i].number;
       chosen.push(list[i].number);
     }
     ask = button(buttons, '', '', function () {
@@ -788,7 +882,7 @@
           return;
         }
         TV.toast(status === 409 ? 'It was kept already.' : status === 404 ? 'It is not leaving any more.'
-          : status === 429 ? 'Too many tries. Wait a moment.' : status === 0 ? OFFLINE : 'It could not be kept. Try again.');
+          : status === 429 ? 'Too many tries. Wait a moment.' : status === 0 ? OFFLINE : 'Couldn’t keep it. Try again.');
       });
     };
   }
@@ -809,7 +903,7 @@
         s.undo = null;
         TV.toast('It can no longer be undone.');
       } else {
-        TV.toast(status === 0 ? OFFLINE : 'It could not be undone. Try again.');
+        TV.toast(status === 0 ? OFFLINE : 'Couldn’t undo it. Try again.');
       }
       if (!s.gone) actions(s);
     });

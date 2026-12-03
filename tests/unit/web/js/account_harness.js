@@ -45,7 +45,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
     ['button', { id: 'account-row-email', 'data-you-go': 'profile/email' }, value], ['span', { id: 'account-head-email' }],
     ['button', { id: 'account-open-password', 'data-you-go': 'profile/password' }, value],
     ['button', { id: 'account-row-devices', 'data-you-go': 'profile/devices' }, value],
-    ['form', { id: 'account-logout' }, ['button', { type: 'submit' }, 'Log out']],
+    ['form', { id: 'account-logout' }, ['button', { type: 'submit' }, 'Sign out']],
     ['main', { id: 'main-content' },
       ['div', { id: 'account-password-sub' }, ...(changed ? [['time', { id: 'account-password-changed', datetime: changed }, 'long ago']] : []), ['span', {}, 'It signs out the others.']],
       ['div', { id: 'stage' },
@@ -189,7 +189,18 @@ const scenarios = {
     push(row.querySelectorAll('button')[1]);
     await settle();
     p.wait();
-    return { words, sent, toasts: p.toasts, asked: p.asked.length };
+    return { words, sent, toasts: p.toasts, asked: p.asked.map((a) => a.title) };
+  },
+  // One's own TV is asked about first, and a no sends nothing.
+  async tvOwnNo() {
+    const sent = [];
+    const p = page(tvApi([tvOf(1, 'Den'), tvOf(2, 'Loft', { people: ['amy', 'bob'] })], [], { delete: (url) => { sent.push(url); return Promise.resolve({ ok: true }); } }), { tvs: 'viewer', yes: false });
+    await settle();
+    push(buttonOf(tvRows(p)[0], 'Unpair'));
+    await settle();
+    push(buttonOf(tvRows(p)[1], 'Leave'));
+    await settle();
+    return { sent, asked: p.asked.map((a) => [a.title, a.confirmLabel]), rows: tvRows(p).length };
   },
   // Left as one's own film plays on it, and as another's does.
   async tvLeavePlaying() {
@@ -232,7 +243,7 @@ const scenarios = {
     // already unpaired by someone else
     answer = () => Promise.reject({ status: 404 });
     await press();
-    return { look, failed, one, sent, last: [tvRows(p).length, p.$('account-tvs').hidden], asked: p.asked.length, kept, dropped: p.dropped };
+    return { look, failed, one, sent, last: [tvRows(p).length, p.$('account-tvs').hidden], asked: p.asked.map((a) => [a.title, a.confirmLabel]), kept, dropped: p.dropped };
   },
   async sessions() {
     const here = session(9, { current: true });
@@ -250,10 +261,43 @@ const scenarios = {
     await settle();
     return { first, posts, whileSending, after: { rows: p.rows().length, disabled: p.$('account-revoke-others').disabled, focused: p.focused(), say: p.say('account-revoke-result'), why: !p.$('account-revoke-why').hidden } };
   },
+  // The sign-ins and the TVs are read again each time the Devices view is shown.
+  async devicesShown() {
+    const urls = [];
+    const p = page({ get: (url) => { urls.push(url); return url === '/api/tvs' ? Promise.resolve({ tvs: [] }) : Promise.resolve({ sessions: [session(9, { current: true })] }); } }, { tvs: 'viewer' });
+    await settle();
+    const first = urls.length;
+    p.shown('profile');
+    await settle();
+    const hub = urls.length;
+    p.shown('profile/devices');
+    await settle();
+    return { first, hub, devices: urls.slice(hub) };
+  },
+  // Opened straight on Devices, the lists read as the script started are not read a second time.
+  async devicesFirst() {
+    const urls = [];
+    const p = page({ get: (url) => { urls.push(url); return url === '/api/tvs' ? Promise.resolve({ tvs: [] }) : Promise.resolve({ sessions: [session(9, { current: true })] }); } }, { tvs: 'viewer' });
+    await settle();
+    const started = urls.length;
+    p.shown('profile/devices');
+    await settle();
+    const first = urls.length - started;
+    p.shown('profile');
+    p.shown('profile/devices');
+    await settle();
+    return { first, again: urls.length - started - first };
+  },
   async thisDevice() {
     const p = page({ get: () => Promise.resolve({ sessions: [session(9), session(5, { current: true, device_label: 'Chrome on macOS' }), session(5, { created_at: '2025-11-02T20:20:00Z', device_label: '<b>Safari on iPhone' })] }) });
     await settle();
     return p.rows();
+  },
+  // each row's dates, as the blocks they stack in
+  async dateBlocks() {
+    const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, device_label: 'Chrome on macOS' }), session(5, { device_label: 'Safari on iPhone' })] }) });
+    await settle();
+    return p.$('account-sessions').children.map((li) => li.querySelector('.me-sub').children.map((d) => d.tagName));
   },
   async remembered() {
     const p = page({ get: () => Promise.resolve({ sessions: [session(9, { current: true, remembered: true }), session(5, { device_label: 'Safari on iPhone' })] }) });
@@ -829,7 +873,7 @@ const scenarios = {
     out.removed = await save('');
     return out;
   },
-  // Log out is asked first, and only a yes sends the form: by nav.js's log-out, which folds the pane away
+  // Sign out is asked first, and only a yes sends the form: by nav.js's log-out, which folds the pane away
   async logout() {
     const run = async (yes, leaving = false) => {
       const p = page({ get: () => Promise.resolve({ sessions: [] }) }, { yes });

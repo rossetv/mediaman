@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.db import set_connection
 from mediaman.web import SecurityHeadersMiddleware
-from mediaman.web.middleware.security_headers import _CAST_SCRIPTS
 from mediaman.web.routes.settings import router
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_settings
@@ -58,18 +57,12 @@ def _tvs_section(html: str) -> str:
     return html.split('id="setg-tvs"', 1)[1].split('class="setg-block"', 1)[0]
 
 
-def test_an_admin_is_told_what_the_switch_lets_in_and_what_each_way_needs(
+def test_an_admin_is_told_what_the_switch_loads_and_what_each_way_needs(
     app, authed_client, conn
 ) -> None:
     html = authed_client(app, conn).get("/settings?pane=1").text
     needs = html.split('id="tv-needs"', 1)[1].split("</ul>", 1)[0]
     assert all(word in needs for word in ("Safari", "https", "Chrome"))
-    told = html.split('id="cast-lets"', 1)[1].split("</ul>", 1)[0]
-    assert len(_CAST_SCRIPTS.split()) > 1, "one script only: the words must say so"
-    assert "One script" not in told
-    assert "Google’s scripts (gstatic.com) run" in told
-    assert "Chromium" in told
-    assert "viewer’s IP" in told
     switch = html.split('aria-label="Allow Chromecast"', 1)[1].split(">", 1)[0]
     note = switch.split('aria-describedby="', 1)[1].split('"', 1)[0]
     assert "Loads Google’s cast scripts." in html.split(f'id="{note}"', 1)[1].split("</", 1)[0]
@@ -77,7 +70,7 @@ def test_an_admin_is_told_what_the_switch_lets_in_and_what_each_way_needs(
 
 def test_the_section_holds_no_older_tv_control_or_words(app, authed_client, conn) -> None:
     section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
-    assert 'id="tv-needs"' in section and 'id="cast-lets"' in section
+    assert 'id="tv-needs"' in section
     for gone in (
         "older",
         "btn-add-tv",
@@ -115,6 +108,7 @@ def _scripts(path: str, conn, stored: str) -> list[str]:
     set_connection(conn)
     insert_settings(conn, google_cast_enabled=stored)
     app = FastAPI()
+    app.state.config = SimpleNamespace(secret_key="k" * 64)
     app.add_middleware(SecurityHeadersMiddleware)
     templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 
@@ -186,26 +180,18 @@ def test_no_page_without_a_cast_or_a_person_is_marked(conn, path, stored, userna
     assert _mark(_page(conn, path, stored, username)) == mark
 
 
-def test_what_the_switch_lets_in_is_a_fold_shut_until_asked(app, authed_client, conn) -> None:
-    html = authed_client(app, conn).get("/settings?pane=1").text
-    fold = (
-        html.split('id="cast-more"', 1)[0].rsplit("<details", 1)[1]
-        + html.split('id="cast-more"', 1)[1]
-    )
-    assert " open" not in fold.split(">", 1)[0]
-    summary = fold.split("<summary", 1)[1].split("</summary>", 1)[0]
-    assert "What this lets in" in summary
-    assert fold.index('id="cast-lets"') < fold.index("</details>")
+def test_the_chromecast_switch_is_its_words_alone_with_nothing_folded_under_it(
+    app, authed_client, conn
+) -> None:
+    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
+    assert "<details" not in section
+    assert "lets in" not in section
 
 
-def test_an_admin_is_told_how_far_googles_script_reaches(app, authed_client, conn) -> None:
-    html = authed_client(app, conn).get("/settings?pane=1").text
-    told = html.split('id="cast-lets"', 1)[1].split("</ul>", 1)[0]
-    for said in (
-        "(gstatic.com) run as the viewer",
-        "Only in Play on",
-        "mediaman’s address",
-        "a one-title ticket, no sign-in",
-        "Turning it off doesn’t stop a cast already playing",
-    ):
-        assert said in told
+def test_the_pair_rows_tile_is_a_plain_tile_and_not_a_button_to_add(
+    app, authed_client, conn
+) -> None:
+    section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
+    tile = section.split('class="setg-row tv-pair"', 1)[1].split('class="tv-txt"', 1)[0]
+    assert 'class="tv-ico"' in tile
+    assert "i-plus" not in tile

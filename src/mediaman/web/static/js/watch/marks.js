@@ -165,12 +165,15 @@
       }
       button.classList.add('is-blink');
     }
+    // A title page's mark gives a little as it fills.
+    if (watched && button.getAttribute('aria-pressed') !== now && button.classList.contains('mk')) button.classList.add('is-popped');
     button.setAttribute('aria-pressed', now);
     if (button.hasAttribute('title')) button.setAttribute('title', core.markAction(watched));
   }
 
   document.addEventListener('animationend', function (e) {
     if (/^eye-(shuts|opens)$/.test(e.animationName)) e.target.classList.remove('is-blink');
+    if (e.animationName === 'mk-pop') e.target.closest('.mk').classList.remove('is-popped');
   });
 
   /* A card's caption; null while it says what an admin's change is doing. */
@@ -364,7 +367,7 @@
       var lost = focusLost(card);
       var row = card.closest('.watch-row');
       var grid = row ? null : card.parentNode; // the row opened as a grid holds one too
-      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, '.card-tool');
+      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, core.TOOL_STOP);
       done.rows = true;
       done.undos.push(function () {
         if (grid) {
@@ -742,7 +745,7 @@
     });
   }
 
-  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var plural = core.plural;
 
   function toastFailed(mark, err, name) {
     var why = err && err.status === 404 ? name + (/^tmdb-/.test(mark) ? ' can’t be found any more.' : ' is not in the library any more.')
@@ -756,9 +759,54 @@
     return own ? own[1] + '-' + own[2] : given || '';
   }
 
-  /* *inPanel*: from a touch screen's panel, which stays open until the answer, as its eye alone can show the wait. */
-  function change(mark, watched, name, ref, card, inPanel) {
+  /* A title page's mark changes as it is pressed, and with it what it covers there: a season its
+     episodes, a show all of it, each a moment after the one before, and the episodes' rows and the
+     seasons' pills beside them. Returns what puts them back. */
+  var FILL_STEP_MS = 28;
+  var FILL_STEPS = 12;
+
+  function fillNow(button, watched) {
+    if (!button || !button.classList.contains('mk')) return null;
+    var mark = button.getAttribute('data-mark-toggle');
+    var covers = /^season\//.test(mark) ? button.closest('.ttl__season') : /^show\//.test(mark) ? button.closest('.ttl') : null;
+    var all = [button].concat(covers ? toArray(covers.querySelectorAll('.mk')).filter(function (b) { return b !== button; }) : []);
+    var was = all.map(function (b) { return b.getAttribute('aria-pressed') === 'true'; });
+    // By season: the pills may be drawn anew before the answer comes.
+    var pillsWere = {};
+    core.pillsOf(button).forEach(function (p) { pillsWere[p.getAttribute('data-season')] = !!p.querySelector('.watch-pill__mark'); });
+    function rows() {
+      all.forEach(function (b) {
+        var row = b.classList.contains('mk-ep') && b.closest('.watch-eprow');
+        if (row) core.rowWatched(row, b.getAttribute('aria-pressed') === 'true');
+      });
+    }
+    all.forEach(function (b, i) {
+      if (i) b.style.setProperty('--delay', Math.min(i, FILL_STEPS) * FILL_STEP_MS + 'ms');
+      setToggle(b, watched);
+    });
+    rows();
+    core.pillsOf(button).forEach(function (p) { core.pillWatched(p, watched); });
+    // A delay left on a mark kept by the next draw would hold back a later change of it.
+    setTimeout(function () { all.forEach(function (b) { b.style.removeProperty('--delay'); }); }, FILL_STEPS * FILL_STEP_MS + 400);
+    return function () {
+      all.forEach(function (b, i) {
+        b.style.removeProperty('--delay');
+        b.classList.remove('is-popped');
+        setToggle(b, was[i]);
+      });
+      rows();
+      core.pillsOf(button).forEach(function (p) {
+        var before = pillsWere[p.getAttribute('data-season')];
+        if (before !== undefined) core.pillWatched(p, before);
+      });
+    };
+  }
+
+  /* *inPanel*: from a touch screen's panel, which stays open until the answer, as its eye alone can
+     show the wait. *pressed*: the toggle pressed, where that is not a card's. */
+  function change(mark, watched, name, ref, card, inPanel, pressed) {
     if (busy[mark]) return;
+    var back = fillNow(pressed, watched);
     // undos puts the page back; rows: Continue watching or the banner changed with it; redraw: it may come back there.
     var done = { undos: [], part: /^(season|episode)\//.test(mark), rows: false, redraw: !watched, card: card };
     var tmdb = /^tmdb-/.test(mark); // not in the library: nothing of it is in Continue watching
@@ -798,10 +846,12 @@
       var held = err && err.error === 'in_library' && err.data ? err.data.mark_kind + '/' + err.data.mark_key : '';
       if (tmdb && /^(movie|show)\/[0-9]+$/.test(held)) {
         nowHeld(mark, held);
-        change(held, watched, name, null, card, inPanel);
+        if (back) back();
+        change(held, watched, name, null, card, inPanel, pressed);
         return;
       }
       if (err && err.error === 'no_tmdb_id') noEye(mark);
+      if (back) back();
       toastFailed(mark, err, name);
     });
   }
@@ -969,7 +1019,7 @@
       closeMenu(card);
       if (preview && card.querySelector('.is-previewed')) preview.close();
       var lost = card.contains(document.activeElement);
-      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, '.card-tool');
+      var taken = keep.fromRow(card, row, card.getClientRects().length > 0, core.TOOL_STOP);
       if (lost) focus = taken.focus;
       next = taken.focus;
       left.undos.push(function () {
@@ -1161,7 +1211,7 @@
     }
     if (toggle) {
       change(toggle.getAttribute('data-mark-toggle'), toggle.getAttribute('aria-pressed') !== 'true',
-        toggle.getAttribute('data-mark-name'), toggle.getAttribute('data-mark-ref'));
+        toggle.getAttribute('data-mark-name'), toggle.getAttribute('data-mark-ref'), null, false, toggle);
       return;
     }
     var button = e.target.closest('[data-watch-dismiss]');

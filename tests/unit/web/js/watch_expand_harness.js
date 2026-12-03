@@ -8,11 +8,13 @@ const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares.
-const importing = (() => {
+const realDownloading = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
-  return c.window.MM.downloading.importing;
+  return c.window.MM.downloading;
 })();
+const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 const CARD_PX = 160;
@@ -142,10 +144,12 @@ async function load(opts = {}) {
     removeEventListener: (t, fn) => { listeners[t] = (listeners[t] || []).filter((f) => f !== fn); },
   };
   ctx.window = ctx;
-  ctx.MM.downloading = { importing };
+  ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/browse.js', 'watch/library.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f }));
+  // Stands in for watch-rows.js.
+  if (opts.rows) ctx.MMWatch.rows = opts.rows;
   if (opts.beforeStart) await settle();
   ctx.MMWatch.address.start();
   if (!opts.early) await settle();
@@ -294,6 +298,49 @@ const scenarios = {
       await load({ admin: true, url: '/?all=library&type=kept&sort=size', motion: true });
       return went;
     } finally { Node.prototype.getBoundingClientRect = own; Node.prototype.scrollTo = scrollTo; }
+  },
+
+  // A filter tabbed to off the screen is brought into it; one on it stays where it is.
+  async tabbedInSight() {
+    const own = Node.prototype.getBoundingClientRect;
+    const scrollTo = Node.prototype.scrollTo;
+    const went = [];
+    Node.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains('watch-all__filters')) return { left: 0, right: 390, width: 390, top: 0, bottom: 44, height: 44 };
+      const n = this.hasAttribute('data-grid-filter') ? this.parentNode.querySelectorAll('[data-grid-filter]').indexOf(this) : 0;
+      return { left: n * 100, right: n * 100 + 90, width: 90, top: 0, bottom: 44, height: 44 };
+    };
+    Node.prototype.scrollTo = function (o) { if (this.classList.contains('watch-all__filters')) went.push([o.left, o.behavior]); };
+    try {
+      const p = await load({ admin: true, url: '/?all=library', motion: true });
+      const chips = p.doc.querySelectorAll('.watch-all__filters [data-grid-filter]');
+      const tab = (chip) => { for (let a = chip; a; a = a.parentNode) (a.listeners.focusin || []).forEach((fn) => fn({ target: chip })); };
+      tab(chips[1]);
+      const out = { near: went.length };
+      tab(chips[4]);
+      out.far = went;
+      return out;
+    } finally { Node.prototype.getBoundingClientRect = own; Node.prototype.scrollTo = scrollTo; }
+  },
+
+  // A filter of no titles is not offered, unless it is the one shown; the filters' ends fade as a row's do.
+  async zeroFilters() {
+    const offered = (p) => p.doc.querySelectorAll('.watch-all__filters [data-grid-filter]').filter((a) => !a.hidden).map((a) => a.getAttribute('data-grid-filter'));
+    const followed = [];
+    let refreshed = 0;
+    const p = await load({ admin: true, url: '/?all=library', rows: { init() {}, followEdges: (n) => { followed.push(n.className); return () => refreshed++; } } });
+    const out = { all: offered(p), followed };
+    const stale = () => ({ ...titles('stale', [], null, 0), empty: { title: 'None', link: 'Show all titles', href: '/?all=library', filter: '' } });
+    const q = await load({ admin: true, url: '/?all=library&type=stale', routes: { '/api/watch/library/library/row?limit=60&type=stale': stale } });
+    out.shown = offered(q);
+    // Showing or hiding a filter is told to the fade at the ends, which a scroll or resize would not tell.
+    const before = refreshed;
+    await p.filter('kept');
+    out.refreshed = refreshed > before;
+    // Pressed again, it goes, and hands the focus to All.
+    await q.filter('stale');
+    out.left = [offered(q), q.doc.activeElement.getAttribute('data-grid-filter')];
+    return out;
   },
 
   // An empty filter leads back to All, and its link goes with it.

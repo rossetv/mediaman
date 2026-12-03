@@ -39,7 +39,9 @@
 .explore-born > .skel--line { height: 10px; margin: 5px 0; }
 .explore-more { min-width: 44px; min-height: 44px; margin: -8px 0 -14px -8px; padding: 0 8px; border-radius: var(--r-pill); color: var(--accent); font-size: 14px; font-weight: 500; text-align: left; }
 .explore-more.is-unknown { visibility: hidden; }
-.explore-more:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .explore-more:hover { color: var(--accent-hi); }
+}
 .explore-more:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -6px; }
 .explore-head.is-told > .explore-story,
 .explore-head.is-told > .explore-known,
@@ -80,11 +82,15 @@
 .explore-grid.is-held .watch-badge--in { display: none; }
 
 /* The filters go sideways where they do not fit. */
-.explore-filters { display: flex; gap: 12px; margin: 0 calc(-1 * var(--pad)) 24px; padding: 3px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
+/* Room above and below for a bar's swell (core/swell.js), which scrolls and is cut with the row. */
+.explore-filters { position: relative; display: flex; gap: 12px; margin: -5px calc(-1 * var(--pad)) 19px; padding: 8px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
 .explore-filters::-webkit-scrollbar { display: none; }
 .explore-seg { position: relative; display: flex; flex: none; padding: 0 3px; border-radius: var(--r-pill); background: var(--s2); }
 .explore-seg__item { position: relative; height: 44px; padding: 0 16px; border-radius: var(--r-pill); color: var(--t2); font-size: 14px; font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
-.explore-seg__item:is(:hover, [aria-pressed="true"]) { color: var(--t1); }
+.explore-seg__item[aria-pressed="true"] { color: var(--t1); }
+@media (hover: hover) {
+  .explore-seg__item:hover { color: var(--t1); }
+}
 .explore-seg__item:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -3px; }
 .explore-seg__thumb { position: absolute; inset: 4px 0; border-radius: var(--r-pill); background: var(--s4); transform-origin: 0 50%; }
 .explore-seg__label { position: relative; }
@@ -93,7 +99,9 @@
 .explore-gathering { margin: 0 0 24px; padding-top: 0; border-top: 0; }
 .explore-gathering__out { position: relative; color: var(--accent); font: inherit; font-weight: 500; white-space: nowrap; }
 .explore-gathering__out::after { content: ""; position: absolute; inset: -12px -6px; }
-.explore-gathering__out:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .explore-gathering__out:hover { color: var(--accent-hi); }
+}
 .explore-gathering__out:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xxs); }
 .explore-years { position: relative; flex: none; }
 .explore-years__select { height: 44px; padding: 0 34px 0 16px; border: 0; border-radius: var(--r-pill); background: var(--s2); color: var(--t2); font: 500 14px var(--font-text); appearance: none; -webkit-appearance: none; cursor: pointer; transition: color var(--dur-fast) var(--ease-out); }
@@ -101,7 +109,9 @@
   /* 16px stops iOS zooming the page when a field is focused */
   .explore-years__select { font-size: 16px; }
 }
-.explore-years__select:hover { color: var(--t1); }
+@media (hover: hover) {
+  .explore-years__select:hover { color: var(--t1); }
+}
 .explore-years__select:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .explore-years > .ico { position: absolute; right: 13px; top: 16px; font-size: 12px; color: var(--t3); pointer-events: none; }
 

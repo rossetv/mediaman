@@ -4,6 +4,7 @@ title's place while no player follows it."""
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,10 @@ def test_googles_script_is_asked_for_once_and_only_when_play_on_is_opened() -> N
         "receiverApplicationId": "CC1AD845",
         "autoJoinPolicy": "origin_scoped",
     }
+
+
+def test_google_s_script_is_asked_for_once_the_page_is_idle_before_the_sheet_opens() -> None:
+    assert _run("idle") == {"before": [], "scripts": [SDK], "there": True}
 
 
 @pytest.mark.parametrize("browser", ["notChrome", "plainHttp", "noSheet"])
@@ -312,6 +317,11 @@ def test_the_tv_shows_a_films_poster_and_name_and_an_episodes_show_season_and_nu
         "title": "A — b",
         "subtitle": "S2 · E3 — A — b",
         "images": poster,
+    }
+    assert out["S2 · E3 · A · b"] == {
+        **out["S2 · E3 — A — b"],
+        "title": "A · b",
+        "subtitle": "S2 · E3 · A · b",
     }
     assert "season" not in out["E7"]
 
@@ -750,6 +760,7 @@ def test_a_play_that_is_left_shows_at_once_with_all_a_remote_needs() -> None:
         "2021": [None, None, None],
         "E7": [None, 7, ""],
         "S2 · E3 — A — b": [2, 3, "A — b"],
+        "S2 · E3 · A · b": [2, 3, "A · b"],
     }
 
 
@@ -802,12 +813,13 @@ def test_another_stream_is_put_on_the_tv_with_no_player(
 
 def test_the_next_episode_ends_the_one_before_at_its_place_and_knows_what_follows() -> None:
     out = _run("other")["next"]
-    assert out["posts"][1] == ["stream/st1/stop", 110, 10]
+    # It played on while presses settled.
+    assert out["posts"][1] == ["stream/st1/stop", 110.3, 10]
     # A subtitle track is one film's own.
     assert _run("other")["track"] == ["102", False]
     assert out["now"][6] == {"rating_key": "103", "label": "S1 · E6"}
     # Its own played time, at its own place.
-    assert out["saves"] == [["st2", 30.5, 0], ["st2", 40.5, 10]]
+    assert out["saves"] == [["st2", 30.2, 0], ["st2", 40.2, 10]]
 
 
 def test_the_previous_episode_starts_from_its_beginning_and_knows_the_one_before_it() -> None:
@@ -831,6 +843,20 @@ def test_with_no_episode_before_none_is_started() -> None:
         [],
         ["st1", "playing"],
     )
+
+
+def test_the_next_episode_s_stream_is_asked_for_while_its_page_is_read() -> None:
+    out = _run("slowPage")
+    assert out["comes"]["asked"] == ["/api/cast/stream"]
+    assert (out["comes"]["answer"], out["comes"]["stopped"]) == ("taken", 0)
+    assert out["never"]["answer"]["code"] == "unreachable"
+    assert out["never"]["stopped"] == 1
+
+
+def test_next_pressed_again_before_its_page_came_asks_for_one_stream() -> None:
+    out = _run("rapidNext")
+    assert out["asked"] == 1
+    assert (out["one"]["code"], out["two"]) == ("superseded", "taken")
 
 
 @pytest.mark.parametrize(
@@ -882,6 +908,10 @@ def test_the_next_episode_begins_by_itself_with_no_player_open() -> None:
     assert out["stopped"] == [["stream/st1/stop", 3000, 1]]
     assert (out["later"], out["record"]) == (["upnext", 4, None, "101"], "st1")
     assert (out["then"], out["ended"]) == (["playing", None, None, "102"], [])
+
+
+def test_the_next_episode_is_asked_for_the_moment_the_count_runs_out() -> None:
+    assert _run("upnext")["askedAfter"] == 10000
 
 
 def test_a_cancelled_count_waits_for_a_press() -> None:
@@ -1174,3 +1204,78 @@ def test_a_press_during_the_count_keeps_the_credits_and_the_last_ones_are_not_co
 
 def test_where_the_person_does_not_skip_by_themselves_nothing_counts_or_skips() -> None:
     assert _run("skips")["off"] == [None, []]
+
+
+@functools.cache
+def _text_tracks() -> Any:
+    return _run("textTracks")
+
+
+def test_text_subtitles_go_to_the_tv_as_tracks_read_by_the_streams_ticket() -> None:
+    first = _text_tracks()["burnedToText"]
+    ticket = "https://media.example/api/cast/ticket2/subtitles/"
+    assert first["asked"] == [["33", True]]
+    assert first["load"] == {
+        "tracks": [
+            [1, "TEXT", "SUBTITLES", ticket + "33.vtt", "text/vtt", "English (SRT)", "en"],
+            [2, "TEXT", "SUBTITLES", ticket + "34.vtt", "text/vtt", "Polski (SRT)", "pl"],
+        ],
+        "active": [1],
+    }
+
+
+@pytest.mark.parametrize(
+    ("step", "call", "shown"),
+    [("textToText", "tracks 2", "34"), ("off", "tracks ", "off"), ("on", "tracks 1", "33")],
+)
+def test_a_text_subtitle_is_changed_on_the_tv_as_the_stream_plays_on(
+    step: str, call: str, shown: str
+) -> None:
+    out = _text_tracks()[step]
+    assert (out["answer"], out["asked"], out["load"]) == ("taken", [], None)
+    assert (out["calls"], out["shown"], out["state"]) == ([call], shown, "playing")
+
+
+def test_a_subtitle_burned_into_the_picture_or_not_a_track_starts_another_stream() -> None:
+    out = _text_tracks()
+    assert out["notATrack"]["asked"] == [["31", True]]
+    assert out["notATrack"]["load"]["active"] == []
+    # Away from a burned one, the picture must change too.
+    assert out["toTrackAgain"]["asked"] == [["34", True]]
+    assert out["toTrackAgain"]["load"]["active"] == [2]
+
+
+def test_a_subtitle_change_the_tv_refuses_is_refused_and_what_shows_stays() -> None:
+    out = _text_tracks()["refused"]
+    assert (out["answer"]["code"], out["asked"], out["shown"]) == ("failed", [], "34")
+
+
+@functools.cache
+def _group_tracks() -> Any:
+    return _run("groupTracks")
+
+
+def test_a_subtitle_read_in_windows_comes_as_a_track_of_the_master_playlist() -> None:
+    on = _group_tracks()["listed"]["on"]
+    assert on["asked"] == [["35", True]]
+    assert on["loads"] == [["https://media.example/api/cast/ticket2/master.m3u8", 0]]
+    assert (on["calls"], on["shown"], on["state"]) == (["tracks 7"], "35", "playing")
+
+
+@pytest.mark.parametrize(
+    ("step", "call", "shown"), [("other", "tracks 8", "36"), ("off", "tracks ", "off")]
+)
+def test_a_track_of_the_master_playlist_is_changed_as_the_stream_plays_on(
+    step: str, call: str, shown: str
+) -> None:
+    out = _group_tracks()["listed"][step]
+    assert (out["answer"], out["asked"], out["loads"]) == ("taken", [], [])
+    assert (out["calls"], out["shown"]) == ([call], shown)
+
+
+def test_a_tv_that_lists_no_track_of_the_group_has_the_subtitle_drawn_into_the_picture() -> None:
+    on = _group_tracks()["unlisted"]["on"]
+    assert on["asked"] == [["35", True], ["35", False]]
+    assert [url.rsplit("/", 1)[1] for url, _ in on["loads"]] == ["master.m3u8", "index.m3u8"]
+    assert on["stopped"] == ["st2"]
+    assert (on["shown"], on["state"]) == ("35", "playing")

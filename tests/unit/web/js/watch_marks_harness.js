@@ -35,10 +35,10 @@ function card(mark, title, sub, over = {}) {
         ...(over.watched ? [['span', { class: 'watch-badge watch-badge--watched' }, 'Watched']] : []),
         ...(over.bar ? [['progress', { class: 'watch-bar' }]] : [])],
       ['span', { class: 'watch-card__sub' }, sub]],
-    ['div', { class: 'card-tools' },
-      ...(tmdb ? [['button', { class: 'card-tool card-tool--thumb', 'data-card-rate': '' }]] : []),
+    ['div', { class: tmdb ? 'card-tools has-thumb' : 'card-tools' },
+      ...(over.dismiss ? [['button', { class: 'card-tool card-tool--x', 'data-watch-dismiss': over.dismiss, 'data-mark-name': title }, ['svg', {}]]] : []),
       ...(eye ? [['button', { class: 'card-tool card-tool--eye', 'data-mark-toggle': eye, 'aria-pressed': over.watched ? 'true' : 'false' }, ['svg', {}]]] : []),
-      ...(over.dismiss ? [['button', { class: 'card-tool card-tool--x', 'data-watch-dismiss': over.dismiss, 'data-mark-name': title }, ['svg', {}]]] : [])]];
+      ...(tmdb ? [['button', { class: 'card-tool card-tool--thumb', 'data-card-rate': '' }]] : [])]];
 }
 
 // A thumb's mask on each card, numbered from 1 down the page as the server numbers them.
@@ -890,12 +890,14 @@ const scenarios = {
   },
 
   // A card whose thumb goes, as its title cannot be rated, then its eye; a card the arrow keys alone reach.
+  // With argv[3] 'touch', on a touch screen.
   async toolStop() {
     const p = load(watchPage([row('lib', [card('', 'Wanted', 'Movie', { ref: 'tmdb-movie-10', tmdb: '10' }), card('', 'Wanted', 'Movie', { ref: 'rec-1', pick: 'rec-1', tmdb: '10' })])]),
-      { hold: true, api: { 'GET /api/watch/ratings?refs=tmdb-movie-10': () => ({ ratings: { 'tmdb-movie-10': { level: null, rateable: false } } }), [RATE + '1']: 500, 'PUT /api/watch/seen/tmdb-movie-10': () => Promise.reject(Object.assign(new Error('x'), { status: 409, error: 'no_tmdb_id' })) } });
+      { hold: true, touch: process.argv[3] === 'touch', api: { 'GET /api/watch/ratings?refs=tmdb-movie-10': () => ({ ratings: { 'tmdb-movie-10': { level: null, rateable: false } } }), [RATE + '1']: 500, 'PUT /api/watch/seen/tmdb-movie-10': () => Promise.reject(Object.assign(new Error('x'), { status: 409, error: 'no_tmdb_id' })) } });
     const tools = p.cards().map((c) => c.querySelector('.card-tools'));
-    tools[0].appendChild(build(p.doc, ['button', { class: 'card-tool card-tool--more' }, ['svg', {}]]));
+    tools[0].prepend(build(p.doc, ['button', { class: 'card-tool card-tool--more' }, ['svg', {}]]));
     tools[0].children.slice(1).concat(tools[1].children).forEach((b) => b.setAttribute('tabindex', '-1'));
+    p.cards().forEach((c) => p.ctx.MMWatch.cardTools.moveStop(c));
     const stops = () => tools.map((t) => t.children.filter((b) => b.getAttribute('tabindex') !== '-1').map((b) => b.className.split('--')[1]).join());
     const out = [stops()];
     await thumb(p, p.cards()[0], 2);
@@ -1335,6 +1337,19 @@ const scenarios = {
     return { library: [sub.textContent].concat(pieces(sub)), found: [line.textContent].concat(pieces(line)) };
   },
 
+  // The classes of cards a script gives buttons: an eye and More, then a thumb, an eye and More.
+  async builtTools() {
+    const p = load(watchPage([row('lib', [FILM()])]));
+    const core = p.ctx.MMWatch.core;
+    return [{ title: 'Bare', mark_kind: 'movie', mark_key: '1' }, { title: 'Rated', mark_kind: 'movie', mark_key: '2', tmdb_ref: 'tmdb-movie-2' }].map((item) => {
+      const card = p.doc.createElement('article');
+      card.className = 'watch-card';
+      core.addMarks(card, p.doc.createElement('span'), item);
+      core.addMore(card, item.title);
+      return card.className;
+    });
+  },
+
   // A film marked from its card, then Undo.
   async markFilm() {
     const p = load(watchPage([row('lib', [FILM()]), row('rec', [FILM(), card('movie/9', 'Other', 'Movie')])]));
@@ -1375,6 +1390,70 @@ const scenarios = {
     answer({ ok: true, changed: 1, watched: true });
     await settle();
     return { during, calls: p.calls.length, after: [b.getAttribute('aria-busy'), b.getAttribute('aria-pressed')] };
+  },
+
+  // A title page's marks change as they are pressed, with what each covers there, and go back if the change fails.
+  async pressFills() {
+    const mk = (cls, mark) => ['button', { class: 'mk ' + cls, 'data-mark-toggle': mark, 'data-mark-name': mark, 'data-mark-ref': 'show-3', 'aria-pressed': 'false' }];
+    const answers = {};
+    const answer = (key) => new Promise((resolve, reject) => { answers[key] = { resolve, reject }; });
+    const p = load(['div', { id: 'watch-page' }, ['div', { id: 'ttl', class: 'ttl' }, mk('mk-title', 'show/3'),
+      ['div', { class: 'ttl__season' }, mk('mk-season', 'season/31'), mk('mk-ep', 'episode/311'), mk('mk-ep', 'episode/312')],
+      ['div', { class: 'ttl__season' }, mk('mk-ep', 'episode/321')]]],
+    { api: { 'POST /api/watch/watched/season/31': answer('season'), 'POST /api/watch/watched/show/3': answer('show') } });
+    const looks = () => pressed(p);
+    const at = (mark) => p.doc.querySelector('[data-mark-toggle="' + mark + '"]');
+    click(p.doc, at('season/31'));
+    const seasonPressed = looks();
+    answers.season.reject(Object.assign(new Error('http'), { status: 500 }));
+    await settle();
+    const seasonFailed = { look: looks(), toast: p.toasts.map((t) => t.message) };
+    click(p.doc, at('show/3'));
+    const showPressed = looks();
+    answers.show.resolve({ ok: true, changed: 1, watched: true });
+    await settle();
+    return { seasonPressed, seasonFailed, showPressed, showIn: looks() };
+  },
+
+  // The stagger a press sets on what it covers does not outlast the fill.
+  async pressLeavesNoDelay() {
+    const mk = (cls, mark) => ['button', { class: 'mk ' + cls, 'data-mark-toggle': mark, 'data-mark-name': mark, 'data-mark-ref': 'show-3', 'aria-pressed': 'false' }];
+    const p = load(['div', { id: 'watch-page' }, ['div', { id: 'ttl', class: 'ttl' }, mk('mk-title', 'show/3'),
+      ['div', { class: 'ttl__season' }, mk('mk-season', 'season/31'), mk('mk-ep', 'episode/311'), mk('mk-ep', 'episode/312')]]],
+    { api: { 'POST /api/watch/watched/show/3': Promise.resolve({ ok: true, changed: 1, watched: true }) } });
+    click(p.doc, p.doc.querySelector('[data-mark-toggle="show/3"]'));
+    await settle();
+    return p.doc.querySelectorAll('.mk').map((b) => b.style['--delay'] || '');
+  },
+
+  // What stands beside a pressed mark changes with it: its episodes' rows step back and its seasons'
+  // pills take a check, and each goes back as it was if the change fails.
+  async pressFillsBeside() {
+    const mk = (cls, mark) => ['button', { class: 'mk ' + cls, 'data-mark-toggle': mark, 'data-mark-name': mark, 'data-mark-ref': 'show-3', 'aria-pressed': 'false' }];
+    const pill = (n, watched) => ['button', { class: 'watch-pill', 'data-season': String(n), 'data-season-mark': 'season/3' + n,
+      ...(watched ? { 'aria-label': 'Season ' + n + ', watched' } : {}) }, 'Season ' + n, ...(watched ? [['svg', { class: 'watch-pill__mark' }]] : [])];
+    const ep = (key) => ['li', { class: 'watch-eprow' }, ['a', { class: 'watch-ep' }, ['span', { class: 'watch-ep__title' }, 'Ep ' + key]], mk('mk-ep', 'episode/' + key)];
+    const answers = {};
+    const answer = (key) => new Promise((resolve, reject) => { answers[key] = { resolve, reject }; });
+    const p = load(['div', { id: 'watch-page' }, ['div', { id: 'ttl', class: 'ttl' }, mk('mk-title', 'show/3'),
+      ['div', { class: 'watch-seasons' }, pill(1, false), pill(2, true), pill(3, false)],
+      ['div', { class: 'ttl__season' }, mk('mk-season', 'season/31'), ['ol', {}, ep('311'), ep('312')]]]],
+    { api: { 'POST /api/watch/watched/season/31': answer('season'), 'POST /api/watch/watched/show/3': answer('show') } });
+    const looks = () => ({
+      rows: p.doc.querySelectorAll('.watch-ep').map((a) => [a.classList.contains('watch-ep--watched'), a.textContent]),
+      pills: p.doc.querySelectorAll('.watch-pill').map((b) => [!!b.querySelector('.watch-pill__mark'), b.getAttribute('aria-label')]),
+    });
+    const at = (mark) => p.doc.querySelector('[data-mark-toggle="' + mark + '"]');
+    click(p.doc, at('season/31'));
+    const seasonPressed = looks();
+    answers.season.reject(Object.assign(new Error('http'), { status: 500 }));
+    await settle();
+    const seasonFailed = looks();
+    click(p.doc, at('show/3'));
+    const showPressed = looks();
+    answers.show.reject(Object.assign(new Error('http'), { status: 500 }));
+    await settle();
+    return { seasonPressed, seasonFailed, showPressed, showFailed: looks() };
   },
 
   // A show's change is its season cards' too; another show's stay.

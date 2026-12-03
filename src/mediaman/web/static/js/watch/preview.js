@@ -318,7 +318,12 @@
 
   function ownArt(ref) {
     var key = LIBRARY_RE.exec(ref);
-    return key ? '/api/poster/' + key[1] + '?kind=art' : '';
+    if (!key) return '';
+    var path = '/api/poster/' + key[1] + '?kind=art';
+    // The banner's own title reuses the picture it already holds, at whatever width it picked.
+    var banner = document.querySelector('.watch-banner__bg--art');
+    var held = banner && (banner.currentSrc || banner.getAttribute('src'));
+    return held && held.indexOf(path) === 0 ? held : path + '&w=1280';
   }
 
   function width() { return window.innerWidth >= 1600 ? 480 : window.innerWidth >= 1000 ? 400 : 360; }
@@ -356,6 +361,12 @@
     picture.setAttribute('tabindex', '-1');
     picture.setAttribute('draggable', 'false');
     if (p.card.poster) picture.appendChild(image('pv__still', p.card.poster));
+    // Its card's stand-in, until a wide picture comes.
+    var box = link.querySelector('.watch-card__poster[data-tint]');
+    if (box && !p.card.poster) {
+      ['data-tint', 'data-tv'].forEach(function (name) { if (box.hasAttribute(name)) picture.setAttribute(name, box.getAttribute(name)); });
+      picture.setAttribute('data-noart', '');
+    }
     p.body = shell.appendChild(el('div', 'pv__body'));
     if (p.card.pick) n.classList.add('pv--reason');
     if (link.closest('.watch-sheet')) n.classList.add('pv--over');
@@ -491,9 +502,16 @@
     p.timer = setTimeout(fn, ms + SLACK_MS);
   }
 
-  /* The folded look: how the final box is moved, shrunk and cut to be the card. */
-  function fold(p) {
-    var r = posterOf(p.link).getBoundingClientRect();
+  /* The folded look: how the final box is moved, shrunk and cut to be the card.
+     Opening starts on the card as it shows, lifted; closing ends on it once it has settled back, unscaled. */
+  function fold(p, settled) {
+    var poster = posterOf(p.link);
+    var r = poster.getBoundingClientRect();
+    if (settled && poster.offsetWidth && poster.offsetHeight) {
+      var cx = r.left + r.width / 2;
+      var cy = r.top + r.height / 2;
+      r = { left: cx - poster.offsetWidth / 2, top: cy - poster.offsetHeight / 2, width: poster.offsetWidth, height: poster.offsetHeight };
+    }
     var s = Math.max(r.width / p.w, r.height / p.h);
     var ix = (p.w - r.width / s) / 2;
     var iy = (p.h - r.height / s) / 2;
@@ -536,7 +554,7 @@
     if (how === 'fade') p.n.classList.add('is-fading');
     else if (how === 'hand') p.n.classList.add('is-handed');
     else {
-      fold(p);
+      fold(p, true);
       p.n.classList.remove('is-open');
       closing = p;
     }
@@ -611,10 +629,7 @@
     return s;
   }
 
-  function dur(minutes) {
-    if (minutes < 60) return minutes + ' min';
-    return Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '');
-  }
+  var dur = window.MM.dom.minutes;
 
   function addPart(line, cls, text, strong) {
     if (!text && !strong) return;
@@ -919,6 +934,12 @@
     return a;
   }
 
+  /* An admin is told the server's reason for a refusal; a viewer is not. */
+  var seesReasons = (function () {
+    var node = document.getElementById('watch-page-data');
+    try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
+  })();
+
   /* Whether a film, or a show, can be downloaded here: Radarr gets the one, Sonarr the other. */
   var canDownload = (function () {
     var node = document.getElementById('watch-page-data');
@@ -966,7 +987,7 @@
   /* The badge on the card is newer than the reply when this page queued the title. */
   function stateOf(p) {
     var dl = p.data.download;
-    if (dl.state === 'needs_attention') return ATTENTION;
+    if (dl.state === 'needs_attention') return window.MM.downloading.label.needs_attention;
     if (window.MM.downloading.importing(dl.state, dl.pct)) return 'Importing';
     if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
     // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.
@@ -975,10 +996,8 @@
     return '';
   }
 
-  var ATTENTION = 'Needs attention';
-
   function pill(text) {
-    var b = button('watch-btn--grey pv__state', text, text === ATTENTION ? 'i-triangle-exclamation' : /^In /.test(text) ? 'i-check' : 'i-clock');
+    var b = button('watch-btn--grey pv__state', text, text === window.MM.downloading.label.needs_attention ? 'i-triangle-exclamation' : text === 'Ready to watch' || text === 'Already added' ? 'i-circle-check' : 'i-clock');
     b.setAttribute('aria-disabled', 'true');
     return b;
   }
@@ -1010,7 +1029,11 @@
     }, function (err) {
       unkeep(p.card.ref);
       if (p.card.pick) unkeep(p.card.pick);
-      core.toast(MM.api.messageOf(err, 'Couldn’t add ' + d.title + '. Try again.'), { variant: err && err.status === 409 ? 'info' : 'error' });
+      var already = err && err.status === 409;
+      // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
+      var final = err && err.status >= 400 && err.status < 500 && err.status !== 429;
+      var why = core.viewerRefusal(err) || (final && !seesReasons ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
+      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: already ? 'info' : 'error' });
       if (err && err.status === 409) d.download.state = 'queued';
     }).then(function () {
       p.sending = false;
@@ -1052,7 +1075,7 @@
       p.link.click(); // its row knows where its card leads: the detail stays, with this title or the next
       return;
     }
-    watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why });
+    watch.detail.open(p.card.ref, { origin: p.link, title: p.card.title, kind: p.link.getAttribute('data-kind'), pick: p.card.pick, why: p.card.why, grow: false });
     if (detailOpen()) handOver(p);
   }
 
@@ -1130,13 +1153,7 @@
     })[0];
     if (!found) return null;
     var season = d.kind === 'movie' ? null : found.season;
-    return { id: d.keep_allowed && found.keep_id ? String(found.keep_id) : '', season: season, text: whenText(season, leavingText(found.days)) };
-  }
-
-  function leavingText(days) {
-    if (days < 0) return 'Leaving any day';
-    if (!days) return 'Leaving today';
-    return days === 1 ? 'Leaving in 1 day' : 'Leaving in ' + days + ' days';
+    return { id: d.keep_allowed && found.keep_id ? String(found.keep_id) : '', season: season, text: whenText(season, window.MM.dom.leavingText(found.days)) };
   }
 
   function whenText(season, text) { return season === null ? text : text.replace('Leaving', 'Season ' + season + ' leaves'); }
@@ -1468,9 +1485,12 @@
     var p = live;
     if (!p || !p.n.contains(e.target)) return 'page';
     if (Math.abs(dx) > Math.abs(dy)) return 'row';
-    if (detailOpen()) return e.ctrlKey || e.metaKey ? 'page' : 'detail'; // a pinch is the browser's zoom
-    if (dy <= 0 || e.shiftKey || e.ctrlKey || e.metaKey || pinned(p) || (p.rating && lifted(p))) return 'page';
-    return p.settledAt && now() - p.settledAt >= READY_MS ? 'card' : 'page';
+    var zoom = e.ctrlKey || e.metaKey; // a pinch is the browser's zoom
+    var ready = dy > 0 && !e.shiftKey && !zoom && !pinned(p) && !(p.rating && lifted(p)) &&
+      p.settledAt && now() - p.settledAt >= READY_MS;
+    if (ready) return 'card';
+    // Over a preview in the detail, the scroll the card does not take is the detail's, which the layer hides from the browser.
+    return detailOpen() && !zoom ? 'detail' : 'page';
   }
 
   /* Every wheel event of the page, before anything answers it. */
@@ -1520,8 +1540,8 @@
         s.owner = 'row';
         return;
       }
-      if (plain()) {
-        // Nothing moves to show it is under way: a notch, its own scroll, is enough.
+      if (plain() || detailOpen()) {
+        // Nothing moves to show it is under way: a notch, its own scroll, is enough. A card of the open detail leads on within it.
         if (s.sum < watch.carry.OPENS && !s.notches) return;
         openPlainly(s);
         return;

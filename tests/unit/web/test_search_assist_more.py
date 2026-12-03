@@ -1,6 +1,6 @@
 """A question asked again is answered from what was kept unless its answer would be another
-now: the next day for a question of new things, after a new play or rating for a question
-about the asker. A run shows the titles it has checked while it checks the rest, and says
+now: the next day for a question of new things, after a rating or a title marked watched for a
+question about the asker (a play keeps it, so the answer is there on coming back). A run shows the titles it has checked while it checks the rest, and says
 which group holds the best fit."""
 
 # ruff: noqa: F811
@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.core.time import now_utc
-from mediaman.web.repository.watch_progress import save_progress
+from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, save_progress
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_media_item
 from tests.unit.web.test_search_assist import (  # noqa: F401  (fixtures)
@@ -75,15 +75,34 @@ def _counted_play(conn):
     conn.commit()
 
 
+def _early_into_credits(conn):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, seen_at) VALUES ('amy-secret', '105', '105', 8, 9, 1, '2027', NULL)"
+    )
+    conn.commit()
+
+
+def _marked(conn):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, seen_at, marked_at)"
+        " VALUES ('amy-secret', '105', '105', 0, 9, 1, '1970', '2027', '2027')"
+    )
+    conn.commit()
+
+
 @pytest.mark.parametrize(
     ("change", "asked_again"),
     [
         (_saved_position, False),
         (lambda conn: _rate(conn, 4, 2, "Kestrel"), True),
-        (_counted_play, True),
+        (_counted_play, False),
+        (_early_into_credits, False),
+        (_marked, True),
     ],
 )
-def test_a_question_about_the_asker_is_asked_again_once_their_taste_changes(
+def test_a_question_about_the_asker_is_asked_again_once_they_rate_or_mark_not_after_a_play(
     amy, model, conn, change, asked_again
 ):
     _own(conn, 1)
@@ -132,15 +151,31 @@ def test_a_question_about_the_asker_is_found_again_while_they_play_and_its_chips
     assert (narrowed.status_code, len(model.prompts)) == (202, 2)
 
 
+def test_a_question_about_the_asker_is_kept_when_they_play_a_title_they_had_marked(
+    amy, model, conn
+):
+    _own(conn, 1, 5)
+    _play(conn, "101")
+    mark_watched(conn, "amy-secret", [MarkTarget("105", "105", None, 7200)], NOON)
+    model.items = [_title("Alibi")]
+    _ask(amy, q=PERSONAL)
+
+    _playing(conn, "105", 400, NOON + timedelta(hours=1))
+    _playing(conn, "105", 7200, NOON + timedelta(hours=2))
+    _ask(amy, q=PERSONAL)
+    assert len(model.prompts) == 1
+
+
 @pytest.mark.parametrize(
     ("change", "asked_again"),
     [
         (lambda conn: _rate(conn, 4, 2, "Kestrel"), True),
-        (lambda conn: _playing(conn, "105", 400, NOON + timedelta(hours=1)), True),
+        (lambda conn: _playing(conn, "105", 400, NOON + timedelta(hours=1)), False),
+        (lambda conn: _playing(conn, "105", 7200, NOON + timedelta(hours=1)), False),
         (lambda conn: _playing(conn, "105", 60, NOON + timedelta(hours=1)), False),
     ],
 )
-def test_a_question_about_the_asker_is_asked_again_after_a_rating_or_a_new_play_that_counts(
+def test_a_question_about_the_asker_is_asked_again_after_a_rating_not_after_a_play(
     amy, model, conn, change, asked_again
 ):
     _own(conn, 1, 5)
@@ -254,3 +289,24 @@ def test_a_run_shows_the_titles_checked_while_it_checks_the_rest(amy, model, tmd
     assert (polled["status"], polled["stage"], polled["lead"]) == ("running", "checking", "others")
     assert [t["title"] for t in polled["others"]] == ["Alibi"] and polled["owned"] == []
     assert "chips" not in polled and "instead" not in polled
+
+
+def test_the_stop_check_reads_the_database_once_a_quarter_second_and_keeps_an_end(
+    monkeypatch,
+):
+    reads = []
+    status = ["running"]
+    clock = [100.0]
+    monkeypatch.setattr(assist.repo, "run_status", lambda *_: reads.append(1) or status[0])
+    monkeypatch.setattr(assist.time, "monotonic", lambda: clock[0])
+    stopped = assist._stop_check(None, 1, 1)
+
+    assert [stopped() for _ in range(50)] == [False] * 50
+    assert len(reads) == 1
+
+    status[0] = "cancelled"
+    assert stopped() is False
+    clock[0] += 0.3
+    assert stopped() is True
+    assert [stopped() for _ in range(5)] == [True] * 5
+    assert len(reads) == 2

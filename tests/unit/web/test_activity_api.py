@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -14,7 +15,7 @@ from mediaman.web.models.settings import SettingsUpdate
 from mediaman.web.routes.activity import router
 from mediaman.web.routes.settings.core import validate_url_fields
 from mediaman.web.routes.settings.testers import test_docker as docker_tester
-from tests.unit.services.activity.fakes import DOCKER, Stack, configure
+from tests.unit.services.activity.fakes import DOCKER, NZB, Stack, configure
 
 
 @pytest.fixture(autouse=True)
@@ -109,15 +110,24 @@ def test_the_docker_proxy_setting_must_be_a_web_address():
 
 
 def test_a_source_that_hangs_does_not_hold_the_answer_past_the_budget(
-    app_factory, authed_client, conn, secret_key, stack, monkeypatch
+    app_factory, authed_client, conn, secret_key, stack, monkeypatch, fake_http
 ):
     monkeypatch.setattr("mediaman.web.routes.activity.SAMPLER", Sampler(budget=1.0))
     configure(conn, secret_key)
     stack.hang.add("nzbget")
+    nzb_finished = threading.Event()
+
+    def handler(method, url, **kwargs):
+        try:
+            return stack(method, url, **kwargs)
+        finally:
+            if url.startswith(NZB):
+                nzb_finished.set()
+
+    fake_http.handler(handler)
     client = authed_client(app_factory(router, conn=conn), conn)
-    started = time.monotonic()
     body = client.get("/api/activity").json()
-    assert time.monotonic() - started < 3.0  # the budget is 1 s; NZBGet would take 10
+    assert not nzb_finished.is_set()  # answered while NZBGet's call was still held
     assert body["sources"] == {"plex": "ok", "nzbget": "down", "docker": "ok"}
 
 
@@ -143,23 +153,14 @@ def test_the_docker_test_calls_a_reply_that_is_not_json_unrecognised(stack, fake
     assert body["error"] == "bad_reply"
 
 
-def test_the_servers_size_is_a_number_in_range_or_empty_to_unset_it():
-    assert SettingsUpdate(server_memory_gb=" 16 ", server_cores="10").model_dump(
-        include={"server_memory_gb", "server_cores"}
-    ) == {"server_memory_gb": "16", "server_cores": "10"}
-    assert SettingsUpdate(server_memory_gb="13.7").server_memory_gb == "13.7"
-    assert SettingsUpdate(server_cores="").server_cores == ""
-    for bad in ({"server_cores": "2.5"}, {"server_cores": "0"}, {"server_memory_gb": "lots"}):
-        with pytest.raises(ValueError):
-            SettingsUpdate(**bad)
+def test_the_servers_size_is_no_setting_but_an_old_page_sending_it_still_saves():
+    update = SettingsUpdate(server_memory_gb="16", server_cores="lots", base_url="")
+    assert not {"server_memory_gb", "server_cores"} & set(update.model_dump(exclude_unset=True))
 
 
-def test_the_servers_size_and_cores_are_shown_with_the_reading(
+def test_the_servers_size_is_shown_with_the_reading_as_docker_tells_it(
     app_factory, authed_client, conn, secret_key, stack
 ):
-    from mediaman.web.repository.settings import write_settings
-
-    size = {"server_memory_gb": "16", "server_cores": "10"}
-    write_settings(conn, body_dict=size, allowed_keys=list(size), secret_key=secret_key, now="x")
+    configure(conn, secret_key, plex=False, nzbget=False)
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
-    assert (body["cores"], body["mem_total"]) == (10, 16 * 2**30)
+    assert (body["cores"], body["mem_total"]) == (10, 64 * 2**30)

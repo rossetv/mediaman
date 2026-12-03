@@ -18,15 +18,23 @@ from mediaman.web.auth.session_store import create_session
 from mediaman.web.repository import watch_library
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes.watch import catalog_api, recommended_api
+from tests.helpers import factories
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
     insert_scheduled_action,
     insert_settings,
-    insert_suggestion,
-    insert_user_pick,
 )
 from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeArr, FakeTmdb
+
+
+# A pick without a poster is left out of the row, so a pick here has one unless a test says not.
+def insert_suggestion(conn, **fields) -> int:
+    return factories.insert_suggestion(conn, **{"poster_url": "/p.jpg", **fields})
+
+
+def insert_user_pick(conn, username: str, **fields) -> int:
+    return factories.insert_user_pick(conn, username, **{"poster_url": "/p.jpg", **fields})
 
 
 @pytest.fixture(autouse=True)
@@ -257,6 +265,28 @@ class TestCards:
         assert item["in_library"] is False
         assert item["download_state"] is None
 
+    def test_a_pick_without_a_poster_is_left_out_of_the_row(self, viewer, conn):
+        insert_suggestion(conn, title="Bare", tmdb_id=200, poster_url=None, batch_id="2099-01-01")
+        insert_suggestion(
+            conn, title="Shown", tmdb_id=201, poster_url="/s.jpg", batch_id="2099-01-01"
+        )
+        conn.commit()
+
+        assert [i["title"] for i in _get(viewer)["items"]] == ["Shown"]
+
+    def test_a_pick_stored_without_a_poster_takes_the_one_its_title_page_holds(
+        self, viewer, conn, monkeypatch
+    ):
+        cache = DictCache()
+        cache.store[_discover._details_key("movie", 202)] = {"poster_url": "/held.jpg"}
+        monkeypatch.setattr(_discover, "_cache", lambda: cache)
+        insert_suggestion(conn, title="Held", tmdb_id=202, poster_url=None, batch_id="2099-01-01")
+        conn.commit()
+
+        (item,) = _get(viewer)["items"]
+
+        assert item["poster_url"] == "/api/watch/img/tmdb/w342/held.jpg"
+
     def test_a_pick_title_with_markup_comes_back_as_it_was_stored(self, viewer, conn):
         insert_suggestion(conn, title="<!--<script>", tmdb_id=101, batch_id="2099-01-01")
         conn.commit()
@@ -278,7 +308,7 @@ class TestCards:
             True,
             "movie-100",
         )
-        assert item["href"] == "/watch/movie/100"
+        assert item["href"] == "/movie/arrival-100"
 
     def test_a_pick_the_library_holds_carries_the_viewers_own_mark(self, viewer, conn):
         for key, tmdb_id in (("42", 11), ("43", 12)):

@@ -11,8 +11,10 @@ import logging
 import defusedxml.ElementTree as ET
 import pytest
 from fastapi.routing import APIRoute
+from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import RateLimiter
@@ -71,7 +73,12 @@ def app(app_factory, conn, plex, lookups, monkeypatch):
         )
     conn.commit()
     return app_factory(
-        tv_routes.router, tv_routes.images, stream_api.router, sessions_router, conn=conn
+        tv_routes.router,
+        tv_routes.images,
+        stream_api.router,
+        sessions_router,
+        conn=conn,
+        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
     )
 
 
@@ -341,6 +348,33 @@ def test_plays_from_one_tv_are_limited(tv, home, monkeypatch):
     assert resp.status_code == 429 and resp.headers["Retry-After"]
 
 
+# ── the TV's own check ──
+
+_CHECK = {"viewport": [1920, 1080], "dpr": 1, "poll_ms": 640, "home_ms": 2210, "errors": 0}
+
+
+def test_a_tvs_own_check_of_its_load_is_logged_once_with_what_it_decodes(tv, home, caplog):
+    caplog.set_level(logging.INFO, logger=tv_routes.__name__)
+    tv.poll(decodes={"h264_level": 42, "hevc_mp4": True})
+    assert tv.post("check", _CHECK).status_code == 200
+    (line,) = [r.getMessage() for r in caplog.records if "tv.check" in r.getMessage()]
+    assert f"tv={home}" in line and '"home_ms":2210' in line and '"h264_level":42' in line
+
+
+def test_a_check_is_refused_from_an_unknown_tv_or_with_more_than_it_may_say(tv, home):
+    assert tv.post("check", _CHECK, token="a" * 43).status_code == 404
+    assert tv.post("check", {**_CHECK, "title": "Dune"}).status_code == 422
+    assert tv.post("check", {**_CHECK, "home_ms": -1}).status_code == 422
+    assert tv.post("check", {**_CHECK, "pad": "x" * 5000}).status_code == 422
+
+
+def test_checks_from_one_tv_are_limited(tv, home, monkeypatch):
+    monkeypatch.setattr(tv_routes, "_CHECK_LIMITER", RateLimiter(max_attempts=1))
+    assert tv.post("check", _CHECK).status_code == 200
+    resp = tv.post("check", _CHECK)
+    assert resp.status_code == 429 and resp.headers["Retry-After"]
+
+
 def test_audio_changed_on_ones_own_title_is_kept_for_it(tv, home, plex, conn):
     tv.post("play", {"rating_key": "101"})
     play_id = tv.poll("playing", 70)["play"]["play_id"]
@@ -528,6 +562,7 @@ def test_the_tv_sets_the_chosen_persons_playback_settings(tv, home, conn):
     resp = tv.post("settings", {"auto_skip": False})
     assert resp.json() == {
         "ok": True,
+        "hdr_surround": True,
         "auto_skip": False,
         "reduce_loud": False,
         "loud_available": False,
@@ -570,6 +605,7 @@ def test_an_empty_settings_post_changes_nothing_and_returns_the_current_values(t
     resp = tv.post("settings", {})
     assert resp.json() == {
         "ok": True,
+        "hdr_surround": True,
         "auto_skip": False,
         "reduce_loud": False,
         "loud_available": False,
@@ -612,6 +648,16 @@ def test_the_phone_box_starts_with_the_words_typed_on_the_tv(tv, home, bob):
     assert tv.poll()["search_text"] == "the bl"
     resp = tv.post("search-ask", {"on": True, "text": "x" * 201})
     assert resp.status_code == 422
+
+
+def test_words_typed_on_the_tv_while_it_asks_reach_its_phones_and_never_ask_anew(tv, home, bob):
+    resp = tv.post("search-ask", {"on": True, "text": "dune", "typed": True})
+    assert (resp.status_code, _tv_of(bob, home)["search_asked"]) == (409, False)
+    tv.post("search-ask", {"on": True, "text": "du"})
+
+    assert tv.post("search-ask", {"on": True, "text": "dune", "typed": True}).status_code == 200
+
+    assert _tv_of(bob, home)["search_text"] == "dune"
 
 
 def test_asking_phones_to_type_runs_out(tv, home, bob, clock):
@@ -708,3 +754,25 @@ def test_signing_out_everywhere_unpairs_the_person_from_every_tv(app, tv, home, 
     assert repo.owned(conn, "amy") == []
     assert alone.post("poll").status_code == 404
     assert tv.post("settings", {"auto_skip": False}).json()["error"] == "viewer_gone"
+
+
+def _told(tv) -> tuple[bool, bool, bool]:
+    told = players.get_players().decodes(tv_routes.hash_token(tv.token))
+    return told.hdr, told.eac3, told.ac3
+
+
+def test_a_tv_switched_off_hdr_and_surround_is_sent_neither_whatever_its_page_says(tv, home):
+    rich = {"hevc_ts": True, "main10": True, "hdr": True, "eac3": True, "ac3": True}
+    tv.poll(decodes=rich)
+    assert tv.poll()["hdr_surround"] is True
+
+    resp = tv.post("settings", {"hdr_surround": False})
+
+    assert (resp.status_code, resp.json()["hdr_surround"]) == (200, False)
+    # At once, before the TV tells again; and as an older page goes on telling it all.
+    assert _told(tv) == (False, False, False)
+    assert tv.poll(decodes=rich)["hdr_surround"] is False
+    assert _told(tv) == (False, False, False)
+    tv.post("settings", {"hdr_surround": True})
+    tv.poll(decodes=rich)
+    assert _told(tv) == (True, True, True)

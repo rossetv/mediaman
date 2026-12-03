@@ -13,11 +13,15 @@
 
 .tvh-hero, .tvh-arts, .tvh-art { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 .tvh-hero { -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
-.tvh-hero:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none;
+/* The shade and the rows are layers of their own, drawn once: a picture fading in under them, or a
+   card changing, would otherwise draw the whole screen's gradients again, which a TV feels. */
+.tvh-hero:after { content: ''; position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; will-change: transform;
   background: linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 42%, rgba(0, 0, 0, 0) 72%),
     linear-gradient(0deg, #000 0%, rgba(0, 0, 0, .7) 40%, rgba(0, 0, 0, 0) 70%); }
-.tvh-art { -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
-.tvh-art.is-new, .tvh-art.is-old { opacity: 0; }
+/* A picture comes in over the one it replaces, which stays whole under it till it is gone: two fading at once would dim the hero
+   between them. The ground keeps a half-clear layer (a poster's wash) from showing the old one through. */
+.tvh-art { background: #000; -webkit-transition: opacity .3s cubic-bezier(.2, .8, .2, 1); transition: opacity .3s cubic-bezier(.2, .8, .2, 1); }
+.tvh-art.is-new { opacity: 0; }
 .tvh-wash { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: .6; }
 .tvh-back { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: cover; }
 .tvh-poster { position: absolute; right: 150px; top: 150px; width: 260px; height: 390px; border-radius: 18px; object-fit: cover;
@@ -40,12 +44,14 @@
 /* Rows brought up over the hero: its words go, its picture stays dim behind. */
 .tvh.is-deep .tvh-hero { opacity: .4; }
 .tvh.is-deep .tvh-txt, .tvh.is-deep .tvh-poster { opacity: 0; }
+/* Gone at once: the rows cover them from their first frame, and a fade would leave a ghost. */
+.tvh.is-deep .tvh-txt { -webkit-transition-duration: 0s; transition-duration: 0s; }
 /* The words' rise would lift them back into sight over the rows. */
 .tvh.is-deep .tvh-txt.is-swap { -webkit-animation: none; animation: none; }
 
 /* ── the rows ── */
 
-.tvh-rows { position: absolute; z-index: 1; left: 0; top: 560px; width: 1920px;
+.tvh-rows { position: absolute; z-index: 1; left: 0; top: 560px; width: 1920px; will-change: transform;
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
 .tvr { position: relative; height: 540px; }
 .tvr-w { height: 420px; }
@@ -91,6 +97,8 @@
 /* The focus: the ring on the picture alone, the card grown to 1.08. */
 .tva .tvc.is-f { box-shadow: none; -webkit-transform: scale(1.08); transform: scale(1.08); z-index: 2; }
 .tvc.is-f .tvc-pic { box-shadow: 0 0 0 3px #000, 0 0 0 7px #a6d2ff; }
+/* Grown less than a poster, so that its ring stays clear of the next card. */
+.tva .tvc-w.is-f { -webkit-transform: scale(1.04); transform: scale(1.04); }
 .tvc.is-f:before, .tvc.is-f .tvc-cap { opacity: 1; }
 
 /* ── a pointer: an arrow at each end of a row with more that way, its whole margin to aim at ── */
@@ -166,10 +174,11 @@ html.tv-d3 .tva-bar { -webkit-transform: translate(-14px, -4px); transform: tran
 /* ── reduced motion: no growth and no slide, only fades of .15 s ── */
 
 @media (prefers-reduced-motion: reduce) {
-  .tva .tvc.is-f { -webkit-transform: none; transform: none; }
+  .tva .tvc.is-f, .tva .tvc-w.is-f { -webkit-transform: none; transform: none; }
   .tvh-rows, .tvr-trk { -webkit-transition: none; transition: none; }
   .tvr-pg:hover i { -webkit-transform: none; transform: none; }
   .tvh-art, .tvh-hero, .tvh-txt, .tvh-poster { -webkit-transition-duration: .15s; transition-duration: .15s; }
+  .tvh.is-deep .tvh-txt { -webkit-transition-duration: 0s; transition-duration: 0s; }
   .tvh-txt.is-swap, .tvh-msg { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tvh-sk-card { -webkit-animation: none; animation: none; }
   .tvh, .tva-bar, html.tv-rest .tvh, html.tv-rest .tva-bar { -webkit-transition: none; transition: none; }

@@ -120,6 +120,14 @@ def test_a_card_in_the_open_detail_opens_its_preview_over_the_detail() -> None:
     }
 
 
+def test_a_scroll_over_a_detail_cards_preview_opens_it_as_on_the_page() -> None:
+    assert _run("inDetailWheel") == {
+        "notch": {"kept": True, "opened": 1, "top": 300},
+        "early": {"kept": True, "opened": 0, "top": 420},
+        "up": {"kept": True, "opened": 0, "top": 180},
+    }
+
+
 def test_a_hidden_tab_drops_the_preview_and_its_trailer_at_once() -> None:
     assert _run("hidden") == {"before": True, "layers": 0, "frame": False}
 
@@ -132,7 +140,7 @@ def test_addresses_and_keys_from_a_reply_are_never_taken_on_trust() -> None:
     assert _run("hostile") == {
         "first": False,
         "trailer": False,
-        "pictures": ["/api/poster/1?kind=art"],
+        "pictures": ["/api/poster/1?kind=art&w=1280"],
         "then": [],
         "posts": [],
     }
@@ -203,6 +211,23 @@ def test_a_download_that_fails_can_be_tried_again_and_one_already_there_cannot()
     }
 
 
+def test_a_viewer_is_told_a_failed_add_without_the_service_that_failed() -> None:
+    out = _run("downloadFailsToast")
+    assert out["viewer"] == ["Couldn’t add Salt. Try again later."]
+    assert out["admin"] == ["Couldn’t add Salt. Radarr is full."]
+
+
+def test_a_final_refusal_of_a_preview_add_offers_no_try_again_and_names_no_service() -> None:
+    out = _run("downloadFails4xx")
+    assert out["viewer bare"] == ["Couldn’t add Salt. It can’t be added right now."]
+    assert out["viewer named"] == ["Couldn’t add Salt. It can’t be added right now."]
+    assert out["admin bare"] == ["Couldn’t add Salt."]
+    assert out["admin named"] == ["Couldn’t add Salt. The download service doesn’t know this show."]
+    assert out["viewer again"] == [
+        "Couldn’t add Salt. That request was just sent. Wait a moment before trying again."
+    ]
+
+
 def test_one_season_downloads_from_here_and_a_choice_of_seasons_opens_the_detail() -> None:
     out = _run("downloadShow")
     assert out["one"][0][1]["search_seasons"] == [2]
@@ -241,7 +266,7 @@ def test_a_press_on_the_picture_or_words_is_the_cards_and_a_modified_one_the_lin
 
 def test_without_a_wide_picture_the_poster_stands_in() -> None:
     assert _run("art") == {
-        "srcs": ["/api/poster/1?kind=art", "/img/b.jpg"],
+        "srcs": ["/api/poster/1?kind=art&w=1280", "/img/b.jpg"],
         "standIn": True,
     }
 
@@ -587,6 +612,21 @@ def test_a_show_partly_there_offers_what_its_title_page_does() -> None:
     assert _run("partlyHeld") == ["Pick seasons", "Already added", "Ready to watch"]
 
 
+def test_a_title_already_there_shows_a_check_and_one_on_its_way_a_clock() -> None:
+    assert _run("pillIcons") == {
+        "in_library": "#i-circle-check",
+        "queued": "#i-clock",
+        "tracked": "#i-circle-check",
+    }
+
+
+def test_closing_folds_to_the_card_as_it_settles_not_as_it_is_lifted() -> None:
+    out = _run("foldsToSettledCard")
+    # Opening starts on the lifted 154.5px box; closing ends on the settled 150px one.
+    assert out["opening"] == "translate(-2140.25px,300px) scale(11.5875)"
+    assert out["closing"] == "translate(-2072.75px,303.375px) scale(11.25)"
+
+
 def test_what_is_held_of_the_titles_rested_on_is_bounded() -> None:
     assert _run("many") == {"asked": 120, "latest": 0, "first": 1}
 
@@ -820,3 +860,15 @@ def test_a_preview_on_its_way_offers_no_download_of_a_kind_that_cannot_be_downlo
 
 def test_a_download_all_in_is_importing_in_its_preview() -> None:
     assert _run("downloadWords") == ["Downloading 40%", "Importing"]
+
+
+def test_the_preview_of_a_card_with_no_poster_stands_in_with_the_card_s_tint_and_kind() -> None:
+    assert _run("standIn") == ["3", True, True]
+
+
+def test_the_backdrop_is_asked_no_wider_than_the_panel_needs_on_a_big_screen() -> None:
+    assert _run("artOnABigScreen") == ["/api/poster/1?kind=art&w=1280"]
+
+
+def test_the_banners_own_title_reuses_the_backdrop_the_banner_loaded() -> None:
+    assert _run("artOfTheBanner") == ["/api/poster/1?kind=art&w=1920"]

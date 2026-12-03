@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 from tests.unit.web._css import style
 
@@ -33,12 +35,84 @@ def test_with_two_people_a_cold_open_asks_who_is_watching_on_the_face_picked_las
 
 
 def test_with_one_person_paired_a_cold_open_goes_straight_to_home() -> None:
-    assert _run("one", "chosen") == {"top": "home", "log": ["home"], "chose": None, "focused": "h1"}
+    out = _run("one", "chosen")
+    assert out == {
+        "top": "home",
+        "log": ["home"],
+        "chose": None,
+        "focused": "h1",
+        "asks": ["app/home"],
+    }
 
 
-def test_with_one_person_and_nobody_chosen_the_tv_picks_them_and_opens_home_again() -> None:
+def test_with_one_person_and_nobody_chosen_the_tv_picks_them_before_it_asks_for_home() -> None:
     out = _run("one", "none")
     assert (out["top"], out["chose"], out["focused"]) == ("home", {"user_id": 1}, "h1")
+    # Home asked for with nobody chosen would be refused.
+    assert out["asks"] == ["viewer", "app/home"]
+
+
+def test_one_person_is_picked_before_home_where_the_first_poll_came_before_the_page_loaded() -> (
+    None
+):
+    out = _run("oneLate")
+    assert out["asks"] == ["viewer", "app/home"]
+    assert (out["top"], out["chose"], out["errors"]) == ("home", {"user_id": 1}, [])
+
+
+@pytest.mark.parametrize("late", ["", "late"])
+def test_one_person_being_picked_shows_the_splash_and_no_bare_top_bar_until_home(
+    late: str,
+) -> None:
+    out = _run("oneSlow", late)
+    assert out["during"] == {"up": True, "top": "wait", "splash": True, "bar": False}
+    assert out["after"] == {"up": True, "top": "home", "splash": False, "bar": True}
+
+
+def test_one_person_who_cannot_be_picked_is_told_and_try_again_picks_them() -> None:
+    out = _run("oneFails")
+    shown = out["shown"]
+    assert shown["top"] != "home" and "amy" in shown["said"] and "profile" in shown["said"]
+    assert "Home didn’t load" not in shown["said"] and shown["asks"] == 0
+    assert (shown["focused"], shown["toast"]) == ("Try again", "")
+    assert out["top"] == "home"
+    assert out["chose"] == [{"user_id": 1}, {"user_id": 1}]
+    assert out["errors"] == []
+
+
+def test_back_on_the_profile_error_asks_to_leave() -> None:
+    out = _run("unpickedBack")
+    assert out["top"] == "unpicked" and out["dialog"].startswith("Leave mediaman?")
+
+
+def test_try_again_while_another_choice_fails_ends_on_the_profile_error_not_the_splash() -> None:
+    out = _run("unpickedOverlap")
+    assert out["during"] == "wait"
+    assert (out["top"], out["focused"], out["errors"]) == ("unpicked", "Try again", [])
+
+
+@pytest.mark.parametrize(("who", "top"), [("one", "home"), ("two", "who")])
+def test_a_reload_while_the_splash_waits_opens_cold_not_on_the_splash(who: str, top: str) -> None:
+    out = _run("waitReload", who)
+    assert (out["top"], out["errors"]) == (top, [])
+
+
+def test_a_reload_on_the_profile_error_chooses_the_one_person_again() -> None:
+    out = _run("unpickedReload")
+    assert (out["top"], out["chose"], out["errors"]) == ("home", [{"user_id": 1}], [])
+
+
+def test_a_tv_that_went_straight_to_home_asks_for_home_alongside_its_first_poll() -> None:
+    out = _run("early", "hinted")
+    assert out["before"] == ["poll", "app/home"]
+    # The answer that came early is the one Home is drawn from.
+    assert (out["top"], out["homes"], out["hint"]) == ("home", 1, "1")
+
+
+def test_a_tv_with_no_word_of_going_straight_to_home_waits_for_the_poll_and_learns_it() -> None:
+    out = _run("early")
+    assert out["before"] == ["poll"]
+    assert (out["top"], out["homes"], out["hint"]) == ("home", 1, "1")
 
 
 def test_a_reload_within_a_minute_opens_where_it_was_without_asking_who_is_watching() -> None:
@@ -115,11 +189,15 @@ def test_settings_from_the_avatar_menu_takes_the_focus_and_back_returns_it_to_th
 def test_settings_reads_the_persons_switches_and_turns_back_one_that_was_not_saved() -> None:
     out = _run("settings")
     read = out["read"]
-    assert (read["top"], read["body"], read["switches"]) == ("settings", {}, ["true", "false"])
+    assert (read["top"], read["body"], read["switches"]) == (
+        "settings",
+        {},
+        ["true", "false", "true"],
+    )
     assert "Signed in asamy" in read["said"] and "Unpair this TV" in read["said"]
-    assert out["skipped"] == {"body": {"auto_skip": False}, "switches": ["false", "false"]}
+    assert out["skipped"] == {"body": {"auto_skip": False}, "switches": ["false", "false", "true"]}
     loud = out["loud"]
-    assert loud["body"] == {"reduce_loud": True} and loud["switches"] == ["false", "false"]
+    assert loud["body"] == {"reduce_loud": True} and loud["switches"] == ["false", "false", "true"]
     assert loud["toast"]
 
 
@@ -152,6 +230,8 @@ def test_settings_opened_by_a_reload_says_who_is_signed_in_once_the_tv_knows() -
     out = _run("settingsReload", "two")
     assert (out["top"], out["name"], out["faces"]) == ("settings", "amy", 1)
     assert out["playback"] == "Playback for amy" and out["swap"] is True
+    # The heading's capitals are not forced on the name: it is written as the person wrote it.
+    assert out["own"] == ["amy"] and style(".tvs-h-n", "tv-people.css")["text-transform"] == "none"
 
 
 def test_settings_opens_on_switch_person_and_a_flipped_switch_keeps_the_focus_ring() -> None:
@@ -202,6 +282,17 @@ def test_settings_moves_within_a_column_and_crosses_to_the_row_level_with_the_fo
     assert out["cross"].startswith("Skip intros")
     # Up from the right column's top goes to the top bar, not across to the left column.
     assert out["up"] == "Home"
+    # Down from the right column's foot goes to the left column's row below it.
+    assert out["below"].startswith("Reduce loud") and out["belowUnpair"].startswith("Reduce loud")
+
+
+def test_settings_never_lands_on_unpair_by_where_the_focus_came_from_and_crossing_back_returns() -> (
+    None
+):
+    out = _run("settingsSafe")
+    assert (out["down"], out["right"]) == ("Leave the app", "Leave the app")
+    assert out["back"].startswith("Reduce loud")
+    assert out["left"].startswith("Reduce loud") and out["again"].startswith("HDR and surround")
 
 
 def test_the_faded_hint_comes_back_for_a_pointer_that_travels_not_one_that_drifts() -> None:

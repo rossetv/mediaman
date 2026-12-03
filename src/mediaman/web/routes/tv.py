@@ -36,7 +36,7 @@ from mediaman.db import close_db, get_db
 from mediaman.services.cast.tickets import TICKET_SECONDS
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_quality import ORIGINAL, TvQuality
+from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
     StreamManager,
@@ -79,16 +79,18 @@ from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
 from mediaman.web.routes.poster import _serve_art
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
+from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
-from mediaman.web.routes.watch.pages import resumable
+from mediaman.web.routes.watch.pages import open_plex, resumable
 from mediaman.web.routes.watch.stream_api import (
+    ITEM_TIMEOUT,
     DecodesIn,
     _gone_answer,
     _guarded_start,
-    _open_plex,
     _save,
     _scanned_library_ids,
     _StreamRoute,
+    _window_of,
     plex_failure,
     previous_of,
 )
@@ -102,7 +104,17 @@ router = APIRouter(route_class=_StreamRoute)
 images = APIRouter()
 
 _CODE_RE = re.compile(r"[0-9]{6}")
-_POLL_MS = {"pairing": 2000, "idle": 3000, "playing": 1000, "searching": 1000, "phone": 1000}
+_POLL_MS = {
+    "pairing": 2000,
+    "idle": 3000,
+    "playing": 1000,
+    "watching": 3000,
+    "searching": 1000,
+    "phone": 1000,
+}
+# A play in one of these goes on by itself: what changes it comes from a phone with the remote or
+# Play on open, which is near, and the TV then polls each second.
+_STEADY = frozenset(("playing", "paused"))
 
 # What follows may take Plex long to say: apart from the server's worker threads, and from a
 # start's answer.
@@ -113,6 +125,9 @@ _LOOKUP_WAIT_S = 4.0
 _RESUME_SECONDS = 1800
 # How far past where it last said it was the TV may ask to go on from: it plays on while it is away.
 _RESUME_AHEAD_S = 60.0
+# A TV that holds its ticket is sent a new one as where it plays, or the time, moves on by this
+# much: well within _RESUME_AHEAD_S, so that a pick-up with it goes on from where the TV got to.
+_TICKET_FRESH_S = 30.0
 # How long after the TV last told mediaman of it what it played starts again on it, by mediaman's
 # own doing, after a restart.
 _SERVER_RESUME_SECONDS = 600.0
@@ -127,6 +142,8 @@ _SAVE_BUDGET_S = 2.0
 _CODE_LIMITER = RateLimiter(max_attempts=30, window_seconds=600)
 _POLL_LIMITER = RateLimiter(max_attempts=150, window_seconds=60)
 _ASK_LIMITER = RateLimiter(max_attempts=30, window_seconds=60)
+# A TV's page checks itself once a load: a dozen in an hour is a page that keeps reloading.
+_CHECK_LIMITER = RateLimiter(max_attempts=12, window_seconds=3600)
 # Twice what a TV asking on each one-second poll asks.
 _RESUME_LIMITER = RateLimiter(max_attempts=120, window_seconds=60)
 # Only wrong codes count: there are a million, and a hundred may be open.
@@ -182,7 +199,14 @@ class _Body(BaseModel):
 _MAX_BODY_BYTES = 16 * 1024
 
 
-class _ReportIn(_Body):
+class _Polled(BaseModel):
+    """Part of a poll: what a newer page adds is let by, so that a page loaded before a rollback
+    still polls, and resumes."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class _ReportIn(_Polled):
     play_id: _PlayId
     state: Reported
     position_s: _Seconds = 0
@@ -195,17 +219,51 @@ class _ReportIn(_Body):
 
 
 class _TvDecodesIn(DecodesIn):
+    model_config = ConfigDict(extra="ignore")
     #: The TV draws a text subtitle over the picture itself, from where its play says.
     text_subtitles: bool = False
 
 
-class _Poll(_Body):
+_Mark = Annotated[str, Field(max_length=32)]
+
+
+class _Held(_Polled):
+    """What the TV holds of the answers to its polls before, by the mark each was sent with: a
+    part it holds as it is now is left out of the answer."""
+
+    resume: _Mark = ""
+    #: The TV's name, its people, their pictures and who is watching.
+    me: _Mark = ""
+    #: What of the play stays the same while it plays: everything but _PLAY_LIVE.
+    play: _Mark = ""
+
+
+# What of a play changes as it plays, sent in each answer.
+_PLAY_LIVE = frozenset(
+    (
+        "play_id",
+        "state",
+        "played_s",
+        "paused",
+        "paused_by",
+        "upnext_in_s",
+        "still_in_s",
+        "error",
+        "unchanged",
+        "loud",
+    )
+)
+
+
+class _Poll(_Polled):
     ack: int = Field(default=0, ge=0, le=2**53)
     active: bool = False
     report: _ReportIn | None = None
     decodes: _TvDecodesIn | None = None
     #: The TV has forgotten the sorts it was told to forget it kept as failing.
     forgot: bool = False
+    #: None from a page that keeps nothing between polls: it is sent every part each time.
+    held: _Held | None = None
 
 
 class _Ask(_Body):
@@ -217,6 +275,8 @@ class _Ask(_Body):
     ticket: str = Field(default="", max_length=2048)
     position_s: _Seconds | None = None
     decodes: _TvDecodesIn | None = None
+    #: Of a ``stop``: where the TV stopped, which its last poll may be seconds behind.
+    report: _ReportIn | None = None
 
 
 class _Pair(_Body):
@@ -259,6 +319,7 @@ class _Command(_Body):
         "again",
         "cancel",
         "stop",
+        "loud",
     ]
     play_id: _PlayId | None = None
     position_s: _Seconds | None = None
@@ -268,10 +329,35 @@ class _Command(_Body):
     subtitle: _Subtitle | None = None
     #: Of ``subtitles``: the audio to play, which the phone keeps for the title once it plays.
     audio: Annotated[str, Field(pattern=r"^[0-9]{1,18}$")] | None = None
+    #: Of ``loud``: Reduce loud sounds for the person whose play ``play_id`` is.
+    reduce_loud: StrictBool | None = None
 
 
-def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B]]:
-    """A dependency that reads the body as *model*.
+_Ms = Annotated[int, Field(ge=0, le=3_600_000)]
+_Px = Annotated[int, Field(ge=0, le=16_384)]
+
+
+class _Check(_Body):
+    """What a TV's page measured of itself as it loaded: its size, and how many milliseconds
+    from the start of the load each step took."""
+
+    viewport: tuple[_Px, _Px]
+    screen: tuple[_Px, _Px] | None = None
+    dpr: float = Field(default=1, gt=0, le=8, allow_inf_nan=False)
+    #: The page read, and loaded with all it needs.
+    dom_ms: _Ms | None = None
+    load_ms: _Ms | None = None
+    #: The first poll answered, and Home first drawn.
+    poll_ms: _Ms | None = None
+    home_ms: _Ms | None = None
+    #: What the app's own code threw meanwhile.
+    errors: int = Field(default=0, ge=0, le=1000)
+
+
+def _read[B: _Body](
+    model: type[B], most: int = _MAX_BODY_BYTES
+) -> Callable[[Request], Coroutine[Any, Any, B]]:
+    """A dependency that reads the body, of at most *most* bytes, as *model*.
 
     FastAPI's own answer to a body it refuses repeats the body, and fails where that holds NaN.
     """
@@ -279,11 +365,11 @@ def _read[B: _Body](model: type[B]) -> Callable[[Request], Coroutine[Any, Any, B
     async def read(request: Request) -> B:
         raw = await request.body()
         try:
-            if len(raw) <= _MAX_BODY_BYTES:
+            if len(raw) <= most:
                 return model.model_validate_json(raw)
         except ValidationError:
             pass
-        raise HTTPException(status_code=422, detail="Invalid body")
+        raise HTTPException(status_code=422, detail="That request couldn’t be read.")
 
     return read
 
@@ -294,6 +380,7 @@ _PairBody = Annotated[_Pair, Depends(_read(_Pair))]
 _NameBody = Annotated[_Rename, Depends(_read(_Rename))]
 _PlayBody = Annotated[_PlayOn, Depends(_read(_PlayOn))]
 _CommandBody = Annotated[_Command, Depends(_read(_Command))]
+_CheckBody = Annotated[_Check, Depends(_read(_Check, 4096))]
 
 
 def _session(request: Request, username: str) -> str:
@@ -436,6 +523,18 @@ def device_code(request: Request, x_tv_token: _Token = "") -> Response:
     return respond_ok({"code": code, "token": token, "expires_in_s": int(CODE_SECONDS)})
 
 
+@router.post("/api/tv/device/code/drop")
+def device_code_drop(request: Request, x_tv_token: _Token = "") -> Response:
+    """End the code the TV no longer shows; only the token given with it ends it."""
+    if not x_tv_token:
+        return _refused(request)
+    key = hash_token(x_tv_token)
+    if not _POLL_LIMITER.check(key):
+        return _too_many(_POLL_LIMITER.retry_after(key))
+    get_codes().drop(key)
+    return respond_ok()
+
+
 @router.post("/api/tv/device/poll")
 def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> Response:
     held = _paired(x_tv_token)
@@ -466,10 +565,12 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     play, commands = players.poll(key, ack=body.ack, active=body.active, report=report)
     # Once polled, as a TV first met is kept only once it has been seen: a restart's resume
     # just below starts with it.
+    rich = repo.hdr_surround(get_db(), held.id)
     if body.decodes is not None:
-        players.note_decodes(key, body.decodes.decodes(), settled=body.forgot)
+        players.note_decodes(key, _switched(body.decodes.decodes(), rich), settled=body.forgot)
     _carry_out(players)
-    if play is None and report is not None and _server_resume(request, held, report):
+    told = body.held is not None
+    if play is None and report is not None and _server_resume(request, held, report, told):
         play, commands = players.poll(key, ack=body.ack, active=False, report=None)
     _note_resume(players, key)
     if play is not None:
@@ -477,26 +578,43 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
         play["loud_available"] = plex_stream.loud_available()
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
-    if waits == "idle" and players.phone_near(key):
+    if waits in ("idle", "playing") and players.phone_near(key):
         # A phone with the remote or Play on open may send a command at any moment.
         waits = "phone"
+    elif waits == "playing" and play is not None and play["state"] in _STEADY and not commands:
+        waits = "watching"
+    kept = body.held
+    answer: dict[str, Any] = {}
+    me = {
+        "name": held.name,
+        "people": repo.people(get_db(), held.id),
+        "avatars": _avatars(held, device=True),
+        "viewer": _viewer_of(held),
+        "hdr_surround": rich,
+    }
+    marks = {
+        "resume": _resume_part(request, players, held, answer, kept.resume if kept else None),
+        "me": _unless_held(answer, me, kept.me if kept else None),
+    }
+    shown = play
+    if play is not None:
+        shown = {name: value for name, value in play.items() if name in _PLAY_LIVE}
+        lasting = {name: value for name, value in play.items() if name not in _PLAY_LIVE}
+        marks["play"] = _unless_held(shown, lasting, kept.play if kept else None)
     return respond_ok(
         {
+            **answer,
+            "held": marks,
             "state": "ready",
             "boot": players.boot,
             "v": _page_version(request),
-            "resume": _resume_ticket(request, players, held),
             "id": held.id,
-            "name": held.name,
             # A TV page left open from an older mediaman, which cannot load itself anew, names
             # this person as who is starting what plays.
             "owner": play["by"] if play else held.owner,
-            "people": repo.people(get_db(), held.id),
-            "avatars": _avatars(held, device=True),
-            "play": play,
+            "play": shown,
             "commands": commands,
             "poll_ms": _POLL_MS[waits],
-            "viewer": _viewer_of(held),
             "search_asked": searching,
             "search_text": typed if searching else None,
             "forget_failed": players.forgets_failed(key),
@@ -510,6 +628,14 @@ def _note_resume(players: Players, key: str) -> None:
     # A change still starting keeps, in its record, the tracks that last played.
     if noted is not None and noted.stream_id is not None:
         repo.note_resume(get_db(), key, noted.id, _resume_state(players, noted))
+
+
+def _switched(decodes: Decodes, rich: bool) -> Decodes:
+    """What a TV decodes, less HDR and Dolby sound where its switch for them is off: it is
+    sent SDR pictures and stereo sound, whatever it says, as an older page says it all."""
+    if rich:
+        return decodes
+    return replace(decodes, hdr=False, dv5=False, ac3=False, eac3=False, eac3_fmp4=False)
 
 
 def _loud_of(players: Players, key: str, play_id: str) -> str | None:
@@ -529,12 +655,11 @@ def _viewer_of(held: repo.Tv) -> dict[str, Any] | None:
 
 
 def _page_version(request: Request) -> str:
-    """The version of the TV page's scripts this server has; "" where it serves no pages.
+    """The version of the TV page's scripts this server has; "" while they carry none.
 
     A TV's page stays open for days, through every update: it loads itself anew once this changes.
     """
-    templates = getattr(request.app.state, "templates", None)
-    return str(templates.env.globals.get("static_v", "")) if templates is not None else ""
+    return str(request.app.state.templates.env.globals.get("static_v", ""))
 
 
 def _keep_alive(players: Players, key: str) -> None:
@@ -562,7 +687,10 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
         return _too_many(limiter.retry_after(key))
     if body.decodes is not None:
         # What failed as the TV asks is of now, whatever it was told to forget before.
-        get_players().note_decodes(key, body.decodes.decodes(), settled=True)
+        decodes = _switched(body.decodes.decodes(), repo.hdr_surround(get_db(), held.id))
+        get_players().note_decodes(key, decodes, settled=True)
+    if body.what == "stop" and body.report is not None:
+        get_players().poll(key, ack=0, active=False, report=Report(**body.report.model_dump()))
     if body.what == "resume":
         done = _resume(request, held, body)
     else:
@@ -710,22 +838,56 @@ def _resumed_via(state: dict[str, Any]) -> str:
     return "tv" if state.get("via") == "tv" else "phone"
 
 
-def _resume_ticket(request: Request, players: Players, held: repo.Tv) -> str | None:
-    """What the TV is to show to have what plays started again, should it be lost."""
+def _resume_part(
+    request: Request, players: Players, held: repo.Tv, answer: dict[str, Any], kept: str | None
+) -> str:
+    """Put in *answer* what the TV is to show to have what plays started again, should it be
+    lost, unless the ticket it *kept* still stands for it; return the mark of that ticket, ""
+    where there is none.
+
+    Each ticket is signed anew, never the same: its mark is of what it says, its place and its
+    time to within _TICKET_FRESH_S."""
     play = players.to_resume(held.token_hash or "")
-    if play is None:
-        return None
-    state = {"key": held.token_hash, **_kept_state(players, play)}
-    return generate_tv_resume_ticket(
-        state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
-    )
+    state = {"key": held.token_hash, **_kept_state(players, play)} if play is not None else None
+    mark = ""
+    if state is not None:
+        place = state.get("place")
+        mark = _mark(
+            {k: v for k, v in state.items() if k not in ("at", "place")},
+            None if place is None else int(float(place) // _TICKET_FRESH_S),
+            int(players.now() // _TICKET_FRESH_S),
+        )
+    if kept != mark:
+        answer["resume"] = (
+            generate_tv_resume_ticket(
+                state=state, ttl_s=_RESUME_SECONDS, secret_key=request.app.state.config.secret_key
+            )
+            if state is not None
+            else None
+        )
+    return mark
 
 
-def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
+def _unless_held(into: dict[str, Any], part: dict[str, Any], kept: str | None) -> str:
+    """Put *part* in *into*, unless the TV *kept* it as it is; return its mark."""
+    mark = _mark(part)
+    if kept != mark:
+        into.update(part)
+    return mark
+
+
+def _mark(*parts: object) -> str:
+    """A short mark of *parts*, the same for the same parts."""
+    text = json.dumps(parts, sort_keys=True, separators=(",", ":"), default=str)
+    return sha256(text.encode()).hexdigest()[:16]
+
+
+def _server_resume(request: Request, held: repo.Tv, report: Report, told: bool) -> bool:
     """Start again what played on the TV as mediaman restarted, as the TV still shows it.
 
     A TV whose page is from before it could ask for this itself is told of what plays in the
-    poll's answer alone: the play started here is what it loads. Whether it started.
+    poll's answer alone: the play started here is what it loads. *told*: the page says what it
+    decodes, if not in this poll then in its next. Whether it started.
     """
     key, conn, players = held.token_hash or "", get_db(), get_players()
     state = repo.resume_state(conn, key)
@@ -741,6 +903,10 @@ def _server_resume(request: Request, held: repo.Tv, report: Report) -> bool:
         why = "mediaman did not restart"
     elif report.state == "ended":
         why = "the title ended"
+    elif told and players.decodes(key) is None:
+        # A stream picked now could be one the TV cannot play. A page from before it kept parts
+        # between polls may never say, and asks for nothing once this poll is answered.
+        why = "what the TV decodes is not yet told"
     elif away > _SERVER_RESUME_SECONDS:
         why = f"it last played {away:.0f}s ago"
     elif find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
@@ -836,7 +1002,9 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     start_s = None if following else body.position_s
     was = state.get("was")
     if start_s is not None:
-        start_s = min(start_s, float(state.get("place") or 0) + _RESUME_AHEAD_S)
+        # The ticket's place may be up to _TICKET_FRESH_S older than the TV's last word.
+        ahead = _RESUME_AHEAD_S + min(away, _TICKET_FRESH_S)
+        start_s = min(start_s, float(state.get("place") or 0) + ahead)
     elif isinstance(was, dict) and isinstance(was.get("place"), (int, float)):
         # A TV that never loaded the change knows no place of it: the play it replaced had one.
         start_s = float(was["place"])
@@ -860,6 +1028,23 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
         if not isinstance(done, int):
             players.release_resume(key, play_id)
     return done
+
+
+@router.post("/api/tv/device/check")
+def device_check(request: Request, body: _CheckBody, x_tv_token: _Token = "") -> Response:
+    """What the TV's page measured of its own load, logged as one line with what it decodes."""
+    held = _paired(x_tv_token)
+    if held is None:
+        return _refused(request)
+    key = hash_token(x_tv_token)
+    if not _CHECK_LIMITER.check(key):
+        return _too_many(_CHECK_LIMITER.retry_after(key))
+    decodes = get_players().decodes(key)
+    said = {**body.model_dump(), "decodes": asdict(decodes) if decodes is not None else None}
+    logger.info(
+        "tv.check tv=%d %s", held.id, json.dumps(said, separators=(",", ":"), default=sorted)
+    )
+    return respond_ok()
 
 
 @router.post("/api/tv/device/unpair")
@@ -1044,7 +1229,7 @@ def _start_on(
     def go(manager: StreamManager, began: float) -> Response:
         conn = get_db()
         try:
-            plex[:] = [_open_plex(request, conn)]
+            plex[:] = [open_plex(request, conn, timeout=ITEM_TIMEOUT)]
             item = plex[0].get_item(rating_key, marks=True)
         except PlexError as exc:
             return plex_failure(exc)
@@ -1082,7 +1267,15 @@ def _start_on(
         if resumed:
             lost.append(repo.resume_state(conn, key))
         command.append(
-            players.begin(key, play, over=over, after=after, by_itself=by_itself, pressed=pressed)
+            players.begin(
+                key,
+                play,
+                over=over,
+                after=after,
+                by_itself=by_itself,
+                pressed=pressed,
+                start=start,
+            )
         )
         begun.append(play)
         state = _resume_state(players, play)
@@ -1103,11 +1296,14 @@ def _start_on(
         return answer
 
     answer: Response | None = None
+    # A Stop that comes while Plex is asked finds nothing to stop yet: it calls the start off.
+    start = players.starting(key, resumed)
     try:
         answer = _guarded_start(body, user, go)
     except (TvOff, Stale) as exc:
         return _refusal(exc)
     finally:
+        players.started(key, start)
         if begun and (answer is None or answer.status_code != 200):
             tracks_refused = (
                 retry_tracks and answer is not None and _error_of(answer) == "track_unavailable"
@@ -1190,10 +1386,14 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
             "text_subtitles",
         )
     }
+    # Kept apart from ``quality``, which is what was asked and which the tracks would overwrite.
+    tracks["played_quality"] = started.get("played_quality")
     try:
         manager.allow(
             stream_id, user, partial(_may_go_on, key, user, play.id, lambda: manager.now() < until)
         )
+        # The source track's channels do not say what is sent: Plex may convert it to stereo.
+        tracks["sound_copied"] = manager.peek(stream_id, user).sound_copied
         taken = players.loaded(key, play.id, stream_id=stream_id, url=started["url"], tracks=tracks)
     except StreamGone as exc:
         return _gone_answer(exc)
@@ -1215,6 +1415,19 @@ def _may_go_on(key: str, user: str, play_id: str, in_time: Callable[[], bool]) -
     return goes_on
 
 
+def _forget_stopped(key: str, play_id: str | None) -> None:
+    """A Stop of a play lost in a restart, which the TV has not picked up yet: it never is. A
+    stale Stop of the play a change took the place of leaves the change that plays to go on."""
+    conn = get_db()
+    state = repo.resume_state(conn, key)
+    if (
+        state is not None
+        and _stands_for(state, play_id)
+        and not get_players().holds(key, str(state["play_id"]))
+    ):
+        repo.end_resume_plays(conn, [str(state["play_id"])])
+
+
 def _carry_on(
     request: Request,
     held: repo.Tv,
@@ -1232,7 +1445,11 @@ def _carry_on(
     players, key = get_players(), held.token_hash or ""
     try:
         if what == "stop":
-            command = players.stop(key, play_id, by=asker)
+            try:
+                command = players.stop(key, play_id, by=asker)
+            except (NotPlaying, Stale):
+                _forget_stopped(key, play_id)
+                raise
             _carry_out(players)
             return command
         if what == "cancel":
@@ -1294,17 +1511,22 @@ def _change_play(
     *,
     asker: str,
     asked_by: str | None = None,
+    undo: Callable[[], None] = lambda: None,
 ) -> int | Response:
     """Start what plays again with its tracks or quality changed; the command's id, or the refusal.
 
-    Where the change does not start, what played starts again as it was, from the same place, and
-    the refusal says so with ``kept`` and the id of the play that goes on.
+    Where the change does not start, *undo* puts back what it changed outside the play, then what
+    played starts again as it was, from the same place, and the refusal says so with ``kept`` and
+    the id of the play that goes on.
     """
     players, key = get_players(), held.token_hash or ""
     try:
         was = players.current(key, play_id)
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
+    swapped = _swap_subtitle(players, key, was, change(was))
+    if swapped is not None:
+        return swapped
     done = _carry_on(
         request,
         held,
@@ -1317,6 +1539,7 @@ def _change_play(
     )
     if not isinstance(done, Response):
         return done
+    undo()
     try:
         failed = players.current(key)
     except NotPlaying:
@@ -1346,6 +1569,44 @@ def _change_play(
     return respond_err(_error_of(done), status=done.status_code, kept=True, play_id=going_on)
 
 
+def _swap_subtitle(players: Players, key: str, was: Play, choice: Choice) -> int | Response | None:
+    """Change *was*'s subtitle to *choice*'s in place, where its TV draws both over the picture of
+    the same stream; the command its TV acks the change with, or None where the play must restart.
+    """
+    tracks, subtitle = was.tracks, choice.subtitle
+    drawable = tracks.get("text_subtitles") or []
+    if (
+        replace(was.choice, subtitle=subtitle) != choice
+        or subtitle == was.choice.subtitle
+        or tracks.get("subtitle_burned") is not False
+        or (subtitle != "off" and subtitle not in drawable)
+        or was.stream_id is None
+        or was.over
+        or was.state == "failed"
+        or not players.is_on(key)
+        # A restart stops it instead.
+        or not repo.is_paired(get_db(), key, was.user)
+    ):
+        return None
+    shown = None if subtitle == "off" else subtitle
+    window = None
+    if shown is not None:
+        try:
+            sources = (
+                get_stream_manager().peek(was.stream_id, was.user).info.get("text_subtitles", {})
+            )
+        except StreamGone:
+            return None
+        window = _window_of(sources.get(shown))
+    swapped = {**tracks, "subtitle": shown, "subtitle_window_s": window, "subtitle_why": None}
+    try:
+        sent = players.retrack(key, was.id, was.stream_id, choice, swapped)
+    except (NotPlaying, Stale, TvOff) as exc:
+        return _refusal(exc)
+    repo.note_resume(get_db(), key, was.id, _resume_state(players, was))
+    return sent
+
+
 def _phone_subtitles(play: Play, subtitle: str | None) -> Choice:
     """The choice a phone's subtitles ask for, from *play*.
 
@@ -1368,7 +1629,7 @@ def _start_next(
 ) -> int | Response:
     if play.next_state == "unknown":
         try:
-            plex = _open_plex(request, get_db())
+            plex = open_plex(request, get_db(), timeout=ITEM_TIMEOUT)
         except PlexError as exc:
             return plex_failure(exc)
         with contextlib.suppress(TimeoutError):
@@ -1624,6 +1885,19 @@ def own_tv(tv_id: _TvId, username: _Username) -> Response:
     return respond_ok({"tv": shown})
 
 
+@images.get("/api/tvs/{tv_id}/chapter/{rating_key}/{n}.jpg")
+def tv_chapter(
+    request: Request, tv_id: _TvId, rating_key: str, n: str, username: _Username
+) -> Response:
+    """The picture of chapter ``n`` of the title that plays on the person's TV, for its remote."""
+    held = _own(username, tv_id)
+    if isinstance(held, Response):
+        return held
+    if not get_players().plays(held.token_hash or "", rating_key):
+        return _not_found()
+    return chapter_picture(request, rating_key, n, username)
+
+
 def _own_or_admins(username: str, tv_id: _TvId) -> repo.Tv | None:
     held = repo.find(get_db(), tv_id)
     if held is None:
@@ -1720,6 +1994,7 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     theirs = _others_play(held, username)
     if theirs is not None and not body.confirm:
         return respond_err("in_use", status=409, playing=True, **theirs)
@@ -1793,6 +2068,7 @@ def command_tv(request: Request, tv_id: _TvId, body: _CommandBody, username: _Us
     held = _own(username, tv_id)
     if isinstance(held, Response):
         return held
+    get_players().phone_seen(held.token_hash or "")
     done = _run(request, held, body, session_hash, username)
     if isinstance(done, Response):
         return done
@@ -1821,6 +2097,54 @@ def _change_quality(
     )
 
 
+def _change_loud(
+    request: Request, held: repo.Tv, play_id: str, on: bool, asker: str, asked_by: str
+) -> int | Response:
+    """Turn Reduce loud sounds *on* or off for whoever plays *play_id* on the TV, and start it again
+    where it is: anyone who steers the TV may, for the person of what plays on it and nobody else.
+    """
+    players, key, conn = get_players(), held.token_hash or "", get_db()
+    try:
+        play = players.current(key, play_id)
+    except (NotPlaying, Stale) as exc:
+        return _refusal(exc)
+    # As a restart is refused: nothing is changed for a play that would not start again.
+    if play.state in ("ended", "upnext", "still") or not repo.is_paired(conn, key, play.user):
+        return _refusal(NotPlaying())
+    had = track_choices.reduces_loud(conn, play.user)
+    if had != on:
+        track_choices.set_reduces_loud(conn, play.user, on)
+    # A play that already levels as asked is not started again: its id is None.
+    done: int | Response = respond_ok({"id": None, "tv": _shown(held)})
+    if play.reduce_loud != on:
+
+        def undo() -> None:
+            track_choices.set_reduces_loud(conn, play.user, had)
+
+        done = _change_play(
+            request,
+            held,
+            play.id,
+            lambda was: was.choice,
+            asked_by=asked_by,
+            asker=asker,
+            undo=undo,
+        )
+        if isinstance(done, Response):
+            # Refused before the restart was tried, too: the setting stays as it was.
+            undo()
+            return done
+    if had != on:
+        logger.info(
+            "tv %d: %s turned Reduce loud sounds %s for %s",
+            held.id,
+            asker,
+            "on" if on else "off",
+            play.user,
+        )
+    return done
+
+
 def _run(
     request: Request, held: repo.Tv, body: _Command, asked_by: str, asker: str
 ) -> int | Response:
@@ -1829,6 +2153,10 @@ def _run(
         if body.quality is None:
             return missing
         return _change_quality(request, held, body.play_id, body.quality, asker, asked_by)
+    if body.kind == "loud":
+        if body.reduce_loud is None or body.play_id is None:
+            return missing
+        return _change_loud(request, held, body.play_id, body.reduce_loud, asker, asked_by)
     if body.kind == "subtitles":
         # An explicit null clears the TV's own choice, so the person's stored one plays again.
         if "subtitle" not in body.model_fields_set:
@@ -1937,11 +2265,16 @@ class _Tracks(_Body):
 class _Settings(_Body):
     auto_skip: StrictBool | None = None
     reduce_loud: StrictBool | None = None
+    #: Of the TV, for whoever watches on it: off plays SDR pictures and stereo sound.
+    hdr_surround: StrictBool | None = None
 
 
 class _SearchAsk(_Body):
     on: bool
     text: Annotated[str, Field(max_length=200)] = ""
+    #: Words typed on the TV itself while it asks, for its phones to show: they change only the
+    #: words, and never ask anew.
+    typed: bool = False
 
 
 _ChosenBody = Annotated[_Chosen, Depends(_read(_Chosen))]
@@ -2124,8 +2457,15 @@ def device_settings(
         track_choices.set_reduces_loud(conn, viewer.username, body.reduce_loud)
         # Starting new Plex sessions takes a while; the answer does not wait for them.
         after.add_task(restart_for_loud, request, viewer.username)
+    if body.hdr_surround is not None:
+        repo.set_hdr_surround(conn, viewer.tv.id, body.hdr_surround)
+        # A start before the TV next tells what it decodes is sent as the switch now says.
+        told = get_players().decodes(viewer.key)
+        if told is not None and not body.hdr_surround:
+            get_players().note_decodes(viewer.key, _switched(told, False))
     return respond_ok(
         {
+            "hdr_surround": repo.hdr_surround(conn, viewer.tv.id),
             "auto_skip": track_choices.skips_on_tv(conn, viewer.username),
             "reduce_loud": track_choices.reduces_loud(conn, viewer.username),
             "loud_available": plex_stream.loud_available(),
@@ -2144,6 +2484,10 @@ def device_search_ask(held: _DeviceTv, body: _SearchAskBody) -> Response:
         return limited
     if not body.text.isprintable():
         return respond_err("invalid", status=422)
+    if body.typed:
+        if not body.on or not get_players().type_search(key, body.text):
+            return respond_err("not_asked", status=409)
+        return respond_ok({"search_asked": True})
     get_players().ask_search(key, body.on, body.text)
     return respond_ok({"search_asked": body.on})
 
@@ -2187,8 +2531,11 @@ def _plex_art(request: Request, rating_key: str) -> Response:
 
 
 @images.get("/api/tv/device/img/{tv_id}/{kind}/{ref}")
-async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "") -> Response:
-    """A poster, backdrop or face, for the one TV its address was made for."""
+async def device_img(
+    request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "", w: str | None = None
+) -> Response:
+    """A poster, backdrop or face, for the one TV its address was made for; a Plex poster or
+    still at the width *w* covers, which the address carries outside its key."""
     secret = request.app.state.config.secret_key
     held = await run_in_threadpool(_img_tv, tv_id, kind, ref, k, secret)
     if held is None:
@@ -2199,13 +2546,17 @@ async def device_img(request: Request, tv_id: _TvId, kind: str, ref: str, k: str
     if kind == "plex":
         # Plex's poster limit is counted for this TV alone, never against a person's phone: the
         # leading space keeps the key apart from every username, which is stripped.
-        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}")
+        answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}", w)
     elif kind == "plex-art":
         answer = await run_in_threadpool(_plex_art, request, ref)
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:
-        answer.headers["Cache-Control"] = _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+        # A wider copy stands in, uncached, until Plex has sized the picture.
+        if "no-cache" not in answer.headers.get("Cache-Control", ""):
+            answer.headers["Cache-Control"] = (
+                _IMG_CACHE if kind.startswith("plex") else _TMDB_IMG_CACHE
+            )
     elif answer.status_code == 404:
         answer.headers["Cache-Control"] = (
             _MISSING_PLEX_IMG_CACHE if kind.startswith("plex") else _MISSING_IMG_CACHE

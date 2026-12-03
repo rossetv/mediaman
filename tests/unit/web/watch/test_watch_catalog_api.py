@@ -65,12 +65,17 @@ class FakeTmdb:
     def __init__(self) -> None:
         self.lists = {
             "trending": [
-                {"id": 11, "media_type": "movie", "title": "The Glasshouse"},
-                {"id": 12, "media_type": "movie", "title": "Brand New"},
+                {
+                    "id": 11,
+                    "media_type": "movie",
+                    "title": "The Glasshouse",
+                    "poster_path": "/g.jpg",
+                },
+                {"id": 12, "media_type": "movie", "title": "Brand New", "poster_path": "/p.jpg"},
                 {"id": 3, "media_type": "person", "name": "Somebody"},
             ],
             "popular_movies": [{"id": 12, "title": "Brand New", "poster_path": "/p.jpg"}],
-            "popular_tv": [{"id": 77, "name": "Glass Coast"}],
+            "popular_tv": [{"id": 77, "name": "Glass Coast", "poster_path": "/c.jpg"}],
         }
         self.search_results = [
             {"id": 11, "media_type": "movie", "title": "The Glasshouse"},
@@ -168,6 +173,10 @@ class FakeArr:
     def get_series(self):
         self._check()
         return list(self.series)
+
+    def get_series_by_tvdb(self, tvdb_id):
+        self._check()
+        return next((s for s in self.series if s.get("tvdbId") == tvdb_id), None)
 
     def get_queue(self):
         self._check()
@@ -315,8 +324,8 @@ class TestSearchTmdb:
         body = viewer.get("/api/watch/search/tmdb", params={"q": "la serre"}).json()
 
         assert [(h["ref"], h["title"], h["href"]) for h in body["held"]] == [
-            ("movie-100", "The Glasshouse", "/watch/movie/100"),
-            ("show-500", "Glass Coast", "/watch/show/500"),
+            ("movie-100", "The Glasshouse", "/movie/the-glasshouse-2024-100"),
+            ("show-500", "Glass Coast", "/show/glass-coast-500"),
         ]
         assert [i["ref"] for i in body["items"]] == ["tmdb-movie-12"]
 
@@ -387,8 +396,8 @@ class TestDiscover:
         assert list(rows) == ["trending", "popular_movies", "popular_tv"]
         trending = rows["trending"]["items"]
         assert [(c["ref"], c["library_ref"], c["href"]) for c in trending] == [
-            ("tmdb-movie-11", "movie-100", "/watch/movie/100"),
-            ("tmdb-movie-12", None, None),
+            ("tmdb-movie-11", "movie-100", "/movie/the-glasshouse-100"),
+            ("tmdb-movie-12", None, "/movie/brand-new-tmdb12"),
         ]
         assert rows["popular_movies"]["items"][0]["poster_url"] == "/api/watch/img/tmdb/w342/p.jpg"
         assert rows["popular_tv"]["items"][0]["library_ref"] == "show-500"
@@ -437,6 +446,13 @@ class TestDiscover:
 
         assert viewer.get("/api/watch/discover").status_code == 502
 
+    def test_a_title_without_a_poster_is_left_out_of_its_row(self, viewer, tmdb, arr):
+        tmdb.lists["trending"].append({"id": 15, "media_type": "movie", "title": "Bare"})
+
+        rows = {r["id"]: r for r in viewer.get("/api/watch/discover").json()["rows"]}
+
+        assert [c["ref"] for c in rows["trending"]["items"]] == ["tmdb-movie-11", "tmdb-movie-12"]
+
 
 class TestDiscoverPages:
     @pytest.fixture(autouse=True)
@@ -476,13 +492,23 @@ class TestDiscoverPages:
     def test_a_later_page_of_each_row_has_its_cards_and_the_page_after_it(
         self, viewer, tmdb, pages, arr, row, path, item, ref
     ):
-        pages[path] = {"results": [item, {"id": 3, "media_type": "person"}], "total_pages": 9}
+        shown = {**item, "poster_path": "/p.jpg"}
+        pages[path] = {"results": [shown, {"id": 3, "media_type": "person"}], "total_pages": 9}
 
         body = self._page(viewer, row).json()
 
         assert body["items"][0]["ref"] == ref
         assert body["next_page"] == 3
         assert tmdb.asked == [(path, 2)]
+
+    def test_a_later_page_leaves_out_a_title_without_a_poster(self, viewer, tmdb, pages, arr):
+        bare, shown = {"id": 5}, {"id": 6, "poster_path": "/p.jpg"}
+        pages["/movie/popular"] = {"results": [bare, shown], "total_pages": 9}
+
+        body = self._page(viewer).json()
+
+        assert [c["ref"] for c in body["items"]] == ["tmdb-movie-6"]
+        assert body["next_page"] == 3
 
     def test_a_first_load_names_the_page_to_go_on_with(self, viewer, tmdb, arr):
         rows = viewer.get("/api/watch/discover").json()["rows"]
@@ -503,7 +529,9 @@ class TestDiscoverPages:
         assert self._page(viewer, page=page).json()["next_page"] is None
 
     def test_a_page_held_by_the_library_is_marked(self, viewer, pages, arr):
-        pages["/movie/popular"] = {"results": [{"id": 11, "title": "The Glasshouse"}]}
+        pages["/movie/popular"] = {
+            "results": [{"id": 11, "title": "The Glasshouse", "poster_path": "/g.jpg"}]
+        }
 
         assert self._page(viewer).json()["items"][0]["library_ref"] == "movie-100"
 

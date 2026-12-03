@@ -40,6 +40,10 @@ def test_a_sign_in_names_its_device_as_text_or_has_its_dates_alone() -> None:
     assert old.startswith("<b>Safari on iPhone")
 
 
+def test_every_sign_in_stacks_its_dates_whether_or_not_it_has_a_button() -> None:
+    assert _run("dateBlocks") == [["DIV", "DIV"], ["DIV", "DIV"]]
+
+
 def test_a_sign_in_kept_signed_in_says_so() -> None:
     here, other = _run("remembered")
     assert "Kept signed in" in here and "Kept signed in" not in other
@@ -60,7 +64,7 @@ def test_one_device_is_signed_out_by_its_own_button() -> None:
     assert out["labelAfter"] == out["label"]
     assert out["words"] == {
         "title": "Confirm it’s you",
-        "descText": "Enter your Mediaman password to sign out a device.",
+        "descText": "Enter your mediaman password to sign out a device.",
         "confirmLabel": "Continue",
     }
 
@@ -129,13 +133,13 @@ def test_the_view_and_the_hubs_row_say_when_the_password_changed() -> None:
     never, this_year, earlier = _run("passwordChanged")
     effect = "It signs out the others."
     assert never == [effect, ""]
-    assert this_year == [f"14 March {effect}", "Changed 14 March"]
-    assert earlier[1] == "Changed 14 March 2025"
+    assert this_year == [f"14 Mar {effect}", "Changed 14 Mar"]
+    assert earlier[1] == "Changed 14 Mar 2025"
 
 
 def test_the_day_the_password_changed_is_the_readers_own() -> None:
     _never, this_year, _earlier = _run("passwordChanged", zone="Pacific/Honolulu")
-    assert this_year[1] == "Changed 13 March"
+    assert this_year[1] == "Changed 13 Mar"
 
 
 def test_the_form_says_how_many_devices_and_tvs_a_new_password_signs_out() -> None:
@@ -195,7 +199,7 @@ def test_why_the_others_cannot_be_signed_out_is_said_while_there_are_none() -> N
 
 def test_sign_ins_that_cannot_be_listed_can_still_be_ended_and_a_failure_is_said() -> None:
     out = _run("sessionsFail")
-    assert len(out["first"]["rows"]) == 1 and "Could not load" in out["first"]["rows"][0]
+    assert len(out["first"]["rows"]) == 1 and "Couldn’t load" in out["first"]["rows"][0]
     assert out["first"]["disabled"] is False
     assert out["after"] == {
         "focused": "account-revoke-others",
@@ -215,7 +219,7 @@ def test_a_new_password_is_sent_once_keeps_the_focus_and_reloads_the_sign_ins() 
     assert [sorted(body) for body in out["sent"]] == [["new_password", "old_password"]]
     assert out["whileSending"] == "account-submit-password"
     # the password is asked for in the pane, which stays where it is
-    assert [a["descText"] for a in out["asked"]] == ["Enter your Mediaman password to change it."]
+    assert [a["descText"] for a in out["asked"]] == ["Enter your mediaman password to change it."]
     assert out["went"] == []
     # a discard empties nothing while it is sent, nor while it is drawn
     assert (out["working"][2], out["drawn"]) == ("Copper lantern 41", True)
@@ -456,7 +460,7 @@ def test_a_persons_tvs_are_listed_as_text_and_with_none_there_is_no_section() ->
     out = _run("tvs")
     assert (out["hidden"], out["none"]) == (False, True)
     living, den, long_ago = out["rows"]
-    assert living == ["Living room", "On now. Paired 12 March."]
+    assert living == ["Living room", "On now. Paired 12 Mar."]
     assert den[0] == "<b>Den" and den[1].startswith("Last seen Sunday, ")
     assert "Last seen 15 May. " in long_ago[1] or "Last seen 16 May. " in long_ago[1]
 
@@ -465,7 +469,7 @@ def test_an_admin_sees_the_tvs_of_others_and_unpairs_one_only_after_a_yes() -> N
     out = _run("tvsOfAll")
     # not their own again
     assert len(out["rows"]) == 1
-    assert "Theirs" in out["rows"][0] and "Paired by bob 12 March." in out["rows"][0]
+    assert "Theirs" in out["rows"][0] and "Paired by bob 12 Mar." in out["rows"][0]
     assert out["asked"][0]["title"] == "Unpair Theirs?"
     assert out["left"] == 1
 
@@ -474,7 +478,7 @@ def test_a_tv_is_renamed_in_its_row_and_a_failure_keeps_what_was_typed() -> None
     out = _run("tvRename")
     assert out["drawn"][1:] == ["Cancel", "Save"]
     assert out["empty"] == [0, "true"]
-    assert out["failed"] == [1, ["error: Could not rename it. Try again."], True]
+    assert out["failed"] == [1, ["error: Couldn’t rename it. Try again."], True]
     assert out["sent"] == ["/api/tvs/1", {"name": "Den"}]
     assert (out["name"], out["label"]) == ("Den", "Rename: Den")
     assert out["toasts"] == ["Renamed to Den."]
@@ -483,8 +487,14 @@ def test_a_tv_is_renamed_in_its_row_and_a_failure_keeps_what_was_typed() -> None
 def test_a_tv_shared_with_others_is_left_not_unpaired() -> None:
     out = _run("tvLeave")
     assert out["words"][1] == ["Leave", "Leave: Den"]
-    assert out["sent"] == ["/api/tvs/1"] and out["asked"] == 0
+    assert out["sent"] == ["/api/tvs/1"] and out["asked"] == ["Leave Den?"]
     assert out["toasts"] == ["You left Den. bob can still play on it."]
+
+
+def test_one_s_own_tv_is_unpaired_or_left_only_after_a_yes() -> None:
+    out = _run("tvOwnNo")
+    assert out["sent"] == [] and out["rows"] == 2
+    assert out["asked"] == [["Unpair Den?", "Unpair"], ["Leave Loft?", "Leave"]]
 
 
 def test_leaving_a_tv_as_your_film_plays_says_it_stopped_and_your_place_is_saved() -> None:
@@ -499,10 +509,14 @@ def test_leaving_a_tv_as_your_film_plays_says_it_stopped_and_your_place_is_saved
 def test_an_unpaired_tv_leaves_the_list_and_the_last_takes_the_section_with_it() -> None:
     out = _run("tvUnpair")
     assert out["look"] == ["btn btn--danger btn--sm", "btn btn--ghost btn--sm"]
-    assert out["failed"] == [2, ["error: Could not unpair it. Try again."]]
+    assert out["failed"] == [2, ["error: Couldn’t unpair it. Try again."]]
     assert out["one"] == [1, False, ["Unpaired. That TV now says it was signed out."]]
     assert out["sent"] == ["/api/tvs/1", "/api/tvs/1", "/api/tvs/2"]
-    assert out["last"] == [0, True] and out["asked"] == 0
+    assert out["last"] == [0, True] and [a[0] for a in out["asked"]] == [
+        "Unpair A?",
+        "Unpair A?",
+        "Unpair B?",
+    ]
     # the bar of what plays on a TV lets it go at once, and only once it is unpaired
     assert out["kept"] == 0 and out["dropped"] == [1, 2]
 
@@ -511,7 +525,7 @@ def test_the_hubs_rows_say_what_their_views_hold() -> None:
     out = _run("hub")
     assert out["devices"] == "2 sign-ins · 1 TV"
     assert out["saved"] == ["vic@example.com", "vic@example.com", False]
-    assert out["removed"] == ["Not set", "", True]
+    assert out["removed"] == ["Not set up", "", True]
 
 
 def test_log_out_is_asked_first_and_sent_only_on_a_yes() -> None:
@@ -520,7 +534,7 @@ def test_log_out_is_asked_first_and_sent_only_on_a_yes() -> None:
         "stopped": True,
         "sent": 0,
         "folded": [],
-        "asked": ["Log out?"],
+        "asked": ["Sign out?"],
         "leave": [True],
     }
     assert out["yes"]["sent"] == 1
@@ -611,3 +625,15 @@ def test_save_waits_for_the_rules_and_a_press_before_says_what_is_missing() -> N
 
 def test_opening_the_password_view_puts_the_cursor_in_its_first_field() -> None:
     assert _run("passwordFocus") == ["account-open-password", "account-old-password"]
+
+
+def test_opened_straight_on_devices_the_lists_are_not_read_twice() -> None:
+    out = _run("devicesFirst")
+    assert out["first"] == 0
+    assert out["again"] == 2
+
+
+def test_the_sign_ins_and_tvs_are_read_again_each_time_the_devices_view_shows() -> None:
+    out = _run("devicesShown")
+    assert out["hub"] == out["first"]
+    assert sorted(out["devices"]) == ["/api/tvs", "/api/users/sessions"]

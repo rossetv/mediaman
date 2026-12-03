@@ -52,7 +52,7 @@ def test_a_good_link_is_titled_by_its_film(client, secret_key) -> None:
         resp = client.get(f"/download/{token}")
 
     assert resp.status_code == 200
-    assert _title(resp.text) == "Download · Dune · Mediaman"
+    assert _title(resp.text) == "Download · Dune · mediaman"
 
 
 @pytest.mark.parametrize("token", ["this.is.not.a.valid.token", "x" * 4097])
@@ -60,7 +60,7 @@ def test_a_link_that_does_not_work_says_so_in_its_title(client, token) -> None:
     resp = client.get(f"/download/{token}")
 
     assert resp.status_code == 200
-    assert _title(resp.text) == "Link does not work · Mediaman"
+    assert _title(resp.text) == "Link does not work · mediaman"
 
 
 def test_too_many_looks_answer_429_with_a_wait_and_their_own_title(client) -> None:
@@ -71,4 +71,4 @@ def test_too_many_looks_answer_429_with_a_wait_and_their_own_title(client) -> No
 
     assert resp.status_code == 429
     assert resp.headers["Retry-After"] == "60"
-    assert _title(resp.text) == "Too many requests · Mediaman"
+    assert _title(resp.text) == "Too many requests · mediaman"

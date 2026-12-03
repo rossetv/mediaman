@@ -1,7 +1,7 @@
 /* Profile pane: its hub and the views it opens, in the pane over Watch. */
 
 /* Rows grouped on a card, each a place to go or a thing to set. */
-.yo-ico--grey { --tone: #8e8e93; } .yo-ico--blue { --tone: var(--accent); } .yo-ico--green { --tone: var(--success); }
+.yo-ico--grey { --tone: var(--grey); } .yo-ico--blue { --tone: var(--accent); } .yo-ico--green { --tone: var(--success); }
 .yo-ico--orange { --tone: var(--orange); } .yo-ico--yellow { --tone: var(--brand-plex); } .yo-ico--purple { --tone: var(--purple); }
 .yo-group__head { margin: 22px 4px 8px; font-family: var(--font-text); font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--t3); }
 .yo-group { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; background: var(--s2); border-radius: 14px; overflow: hidden; }
@@ -14,7 +14,7 @@
 .yo-group > .yo-row:last-child { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
 .yo-group > .yo-fold:last-child > summary { border-radius: 0 0 14px 14px; }
 .yo-row + .yo-row::before { content: ""; position: absolute; top: 0; right: 0; left: 56px; border-top: 1px solid var(--hair); }
-.yo-row__ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; color: #fff; background: var(--tone, #8e8e93); }
+.yo-row__ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; color: #fff; background: var(--tone, var(--grey)); }
 .yo-row__label { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
 .yo-row__label > small, .yo-row__sub { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t3); }
 .yo-row__value { flex: 0 1 auto; min-width: 0; max-width: 55%; font-size: 15px; color: var(--t3); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -33,7 +33,9 @@
 .yo-fold .fold-more-list li::before { content: ""; position: absolute; top: .6em; left: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--t4); }
 .yo-fold .fold-more-list li + li { margin-top: 3px; }
 .yo-fold__note { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--hair); }
-.yo-mini { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--t1); background: var(--s4); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.yo-mini { position: relative; flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--t1); background: var(--s4); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+/* Drawn short, but reached from 44px. */
+.yo-mini::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
 .yo-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t3); }
 .yo-note--center { text-align: center; }
 
@@ -143,7 +145,7 @@
   transition: height var(--dur-slow) var(--ease-out), padding var(--dur-slow) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
 .dev--note { font-size: 13px; color: var(--t3); }
-.dev-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; color: #fff; background: #8e8e93; }
+.dev-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; color: #fff; background: var(--grey); }
 .dev.here .dev-ico { background: var(--accent); }
 .me-txt { flex: 1 1 8.5em; min-width: 0; }
 .me-lbl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; overflow-wrap: anywhere; }
@@ -152,7 +154,6 @@
 /* Grey, as it says how a sign-in lasts, where blue marks the one in hand. */
 .dev-kept { color: var(--t2); background-color: var(--s3); }
 .dev-tags { display: flex; margin: 3px 0 2px; }
-.dev-sub { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .dev-date { white-space: nowrap; }
 .dev .btn { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; }
 /* One step over the card, as a red word on a lighter veil would not hold over a white page. */

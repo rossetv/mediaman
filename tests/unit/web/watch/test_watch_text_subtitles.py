@@ -92,8 +92,8 @@ def _play(client, streams: str, plex, *, text: bool = True, **extra):
     return resp.json()
 
 
-def _offers_original(answer) -> bool:
-    return any(r["id"] == "original" for r in answer["qualities"])
+def _plays_original(answer) -> bool:
+    return answer["quality"] == "original"
 
 
 def test_a_forced_text_subtitle_picked_by_itself_keeps_original_and_is_drawn(
@@ -120,7 +120,7 @@ def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(
 ):
     answer = _play(alice, FORCED_PGS, plex)
 
-    assert not _offers_original(answer)
+    assert not _plays_original(answer)
     assert (answer["subtitle"], answer["subtitle_burned"], answer["subtitle_vtt"]) == (
         "32",
         True,
@@ -129,13 +129,48 @@ def test_an_image_subtitle_is_burned_and_says_so_where_original_would_play(
     assert answer["original_why"] == "image_subtitles"
 
 
+def test_subtitles_off_for_one_start_play_the_original_and_keep_nothing(alice, plex, film, ffmpeg):
+    answer = _play(alice, FORCED_PGS, plex, subtitle="off")
+
+    assert _plays_original(answer)
+    assert (answer["subtitle"], answer["subtitle_burned"]) == (None, False)
+    # The next start, of this or the next episode, has its forced subtitle again.
+    again = _play(alice, FORCED_PGS, plex)
+    assert (again["subtitle"], again["subtitle_burned"]) == ("32", True)
+
+
+def test_a_start_names_no_subtitle_but_off(alice):
+    resp = alice.post(
+        "/api/watch/stream", json={"rating_key": "400", "quality": "original", "subtitle": "32"}
+    )
+    assert resp.status_code == 422
+
+
+def test_an_image_subtitle_plex_would_not_burn_in_is_not_blamed_for_the_original_withheld(
+    alice, plex, film, ffmpeg, monkeypatch
+):
+    asked = plex.request
+
+    def request(method, url, *, params=None, **kwargs):
+        # Plex ignores the subtitle it was asked to burn in.
+        params = {k: v for k, v in (params or {}).items() if k != "subtitleStreamID"}
+        return asked(method, url, params=params, **kwargs)
+
+    monkeypatch.setattr(plex, "request", request)
+
+    answer = _play(alice, FORCED_PGS, plex)
+
+    assert (answer["subtitle"], answer["subtitle_burned"]) == (None, False)
+    assert answer["original_why"] is None
+
+
 def test_a_player_that_draws_no_subtitles_has_a_text_one_burned_as_before(
     alice, plex, film, ffmpeg
 ):
     answer = _play(alice, FORCED_SRT, plex, text=False)
 
     assert (answer["subtitle_burned"], answer["subtitle_vtt"]) == (True, None)
-    assert not _offers_original(answer)
+    assert not _plays_original(answer)
     assert answer["text_subtitles"] == []
 
 
@@ -232,7 +267,7 @@ def test_original_withheld_says_why(alice, plex, film, monkeypatch, media, decod
 
     answer = _play(alice, "", plex, text=False, decodes=decodes)
 
-    assert not _offers_original(answer)
+    assert not _plays_original(answer)
     assert answer["original_why"] == why
 
 

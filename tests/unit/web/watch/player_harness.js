@@ -24,6 +24,9 @@ let more = [];
 let audioOf = null;
 /* What a scenario gives the browser, before the player's script runs. */
 let browserOf = null;
+/* The other pages, there already as the player starts. */
+let firstPages = {};
+let dropNext = 0; // requests for what follows, alone, that fail before one is answered
 
 function decode(s) {
   return s.replace(/&#(\d+);/g, (m, n) => String.fromCharCode(+n))
@@ -162,6 +165,8 @@ class Element extends Node {
   closest(sel) { let n = this; while (n instanceof Element) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
   focus() { doc.activeElement = this; fire(this, 'focusin', { bubbles: true }); }
   select() {}
+  /* As a browser's: a press with no pointer, so `detail` is 0. */
+  click() { fire(this, 'click', { bubbles: true, button: 0, detail: 0 }); }
   blur() { if (doc.activeElement === this) doc.activeElement = doc.body; }
   get offsetWidth() { return 200; }
   getClientRects() { return this.closest('[hidden]') ? [] : [{}]; }
@@ -372,11 +377,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
       if (/\/api\/watch\/another-copy\//.test(url)) {
-        const answer = () => {
-          const next = held.copies && held.copies.length ? held.copies.shift() : held.copy;
-          return next ? Promise.reject(next) : Promise.resolve({ asked: 1 });
-        };
-        return held.copyHold ? new Promise((r) => held.copyHold.push(r)).then(answer) : answer();
+        return held.copy ? Promise.reject(held.copy) : Promise.resolve(held.swapPress || { step: 'looking', reason: null, tried: true });
       }
       if (!/\/api\/watch\/stream$/.test(url)) return Promise.resolve({});
       call.open = true;
@@ -395,7 +396,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         }).then(settled(resolve), settled(reject));
       });
     },
-    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve({ on_its_way: !!held.coming, tried: !!held.tried }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
+    get: (url) => /\/api\/watch\/another-copy\//.test(url) ? Promise.resolve(held.swap || { step: null, reason: null, tried: false }) : (elsewhere && /\/api\/tvs/.test(url)) ? elsewhere.get(url) : (held.tracks && /\/api\/watch\/tracks\//.test(url)) ? Promise.resolve(held.tracks) : Promise.resolve({ ratings: { 'movie-501': { level: null, rateable: !held.unrateable }, 'show-77': { level: null, rateable: true } } }),
     put(url, body) {
       calls.push({ url: url, body: body });
       if (held.put === 'fails') return Promise.reject({ status: 502, error: 'unreachable' });
@@ -411,7 +412,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
   };
 
   /* The other pages: what each address answers, or 'hangs'. */
-  const pages = {};
+  const pages = Object.assign({}, firstPages);
   function fetchLight(opts) {
     held.lights.push(opts);
     if (held.light !== 'silent') return Promise.resolve({ status: held.light === 'gateway' ? 504 : 200 });
@@ -437,7 +438,9 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       return Promise.resolve({});
     }
     calls.push({ url: url, page: true });
-    const answer = pages[url] || { status: 404, html: '' };
+    if (dropNext > 0 && /next=only$/.test(url)) { dropNext--; return Promise.reject(new TypeError('Failed to fetch')); }
+    /* The player asks a page with or without what follows it; one page answers both. */
+    const answer = pages[url] || pages[url.replace(/[?&]next=\w+$/, '')] || { status: 404, html: '' };
     if (answer === 'offline') return Promise.reject(new TypeError('Failed to fetch'));
     if (answer === 'hangs') {
       return new Promise((r, reject) => opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
@@ -467,6 +470,16 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         frames.answer = null;
         resolve({ ok: status === 200, status: status, blob: () => Promise.resolve({ url: url }) });
       };
+    });
+  }
+
+  /* Where a scenario sets held.pics, the chapter menu's pictures: each waits for its own answer. */
+  function fetchPic(url) {
+    return new Promise((resolve) => {
+      held.pics.push({
+        url: url,
+        answer: (status) => resolve({ ok: status === 200, status: status, blob: () => Promise.resolve({ url: url }) }),
+      });
     });
   }
 
@@ -547,7 +560,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       toast(text, opts) {
         const t = {
           kind: (opts && opts.variant) || 'toast', text: text, action: opts && opts.action, duration: opts && opts.duration, stay: !!(opts && opts.stay),
-          isConnected: true, classList: { contains: (c) => c === 'is-leaving' && !!t.gone, remove() {} },
+          isConnected: true, classes: [], classList: { contains: (c) => c === 'is-leaving' && !!t.gone, remove() {}, add: (c) => t.classes.push(c) },
           // Its button, as ui-feedback.js draws one, which can be taken off it.
           querySelector: (sel) => (sel === '.ui-toast__action' && t.action ? { remove() { delete t.action; } } : null),
           contains: () => false,
@@ -557,6 +570,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
         return t;
       },
       dismiss(t) { t.gone = true; },
+      hold(on) { const host = doc.getElementById('ui-toast-host'); if (host) host.style.visibility = on ? 'hidden' : ''; },
       confirm(o) { confirms.push(o); if (held.onConfirm) held.onConfirm(); return Promise.resolve(held.confirmAnswer !== false); },
     },
     localStorage: storeOf(storage),
@@ -585,7 +599,8 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     sized: [],
     ResizeObserver: function ResizeObserver(fn) { this.observe = (el) => { win.sized.push({ el: el, fn: fn }); }; },
     Blob: function Blob(parts) { this.parts = parts; },
-    fetch: (url, opts) => (/\/preview\//.test(url) ? fetchFrame(url) : fetchPage(url, opts)),
+    fetch: (url, opts) => (held.pics && /\/(chapter|preview)\//.test(url) ? fetchPic(url)
+      : /\/preview\//.test(url) ? fetchFrame(url) : fetchPage(url, opts)),
     URL: class extends URL {
       static createObjectURL(blob) { frames.made++; return 'blob:' + blob.url; }
       static revokeObjectURL() { frames.freed++; }
@@ -638,6 +653,20 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
 
 /* The newest stream loads and plays its first frame. */
+async function nextAfterDrops(p, waits) {
+  await streamPlays(p, 0);
+  await settle();
+  const out = { first: !!p.q('[data-next-btn]'), asks: [] };
+  for (const ms of waits) {
+    p.tick(ms);
+    await settle();
+    out.asks.push(p.calls.filter((c) => c.page).length);
+  }
+  const btn = p.q('[data-next-btn]');
+  out.next = btn && btn.getAttribute('href');
+  return out;
+}
+
 async function streamPlays(p, pos) {
   await settle();
   const h = p.hlsList[p.hlsList.length - 1];
@@ -697,6 +726,26 @@ function loadError(details, code, body, headers) {
 /* The start requests, and the name this page gives itself in them. */
 function startCalls(p) { return p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)); }
 function pageOf(p) { return startCalls(p)[0].body.page; }
+
+/* The card of another copy, as a person reads it. */
+function copyButtons(p) {
+  const card = p.q('[data-message]').querySelector('.copy-card');
+  return card ? card.querySelectorAll('button') : [];
+}
+function copyState(p) {
+  const msg = p.q('[data-message]');
+  const card = msg.querySelector('.copy-card');
+  if (gone(msg) || !card) return null;
+  const text = (sel) => card.querySelectorAll(sel).map((n) => n.textContent);
+  return {
+    title: text('.player-card-title')[0],
+    lines: text('.player-card-line'),
+    notes: text('.player-card-note'),
+    steps: card.querySelectorAll('.copy-step').map((li) => li.className.replace('copy-step is-', '')),
+    buttons: copyButtons(p).map((b) => b.textContent),
+    ownTitle: p.q('[data-message-text]').hidden,
+  };
+}
 
 function messageState(p) {
   if (gone(p.q('[data-message]'))) return null;
@@ -795,6 +844,9 @@ const MARKERS = [
   { kind: 'credits', start_s: 2700, end_s: 3000, final: true },
 ];
 const pick = (p, cls, prop) => p.q('[data-marks]').querySelectorAll('.' + cls).map((m) => m.style[prop]);
+// The middle of each cut in the bar, in pixels from its start.
+const cuts = (p) => ((p.q('[data-marks]').parentNode.style['--cuts'] || '').match(/transparent [\d.]+px/g) || [])
+  .map((s) => Math.round(parseFloat(s.slice(12)) + 1));
 
 /* The pointer over the seek bar, 1000 px wide: one pixel is three seconds of the episode. */
 function point(p, type, x, pointerType) {
@@ -891,7 +943,10 @@ function elsewhereOf(mode) {
       Video.prototype.webkitShowPlaybackTargetPicker = function () { e.picked++; if (!this.classList.contains('player-air')) e.pickedOwn++; };
       /* With ManagedMediaSource, as on an iPhone, iOS hands the TV to the video that plays. */
       const mms = mode === 'mms' || mode === 'mmsAlone';
-      if (mms) win.ManagedMediaSource = function ManagedMediaSource() {};
+      if (mms) {
+        win.ManagedMediaSource = function ManagedMediaSource() {};
+        win.ManagedMediaSource.isTypeSupported = win.MediaSource.isTypeSupported;
+      }
       const takes = (v) => (mms ? !v.classList.contains('player-air') : v.classList.contains('player-air'));
       Object.defineProperty(Video.prototype, 'webkitCurrentPlaybackTargetIsWireless', { configurable: true, get() { return e.wireless && takes(this); } });
     },
@@ -1107,6 +1162,34 @@ async function languagesOpen(p) {
   return asked;
 }
 
+/* What each start of the player told the server of HEVC in MPEG-TS, an original of sort `copied`
+   playing here when an AirPlay TV is chosen. */
+async function airplayCopied(p, copied) {
+  p.replies[0] = answer('original', { copied: copied, airplay: '/api/cast/A1/index.m3u8' });
+  p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A2/index.m3u8' }));
+  await streamPlays(p, 30);
+  p.elsewhere.ownOnTv(true, p.video, 'http://mm/api/cast/A1/index.m3u8');
+  await settle();
+  return startCalls(p).map((c) => c.body.decodes.hevc_ts);
+}
+
+/* The chapter menu opened on its fourth row, in a list `tall` px high: rows are 66 px with a gap of 2. */
+async function chapterOpens(p, tall) {
+  p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS, markers: [] });
+  await streamPlays(p, 1600);
+  const menu = p.q('[data-chapter-menu]');
+  const list = menu.querySelector('.chapter-list');
+  menu.querySelectorAll('[data-chapter]').forEach((r, i) => Object.assign(r, { offsetTop: i * 68, offsetHeight: 66 }));
+  Object.assign(list, { clientHeight: tall, scrollHeight: 338, scrollTop: 0 });
+  press(p.q('[data-chapter-btn]'));
+  return {
+    scroll: list.scrollTop,
+    current: menu.querySelectorAll('[aria-checked="true"]').map((r) => r.getAttribute('data-chapter')),
+    focus: doc.activeElement.getAttribute('data-chapter'),
+    rise: menu.querySelectorAll('[data-chapter]').map((r) => r.style['--i']),
+  };
+}
+
 const box = (p) => p.q('[data-tracks]').querySelector('.player-av');
 const codes = (p) => box(p).querySelectorAll('.lp-opt').map((o) => o.getAttribute('data-code'));
 async function onward(p) { p.tick(400); await settle(); }
@@ -1130,6 +1213,14 @@ const BROWSERS = {
     video.webkitSupportsPresentationMode = (m) => m === 'picture-in-picture';
     video.webkitPresentationMode = 'inline';
     video.webkitSetPresentationMode = (m) => { video.webkitPresentationMode = m; };
+  },
+  /* Safari, which offers AirPlay; and the same, playing on an AirPlay TV. */
+  airplay(win) {
+    win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+  },
+  airtv(win, video) {
+    win.WebKitPlaybackTargetAvailabilityEvent = function () {};
+    video.webkitCurrentPlaybackTargetIsWireless = true;
   },
   session(win) {
     win.navigator.mediaSession = {
@@ -1375,6 +1466,37 @@ const scenarios = {
     return out;
   },
 
+  /* With the loud switch shown, a copy on its way sits where it will stay: the polled answers
+     never move it, and the focus stays on it. */
+  async languages_order(p) {
+    p.copies = [copyAt('waiting')];
+    p.replies[0] = answer('best', TRACKS);
+    p.held.tracks = { remembered: false, defaults: { audio_lang: 'en', subtitle_lang: null, reduce_loud: false } };
+    languagesServer(p);
+    await streamPlays(p, 30);
+    await settle();
+    const btn = () => p.q('[data-tracks]').querySelector('[data-av-btn]');
+    click(btn());
+    await settle();
+    // Back from another view, the menu is drawn anew, the copies already known.
+    click(box(p).querySelector('[data-lp-get]'));
+    await settle();
+    click(p.q('[data-tracks]').querySelector('.lp-back'));
+    await onward(p);
+    const doc = p.win.document;
+    const order = () => box(p).querySelector('[data-lp-get]').parentNode.children
+      .filter((n) => /lp-pending|player-av-loud|lp-more/.test(n.className)).map((n) => n.className.split(' ').filter((c) => /lp-pending$|player-av-loud|lp-more/.test(c))[0]);
+    const out = { before: order() };
+    const row = box(p).querySelector('.lp-pending');
+    row.focus();
+    p.copies = [copyAt('downloading', 34)];
+    p.tick(5000);
+    await settle();
+    out.after = order();
+    out.focus = doc.activeElement === row;
+    return out;
+  },
+
   /* A copy asked for that starts once its card is up: its percentage comes in beside how it is. */
   async languages_onway_starts(p) {
     p.copies = [copyAt('waiting')];
@@ -1456,6 +1578,22 @@ const scenarios = {
     out.fresh = box(p).querySelectorAll('.lp-fresh').map((r) => r.getAttribute('data-subtitle'));
     out.picked = p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url)).map((c) => c.body);
     out.asked = asked;
+    return out;
+  },
+
+  /* K typed into the search of languages is a letter of it: nothing plays or pauses. */
+  async languages_search_k(p) {
+    await languagesOpen(p);
+    click(box(p).querySelectorAll('.lp-more')[1]);
+    await settle();
+    const input = box(p).querySelector('.lp-input');
+    doc.activeElement = input;
+    p.video.paused = false;
+    const out = { before: box(p).getAttribute('aria-label') };
+    out.taken = [keyIn(p, input, 'k'), keyIn(p, input, 'K', true)];
+    await settle();
+    out.paused = p.video.paused;
+    out.view = box(p).getAttribute('aria-label');
     return out;
   },
 
@@ -1642,6 +1780,60 @@ const scenarios = {
     keyIn(p, p.win.document.activeElement, 'Escape');
     out.closed = chooserState(p).expanded;
     out.back = p.win.document.activeElement === btn;
+    return out;
+  },
+
+  /* The foot of the chooser, by the defaults `serverPlays` names, over what they gave the title. */
+  async tracks_foot(p) {
+    const cases = {
+      needed: [{ audio_lang: 'en', subtitle_lang: null }, null],
+      off: [{ audio_lang: 'en', subtitle_lang: 'off' }, null],
+      missing: [{ audio_lang: 'en', subtitle_lang: 'fr' }, null],
+      forced: [{ audio_lang: 'en', subtitle_lang: null }, '72'],
+      noAudio: [{ audio_lang: 'ja', subtitle_lang: null }, null],
+      // Plex does not say which audio track plays.
+      audioUnknown: [{ audio_lang: 'de', subtitle_lang: null }, null, null],
+    };
+    const [defaults, subtitle, audio] = cases[p.win.serverPlays];
+    const playing = audio === undefined ? {} : { audio: audio };
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { subtitle: subtitle }, playing));
+    p.held.tracks = { remembered: false, defaults: defaults };
+    await streamPlays(p, 30);
+    await settle();
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    return chooserState(p).foot;
+  },
+
+  /* Plex does not say which audio track plays: what the Audio & subtitles button says. */
+  async tracks_audio_unconfirmed(p) {
+    p.replies[0] = answer('best', Object.assign({}, TRACKS, { audio: null }));
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 30);
+    await settle();
+    const btn = p.q('[data-tracks]').querySelector('[data-av-btn]');
+    const out = { text: btn.textContent, label: btn.getAttribute('aria-label') };
+    click(btn);
+    await settle();
+    out.checked = chooserState(p).checked;
+    return out;
+  },
+
+  /* The languages to get, opened for audio and for subtitles before anything is picked in them. */
+  async languages_untouched(p) {
+    await languagesOpen(p);
+    const out = {};
+    for (const [mode, at] of [['audio', 0], ['subtitles', 1]]) {
+      click(box(p).querySelectorAll('.lp-more')[at]);
+      await settle();
+      const opts = box(p).querySelectorAll('.lp-opt');
+      out[mode] = {
+        ticked: opts.filter((o) => o.getAttribute('aria-selected') === 'true').length,
+        stop: opts.filter((o) => o.getAttribute('tabindex') === '0').map((o) => o.getAttribute('data-code')),
+        first: opts[0].getAttribute('data-code'),
+      };
+      keyIn(p, box(p).querySelector('.lp-input'), 'Escape');
+      await onward(p);
+    }
     return out;
   },
 
@@ -2040,6 +2232,16 @@ const scenarios = {
     };
   },
 
+  /* What a browser that offers AirPlay says it decodes, with no TV and while one plays. */
+  async airplay_decodes(p) {
+    await streamPlays(p, 30);
+    return startCalls(p)[0].body.decodes;
+  },
+  async airtv_decodes(p) {
+    await streamPlays(p, 30);
+    return startCalls(p)[0].body.decodes;
+  },
+
   /* The title's original is of a sort kept as one this browser did not play: offered, then picked. */
   async original_failed_here(p) {
     p.replies[0] = answer('1080p-8000', { original_failed: 'hevc-10' });
@@ -2054,6 +2256,14 @@ const scenarios = {
     return { ids: menu.ids, ticked: menu.ticked, notes, asked: again.quality, failed: again.decodes.failed, kept: p.storage['mediaman.watch.failed'] };
   },
 
+  /* The same, where the server says why it converted: the Original row says it, and the play says so once. */
+  async original_failed_here_said(p) {
+    p.replies[0] = answer('1080p-8000', { original_failed: 'hevc-10', original_why: 'browser_cannot_play' });
+    await streamPlays(p, 30);
+    const line = p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    return { line: line, ticked: menuState(p).ticked, toasts: p.toasts.map((t) => [t.kind, t.text]) };
+  },
+
   /* A sort kept as one this browser does not decode plays: it is kept no more. */
   async original_decodes_plays(p) {
     p.storage['mediaman.watch.failed'] = 'hevc-10@' + (p.win.Date.now() - 1000);
@@ -2061,6 +2271,29 @@ const scenarios = {
     await streamPlays(p, 0);
     playOn(p, 5);
     return p.storage['mediaman.watch.failed'];
+  },
+
+  /* An original that plays as it is says so on its row and at the foot of the menu; one that was converted does not.
+     p.win.serverPlays: 'plain', 'levelled' (as it is, but for its sound), or the reason the server
+     gives for converting it. */
+  async original_row_direct(p) {
+    const how = p.win.serverPlays;
+    p.replies[0] = how === 'plain' ? answer('original')
+      : how === 'levelled' ? answer('original', { loud: 'on' })
+        : answer('1080p-8000', { original_why: how });
+    await streamPlays(p, 30);
+    return {
+      sub: p.q('[data-quality="original"]').querySelectorAll('.player-menu-sub').map((n) => n.textContent),
+      notes: p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent),
+    };
+  },
+
+  /* An original with a Dolby Vision picture names it after its size. */
+  async original_row_picture(p) {
+    const rows = [Object.assign({}, ORIGINAL, { label: 'Original (4K)', height: 2160, picture: 'Dolby Vision' }), AUTO].concat(ROWS);
+    p.replies[0] = answer('original', { qualities: rows });
+    await streamPlays(p, 30);
+    return p.q('[data-quality="original"]').querySelectorAll('.player-menu-sub').map((n) => n.textContent);
   },
 
   /* A title too big to level the sound of as it is, with the sound levelled. */
@@ -2079,106 +2312,73 @@ const scenarios = {
   },
 
   /* A start the server refuses, at a saved choice, with each error that says why. */
-  refused_unplayable: (p) => refusedStart(p, 422, 'unplayable'),
-  refused_unplayable_dolby_vision_5: (p) => refusedStart(p, 422, 'unplayable_dolby_vision_5'),
   refused_unreachable: (p) => refusedStart(p, 502, 'unreachable'),
 
-  /* A file whose Dolby Vision 5 picture cannot play here: another copy offered, asked about, and
-     what came of it; or one on its way already. */
-  async another_copy(p) {
-    const coming = p.win.serverPlays;
-    p.held.coming = coming === 'coming';
-    p.held.tried = coming === 'tried';
-    const refused = await refusedStart(p, 422, 'unplayable_dolby_vision_5');
-    await settle();
-    const card = () => Object.assign(messageState(p), { note: (p.q('[data-message-line]').querySelector('.player-card-note') || { textContent: '' }).textContent,
-      full: p.q('[data-message-line]').classList.contains('player-card-line--full') });
-    const offered = card();
-    const press = async (label) => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
-      await settle();
-      return card();
-    };
-    if (coming === 'coming' || coming === 'tried') return { offered, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
-    p.held.confirmAnswer = false;
-    await press('Get another copy');
-    const declined = p.calls.filter((c) => /another-copy/.test(c.url)).length;
-    p.held.confirmAnswer = true;
-    p.held.copy = { status: 502, error: 'removed_not_requested' };
-    const failed = await press('Get another copy');
-    p.held.copy = null;
-    const done = await press('Try again');
-    return { refused, offered, declined, failed, done, confirm: p.confirms[0], confirms: p.confirms.length, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length };
-  },
-
-  /* The copy deleted but the new one not asked for, asked again: nothing to delete is said; a
-     copy found there meanwhile is asked about first. */
-  async another_copy_quiet(p) {
-    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
-    await settle();
-    const press = async (label) => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
-      await settle();
-    };
-    p.held.copy = { status: 502, error: 'removed_not_requested' };
-    await press('Get another copy');
-    p.held.copy = null;
-    p.held.copies = [{ status: 409, error: 'ask_first' }];
-    await press('Try again');
+  /* A file Plex cannot convert and this browser cannot show: no choice plays, and Original still says why. */
+  async cannot_menu(p) {
+    await refusedStart(p, 422, p.win.serverPlays || 'unplayable_dolby_vision_5');
+    const menu = p.q('[data-quality-menu]');
     return {
-      bodies: p.calls.filter((c) => /another-copy/.test(c.url)).map((c) => c.body || null),
-      confirms: p.confirms.length,
-      text: messageState(p).text,
+      rows: menu.querySelector('.player-menu-list').querySelectorAll('.player-menu-item').map((b) => b.textContent.trim().replace(/\s+/g, ' ')),
+      pickable: menu.querySelectorAll('[data-quality]').length,
+      notes: menu.querySelectorAll('.player-menu-note').map((n) => n.textContent),
     };
   },
 
-  /* As another_copy_quiet, the copy found there not to be replaced: the button is itself again,
-     and said nothing of asking while the question was open. */
-  async another_copy_cancelled(p) {
-    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
+  /* A file that cannot play here: the card of another copy offers it, one press starts the swap with
+     nothing asked first, its steps follow the server, and Play starts the title again. */
+  async another_copy(p) {
+    const refused = await refusedStart(p, 422, p.win.serverPlays || 'unplayable_dolby_vision_5');
     await settle();
+    const offered = copyState(p);
+    const posts = () => p.calls.filter((c) => /another-copy/.test(c.url) && !c.get).length;
     const press = async (label) => {
-      click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === label));
+      click(copyButtons(p).find((b) => b.textContent === label));
       await settle();
     };
-    p.held.copy = { status: 502, error: 'removed_not_requested' };
     await press('Get another copy');
-    p.held.copy = null;
-    p.held.copies = [{ status: 409, error: 'ask_first' }];
-    p.held.confirmAnswer = false;
-    const during = [];
-    p.held.onConfirm = () => during.push(p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]));
-    await press('Try again');
-    return { during, after: p.q('[data-message-acts]').querySelectorAll('button').map((b) => [b.textContent, b.disabled]) };
+    const asked = { shown: copyState(p), posts: posts(), confirms: p.confirms.length };
+    p.held.swap = { step: 'downloading', reason: null, tried: true };
+    p.tick(3000);
+    await settle();
+    const downloading = copyState(p);
+    p.held.swap = { step: 'done', reason: null, tried: true };
+    p.tick(30000);
+    await settle();
+    const done = copyState(p);
+    const before = p.starts().length;
+    await press('Play');
+    p.tick(5000);
+    await settle();
+    return { refused, offered, asked, downloading, done, restarted: p.starts().length - before, after: copyState(p) };
   },
 
-  /* What each answer that a retry cannot mend says. */
-  async another_copy_final(p) {
-    const error = p.win.serverPlays;
+  /* A swap already under way is shown as it is, and nothing is asked for; one that has no copy to
+     get says so with only the way back. */
+  async another_copy_is(p) {
+    p.held.swap = p.win.serverPlays === 'not_in_arr'
+      ? { step: 'not_in_arr', reason: 'Radarr doesn’t have this film, so mediaman can’t get another copy. Nothing changed.', tried: false }
+      : { step: 'downloading', reason: null, tried: true };
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
-    p.held.copy = { status: error === 'not_set_up' ? 503 : error === 'not_in_arr' ? 404 : 409, error: error };
-    click(p.q('[data-message-acts]').querySelectorAll('button').find((b) => b.textContent === 'Get another copy'));
-    await settle();
-    return messageState(p);
+    return { shown: copyState(p), posts: p.calls.filter((c) => /another-copy/.test(c.url) && !c.get).length };
   },
 
-  /* Another copy pressed twice while the first is unanswered, and an answer that never came. */
-  async another_copy_held(p) {
+  /* The swap is done already, and the file cannot play still: the card offers another copy. */
+  async another_copy_again(p) {
+    p.held.swap = { step: 'done', reason: null, tried: true };
     await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
-    const btn = () => p.q('[data-message-acts]').querySelectorAll('button')[0];
-    p.held.copyHold = [];
-    click(btn());
+    return copyState(p);
+  },
+
+  /* Back on the card leaves the page; a different message takes the card away. */
+  async another_copy_back(p) {
+    await refusedStart(p, 422, 'unplayable_dolby_vision_5');
     await settle();
-    const held = [btn().textContent, btn().disabled];
-    btn().disabled = false;
-    click(btn());
+    click(copyButtons(p).find((b) => b.textContent === 'Back'));
     await settle();
-    p.held.copy = { status: 0, error: 'network_error' };
-    p.held.copyHold.splice(0).forEach((r) => r());
-    await settle();
-    return Object.assign(messageState(p), { held, asked: p.calls.filter((c) => /another-copy/.test(c.url)).length, toasts: p.toasts.length });
+    return { href: p.win.location.href };
   },
 
   /* The choice that Automatic already plays is made the person's. */
@@ -2200,6 +2400,20 @@ const scenarios = {
     p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'mediaError' });
     await streamPlays(p, 30);
     return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
+  },
+
+  /* An original fails before any segment came: what hls.js reports then is its starting guess, not a measure. */
+  async original_fails_early(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    p.replies.push(answer('original'), answer('1080p-8000'));
+    click(p.q('[data-quality="original"]'));
+    await settle();
+    const h = p.hlsList[p.hlsList.length - 1];
+    h.bandwidthEstimate = 5e5;
+    h.emit('hlsError', { fatal: true, type: 'mediaError' });
+    await streamPlays(p, 30);
+    return { starts: p.starts() };
   },
 
   /* Automatic on a connection that cannot keep up, then one that can. */
@@ -2356,6 +2570,148 @@ const scenarios = {
     click(p.q('[data-quality="720p-4000"]'));
     await streamPlays(p, 0);
     return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
+  },
+
+  /* A connection that cannot carry the original: one stall is nothing, a second soon after is not. */
+  async original_stalls(p) {
+    const out = {};
+    p.replies[0] = answer('original');
+    await streamPlays(p, 30);
+    playOn(p, 10);
+    fire(p.video, 'waiting');
+    out.afterOne = p.starts();
+    fire(p.video, 'playing');
+    playOn(p, 5);
+    p.replies.push(answer('1080p-8000'));
+    fire(p.video, 'waiting');
+    await streamPlays(p, 200);
+    const row = p.q('[data-quality="original"]');
+    out.direct = row.querySelectorAll('.player-menu-sub').map((n) => n.textContent);
+    out.notes = p.q('[data-quality-menu]').querySelectorAll('.player-menu-note').map((n) => n.textContent);
+    return Object.assign(out, menuState(p), { starts: p.starts(), toasts: p.toasts });
+  },
+
+  /* The server converts a start of the original it lists, and says why; the stream then fails once. */
+  async original_converted_by_server(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: 'start_failed' });
+    await streamPlays(p, 30);
+    p.held.answer = (body) => answer(body.quality, { original_why: 'start_failed' });
+    p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' });
+    await streamPlays(p, 30);
+    return Object.assign(menuState(p), { starts: p.starts(), toasts: p.toasts });
+  },
+
+  /* The original was converted by the server, and the converted stream fails as well, each time it is started. */
+  async original_left_and_converted_fails(p) {
+    p.replies.length = 0;
+    p.held.answer = (body) => answer(body.quality === 'original' ? '1080p-8000' : body.quality, { original_why: 'start_failed' });
+    await settle();
+    for (let i = 0; i < 4 && !copyState(p); i++) {
+      p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' });
+      await settle();
+    }
+    return { card: copyState(p), retry: !p.q('[data-retry]').hidden };
+  },
+
+  /* An original that played, used its one restart and then gave way to a converted stream: that stream gets
+     a restart of its own before the card blames the file. */
+  async converted_after_restart_fails(p) {
+    const fail = async () => { p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' }); await settle(); };
+    p.replies.length = 0;
+    p.held.answer = (body) => answer(body.quality === 'original' ? 'original' : body.quality);
+    await settle();
+    await streamPlays(p, 30);
+    await fail();
+    const restarted = p.hlsList.length;
+    await fail();
+    const converted = p.hlsList.length;
+    const first = { card: copyState(p), starts: converted };
+    await fail();
+    const second = { card: copyState(p), starts: p.hlsList.length };
+    await fail();
+    return { restarted, first, second, third: copyState(p) };
+  },
+
+  /* An Original that was refused or left plays on as Automatic does: slow, it steps down; long fine, it steps up.
+     p.win.serverPlays: a reason the server gives, or 'left' for an original that stalled. */
+  async original_refused_adapts(p) {
+    const why = p.win.serverPlays;
+    const stall = () => fire(p.video, 'waiting');
+    if (why === 'left') {
+      p.replies[0] = answer('original');
+      await streamPlays(p, 30);
+      playOn(p, 10);
+      stall();
+      fire(p.video, 'playing');
+      playOn(p, 5);
+      p.replies.push(answer('1080p-8000'));
+      stall();
+    } else {
+      p.replies[0] = answer('1080p-8000', { original_why: why });
+    }
+    await streamPlays(p, 30);
+    const out = { first: p.starts() };
+    playOn(p, 10);
+    stall();
+    fire(p.video, 'playing');
+    playOn(p, 5);
+    p.replies.push(answer('720p-4000'));
+    stall();
+    await streamPlays(p, 200);
+    out.down = p.starts();
+    fire(p.video, 'playing');
+    p.hlsList[p.hlsList.length - 1].bandwidthEstimate = 50e6;
+    p.replies.push(answer('1080p-8000'));
+    playOn(p, 700);
+    await streamPlays(p, 200);
+    out.up = p.starts();
+    out.saved = p.storage['mediaman.watch.quality'] || null;
+    return out;
+  },
+
+  /* A change of the tracks that Plex will not play, after the notice that an Original was converted. */
+  async track_failure_after_notice(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({}, TRACKS, { original_why: 'start_failed' }));
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 1268);
+    p.replies.push({ err: { status: 409, error: 'track_unavailable' } }, answer('1080p-8000', TRACKS));
+    await pickTrack(p, '[data-audio="62"]');
+    await streamPlays(p, 1268);
+    await settle();
+    return p.toasts.map((t) => [t.kind, t.text]);
+  },
+
+  /* The server lists the original, and converts the start for a setting the person holds. */
+  async original_kept_note(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: 'image_subtitles' });
+    await streamPlays(p, 30);
+    return menuState(p).notes;
+  },
+
+  /* The server lists the original with a reason this browser cannot show it (by `serverPlays`), and
+     converts the start. */
+  async original_row_cannot_show(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: p.win.serverPlays || 'dolby_vision' });
+    await streamPlays(p, 30);
+    const line = p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    return Object.assign(menuState(p), { line: line, toasts: p.toasts });
+  },
+
+  /* The server leaves no original in the list, and converts: said once, though each restart is told so. */
+  async original_dropped_by_server(p) {
+    p.replies[0] = answer('1080p-8000', { qualities: [AUTO].concat(ROWS), original_why: 'start_failed' });
+    await streamPlays(p, 30);
+    p.held.answer = (body) => answer(body.quality, { qualities: [AUTO].concat(ROWS), original_why: 'start_failed' });
+    p.hlsList[p.hlsList.length - 1].emit('hlsError', { fatal: true, type: 'networkError' });
+    await streamPlays(p, 30);
+    return { starts: p.starts(), toasts: p.toasts };
+  },
+
+  /* No original is offered, for the reason p.win.serverPlays, though none was tried here: nothing fell back. */
+  async original_off_by_setting(p) {
+    p.replies[0] = answer('1080p-8000', { original_why: p.win.serverPlays });
+    await streamPlays(p, 30);
+    return { toasts: p.toasts };
   },
 
   /* An original that played is started anew, and that stream fails before its first frame. */
@@ -2675,6 +3031,8 @@ const scenarios = {
     const h = p.hlsList[0];
     const error = () => loadError('fragLoadError', p.win.serverPlays === 'gateway' ? 502 : 0);
     const notice = () => !gone(p.q('[data-lost]'));
+    // The drop is the whole connection's: the server's light request goes unanswered too.
+    p.held.light = p.win.serverPlays === 'gateway' ? 'gateway' : 'silent';
     const out = { role: p.q('[data-lost]').parentNode.getAttribute('role') };
     const at = [];
     h.emit('hlsError', error());
@@ -2753,6 +3111,8 @@ const scenarios = {
     playOn(p, 5);
     const h = p.hlsList[0];
     const error = () => loadError('fragLoadError', 0);
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     h.emit('hlsError', error());
     const fail = failingLoads(h, error);
     for (let i = 0; i < 90; i++) { playOn(p, 1); p.tick(1000); fail(); }
@@ -2838,6 +3198,8 @@ const scenarios = {
     await streamPlays(p, 100);
     playOn(p, 5);
     const h = p.hlsList[0];
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     p.video.readyState = 2;
     fire(p.video, 'waiting');
     h.emit('hlsError', loadError('fragLoadError', 0));
@@ -2846,6 +3208,7 @@ const scenarios = {
     if (way === 'message') await failFor(p, 65000, fail);
     if (way === 'under way') p.tick(1000);
     p.sleep(HOURS);
+    p.held.light = 'answered';
     const loads = h.loads.length;
     const plays = p.video.plays;
     if (way === 'asleep') p.tick(1);
@@ -2883,7 +3246,7 @@ const scenarios = {
   /* The next episode's page does not come for a while, or for longer than the page waits. */
   async next_dropped(p) {
     const good = p.pages['/watch/play/502'];
-    const asked = () => p.calls.filter((c) => c.url === '/watch/play/502').length;
+    const asked = () => p.calls.filter((c) => c.url.split('?')[0] === '/watch/play/502').length;
     const out = {};
     await streamPlays(p, 100);
     p.pages['/watch/play/502'] = 'offline';
@@ -2904,6 +3267,40 @@ const scenarios = {
     await streamPlays(p, 0);
     out.went = { key: p.calls.filter((c) => /\/stream$/.test(c.url)).pop().body.rating_key, message: messageState(p), notice: !gone(p.q('[data-lost]')) };
     return out;
+  },
+
+  /* The page left what follows pending: the player asks for it alone as it starts. */
+  async next_pending(p) {
+    await streamPlays(p, 0);
+    await settle();
+    const btn = p.q('[data-next-btn]');
+    return {
+      asked: p.calls.filter((c) => c.page).map((c) => c.url),
+      next: btn && btn.getAttribute('href'),
+      waits: !!p.q('[data-next-wait]'),
+      card: !!p.q('[data-upnext]'),
+    };
+  },
+
+  /* As next_pending, the first requests dropped (the stream's credits marker asks too): it is
+     asked again after 2 s, then 8 s, and then no more. */
+  async next_pending_drop2(p) { return nextAfterDrops(p, [1900, 100]); },
+  async next_pending_drop3(p) { return nextAfterDrops(p, [2000, 7900, 100]); },
+  async next_pending_drop4(p) { return nextAfterDrops(p, [2000, 8000, 20000]); },
+  /* Only the page's own request dropped: the credits marker's asks again without the wait. */
+  async next_pending_drop1(p) { return nextAfterDrops(p, []); },
+
+  /* As next_pending, the answer unreachable: the video's end asks again. */
+  async next_pending_dropped(p) {
+    await streamPlays(p, 0);
+    await settle();
+    const before = { next: !!p.q('[data-next-btn]'), card: !!p.q('[data-upnext]') };
+    p.pages['/watch/play/1?next=only'] = p.pages['/found'];
+    endsNow(p);
+    await settle();
+    p.tick(400);
+    await settle();
+    return { before: before, card: !gone(p.q('[data-upnext]')) };
   },
 
   /* What follows cannot be asked, for want of a connection, at the end of the video. */
@@ -3155,6 +3552,21 @@ const scenarios = {
       }
       return times;
     };
+    /* How often the loads are tried again after a stretch of none, in this long. */
+    const resumes = async (ms) => {
+      let times = 0;
+      let quiet = 0;
+      for (let i = 0; i < ms; i += 500) {
+        const loads = h.loads.length;
+        p.tick(500);
+        fail();
+        await settle();
+        if (h.loads.length === loads) { quiet += 500; continue; }
+        if (quiet >= 20000) times++;
+        quiet = 0;
+      }
+      return times;
+    };
     const out = {};
     if (p.win.serverPlays === 'plays between') {
       out.before = await comesUp(100000);
@@ -3167,7 +3579,9 @@ const scenarios = {
       await failFor(p, 65000, fail);
       out.dropped = messageState(p);
     }
-    Object.assign(out, { rounds: await comesUp(600000), message: messageState(p) });
+    // A card that the video stopped loading stays up through the rounds: they are its loads.
+    const rounds = out.dropped && out.dropped.text === 'The video stopped loading.' ? resumes : comesUp;
+    Object.assign(out, { rounds: await rounds(600000), message: messageState(p) });
     const asked = p.held.lights.length;
     const loads = h.loads.length;
     out.later = [await comesUp(300000), p.held.lights.length - asked, h.loads.length - loads];
@@ -3681,6 +4095,7 @@ const scenarios = {
     refuse();
     fire(p.video, 'waiting');
     p.tick(2000);
+    if (/^lost/.test(way)) p.held.light = 'silent';
     if (way === 'lost for a while') {
       h.emit('hlsError', loadError('fragLoadError', 0));
       await failFor(p, 50000, failingLoads(h, () => loadError('fragLoadError', 0)));
@@ -3737,6 +4152,8 @@ const scenarios = {
       lost: () => loadError('fragLoadError', +status),
     };
     const order = first === 'refused' ? ['refused', 'lost'] : ['lost', 'refused'];
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     p.video.readyState = 2;
     fire(p.video, 'waiting');
     const out = { at: null };
@@ -3795,6 +4212,8 @@ const scenarios = {
     playOn(p, 5);
     const h = p.hlsList[0];
     const lose = () => h.emit('hlsError', loadError('fragLoadError', 0));
+    // The whole connection drops: the server's light request goes unanswered too.
+    p.held.light = 'silent';
     h.emit('hlsError', loadError('fragLoadError', 429, null, { 'retry-after': '2' }));
     p.video.readyState = 2;
     fire(p.video, 'waiting');
@@ -4272,7 +4691,7 @@ const scenarios = {
       spoken: p.q('[data-seek]').getAttribute('aria-valuetext'),
     });
     const out = { hidden: p.q('[data-chapters]').hidden, rows: items().map((b) => b.textContent.trim()) };
-    out.gaps = pick(p, 'player-gap', 'left');
+    out.gaps = cuts(p);
     out.bands = pick(p, 'player-band', 'left').map((l, i) => [l, pick(p, 'player-band', 'width')[i]]);
     out.uncut = ['is-first', 'is-last'].map((c) => pick(p, 'player-band', 'left').filter((l, i) => p.q('[data-marks]').querySelectorAll('.player-band')[i].classList.contains(c)));
     fire(p.video, 'timeupdate');
@@ -4298,7 +4717,275 @@ const scenarios = {
     p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS.slice(0, 1), markers: [] });
     await streamPlays(p, 30);
     point(p, 'pointermove', 30);
-    return { hidden: p.q('[data-chapters]').hidden, gaps: pick(p, 'player-gap', 'left').length, title: p.q('[data-bubble-title]').hidden };
+    return { hidden: p.q('[data-chapters]').hidden, gaps: cuts(p).length, title: p.q('[data-bubble-title]').hidden };
+  },
+
+  /* Chapters Plex named by their number, two a few pixels apart and two just short of an intro's or
+     the credits' edge, on a bar 1000 px wide for 50 minutes. */
+  async chapter_cuts(p) {
+    const list = [0, 600, 1000, 1010, 2385, 2690, 2990].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    p.replies[0] = answer('1080p-8000', { chapters: list, markers: MARKERS });
+    await streamPlays(p, 30);
+    fire(p.video, 'timeupdate');
+    const out = { cuts: cuts(p), pill: p.q('[data-chapter-name]').textContent, name: p.q('[data-chapter-btn]').getAttribute('aria-label') };
+    point(p, 'pointermove', 250);
+    out.bubble = p.q('[data-bubble-title]').textContent;
+    return out;
+  },
+
+  /* On a phone's bar, 430 px for 50 minutes, a chapter at 110 s is 7 px past the intro's start
+     at 60 s and 1 px short of its end at 120 s. */
+  async chapter_cuts_narrow(p) {
+    p.q('[data-seek]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 430, height: 44 });
+    const list = [0, 110, 1500].map((s, i) => ({ title: 'Chapter ' + (i + 1), start_s: s, end_s: s + 5 }));
+    p.replies[0] = answer('1080p-8000', { chapters: list, markers: [{ kind: 'intro', start_s: 60, end_s: 120, final: false }] });
+    await streamPlays(p, 30);
+    return cuts(p);
+  },
+
+  /* The chapter menu's pictures: asked for as rows come into view, two at a time, a frame of the
+     bar where a chapter has none, and a plain tile where neither comes. */
+  async chapter_pictures(p) {
+    const pics = p.held.pics = [];
+    const watchers = [];
+    p.win.IntersectionObserver = function IntersectionObserver(fn, opts) {
+      this.fn = fn; this.opts = opts; this.els = [];
+      this.observe = (el) => this.els.push(el);
+      this.unobserve = (el) => { this.els = this.els.filter((e) => e !== el); };
+      this.disconnect = () => { this.els = []; };
+      watchers.push(this);
+    };
+    // The second chapter has no picture of its own, the fourth's is not there.
+    const marks = CHAPTERS.map((c, i) => Object.assign({}, c, { has_thumb: i !== 1 }));
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: marks, markers: [] }, WITH_FRAMES));
+    await streamPlays(p, 30);
+    const menu = p.q('[data-chapter-menu]');
+    const rows = () => menu.querySelectorAll('[data-chapter]');
+    const shown = () => rows().map((r) => { const img = r.querySelector('img'); return img && !img.hidden ? img.src : null; });
+    // The bar's own frame of the start is not the menu's: no chapter here falls back to it.
+    const asked = () => pics.filter((r) => !/preview\/0$/.test(r.url)).map((r) => r.url.replace('/api/watch/stream/a1/', ''));
+    const ask = (url) => pics.filter((r) => r.url.endsWith(url)).pop();
+    const into = (from, to) => { const w = watchers[0]; w.fn(rows().slice(from, to).filter((el) => w.els.includes(el)).map((el) => ({ target: el, isIntersecting: true }))); };
+    const out = { before: pics.length };
+    press(p.q('[data-chapter-btn]'));
+    out.watched = watchers.length ? [watchers[0].els.length, watchers[0].opts.root === menu.querySelector('.chapter-list')] : null;
+    into(0, 3);
+    await settle();
+    out.first = asked();
+    ask('chapter/0.jpg').answer(200);
+    await settle();
+    out.second = asked();
+    ask('preview/60').answer(200);
+    ask('chapter/2.jpg').answer(429);
+    await settle();
+    out.busy = asked().length;
+    p.tick(2000);
+    await settle();
+    out.again = asked().slice(3);
+    ask('chapter/2.jpg').answer(404);
+    await settle();
+    out.fallback = asked().slice(4);
+    ask('preview/62').answer(404);
+    await settle();
+    out.shown = shown();
+    key('Escape');
+    press(p.q('[data-chapter-btn]'));
+    into(0, 3);
+    await settle();
+    out.reopened = asked().length;
+    return out;
+  },
+
+  /* The menu opens on the chapter that plays, near the middle of its list where it can, in a list
+     180 px tall. */
+  async chapter_current(p) { return chapterOpens(p, 180); },
+  /* The same in a list 260 px tall, with room for the fades. */
+  async chapter_current_tall(p) { return (await chapterOpens(p, 260)).scroll; },
+
+  /* A toast at the top of a phone, two lines tall, over the quality menu that reaches up to it; then
+     one as tall as most of the screen. */
+  async toast_over_menu(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    const menu = p.q('[data-quality-menu]');
+    press(p.q('[data-quality-btn]'));
+    menu.getBoundingClientRect = function () {
+      const h = Math.min(760, parseFloat(this.style.maxHeight) || 760);
+      return { left: 40, right: 380, top: 790 - h, bottom: 790, width: 340, height: h };
+    };
+    const host = doc.createElement('div');
+    host.id = 'ui-toast-host';
+    const toast = doc.createElement('div');
+    toast.className = 'ui-toast';
+    host.appendChild(toast);
+    doc.body.appendChild(host);
+    const resize = () => (p.win.listeners.resize || []).forEach((fn) => fn());
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 73, width: 366, height: 67 });
+    resize();
+    const out = { room: menu.style.maxHeight, shown: host.style.visibility };
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 700, width: 366, height: 694 });
+    resize();
+    out.tall = [menu.style.maxHeight, host.style.visibility];
+    return out;
+  },
+
+  /* A toast already showing, then a box that slides up to rest under it: measured on its way,
+     then where it came to rest, heard or not. */
+  async toast_then_sliding_box(p) {
+    p.replies[0] = answer('1080p-8000');
+    await streamPlays(p, 30);
+    const host = doc.createElement('div');
+    host.id = 'ui-toast-host';
+    const toast = doc.createElement('div');
+    toast.className = 'ui-toast';
+    host.appendChild(toast);
+    doc.body.appendChild(host);
+    toast.getBoundingClientRect = () => ({ left: 12, right: 378, top: 6, bottom: 73, width: 366, height: 67 });
+    const menu = p.q('[data-quality-menu]');
+    const resize = () => (p.win.listeners.resize || []).forEach((fn) => fn());
+    const slide = (heard) => {
+      let y = 900;
+      menu.getBoundingClientRect = function () {
+        const h = Math.min(760, parseFloat(this.style.maxHeight) || 760);
+        return { left: 40, right: 380, top: y + 790 - h, bottom: y + 790, width: 340, height: h };
+      };
+      press(p.q('[data-quality-btn]'));
+      resize();
+      const sliding = menu.style.maxHeight || '';
+      y = 0;
+      if (heard) fire(menu, 'animationend', { bubbles: true });
+      p.tick(heard ? 20 : 500);
+      const out = [sliding, menu.style.maxHeight];
+      key('Escape');
+      resize();
+      p.tick(500);
+      return out;
+    };
+    return { heard: slide(true), unheard: slide(false) };
+  },
+
+  /* A menu that would open past the left of the window is moved in, and back where it fits. */
+  async menu_inside(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    let left = -10;
+    p.win.getComputedStyle = () => ({ position: 'absolute' });
+    const proto = Object.getPrototypeOf(p.root);
+    const rect = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function () {
+      if (this.hasAttribute('data-chapter-menu') || this.classList.contains('player-av')) {
+        // As a browser would: a margin set moves it.
+        const l = left - (parseFloat(this.style.marginRight) || 0);
+        return { left: l, right: l + 340, top: 0, bottom: 300, width: 340, height: 300 };
+      }
+      return rect.call(this);
+    };
+    const menu = p.q('[data-chapter-menu]');
+    const out = {};
+    press(p.q('[data-chapter-btn]'));
+    out.clipped = menu.style.marginRight;
+    key('Escape');
+    left = 100;
+    press(p.q('[data-chapter-btn]'));
+    out.fits = menu.style.marginRight;
+    key('Escape');
+    left = -131;
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    out.chooser = box(p).style.marginRight;
+    key('Escape');
+    await onward(p);
+    // Open where it fits, then the window narrows, or the phone turns, under it.
+    left = 100;
+    press(p.q('[data-chapter-btn]'));
+    const turned = {};
+    for (const [how, at] of [['resize', -40], ['orientationchange', 60]]) {
+      left = at;
+      (p.win.listeners[how] || []).forEach((fn) => fn());
+      turned[how] = menu.style.marginRight;
+    }
+    key('Escape');
+    left = 100;
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    left = -10;
+    p.win.listeners.resize.forEach((fn) => fn());
+    turned.chooser = box(p).style.marginRight;
+    out.turned = turned;
+    return out;
+  },
+
+  /* Audio & subtitles open in the control of the bar, and the phone turns to where that control
+     is not shown: the sheet closes, and the focus goes to the control that is. */
+  async chooser_turned_away(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    const own = p.q('[data-tracks]').querySelector('[data-av-btn]');
+    const other = p.q('[data-tracks-top]').querySelector('[data-av-btn]');
+    click(own);
+    await settle();
+    const box = p.q('[data-tracks]').querySelector('.player-av');
+    box.getClientRects = () => [];
+    own.getClientRects = () => [];
+    p.win.listeners.resize.forEach((fn) => fn());
+    await settle();
+    return {
+      open: chooserState(p).open,
+      expanded: [own, other].map((b) => b.getAttribute('aria-expanded')),
+      html: doc.documentElement.classList.contains('player-av-open'),
+      focus: doc.activeElement === other,
+    };
+  },
+
+  /* K plays and pauses as Space does; C opens audio and subtitles, which Escape closes. */
+  async keys_k_c(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    p.video.paused = false;
+    doc.activeElement = doc.body;
+    const out = {};
+    key('k');
+    out.k = p.video.paused;
+    key('K');
+    out.kAgain = p.video.paused;
+    key('c');
+    out.c = [chooserState(p).open, doc.activeElement.getAttribute('aria-checked')];
+    key('Escape');
+    out.closed = chooserState(p).open;
+    p.tick(1000);
+    key('C');
+    out.cAgain = chooserState(p).open;
+    return out;
+  },
+
+  /* A start the browser refused: its note goes while audio and subtitles are open, and comes back. */
+  async press_note_and_chooser(p) {
+    const v = p.video;
+    v.play = function () { this.plays++; return Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); };
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    await streamPlays(p, 30);
+    await settle();
+    const said = () => p.toasts.filter((t) => !t.gone).map((t) => t.text);
+    const out = { before: said() };
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    out.open = said();
+    key('Escape');
+    await settle();
+    out.closed = said();
+    return out;
+  },
+
+  /* Conversions of one height say which of them each is. */
+  async quality_same_height(p) {
+    const rows = ['1080p-8000', '720p-4000', '720p-3000', '720p-2000', '480p-1500'].map((id) => {
+      const [height, kbps] = id.split('p-').map(Number);
+      return { id: id, kind: 'convert', label: height + 'p', detail: kbps / 1000 + ' Mbps', height: height, bitrate_kbps: kbps };
+    });
+    p.replies[0] = answer('720p-3000', { qualities: [ORIGINAL, AUTO].concat(rows) });
+    await streamPlays(p, 30);
+    const items = p.q('[data-quality-menu]').querySelectorAll('[data-quality]');
+    return { names: items.map((b) => b.querySelector('.player-menu-main').firstChild.textContent) };
   },
 
   /* The skip button as the video plays into the intro, the credits and the last credits. */
@@ -6687,6 +7374,29 @@ const scenarios = {
   /* As an iPhone does after a pause on the TV: Safari says the TV let go, a new stream starts,
      Safari says so again while it still names the old stream's address, and then hands the new
      one to the TV, which loads it from the start. */
+  /* An original of HEVC sent as it is, in MPEG-TS or in MP4, plays here when an AirPlay TV is chosen. */
+  /* A converted copy with levelled sound plays and Original is offered; an AirPlay TV is chosen, then let go. What each start told
+     of HEVC in MPEG-TS, and what the Original row says while the TV plays and once it is back. */
+  async away_airplay_original_row(p) {
+    p.replies[0] = answer('1080p-8000', { airplay: '/api/cast/A1/index.m3u8', loud: 'on' });
+    p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A2/index.m3u8', loud: 'on', original_why: 'browser_cannot_play' }));
+    p.replies.push(answer('1080p-8000', { airplay: '/api/cast/A3/index.m3u8', loud: 'on' }));
+    await streamPlays(p, 30);
+    const why = () => p.q('[data-quality="original"]').querySelectorAll('.player-menu-why').map((n) => n.textContent);
+    const out = { before: why() };
+    p.elsewhere.ownOnTv(true, p.video);
+    await settle();
+    out.onTv = why();
+    p.elsewhere.ownOnTv(false, p.video);
+    await settle();
+    out.back = why();
+    out.told = startCalls(p).map((c) => c.body.decodes.hevc_ts);
+    return out;
+  },
+  async away_airplay_copied_ts(p) { return airplayCopied(p, 'hevc-10'); },
+  async away_airplay_copied_mp4(p) { return airplayCopied(p, 'hevc-10-mp4'); },
+
+
   async away_airplay_new_stream(p) {
     p.replies[0].ok.airplay = '/api/cast/A1/index.m3u8';
     const v = p.video;
@@ -7045,6 +7755,7 @@ const scenarios = {
     const out = { lost: awayState(p), inert: p.q('[data-play]').inert, starts: p.starts().length, twice: p.q('[data-away-end]').style.visibility !== 'hidden' };
     out.endInert = [p.q('[data-away-end]').inert, p.q('[data-next-btn]').inert];
     out.focus = doc.activeElement === p.q('[data-message]');
+    out.dimmed = p.root.classList.contains('is-lost');
     if (how === 'keys') {
       const at = way.media.currentTime;
       key(' '); key('ArrowRight'); p.tick(2000);
@@ -7081,6 +7792,7 @@ const scenarios = {
     out.after = awayState(p);
     out.inertAfter = p.q('[data-play]').inert;
     out.twiceAfter = p.q('[data-away-end]').style.visibility !== 'hidden';
+    out.dimmedAfter = p.root.classList.contains('is-lost');
     out.stops = way.stops;
     out.startsAfter = p.starts().length;
     return out;
@@ -8380,6 +9092,295 @@ Object.assign(scenarios, {
   },
 });
 
+/* A forced image subtitle (72) burned in by default, so the start was converted. */
+const FORCED_BURNED = Object.assign({}, TRACKS, { subtitle: '72', subtitle_burned: true, text_subtitles: ['71'], original_why: 'image_subtitles' });
+
+Object.assign(scenarios, {
+  /* Original picked where only signs and songs, burned in, kept it from playing. */
+  async original_forced_off(p) {
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    await settle();
+    const out = { before: menuState(p).notes };
+    p.held.trackAnswer = { remembered: true, remembered_subtitle_choice: 'off', defaults: { audio_lang: null, subtitle_lang: null }, subtitle: null };
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null, text_subtitles: ['71'] })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    out.puts = p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url) && c.body).map((c) => c.body);
+    const bodies = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    out.starts = bodies();
+    out.notes = menuState(p).notes;
+    out.saved = p.storage['mediaman.watch.quality'] || null;
+    // Back on a converted quality, the forced subtitle is asked for again.
+    p.replies.push(answer('1080p-8000', FORCED_BURNED));
+    click(p.q('[data-quality="1080p-8000"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    out.back = bodies().slice(out.starts.length);
+    return out;
+  },
+
+  /* Original picked where burned signs and songs kept it from playing, then the other English
+     audio, whose language has the same forced subtitle. */
+  async original_forced_off_audio(p) {
+    p.held.tracks = { remembered: false, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    await settle();
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null, text_subtitles: ['71'] })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    const starts = p.starts().length;
+    p.held.trackAnswer = { audio: '63', subtitle: '72', remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { audio: '63', subtitle: null, text_subtitles: ['71'] })));
+    await pickTrack(p, '[data-audio="63"]');
+    await streamPlays(p, 600);
+    await settle();
+    const bodies = () => p.calls.filter((c) => /\/api\/watch\/stream$/.test(c.url)).map((c) => [c.body.quality, c.body.subtitle || null]);
+    const out = { starts: bodies().slice(starts), errors: p.toasts.filter((t) => t.kind === 'error').map((t) => t.text) };
+    // Then the forced subtitles picked: the off for this play is over.
+    const before = bodies().length;
+    p.held.trackAnswer = { audio: '63', subtitle: '72', remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies.push(answer('1080p-8000', Object.assign({}, FORCED_BURNED, { audio: '63' })));
+    await pickTrack(p, '[data-subtitle="72"]');
+    await streamPlays(p, 600);
+    await settle();
+    out.subtitlePicked = bodies().slice(before);
+    return out;
+  },
+
+  /* The chapter menu opened while the video goes to a cast: its pictures come from the cast's stream. */
+  async away_chapter_pictures(p) {
+    const pics = p.held.pics = [];
+    p.replies[0] = answer('1080p-8000', { chapters: CHAPTERS.map((c) => Object.assign({}, c, { has_thumb: true })), markers: [] });
+    await streamPlays(p, 30);
+    const way = castWay(true);
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    click(rowOf('cast'));
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    mediaPlays(way.media, way.stream.position_s);
+    await settle();
+    return { stream: way.stream.stream_id, pics: pics.map((r) => r.url) };
+  },
+
+  /* Pause pressed while the first start still spins, then (`twice`) Play again. */
+  async first_pause(p) {
+    click(p.q('[data-play]'));
+    if (p.win.serverPlays === 'twice') click(p.q('[data-play]'));
+    await settle();
+    p.hlsList[0].emit('hlsManifestParsed');
+    await settle();
+    return { plays: p.video.plays, label: playState(p).label };
+  },
+
+  /* The chapter menu opened while a new quality's stream starts: its pictures come from that stream. */
+  async chapter_pictures_restart(p) {
+    const pics = p.held.pics = [];
+    const marks = Object.assign({ chapters: CHAPTERS, markers: [] }, WITH_FRAMES);
+    p.replies[0] = answer('1080p-8000', marks);
+    await streamPlays(p, 30);
+    p.replies.push(answer('720p-4000', marks));
+    click(p.q('[data-quality="720p-4000"]'));
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    return pics.map((r) => r.url);
+  },
+
+  /* The pictures asked of a stream that restarts meanwhile; each comes back gone: they are asked
+     of the new stream, and none is given up on. */
+  async chapter_picture_gone_in_restart(p) {
+    const pics = p.held.pics = [];
+    const marks = Object.assign({ chapters: CHAPTERS, markers: [] }, WITH_FRAMES);
+    p.replies[0] = answer('1080p-8000', marks);
+    await streamPlays(p, 30);
+    press(p.q('[data-chapter-btn]'));
+    await settle();
+    const old = pics.slice();
+    p.replies.push(answer('720p-4000', marks));
+    click(p.q('[data-quality="720p-4000"]'));
+    await settle();
+    old.forEach((r) => r.answer(404));
+    await settle();
+    const tail = (r) => r.url.split('/').slice(-2).join('/');
+    const fresh = pics.filter((r) => !old.includes(r));
+    return { old: old.map(tail), fresh: fresh.map(tail), stale: fresh.filter((r) => r.url.includes('/stream/a1/')).length };
+  },
+
+  /* Drawn English in one episode, then in the next played in place. */
+  async drawn_next_in_place(p) {
+    p.replies[0] = drawnAnswer('original');
+    await streamPlays(p, 30);
+    await settle();
+    p.replies.push(drawnAnswer('original'));
+    click(p.q('[data-next-btn]'));
+    await settle();
+    await streamPlays(p, 0);
+    await settle();
+    return drawnState(p).map((t) => [t.label, t.mode]);
+  },
+
+  /* An episode whose original was refused, and one this browser kept as failing; then the next
+     episode in place, its start not answered yet, where Original is picked. */
+  async refusal_next_in_place(p) {
+    p.storage['mediaman.watch.failed'] = 'hevc-ts@0';
+    p.replies[0] = answer('1080p-8000', { original_why: 'image_subtitles', original_failed: 'hevc-ts' });
+    await streamPlays(p, 30);
+    click(p.q('[data-next-btn]'));
+    await settle();
+    const notes = menuState(p).notes;
+    click(p.q('[data-quality="original"]'));
+    await settle();
+    return { notes: notes, failed: p.storage['mediaman.watch.failed'] };
+  },
+
+  /* A change of tracks Plex will not play; while the old choice is put back, a quality is picked. */
+  async track_failure_then_quality(p) {
+    p.replies[0] = answer('1080p-8000', TRACKS);
+    p.held.tracks = { remembered: true, remembered_subtitle_choice: null, defaults: { audio_lang: null, subtitle_lang: null } };
+    await streamPlays(p, 600);
+    await settle();
+    // The refusal holds back what puts the old choice back.
+    p.held.answer = () => {
+      p.held.put = 'later';
+      p.held.answer = null;
+      return { err: { status: 409, error: 'track_unavailable' } };
+    };
+    await pickTrack(p, '[data-audio="62"]');
+    p.held.put = null;
+    p.replies.push(answer('720p-4000', TRACKS));
+    click(p.q('[data-quality="720p-4000"]'));
+    await settle();
+    const before = p.starts().length;
+    p.held.release();
+    await settle();
+    return { before: before, after: p.starts().length, starts: p.starts() };
+  },
+
+  /* What follows left pending, its request still under way as the stream starts. */
+  async next_pending_once(p) {
+    await streamPlays(p, 0);
+    await settle();
+    return p.calls.filter((c) => c.page && /next=only$/.test(c.url)).length;
+  },
+
+  /* Only the video's segments fail, the server itself answering, for a minute and more; then one comes. */
+  async segments_stopped(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const out = { cardAt: null };
+    for (let t = 500; t <= 70000; t += 500) {
+      p.tick(500);
+      fail();
+      await settle();
+      if (out.cardAt === null && !gone(p.q('[data-message]'))) {
+        out.cardAt = t;
+        out.message = messageState(p);
+        out.notice = noticeOf(p);
+        out.loads = h.loads.length;
+      }
+    }
+    out.later = { message: messageState(p), loads: h.loads.length };
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* Only the video's segments fail, the server itself answering, for two minutes; then one comes. */
+  async segments_stopped_long(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const out = { cardAt: null, hidden: [], noticed: [] };
+    for (let t = 500; t <= 130000; t += 500) {
+      p.tick(500);
+      fail();
+      await settle();
+      const up = !gone(p.q('[data-message]'));
+      if (out.cardAt === null && up) { out.cardAt = t; out.loads = h.loads.length; }
+      if (out.cardAt === null) continue;
+      if (!up) out.hidden.push(t);
+      if (noticeOf(p)) out.noticed.push(t);
+    }
+    out.later = { message: messageState(p), loads: h.loads.length };
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* The card that the video stopped loading is up, as loads go on failing; then something that is
+     not the person's press on it comes: the system's Pause (another app took the sound) or hls.js
+     nudging the stalled video along. */
+  async session_stopped_card(p) {
+    const media = p.win.navigator.mediaSession;
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    for (let t = 0; t < 20000 && gone(p.q('[data-message]')); t += 500) { p.tick(500); fail(); await settle(); }
+    const out = { before: messageState(p) };
+    if (p.win.serverPlays === 'pause') media.handlers.pause({ action: 'pause' });
+    else {
+      p.video.currentTime += 0.1;
+      fire(p.video, 'seeking');
+      fire(p.video, 'seeked');
+    }
+    await settle();
+    out.after = messageState(p);
+    out.paused = p.video.paused;
+    h.emit('hlsFragLoaded');
+    await settle();
+    out.back = messageState(p);
+    return out;
+  },
+
+  /* The segments fail and so does every light request, at once (a proxy's 504) or unanswered:
+     when each light request went out, until the message comes. */
+  async segments_light_gone(p) {
+    await streamPlays(p, 100);
+    playOn(p, 5);
+    const h = p.hlsList[0];
+    const error = () => loadError('fragLoadError', 0);
+    p.held.light = p.win.serverPlays;
+    fire(p.video, 'waiting');
+    h.emit('hlsError', error());
+    const fail = failingLoads(h, error);
+    const asked = [];
+    let seen = p.held.lights.length;
+    for (let t = 100; t <= 59000; t += 100) {
+      p.tick(100);
+      fail();
+      await settle();
+      for (; seen < p.held.lights.length; seen++) asked.push(t);
+    }
+    return asked;
+  },
+});
+
 /* Web Audio, counting each context the page makes: the server levels the sound, never the page. */
 function countAudio(win) {
   win.audioContexts = 0;
@@ -8476,6 +9477,13 @@ function introState(p) {
   more = /^languages_/.test(name) ? ['watch/languages.js'] : [];
   audioOf = /(^|_)loud(_|$)/.test(name) ? countAudio : null;
   browserOf = BROWSERS[name.split('_')[0]] || null;
+  if (/^next_pending/.test(name)) {
+    dropNext = +(/_drop(\d)/.exec(name) || [0, 0])[1];
+    Object.entries(JSON.parse(process.env.PLAYER_PAGES || '{}')).forEach(([href, f]) => {
+      firstPages[href] = { html: fs.readFileSync(f, 'utf8') };
+    });
+  }
+  if (name === 'next_pending_once') firstPages['/watch/play/1?next=only'] = 'hangs';
   const p = boot(fs.readFileSync(file, 'utf8'), reduced === 'reduced', saved, serverPlays, null, elsewhere);
   p.elsewhere = elsewhere;
   if (elsewhere) {

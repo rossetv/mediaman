@@ -128,6 +128,9 @@
   var LOST_FOR_MS = 60000;
   /* And where the server refuses, or refuses and is lost by turns, for this long. */
   var NONE_FOR_MS = 2 * LOST_FOR_MS;
+  /* Where the server answers but the video's loads still fail, the picture waits this long before
+     the person is offered Back and Try again; the loads go on being tried under that. */
+  var STUCK_MS = 15000;
   /* How long a light request may go unanswered before the connection counts as lost. It needs
      neither Plex nor, sent with no session, the database. */
   var LIGHT_URL = '/healthz';
@@ -174,8 +177,16 @@
   var BUBBLE_EDGE = 12;
   /* How long it shows where a key on the bar led. */
   var PEEK_MS = 1000;
-  /* Chapter gaps on the bar stay at least this many pixels apart. */
+  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
+     this near the edge of an intro or the credits is cut on that edge. */
   var GAP_APART_PX = 8;
+  /* Chapter pictures: this many asked for at once, and one the server is too busy for asked again
+     after a rest, a few times at most. */
+  var THUMBS_AT_ONCE = 2;
+  var THUMB_RETRY_MS = 2000;
+  var THUMB_TRIES = 3;
+  /* How close an open menu may come to the left of the window. */
+  var MENU_EDGE = 12;
   /* The cut at a band's end is this wide, as in the CSS. */
   var BAND_CUT_PX = 2;
   /* The skip button stays this long; after that it comes and goes with the controls. */
@@ -184,16 +195,17 @@
      this long first, as on the TV, and a press keeps them. */
   var SKIP_COUNT_S = 5;
   var MARKER_NAMES = { intro: 'Intro', credits: 'Credits' };
-  var MSG_UNSUPPORTED = "This browser can't play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
-  var MSG_FAILED = "Can't play this right now.";
-  var MSG_LOST = "Can't reach mediaman. Check your connection.";
+  var MSG_UNSUPPORTED = "This browser can’t play video here. On iPhone and iPad, iOS 17.1 or later is needed.";
+  var MSG_FAILED = "Can’t play this right now.";
+  var MSG_LOST = "Can’t reach mediaman. Check your connection.";
+  var MSG_STOPPED = 'The video stopped loading.';
   var MSG_BUSY = 'The server is busy right now. Try again in a moment.';
   var NOTICE_LOST = 'Connection lost. Trying again…';
   var NOTICE_BUSY = 'The server is busy. Trying again…';
   var NOTICE_STARTING = 'Still starting…';
   var MSG_START_SLOW = 'This is taking too long to start.';
   var MSG_REPLACED = 'Playing somewhere else.';
-  var MSG_NEXT_UNREACHED = "Can't reach the next episode right now.";
+  var MSG_NEXT_UNREACHED = "Can’t reach the next episode right now.";
   var MSG_OTHER_TAB = 'This is playing on a TV from another tab.';
   var MSG_MAYBE_TV = 'This may still be playing on a TV.';
   var LOST_LINES = {
@@ -202,17 +214,36 @@
     quiet: 'It’s back, but hasn’t said what it plays. If it does within 10 minutes, it carries on by itself.',
   };
   var NOTE_QUALITY = 'Original sends the picture as it is where the TV can play it, else converts it. Converted is smoother on weak Wi-Fi, up to 1080p. Changing quality restarts the picture where you are.';
+  /* What Automatic is, where it does not say what it plays. */
+  var AUTO_SIDE = 'Adjusts to your connection';
+  var NOTE_STORED = 'Original plays the file as stored, so the server does no conversion.';
+  var NOTE_STORED_LEVELLED = 'Original plays the picture as stored, and levels only the sound.';
   var NOTE_NO_ORIGINAL = 'Original isn’t available for this file.';
   /* Why the server offers no Original, by what it said, where it said. */
   var NOTES_WHY = {
     start_failed: 'Original didn’t start. Playing a converted copy.',
     dolby_vision: 'Its Dolby Vision picture can’t play in this browser.',
     browser_cannot_play: 'This browser can’t play its picture as it is.',
-    too_big_to_level: 'Too big to level the sound — turn off Reduce loud sounds for Original.',
+    too_big_to_level: 'Too big to level the sound: turn off Reduce loud sounds for Original.',
+    cannot_level: 'Its sound can’t be levelled as it is: turn off Reduce loud sounds for Original.',
     image_subtitles: 'Original isn’t available with these subtitles. Turn them off for Original.',
     subtitle_unreadable: 'These subtitles can’t be shown over the original picture. Turn them off for Original.',
     plex_converts: 'Plex converts this file, so Original isn’t available.',
   };
+  /* What the Original row says, by what the server said of it, where this browser cannot show its picture. */
+  var ROW_WHY = {
+    dolby_vision: 'Dolby Vision 5 · this browser can’t show it',
+    browser_cannot_play: 'This browser can’t show its picture',
+  };
+  /* The row's reason for a file nothing can play. */
+  var CANNOT_ROW = { unplayable_dolby_vision_5: 'dolby_vision' };
+  /* Why a start was not the original, where nothing fell back: the person has it in their own
+     hands, or it was never tried here, which its row says. */
+  var KEPT_WHY = {
+    too_big_to_level: 1, cannot_level: 1, image_subtitles: 1, subtitle_unreadable: 1, no_details: 1,
+    browser_cannot_play: 1, dolby_vision: 1,
+  };
+  var NOTE_NEITHER = 'The original didn’t play here, and neither did a converted copy.';
   /* What the quality menu says where no start of the title can play, by what the server said. */
   var NOTES_CANNOT = {
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play in this browser, and Plex can’t convert it.',
@@ -237,17 +268,16 @@
   var TV_BACK_MS = 30000;    // a TV whose play mediaman lost in a restart picks it up by itself within
   /* A TV that lets go of the title pauses it first, just before it says so. */
   var LET_GO_MS = 5000;
-  var MSG_NEXT_UNKNOWN = "Can't find the next episode right now.";
+  var MSG_NEXT_UNKNOWN = "Can’t find the next episode right now.";
   /* Start failures by the server's error code; `retry` is whether Try again can help. */
   var START_ERRORS = {
-    unreachable: { text: "Can't reach Plex right now.", retry: true },
+    unreachable: { text: "Can’t reach Plex right now.", retry: true },
     not_found: { text: 'No longer available.', retry: false },
-    not_set_up: { text: "Plex isn't set up yet.", retry: false },
+    not_set_up: { text: "Plex isn’t set up yet.", retry: false },
     too_many_streams: { text: 'You have too many videos playing. Close one and try again.', retry: true },
     rate_limited: { text: 'Too many tries. Wait a moment and try again.', retry: true },
-    unplayable: { text: "This file can't play here. Plex can't play this file.", retry: false },
-    /* Said as a card that offers another copy. */
-    unplayable_dolby_vision_5: { text: "This file can't play here", retry: false, copy: true },
+    /* Said by the card of another copy, for whatever the cause. */
+    unplayable: { retry: false },
   };
   /* Only a fault of the server's or of its answer is worth one more try. */
   var RETRY_STATUS = { 0: 1, 500: 1, 502: 1, 504: 1 };
@@ -261,6 +291,7 @@
   var rows;                  // the qualities its menu offers, best first
   var next;
   var nextUnknown;           // Plex could not say whether an episode follows
+  var nextPending;           // the page left what follows to be asked for apart
   var leaving;
   var backHref;
   var cameFrom;              // the page the history's last entry holds, when it opened the player
@@ -273,6 +304,9 @@
     rows = readJSON(el, 'data-qualities') || [];
     offered = null;
     cannotWhy = null;
+    originalWhy = null;
+    originalFailed = null;
+    copiedKind = null;
     leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
@@ -282,8 +316,16 @@
   }
 
   function readNext(el) {
+    var state = el.getAttribute('data-next-state');
     next = readJSON(el, 'data-next');
-    nextUnknown = el.getAttribute('data-next-state') === 'unknown';
+    nextPending = state === 'pending';
+    nextUnknown = state === 'unknown' || nextPending;
+  }
+
+  /* The player's page at `href` with what follows it: 'only' that, or 'later' without it. */
+  function withNext(href, part) {
+    var at = href.split('#')[0];
+    return at + (at.indexOf('?') < 0 ? '?' : '&') + 'next=' + part;
   }
 
   readPage(root);
@@ -298,9 +340,9 @@
     video.addEventListener(name, fn);
   }
 
-  function useVideo(next) {
+  function useVideo(incoming) {
     heard.forEach(function (h) { video.removeEventListener(h[0], h[1]); });
-    video = next;
+    video = incoming;
     heard.forEach(function (h) { video.addEventListener(h[0], h[1]); });
   }
 
@@ -446,6 +488,7 @@
   var audioGood = null;
   var given = null;          // the tracks it can be given and has, as its start said
   var tracks = null;         // the title's tracks and those that play, as the last start said (watch/tracks.js)
+  var signsOffFor = null;    // the title whose burned signs and songs Original turned off, for this play
   var askedTracks = null;    // the title whose kept choice and defaults were asked for
   var trackSwitch = null;    // a change of tracks on its way: {what, before, want}
   var trackHold = false;     // the picture is held for it: the play button stays as it was
@@ -469,8 +512,11 @@
   var streamChoice;          // those of the stream now loading or playing
   var playing;               // the quality the server says that stream has
   var streamPlayed;
+  var measured;              // whether a segment of the stream now loading came, so hls.js has measured the line
   var originalPlayed;
   var swapNotice;            // toast to show once the stream that takes over plays
+  var swapInfo = false;      // whether that toast only tells, where it is not an error
+  var leftSaid = false;      // whether this play was said to have left the original already
   var rolling;               // playback has moved since the last start, seek or stall
   var autoTop;               // the best quality Automatic may step up to
   var stalls;
@@ -484,8 +530,12 @@
   var missing;               // the numbers this stream has none for
   var missingInRow;
   var markers;               // the intro and the credits, as {kind, start_s, end_s, final}
-  var chapters;              // {title, start_s}, in order
+  var chapters;              // {title, start_s, end_s, has_thumb}, in order
   var chapterShown;          // the one the chapters button names
+  var thumbs;                // the picture of each chapter: {url}, {tries} meanwhile, or {none}
+  var thumbQueue;            // the numbers of the chapters whose picture is to be asked for
+  var thumbsBusy = 0;
+  var thumbsSeen = null;     // what watches the menu for rows that come into view
   var skipMarker;            // the marker the skip button now offers to skip, or null
   var skipCount = null;      // {from, n}: where in the marker its count began, and of how many seconds
   var autoSkip = false;      // the person skips intros and credits by themselves
@@ -516,6 +566,7 @@
     streamPlayed = false;
     originalPlayed = false;
     swapNotice = null;
+    leftSaid = false;
     stopRolling();
     autoTop = null;
     stalls = 0;
@@ -604,6 +655,11 @@
   function asked() { return override || wants(); }
   /* The choice as it plays: an Original the title is not offered in plays as Automatic. */
   function wants() { return quality === 'original' && offered === false ? 'auto' : quality; }
+  /* Whether this play adapts to the connection as Automatic does: the choice is Automatic, or an
+     Original that was refused or left for this play, which is not the choice stored. */
+  function adapts() {
+    return wants() === 'auto' || quality === 'original' && playing !== 'original' && !!(override || originalWhy);
+  }
   function isNew() { return good.quality !== quality || good.override !== override; }
   function mayRevert() { return isNew() && reverts < MAX_REVERTS; }
 
@@ -631,6 +687,20 @@
   /* A row in one line: "1080p · 8 Mbps". */
   function rowText(row) { return row.label + (row.detail ? ' · ' + row.detail : ''); }
 
+  /* Its name in the menu: where conversions share a height, which of them it is, best first. */
+  var STEP_NAMES = { 2: ['High', 'Low'], 3: ['High', 'Medium', 'Low'], 4: ['Best', 'High', 'Medium', 'Low'] };
+  function rowName(row) {
+    if (row.kind !== 'convert') return row.label;
+    var same = rows.filter(function (r) { return r.kind === 'convert' && r.label === row.label; });
+    var names = STEP_NAMES[same.length];
+    return names ? row.label + ' ' + names[same.indexOf(row)] : row.label;
+  }
+
+  /* Whether the Original listed is what plays as it is: nothing says it is converted or failed here. */
+  function playsAsStored() {
+    return !cannotWhy && !originalWhy && !leftSaid && offered !== false && rows.some(function (r) { return r.kind === 'original'; });
+  }
+
   function buildQualityMenu() {
     var hadFocus = els.qualityMenu.contains(document.activeElement);
     els.qualityMenu.textContent = '';
@@ -638,33 +708,68 @@
     var list = addList(els.qualityMenu);
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Quality');
-    // Nothing can play it, so no choice here could.
-    if (!cannotWhy) rows.forEach(function (row) {
-      var btn = menuRow(row.label, row.detail);
-      btn.setAttribute('data-quality', row.id);
+    rows.forEach(function (row) {
+      var why = row.kind === 'original' && ROW_WHY[cannotWhy ? CANNOT_ROW[cannotWhy] : originalWhy];
+      // Nothing can play it, so no choice here could: only the Original row stays, for why.
+      if (cannotWhy && !why) return;
+      var btn = menuRow(rowName(row), row.detail);
+      if (cannotWhy) btn.setAttribute('aria-disabled', 'true');
+      else btn.setAttribute('data-quality', row.id);
+      var direct = row.kind === 'original' && playsAsStored() && row.height;
+      if (why || direct) {
+        btn.classList.add('player-menu-item--two');
+        addSpan(btn.querySelector('.player-menu-main'), why ? 'player-menu-why' : 'player-menu-sub',
+          why || (levelled() ? 'Direct Stream · ' : 'Direct Play · ') +
+            (row.height >= 2160 ? '4K' : row.height >= 720 ? row.height + 'p' : 'SD') +
+            (row.picture ? ' ' + row.picture : '') + (levelled() ? ' · sound levelled' : ''));
+      }
       list.appendChild(btn);
     });
     if (cannotWhy) addNote(els.qualityMenu, NOTES_CANNOT[cannotWhy] || NOTES_CANNOT.unplayable);
     else if (away) addNote(els.qualityMenu, NOTE_QUALITY);
     else if (rows.length && !rows.some(function (r) { return r.kind === 'original'; })) addNote(els.qualityMenu, NOTES_WHY[originalWhy] || NOTE_NO_ORIGINAL);
+    else if (forcedBurned()) addNote(els.qualityMenu, 'Original turns off the ' + subtitleName(forcedBurned()) + ' subtitles.');
+    else if (KEPT_WHY[originalWhy] && NOTES_WHY[originalWhy] && !ROW_WHY[originalWhy]) addNote(els.qualityMenu, NOTES_WHY[originalWhy]);
+    else if (forcedLeft() && convertRows().length) {
+      addNote(els.qualityMenu, subtitleName(forcedLeft()) + ' subtitles are off with Original; turn them on for ' + convertRows()[0].label + '.');
+    } else if (playsAsStored()) addNote(els.qualityMenu, levelled() ? NOTE_STORED_LEVELLED : NOTE_STORED);
     if (showHref) addAutoplayRow();
     showQuality();
-    fadeEnds(list);
+    MM.tracks.fadeEnds(list);
     if (hadFocus) focusMenu(els.qualityMenu);
+  }
+
+  function subtitleTrack(id) {
+    return tracks && tracks.subtitle_tracks.filter(function (t) { return t.id === id; })[0] || null;
+  }
+
+  /* What the chooser calls a subtitle. */
+  function subtitleName(t) { return MM.tracks.describe({ subtitle: t.id, subtitle_tracks: [t] }).subtitle.short; }
+
+  /* Signs and songs burned into the picture, which alone keep the original from playing: picking
+     Original turns them off. */
+  function forcedBurned() {
+    var t = !away && originalWhy === 'image_subtitles' && tracks && subtitleTrack(tracks.subtitle);
+    return t && t.forced ? t : null;
+  }
+
+  /* The signs and songs of the language heard, off while the original plays: burned into the
+     picture, they would keep it from playing. */
+  function forcedLeft() {
+    if (away || playing !== 'original' || !tracks || tracks.subtitle) return null;
+    var heard = (tracks.audio_tracks.filter(function (t) { return t.id === tracks.audio; })[0] || {}).language;
+    return tracks.subtitle_tracks.filter(function (t) {
+      return t.forced && heard && t.language === heard && (tracks.text_subtitles || []).indexOf(t.id) < 0;
+    })[0] || null;
   }
 
   /* The part of a menu that scrolls. */
   function addList(menu) {
     var list = document.createElement('div');
     list.className = 'player-menu-list';
-    list.addEventListener('scroll', function () { fadeEnds(list); });
+    list.addEventListener('scroll', function () { MM.tracks.fadeEnds(list); });
     menu.appendChild(list);
     return list;
-  }
-
-  function fadeEnds(list) {
-    list.classList.toggle('has-more-above', list.scrollTop > 1);
-    list.classList.toggle('has-more-below', list.scrollTop + list.clientHeight < list.scrollHeight - 1);
   }
 
   function addAutoplayRow() {
@@ -723,7 +828,7 @@
     els.qualityMenu.querySelectorAll('[data-quality]').forEach(function (btn) {
       var id = btn.getAttribute('data-quality');
       btn.setAttribute('aria-checked', ticked && ticked.id === id ? 'true' : 'false');
-      if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : '';
+      if (id === 'auto') btn.querySelector('.player-menu-side').textContent = auto && now ? rowText(now) : AUTO_SIDE;
     });
     var res = now ? (now.height ? now.height + 'p' : now.label) : 'Automatic';
     var before = '';
@@ -734,6 +839,8 @@
       if (now.height) after = ' · ' + now.height + 'p';
     } else if (auto && now) before = 'Automatic · ';
     else if (now && now.label !== res) before = now.label + ' · ';
+    // Where heights share a size, the menu's row says which: so does the pill.
+    else if (now && rowName(now) !== now.label) res = rowName(now);
     else if (now) after = ' · ' + now.detail;
     // Nothing plays, so the pill names no quality.
     if (cannotWhy) { before = after = ''; res = 'Quality'; }
@@ -756,7 +863,10 @@
       keepFailure(originalFailed, false);
       originalFailed = offered = null;
     }
-    var same = !again && value === quality && !override;
+    var signsOff = value === 'original' && !!forcedBurned();
+    if (signsOff) signsOffFor = item.rating_key;
+    else if (value !== 'original') signsOffFor = null;
+    var same = !again && !signsOff && value === quality && !override;
     pressedPlay();
     /* Even the same one: a saved choice the server does not know may stand in its place. */
     setQuality(value);
@@ -767,6 +877,7 @@
     }
     reverts = 0;
     swapNotice = null;
+    leftSaid = false;
     override = null;
     stalls = 0;
     stopWatching();
@@ -793,7 +904,8 @@
     if (quality !== good.quality) {
       var stays = good.quality === 'original' && good.override || good.quality;
       var row = findRow(stays) || rowFor(good.override || good.quality);
-      swapNotice = "Couldn't change the quality." + (row ? ' Staying on ' + rowText(row) + '.' : '');
+      swapNotice = "Couldn’t change the quality." + (row ? ' Staying on ' + rowText(row) + '.' : '');
+      swapInfo = false;
       setQuality(good.quality);
     } else {
       /* A step of Automatic's own that failed is not tried again soon. */
@@ -802,14 +914,51 @@
     override = good.override;
   }
 
-  /* This browser cannot play the source as it is: the best conversion can. */
+  /* What Automatic would start on: its own first pick, or lower where the connection measured slower. */
+  function fallbackRow() {
+    var converts = convertRows();
+    var top = rowFor('auto');
+    // Before a segment loads hls.js only reports its starting guess.
+    var kbps = (hls && measured && hls.bandwidthEstimate || 0) / 1000;
+    if (!top || !kbps) return top;
+    var fits = converts.filter(function (r) { return r.bitrate_kbps <= kbps * 0.8; })[0] || converts[converts.length - 1];
+    return converts.indexOf(fits) > converts.indexOf(top) ? fits : top;
+  }
+
+  /* The original did not play here: say so once the converted stream plays. Only for this play. */
+  function saySwapped(label) {
+    leftSaid = true;
+    swapNotice = 'Original didn’t play on this browser. Playing ' + label;
+    swapInfo = true;
+    // Its row no longer says it plays as stored.
+    buildQualityMenu();
+  }
+
+  /* This browser cannot play the source as it is: what Automatic would choose can. */
   function leaveOriginal() {
-    var row = convertRows()[0];
+    var row = fallbackRow();
     if (!row) { fail(); return; }
     override = row.id;
+    autoTop = row.id;
     if (good.quality === 'original' && !good.override) good = choice();
-    swapNotice = "The original can't play here. Playing " + rowText(row) + ' instead.';
+    saySwapped(row.label);
+    // The converted stream gets a restart of its own before another copy is offered.
+    fatalRestartUsed = false;
     restartStream(true);
+  }
+
+  /* The server answered a start of the original with a converted stream. */
+  function keepServerFallback(data) {
+    var row = (data.qualities || []).filter(function (r) { return r.id === playing; })[0];
+    // Plex converting the file is no failure of this browser's: the menu says why.
+    if (data.original_why !== 'plex_converts') saySwapped(row ? row.label : playing);
+    // Listed, the original is asked for again at each restart: this play stays on what plays.
+    if ((data.qualities || []).some(function (r) { return r.kind === 'original'; })) {
+      override = playing;
+      autoTop = playing;
+      if (good.quality === 'original' && !good.override) good = choice();
+      streamChoice = choice();
+    }
   }
 
   /* What the server's answer to a start says about the qualities. */
@@ -824,8 +973,11 @@
       // Offered after it failed here, it plays only once picked.
       offered = !originalFailed && (data.qualities || []).some(function (r) { return r.kind === 'original'; });
       originalWhy = data.original_why || null;
+      if (quality === 'original' && !override && playing !== 'original' && originalWhy && !KEPT_WHY[originalWhy] && !leftSaid) {
+        keepServerFallback(data);
+      }
     }
-    if (asked() === 'auto' && wants() === 'auto') autoTop = playing;
+    if (!override && adapts()) autoTop = playing;
     var changed = data.qualities && data.qualities.length &&
       (JSON.stringify(data.qualities) !== JSON.stringify(rows) || why !== originalWhy);
     if (changed) rows = data.qualities;
@@ -865,7 +1017,7 @@
     if (noneSince !== null) noneSince = Date.now();
     stalled = true;
     if (lost || noneSince !== null) return;
-    if (wants() !== 'auto' || !countSlow()) watchWait();
+    if (!stepsDown() || !countSlow()) watchWait();
   }
 
   /* While the picture waits it is looked at every so often: a connection may be slow, or drop
@@ -888,6 +1040,9 @@
       if (waits()) loseLoads(h, 'segment');
     });
   }
+
+  /* Whether a slow connection moves what plays: Automatic's own step, or an original, which a conversion replaces. */
+  function stepsDown() { return adapts() || playing === 'original'; }
 
   /* Whether this sign of a slow connection, with the last, made for a step down. */
   function countSlow() {
@@ -912,7 +1067,13 @@
   /* One step, or further where the connection measured slower than that. One
      that has played nothing has measured nothing: half of what is left. */
   function stepDown() {
-    if (away || wants() !== 'auto' || starting || !streamId || airplayed()) return false;
+    if (away || !stepsDown() || starting || !streamId || airplayed()) return false;
+    // An original that cannot keep up is left for what Automatic would choose.
+    if (playing === 'original') {
+      if (!convertRows().length) return false;
+      leaveOriginal();
+      return true;
+    }
     var lower = lowerRows();
     if (!lower.length) return false;
     if (playedS - steppedUpAt <= UP_TRIAL_S) upAfter = Math.min(upAfter * 2, UP_AFTER_MAX_S);
@@ -925,7 +1086,7 @@
   }
 
   function maybeStepUp() {
-    if (away || wants() !== 'auto' || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
+    if (away || !adapts() || !autoTop || starting || swapping || menuOpen() || airplayed()) return;
     if (playedS - Math.max(steppedAt, stalledAt) < upAfter) return;
     if (duration() - video.currentTime < UP_LEFT_S) return;
     var converts = convertRows();
@@ -1028,6 +1189,7 @@
      frame stays under a message that the video can go on from. */
   var tryAgain = null;
   function showMessage(text, again, card) {
+    closeCopy();
     tryAgain = again;
     swapping = false;
     if (again !== tryLost && again !== playHere) releaseFrame();
@@ -1037,8 +1199,10 @@
     setLoading(false);
     hideWait();
     els.messageText.textContent = text;
+    // The card of another copy has its own words.
+    els.messageText.hidden = !!(card && card.copy);
     els.retry.hidden = !again || !!card;
-    els.messageLine.hidden = !card;
+    els.messageLine.hidden = !card || !!card.copy;
     els.messageLine.textContent = card ? card.line : '';
     /* A card that asks something is read to its end. */
     els.messageLine.classList.toggle('player-card-line--full', !!card);
@@ -1049,7 +1213,7 @@
       els.messageLine.appendChild(note);
     }
     els.messageBack.hidden = els.retry.parentNode.hidden = !!card;
-    els.messageActs.hidden = !card;
+    els.messageActs.hidden = !card || !!card.copy;
     els.messageActs.textContent = '';
     if (card) card.acts.forEach(addAct);
     els.retry.textContent = again === playHere || again === playAnyway ? 'Play here' : 'Try again';
@@ -1063,65 +1227,26 @@
     (card ? els.message : again ? els.retry : els.messageBack).focus();
   }
 
-  /* A Dolby Vision Profile 5 file: another copy is offered, or said to be on its way already.
-     *again* starts the title again, where the copy turns out to play. */
-  var copyOut = null;        // what asking for another copy last came to
-  var copyPlayAgain = null;
-  function offerCopy(again) {
-    var key = item.rating_key;
-    copyOut = null;
-    copyPlayAgain = again;
-    MM.anotherCopy.state(key).then(function (was) {
-      if (item.rating_key !== key) return;
-      showCopy(was.coming ? MM.anotherCopy.COMING : null, was.tried);
+  /* A file that cannot play here: the card of another copy, which offers it, or shows the steps of
+     the swap and what it came to, and asks the server as it goes. *again* starts the title
+     again, where the new copy is in. */
+  var copyCard = null;
+  function closeCopy() {
+    if (copyCard) copyCard.close();
+    copyCard = null;
+  }
+  function showCopy(reason, again) {
+    // The message is the card's frame, so that it is a message to every part of the player.
+    showMessage('', null, { copy: true, line: '', acts: [] });
+    copyCard = MM.anotherCopy.open(els.message, {
+      key: item.rating_key,
+      reason: reason,
+      bare: true,
+      failed: true,
+      onBack: goBack,
+      onPlay: function () { copyCard = null; again(); },
     });
   }
-
-  /* The card of another copy: offered, as a retry where one asked for never came, or what asking
-     for it came to. */
-  function showCopy(out, tried) {
-    copyOut = out;
-    if (out && out.playAgain) {
-      showMessage(out.title, null, { line: out.line, acts: [['Try playing again', function () { copyPlayAgain(); }], ['Back', goBack]] });
-    } else if (out && out.coming) {
-      showMessage(out.title, null, { line: out.line, acts: [['Open Downloads', openDownloads], ['Back', goBack]] });
-    } else if (!out || out.retry) {
-      showMessage(out ? out.title : START_ERRORS.unplayable_dolby_vision_5.text, null, {
-        line: out ? out.line : MM.anotherCopy.why('in this browser'),
-        note: out ? '' : MM.anotherCopy.NOTE,
-        acts: [[out || tried ? 'Try again' : 'Get another copy', askCopy], ['Back', goBack]],
-      });
-    } else {
-      showMessage(out.title, null, { line: out.line, acts: [['Back', goBack]] });
-    }
-  }
-
-  function askCopy(e) {
-    var key = item.rating_key;
-    var btn = e && e.currentTarget;
-    var label = btn && btn.textContent;
-    function restore() {
-      if (!btn) return;
-      btn.disabled = false;
-      btn.textContent = label;
-      btn.style.minWidth = '';
-    }
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    MM.anotherCopy.ask(key, item.title, function () {
-      if (!btn) return;
-      btn.style.minWidth = btn.offsetWidth + 'px';
-      // The card holds the focus while its button cannot.
-      els.message.focus();
-      btn.disabled = true;
-      btn.textContent = 'Asking…';
-    }, { deleted: !!(copyOut && copyOut.deleted), waits: restore }).then(function (out) {
-      if (out && item.rating_key === key) { showCopy(out); return; }
-      restore();
-      if (btn && btn.isConnected) btn.focus();
-    });
-  }
-
-  function openDownloads() { window.location.href = MM.anotherCopy.DOWNLOADS; }
 
   /* A choice of a message's, as [what it says, what it does]; the first stands out. */
   function addAct(act, n) {
@@ -1141,6 +1266,7 @@
 
   function hideMessage() {
     els.play.disabled = false;
+    closeCopy();
     if (!shown(els.message)) return;
     if (els.message.contains(document.activeElement)) focusControls();
     leave(els.message);
@@ -1200,10 +1326,10 @@
   /* Something went unanswered: a server that answers a light request is only slow. Neither
      is called where a drop was found meanwhile and is being tried again. */
   function ifReached(yes, no) {
-    var asked = Date.now();
+    var sentAt = Date.now();
     askLight(function (answered) {
       if (lost && (lost.over || lost.tryTimer !== null)) return;
-      if (!answered && bytesAt < asked) { no(); return; }
+      if (!answered && bytesAt < sentAt) { no(); return; }
       reached();
       yes();
     });
@@ -1245,7 +1371,8 @@
     lost.over = true;
     if (lost.gaveUp) lost.gaveUp();
     leaveNative();
-    showMessage(MSG_LOST, tryLost);
+    // Already up, it is not said again, nor does it take the focus.
+    if (!(lost.stuck && shown(els.message) && tryAgain === tryLost)) showMessage(lost.stuck ? MSG_STOPPED : MSG_LOST, tryLost);
     if (backRounds < BACK_ROUNDS) watchBack();
   }
 
@@ -1268,11 +1395,21 @@
     }, LIGHT_EVERY_MS);
   }
 
-  function goOnTrying() {
+  /* `quietly`: by itself, the card that the video stopped loading stays up until a load comes or
+     the person acts, as the server answering says nothing of the loads. */
+  function goOnTrying(quietly) {
     clearTimeout(lost.backTimer);
     lost.over = false;
     lost.wait = LOST_FIRST_MS;
     countLost();
+    if (quietly && lost.stuck) {
+      askAgain();
+      return;
+    }
+    if (lost.stuck) {
+      lost.stuck = false;
+      watchStuck();
+    }
     hideMessage();
     setLoading(video.ended || video.readyState < 3);
     askAgain();
@@ -1293,13 +1430,14 @@
     clearTimeout(lost.tryTimer);
     clearTimeout(lost.endTimer);
     clearTimeout(lost.backTimer);
+    clearTimeout(lost.stuckTimer);
     lost = null;
     showNotice();
   }
 
   function reached() {
     if (!lost) return;
-    if (lost.over) hideMessage();
+    if (lost.over || lost.stuck) hideMessage();
     if (lostLong()) {
       wantPlaying = false;
       video.pause();
@@ -1317,7 +1455,7 @@
     if (waitingSince === null) {
       return null;
     } else if (lost) {
-      if (!lost.over) text = NOTICE_LOST;
+      if (!lost.over && !lost.stuck) text = NOTICE_LOST;
       since = waitingSince;
       after = LOST_NOTICE_MS;
     } else if (noneSince !== null) {
@@ -1371,7 +1509,7 @@
   function cameBack() {
     if (!lost) return;
     if (lost.over && lostLong()) return;
-    if (lost.over) goOnTrying();
+    if (lost.over) goOnTrying(true);
     else tryUnattended();
   }
 
@@ -1433,7 +1571,9 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (!away) body.decodes = decodes();
-    if (!away && DRAWS_TEXT) body.text_subtitles = true;
+    if (!away && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
+    /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
+    if (!away && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
   }
 
@@ -1441,7 +1581,8 @@
   var DRAWS_TEXT = typeof local.addTextTrack === 'function' && typeof window.VTTCue === 'function';
 
   /* What this browser says it decodes of the video Plex can send as it is, less the sorts that
-     did not play here. hls.js passes HEVC on in MP4 alone. */
+     did not play here. hls.js makes MP4 of HEVC in MPEG-TS, so either plays where MP4 does; but
+     an Apple TV, given the stream itself over AirPlay, plays HEVC in MP4 alone. */
   var decodable = null;
   function decodes() {
     if (!decodable) {
@@ -1459,9 +1600,11 @@
         level = step[0];
         return false;
       });
+      var main = can(hevc('1.6.L120.90'));
       decodable = {
         h264_level: level,
-        hevc_mp4: can(hevc('1.6.L120.90')),
+        hevc_ts: main,
+        hevc_mp4: main,
         main10: can(hevc('2.4.L120.90')),
         uhd: can(hevc('2.4.L153.90')),
         hdr: high('(dynamic-range: high)') || high('(video-dynamic-range: high)'),
@@ -1470,6 +1613,7 @@
     }
     var out = { failed: keptFailures().map(function (entry) { return entry.split('@')[0]; }) };
     for (var name in decodable) out[name] = decodable[name];
+    if (local.webkitCurrentPlaybackTargetIsWireless) out.hevc_ts = false;
     return out;
   }
   function keptFailures() {
@@ -1510,14 +1654,14 @@
     function gaveUp() { starting = false; }
 
     var attempts = 0;
-    function attempt(tries) {
+    function tryStart(tries) {
       var mine = ++attempts;
       var dropped = function () { return gen !== generation || mine !== attempts; };
       var again = function () {
         starting = true;
         swapping = true;
         endHungStart();
-        attempt(tries);
+        tryStart(tries);
       };
       /* The connection that dropped has not come back, or the server hangs. */
       var unanswered = function () {
@@ -1557,6 +1701,7 @@
           reached();
           streamId = data.stream_id;
           streamChoice = choice();
+          if (body.decodes) toldTs = body.decodes.hevc_ts;
           takeQualities(data);
           takeTracks(data);
           takeDrawn(data);
@@ -1565,13 +1710,20 @@
           pickQueued();
           if (away) {
             if (data.markers) takeMarks(data);
+            nextThumb();
             loadAway(data);
             return;
           }
           takePreviews(data.previews);
           takeMarks(data);
+          nextThumb();
           if (aimS !== null) land();
           airplayUrl = data.airplay || null;
+          /* An AirPlay TV chosen while it started shows nothing drawn here, nor HEVC in MPEG-TS. */
+          if (((drawn && body.text_subtitles) || tvCannotPlay()) && local.webkitCurrentPlaybackTargetIsWireless) {
+            restartStream(true, pendingStart);
+            return;
+          }
           attach(data.playlist, pendingStart);
         })
         .catch(function (err) {
@@ -1585,7 +1737,7 @@
           reached();
           /* Asked for by itself, after the person asked another page. */
           if (status === 410 && code === 'replaced') { streamReplaced(); return; }
-          if (tries < 1 && RETRY_STATUS[status]) return attempt(tries + 1);
+          if (tries < 1 && RETRY_STATUS[status]) return tryStart(tries + 1);
           if (trackSwitch && trackSwitch.want && code !== 'track_unavailable') {
             /* Not for the tracks: the choice stays, for the next start, and the failure is said
                as any other. */
@@ -1601,16 +1753,19 @@
               tracks.subtitle = failed.before.subtitle;
             }
             swapNotice = MM.tracks.said(failed.what, trackState(), true);
+            swapInfo = false;
             chooser.changing(false);
-            return putBack(failed).then(function () { return attempt(tries); });
+            return putBack(failed).then(function () { if (!dropped()) return tryStart(tries); });
           }
-          var known = err && START_ERRORS[err.error];
+          /* A file Plex cannot play, for whatever cause, is told from the rest. */
+          var cannot = /^unplayable/.test(code || '');
+          var known = err && (START_ERRORS[err.error] || (cannot && START_ERRORS.unplayable));
           if (status === 422 && !known && quality !== 'auto' && !hasPlayed) {
             /* A saved choice the server does not know. It stays saved. */
             quality = 'auto';
             good = choice();
             showQuality();
-            return attempt(tries);
+            return tryStart(tries);
           }
           if (mayRevert() && (!known || known.retry)) {
             /* The old stream is already stopped. */
@@ -1619,15 +1774,14 @@
           }
           starting = false;
           queuedPick = null;
-          if (/^unplayable/.test(code || '')) {
+          if (cannot) {
             cannotWhy = code;
             buildQualityMenu();
-          }
-          if (known && known.copy) offerCopy(retry);
-          else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
+            showCopy(NOTES_CANNOT[code] || NOTES_CANNOT.unplayable, retry);
+          } else showMessage(known ? known.text : MSG_FAILED, known && !known.retry ? null : retry);
         });
     }
-    return attempt(0);
+    return tryStart(0);
   }
 
   var playlistUrl;
@@ -1673,6 +1827,12 @@
     return fromTicket() || (tvHeld === hls && !!local.webkitCurrentPlaybackTargetIsWireless);
   }
 
+  /* Whether what plays is an original of HEVC in MPEG-TS, which hls.js plays here and an Apple TV
+     does not. */
+  function tvCannotPlay() {
+    return !!copiedKind && /^hevc/.test(copiedKind) && !/-mp4$/.test(copiedKind);
+  }
+
   /* The TV reads the stream itself. */
   function holdForTv(h) {
     h.stopLoad();
@@ -1681,6 +1841,15 @@
     clearTimeout(tvHeldTimer);
     tvHeldTimer = setTimeout(function () { if (!fromTicket()) loadHere(h); }, TV_TAKES_MS);
     showControls();
+  }
+
+  /* What the last start told of HEVC in MPEG-TS, which an AirPlay TV does not play. An original
+     with levelled sound goes in MPEG-TS alone, so there the Original row says what the server
+     answered to that, and is asked again where AirPlay changed it. */
+  var toldTs = null;
+  function rowsStale() {
+    return toldTs !== null && toldTs !== decodes().hevc_ts && playing !== 'original' && levelled() &&
+      (!originalWhy || originalWhy === 'browser_cannot_play');
   }
 
   function letTvGo() {
@@ -1712,6 +1881,8 @@
     if (!hls) return;
     if (local.webkitCurrentPlaybackTargetIsWireless) {
       holdForTv(hls);
+      /* A new stream the TV plays: the subtitle drawn here burned in, and HEVC not in MPEG-TS. */
+      if ((drawn || tvCannotPlay() || rowsStale()) && !away) restartStream(true);
       return;
     }
     /* Back from the TV: hls.js plays it here again, where the TV got to. Safari may still name
@@ -1721,12 +1892,18 @@
       if (!away && airplayUrl && local.currentSrc.slice(-airplayUrl.length) === airplayUrl) restartStream(true);
       return;
     }
+    if (rowsStale() && !away) {
+      letTvGo();
+      restartStream(true);
+      return;
+    }
     loadHere(hls);
   });
 
   function attach(playlist, pos) {
     destroyHls();
     playlistUrl = playlist;
+    measured = false;
     var h = new Hls({
       enableWorker: false,
       startPosition: pos,
@@ -1759,6 +1936,7 @@
     });
     h.on(Hls.Events.FRAG_LOADED, function () {
       if (h !== hls) return;
+      measured = true;
       failsInRow = 0;
       bytesAt = Date.now();
       taken();
@@ -1789,6 +1967,33 @@
     h.stopLoad();
     /* A try for the playlist is a new hls.js. */
     waitOut(function () { if (id === streamId) loadAgain(hls, details); });
+    if (!lost.stuckTimer && !lost.over && !lost.stuck) watchStuck();
+  }
+
+  /* Once the picture has waited long enough, a server that answers while the video's loads fail
+     is no lost connection: the person is offered a way out, as the loads go on being tried. */
+  function watchStuck() {
+    var left = waitingSince === null ? STUCK_MS : waitingSince + STUCK_MS - Date.now();
+    clearTimeout(lost.stuckTimer);
+    lost.stuckTimer = setTimeout(lookStuck, Math.max(lost.stuckWait || 0, left));
+  }
+
+  function lookStuck() {
+    var mine = lost;
+    if (!mine || mine.over || mine.stuck) return;
+    if (waitingSince === null || Date.now() - waitingSince < STUCK_MS) { watchStuck(); return; }
+    askLight(function (answered) {
+      if (mine !== lost || lost.over) return;
+      if (!answered) {
+        /* A server that refuses at once would otherwise be asked again with no pause. */
+        lost.stuckWait = Math.min((lost.stuckWait || LOST_FIRST_MS / 2) * 2, LOST_MAX_MS);
+        watchStuck();
+        return;
+      }
+      lost.stuck = true;
+      leaveNative();
+      showMessage(MSG_STOPPED, tryLost);
+    });
   }
 
   /* hls.js empties the video and fills it again, but says nothing of its place or of play. */
@@ -1872,7 +2077,7 @@
     swapping = true;         // a press starts nothing from this place meanwhile
     hideMessage();
     setLoading(true);
-    (known === true ? Promise.resolve(null) : fetchPage(window.location.href))
+    (known === true ? Promise.resolve(null) : fetchPage(withNext(window.location.href, 'later')))
       .then(function (page) {
         var el = page && page.getElementById('player');
         var place = el ? parseFloat(el.getAttribute('data-place-s')) : NaN;
@@ -1941,7 +2146,7 @@
       ifReached(function () {
         if (h !== hls) return;
         /* Also how a connection too slow to start at all shows. */
-        if (wants() === 'auto' && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
+        if (stepsDown() && data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT && countSlow()) return;
         if (data.fatal) fatalError(data);
       }, function () {
         if (h === hls) loseLoads(h, data.details);
@@ -1968,8 +2173,8 @@
       return;
     }
     /* Nothing above can play where the lowest step of Automatic's could not. */
-    var lost = wants() === 'auto' && !streamPlayed && !lowerRows().length;
-    if (mayRevert() && !lost) {
+    var noWayDown = adapts() && !streamPlayed && !lowerRows().length;
+    if (mayRevert() && !noWayDown) {
       revertQuality();
       restartStream(true);
       return;
@@ -1987,6 +2192,12 @@
       return;
     }
     if (playing === 'original') { leaveOriginal(); return; }
+    // The original was left for a converted stream that never played and was not just too slow: another copy is the way on.
+    if (leftSaid && !streamPlayed && !/TimeOut$/.test(data.details || '')) {
+      release();
+      showCopy(NOTE_NEITHER, retry);
+      return;
+    }
     fail();
   }
 
@@ -2225,7 +2436,7 @@
       return;
     }
     if (!byButton && upnextOpen()) return;
-    if (swapping) {
+    if (swapping || (!hasPlayed && video.paused && !video.ended && root.classList.contains('is-loading'))) {
       /* No video to pause yet: the new stream starts the way this leaves it. */
       wantPlaying = !wantPlaying;
       if (holding) holding.pressed = true;
@@ -2393,7 +2604,9 @@
       unstopped.forEach(function (old) { if (old.key === item.rating_key) old.body = null; });
     }
     if (swapNotice) {
-      if (window.UIFeedback) window.UIFeedback.error(swapNotice);
+      var said = window.UIFeedback && window.UIFeedback.toast(swapNotice, { variant: swapInfo ? 'info' : 'error' });
+      // A notice that only tells stands over the controls, where the picture is not covered.
+      if (said && swapInfo) said.classList.add('player-notice');
       swapNotice = null;
     }
     if (trackNotice) {
@@ -2439,14 +2652,16 @@
   });
   onVideo('seeking', function () {
     /* A jump from where it played; hls.js only nudges. */
-    if (lastTime !== null && Math.abs(video.currentTime - lastTime) > 2) noteActivity();
+    var jumped = lastTime !== null && Math.abs(video.currentTime - lastTime) > 2;
+    if (jumped) noteActivity();
     lastTime = null;
     stopRolling();
     /* What is wanted now may not be what was refused. */
     noneSince = null;
     showNotice();
-    /* A message over a video that can be played is about its end. */
-    if (streamId && !starting) {
+    /* A message over a video that can be played is about its end; a nudge over a stalled one is
+       not the person's, and leaves the card that the video stopped loading up. */
+    if (streamId && !starting && !(lost && lost.stuck && !jumped)) {
       if (lost && lost.over) {
         lost.at = Date.now();
         goOnTrying();
@@ -2534,7 +2749,7 @@
     showSkip();
     offerNextAtCredits();
     var chapter = showChapter(pos);
-    els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapter.title : ''));
+    els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapterLabel(chapter) : ''));
 
     var end = 0;
     var b = video.buffered;
@@ -2561,6 +2776,8 @@
     }
     drawMarks();
     render();
+    // The credits are what the countdown to what follows hangs on: if it is still unknown, ask again.
+    if (nextPending) askNext();
   }
 
   function addMark(className, fromS, toS) {
@@ -2583,13 +2800,27 @@
       addMark('player-band' + (px(m.start_s) < BAND_CUT_PX ? ' is-first' : '') + (px(d - m.end_s) < BAND_CUT_PX ? ' is-last' : ''),
         m.start_s, m.end_s);
     });
+    var edges = [];
+    markers.forEach(function (m) { edges.push(px(m.start_s), px(m.end_s)); });
     var last = 0;
+    var mask = '#000 0';
     chapters.forEach(function (c) {
-      var x = px(c.start_s);
+      var at = px(c.start_s);
+      var x = at;
+      var near = GAP_APART_PX;
+      edges.forEach(function (e) {
+        if (Math.abs(e - at) >= near) return;
+        near = Math.abs(e - at);
+        x = e;
+      });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
-      addMark('player-gap', c.start_s);
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
     });
+    /* Cut out of each layer of the bar, so that what is behind shows through on both sides of the thumb. */
+    var track = els.marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
   }
   window.addEventListener('resize', drawMarks);
   onVideo('durationchange', drawMarks);
@@ -2599,21 +2830,165 @@
     return list.filter(function (x) { return x.start_s <= t; }).pop();
   }
 
+  /* A chapter Plex named only by its number says where it stands among them. */
+  function chapterLabel(c) {
+    return /^Chapter \d+$/.test(c.title) ? c.title + ' of ' + chapters.length : c.title;
+  }
+
   function markerAt(t) {
     var m = startedBy(markers, t);
     return m && t < m.end_s - 1 ? m : null;
   }
 
+  /* Each chapter a row: its picture, or a tile with its number until one comes, its title and
+     where it starts. The rows' classes are their own, not the player's. */
   function buildChapters() {
     chapterShown = null;
     els.chapters.hidden = !chapters.length;
     els.chapterMenu.textContent = '';
+    Object.keys(thumbs || {}).forEach(function (n) { if (thumbs[n].url) URL.revokeObjectURL(thumbs[n].url); });
+    thumbs = {};
+    thumbQueue = [];
+    thumbsBusy = 0;
+    if (thumbsSeen) thumbsSeen.disconnect();
+    thumbsSeen = null;
+    addTitle(els.chapterMenu, 'Chapters');
     var list = addList(els.chapterMenu);
+    list.classList.add('chapter-list');
     chapters.forEach(function (c, i) {
-      var btn = menuRow(c.title, fmt(c.start_s));
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chapter-row';
+      btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('data-chapter', String(i));
+      var pic = document.createElement('span');
+      pic.className = 'chapter-thumb';
+      pic.setAttribute('data-n', String(i + 1));
+      var img = document.createElement('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.hidden = true;
+      img.addEventListener('load', function () { img.classList.add('is-loaded'); });
+      pic.appendChild(img);
+      btn.appendChild(pic);
+      var text = document.createElement('span');
+      text.className = 'chapter-text';
+      addSpan(text, 'chapter-title', c.title);
+      addSpan(text, 'chapter-time', fmt(c.start_s));
+      btn.appendChild(text);
       list.appendChild(btn);
     });
+  }
+
+  /* The menu opens on the chapter that plays, in the middle of the list where it can be; the rows
+     from the first in view rise one after another. Their pictures are asked for as they show. */
+  function openChapters() {
+    var list = els.chapterMenu.querySelector('.chapter-list');
+    var rowsOf = els.chapterMenu.querySelectorAll('[data-chapter]');
+    var at = rowsOf[chapters.indexOf(showChapter(position()))];
+    if (at && list.clientHeight) list.scrollTop = chapterScroll(list, rowsOf, at);
+    var first = -1;
+    rowsOf.forEach(function (row, i) {
+      if (first < 0 && row.offsetTop + row.offsetHeight > list.scrollTop) first = i;
+      row.style.setProperty('--i', String(first < 0 ? 0 : Math.min(8, i - first)));
+    });
+    if (thumbsSeen) return;
+    if (!window.IntersectionObserver) {
+      rowsOf.forEach(function (row) { wantThumb(+row.getAttribute('data-chapter')); });
+      return;
+    }
+    thumbsSeen = new window.IntersectionObserver(function (seen) {
+      seen.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        thumbsSeen.unobserve(entry.target);
+        wantThumb(+entry.target.getAttribute('data-chapter'));
+      });
+    }, { root: list, rootMargin: '120px 0px' });
+    rowsOf.forEach(function (row) { thumbsSeen.observe(row); });
+  }
+
+  /* Near the middle of the list for the chapter that plays, clear of the fades at the list's ends,
+     with only the foot of the row above under the top one, never the first line of a row; else
+     on the top edge of a row. */
+  var CHAPTER_FADE_PX = 28;  /* .player-menu-list's fade at an end with more */
+  function chapterScroll(list, rowsOf, at) {
+    var middle = at.offsetTop - (list.clientHeight - at.offsetHeight) / 2;
+    var end = list.scrollHeight - list.clientHeight;
+    var near = function (ys) {
+      return ys.reduce(function (top, y) { return top === null || Math.abs(y - middle) < Math.abs(top - middle) ? y : top; }, null);
+    };
+    var tops = Array.prototype.map.call(rowsOf, function (row, i) { return i ? row.offsetTop : 0; });
+    var fadesATop = function (y) {
+      return y > 1 && tops.some(function (t) { return t > y - CHAPTER_FADE_PX && t < y + CHAPTER_FADE_PX; });
+    };
+    var clear = function (y) {
+      var from = y > 1 ? y + CHAPTER_FADE_PX : y;
+      var to = y + list.clientHeight - (y < end - 1 ? CHAPTER_FADE_PX : 0);
+      return at.offsetTop >= from && at.offsetTop + at.offsetHeight <= to && !fadesATop(y);
+    };
+    var tails = tops.map(function (t) { return Math.max(0, t - CHAPTER_FADE_PX); }).concat([Math.max(0, end)]);
+    var top = near(tails.filter(function (y) { return y <= end && clear(y); }));
+    if (top === null) {
+      top = near(tops.filter(function (y) { return y <= end && y <= at.offsetTop && y + list.clientHeight >= at.offsetTop + at.offsetHeight; }));
+    }
+    return top === null ? Math.max(0, middle) : top;
+  }
+
+  function wantThumb(n) {
+    if (thumbs[n]) return;
+    thumbs[n] = { tries: 0, own: !!chapters[n].has_thumb };
+    thumbQueue.push(n);
+    nextThumb();
+  }
+
+  /* The chapter's own picture; where it has none, the bar's frame of its start; else nothing. */
+  function thumbUrl(n) {
+    var base = '/api/watch/stream/' + encodeURIComponent(streamId) + '/';
+    if (thumbs[n].own) return base + 'chapter/' + n + '.jpg';
+    if (!previews) return null;
+    return base + 'preview/' + Math.min(previews.count - 1, Math.floor(chapters[n].start_s / previews.interval_s));
+  }
+
+  /* While the stream starts again they wait for the new one. */
+  function nextThumb() {
+    if (!streamId) return;
+    while (thumbsBusy < THUMBS_AT_ONCE && thumbQueue.length) loadThumb(thumbQueue.shift());
+  }
+
+  function loadThumb(n) {
+    var url = thumbUrl(n);
+    if (!url) { thumbs[n] = { none: true }; return; }
+    var mine = thumbs;
+    var from = streamId;
+    thumbsBusy++;
+    fetch(url, { credentials: 'same-origin' })
+      .then(function (resp) {
+        if (mine !== thumbs) return;
+        if (resp.ok) return resp.blob().then(function (blob) { if (mine === thumbs) putThumb(n, URL.createObjectURL(blob)); });
+        if (resp.status === 429) throw new Error('busy');
+        // Of a stream that has ended: asked of the one that follows.
+        if (from !== streamId) thumbQueue.unshift(n);
+        // Not there: the frame of the bar, then the tile.
+        else if (thumbs[n].own) { thumbs[n].own = false; thumbQueue.unshift(n); } else thumbs[n] = { none: true };
+      })
+      .catch(function () {
+        if (mine !== thumbs || ++thumbs[n].tries >= THUMB_TRIES) { if (mine === thumbs) thumbs[n] = { none: true }; return; }
+        setTimeout(function () { if (mine === thumbs) { thumbQueue.push(n); nextThumb(); } }, THUMB_RETRY_MS);
+      })
+      .then(function () {
+        if (mine !== thumbs) return;
+        thumbsBusy--;
+        nextThumb();
+      });
+  }
+
+  function putThumb(n, url) {
+    thumbs[n] = { url: url };
+    var row = els.chapterMenu.querySelector('[data-chapter="' + n + '"]');
+    var img = row && row.querySelector('img');
+    if (!img) return;
+    img.src = url;
+    img.hidden = false;
   }
 
   /* Name the chapter at `t` on its button and tick it in its menu. */
@@ -2621,8 +2996,8 @@
     var c = startedBy(chapters, t) || chapters[0];
     if (!c || c === chapterShown) return c;
     chapterShown = c;
-    els.chapterName.textContent = c.title;
-    setName(els.chapterBtn, 'Chapters: ' + c.title);
+    els.chapterName.textContent = chapterLabel(c);
+    setName(els.chapterBtn, 'Chapters: ' + chapterLabel(c));
     var at = String(chapters.indexOf(c));
     els.chapterMenu.querySelectorAll('[data-chapter]').forEach(function (btn) {
       btn.setAttribute('aria-checked', btn.getAttribute('data-chapter') === at ? 'true' : 'false');
@@ -2807,7 +3182,7 @@
     els.seekHover.hidden = !marked;
     var chapter = startedBy(chapters, t);
     var marker = markerAt(t);
-    els.bubbleTitle.textContent = chapter ? chapter.title : '';
+    els.bubbleTitle.textContent = chapter ? chapterLabel(chapter) : '';
     els.bubbleTitle.hidden = !chapter;
     els.bubbleTime.textContent = fmt(t) + (marker ? ' · ' + MARKER_NAMES[marker.kind] : '');
     wantFrame(t);
@@ -2824,7 +3199,7 @@
     var room = half - els.bubbleText.offsetWidth / 2;
     var ahead = Math.max(-room, Math.min(room, frac * rect.width - x));
     els.bubbleText.style.transform = 'translateX(' + Math.round(ahead) + 'px)';
-    els.seekHover.style.left = frac * 100 + '%';
+    els.seekHover.style.width = frac * 100 + '%';
   }
 
   function hideBubble() {
@@ -3051,6 +3426,14 @@
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
   }
+  /* A menu that opens up from its control, near the left of a narrow window, would open past
+     it: it is moved in, as far as it must. */
+  function keepInside(menu) {
+    menu.style.marginRight = '';
+    if (!window.getComputedStyle || window.getComputedStyle(menu).position !== 'absolute') return;
+    var left = menu.getBoundingClientRect().left;
+    if (left < MENU_EDGE) menu.style.marginRight = (left - MENU_EDGE) + 'px';
+  }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }
 
@@ -3061,7 +3444,7 @@
 
   /* Arrow keys, Home and End move between the items of the open menu. */
   function moveInMenu(key) {
-    var items = openTrigger().parentNode.querySelectorAll('.player-menu-item');
+    var items = openTrigger().parentNode.querySelectorAll('.player-menu-item, .chapter-row');
     var at = Array.prototype.indexOf.call(items, document.activeElement);
     var to;
     if (key === 'Home') to = 0;
@@ -3083,14 +3466,132 @@
     document.documentElement.classList.toggle('has-player-keep-open', !!trigger.closest('.player-keep'));
     var menu = trigger.parentNode.querySelector('.player-menu');
     show(menu);
+    keepInside(menu);
+    if (menu === els.chapterMenu) openChapters();
     focusMenu(menu);
     var list = menu.querySelector('.player-menu-list');
-    if (list) fadeEnds(list);
+    if (list) MM.tracks.fadeEnds(list);
     showControls();
   });
   document.addEventListener('click', function (e) {
     if (!e.target.closest || !e.target.closest('.player-menu-wrap')) closeMenus();
   });
+
+  /* A window that narrows, or a phone that turns, moves the open menu's edge: it is kept inside. */
+  function keepOpenInside() {
+    var opened = openTrigger();
+    if (opened) keepInside(opened.parentNode.querySelector('.player-menu'));
+    var boxes = chooser && chooser.isOpen() ? root.querySelectorAll('.player-av') : [];
+    if (!boxes.length) return;
+    var box = boxes[boxes.length - 1];
+    if (box.getClientRects().length) { keepInside(box); return; }
+    /* A phone turned to where its control is shown in the other bar: the sheet, in the bar that
+       is out of sight now, closes, and the focus goes to the control that is seen. */
+    var lostFocus = box.contains(document.activeElement) || document.activeElement === document.body;
+    chooser.close(false);
+    var seen = Array.prototype.filter.call(root.querySelectorAll('[data-av-btn]'), function (b) { return b.getClientRects().length > 0; })[0];
+    if (seen && lostFocus) seen.focus();
+  }
+  window.addEventListener('resize', keepOpenInside);
+  window.addEventListener('orientationchange', keepOpenInside);
+
+  /* ---- toasts clear of what is open ------------------------------------ */
+
+  /* Each layout leaves room for a toast beside an open menu, the chooser and the shortcuts; a toast
+     whose words run to more lines than that room holds takes from the open box as much height as
+     it needs, measured, and the box scrolls. With too little left even so, the toasts wait for it
+     to close. A box gives back what it gave only once closed, so that it does not jump as toasts go. */
+  var TOAST_GAP_PX = 8;
+  var BOX_LEAST_PX = 120;
+  var BOX_WATCH = '.player-menu, .player-av, [data-keys]';
+  var TOAST_WATCH = '#ui-toast-host, .ui-toast, ' + BOX_WATCH;
+  var clearPending = false;
+  /* A box or a toast sliding in is measured where it is on its way, so again where it comes to
+     rest: when its slide ends, and after the longest slide, where none ran or its end was unheard. */
+  var SETTLED_MS = 400;
+  var toastsAndBoxes = [];
+
+  function openBoxes() {
+    return Array.prototype.filter.call(root.querySelectorAll(BOX_WATCH), function (b) {
+      return !b.hidden && !b.classList.contains('is-leaving') && b.getClientRects().length > 0;
+    });
+  }
+
+  function clearOfToasts(anew) {
+    clearPending = false;
+    var boxes = openBoxes();
+    root.querySelectorAll('[data-toast-room]').forEach(function (b) {
+      if (!anew && boxes.indexOf(b) >= 0) return;
+      b.style.maxHeight = '';
+      b.removeAttribute('data-toast-room');
+    });
+    var host = document.getElementById('ui-toast-host');
+    if (!host) return;
+    /* A held toast keeps its place, so it is measured as if shown. */
+    var toasts = Array.prototype.filter.call(host.children, function (t) {
+      return !t.classList.contains('is-leaving') && t.getClientRects().length > 0;
+    });
+    var seen = boxes.concat(toasts);
+    if (seen.some(function (n) { return toastsAndBoxes.indexOf(n) < 0; })) setTimeout(clearSoon, SETTLED_MS);
+    toastsAndBoxes = seen;
+    var toastBoxes = toasts.map(function (t) { return t.getBoundingClientRect(); });
+    /* Hidden, a toast's time stops: it is seen whole once the box closes. */
+    window.UIFeedback.hold(toastBoxes.length > 0 && roomForToasts(boxes, toastBoxes));
+  }
+
+  /* Each box shrinks clear of the toasts where it can; whether one is still under them. */
+  function roomForToasts(boxes, toastBoxes) {
+    var top = Math.min.apply(null, toastBoxes.map(function (r) { return r.top; }));
+    var bottom = Math.max.apply(null, toastBoxes.map(function (r) { return r.bottom; })) + TOAST_GAP_PX;
+    var left = Math.min.apply(null, toastBoxes.map(function (r) { return r.left; }));
+    var right = Math.max.apply(null, toastBoxes.map(function (r) { return r.right; }));
+    var over = function (r) {
+      return r.left < right && r.right > left && r.top < bottom && r.bottom > top ? bottom - r.top : 0;
+    };
+    return boxes.filter(function (b) {
+      /* A box held in the middle shrinks from both ends: a few steps take it clear. */
+      for (var step = 0; step < 6; step++) {
+        var r = b.getBoundingClientRect();
+        var by = over(r);
+        if (!by) return false;
+        if (r.height - by < BOX_LEAST_PX) break;
+        b.style.maxHeight = (r.height - by) + 'px';
+        b.setAttribute('data-toast-room', '');
+      }
+      return over(b.getBoundingClientRect()) > 0;
+    }).length > 0;
+  }
+
+  function clearSoon() {
+    if (clearPending) return;
+    clearPending = true;
+    window.requestAnimationFrame(function () { clearOfToasts(false); });
+  }
+
+  function settled(e) {
+    if (e.target.matches && e.target.matches(BOX_WATCH)) clearSoon();
+  }
+  root.addEventListener('animationend', settled);
+  root.addEventListener('transitionend', settled);
+
+  /* The page says what stands over the controls, as a class on html, for the toasts' places. */
+  function markOpenBoxes() {
+    var html = document.documentElement;
+    html.classList.toggle('player-menu-open', !!root.querySelector('.player-menu--up:not([hidden]), [data-keys]:not([hidden])'));
+    html.classList.toggle('player-av-open', !!root.querySelector('.player-av:not(.is-leaving)'));
+  }
+
+  if (window.MutationObserver) {
+    new window.MutationObserver(function (seen) {
+      markOpenBoxes();
+      if (seen.some(function (m) {
+        return m.target.closest(TOAST_WATCH) || Array.prototype.some.call(m.addedNodes, function (n) {
+          return n.nodeType === 1 && n.matches(TOAST_WATCH);
+        });
+      })) clearSoon();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  }
+  window.addEventListener('resize', function () { clearOfToasts(true); });
 
   /* ---- keep ----------------------------------------------------------- */
 
@@ -3121,7 +3622,7 @@
         if (window.UIFeedback) window.UIFeedback.toast('Keep undone' + (keepTitle ? ' for ' + keepTitle : '') + '.', { variant: 'info' });
       }).catch(function (err) {
         undoing = false;
-        var msg = MM.api.messageOf(err, 'Could not undo. It stays kept for ' + days + ' days.');
+        var msg = MM.api.messageOf(err, 'Couldn’t undo. It stays kept for ' + days + ' days.');
         if (window.UIFeedback) window.UIFeedback.error(msg);
       });
     };
@@ -3158,7 +3659,7 @@
           .catch(function (err) {
             keeping = false;
             keepTrigger.setAttribute('aria-busy', 'false');
-            var msg = MM.api.messageOf(err, "Couldn't keep this. Try again.");
+            var msg = MM.api.messageOf(err, "Couldn’t keep this. Try again.");
             if (window.UIFeedback) window.UIFeedback.error(msg);
           });
       });
@@ -3399,6 +3900,17 @@
       if (e.target === els.seek || (tag === 'INPUT' && !focusByPointer) || noVolume()) return;
       e.preventDefault();
       stepVolume(e.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
+    } else if (e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      if (!e.repeat) togglePlay(false);
+    } else if (e.key === 'c' || e.key === 'C') {
+      var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
+        return wrap && wrap.querySelector('[data-av-btn]');
+      }).filter(function (b) { return b && b.getClientRects().length; })[0];
+      if (!tracksBtn) return;
+      e.preventDefault();
+      // As a press from the keys: the chooser takes the focus to the track that plays.
+      tracksBtn.click();
     } else if (e.key === 'm' || e.key === 'M') {
       if (noVolume()) return;
       e.preventDefault();
@@ -3505,15 +4017,11 @@
     var gen = generation;
     hideMessage();
     setLoading(true);
-    fetchPage(window.location.href)
+    fetchPage(withNext(window.location.href, 'only'))
       .then(function (page) {
         if (gen !== generation || mine !== nextAsked) return;
         reached();
-        var el = page.getElementById('player');
-        readNext(el);
-        fillSlot(el, 'next');
-        fillSlot(el, 'upnext');
-        setupNext();
+        takeNext(page.getElementById('player'));
       })
       .catch(function (err) {
         return err.lost; // Otherwise still unknown.
@@ -3539,6 +4047,53 @@
       });
   }
 
+  /* What follows, asked for apart from the page that left it pending. A dropped request is asked
+     again after a short wait; unanswered for good, it stays unknown, and the end asks again. */
+  var NEXT_RETRY_MS = [2000, 8000];
+  var nextRetry;
+  var nextAsking = null;     // the title whose next is being asked for
+  var nextAgain = false;     // asked for once more meanwhile: a drop of that request asks again at once
+
+  function askNext(tried) {
+    var key = item.rating_key;
+    if (!nextPending) return;
+    if (nextAsking === key) { nextAgain = true; return; }
+    clearTimeout(nextRetry);
+    var mine = ++nextAsked;
+    nextAsking = key;
+    nextAgain = false;
+    var done = function () {
+      var again = nextAsking === key && nextAgain;
+      if (nextAsking === key) nextAsking = null;
+      nextAgain = false;
+      return again;
+    };
+    fetchPage(withNext(window.location.href, 'only'))
+      .then(function (page) {
+        done();
+        if (mine !== nextAsked || item.rating_key !== key) return;
+        takeNext(page.getElementById('player'));
+      })
+      .catch(function () {
+        var again = done();
+        if (mine !== nextAsked || item.rating_key !== key) return;
+        var n = tried || 0;
+        if (again) { askNext(n); return; }
+        if (n >= NEXT_RETRY_MS.length) return;
+        nextRetry = setTimeout(function () {
+          if (mine === nextAsked && item.rating_key === key) askNext(n + 1);
+        }, NEXT_RETRY_MS[n]);
+      });
+  }
+
+  function takeNext(el) {
+    readNext(el);
+    fillSlot(el, 'next');
+    fillSlot(el, 'upnext');
+    setupNext();
+    onMediaAction('nexttrack', next ? function () { goNext(false); } : null);
+  }
+
   function fillSlot(el, name) {
     var slot = q('[data-slot="' + name + '"]');
     var from = el.querySelector('[data-slot="' + name + '"]');
@@ -3548,6 +4103,16 @@
     slot.textContent = '';
     while (from && from.firstChild) slot.appendChild(from.firstChild);
     if (hadFocus) (slot.querySelector('a') || els.play).focus();
+    swellPills(slot);
+  }
+
+  /* Each pill of the controls swells round the pointer, as the remote's do (core/swell.js). Their
+     glass fades with the controls (_player.css), and nothing of it keeps them up. */
+  function swellPills(scope) {
+    if (!MM.swell) return;
+    scope.querySelectorAll('.player-chrome .player-pill').forEach(function (pill) {
+      MM.swell.attach(pill, { skin: '::before' });
+    });
   }
 
   /* Play the next episode here, or open its page when that cannot be done.
@@ -3579,7 +4144,7 @@
     askPage();
 
     function askPage() {
-      Promise.all([fetchPage(href), stopped])
+      Promise.all([fetchPage(withNext(href, 'later')), stopped])
         .then(function (done) {
           if (gen !== generation) return;
           reached();
@@ -3659,6 +4224,7 @@
     buildQualityMenu();
     drawMarks();
     render();
+    askNext();
   }
 
   /* What the system's own media controls call the video, and what their buttons do here. */
@@ -3676,7 +4242,7 @@
 
   /* An episode shows its show's poster. */
   function posterSrc() {
-    var key = showHref ? showHref.split('?')[0].split('/').pop() : item.rating_key;
+    var key = item.show_key || item.rating_key;
     return '/api/poster/' + encodeURIComponent(key);
   }
 
@@ -3689,7 +4255,15 @@
   function playingNow() { return swapping ? wantPlaying : !(video.paused || video.ended); }
 
   onMediaAction('play', function () { if (!playingNow()) togglePlay(true); });
-  onMediaAction('pause', function () { if (playingNow()) togglePlay(true); });
+  onMediaAction('pause', function () {
+    /* The system's Pause, as when another app takes the sound, is no answer to a card. */
+    if (shown(els.message)) {
+      wantPlaying = false;
+      video.pause();
+    } else if (playingNow()) {
+      togglePlay(true);
+    }
+  });
   onMediaAction('seekbackward', function (d) { skip(-((d && d.seekOffset) || SKIP_S)); });
   onMediaAction('seekforward', function (d) { skip((d && d.seekOffset) || SKIP_S); });
   onMediaAction('seekto', function (d) {
@@ -4042,9 +4616,9 @@
 
   function askInCredits() {
     var mine = question;
-    var asked = ratingAsked;
+    var askedAt = ratingAsked;
     askOnce(saveProgress(), function () { return !switching && inCredits(position()); }).then(function (held) {
-      if (!held || mine !== question || mine.put || asked !== ratingAsked) return;
+      if (!held || mine !== question || mine.put || askedAt !== ratingAsked) return;
       if (inCredits(position()) && !switching && !video.ended && !cannotBeSeen() && roomForRating()) showRating(held, null);
     });
   }
@@ -4111,9 +4685,9 @@
 
   /* Where the card has no names by its thumbs it says the one given. */
   function showLevel(level) {
-    var given = MM.ratings.LEVELS.filter(function (l) { return l.level === level; })[0];
-    els.rateLevel.textContent = given ? given.name : '';
-    els.rate.classList.toggle('is-rated', !!given);
+    var named = MM.ratings.LEVELS.filter(function (l) { return l.level === level; })[0];
+    els.rateLevel.textContent = named ? named.name : '';
+    els.rate.classList.toggle('is-rated', !!named);
   }
 
   /* Over the skip button where large text makes the two meet. */
@@ -4206,9 +4780,9 @@
   els.rate.addEventListener('pointerdown', function () { question.aloneS = 0; });
 
   function moveInRating(by) {
-    var thumbs = els.rateSet.querySelectorAll('button');
-    var at = Array.prototype.indexOf.call(thumbs, document.activeElement);
-    thumbs[at < 0 ? (by < 0 ? thumbs.length - 1 : 0) : (at + by + thumbs.length) % thumbs.length].focus();
+    var buttons = els.rateSet.querySelectorAll('button');
+    var at = Array.prototype.indexOf.call(buttons, document.activeElement);
+    buttons[at < 0 ? (by < 0 ? buttons.length - 1 : 0) : (at + by + buttons.length) % buttons.length].focus();
   }
 
   function endRating() {
@@ -4351,7 +4925,6 @@
     };
   }
 
-  /* The choice of quality, as one of those a TV can be given. */
   /* What goes on elsewhere keeps its quality; a new start on a TV plays what was last chosen
      on it, as this device's choice is this device's. */
   function tvQuality() {
@@ -4404,7 +4977,7 @@
   }
 
   /* Nothing came of it: go on here, at the place, or as it was `held` before. */
-  function goOnHere(playing, held) {
+  function goOnHere(wasPlaying, held) {
     var at = position();
     swapping = true;
     release();
@@ -4417,7 +4990,7 @@
       showMessage(held.says, playAnyway);
       return;
     }
-    wantPlaying = playing;
+    wantPlaying = wasPlaying;
     startStream(at);
     showAway();
   }
@@ -4459,13 +5032,14 @@
     chosen();
     var stopped = stopHere();
     showAway();
-    return stopped.then(function (place) {
-      if (attempt !== mine) throw coded('cancelled');
-      at = place;
-      mine.abort = new AbortController();
-      late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
-      return MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
-    }).then(function (data) {
+    /* Asked for while the stream here stops, which may wait seconds on a TV: only the place
+       comes from the stop. */
+    mine.abort = new AbortController();
+    late = setTimeout(function () { mine.abort.abort(); }, START_WAIT_MS);
+    var started = MM.api.post(CAST_URL, Object.assign(startBody(), { quality: asks }), { signal: mine.abort.signal });
+    return Promise.all([stopped, started]).then(function (both) {
+      var data = both[1];
+      at = both[0];
       clearTimeout(late);
       if (attempt !== mine) {
         stopOnServer(data.stream_id);
@@ -4518,6 +5092,7 @@
     streamPlayed = video.readyState >= 3;
     /* A TV's stream has none. */
     takePreviews(null);
+    nextThumb();
     dropFrames();
     elsewhere.onGone(function (why) { if (away && away.play === elsewhere) letGo(why); });
     buildQualityMenu();
@@ -4575,19 +5150,55 @@
 
   /* An AirPlay TV was refused: hls.js is stopped and hears of nothing, so the server is asked
      whether the stream is there, and a stream taken by another page or gone ends as ever. One
-     Plex no longer serves, as after it ended a paused one by itself, starts again. */
+     Plex no longer serves, as after it ended a paused one by itself, starts again. Where no
+     answer of the server's comes, as while mediaman restarts, it is asked again a little later. */
+  var TV_ASK_FIRST_MS = 1000;
+  var TV_ASK_MAX_MS = 8000;
+  var TV_ASK_FOR_MS = 120000;
+  var TV_ASK_WAIT_MS = 5000;
   function askAfterTv() {
     var id = streamId;
-    fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store' }).then(function (resp) {
-      if (resp.status !== 410 && resp.status !== 502) return null;
-      return resp.text().then(function (text) {
+    var wait = TV_ASK_FIRST_MS;
+    var until = Date.now() + TV_ASK_FOR_MS;
+    function later() {
+      if (id !== streamId || Date.now() + wait > until) return;
+      setTimeout(askPlaylist, wait);
+      wait = Math.min(wait * 2, TV_ASK_MAX_MS);
+    }
+    function askPlaylist() {
+      if (id !== streamId) return;
+      var abort = window.AbortController ? new AbortController() : null;
+      var over = false;
+      /* An ask that hangs is one that failed. */
+      var timer = setTimeout(function () {
+        if (abort) abort.abort();
+        failed();
+      }, TV_ASK_WAIT_MS);
+      function failed() {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        later();
+      }
+      fetch(playlistUrl, { credentials: 'same-origin', cache: 'no-store', signal: abort ? abort.signal : undefined }).then(function (resp) {
+        if (resp.status !== 410 && resp.status < 500) return [resp.status, null];
+        return resp.text().then(function (text) { return [resp.status, text]; });
+      }).then(function (got) {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        var status = got[0];
         var answer = null;
-        try { answer = JSON.parse(text); } catch (e) { /* none of the server's own */ }
+        try { answer = JSON.parse(got[1]); } catch (e) { /* none of the server's own */ }
         if (id !== streamId) return;
-        if (resp.status === 410) streamEnded(answer);
+        if (status === 410) streamEnded(answer);
+        else if (status < 500) return;
         else if (answer && answer.error === 'unreachable') streamGone();
-      });
-    }).catch(function () { /* the connection tells of itself */ });
+        /* A proxy's page, or the server's own while it starts. */
+        else if (!answer || status === 503) later();
+      }, failed);
+    }
+    askPlaylist();
   }
 
   /* No longer elsewhere; with `stop` what plays there is ended. */
@@ -4778,8 +5389,8 @@
     clearTimeout(tvTimer);
     MM.api.get(tvUrl(tv)).then(function (data) {
       if (!onTv() || away.tv.id !== tv.id || tvLeaving) return;
-      var play = data.tv.play;
-      if (!play && !data.tv.last && data.tv.boot !== tv.boot) {
+      var tvPlay = data.tv.play;
+      if (!tvPlay && !data.tv.last && data.tv.boot !== tv.boot) {
         // mediaman restarted under the TV, which goes on by itself in a moment.
         if (!tvBackUntil) tvBackUntil = Date.now() + TV_BACK_MS;
         if (Date.now() < tvBackUntil) return;
@@ -4787,8 +5398,8 @@
       tvBackUntil = 0;
       away.tv = data.tv;
       // Where it stands there is the place to go on from, should the TV be lost.
-      if (play && isThis(play) && typeof play.position_s === 'number') pendingStart = play.position_s;
-      if (play) paintAway();
+      if (tvPlay && isThis(tvPlay) && typeof tvPlay.position_s === 'number') pendingStart = tvPlay.position_s;
+      if (tvPlay) paintAway();
       else tvOver(data.tv.last);
     }, function (err) {
       if (!onTv() || tvLeaving) return;
@@ -4988,24 +5599,24 @@
     var begins = !over && !stuck && (opening() || (tv ? !tv.play || /^(starting|loading)$/.test(tv.play.state) : on && (starting || swapping || !streamPlayed)));
     var ended = on && !begins && !over && (tv ? tv.play.state === 'ended' : video.ended);
     var failed = stuck && !ended || !!tv && !!tv.play && tv.play.state === 'failed';
-    var lost = !opening() && (tv ? !tv.on && tv.lost_s !== null && tv.lost_s !== undefined : !!away && !!away.play && !!away.play.lost);
+    var isLost = !opening() && (tv ? !tv.on && tv.lost_s !== null && tv.lost_s !== undefined : !!away && !!away.play && !!away.play.lost);
     var paused = on && !begins && !over && !ended && (tv ? tv.play.state === 'paused' : video.paused);
     root.classList.toggle('is-begun', on && !begins);
     root.classList.toggle('is-ended', ended && !tv);
     root.classList.toggle('is-away-paused', paused);
-    root.classList.toggle('is-lost', lost);
-    root.querySelectorAll('[data-away-idle]').forEach(function (el) { el.inert = opening() || lost || over; });
-    els.awayEnd.inert = lost;
+    root.classList.toggle('is-lost', isLost);
+    root.querySelectorAll('[data-away-idle]').forEach(function (el) { el.inert = opening() || isLost || over; });
+    els.awayEnd.inert = isLost;
     /* The card that says so has the same buttons. */
-    els.awayEnd.style.visibility = lost ? 'hidden' : '';
-    showLost(lost);
+    els.awayEnd.style.visibility = isLost ? 'hidden' : '';
+    showLost(isLost);
     if (!on) return;
     var says = begins ? 'Starting on ' : ended ? 'Finished on ' : paused ? 'Paused on ' : 'Playing on ';
     if (failed) says = 'Couldn’t play on ';
     if (over) says = 'Was playing on ';
-    setText(els.awayOn, lost && !over ? awayName() + ' isn’t answering' : says + awayName());
+    setText(els.awayOn, isLost && !over ? awayName() + ' isn’t answering' : says + awayName());
     var hint = 'You can lock or close this device. The TV carries on.';
-    if (lost || over) hint = position() || anew === null ? 'Your place is saved at ' + fmt(position()) + '.' : 'Your place is kept.';
+    if (isLost || over) hint = position() || anew === null ? 'Your place is saved at ' + fmt(position()) + '.' : 'Your place is kept.';
     else if (failed) hint = 'Your place is kept.';
     else if (begins) hint = 'Starting. This can take a few seconds.';
     else if (ended && upnextOpen()) hint = autoplay && countdownTimer !== null ? (away.play && away.play.carriesOn ? 'The next episode starts by itself, even if you leave this page.' : 'Keep this page open for the next episode.') : awayName() + ' waits for you to choose.';
@@ -5028,10 +5639,21 @@
     opening: function () {
       closeMenus();
       showControls();
+      // Once the chooser is in the page, before it is drawn.
+      Promise.resolve().then(function () {
+        // The last: one closed a moment ago may still be on its way out.
+        var boxes = root.querySelectorAll('.player-av');
+        if (boxes.length) keepInside(boxes[boxes.length - 1]);
+      });
+      // On a phone the note would lie over the sheet's head: it comes back as the sheet goes.
+      if (pressNote) window.UIFeedback.dismiss(pressNote);
+      pressNote = null;
     },
+    closed: function () { sayPress(); },
     pick: pickTracks,
     loud: pickLoud,
   }) : null;
+  swellPills(root);
 
   /* Reduce loud sounds: the server levels the sound of each stream it starts for a person who
      has it on, so it is the same here, on a TV and on a Chromecast. A change starts the stream
@@ -5082,9 +5704,15 @@
   /* What a start or a save says of the stream's sound. */
   function heardLoud(state) {
     if (typeof state !== 'string') return;
+    var was = levelled();
     loudHeard = state;
     sayLoud();
+    /* The Original row says whether its sound is converted. */
+    if (levelled() !== was && rows.length) buildQualityMenu();
   }
+
+  /* Whether the server levels the sound of what plays. */
+  function levelled() { return loudHeard === 'on'; }
 
   /* Said once while it stays so, once the server has said whether it can level at all: not where
      the switch already says it cannot. */
@@ -5140,6 +5768,8 @@
     }
     showTracks();
     if (tracks) askTracks();
+    // What the quality menu says of signs and songs follows the subtitles that play.
+    if (!away) buildQualityMenu();
   }
 
   /* Whether a choice is kept for the title, and what the person's defaults are, for the chooser's foot. */
@@ -5175,6 +5805,8 @@
   /* A pick in the chooser: kept for the title, then the stream starts again where it is, with it. */
   function pickTracks(change) {
     if (!tracks) return;
+    // Subtitles picked are the person's own, kept for the title.
+    if (change.audio === undefined) signsOffFor = null;
     var key = tracks.key;
     if (trackSwitch || switching || !streamId) {
       /* Made while the stream starts again: it follows once that has started, for this title. */
@@ -5193,12 +5825,14 @@
       if (trackSwitch !== mine) return;
       data = data || {};
       if (typeof data.remembered === 'boolean') keptTracks(key, data);
-      var asked = what === 'audio' ? change.audio : mine.before.audio;
+      var askedFor = what === 'audio' ? change.audio : mine.before.audio;
       var sub = what === 'subtitle' ? (change.subtitle === 'off' ? null : change.subtitle) : mine.before.subtitle;
       mine.want = {
-        audio: data.audio !== undefined ? data.audio || null : asked,
+        audio: data.audio !== undefined ? data.audio || null : askedFor,
         subtitle: data.subtitle !== undefined ? data.subtitle || null : sub,
       };
+      // Original's signs and songs stay off for this play, whatever the new audio's language has.
+      if (what === 'audio' && !away && signsOffFor === item.rating_key && asked() === 'original') mine.want.subtitle = null;
       if (sameTracks(mine.want, mine.before)) {
         trackSwitch = null;
         chooser.changing(false);
@@ -5296,7 +5930,7 @@
      in windows of the title's time, read from the file as they are asked for, one ahead. */
   var SUB_RETRY_MS = 10000;  // a window that failed is not asked for again before this
   var drawn = null;          // { key, url, size, track, loaded, asking }
-  var cueTracks = {};        // a video keeps every track it is given: one for each subtitle
+  var cueTracks = {};        // a video keeps every track it is given: one for each language and label
   var unreadables = {};      // the subtitles the server could not read, started again burned in
 
   /* What a start says of the subtitle to draw. */
@@ -5311,7 +5945,9 @@
     } else {
       dropDrawn();
       var sub = (data.subtitle_tracks || []).filter(function (t) { return t.id === data.subtitle; })[0] || {};
-      var track = cueTracks[key] || (cueTracks[key] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
+      // By what the browser's own menu shows of it, so that the next episode's English is the same one.
+      var shownAs = (sub.language || '') + '|' + (sub.label || '');
+      var track = cueTracks[shownAs] || (cueTracks[shownAs] = local.addTextTrack('subtitles', sub.label || '', sub.language || ''));
       drawn = { key: key, url: url, size: data.subtitle_window_s || 0, track: track, loaded: {}, asking: {} };
     }
     drawn.track.mode = 'showing';
@@ -5420,8 +6056,8 @@
     var track = drawn.track;
     for (var i = 0; track.cues && i < track.cues.length; i++) lift(track.cues[i]);
     // Chrome moves a cue already on screen only once it is shown again.
-    var shown = Array.prototype.slice.call(track.activeCues || []);
-    shown.forEach(function (cue) { track.removeCue(cue); track.addCue(cue); });
+    var activeCues = Array.prototype.slice.call(track.activeCues || []);
+    activeCues.forEach(function (cue) { track.removeCue(cue); track.addCue(cue); });
   }
 
   function cueEnd() {
@@ -5470,10 +6106,10 @@
 
   var queuedPick = null;
   function pickQueued() {
-    var q = queuedPick;
-    if (!q || trackSwitch) return;
+    var queued = queuedPick;
+    if (!queued || trackSwitch) return;
     queuedPick = null;
-    if (tracks && tracks.key === q.key && String(item.rating_key) === q.key) pickTracks(q.change);
+    if (tracks && tracks.key === queued.key && String(item.rating_key) === queued.key) pickTracks(queued.change);
   }
 
   function dropSwitch() {
@@ -5585,15 +6221,15 @@
      only a press for it plays it here. */
   function begin() {
     var key = String(item.rating_key);
-    var asked = playOn && playOn.again(key);
+    var playOnWay = playOn && playOn.again(key);
     var look = playOn && playOn.mayBeOnTv(root.hasAttribute('data-on-tv'));
-    if (!asked && !look) {
+    if (!playOnWay && !look) {
       if (!holding) startStream(position());
       return;
     }
     /* Asked again behind the message that says so, it stays until there is something to follow. */
     var mine = holding = {
-      way: asked ? asked.way : null,
+      way: playOnWay ? playOnWay.way : null,
       told: !!holding,
       says: holding ? holding.says : MSG_MAYBE_TV,
       heard: false,
@@ -5634,19 +6270,19 @@
 
     function startHere() {
       mine.heard = true;
-      if (mine.told && (still || asked)) return;
+      if (mine.told && (still || playOnWay)) return;
       endHold();
       startStream(position());
     }
 
-    var found = asked ? asked.found : Promise.resolve(null);
+    var found = playOnWay ? playOnWay.found : Promise.resolve(null);
     found.then(function (f) {
       got = f;
       if (f && mine !== holding) mine.drop();
     }, function () { /* said below */ });
     tellAfter(LOOK_WAIT_MS);
     (look ? playOn.onTv(key) : Promise.resolve(null)).catch(function (err) {
-      if (!asked) throw err;
+      if (!playOnWay) throw err;
       /* A way may still find it; that it does not says nothing of the TVs. */
       tell();
       return null;
@@ -5657,7 +6293,7 @@
         followTv(tv);
         return undefined;
       }
-      if (!asked) {
+      if (!playOnWay) {
         startHere();
         return undefined;
       }
@@ -5670,7 +6306,7 @@
         }
         got = null;
         endHold();
-        followAgain(asked.way, f, mine.pressed ? wantPlaying : null);
+        followAgain(playOnWay.way, f, mine.pressed ? wantPlaying : null);
       });
     }).catch(function (err) {
       mine.heard = true;
@@ -5793,6 +6429,7 @@
   noteOrigin();
   setupKeep();
   setupNext();
+  askNext();
   showMedia();
   buildQualityMenu();
   readVolume();

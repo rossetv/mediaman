@@ -303,7 +303,9 @@ def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
     assert out["stuck"]["title"] == "Tb needs attention"
     assert out["stuckTwo"]["title"] == "2 of yours need attention"
     assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
-    assert out["both"]["title"].endswith("; still searching for 1")
+    # What still searches is named like every other part: its title, or how many.
+    assert out["both"]["title"] == "Downloading Ta, 40%; still searching for Tc"
+    assert out["bothMany"]["title"].endswith("; still searching for 2 of yours")
     assert out["theirsOnly"]["label"] is None
 
 
@@ -393,6 +395,27 @@ def test_the_old_address_of_downloads_opens_the_panel_and_leaves_the_address_cle
     assert out["other"] is False
 
 
+def test_the_pane_s_downloads_row_shuts_the_pane_and_opens_the_panel_once_it_is_gone() -> None:
+    out = _run("dlFromPane")
+    assert out["closed"] == 1
+    assert out["openAtOnce"] is False
+    assert out["openAfter"] is True
+    assert out["panels"] == 1
+
+
+def test_a_link_out_to_a_new_tab_leaves_the_downloads_panel_open() -> None:
+    out = _run("dlLinks")
+    assert out["afterOut"] is True
+    assert out["afterHere"] is False
+
+
+def test_the_address_downloads_opens_the_panel_and_leaves_the_address_as_the_page_s_own() -> None:
+    out = _run("dlPath")
+    assert out["open"] is True
+    assert out["address"] == ["/?view=list"]
+    assert out["other"] is False
+
+
 def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offering_play() -> None:
     out = _run("readyMoment")
     # nothing is told of what was ready already, or of somebody else's
@@ -410,6 +433,13 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
     assert out["toastPlayed"] == ["/#title=tmdb-movie-1"] * 2
     # after a while the chip goes, with nothing else of theirs on its way
     assert out["after"] == {"kind": None, "on": False}
+
+
+def test_the_chip_stays_while_the_panel_is_open_when_the_ready_moment_runs_out() -> None:
+    out = _run("readyPanelOpen")
+    assert out["opened"] == {"open": True, "on": True}
+    assert out["timeUp"] == {"open": True, "on": True}
+    assert out["closed"] == {"open": False, "on": False}
 
 
 def test_an_admin_s_pill_says_ready_only_of_the_admin_s_own_downloads() -> None:
@@ -612,3 +642,102 @@ def test_the_chip_s_ring_is_the_share_of_what_still_downloads_and_empty_without_
     assert out["downAndStuck"]["fill"] == "40"
     for nothing_downloads in ("importing", "importingTwo", "inAndQueued", "inAndStuck", "stuck"):
         assert out[nothing_downloads]["fill"] == "0", nothing_downloads
+
+
+def test_a_page_put_back_scrolled_has_its_glass_at_once_and_fades_it_only_once_moved() -> None:
+    out = _run("restoredScroll")
+    # Where the browser put the page back, the glass is there with no fade, either way.
+    assert out["loaded"] == ["is-scrolled", "is-still"]
+    assert out["putBack"] == ["is-still"]
+    # From the person's own first move on, it fades in and out.
+    assert out["moved"] == ["is-scrolled"]
+    assert out["toTop"] == []
+    assert out["down"] == ["is-scrolled"]
+
+
+def test_a_scroll_no_input_began_once_the_page_is_put_back_still_fades_the_glass() -> None:
+    out = _run("settledScroll")
+    # Before the page has loaded, a scroll is the browser putting it back: no fade.
+    assert out["early"] == ["is-scrolled", "is-still"]
+    # After, the scrollbar dragged or a jump the page makes: the glass fades as a wheel's would.
+    assert out["dragged"] == []
+    assert out["down"] == ["is-scrolled"]
+    # Once moved, nothing is listened for any longer.
+    assert out["heard"] == [0, 0, 0, 0]
+    assert out["keysLeft"] == 1
+    assert out["pressed"] == [0, 0, 0, 0]
+
+
+def test_a_phone_s_downloads_and_profile_sheets_mark_the_page_while_open() -> None:
+    out = _run("sheetMarks")
+    assert out == {"before": False, "pop": True, "popShut": False, "menu": True, "menuShut": False}
+
+
+def test_the_bar_s_menus_on_a_wider_screen_leave_the_page_unmarked() -> None:
+    out = _run("sheetMarks", phone=False)
+    assert not any(out.values())
+
+
+def test_a_mouse_swells_the_island_round_its_item_and_the_frames_stop_once_it_rests() -> None:
+    out = _run("swell")
+    # A finger lights its item as it presses, and swells nothing.
+    assert out["touch"] == {"swelled": False, "tall": 0, "frames": 0}
+    # Taller than the island (20 px here), and no frame asked for while it holds still.
+    assert out["mouse"]["swelled"] and out["mouse"]["tall"] > 20
+    assert out["still"]["frames"] == 0
+    # Off the island, it sinks back inside and gives the island its own outline back.
+    assert not out["left"]["swelled"] and out["left"]["tall"] < 20
+
+
+def test_an_open_panel_holds_the_swell_only_below_the_bar() -> None:
+    desk = _run("swell")
+    assert desk["open"]["swelled"]
+    # The pane Watch opens over the bar takes it away.
+    assert not desk["underPane"]["swelled"]
+    # A phone's sheet covers the bar: nothing swells behind it.
+    assert not _run("swell", phone=True)["open"]["swelled"]
+
+
+def test_with_reduced_motion_the_island_never_swells() -> None:
+    out = _run("swell", reduced=True)
+    assert not any(step["swelled"] for step in out.values())
+
+
+def test_in_forced_colours_the_island_never_swells() -> None:
+    out = _run("swell", forced=True)
+    assert not any(step["swelled"] for step in out.values())
+
+
+def test_the_keyboard_s_focus_swells_the_island_and_a_press_s_focus_does_not() -> None:
+    out = _run("swellKeys")
+    assert not out["pressed"]["swelled"]
+    assert out["keyed"]["swelled"] and out["keyed"]["tall"] > 20
+
+
+def test_a_hovered_chip_whose_slot_closes_or_that_leaves_the_page_gives_the_swell_up() -> None:
+    for how in ("closed", "gone"):
+        out = _run("swellGone", how=how)
+        assert abs(out["onChip"]["mid"] - 10) < 0.5
+        # The panel open from the profile button (40-60 px) takes the swell, round its middle.
+        assert out["after"]["swelled"]
+        assert abs(out["after"]["mid"] - 50) < 0.5, how
+
+
+def test_the_first_frame_after_the_swell_has_rested_a_while_steps_as_one_frame_does() -> None:
+    at_once = _run("swellPause")["moved"]
+    after_a_while = _run("swellPause", gap=3000)["moved"]
+    assert abs(after_a_while - at_once) < 0.01
+
+
+def test_the_swell_rests_a_few_per_cent_past_its_height_at_any_frame_rate() -> None:
+    # 120, 60 and 20 frames a second, the slowest at the longest step a frame takes.
+    for ms in (1000 / 120, 1000 / 60, 50):
+        out = _run("swellSteady", ms=ms)
+        assert abs(out["rest"] - 30) < 0.1
+        assert 30 < out["tallest"] < 30 + 22 * 0.1, ms
+        assert out["frames"] * ms < 800, ms
+
+
+def test_a_downloads_row_whose_pane_was_kept_open_opens_no_panel_on_a_later_close() -> None:
+    assert _run("dlFromPaneAsked", kept=True)["open"] is False
+    assert _run("dlFromPaneAsked", kept=False)["open"] is True

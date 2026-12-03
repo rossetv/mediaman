@@ -519,3 +519,39 @@ def test_old_sessions_gain_remembered_unset_and_still_sign_in(tmp_path):
     assert [r["remembered"] for r in conn.execute("SELECT remembered FROM admin_sessions")] == [0]
     assert validate_session(conn, token) == "admin"
     conn.close()
+
+
+def test_an_old_database_dates_a_mark_only_row_by_when_it_was_seen_and_leaves_played_rows(
+    tmp_path,
+):
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.executescript(
+        _OLD_WATCH_TABLES.split("CREATE TABLE suggestions")[0]
+        .replace("updated_at TEXT NOT NULL,", "updated_at TEXT NOT NULL, seen_at TEXT,")
+        .replace(
+            "VALUES ('amy', '7', 12.5, '2020');",
+            "VALUES ('amy', '7', 12.5, '2020');"
+            "INSERT INTO watch_progress (username, rating_key, updated_at, seen_at)"
+            " VALUES ('amy', 'mark', '1970-01-01T00:00:00+00:00', '2025-01-01'),"
+            " ('amy', 'played', '2026-01-01', '2025-06-01');",
+        )
+    )
+    old.close()
+
+    def held(conn):
+        return [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT rating_key, marked_at FROM watch_progress ORDER BY rating_key"
+            )
+        ]
+
+    first = init_db(path)
+    expected = [("7", None), ("mark", "2025-01-01"), ("played", None)]
+    assert held(first) == expected
+    first.close()
+
+    again = init_db(path)
+    assert held(again) == expected
+    again.close()

@@ -45,17 +45,19 @@
     deleted: ['deleted', 'del', 'i-trash-can'],
     downloaded: ['downloaded', 'download', 'i-download'],
     re_downloaded: ['downloaded again', 'download', 'i-download'],
-    delete_failed: ['could not delete', 'bad', 'i-triangle-exclamation'],
-    delete_failed_permanent: ['could not delete', 'bad', 'i-triangle-exclamation'],
+    delete_failed: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
+    delete_failed_permanent: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
     delete_refused: ['refused to delete', 'bad', 'i-triangle-exclamation'],
     delete_incomplete: ['did not wholly delete', 'bad', 'i-triangle-exclamation'],
-    delete_folders_failed: ['could not clean up the folder of', 'bad', 'i-triangle-exclamation'],
-    delete_root_unavailable: ['could not reach the', 'bad', 'i-triangle-exclamation'],
+    delete_folders_failed: ['couldn’t clean up the folder of', 'bad', 'i-triangle-exclamation'],
+    delete_root_unavailable: ['couldn’t reach the', 'bad', 'i-triangle-exclamation'],
     delete_root_available: ['reached again the', 'scan', 'i-check'],
     delete_awaiting_scan: ['waits to delete', 'scan', 'i-clock'],
     dry_run_skip: ['in a dry run, skipped', 'scan', 'i-rotate-right'],
-    media_missing: ['could not find', 'scan', 'i-magnifying-glass'],
+    media_missing: ['couldn’t find', 'scan', 'i-magnifying-glass'],
     unmonitor_skipped: ['left', 'scan', 'i-rotate-right', 'monitored: Sonarr/Radarr may download it again'],
+    delete_unmonitored: ['unmonitored', 'scan', 'i-check', 'in Sonarr/Radarr once it answered'],
+    delete_unlisted: ['found', 'scan', 'i-check', 'no longer in Sonarr/Radarr, so it will not download it again'],
     library_left_out: ['did not scan', 'bad', 'i-triangle-exclamation']
   };
   /* A security event: what a person did, as a verb. What is not here reads by its label. */
@@ -68,10 +70,10 @@
     'session.revoke_one': 'signed out a device', 'session.revoke_all': 'ended all sessions',
     'settings.write': 'changed settings', 'scan.triggered': 'started a scan',
     'scan.cleared': 'cleared the leaving list', 'library.sync': 'synced the library',
-    'newsletter.sent': 'sent the newsletter', 'subscriber.added': 'added a subscriber',
+    'newsletter.sent': 'sent the weekly email', 'subscriber.added': 'added a subscriber',
     'subscriber.removed': 'removed a subscriber', 'plex.linked': 'linked Plex',
     'plex.unlinked': 'unlinked Plex', 'plex.link_started': 'began to link Plex',
-    'plex.link_failed': 'could not link Plex', 'session.destroy': 'ended a session',
+    'plex.link_failed': 'couldn’t link Plex', 'session.destroy': 'ended a session',
     'user.password_reset': 'reset the password of',
     'tv.app.play': 'played', 'tv.app.keep': 'kept', 'tv.app.request': 'asked for',
     'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
@@ -87,14 +89,7 @@
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  function el(tag, className, kids) {
-    var n = document.createElement(tag);
-    if (className) n.className = className;
-    [].concat(kids == null ? [] : kids).forEach(function (k) {
-      n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k);
-    });
-    return n;
-  }
+  var el = window.MM.dom.el;
 
   function button(className, kids, attrs) {
     var b = el('button', className, kids);
@@ -558,14 +553,15 @@
       if (!lastRow) return;
       var at = momentOf(lastRow);
       more.appendChild(el('p', 'hx-end', filtered() || !at ? 'That is every match.' : dayName(at)[0] === 'Today' ? 'That is everything.' : 'That is everything, back to ' +
-        at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '.'));
+        MM.dom.day(at) + '.'));
     }
 
     function countText() {
       if (!total) return '';
       var n = total.toLocaleString('en-GB');
-      if (filtered() && everything !== null && everything >= total) n += ' of ' + everything.toLocaleString('en-GB');
-      return n + ' event' + (total === 1 ? '' : 's');
+      var of = filtered() && everything !== null && everything >= total;
+      if (of) n += ' of ' + everything.toLocaleString('en-GB');
+      return n + ' event' + ((of ? everything : total) === 1 ? '' : 's');
     }
 
     function box(iconEl, title, text, label, attr) {
@@ -635,7 +631,7 @@
         said.textContent = 'Nothing matches';
       } else if (none) {
         list.appendChild(box(icon('i-clock-rotate-left'), 'No history yet', data.admin
-          ? 'What people play, download and keep, and what Mediaman does by itself, will show here.'
+          ? 'What people play, download and keep, and what mediaman does by itself, will show here.'
           : 'What you play, download and keep will show here.'));
       } else {
         said.textContent = '';
@@ -646,6 +642,11 @@
         if (row.scrollIntoView) row.scrollIntoView({ block: 'center', behavior: 'auto' });
       } else if (opened) {
         opened = null;
+        go('replace');
+      }
+      /* A page past the end is shown as the last; the address says so too. */
+      if (page.page && !opened && String(page.page) !== (pageAt || '1')) {
+        pageAt = page.page > 1 ? String(page.page) : '';
         go('replace');
       }
       linkNewest(page.page);
@@ -671,7 +672,7 @@
       list.classList.remove('is-old');
       list.removeAttribute('aria-busy');
       sum.classList.add('is-waiting');
-      var node = box(icon('i-triangle-exclamation'), 'History did not load', 'Mediaman could not be reached. Nothing is lost.', 'Try again', 'data-hist-retry');
+      var node = box(icon('i-triangle-exclamation'), 'History did not load', 'Couldn’t reach mediaman. Nothing is lost.', 'Try again', 'data-hist-retry');
       node.setAttribute('role', 'alert');
       list.appendChild(node);
     }
@@ -886,19 +887,39 @@
       var kinds = [['', 'All']].concat(data.actions);
       var known = kinds.some(function (a) { return a[0] === F.action; });
       if (!known) kinds.splice(1, 0, [F.action, actionLabel(F.action)]);
+      // Emptied, the row would fall back to its start; drawn again, it stays where it was.
+      var left = groupsBox.scrollLeft;
       empty(groupsBox);
       kinds.forEach(function (a) {
         var pill = button('hx-group', a[1], { 'data-group': a[0], 'aria-pressed': String(a[0] === F.action) });
         if (a[0]) pill.appendChild(el('small'));
         groupsBox.appendChild(pill);
       });
+      groupsBox.scrollLeft = left;
       fillKinds();
       kindEnds();
+      // Counts still to come widen the pills: the row moves once, as they come.
+      if (counted()) showPicked(true);
       if (had) focusChip('action');
     }
 
+    /* The kind chosen comes fully into view, clear of the row's fade and of the arrow over it. */
+    function showPicked(glide) {
+      var pill = MM.dom.findByAttr(groupsBox, 'aria-pressed', 'true');
+      if (!pill || !shown()) return;
+      var box = groupsBox.getBoundingClientRect();
+      var at = pill.getBoundingClientRect();
+      // As the CSS's --hx-fade-l/-r: 76px where the mouse's arrows show, 16-20px where they do not.
+      var clear = kindArrows[0].offsetWidth ? 76 : 20;
+      var by = at.left < box.left + clear ? Math.max(at.left - box.left - clear, -groupsBox.scrollLeft)
+        : at.right > box.right - clear ? at.right - box.right + clear : 0;
+      if (by) groupsBox.scrollBy({ left: Math.round(by), behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
+    }
+
+    function counted() { return !!kindCounts && kindCounts.question === query(); }
+
     function fillKinds() {
-      if (!kindCounts || kindCounts.question !== query()) return;
+      if (!counted()) return;
       kindCounts.options.forEach(function (o) {
         var pill = MM.dom.findByAttr(groupsBox, 'data-group', o.value);
         var small = pill && pill.querySelector('small');
@@ -919,7 +940,10 @@
         if (me !== kindsAsked) return;
         kindCounts = { question: question, options: res.options };
         fillKinds();
-      }, function () {});
+        showPicked(true);
+      }, function () {
+        if (me === kindsAsked) showPicked(true);
+      });
     }
 
     function chips() {
@@ -1335,7 +1359,7 @@
         if (window.UIFeedback) window.UIFeedback.toast('Details copied.', { variant: 'success' });
       }, function () {
         btn.focus();
-        if (window.UIFeedback) window.UIFeedback.error('Could not copy. Select the text and copy it by hand.');
+        if (window.UIFeedback) window.UIFeedback.error('Couldn’t copy. Select the text and copy it by hand.');
       });
     }
 
@@ -1459,6 +1483,7 @@
       bindScroll();
       follow();
       near();
+      if (counted()) showPicked(false);
     });
     document.addEventListener('mm:you-hidden', function (e) {
       if (e.detail && e.detail.group === 'history') closeMenu(false);

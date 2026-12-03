@@ -44,7 +44,11 @@ _SETUP_FIXES = (
     (("root folder missing",), "Add the root folder back in {source}: Settings → Media Management"),
     (("not enough free space",), "Free up disk space; {source} imports it by itself then"),
     (
-        ("can't reach the download client", "download client is unavailable"),
+        (
+            "can't reach the download client",
+            "can’t reach the download client",
+            "download client is unavailable",
+        ),
         "Check the download client in {source}: Settings → Download Clients",
     ),
 )

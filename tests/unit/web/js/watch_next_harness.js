@@ -109,6 +109,9 @@ function page(opts) {
         ['p', { id: 'watch-next-said' }]],
       ['button', { class: 'wn-top', id: 'watch-next-top', 'aria-hidden': 'true' }, 'Back to top']]]));
   vm.createContext(ctx);
+  const icon = ctx.MM.dom.icon;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.icon = icon;
   ['watch/core.js', 'watch/rows-load.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   // The discover card, as watch/browse.js makes it, cut to what the section reads.
   ctx.MMWatch.browse = {
@@ -179,6 +182,22 @@ const scenarios = {
     await p.answer(pageOf(0, 24));
     near(p);
     return { during, after: p.asked.length, cursor: p.params(1).get('cursor'), cards: p.refs().length, skels: p.skels().length };
+  },
+
+  // An answer that leaves the end in reach: as it lands, its cards stand before placeholders that
+  // stay for the next page; one that takes the end out of reach takes them away.
+  async placeholdersStay() {
+    const p = page();
+    near(p);
+    p.asked[0].resolve(pageOf(0, 3));
+    await settle();
+    const kinds = () => p.grid.children.map((n) => (n.classList.contains('watch-card--skel') ? 'skel' : 'card'));
+    const landed = kinds();
+    p.frames();
+    const far = page();
+    near(far);
+    await far.answer(pageOf(0, 24));
+    return { landed, asked: p.asked.length, next: kinds().filter((k) => k === 'skel').length, far: far.skels().length };
   },
 
   // A title the grid holds comes once, from the same page or a later one.

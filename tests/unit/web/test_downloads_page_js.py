@@ -83,6 +83,12 @@ def test_confirm_says_it_is_working_and_recovers_on_failure() -> None:
     assert out["reenabled"] == "false"
 
 
+def test_the_confirm_draws_a_title_with_no_poster_as_the_tinted_stand_in_of_its_kind() -> None:
+    out = _run("abandonStandIn")
+    assert out["show"] == {"noart": True, "tv": True, "tint": "3"}
+    assert out["film"] == {"noart": False, "tv": False, "tint": "0"}
+
+
 def test_the_confirm_shows_only_a_poster_of_mediamans_own() -> None:
     assert _run("abandonPoster") == {
         "/p/1.jpg": "/p/1.jpg",
@@ -223,18 +229,16 @@ def test_the_season_picker_ticks_only_seasons_with_missing_aired_episodes() -> N
     assert out["label"] == "Abandon 2 seasons"
 
 
-def test_the_stop_dialog_names_the_service_and_claims_nothing_about_release_or_library() -> None:
+def test_the_abandon_dialog_names_the_service_and_claims_nothing_about_release_or_library() -> None:
     words = _run("abandonWords")
-    assert "Radarr" in words["movie upcoming"] and "Sonarr" not in words["movie upcoming"]
-    assert "Sonarr" in words["series upcoming"] and "Radarr" not in words["series upcoming"]
-    assert "Sonarr" in words["series"] and "Radarr" in words["movie"]
+    assert "Radarr" in words["movie"] and "Sonarr" not in words["movie"]
+    assert "Sonarr" in words["series"] and "Radarr" not in words["series"]
     for text in words.values():
         assert "released" not in text and "library" not in text
 
 
-def test_a_failed_stop_tracking_says_stop_tracking_and_keeps_the_servers_words() -> None:
+def test_a_failed_abandon_says_so_and_keeps_the_servers_words() -> None:
     assert _run("abandonFailureWords") == [
-        "Couldn’t stop tracking. Try again.",
         "Couldn’t abandon. Try again.",
         "Radarr is down.",
     ]
@@ -260,5 +264,5 @@ def test_the_downloads_api_says_a_viewers_outage_once(app_factory, conn) -> None
         answer = client.get("/api/downloads")
     body = answer.json()
     assert body["subtitle"] == ""
-    assert body["outage"] == "Downloads aren't available"
+    assert body["outage"] == "Downloads aren’t available"
     assert "Radarr" not in answer.text

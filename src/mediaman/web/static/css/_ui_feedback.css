@@ -3,9 +3,8 @@
    The JS controls structure and timing; this stylesheet supplies
    the visual contract for `.ui-toast*` and `.ui-confirm-*`. */
 
-/* Toast host — fixed right-hand column (top on phones, bottom on desktop),
-   above the nav
-   bar (z-index 50/60) and above any modal dialogs (100, 110, 200)
+/* Toast host — fixed right-hand column at the bottom at every size,
+   above the nav bar (z-index 50/60) and above any modal dialogs (100, 110, 200)
    so toasts always remain visible — including when reporting the
    outcome of a confirm dialog opened above another modal. */
 .ui-toast-host {
@@ -90,8 +89,10 @@
 /* The keyboard's ring, light enough to stand out on the glass. */
 .ui-toast :focus-visible { outline-color: var(--g-focus); }
 /* White on the lit veil: the blue word would drop below 4.5:1 on it over a white page. */
-.ui-toast__action:hover,
 .ui-toast__action:active { background: var(--s4); color: var(--t1); }
+@media (hover: hover) {
+  .ui-toast__action:hover { background: var(--s4); color: var(--t1); }
+}
 /* Touch and phones: a 44 px target without a taller toast (negative margin
    absorbs the extra height). */
 @media (pointer: coarse), (max-width: 600px) {
@@ -107,7 +108,7 @@
 /* Variant accents — coloured left-border + a tinted wash at its start, over the glass. */
 .ui-toast--success {
   border-left-color: var(--success);
-  background-image: linear-gradient(90deg, rgba(48,209,88,.08), transparent 40%);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--success) 8%, transparent), transparent 40%);
 }
 .ui-toast--error {
   border-left-color: var(--danger);
@@ -116,7 +117,7 @@
 }
 .ui-toast--info {
   border-left-color: var(--accent);
-  background-image: linear-gradient(90deg, rgba(41,151,255,.08), transparent 40%);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 40%);
 }
 
 /* Confirm dialog — overlay + card. Sits above existing modals
@@ -247,9 +248,13 @@ html.page-bar { scrollbar-gutter: stable; }
     top: auto;
     bottom: max(var(--toast-bottom), env(safe-area-inset-bottom, 0px));
     justify-content: flex-end;
+    /* Each toast keeps its own width, so a long one beside it leaves a short one as it was. */
+    align-items: flex-end;
     max-height: calc(100dvh - var(--nav-h) - var(--toast-bottom) - 16px);
   }
   html[data-save-bar] .ui-toast-host { --toast-bottom: calc(var(--save-bar) + 32px); }
+  /* Where the host is moved to the left edge, its toasts line up there. */
+  html:is(.has-space, .has-you-form) body .ui-toast-host { align-items: flex-start; }
 }
 
 /* Phones: full-width 44px buttons, stacked so Confirm lands nearest the thumb. */
@@ -278,6 +283,7 @@ html.has-player .ui-toast-host {
   left: max(32px, env(safe-area-inset-left));
   right: auto;
   justify-content: flex-start;
+  align-items: flex-start;
   max-height: calc(100dvh - var(--toast-top) - 130px);
 }
 @media (max-width: 600px) {
@@ -285,6 +291,7 @@ html.has-player .ui-toast-host {
     --toast-top: calc(max(12px, env(safe-area-inset-top)) + 60px);
     left: max(12px, env(safe-area-inset-left, 0px));
     right: max(12px, env(safe-area-inset-right, 0px));
+    align-items: stretch;
   }
 }
 @media (max-width: 600px) and (orientation: portrait) {
@@ -303,16 +310,28 @@ html.has-player .ui-toast-host {
   .ui-toast-host { --toast-reserve: 86px; }
 }
 
-/* Watch on a phone: the stack stands just above the foot of the screen. */
+/* Watch on a phone: the stack stands just above the foot of the screen. What raises it (the TV bar,
+   the save bar) sets --toast-foot, so the lift over Add a language takes it off again. */
 @media (max-width: 699.98px) {
   html.has-watch-search .ui-toast-host {
+    --toast-foot: max(12px, env(safe-area-inset-bottom, 0px));
     top: auto;
-    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    bottom: var(--toast-foot);
     max-height: calc(100dvh - var(--nav-h) - 24px);
     justify-content: flex-end;
   }
   /* Over Settings' save bar, at the foot of its pane while edits wait; its height holds the safe area. */
-  html[data-save-bar] .ui-toast-host { bottom: calc(var(--save-bar) + 12px); }
+  html[data-save-bar] .ui-toast-host { --toast-foot: calc(var(--save-bar) + 12px); bottom: var(--toast-foot); }
+  /* A title's Add a language sheet rises from the foot: the toasts go up to the top, clear of it,
+     every one still there to press. Carried by their own height and the screen's, less the top
+     edge and their foot, so a toast that comes or goes keeps them there. The player, and the
+     remote, which stands them at the top already, keep their own place for them. */
+  html.has-watch-search.has-lang-sheet:not(.has-player):not(.has-tv-rem) .ui-toast-host {
+    translate: 0 calc(max(12px, env(safe-area-inset-top, 0px)) + var(--toast-foot) + 100% - 100dvh);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 699.98px) {
+  html.has-watch-search:not(.has-player) .ui-toast-host { transition: translate var(--dur-slow) var(--ease-out); }
 }
 
 /* A yes that leaves the page (data-leave, as log-out's): its button presses, and the confirm folds

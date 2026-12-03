@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import timedelta
 from types import SimpleNamespace
 
 import defusedxml.ElementTree as ET
@@ -109,7 +110,7 @@ def plex(monkeypatch, clock) -> FakePlex:
             return None
         return PlexEpisode(str(int(key) + 1), 5, "Windfall", 2880, None, season_index=1)
 
-    def previous_episode(self, key):
+    def previous_episode(self, key, current=None):
         if int(key) <= 501:
             return None
         return PlexEpisode(str(int(key) - 1), 3, "Seeds", 2880, None, season_index=1)
@@ -154,7 +155,13 @@ def app(app_factory, conn, plex, lookups):
             (key, value),
         )
     conn.commit()
-    return app_factory(tv_routes.router, stream_api.router, tracks_api.router, conn=conn)
+    return app_factory(
+        tv_routes.router,
+        stream_api.router,
+        tracks_api.router,
+        conn=conn,
+        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
+    )
 
 
 @pytest.fixture
@@ -299,6 +306,22 @@ def test_a_code_pairs_once_and_not_after_five_minutes(tv, app, amy, bob, clock):
     assert tv.post("poll", token=token).status_code == 404
 
 
+def test_a_code_the_tv_backs_out_of_no_longer_pairs(tv, home, bob):
+    code, pending = tv.code()
+    assert tv.post("code/drop", token=pending).json() == {"ok": True}
+    resp = bob.post("/api/tvs/pair", json={"code": code})
+    assert (resp.status_code, resp.json()) == (404, {"ok": False, "error": "wrong_code"})
+    assert tv.post("poll", token=pending).status_code == 404
+
+
+def test_only_the_token_given_with_a_code_drops_it(tv, app, home, bob):
+    code, _ = tv.code()
+    _, someone_else = Tv(app).code()
+    for token in (tv.token, someone_else, "new"):
+        assert tv.post("code/drop", token=token).status_code == 200
+    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+
+
 def test_pairing_needs_a_session(tv):
     code, _ = tv.code()
     assert tv.client.post("/api/tvs/pair", json={"code": code}).status_code == 401
@@ -406,6 +429,37 @@ def test_a_second_person_who_pairs_joins_without_unpairing_or_stopping_the_first
     assert _lives(manager, stream_id)
     for person in (amy, bob):
         assert [t["id"] for t in person.get("/api/tvs").json()["tvs"]] == [home]
+
+
+def test_a_tv_that_holds_its_people_and_its_plays_details_is_sent_only_what_changed(
+    tv, home, amy, bob
+):
+    _play(amy, home)
+    full = tv.poll("playing", 70)
+    marks = full["held"]
+    again = tv.poll("playing", 71, held=marks)
+    assert not {"name", "people", "avatars", "viewer"} & again.keys()
+    # The play's own details stay with the TV; what moves each second comes every time.
+    assert "title" not in again["play"] and "url" not in again["play"]
+    assert again["play"]["play_id"] == full["play"]["play_id"]
+    assert again["play"]["state"] == "playing"
+    # A page from before it kept them says nothing, and is sent them every time.
+    assert tv.poll("playing", 72)["people"] == ["amy"]
+    code, token = tv.code()
+    assert bob.post("/api/tvs/pair", json={"code": code}).status_code == 200
+    tv.post("poll", token=token)
+    joined = tv.poll("playing", 73, held=marks)
+    assert joined["people"] == ["amy", "bob"] and "title" not in joined["play"]
+
+
+def test_a_poll_from_a_newer_page_with_fields_this_server_does_not_know_is_still_answered(
+    tv, home, amy
+):
+    _play(amy, home)
+    playing = tv.poll()["play"]["play_id"]
+    report = {"play_id": playing, "state": "playing", "position_s": 5, "later": 1}
+    answer = tv.poll(report=report, held={"resume": "", "later": "x"}, later=True)
+    assert answer["play"]["play_id"] == playing
 
 
 def test_a_persons_own_tv_is_paired_again_without_a_question_under_its_name(tv, amy):
@@ -1252,6 +1306,16 @@ def test_the_place_is_saved_as_the_persons_own(tv, home, amy, conn, clock):
     assert get_progress(conn, "amy", ["101"])["101"].position_s == 410
 
 
+def test_a_stop_from_the_tv_saves_where_the_tv_stopped_not_its_last_poll(tv, home, amy, conn):
+    _play(amy, home)
+    playing = tv.poll()["play"]["play_id"]
+    tv.poll("playing", 27, 27)
+    # Stopped between polls, past where a title offers Resume.
+    report = {"play_id": playing, "state": "paused", "position_s": 31, "played_s": 31}
+    assert tv.ask("stop", report=report).status_code == 200
+    assert get_progress(conn, "amy", ["101"])["101"].position_s == 31
+
+
 def test_a_stop_of_mediaman_keeps_the_place_of_what_plays(tv, home, amy, conn):
     _play(amy, home, position_s=200)
     tv.poll("playing", 207, 7)
@@ -1263,14 +1327,16 @@ def test_a_stop_of_mediaman_keeps_the_place_of_what_plays(tv, home, amy, conn):
 def test_a_place_that_cannot_be_saved_in_time_does_not_hold_a_stop(tv, home, amy, monkeypatch):
     _play(amy, home)
     tv.poll("playing", 70)
-    told, waited = threading.Event(), []
+    entered, told, waited = threading.Event(), threading.Event(), []
 
     def hangs(*args):
+        entered.set()
         waited.append(told.wait(10))
 
     monkeypatch.setattr(tv_routes, "_save", hangs)
     tv_routes.save_places(budget=0.01)
-    assert waited == []
+    # Back before the save it began has ended, however slowly that thread came to it.
+    assert entered.wait(10) and waited == []
     told.set()
 
 
@@ -1337,6 +1403,41 @@ def test_after_a_restart_the_tv_goes_on_with_the_same_title_where_it_got_to(
     play = tv.poll()["play"]
     assert (play["by"], play["start_s"], play["paused"]) == ("amy", 903, False)
     assert play["url"] and _tv_of(amy, home)["play"]["rating_key"] == "101"
+
+
+def test_a_tv_that_holds_its_ticket_is_sent_it_again_only_as_the_play_moves_on(
+    tv, home, amy, clock
+):
+    _play(amy, home, position_s=200)
+    first = tv.poll("playing", 200, 0)
+    mark = first["held"]["resume"]
+    held = tv.poll("playing", 201, 1, held={"resume": mark})
+    assert "resume" not in held and held["held"]["resume"] == mark
+    # A page from before it kept its ticket says nothing of it, and is sent it every time.
+    assert tv.poll("playing", 202, 2)["resume"]
+    # A jump, a pause, or time going by is a ticket of its own.
+    assert tv.poll("playing", 290, 3, held={"resume": mark})["resume"]
+    mark = tv.poll("playing", 290, 3)["held"]["resume"]
+    assert tv.poll("paused", 290, 3, held={"resume": mark})["resume"]
+    mark = tv.poll("paused", 290, 3)["held"]["resume"]
+    clock.now += 31
+    assert tv.poll("paused", 290, 3, held={"resume": mark})["resume"]
+
+
+def test_a_ticket_held_through_polls_that_left_it_out_picks_up_after_a_restart(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home, position_s=200)
+    answer = tv.poll("playing", 900, 700)
+    ticket, mark = answer["resume"], answer["held"]["resume"]
+    for second in range(1, 15):
+        clock.now += 1
+        assert "resume" not in tv.poll("playing", 900 + second, 700, held={"resume": mark})
+    _restart(monkeypatch, plex, clock)
+    assert tv.poll(held={"resume": mark})["play"] is None
+    assert _resume(tv, ticket, position_s=914).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["by"], play["start_s"], play["paused"]) == ("amy", 914, False)
 
 
 def test_a_tv_paused_as_mediaman_restarted_comes_back_paused(
@@ -1482,7 +1583,22 @@ def test_the_tv_goes_on_no_further_than_a_minute_past_where_it_last_said_it_was(
     _restart(monkeypatch, plex, clock)
     tv.poll()
     assert _resume(tv, ticket, position_s=5000).status_code == 200
-    assert tv.poll()["play"]["start_s"] == 360
+    # The ticket was taken moments ago: a moment's more play is allowed for.
+    assert tv.poll()["play"]["start_s"] == pytest.approx(360, abs=1)
+
+
+def test_a_ticket_held_a_while_before_a_55_second_outage_goes_on_from_where_the_tv_got_to(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    _play(amy, home)
+    ticket = tv.poll("playing", 300)["resume"]
+    issued = tv_routes.now_utc()
+    # The TV played on 25 s under that ticket, then 55 s with mediaman away.
+    monkeypatch.setattr(tv_routes, "now_utc", lambda: issued + timedelta(seconds=80))
+    _restart(monkeypatch, plex, clock)
+    tv.poll()
+    assert _resume(tv, ticket, position_s=380).status_code == 200
+    assert tv.poll()["play"]["start_s"] == 380
 
 
 def test_nothing_goes_on_where_its_person_now_plays_it_on_another_tv(
@@ -1532,9 +1648,30 @@ def _still_showing(tv, play_id, state="playing", position_s=0.0) -> dict:
     """A poll of a page that shows the play, which mediaman may have lost, as a page of any age
     sends it."""
     report = {"play_id": play_id, "state": state, "position_s": position_s, "played_s": 60}
-    resp = tv.post("poll", {"ack": tv.ack, "report": report})
+    resp = tv.post("poll", {"ack": tv.ack, "report": report, "decodes": {}})
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def test_the_server_waits_to_be_told_what_the_tv_decodes_before_it_starts_it_again(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    report = {"play_id": lost, "state": "playing", "position_s": 905, "played_s": 60}
+    untold = {"ack": tv.ack, "report": report, "held": {}}
+    assert tv.post("poll", untold).json()["play"] is None
+    assert _still_showing(tv, lost, position_s=905)["play"]["start_s"] == 905
+
+
+def test_a_page_that_never_says_what_it_decodes_is_started_again_on_its_one_report(
+    tv, home, amy, monkeypatch, plex, clock
+):
+    lost = _playing_then_restart(tv, home, amy, monkeypatch, plex, clock)
+    report = {"play_id": lost, "state": "playing", "position_s": 905, "played_s": 60}
+    # Told of nothing to play, such a page lets its film go and reports it no more.
+    polls = [{"ack": tv.ack, "report": report}] + [{"ack": tv.ack, "active": False}] * 2
+    plays = [tv.post("poll", body).json()["play"] for body in polls]
+    assert next(p for p in plays if p is not None)["start_s"] == 905
 
 
 def _playing_then_restart(tv, home, amy, monkeypatch, plex, clock, at=900.0, **body) -> str:
@@ -2130,7 +2267,7 @@ def test_the_remote_is_told_the_episode_before_and_none_before_the_first_or_for_
 
 
 def test_the_episode_before_is_none_where_plex_could_not_say(tv, home, amy, monkeypatch):
-    def fails(self, key):
+    def fails(self, key, current=None):
         raise PlexUnavailable("no")
 
     monkeypatch.setattr(PlexWatch, "previous_episode", fails)
@@ -2339,6 +2476,42 @@ def test_an_idle_tv_polls_each_second_while_a_phone_has_it_open(tv, home, amy, c
     assert tv.poll()["poll_ms"] == 3000
 
 
+def test_a_tv_playing_on_with_no_phone_near_polls_less_often_until_one_opens_it(
+    tv, home, amy, clock
+):
+    assert _play(amy, home).status_code == 200
+    clock.now += 11
+    assert tv.poll("playing", position_s=5.0)["poll_ms"] == 3000
+    assert tv.poll("paused", position_s=5.0)["poll_ms"] == 3000
+    assert amy.get(f"/api/tvs/{home}").status_code == 200
+    assert tv.poll("playing", position_s=6.0)["poll_ms"] == 1000
+
+
+@pytest.mark.parametrize("sent", ["play", "command"])
+def test_a_tv_polls_each_second_while_a_phone_steers_it(tv, home, amy, clock, sent):
+    assert _play(amy, home).status_code == 200
+    clock.now += 11
+    assert tv.poll("playing", position_s=5.0)["poll_ms"] == 3000
+
+    if sent == "play":
+        assert _play(amy, home, "102").status_code == 200
+    else:
+        assert _command(amy, home, "pause").status_code == 200
+        tv.poll()
+
+    assert tv.poll("paused", position_s=5.0)["poll_ms"] == 1000
+
+
+def test_a_tv_with_a_command_waiting_polls_again_soon(tv, home, amy):
+    assert _play(amy, home).status_code == 200
+    tv.poll("playing", position_s=5.0)
+    assert _command(amy, home, "pause").status_code == 200
+
+    answer = tv.post("poll", {"ack": tv.ack}).json()
+
+    assert ([c["kind"] for c in answer["commands"]], answer["poll_ms"]) == (["pause"], 1000)
+
+
 def test_the_list_of_tvs_every_page_reads_leaves_an_idle_tv_polling_at_its_usual_pace(
     tv, home, amy
 ):
@@ -2485,6 +2658,15 @@ def test_the_tvs_poll_says_which_version_of_its_page_is_current(app, tv, home):
     assert tv.poll()["v"] == "abc123def456"
 
 
+def test_the_tv_loads_the_hls_js_its_playback_was_tested_on(app):
+    app.state.templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    app.include_router(tv_page_routes.router)
+    page = TestClient(app).get("/tv").text
+    assert 'data-hls="/static/vendor/hls/hls-1.5.min.js?v=' in page
+    hls = (_TEMPLATE_DIR.parent / "static/vendor/hls/hls-1.5.min.js").read_text()
+    assert '"1.5.20"' in hls
+
+
 # A TV page left open from an older mediaman names the poll's owner as who is starting a film.
 
 
@@ -2556,6 +2738,115 @@ def test_reduce_loud_sounds_of_one_person_leaves_anothers_play_on_a_shared_tv(tv
     assert (play["play_id"], play["loud"]) == (was["play_id"], "off")
 
 
+def test_one_of_a_tvs_people_turns_reduce_loud_sounds_on_for_the_others_play_where_it_was(
+    tv, shared, amy, bob, conn
+):
+    _play(amy, shared)
+    was = tv.poll("paused", 900)["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code == 200, resp.text
+    assert (track_choices.reduces_loud(conn, "amy"), track_choices.reduces_loud(conn, "bob")) == (
+        True,
+        False,
+    )
+    play = tv.poll()["play"]
+    assert (play["play_id"] != was, play["start_s"], play["paused"]) == (True, 900, True)
+    assert (play["by"], play["loud"]) == ("amy", "unavailable")
+    assert _tv_of(bob, shared)["play"]["started_by"] == "amy"
+
+
+def test_somebody_not_paired_with_the_tv_changes_no_reduce_loud_sounds_there(
+    tv, home, amy, person, conn
+):
+    _play(amy, home)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    stranger = person("carol", "admin")
+    resp = _command(stranger, home, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code == 404
+    assert track_choices.reduces_loud(conn, "amy") is False
+    assert tv.poll()["play"]["play_id"] == was
+
+
+def test_reduce_loud_sounds_named_for_a_play_no_longer_on_the_tv_changes_nobodys(
+    tv, shared, amy, bob, conn
+):
+    _play(amy, shared)
+    first = tv.poll("playing", 900)["play"]["play_id"]
+    _play(bob, shared, "102", confirm=True)
+    now = tv.poll("playing", 10)["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=first)
+    assert (resp.status_code, resp.json()["error"]) == (409, "stale")
+    assert (track_choices.reduces_loud(conn, "amy"), track_choices.reduces_loud(conn, "bob")) == (
+        False,
+        False,
+    )
+    assert tv.poll()["play"]["play_id"] == now
+
+
+def test_reduce_loud_sounds_whose_restart_fails_is_put_back_and_the_old_play_goes_on_unlevelled(
+    tv, shared, amy, bob, conn, plex
+):
+    _play(amy, shared)
+    tv.poll("playing", 900)
+    starts = []
+
+    def start() -> None:
+        # The levelled start and its one retry fail to read; the start of the old play after reads.
+        starts.append(1)
+        plex.reads_fail = len(starts) <= 2
+
+    plex.on_start = start
+    was = tv.poll()["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert (resp.status_code, resp.json()["kept"]) == (502, True)
+    assert track_choices.reduces_loud(conn, "amy") is False
+    play = tv.poll()["play"]
+    assert (play["play_id"], play["loud"]) == (resp.json()["play_id"], "off")
+
+
+def test_reduce_loud_sounds_a_restart_is_refused_for_is_put_back(tv, shared, amy, bob, conn, plex):
+    _play(amy, shared)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    plex.refusal = 'generalDecisionCode="2000" transcodeDecisionCode="2003"'
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code >= 400
+    assert track_choices.reduces_loud(conn, "amy") is False
+
+
+def test_reduce_loud_sounds_asked_as_the_play_already_plays_starts_nothing_again(
+    tv, shared, amy, bob, conn
+):
+    track_choices.set_reduces_loud(conn, "amy", True)
+    _play(amy, shared)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    resp = _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    assert resp.status_code == 200, resp.text
+    assert track_choices.reduces_loud(conn, "amy") is True
+    assert tv.poll()["play"]["play_id"] == was
+
+
+def test_reduce_loud_sounds_changed_on_a_tv_says_who_changed_whose(tv, shared, amy, bob, caplog):
+    _play(amy, shared)
+    was = tv.poll("playing", 900)["play"]["play_id"]
+    with caplog.at_level("INFO", logger="mediaman.web.routes.tv"):
+        _command(bob, shared, "loud", reduce_loud=True, play_id=was)
+    said = [r.getMessage() for r in caplog.records if "Reduce loud sounds" in r.getMessage()]
+    assert any("bob" in s and "amy" in s for s in said), said
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"reduce_loud": True}, {"play_id": "p"}, {"reduce_loud": "yes", "play_id": "p"}],
+)
+def test_reduce_loud_sounds_from_a_remote_needs_the_play_and_a_true_or_false(
+    tv, shared, amy, bob, conn, body
+):
+    _play(amy, shared)
+    tv.poll("playing", 900)
+    assert _command(bob, shared, "loud", **body).status_code == 422
+    assert track_choices.reduces_loud(conn, "amy") is False
+
+
 def test_a_tv_started_again_after_a_restart_reduces_loud_sounds_as_its_person_asks(
     tv, home, amy, conn, monkeypatch, plex, clock
 ):
@@ -2593,6 +2884,42 @@ def test_a_tv_that_says_it_decodes_the_video_is_sent_it_as_it_is(tv, home, amy, 
     assert direct == "1"
     assert "container=mpegts&videoCodec=h264,hevc" in profile
     assert _tv_of(amy, home)["play"]["quality"] == "original"
+
+
+def test_the_wish_to_level_keeps_nothing_from_the_original_where_the_server_cannot_level(
+    tv, home, amy, hevc, conn
+):
+    track_choices.set_reduces_loud(conn, "amy", True)
+    tv.poll(decodes={"hevc_mp4": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc-mp4"
+
+
+def test_a_tv_that_decodes_hevc_in_both_segment_kinds_is_sent_it_in_mpeg_ts(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True, "hevc_mp4": True, "ac3": True})
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["copied"] == "hevc"
+    assert "container=mpegts&videoCodec=h264,hevc" in _profile(hevc)[1]
+
+
+def test_a_tv_that_decodes_dolby_sound_is_sent_the_original_with_it_and_its_channels(
+    tv, home, amy, hevc
+):
+    tv.poll(decodes={"hevc_ts": True, "eac3": True, "ac3": True})
+    assert _play(amy, home).status_code == 200
+
+    direct, profile = _profile(hevc)
+    assert "audioCodec=eac3,ac3,aac" in profile and "audio.channels" not in profile
+
+
+def test_a_tv_is_told_the_dolby_sound_plex_sends_it_as_the_file_holds_it(tv, home, amy, hevc):
+    tv.poll(decodes={"hevc_ts": True, "eac3": True, "ac3": True})
+    hevc.audio_decided = 'codec="eac3" decision="copy"'
+    assert _play(amy, home).status_code == 200
+
+    assert tv.poll()["play"]["sound_copied"] == "eac3"
 
 
 def test_a_tv_that_has_not_said_what_it_decodes_is_sent_what_every_tv_plays(tv, home, amy, hevc):

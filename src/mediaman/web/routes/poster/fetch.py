@@ -36,6 +36,7 @@ from mediaman.services.infra import (
     SafeHTTPError,
     allowed_outbound_hosts,
     is_safe_outbound_url,
+    no_answer,
 )
 from mediaman.web.repository.poster import PosterArrIds, fetch_arr_ids, fetch_plex_credentials
 from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 # SSRF allowlist derived from the current settings on every request so a
 # just-saved integration host is honoured without a restart.
 _POSTER_SESSION = requests.Session()
-# Stub target for tests; production routes via _make_poster_client.
+# The default client when a caller passes none; requests with an allowlist use _make_poster_client.
 _POSTER_HTTP = SafeHTTPClient(
     session=_POSTER_SESSION,
     default_timeout=(3.0, 3.0),
@@ -64,10 +65,10 @@ _MISSING_POSTERS_MAX = 1024
 _MISSING_POSTERS: dict[str, float] = {}
 
 # The widths a poster is served at: about twice the CSS width of what draws it, so a retina
-# screen stays sharp, from a storage thumbnail (100) up to the TV card (360) and the title
-# page (600). Asking Plex for a set size also keeps an original of many megabytes under the
-# body cap. A poster asked for with no width is the 600 one it always was.
-POSTER_WIDTHS = (100, 200, 300, 360, 600)
+# screen stays sharp, from a storage thumbnail (100) up to the TV card (360), a card on a 3x
+# phone (480) and the title page (600). Asking Plex for a set size also keeps an original of
+# many megabytes under the body cap. A poster asked for with no width is the 600 one it always was.
+POSTER_WIDTHS = (100, 200, 300, 360, 480, 600)
 POSTER_WIDTH = 600
 # A backdrop for a phone or a small window, and one for a full screen.
 ART_WIDTHS = (1280, 1920)
@@ -110,12 +111,7 @@ def _make_poster_client(conn: sqlite3.Connection) -> SafeHTTPClient:
     The allowlist (PINNED_EXTERNAL_HOSTS plus the integration hosts in settings) is rebuilt
     on every request so a just-saved host is honoured without a restart; the session is
     shared with _POSTER_HTTP so the connection pool persists.
-
-    Tests monkeypatch _POSTER_HTTP with a stub; if it is no longer the original
-    SafeHTTPClient, the stub is returned unmodified.
     """
-    if not isinstance(_POSTER_HTTP, SafeHTTPClient):
-        return _POSTER_HTTP
     return SafeHTTPClient(
         session=_POSTER_SESSION,
         default_timeout=(3.0, 3.0),
@@ -247,17 +243,6 @@ def _log_snippet(snippet: str, token: str | None = None, limit: int = 200) -> st
     return log_snippet(snippet, limit)
 
 
-# The safe client reports a transport error as a status-0 SafeHTTPError whose snippet names the
-# exception class. A connection error or connect timeout means Plex is unreachable; a read
-# timeout means it answered slowly, so the original is still worth asking for.
-_CONNECT_FAILURE_SNIPPET = re.compile(r"transport error: (ConnectionError|ConnectTimeout)$")
-
-
-def _is_connect_failure(exc: BaseException) -> bool:
-    """True when a requests exception means Plex could not be reached at all."""
-    return isinstance(exc, requests.ConnectionError | requests.ConnectTimeout)
-
-
 def _fetch_plex_image(
     plex_base: str,
     plex_token: str,
@@ -274,8 +259,8 @@ def _fetch_plex_image(
 
     Asks Plex's photo transcoder for a copy at the size shown first, so an original over the
     body cap still shows, and falls back to the original when the transcoder answers with an
-    HTTP error or a rejected body or a read timeout. A connect failure (Plex unreachable) ends
-    the fetch: the original would fail the same way, after the same retries. Both are GETs.
+    HTTP error or a rejected body. No answer from Plex, or none in time, ends the fetch: the
+    original would fail the same way, after the same retries. Both are GETs.
     """
     client = http_client if http_client is not None else _POSTER_HTTP
     image_path = f"/library/metadata/{rating_key}/{image}"
@@ -291,21 +276,26 @@ def _fetch_plex_image(
             unreachable = exc.status_code >= 500 or (
                 exc.status_code == 0 and exc.body_snippet.startswith("transport error")
             )
-            logger.warning(
-                "Plex %s fetch failed for rating_key=%s (%s): %s",
-                image,
-                rating_key,
-                exc.status_code,
-                _log_snippet(exc.body_snippet, plex_token),
-            )
-            if exc.status_code == 0 and _CONNECT_FAILURE_SNIPPET.match(exc.body_snippet):
+            if exc.status_code == 404:
+                # A stale key is normal; the transcoder's 404 is not worth a line of its own.
+                if url == f"{plex_base}{image_path}":
+                    logger.info("Plex %s not found for rating_key=%s", image, rating_key)
+            else:
+                logger.warning(
+                    "Plex %s fetch failed for rating_key=%s (%s): %s",
+                    image,
+                    rating_key,
+                    exc.status_code,
+                    _log_snippet(exc.body_snippet, plex_token),
+                )
+            if no_answer(exc):
                 break
         except requests.RequestException as exc:
             logger.warning(
                 "Failed to fetch Plex %s for rating_key=%s", image, rating_key, exc_info=True
             )
             unreachable = True
-            if _is_connect_failure(exc):
+            if no_answer(exc):
                 break
     if unreachable:
         raise PlexUnreachable(rating_key)

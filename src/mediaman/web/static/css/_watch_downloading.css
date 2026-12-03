@@ -177,7 +177,7 @@
   position: absolute;
   inset: -20% auto -20% -60%;
   width: 50%;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,.5), transparent);
+  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--t1) 50%, transparent), transparent);
   transform: skewX(-14deg);
   opacity: 0;
 }

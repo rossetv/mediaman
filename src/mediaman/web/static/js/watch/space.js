@@ -69,7 +69,7 @@
     return b;
   }
 
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  var plural = core.plural;
 
   /* The server's "8.0 TB" as "8 TB". */
   function trim(label) { return String(label).replace(/\.0 /, ' '); }
@@ -104,32 +104,32 @@
     return plural(Math.floor(days / by[0]), by[1]) + ' ago';
   }
 
-  function daysLeft(n) { return n < 0 ? 'Leaving any day' : n === 0 ? 'Leaving today' : n === 1 ? '1 day left' : n + ' days left'; }
-
   function withSeason(title, season) {
     if (season === null || season === undefined) return title;
     var name = season === 0 ? 'Specials' : 'Season ' + season;
     return /(season\s*\d+|\bs\d+|specials)$/i.test(title) ? title : title + ' · ' + name;
   }
 
-  function poster(url) {
-    var box = el('span', 'space-mini');
+  function poster(url, item) {
     var src = core.safePath(url);
+    var box = core.standIn(el('span', 'space-mini'), item, src);
     if (!src) return box;
     var img = el('img');
     img.alt = '';
     img.loading = 'lazy';
     img.setAttribute('data-broken-on-error', '');
-    img.src = src;
+    // Drawn at most 44 px wide: the narrowest width the poster route serves.
+    img.src = core.posterAt(src, 100);
     box.append(img);
     return box;
   }
 
-  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) : ''); }
+  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) : '', item); }
 
   function titleLink(node, ref, title) {
     if (!ref) return node;
-    node.href = '/#title=' + encodeURIComponent(ref);
+    watch.address.name(ref, title);
+    node.setAttribute('href', watch.address.path('/#title=' + encodeURIComponent(ref)));
     node.setAttribute('data-title-ref', ref);
     node.setAttribute('data-title', title);
     return node;
@@ -300,13 +300,13 @@
       if (busy) b.setAttribute('aria-busy', 'true');
       if (!stats || !stats.storage.readable) {
         var unset = !!stats && stats.show_storage && noPaths();
-        var text = !stats || !stats.show_storage ? 'Storage' : unset ? 'No library paths' : 'Can’t read storage';
+        var text = !stats || !stats.show_storage ? 'Storage' : unset ? 'Not set up' : 'Can’t read storage';
         if (text !== 'Storage' || !stats) b.classList.add('space-meter--off');
         var words = el('span', 'space-meter__free', text === 'Storage' ? text : unset ? text : 'Can’t read');
         if (!unset && text !== 'Storage') words.append(el('span', 'space-meter__word', ' storage'));
         add(b, MM.dom.icon('i-hard-drive'), words);
-        b.setAttribute('aria-label', !stats ? 'Storage, could not be loaded' + leavingLabel()
-          : (text === 'Storage' ? text : unset ? 'No library paths. Storage' : 'Storage: the disks can’t be read') + marks(b) + leavingLabel());
+        b.setAttribute('aria-label', !stats ? 'Storage, couldn’t be loaded' + leavingLabel()
+          : (text === 'Storage' ? text : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read') + marks(b) + leavingLabel());
         return;
       }
       var s = stats.storage;
@@ -326,18 +326,28 @@
     });
   }
 
-  /* The marks of a missing folder and of deletions being off, and their words. */
+  /* The marks of a missing folder, of paused deletions, of off deletions and of a dry run, and their words. */
   function marks(b) {
     var said = '';
-    if (stats.unavailable_roots.length) {
+    var paused = pausedArr().length || stats.arr_unplaced;
+    if (stats.unavailable_roots.length || paused) {
       b.append(MM.dom.icon('i-triangle-exclamation', 'space-meter__warn'));
+    }
+    if (stats.unavailable_roots.length) {
       said += stats.unavailable_roots.length === 1 ? ', a folder is missing' : ', ' + stats.unavailable_roots.length + ' folders are missing';
     }
-    if (stats.deletions_off) {
+    if (paused) said += ', deletions are paused';
+    if (!deletes()) {
       b.append(MM.dom.icon('i-circle-info', 'space-meter__info'));
-      said += ', deletions are off';
+      said += stats.deletions_off ? ', deletions are off' : ', a dry run is on';
     }
     return said;
+  }
+
+  /* The services the last scan could not reach, but one whose key was saved again since: the next scan will. */
+  function pausedArr() {
+    var saved = stats.arr_key_saved || [];
+    return stats.arr_unreachable.filter(function (name) { return saved.indexOf(name) < 0; });
   }
 
   function leavingLabel() {
@@ -885,11 +895,39 @@
       });
       out.push(add(warn, MM.dom.icon('i-triangle-exclamation'), list));
     }
+    var unread = stats.arr_key_unreadable || [];
+    var saved = stats.arr_key_saved || [];
+    var down = stats.arr_unreachable.filter(function (name) { return unread.indexOf(name) < 0 && saved.indexOf(name) < 0; });
+    if (down.length) {
+      var paused = el('div', 'space-notice');
+      paused.setAttribute('role', 'alert');
+      out.push(add(paused, MM.dom.icon('i-triangle-exclamation'),
+        el('p', '', 'Deletions are paused: ' + down.join(' and ') +
+          ' can’t be reached. The next scan will try again.')));
+    }
+    if (unread.length) {
+      var keyed = el('div', 'space-notice');
+      keyed.setAttribute('role', 'alert');
+      out.push(add(keyed, MM.dom.icon('i-triangle-exclamation'),
+        el('p', '', 'Deletions are paused: the saved ' + unread.join(' and ') + ' key can’t be read. Enter it again in Settings.')));
+    }
+    if (saved.length) {
+      var savedSay = el('div', 'space-notice space-notice--info');
+      savedSay.setAttribute('role', 'status');
+      out.push(add(savedSay, MM.dom.icon('i-circle-info'),
+        el('p', '', 'The ' + saved.join(' and ') + (saved.length === 1 ? ' key is saved. The next scan will use it.' : ' keys are saved. The next scan will use them.'))));
+    }
+    if (stats.arr_unplaced) {
+      var unplaced = el('div', 'space-notice');
+      unplaced.setAttribute('role', 'alert');
+      out.push(add(unplaced, MM.dom.icon('i-triangle-exclamation'),
+        el('p', '', 'TV deletions are paused: Sonarr didn’t list one series’ files. The next scan will try again.')));
+    }
     if (stats.deletions_off) {
       var info = el('div', 'space-notice space-notice--info');
       info.setAttribute('role', 'status');
       out.push(add(info, MM.dom.icon('i-circle-info'),
-        el('p', '', 'Deletions are off: set MEDIAMAN_DELETE_ROOTS to the folders mediaman may delete from.')));
+        el('p', '', 'Deletions are off. To turn them on, set MEDIAMAN_DELETE_ROOTS in the server’s environment to the folders mediaman may delete from.')));
     }
     if (stats.dry_run) {
       var dry = el('div', 'space-notice space-notice--info');
@@ -1314,7 +1352,7 @@
     var sub = el('small');
     if (item.protected) add(sub, el('span', 'space-tag space-tag--kept', 'Kept'), document.createTextNode(' · '));
     if (item.deletion_days !== null && item.deletion_days !== undefined) {
-      add(sub, el('span', 'space-tag space-tag--leaving', daysLeft(item.deletion_days)), document.createTextNode(' · '));
+      add(sub, el('span', 'space-tag space-tag--leaving', window.MM.dom.leavingShortText(item.deletion_days)), document.createTextNode(' · '));
     }
     var bits = [];
     if (item.season_count) bits.push(plural(item.season_count, 'season'));
@@ -1480,8 +1518,9 @@
     var more = [];
     if (s.overdue) more.push(s.overdue + ' overdue');
     if (s.deleting) more.push(s.deleting + ' being deleted');
-    return (s.leaving || !more.length ? [plural(s.leaving, 'title')] : []).concat(more).join(', ') +
-      ' · ' + reclaimable(s.total_bytes, s.total_size);
+    // The figure is the one the storage row gives, of what is leaving; with none leaving, of what is left.
+    var freed = s.leaving ? reclaimable(s.leaving_bytes, s.leaving_size, 'leaving') : reclaimable(s.total_bytes, s.total_size);
+    return (s.leaving || !more.length ? [plural(s.leaving, 'title')] : []).concat(more).join(', ') + ' · ' + freed;
   }
 
   var KINDS = { movie: 'Movie', anime: 'Anime', anime_season: 'Anime' };
@@ -1526,7 +1565,7 @@
     }
     var list = pane.querySelector('.space-list');
     if (!list || !scheduled.length) {
-      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.deletions_off, stats.dry_run, stats.plex_configured]);
+      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_key_unreadable, stats.arr_key_saved, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
       if (!scheduled.length && key === scheduledHead) return;
       scheduledHead = key;
       redraw(pane, drawScheduled, function () { return pane.querySelector('.space-empty'); });
@@ -1811,10 +1850,10 @@
       core.toast(text, { variant: 'success', duration: data.already_deleting ? 8000 : undefined });
       tellScheduled();
       return refresh().catch(function () {
-        window.UIFeedback.error('Cleared, but the list could not update. Refresh the page to see it.');
+        window.UIFeedback.error('Cleared, but the list couldn’t update. Refresh the page to see it.');
       });
     }, function (err) {
-      window.UIFeedback.error("Couldn't clear scheduled deletions. " + MM.api.messageOf(err, 'Try again.'));
+      window.UIFeedback.error('Couldn’t clear scheduled deletions. ' + MM.api.messageOf(err, 'Try again.'));
     }).then(function () {
       b.removeAttribute('aria-disabled');
       b.removeAttribute('aria-busy');
@@ -1857,7 +1896,7 @@
       var text = el('div', 'space-item__text');
       add(text, el('span', 'space-item__title', name), el('small', '', ('Deleted ' + ago(item.deleted_ago)).trim()),
         el('small', '', item.reclaimed === '0 B' ? 'Size not known' : 'Freed ' + trim(item.reclaimed)));
-      add(li, poster(item.poster_url), text);
+      add(li, poster(item.poster_url, item), text);
       // Only a stored identity with the id the route needs can be had again.
       if (item.redownload) li.append(redoButton(item, name));
       list.append(li);
@@ -1905,7 +1944,7 @@
     }, function (err) {
       var msg = MM.api.messageOf(err, '');
       become(msg && msg.length < 30 ? msg : 'Failed');
-      window.UIFeedback.error("Couldn't re-download. " + MM.api.messageOf(err, 'Try again.'));
+      window.UIFeedback.error('Couldn’t re-download. ' + MM.api.messageOf(err, 'Try again.'));
     });
   }
 
@@ -2026,11 +2065,13 @@
         fails = 0;
         firstFail = 0;
         if (data.running) {
+          // The scan may have begun before this click: count from its own start.
+          if (typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
           runClock();
           setTimeout(check, POLL_MS);
         } else if (data.status === 'skipped') {
           scanStopped(!data.reason ? 'Scan skipped' : 'Scan skipped: ' +
-            (data.reason === 'Plex not configured' ? 'Plex is not configured' : data.reason), { settings: true });
+            (data.reason === 'Plex not configured' ? 'Plex is not set up' : data.reason), { settings: true });
         } else if (data.status === 'error') {
           scanStopped('Scan failed: ' + (data.reason || 'unknown error'), { retry: true });
         } else {
@@ -2060,11 +2101,12 @@
     live.textContent = 'Scanning libraries';
     MM.api.post('/api/scan/trigger').then(function (data) {
       var running = data.status === 'already_running';
+      if (running && typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
       scanSays(running ? 'Scan already in progress' : 'Scanning libraries');
       if (!running) runClock();
       pollScan();
     }, function (err) {
-      scanStopped("Couldn't start the scan. " + MM.api.messageOf(err, 'Try again.'), { retry: true });
+      scanStopped('Couldn’t start the scan. ' + MM.api.messageOf(err, 'Try again.'), { retry: true });
     });
   });
 

@@ -142,6 +142,13 @@ def test_a_card_a_script_builds_has_the_same_caption() -> None:
     assert out["found"] == ["TV · 2016", ["lead", "TV"], ["said", " · "], ["tail", "2016"]]
 
 
+def test_a_card_a_script_builds_says_when_its_buttons_stand_in_a_row_with_no_thumb() -> None:
+    assert _run("builtTools") == [
+        "watch-card has-tools has-tool-row",
+        "watch-card has-tools has-three-tools",
+    ]
+
+
 @pytest.mark.parametrize("text", CAPTIONS)
 def test_the_page_draws_the_captions_the_script_draws(text: str) -> None:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True)
@@ -179,6 +186,42 @@ def test_one_change_at_a_time_and_the_toggle_says_when_it_is_in() -> None:
         "calls": 1,
         "after": ["false", "true"],
     }
+
+
+def test_a_title_pages_mark_and_what_it_covers_fill_on_press_and_go_back_when_it_fails() -> None:
+    out = _run("pressFills")
+    # Title, season, its two episodes, another season's episode.
+    assert out["seasonPressed"] == ["false", "true", "true", "true", "false"]
+    assert out["seasonFailed"] == {
+        "look": ["false"] * 5,
+        "toast": ["Couldn’t mark season/31. Try again."],
+    }
+    assert out["showPressed"] == ["true"] * 5
+    assert out["showIn"] == ["true"] * 5
+
+
+def test_a_press_leaves_no_stagger_delay_on_the_marks_it_filled() -> None:
+    assert _run("pressLeavesNoDelay") == [""] * 4
+
+
+def test_the_rows_and_season_pills_a_pressed_mark_covers_change_with_it_and_go_back_when_it_fails() -> (
+    None
+):
+    out = _run("pressFillsBeside")
+    before = {
+        "rows": [[False, "Ep 311"], [False, "Ep 312"]],
+        "pills": [[False, None], [True, "Season 2, watched"], [False, None]],
+    }
+    assert out["seasonPressed"] == {
+        "rows": [[True, "Ep 311, watched"], [True, "Ep 312, watched"]],
+        "pills": [[True, "Season 1, watched"], [True, "Season 2, watched"], [False, None]],
+    }
+    assert out["seasonFailed"] == before
+    assert out["showPressed"] == {
+        "rows": [[True, "Ep 311, watched"], [True, "Ep 312, watched"]],
+        "pills": [[True, f"Season {n}, watched"] for n in (1, 2, 3)],
+    }
+    assert out["showFailed"] == before
 
 
 def test_marking_a_show_marks_its_own_season_cards_and_undo_takes_both_back() -> None:
@@ -735,8 +778,12 @@ def test_escape_closes_the_menu_over_a_panel_before_the_panel() -> None:
     assert _run("panelMenu") == [True, False]
 
 
-def test_a_card_s_one_tab_stop_is_its_first_button_there_is() -> None:
-    assert _run("toolStop") == [["thumb", ""], ["eye", ""], ["more", ""]]
+def test_a_card_s_one_tab_stop_is_its_first_button_drawn() -> None:
+    assert _run("toolStop") == [["more", ""], ["more", ""], ["more", ""]]
+
+
+def test_on_a_touch_screen_a_card_s_one_tab_stop_is_its_thumb_drawn_alone() -> None:
+    assert _run("toolStop", "touch") == [["thumb", ""], ["more", ""], ["more", ""]]
 
 
 def test_a_kept_page_reads_the_levels_of_the_cards_that_near_the_screen_once_for_all() -> None:
@@ -861,7 +908,7 @@ def test_a_rating_that_fails_puts_every_card_back_and_is_said() -> None:
 
 
 def test_a_title_that_cannot_be_rated_has_its_eye_alone() -> None:
-    assert _run("cannotRate") == [[["eye"], ["thumb", "eye"]], [["eye"], ["eye"]]]
+    assert _run("cannotRate") == [[["eye"], ["eye", "thumb"]], [["eye"], ["eye"]]]
 
 
 def test_undo_over_details_lands_on_the_thumb_of_that_title_alone_and_else_on_the_heading() -> None:

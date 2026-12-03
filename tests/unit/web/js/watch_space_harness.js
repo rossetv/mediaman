@@ -83,7 +83,7 @@ class Server {
     return { storage: this.storage, reclaimed_total_bytes: 5 * GB, reclaimed_total: '5.0 GB',
       scheduled: { total: this.rows.length, total_bytes: sum(this.rows), total_size: label(sum(this.rows)), leaving: l.length, leaving_bytes: sum(l), leaving_size: label(sum(l)), unsized_count: l.filter((r) => !r.file_size_bytes).length,
         overdue: this.rows.filter((r) => r.state === 'overdue').length, deleting: this.rows.filter((r) => r.state === 'deleting').length },
-      unavailable_roots: [], deletions_off: false, plex_configured: true, show_storage: true, ...this.extra };
+      unavailable_roots: [], arr_unreachable: [], deletions_off: false, plex_configured: true, show_storage: true, ...this.extra };
   }
   answer(url) {
     if (url === '/api/dashboard/stats') return this.stats();
@@ -230,8 +230,13 @@ async function page(rows = ['1', '2', '3'].map((id) => row(id)), setup = () => {
   if (opts.realApi) run('core/api.js');
   ctx.navigator = { platform: 'Linux' };
   run('modal-a11y.js');
+  run('core/dom.js');
   if (opts.realConfirm) run('ui-feedback.js');
-  ['core/dom.js', 'watch/core.js'].forEach(run);
+  run('watch/core.js');
+  // A title's path is built as the page builds it.
+  run('watch/address.js');
+  address.name = ctx.MMWatch.address.name;
+  address.path = ctx.MMWatch.address.path;
   ctx.MMWatch.address = address;
   const opened = [];
   const shown = [];
@@ -543,7 +548,7 @@ const scenarios = {
   async meterStates() {
     const of = async (setup) => {
       const p = await page(undefined, setup);
-      return [p.$('meter').className.replace('space-meter', '').trim(), p.$('meter').getAttribute('aria-label')];
+      return [p.$('meter').className.replace('space-meter', '').trim(), p.$('meter').getAttribute('aria-label'), !!p.$('meter').querySelector('.space-meter__info')];
     };
     const disk = (over) => ({ ...storage().disks[0], ...over });
     return {
@@ -555,6 +560,9 @@ const scenarios = {
       unread: await of((s) => { s.storage = storage({ readable: false }); }),
       missing: await of((s) => { s.extra = { unavailable_roots: [{ path: '/media/tv', waiting: 4 }] }; }),
       off: await of((s) => { s.extra = { deletions_off: true }; }),
+      dry: await of((s) => { s.extra = { dry_run: true }; }),
+      paused: await of((s) => { s.extra = { arr_unreachable: ['Radarr'] }; }),
+      unplaced: await of((s) => { s.extra = { arr_unplaced: true }; }),
       failed: await of((s) => { s.fail = { stats: 'down' }; }),
     };
   },
@@ -625,6 +633,13 @@ const scenarios = {
     await p.click(p.$('meter'));
     await p.click(p.seg('movies'));
     return p.all('.space-tag--leaving').map((n) => n.textContent);
+  },
+  async miniPosters() {
+    const p = await page();
+    p.server.library.movie = [title('Big', 40 * GB)];
+    await p.click(p.$('meter'));
+    await p.click(p.seg('movies'));
+    return p.all('.space-mini img').map((i) => i.src);
   },
   async pinned() {
     const p = await page();
@@ -731,6 +746,48 @@ const scenarios = {
     await p.click(p.$('meter'));
     return ['storage', 'scheduled'].map((k) => ({ roots: p.all('#space-' + k + ' [role="alert"] li').map((li) => li.textContent), off: p.one('#space-' + k + ' [role="status"]').textContent }));
   },
+  // Radarr and Sonarr down at one scan, back at the next.
+  async pausedNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unreachable: ['Radarr', 'Sonarr'] }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const was = look();
+    p.server.extra = {};
+    await p.refresh();
+    return { was, back: look() };
+  },
+  // Radarr's saved key cannot be read, Sonarr is down: each is told as what it is.
+  async keyUnreadableNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unreachable: ['Radarr', 'Sonarr'], arr_key_unreadable: ['Radarr'] }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const out = { was: look() };
+    // The key saved again before the next scan.
+    p.server.extra = { arr_unreachable: ['Radarr', 'Sonarr'], arr_key_saved: ['Radarr'] };
+    await p.refresh();
+    out.saved = look();
+    out.savedSaid = ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="status"]').map((n) => n.textContent));
+    p.server.extra = { arr_unreachable: ['Sonarr'] };
+    await p.refresh();
+    out.back = look();
+    return out;
+  },
+  // One series Sonarr has no folder for failed at a scan: every season waits, Sonarr answered.
+  async unplacedNotice() {
+    const p = await page(undefined, (s) => { s.extra = { arr_unplaced: true }; });
+    await p.open();
+    return ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+  },
+  // Nothing scheduled, so the empty list is cached: only the flag changes.
+  async unplacedClears() {
+    const p = await page([], (s) => { s.extra = { arr_unplaced: true }; });
+    await p.open();
+    const look = () => ['storage', 'scheduled'].map((k) => p.all('#space-' + k + ' [role="alert"]').map((n) => n.textContent));
+    const was = look();
+    p.server.extra = {};
+    await p.refresh();
+    return { was, back: look() };
+  },
   async wouldFree() {
     const of = async (extra) => {
       const p = await page(undefined, (s) => { s.extra = extra; });
@@ -789,17 +846,18 @@ const scenarios = {
     return { storage: p.text('storage'), bar: p.one('.space-bar') !== null, scheduled: p.text('scheduled'), link: p.one('#space-scheduled a').href, foot: p.one('.space__foot').hidden };
   },
   async scheduled() {
-    const p = await page([row('1', { state: 'overdue', countdown: 'Due, the next scan will try', days_left: -3 }), row('2', { state: 'deleting' }),
+    const p = await page([row('1', { state: 'overdue', countdown: 'Due at the next scan', days_left: -3 }), row('2', { state: 'deleting' }),
       row('3', { media_type: 'tv_season', title: 'Show', season_number: 2, days_left: 1, countdown: 'Deletes tomorrow' }), row('4', { title: '<b>"Hi"</b>', ref: null })]);
     await p.open();
     const li = p.all('#space-scheduled .space-item');
     return { head: p.one('#space-scheduled .space-list-head small').textContent, tab: p.one('#space-tab-scheduled .space-tab__count').textContent, meter: p.meter(),
       rows: li.map((n) => n.textContent), late: li.map((n) => n.querySelector('.watch-keep').hasAttribute('data-keep-late')),
-      links: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('data-title-ref') : null)), name: li[2].querySelector('.watch-keep').getAttribute('aria-label') };
+      links: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('data-title-ref') : null)),
+      hrefs: li.map((n) => (n.querySelector('a') ? n.querySelector('a').getAttribute('href') : null)), name: li[2].querySelector('.watch-keep').getAttribute('aria-label') };
   },
   async overdue() {
     const of = async (extra) => {
-      const due = { days_left: -3, waiting_folder: null, countdown: 'Leaving any day, the next scan will try' };
+      const due = { days_left: -3, waiting_folder: null, countdown: 'Leaving any day' };
       const p = await page([row('1', due), row('2', { ...due, state: 'overdue', countdown: 'Due, but a folder was missing' })], (s) => { s.extra = extra; });
       await p.open();
       return p.all('#space-scheduled .space-item__when').map((n) => n.textContent);
@@ -1526,6 +1584,33 @@ const scenarios = {
     };
     return { started: await of(), already: await of('already_running') };
   },
+  // The scan was already running for 40 s when this page asked to start one.
+  async scanFinishedInFromRealStart() {
+    const p = await page();
+    let now = 0;
+    p.ctx.Date = { now: () => now };
+    p.server.scan = { running: true, elapsed_seconds: 40 };
+    p.server.post = () => ({ status: 'already_running' });
+    await p.open('storage');
+    await p.click(p.$('space-scan'));
+    now += 1000; await p.run(3000);
+    now += 2000;
+    p.server.scan = { running: false };
+    await p.run(3000);
+    return p.$('space-scan-status').textContent;
+  },
+  // The scan, running for 40 s already, ends before the first look at it.
+  async scanFinishedBeforeFirstPoll() {
+    const p = await page();
+    let now = 0;
+    p.ctx.Date = { now: () => now };
+    p.server.scan = { running: false };
+    p.server.post = () => ({ status: 'already_running', elapsed_seconds: 40 });
+    await p.open('storage');
+    await p.click(p.$('space-scan'));
+    now += 1000; await p.run(3000);
+    return p.$('space-scan-status').textContent;
+  },
   // The panel is closed before the scan ends.
   async scanEndsClosed() {
     const of = async (scan, fail, late) => {
@@ -1584,13 +1669,14 @@ const scenarios = {
     const payload = { title: 'He said "Hi" & <b>', tvdb_id: 371980, season_number: 2 };
     const p = await page(undefined, (s) => {
       s.deleted = [{ id: 1, title: payload.title, poster_url: '/api/poster/5', deleted_ago: '2 days ago', reclaimed: '21.0 GB', redownload: payload },
-        { id: 2, title: 'Old', poster_url: '', deleted_ago: 'yesterday', reclaimed: '8.7 GB', redownload: null }];
+        { id: 2, title: 'Old', kind: 'show', poster_url: '', deleted_ago: 'yesterday', reclaimed: '8.7 GB', redownload: null }];
     });
     await p.open('deleted');
     const li = p.all('#space-deleted .space-item');
+    const standIns = p.all('#space-deleted .space-mini').map((n) => [n.getAttribute('data-tint') !== null, n.hasAttribute('data-noart'), n.hasAttribute('data-tv')]);
     const b = li[0].querySelector('.space-redo');
     const out = { head: p.one('#space-deleted .space-list-head small').textContent, history: p.one('#space-deleted .space-more').href, rows: li.map((n) => n.textContent), buttons: li.map((n) => n.querySelectorAll('button').length),
-      posters: p.all('#space-deleted img').map((i) => [i.src, i.alt]) };
+      posters: p.all('#space-deleted img').map((i) => [i.src, i.alt]), standIns };
     p.server.holding = 'redownload';
     b.focus();
     await p.click(b);
@@ -1610,6 +1696,15 @@ const scenarios = {
     const b = p.one('.space-redo');
     await p.click(b);
     return { text: b.textContent, enabled: !b.hasAttribute('aria-disabled'), toast: p.last() };
+  },
+  // The meter as space.js draws it from the stats given as JSON, in a shape a page's own markup
+  // can be read into: [tag, class, label, used, ...children], or a text.
+  async meterDrawn() {
+    const given = JSON.parse(process.argv[3]);
+    const p = await page(undefined, (s) => { s.stats = () => given; });
+    const shape = (n) => (n.nodeType === 3 ? n.textContent : [n.tagName.toLowerCase(), n.getAttribute('class') || n.className || '',
+      n.getAttribute('aria-label') || n.getAttribute('href') || '', n.style && n.style['--used'] !== undefined ? String(n.style['--used']) : '', ...n.childNodes.map(shape)]);
+    return p.$('meter').childNodes.map(shape).concat([[p.$('meter').className, p.$('meter').getAttribute('aria-label'), p.$('meter').hasAttribute('aria-busy')]]);
   },
   async noDeleted() {
     const p = await page();

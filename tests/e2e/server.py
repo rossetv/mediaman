@@ -1,0 +1,306 @@
+"""The real mediaman app on 127.0.0.1, with Plex, TMDB and Radarr answered by fakes in-process.
+
+Run as ``python -m tests.e2e.server <data dir> <port>``. Before it serves, it seeds a library and
+two people, and writes ``people.json`` (each person's session token) to the data dir. Any attempt
+to reach a host other than this machine is refused and written to ``escaped.log`` there.
+"""
+
+from __future__ import annotations
+
+import io
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import sys
+import threading
+from functools import cache
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import requests
+
+PLEX = "http://plex.test:32400"
+RADARR = "http://radarr.test:7878"
+# Each fake's host and the address it is looked up at: never connected to, as the fakes answer.
+FAKE_HOSTS = {
+    "plex.test": "10.0.0.2",
+    "radarr.test": "10.0.0.3",
+    "api.themoviedb.org": "93.184.215.14",
+    "image.tmdb.org": "93.184.215.14",
+}
+MOVIES = 40
+SHOWS = 24
+# Plex's own copies are this big; its photo transcoder answers at the size it is asked for.
+ORIGINAL_POSTER = (1000, 1500)
+ORIGINAL_ART = (1920, 1080)
+
+_escaped_lock = threading.Lock()
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _guard_sockets(log: Path) -> None:
+    """Give the fakes' hosts addresses, and refuse every lookup or connection that would leave
+    this machine."""
+    real_lookup = socket.getaddrinfo
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def escaped(what: str) -> None:
+        with _escaped_lock, log.open("a") as out:
+            out.write(f"{what}\n")
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else str(host)
+        if name in FAKE_HOSTS:
+            return real_lookup(FAKE_HOSTS[name], port, *args, **kwargs)
+        if not _is_loopback(name):
+            escaped(f"lookup {name}")
+            raise socket.gaierror(f"e2e: {name} is not looked up by the stand-in server")
+        return real_lookup(host, port, *args, **kwargs)
+
+    def guarded(real):
+        def connect(sock, address):
+            if isinstance(address, tuple) and not _is_loopback(address[0]):
+                escaped(f"connect {address[0]}")
+                raise OSError(f"e2e: {address[0]} is not reachable from the stand-in server")
+            return real(sock, address)
+
+        return connect
+
+    socket.getaddrinfo = getaddrinfo
+    socket.socket.connect = guarded(real_connect)
+    socket.socket.connect_ex = guarded(real_connect_ex)
+
+
+@cache
+def _jpeg(width: int, height: int) -> bytes:
+    from PIL import Image
+
+    # Noise, so a picture's bytes grow with its pixels as a photo's do.
+    picture = Image.effect_noise((width, height), 48).convert("RGB")
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=80)
+    return out.getvalue()
+
+
+def _answer(status: int, body: bytes | str, content_type: str) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status
+    resp.raw = io.BytesIO(body.encode() if isinstance(body, str) else body)
+    resp.headers["Content-Type"] = content_type
+    return resp
+
+
+def _movie_key(i: int) -> str:
+    return str(1000 + i)
+
+
+def _show_key(i: int) -> str:
+    return str(3000 + i)
+
+
+def _season_key(i: int) -> str:
+    return str(4000 + i)
+
+
+def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
+    xml = "application/xml"
+    if path == "/identity":
+        return _answer(200, '<MediaContainer machineIdentifier="e2e"/>', xml)
+    if path == "/photo/:/transcode":
+        width = int(query["width"][0])
+        source = query["url"][0]
+        height = width * 9 // 16 if "/art/" in source else int(query["height"][0])
+        return _answer(200, _jpeg(width, height), "image/jpeg")
+    parts = path.strip("/").split("/")
+    if parts[:2] != ["library", "metadata"] or len(parts) < 3:
+        return _answer(404, "", xml)
+    key = parts[2]
+    if len(parts) > 3 and parts[3] in ("thumb", "art"):
+        return _answer(
+            200, _jpeg(*(ORIGINAL_ART if parts[3] == "art" else ORIGINAL_POSTER)), "image/jpeg"
+        )
+    pics = f'thumb="/library/metadata/{key}/thumb/1" art="/library/metadata/{key}/art/1"'
+    number = int(key) % 1000
+    if key.startswith("1"):
+        node = (
+            f'<Video type="movie" ratingKey="{key}" title="Film {number}" year="{2000 + number % 25}"'
+            f' duration="6000000" summary="A film." {pics}><Media><Part id="{key}">'
+            '<Stream id="1" streamType="1" codec="h264"/>'
+            '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part></Media>'
+            "</Video>"
+        )
+        return _answer(200, f'<MediaContainer librarySectionID="1">{node}</MediaContainer>', xml)
+    if key.startswith("3"):
+        if parts[3:] == ["children"]:
+            season = (
+                f'<Directory type="season" ratingKey="{_season_key(number)}" index="1"'
+                f' title="Season 1" leafCount="0" {pics}/>'
+            )
+            return _answer(
+                200, f'<MediaContainer librarySectionID="2">{season}</MediaContainer>', xml
+            )
+        node = (
+            f'<Directory type="show" ratingKey="{key}" title="Show {number}" year="2020"'
+            f' summary="A show." {pics}/>'
+        )
+        return _answer(200, f'<MediaContainer librarySectionID="2">{node}</MediaContainer>', xml)
+    return _answer(404, "", xml)
+
+
+def _install_fakes(log: Path) -> None:
+    from mediaman.services.infra.http.client import _core
+    from mediaman.services.media_meta import plex_stream
+
+    def dispatch(_caller, method, url, *, params=None, **_kwargs):
+        parts = urlsplit(url)
+        query = parse_qs(parts.query)
+        for key, value in (params or {}).items():
+            query[key] = [str(value)]
+        if parts.netloc == "plex.test:32400" and method == "GET":
+            if parts.path == "/transcode/sessions":
+                return _answer(200, json.dumps({"MediaContainer": {"size": 0}}), "application/json")
+            return _plex(parts.path, query)
+        if parts.netloc == "radarr.test:7878":
+            paged = parts.path == "/api/v3/queue"
+            return _answer(
+                200,
+                '{"page": 1, "totalRecords": 0, "records": []}' if paged else "[]",
+                "application/json",
+            )
+        if parts.hostname == "image.tmdb.org":
+            return _answer(200, _jpeg(342, 513), "image/jpeg")
+        if parts.hostname == "api.themoviedb.org":
+            return _answer(200, '{"results": [], "page": 1, "total_pages": 0}', "application/json")
+        with _escaped_lock, log.open("a") as out:
+            out.write(f"{method} {url}\n")
+        raise requests.ConnectionError(f"e2e: no fake answers {url}")
+
+    class StreamSession:
+        """What the stream manager talks to Plex through."""
+
+        def request(self, method, url, *, params=None, **_kwargs):
+            return dispatch(None, method, url, params=params)
+
+        def close(self) -> None:
+            pass
+
+    make_manager = plex_stream.init_stream_manager
+
+    def init_stream_manager(credentials, **kwargs):
+        manager = make_manager(credentials, **kwargs)
+        manager._session = StreamSession()
+        return manager
+
+    _core._dispatch = dispatch
+    plex_stream.init_stream_manager = init_stream_manager
+
+
+def _seed(data_dir: Path, secret_key: str) -> dict[str, str]:
+    from mediaman.crypto import encrypt_value, is_canary_valid
+    from mediaman.db import init_db
+    from mediaman.web.auth.session_store import create_session
+
+    conn = init_db(str(data_dir / "mediaman.db"))
+    # Seals the key check before any secret is stored, as a first start does.
+    assert is_canary_valid(conn, secret_key)
+    settings = {
+        "plex_url": PLEX,
+        "plex_libraries": '["1", "2"]',
+        "radarr_url": RADARR,
+    }
+    secrets = {
+        "plex_token": "plex-e2e",
+        "tmdb_read_token": "tmdb-e2e",
+        "radarr_api_key": "radarr-e2e",
+    }
+    for key, value in settings.items():
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, datetime('now'))",
+            (key, value),
+        )
+    for key, value in secrets.items():
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 1, datetime('now'))",
+            (key, encrypt_value(value, secret_key, conn=conn, aad=key.encode())),
+        )
+    for i in range(MOVIES):
+        conn.execute(
+            "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+            " added_at, file_path, file_size_bytes, year)"
+            " VALUES (?, ?, 'movie', 1, ?, ?, ?, 1000000, ?)",
+            (
+                _movie_key(i),
+                f"Film {i}",
+                _movie_key(i),
+                f"2026-11-{1 + i % 28:02d}T12:00:00+00:00",
+                f"/media/films/Film {i}.mkv",
+                2000 + i % 25,
+            ),
+        )
+    for i in range(SHOWS):
+        conn.execute(
+            "INSERT INTO media_items (id, title, media_type, show_title, season_number,"
+            " plex_library_id, plex_rating_key, show_rating_key, added_at, file_path,"
+            " file_size_bytes, year)"
+            " VALUES (?, 'Season 1', 'tv_season', ?, 1, 2, ?, ?, ?, ?, 1000000, 2020)",
+            (
+                _season_key(i),
+                f"Show {i}",
+                _season_key(i),
+                _show_key(i),
+                f"2026-10-{1 + i % 28:02d}T12:00:00+00:00",
+                f"/media/shows/Show {i}/Season 1",
+            ),
+        )
+    people = {}
+    for name, role in (("amy", "admin"), ("bob", "viewer")):
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, role)"
+            " VALUES (?, 'x', '2026-01-01', ?)",
+            (name, role),
+        )
+        people[name] = create_session(conn, name)
+    conn.commit()
+    conn.close()
+    return people
+
+
+def main() -> None:
+    data_dir, port = Path(sys.argv[1]), int(sys.argv[2])
+    secret_key = secrets.token_hex(32)
+    os.environ.update(
+        {
+            "MEDIAMAN_SECRET_KEY": secret_key,
+            "MEDIAMAN_DATA_DIR": str(data_dir),
+            "MEDIAMAN_PORT": str(port),
+            "MEDIAMAN_BIND_HOST": "127.0.0.1",
+            "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1",
+        }
+    )
+    escaped = data_dir / "escaped.log"
+    escaped.touch()
+    _guard_sockets(escaped)
+    _install_fakes(escaped)
+    people = _seed(data_dir, secret_key)
+    (data_dir / "people.json").write_text(json.dumps(people))
+
+    import uvicorn
+
+    from mediaman import app_factory
+
+    # No scans or jobs: the library is seeded, and they would only add requests to count.
+    app_factory.bootstrap_scheduling = lambda _app, _config: False
+    uvicorn.run(app_factory.create_app(), host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

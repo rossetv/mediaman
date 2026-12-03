@@ -11,7 +11,6 @@ import logging
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode
 from xml.etree.ElementTree import Element, ParseError
@@ -20,7 +19,8 @@ import defusedxml.ElementTree as ET
 import requests
 
 from mediaman.core.format import log_snippet
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
+from mediaman.core.time import iso_date
+from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, no_answer
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,6 @@ _RATING_KEY_RE = re.compile(r"[0-9]{1,18}")
 _IMAGE_PATH_RE = re.compile(r"/library/[A-Za-z0-9_\-/]+")
 _PHOTO_TRANSCODE = "/photo/:/transcode"
 _PHOTO_SIZE_RE = re.compile(r"[0-9]{1,4}")
-# The safe client names the transport exception it gave up on; these mean Plex never answered.
-_CONNECT_FAILURE_SNIPPET = re.compile(r"transport error: (ConnectionError|ConnectTimeout)$")
 
 _MAX_MARKERS = 20
 _MAX_CHAPTERS = 200
@@ -73,7 +71,8 @@ class PlexUnavailable(PlexError):
 
 
 class PlexUnreachable(PlexUnavailable):
-    """Plex did not answer at all: the connection was refused or timed out."""
+    """Plex did not answer at all: the connection was refused or timed out, or no answer came
+    in time."""
 
 
 class PlexItemNotFound(PlexError):
@@ -117,6 +116,7 @@ class PlexChapter:
     title: str
     start_s: float
     end_s: float
+    has_thumb: bool = False  # the image path stays in PlexItem.chapter_thumbs, off the wire
 
 
 @dataclass(frozen=True)
@@ -138,6 +138,8 @@ class PlexItem:
     media: PlexMedia | None = None
     markers: tuple[PlexMarker, ...] = ()
     chapters: tuple[PlexChapter, ...] = ()
+    # Plex-relative image path of each chapter, "" for none; never send it to a browser
+    chapter_thumbs: tuple[str, ...] = ()
 
     @property
     def preview_count(self) -> int:
@@ -185,6 +187,8 @@ class PlexShow:
     library_section_id: str
     thumb: str | None
     seasons: list[PlexSeason]
+    # The last season's episodes, read for the year it last aired; None without a season.
+    last_episodes: list[PlexEpisode] | None = None
 
 
 @dataclass(frozen=True)
@@ -222,13 +226,6 @@ def _score(value: str | None) -> float:
 
 def _seconds(ms: str | None) -> int:
     return round((_int(ms) or 0) / 1000)
-
-
-def _iso_date(value: str | None) -> str | None:
-    try:
-        return date.fromisoformat(value).isoformat() if value else None
-    except ValueError:
-        return None
 
 
 def sized_image_path(thumb_path: str, width: int) -> str:
@@ -345,14 +342,26 @@ def _markers(node: Element, duration_s: int) -> tuple[PlexMarker, ...]:
     return tuple(sorted(found, key=lambda m: (m.start_s, m.end_s))[:_MAX_MARKERS])
 
 
-def _chapters(node: Element, duration_s: int) -> tuple[PlexChapter, ...]:
+def _chapters(node: Element, duration_s: int) -> tuple[tuple[PlexChapter, ...], tuple[str, ...]]:
+    """The chapters in order, and beside them the image path of each ("" when it has none)."""
     found = []
     for number, chapter in enumerate(node.findall("Chapter"), 1):
         span = _span(chapter, duration_s)
         if span is not None:
             title = " ".join((chapter.get("tag") or "").split())[:_CHAPTER_TITLE_MAX]
-            found.append(PlexChapter(title or f"Chapter {number}", *span))
-    return tuple(sorted(found, key=lambda c: (c.start_s, c.end_s))[:_MAX_CHAPTERS])
+            thumb = chapter.get("thumb") or ""
+            if not _IMAGE_PATH_RE.fullmatch(thumb):
+                thumb = ""
+            found.append((span, title or f"Chapter {number}", thumb))
+    found.sort(key=lambda c: c[0])
+    found = found[:_MAX_CHAPTERS]
+    chapters = tuple(PlexChapter(title, *span, has_thumb=bool(t)) for span, title, t in found)
+    return chapters, tuple(t for _, _, t in found)
+
+
+def _episodes(container: Element, nodes: list[Element]) -> list[PlexEpisode]:
+    episodes = [_episode(n, container) for n in nodes if n.get("type") == "episode"]
+    return sorted(episodes, key=lambda e: e.index)
 
 
 def _episode(node: Element, container: Element) -> PlexEpisode:
@@ -365,7 +374,7 @@ def _episode(node: Element, container: Element) -> PlexEpisode:
         season_index=_int(node.get("parentIndex", container.get("parentIndex"))),
         season_rating_key=node.get("parentRatingKey"),
         summary=node.get("summary", "").strip(),
-        aired=_iso_date(node.get("originallyAvailableAt")),
+        aired=iso_date(node.get("originallyAvailableAt")),
     )
 
 
@@ -419,12 +428,12 @@ class PlexWatch:
                 exc.status_code,
                 log_snippet(exc.body_snippet.replace(self._token, "***"), 120),
             )
-            if exc.status_code == 0 and _CONNECT_FAILURE_SNIPPET.match(exc.body_snippet):
+            if no_answer(exc):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
         except requests.RequestException as exc:
             logger.warning("plex_watch.request_failed error=%s", type(exc).__name__)
-            if isinstance(exc, requests.ConnectionError):
+            if no_answer(exc):
                 raise PlexUnreachable("Plex could not be reached") from None
             raise PlexUnavailable("Plex could not be reached") from None
 
@@ -465,6 +474,9 @@ class PlexWatch:
         query = "?includeMarkers=1&includeChapters=1" if marks else ""
         container, node = self._metadata(rating_key, query)
         self._node_read = (rating_key, node)
+        chapters, chapter_thumbs = (
+            _chapters(node, _seconds(node.get("duration"))) if marks else ((), ())
+        )
         item_type: ItemType = node.get("type")  # type: ignore[assignment]  # checked in _metadata
         is_episode = item_type == "episode"
         duration_s = _seconds(node.get("duration"))
@@ -485,7 +497,8 @@ class PlexWatch:
             grandparent_title=node.get("grandparentTitle") if is_episode else None,
             media=_media(node),
             markers=_markers(node, duration_s) if marks else (),
-            chapters=_chapters(node, duration_s) if marks else (),
+            chapters=chapters,
+            chapter_thumbs=chapter_thumbs,
         )
 
     def _seasons(self, show_key: str) -> list[PlexSeason]:
@@ -513,7 +526,7 @@ class PlexWatch:
         seasons = self._seasons(show_key)
         genre = node.find("Genre")
         year_first = _int(node.get("year"))
-        year_last = self._last_aired_year(seasons[-1]) if seasons else None
+        year_last, last_episodes = self._last_season(seasons[-1]) if seasons else (None, None)
         if year_last is not None and year_first is not None:
             year_last = max(year_last, year_first)
         return PlexShow(
@@ -526,23 +539,27 @@ class PlexWatch:
             library_section_id=node.get("librarySectionID", container.get("librarySectionID", "")),
             thumb=node.get("thumb"),
             seasons=seasons,
+            last_episodes=last_episodes,
         )
 
-    def _last_aired_year(self, season: PlexSeason) -> int | None:
-        _, nodes = self._children(season.rating_key)
+    def _last_season(self, season: PlexSeason) -> tuple[int | None, list[PlexEpisode]]:
+        """The year the season last aired, and its episodes as ``get_season_episodes``."""
+        container, nodes = self._children(season.rating_key)
         years = [
             y for n in nodes if (y := _int((n.get("originallyAvailableAt") or "")[:4])) is not None
         ]
-        return max(years) if years else None
+        return (max(years) if years else None), _episodes(container, nodes)
 
     def get_season_episodes(self, season_key: str) -> list[PlexEpisode]:
-        container, nodes = self._children(season_key)
-        episodes = [_episode(n, container) for n in nodes if n.get("type") == "episode"]
-        return sorted(episodes, key=lambda e: e.index)
+        return _episodes(*self._children(season_key))
 
-    def next_episode(self, episode_rating_key: str) -> PlexEpisode | None:
-        """The episode after this one, crossing into the next season; None after the last."""
-        current = self.get_item(episode_rating_key)
+    def next_episode(
+        self, episode_rating_key: str, current: PlexItem | None = None
+    ) -> PlexEpisode | None:
+        """The episode after this one, crossing into the next season; None after the last.
+        *current*: the episode as already read, so that it is not read again."""
+        if current is None or current.rating_key != episode_rating_key:
+            current = self.get_item(episode_rating_key)
         if (
             current.type != "episode"
             or not current.parent_rating_key
@@ -562,9 +579,13 @@ class PlexWatch:
                     return following[0]
         return None
 
-    def previous_episode(self, episode_rating_key: str) -> PlexEpisode | None:
-        """The episode before this one, crossing back a season; None before the first."""
-        current = self.get_item(episode_rating_key)
+    def previous_episode(
+        self, episode_rating_key: str, current: PlexItem | None = None
+    ) -> PlexEpisode | None:
+        """The episode before this one, crossing back a season; None before the first.
+        *current*: the episode as already read, so that it is not read again."""
+        if current is None or current.rating_key != episode_rating_key:
+            current = self.get_item(episode_rating_key)
         if (
             current.type != "episode"
             or not current.parent_rating_key
@@ -622,7 +643,7 @@ class PlexWatch:
         ``sized_image_path`` names; returns (bytes, content_type).
 
         A sized copy Plex's transcoder cannot give, an error or an original over the body cap,
-        is fetched as the original instead, unless Plex did not answer at all.
+        is fetched as the original instead, unless Plex did not answer at all or in time.
         """
         original, sized = _image_paths(thumb_path)
         if sized is not None:

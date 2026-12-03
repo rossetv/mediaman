@@ -60,6 +60,27 @@ const scenarios = {
     const stayed = { dialogs: t.dialogs(), up: t.up(), focused: t.focused() };
     return { open, playing, after, asked, stayed, errors: t.errors };
   },
+  // A dialog is drawn in its first state and let go to its resting one; on Back it leaves with the button it was on still lit.
+  async exit() {
+    const t = app().run();
+    await t.step(50);
+    const over = t.appDoc.getElementById('tvx');
+    const add = over.appendChild.bind(over);
+    const drawn = [];
+    over.appendChild = (node) => { drawn.push(node.className); return add(node); };
+    t.win.TV.dialog({ title: 'Sure?', buttons: [{ label: 'Cancel' }, { label: 'Go' }] });
+    await t.step(50);
+    const dim = t.appDoc.querySelector('.tvx-dim');
+    const open = { drawn, rests: dim.className };
+    t.key(RIGHT);
+    await t.step(20);
+    t.key(BACK);
+    await t.step(50);
+    const lit = dim.querySelector('.is-kept');
+    const going = { dim: dim.className, lit: lit && lit.textContent, ring: dim.querySelectorAll('.is-f').length };
+    await t.step(400);
+    return { open, going, gone: dim.parentNode === null, errors: t.errors };
+  },
   // A dialog's button is pressed, and a film takes the TV before the browser answers with popstate.
   async pressed() {
     const t = app().run();

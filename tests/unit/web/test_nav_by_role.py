@@ -67,7 +67,7 @@ def test_a_viewer_gets_the_way_back_to_watch_and_a_menu_of_what_they_may_open_wi
     assert _menu_items(html) == [
         ("/account", "Profile"),
         ("/history", "History"),
-        ("/api/auth/logout", "Log out"),
+        ("/api/auth/logout", "Sign out"),
     ]
     assert not _ADMIN_ONLY_LINKS & set(_links(html))
 
@@ -83,7 +83,7 @@ def test_an_admin_and_a_missing_role_find_settings_too_in_the_menu_but_no_downlo
         ("/account", "Profile"),
         ("/history", "History"),
         ("/settings", "Settings"),
-        ("/api/auth/logout", "Log out"),
+        ("/api/auth/logout", "Sign out"),
     ]
 
 
@@ -201,7 +201,9 @@ def test_the_download_chip_is_an_icon_named_by_its_label_that_opens_a_named_list
     controlled = re.search(r'aria-controls="([^"]+)"', chip.group(0)).group(1)
     pop = re.search(rf'<div class="dl-pop" id="{controlled}"[^>]*>', html).group(0)
     assert 'role="dialog"' in pop and "inert" in pop
-    assert re.search(r'id="dl-pop-title">Your downloads<', html)
+    title = re.search(r'<(\w+) class="dl-pop__title" id="dl-pop-title">Your downloads<', html)
+    # The panel is named by it, but it is no heading: it would come before the page's own h1.
+    assert title and not re.fullmatch(r"h[1-6]", title.group(1))
     assert "profile-ring" not in html and "profile-count" not in html
 
 

@@ -27,6 +27,8 @@
 .share-bar .brand { min-height: 44px; }
 /* An island of the bar's glass over the picture; under a pointer it lightens over its tint. */
 .share-bar .btn {
+  position: relative;
+  z-index: 1;
   min-height: 44px;
   background: var(--g-thin);
   -webkit-backdrop-filter: var(--g-filter);
@@ -91,6 +93,13 @@
 .share-hero .watch-banner__bg--fill { filter: blur(40px) brightness(.7) saturate(var(--sat, 1)); }
 .share-page.is-over { --sat: 0; --lum: .6; }
 .share-page.is-over .watch-banner__poster { filter: grayscale(1) brightness(.7); }
+/* The poster and its blurred copy fade in once loaded (share-pictures.js, which marks them as it waits),
+   or as they come to show when the wide picture proves unfit, which a transition would skip. One there
+   before shows at once. */
+.share-hero > [data-shown="waiting"] { opacity: 0; }
+.share-hero > [data-shown=""] { animation: share-picture-in var(--dur-slow) var(--ease-out) backwards; }
+.share-hero > [data-shown="at-once"] { transition: none; }
+@keyframes share-picture-in { from { opacity: 0; } }
 
 @media (min-width: 700px) {
   /* Nothing under it: the hero is the screen. */
@@ -160,7 +169,11 @@
   .share-page .share-hero { --top: 62vw; min-height: 0; padding-top: var(--top); padding-bottom: 24px; }
   .share-page .share-hero:not(:has(> .watch-banner__bg--art:not([data-broken]))):has(> .watch-banner__poster:not([data-broken])) { --top: 216px; }
   .share-page .watch-banner__poster { top: 72px; transform: none; }
-  .share-page .share-hero:not(:has(> img:not([data-broken]))) { --top: 104px; }
+  .share-page .share-hero:not(:has(> img:not([data-broken]))) { --top: 176px; }
+  /* With no picture the stand-in's glyph stands above the title, in the room --top keeps, and its tint
+     is stronger there than on a wide screen, where the poster's place stands apart from the words. */
+  .share-page .share-hero > .watch-banner__blank { background: radial-gradient(130% 90% at 50% 0%, color-mix(in srgb, var(--tint) 46%, var(--bg)) 0%, color-mix(in srgb, var(--tint) 18%, var(--bg)) 55%, var(--bg) 100%); }
+  .share-page .share-hero > .watch-banner__blank::before { content: ""; right: auto; left: 50%; top: 84px; width: 76px; transform: translateX(-50%); opacity: 1; }
   .share-page .watch-banner__body,
   .share-hero:not(:has(> .watch-banner__bg--art:not([data-broken]))):has(> .watch-banner__poster:not([data-broken])) .watch-banner__body { max-width: none; }
   .share-hero .watch-banner__bg--art { height: auto; aspect-ratio: 4 / 3; inset: 0 0 auto; object-position: 60% 25%; -webkit-mask-image: linear-gradient(#000 62%, transparent); mask-image: linear-gradient(#000 62%, transparent); }

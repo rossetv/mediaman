@@ -12,18 +12,17 @@ from fastapi import APIRouter, Depends, Request
 from starlette.responses import Response
 
 from mediaman.db import get_db
-from mediaman.services.infra import allowed_outbound_hosts, disk_cache
+from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_stream import StreamGone, get_stream_manager
 from mediaman.services.media_meta.plex_watch import (
     PREVIEW_INTERVAL_S,
     PlexError,
-    PlexNotConfigured,
-    PlexWatch,
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.responses import respond_err
-from mediaman.web.routes.watch.stream_api import plex_failure, read_plex_credentials, stream_gone
+from mediaman.web.routes.watch.pages import open_plex
+from mediaman.web.routes.watch.stream_api import plex_failure, stream_gone
 
 router = APIRouter()
 
@@ -33,6 +32,11 @@ _HEADERS = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options":
 _LIMITER = RateLimiter(max_attempts=120, window_seconds=60, key="actor")
 # Each miss holds a worker thread while Plex answers, and a drag along the bar makes many.
 _FETCH_SLOTS = threading.BoundedSemaphore(4)
+# Hovering several cards asks for more frames at once than there are slots; a short wait
+# outlasts the others' reads, and a hover that waits longer is no longer wanted.
+_SLOT_WAIT_S = 1.5
+# Each waiter holds a threadpool thread, so only a few may wait; the rest are told at once.
+_WAITERS = threading.BoundedSemaphore(8)
 
 
 @router.get("/api/watch/stream/{stream_id}/preview/{n}")
@@ -55,16 +59,25 @@ def stream_preview(
 
     def allow_fetch() -> bool:
         nonlocal has_slot
-        has_slot = _FETCH_SLOTS.acquire(blocking=False)
-        return has_slot and _LIMITER.check(username)
+        reserved = _LIMITER.reserve(username)
+        if reserved is None:
+            return False
+        if _FETCH_SLOTS.acquire(blocking=False):
+            has_slot = True
+        elif _WAITERS.acquire(blocking=False):
+            try:
+                has_slot = _FETCH_SLOTS.acquire(timeout=_SLOT_WAIT_S)
+            finally:
+                _WAITERS.release()
+        if not has_slot:
+            # A busy moment is not the person's doing, so it costs them nothing.
+            _LIMITER.release(username, reserved)
+        return has_slot
 
     part_id, part_size = preview["part_id"], preview["part_size"]
     try:
         conn = get_db()
-        creds = read_plex_credentials(conn, request.app.state.config.secret_key)
-        if creds is None:
-            raise PlexNotConfigured("Plex is not set up")
-        plex = PlexWatch(*creds, allowed_hosts=allowed_outbound_hosts(conn))
+        plex = open_plex(request, conn)
 
         def fetch() -> disk_cache.Image:
             return plex.fetch_preview(part_id, number * PREVIEW_INTERVAL_S * 1000), {}

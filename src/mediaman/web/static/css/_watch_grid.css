@@ -68,7 +68,9 @@
   font-size: 14px;
 }
 .grid-fail__retry { min-height: 44px; min-width: 44px; color: var(--accent); font-weight: 600; transition: opacity var(--dur-fast) var(--ease-out); }
-.grid-fail__retry:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .grid-fail__retry:hover { color: var(--accent-hi); }
+}
 .grid-fail__retry:active { opacity: .6; }
 .grid-fail__retry[aria-disabled="true"] { opacity: .55; cursor: progress; }
 .grid-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 72px 0; text-align: center; }
@@ -76,7 +78,9 @@
 .grid-empty__title { font-size: 16px; font-weight: 600; text-wrap: balance; }
 .grid-empty__text { font-size: 14px; color: var(--t3); }
 .grid-empty__link { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 600; color: var(--accent); }
-.grid-empty__link:hover { color: var(--accent-hi); }
+@media (hover: hover) {
+  .grid-empty__link:hover { color: var(--accent-hi); }
+}
 
 /* ── The layer ── */
 
@@ -126,7 +130,9 @@
   font-size: 18px;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
-.watch-all__back:hover { background: var(--rgba-overlay-lg); }
+@media (hover: hover) {
+  .watch-all__back:hover { background: var(--rgba-overlay-lg); }
+}
 .watch-all__back:active { background: var(--s4); }
 .watch-all__back:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -4px; border-radius: 50%; }
 .watch-all__names { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -181,8 +187,14 @@
   overflow-x: auto;
   scroll-padding-inline: var(--pad);
   scrollbar-width: none;
+  /* Their ends fade while there are more past them, as a row's do: watch-rows.js sets .has-prev / .has-next. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--watch-fade-l), #000 calc(100% - var(--watch-fade-r)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--watch-fade-l), #000 calc(100% - var(--watch-fade-r)), transparent);
+  transition: --watch-fade-l var(--dur) var(--ease-out), --watch-fade-r var(--dur) var(--ease-out);
 }
 .watch-all__filters::-webkit-scrollbar { display: none; }
+.watch-all__filters.has-prev { --watch-fade-l: var(--pad); }
+.watch-all__filters.has-next { --watch-fade-r: var(--pad); }
 .watch-all__filters > .fpill {
   position: relative;
   flex: none;
@@ -193,14 +205,17 @@
   transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .watch-all__filters > .fpill::after { content: ""; position: absolute; inset: -4px 0; }
-.watch-all__filters > .fpill:hover { background: var(--rgba-overlay-lg); }
 .watch-all__filters > .fpill.on { background: var(--t1); color: #000; }
+@media (hover: hover) {
+  .watch-all__filters > .fpill:not(.on):hover { background: var(--rgba-overlay-lg); }
+}
 .watch-all__filters > .fpill:active { transform: scale(.96); }
 .watch-all__filters > .fpill:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .watch-all__filters > .fpill.on:focus-visible { outline-offset: 2px; }
 .watch-all__filters > .fpill > small { min-width: 2ch; font-size: 12px; opacity: .72; font-variant-numeric: tabular-nums; }
 .watch-all__lock { flex: none; display: inline-flex; align-items: center; gap: 12px; margin: 0 4px 0 6px; font-size: 12px; color: var(--t3); }
 .watch-all__lock::before { content: ""; width: 1px; height: 20px; background: var(--hair-strong); }
+.watch-all__lock:not(:has(~ .fpill:not([hidden]))) { display: none; }
 .watch-all__fact { padding: 4px var(--pad) 10px; font-size: 13px; line-height: 1.4; color: var(--t3); font-variant-numeric: tabular-nums; }
 .watch-all__count { font-variant-numeric: tabular-nums; }
 @media (max-width: 699.98px) {
@@ -220,7 +235,9 @@
 .watch-card.is-working .watch-card__poster > img { opacity: .5; }
 /* One Watch cannot open does not look as if it could. */
 .watch-card__link:not([href]) { cursor: default; }
-.watch-card__link:not([href]):hover .watch-card__poster { transform: none; box-shadow: none; }
+@media (hover: hover) {
+  .watch-card__link:not([href]):hover .watch-card__poster { transform: none; box-shadow: none; }
+}
 
 /* What only an admin has, in a menu. */
 .watch-menu-label { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 14px 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--t3); }
@@ -243,10 +260,12 @@
 }
 .watch-all-link::before { content: ""; position: absolute; inset: -14px -10px; }
 .watch-all-link .ico { font-size: 10px; transition: transform var(--dur) var(--ease-out); }
-.watch-all-link:hover { color: var(--t1); }
-.watch-all-link:hover .ico { transform: translateX(3px); }
+@media (hover: hover) {
+  .watch-all-link:hover { color: var(--t1); }
+  .watch-all-link:hover .ico { transform: translateX(3px); }
+}
 .watch-all-link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 6px; border-radius: var(--r-xs); color: var(--t1); }
-@media (prefers-reduced-motion: reduce) {
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
   .watch-all-link:hover .ico { transform: none; }
 }
 
@@ -264,7 +283,9 @@
 .grid-group.is-gone { position: fixed; z-index: 1; pointer-events: none; }
 /* Chrome would scroll the page after a block that is on its way. */
 html.is-grid-moving .watch-page { overflow-anchor: none; }
-html.is-grid-moving .watch-card__link:hover .watch-card__poster { transform: none; box-shadow: none; }
+@media (hover: hover) {
+  html.is-grid-moving .watch-card__link:hover .watch-card__poster { transform: none; box-shadow: none; }
+}
 
 @media (forced-colors: active) {
   .watch-all__glass { opacity: 1; background: Canvas; border-bottom-color: CanvasText; }

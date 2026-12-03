@@ -18,7 +18,9 @@
  * TV shows the app (someone is chosen on it), the page asks now and then, to see such an ask come.
  *
  * Audio & subtitles is the player's own chooser (watch/tracks.js): a pick is kept for the title
- * (PUT /api/watch/tracks/<key>), then the TV starts the picture again where it is, with it.
+ * (PUT /api/watch/tracks/<key>), then the TV starts the picture again where it is, with it. Its
+ * Reduce loud sounds is the person's own (PUT /api/account/playback); over someone else's play on
+ * a TV it is theirs, which the TV changes and starts their play again with (command `loud`).
  *
  * The episode before starts as any title does, POST /api/tvs/<id>/play from its beginning, with the
  * quality, autoplay and subtitles Off that the next episode keeps. A step to another episode and a
@@ -50,6 +52,8 @@
   var HOLD_MS = 15000; // that what the person set is shown without a word of the TV
   var ANSWER_MS = 10000;
   var CALL_OFF_MS = 10000; // that a TV which was starting is waited for
+  var RESTART_HOLD_MS = 12000; // that a TV is shown carrying on through a restart of mediaman, before it is said
+  var RESUME_MS = 1800000; // that the server starts a play lost in a restart again (RESUME_WINDOW_SECONDS)
   var STEP_MS = 1000;
   var EXIT_MS = 250;
   var LEAVE_MS = 150; // --dur-fast
@@ -60,21 +64,39 @@
   var HINTED = 'mm.tv.hinted';
   var HINT_MS = 6000; // that the first remote says the TV carries on
   var FAILS = 2; // polls in a row before it is said
-  var GAP_APART_PX = 4;
+  /* Cuts in the bar for chapters stay at least this many pixels apart, and from its ends; a chapter
+     this near the edge of an intro or the credits is cut on that edge. */
+  var GAP_APART_PX = 8;
   var DISMISSED = 'mm.tv.dismissed';
   var ASKED_MS = 5000; // while a TV asks for words, to see the ask end
   var APP_MS = 1500; // while a TV shows the app, so that its ask shows here as it comes
   var TYPE_MS = 250; // typing at rest, before the words go to the TV
   var CAST = 'cast';
 
-  /* A Chromecast is never sent the original: mediaman cannot know what it plays. */
+  /* A Chromecast is never sent the original: mediaman cannot know what it plays. The last word is
+     the Quality pill's. */
   var QUALITIES = [
-    ['original', 'Original', 'As it is, where the TV plays it'],
-    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi'],
-    ['best', '1080p', '8 Mbps'],
-    ['medium', '720p', '4 Mbps'],
-    ['low', '480p', '1.5 Mbps'],
+    ['original', 'Original', 'As it is, where the TV plays it', 'Original'],
+    ['auto', 'Automatic', 'Converted, smoother on weak Wi-Fi', 'Auto'],
+    ['best', '1080p', '8 Mbps', '1080p'],
+    ['medium', '720p', '4 Mbps', '720p'],
+    ['low', '480p', '1.5 Mbps', '480p'],
   ];
+  /* What the Original row says, by why the server did not send the picture as it is. */
+  var ROW_WHY = {
+    dolby_vision: 'Dolby Vision 5 · this TV can’t show it',
+    browser_cannot_play: 'This TV can’t show its picture',
+    too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
+    cannot_level: 'Can’t level its sound: turn off Reduce loud sounds',
+    image_subtitles: 'Not with these subtitles: turn them off',
+    subtitle_unreadable: 'Not with these subtitles: turn them off',
+    plex_converts: 'Plex converts this file',
+    start_failed: 'Didn’t play on this TV · try again',
+  };
+  var ROW_NOT_PLAYED = 'Didn’t play on this TV';
+  /* Why the server did not start the original, where something fell back: not a setting the person holds. */
+  var FELL_BACK = { start_failed: 1, dolby_vision: 1, browser_cannot_play: 1, plex_converts: 1 };
+  var NOT_EITHER = 'The original didn’t play on the TV, and neither did a converted copy.';
   var FAILED = {
     gone: 'The stream ended.',
     tv: 'The TV couldn’t open the picture.',
@@ -83,7 +105,7 @@
     unreachable: 'mediaman couldn’t reach Plex.',
     not_found: 'It is no longer in the library.',
     too_many_streams: 'You’re watching on three screens, the most at once.',
-    track_unavailable: 'Those subtitles can’t be played.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     rate_limited: 'Too many tries. Wait a minute.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'Plex can’t play this file.',
@@ -101,7 +123,7 @@
     too_many_streams: 'You’re watching on three screens, the most at once. Stop one, then try again.',
     rate_limited: 'Too many tries. Wait a minute.',
     unreachable: 'mediaman couldn’t reach Plex. Try again in a moment.',
-    track_unavailable: 'Those subtitles can’t be played.',
+    track_unavailable: 'Plex can’t play the audio or subtitles chosen.',
     not_found: 'It is no longer in the library.',
     not_set_up: 'Plex isn’t set up.',
     unplayable: 'This file can’t play here. Plex can’t play this file.',
@@ -129,13 +151,14 @@
     elapsed: $('[data-elapsed]'), remaining: $('[data-remaining]'),
     play: $('[data-play]'), mute: $('[data-mute]'), volume: $('[data-volume]'), vol: $('[data-vol]'),
     prev: $('[data-prev]'), next: $('[data-next]'), chapters: $('[data-menu="chapters"]'), more: $('[data-menu="more"]'),
+    quality: $('[data-menu="quality"]'), qualityName: $('[data-quality-name]'),
     bring: $('[data-bring]'), bringIco: $('[data-bring-ico]'), bringText: $('[data-bring-text]'),
-    playOn: $('[data-play-on]'), chipDot: $('[data-chip-dot]'), chipIco: $('[data-chip-ico]'), chipName: $('[data-chip-name]'),
+    playOn: $('[data-play-on]'), chipDot: $('[data-chip-dot]'), chipIco: $('[data-chip-ico]'), chipName: $('[data-chip-name]'), chipWhose: $('[data-chip-whose]'),
     stop: $('[data-stop]'), sess: $('[data-sess]'), card: $('[data-card]'), keysEp: $('[data-keys-ep]'),
     cardTitle: $('[data-card-title]'), cardLine: $('[data-card-line]'), cardNote: $('[data-card-note]'), cardActions: $('[data-card-actions]'), cardLink: $('[data-card-link]'),
     cardNext: $('[data-card-next]'), cardPic: $('[data-card-pic]'), cardWhat: $('[data-card-what]'), cardWhen: $('[data-card-when]'),
-    status: $('[data-status]'), po: $('[data-po]'), poVeil: $('[data-po-veil]'), poTitle: $('[data-po-title]'),
-    poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'),
+    status: $('[data-status]'), po: $('[data-po]'), poTitle: $('[data-po-title]'),
+    poBody: $('[data-po-body]'), poList: $('[data-po-list]'), poNote: $('[data-po-note]'), poGroup: $('[data-po-group]'), poKeys: $('[data-po-keys]'), poKeysHead: $('[data-po-keys-head]'),
     skip: $('[data-skip]'), skipText: $('[data-skip-text]'),
     sheet: $('[data-sheet]'), glass: $('[data-glass]'), veil: $('[data-veil]'), hero: $('[data-hero]'), art: $('[data-morph-art]'),
   };
@@ -149,6 +172,8 @@
   var wants = {}; // what the person set that the TV has not carried out: kind -> {value, id, until}
   var gone = null; // how the play ended that was shown: {reason, last, tv}
   var seen = null; // the play last shown, {play_id, rating_key, ...}
+  var restarted = null; // mediaman was heard to have restarted under the play shown: {id, at}, of its TV
+  var stopLater = null; // a Stop pressed before the TV picked up a play lost in a restart: {id, key, until}
   var starting = {}; // by TV: whether a press that starts a stream is not answered yet
   var leaving = null; // a stop of this page under way: what it is for
   var fails = 0;
@@ -263,6 +288,11 @@
 
   /* ── hearing from the server ── */
 
+  /* How long ago mediaman restarted under what the TV shown played; Infinity where it has not. */
+  function sinceRestart() { return restarted ? now() - restarted.at : Infinity; }
+  function holdsRestart() { return sinceRestart() < RESTART_HOLD_MS; }
+  function waitsToStop() { return !!stopLater && now() < stopLater.until; }
+
   function hear(heard, sentAt) {
     if (sentAt < heardAt) return; // an answer overtaken by a later one
     heardAt = sentAt;
@@ -271,6 +301,24 @@
     var was = position();
     tv = heard;
     var p = tv.play;
+    // Another TV shown has nothing of the restart to wait for.
+    if (restarted && restarted.id !== tv.id) restarted = null;
+    if (stopLater && !waitsToStop()) stopLater = null;
+    if (p && stopLater && stopLater.id === tv.id) {
+      var stopped = stopLater;
+      stopLater = null;
+      // The play the person stopped, picked up again: stopped once more, and never shown.
+      if (p.rating_key === stopped.key && p.mine !== false && !starting[tv.id]) {
+        tv.play = null;
+        post({ kind: 'stop', play_id: p.play_id }).then(null, function () { tick(); });
+        return;
+      }
+    }
+    // The TV plays on through a restart of mediaman and soon picks itself up: shown so meanwhile.
+    if (before && !p && !tv.last && (tv.boot !== boot || sinceRestart() < Infinity)) {
+      if (sinceRestart() === Infinity) restarted = { id: tv.id, at: now() };
+      if (holdsRestart()) { tv.play = before; return; }
+    }
     if (!before || !p || before.play_id !== p.play_id) {
       wants = {};
       line = [];
@@ -281,11 +329,12 @@
     if (p) {
       if (p.replaced && before && before.play_id !== p.play_id) say(tookOver(p) + ' on ' + name() + '. ' + keptIn(p.replaced));
       gone = null;
+      if (sinceRestart() < Infinity) restarted = null;
       seen = p;
       place = { s: p.position_s || 0, at: now() };
       // What is waited for elsewhere is not counted on from the answer's own clock.
       if (p.upnext_in_s != null) p.upnextAt = now() + p.upnext_in_s * 1000;
-    } else if (before && !tv.last && tv.boot !== boot) {
+    } else if (before && !tv.last && sinceRestart() < Infinity) {
       over('restarted', Object.assign({}, seen, { position_s: was }));
     } else if (before) {
       over(tv.last ? tv.last.reason : '', tv.last);
@@ -516,7 +565,7 @@
   function askAll() {
     var at = now();
     return get('', 'tvs').then(function (all) {
-      heardAsks(all);
+      heardAsks(all, at);
       all = withCast(all);
       others = all.filter(function (t) { return t.play; });
       var mine = tv && all.filter(function (t) { return t.id === tv.id; })[0];
@@ -538,9 +587,12 @@
   var askShut = null; // the TV whose ask the person closed, till it asks anew
   var typeTimer = null;
   var typeSending = false;
-  var typeSent = null; // the words the TV was last given
+  var typeSent = null; // the words the TV was last given, or was last heard to hold
+  var typeDoneAt = 0; // when the last words sent were answered
+  var typeLost = false; // the last words sent did not reach the TV: they stay in the box
 
-  function heardAsks(all) {
+  /* `at`: when the list was asked for. */
+  function heardAsks(all, at) {
     var asking = all.filter(function (t) { return t.search_asked && t.kind !== CAST; });
     inApp = all.some(function (t) { return t.on && !!t.viewer && !t.play; });
     if (askShut !== null && !asking.some(function (t) { return t.id === askShut; })) askShut = null;
@@ -550,7 +602,13 @@
     // A new ask opens on the words typed for it so far.
     if (!was || !asker || was.id !== asker.id) {
       typeSent = asker ? asker.search_text || '' : null;
+      typeLost = false;
       if (askText) askText.value = typeSent || '';
+    } else if (askText && !typeSending && !typeLost && at > typeDoneAt && askText.value.slice(0, 200) === typeSent) {
+      // Words typed on the TV itself show here, unless this phone has words of its own still to send;
+      // a list asked for before the last words were answered may not hold them yet.
+      typeSent = asker.search_text || '';
+      askText.value = typeSent;
     }
     renderAsk();
   }
@@ -587,6 +645,7 @@
     typeSending = true;
     MM.api.post(LIST + '/' + encodeURIComponent(id) + '/search', { text: text }).then(function () {
       typeSent = text;
+      typeLost = false;
     }, function (err) {
       if (err && (err.status === 409 || err.status === 404)) {
         if (asker && asker.id === id) { asker = null; renderAsk(); }
@@ -594,10 +653,12 @@
       } else {
         // Sent again with the next change, not at once.
         typeSent = text;
+        typeLost = true;
         say('That didn’t reach ' + told + '. Try again.');
       }
     }).then(function () {
       typeSending = false;
+      typeDoneAt = now();
       if (asker && asker.id === id && askText.value.slice(0, 200) !== typeSent) sendWords();
     });
   }
@@ -648,10 +709,12 @@
     timer = null;
     if (asking || ended) return;
     if (!(isOpen || hasBar)) return;
-    var idle = !play() && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
+    // A TV whose play mediaman lost in a restart is watched for picking it up again.
+    var resuming = sinceRestart() < RESUME_MS || waitsToStop();
+    var idle = !play() && !resuming && !(gone && elsewhere().length) || isCast() && !elsewhere().length;
     // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
     if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
-    var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && !gone ? OPEN_MS : BAR_MS;
+    var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && (!gone || resuming) ? OPEN_MS : BAR_MS;
     timer = setTimeout(tick, isHidden() ? HIDDEN_MS : Math.max(every, wait || 0));
   }
 
@@ -665,7 +728,7 @@
     var at = now();
     if (id === CAST) return postCast(body);
     var stopper = new AbortController();
-    var late = setTimeout(function () { stopper.abort(); }, body.kind === 'next' || body.kind === 'again' || body.kind === 'quality' || body.kind === 'subtitles' ? 110000 : ANSWER_MS);
+    var late = setTimeout(function () { stopper.abort(); }, body.kind === 'next' || body.kind === 'again' || body.kind === 'quality' || body.kind === 'subtitles' || body.kind === 'loud' ? 110000 : ANSWER_MS);
     return MM.api.post(LIST + '/' + encodeURIComponent(id) + '/commands', body, { signal: stopper.signal }).then(function (data) {
       clearTimeout(late);
       if (data.tv && tv && tv.id === id) hear(data.tv, at);
@@ -685,126 +748,76 @@
      another copy. */
   function refuse(err, key) {
     if (sentTo(err)) { away(sentTo(err)); return; }
+    if (heldThrough(err)) { tick(); return; }
     if (isGone(err)) { lostTv(err); render(); return; }
-    if (key && err.error === 'unplayable_dolby_vision_5') refusedCopy(key);
+    if (key && /^unplayable/.test(err.error || '')) refusedCopy(key, err.error);
     else if (SILENT.indexOf(err.error) === -1) global.UIFeedback.error(refusal(err));
     tick();
   }
 
-  /* ── another copy of a Dolby Vision Profile 5 file ── */
+  /* ── another copy of a file that cannot play ── */
 
-  var copies = {}; // by title: {asking, out} — what asking for another copy came to
-  function copyOf(key) {
-    if (!copies[key]) {
-      var c = copies[key] = { asking: false, out: null, tried: false };
-      MM.anotherCopy.state(key).then(function (was) {
-        if (c.out) return;
-        if (was.coming) c.out = MM.anotherCopy.COMING;
-        c.tried = was.tried;
-        render();
-      });
-    }
-    return copies[key];
+  var swap = null; // {key, reason, said, aside, ctl}: the swap of the title that cannot play, as the server has it
+  function closeSwap() {
+    if (swap) swap.ctl.close();
+    swap = null;
+  }
+  function startSwap(key, code, aside, on) {
+    closeSwap();
+    var s = swap = { key: key, said: null, aside: aside, reason: code === 'tv' ? NOT_EITHER : FAILED[code] || FAILED.unplayable };
+    s.ctl = MM.anotherCopy.follow(key, function (v) { if (swap === s) on(s, v); }, { reason: s.reason, failed: true });
+    return s;
   }
   function titleOf(p) { return p ? (episode(p) ? p.title + ' ' + code(p) : p.title) : ''; }
-  /* What asking came to is said on the card; *told*, as a toast besides, where there is none. */
-  function askCopy(key, title, told) {
-    var c = copyOf(key);
-    if (c.asking) return;
-    // The copy deleted already, asking again only asks for the new one: there is nothing to ask.
-    var deleted = !!(c.out && c.out.deleted);
-    MM.anotherCopy.ask(key, title, function () {
-      c.asking = true;
-      // Said on the button where it is, the card as it was: the card holds the focus, so that a
-      // second press lands on nothing, and the button keeps its width.
-      var b = onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
-      if (!b) return;
-      b.style.minWidth = b.offsetWidth + 'px';
-      els.card.focus({ preventScroll: true });
-      b.disabled = true;
-      b.textContent = 'Asking…';
-    }, { deleted: deleted, waits: function () {
-      // Asked about a copy found there again, the card says nothing of asking meanwhile.
-      if (onCopyCard(key)) cardKey = null;
-      render();
-    } }).then(function (out) {
-      c.asking = false;
-      // Its button was changed in place: the card is drawn anew, whether its words changed or not.
-      if (onCopyCard(key)) cardKey = null;
-      if (!out) {
-        render();
-        // Put away, the question gives the focus back to what asked it.
-        var asked = onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
-        if (asked) asked.focus({ preventScroll: true });
-        return;
-      }
-      c.out = out;
-      var held = els.card.contains(document.activeElement);
-      render();
-      // Pressed from the card and to be pressed again, its button takes the focus back: a second
-      // Enter asks again, and never starts it here.
-      var again = held && out.retry && onCopyCard(key) && els.cardActions.children[els.cardActions.children.length - 1];
-      if (again && !again.disabled) again.focus({ preventScroll: true });
-      if (told || !onCopyCard(key)) sayCopy(out, key, title);
-    });
-  }
-  /* Whether the card of the title *key*'s picture is what the remote shows. */
-  function onCopyCard(key) {
-    var p = play();
-    return isOpen && !!cardKey && cardKey.indexOf('copy') === 0 && !!p && p.rating_key === key;
-  }
-  /* What asking came to, as a toast: a failure as one, with its retry where that helps. */
-  function sayCopy(out, key, title) {
-    var text = out.title + (/[.!?]$/.test(out.title) ? ' ' : '. ') + out.line;
-    if (out.coming) { say(text); return; }
-    if (out.playAgain) {
-      global.UIFeedback.toast('Plex sees no Dolby Vision in this copy.', {
-        action: { label: 'Try playing again', onClick: function () { start({ kind: 'again' }); } } });
-      return;
+  /* The card of a play that failed where Plex cannot play the file: the swap offered, its steps as
+     the server has them, and what it came to. */
+  function copyCard(p, n, here) {
+    var c = swap && swap.key === p.rating_key && !swap.aside ? swap
+      : startSwap(p.rating_key, p.error, false, function (s, v) { s.said = v; render(); });
+    // Nothing is offered before the server has said whether the title can be swapped at all.
+    if (!c.said) return { copy: true, ask: true, key: 'copy' + p.rating_key + 'wait', title: 'This can’t play on ' + n, line: 'Checking this title…', acts: [here] };
+    var v = c.said;
+    var card = { copy: true, ask: true, key: 'copy' + p.rating_key + v.name + (v.error || '') + (v.label || ''), title: v.title, line: v.line, note: v.note, acts: [here] };
+    if (v.kind === 'offer') {
+      card.title = 'This can’t play on ' + n;
+      card.line = v.line + (v.error ? ' ' + v.error : '') + ' Your place is kept.';
+      card.acts = [[v.label, c.ctl.press], here];
+    } else if (v.done) {
+      card.acts = [['Play', function () { closeSwap(); start({ kind: 'again' }); }], here];
     }
-    global.UIFeedback.toast(text, { variant: 'error', action: out.retry
-      ? { label: 'Try again', onClick: function () { askCopy(key, title, true); } } : null });
+    return card;
   }
-  /* A press refused for the title *key*: said in a toast that fixes it, or that a copy is coming. */
-  function refusedCopy(key) {
+  /* A press refused for the title *key*, with no card of its own to say so: a toast offers the
+     swap, and says its steps and what it came to. */
+  function refusedCopy(key, error) {
     var p = about();
     var title = p && p.rating_key === key ? titleOf(p) : 'This title';
-    var c = copyOf(key);
-    MM.anotherCopy.state(key).then(function (was) {
-      if (was.coming || (c.out && c.out.coming)) {
-        say('Another copy of ' + title + ' is on its way. ' + MM.anotherCopy.COMING.line);
-        return;
+    var told = false;
+    startSwap(key, error, true, function (s, v) {
+      if (v.kind === 'offer') {
+        if (v.error) global.UIFeedback.toast(v.error, { variant: 'error' });
+        else global.UIFeedback.toast(title + ' can’t play on ' + name() + '.', { variant: 'error', action: { label: 'Get another copy', onClick: s.ctl.press } });
+      } else if (v.kind === 'run') {
+        if (!told) say('Getting another copy of ' + title + '. ' + v.note);
+        told = true;
+      } else {
+        global.UIFeedback.toast(v.title + '. ' + v.line, v.done ? { action: { label: 'Play', onClick: function () { start({ kind: 'again' }); } } } : {});
+        closeSwap();
       }
-      global.UIFeedback.toast(title + ' can’t play on ' + name() + ' (Dolby Vision).', {
-        variant: 'error', action: { label: 'Replace copy…', onClick: function () { askCopy(key, title, true); } } });
     });
   }
-  function openDownloads() { global.location.href = MM.anotherCopy.DOWNLOADS; }
-  /* The card of a play that failed for its Dolby Vision picture. */
-  function copyCard(p, n, here) {
-    var c = copyOf(p.rating_key);
-    var out = c.out;
-    if (out && out.coming) {
-      return { key: 'copy-on' + p.rating_key + out.title, title: out.title, line: out.line, ask: true,
-        acts: [['Open Downloads', openDownloads], here] };
-    }
-    if (out && out.playAgain) {
-      return { key: 'copy-plays' + p.rating_key, title: out.title, line: out.line, ask: true,
-        acts: [['Try playing again', function () { start({ kind: 'again' }); }], here] };
-    }
-    var label = out || c.tried ? 'Try again' : 'Get another copy';
-    var offered = !out || out.retry;
-    return { key: 'copy' + p.rating_key + label + (out ? out.title + out.line : ''), ask: true,
-      title: out ? out.title : 'This can’t play on ' + n,
-      line: out ? out.line : MM.anotherCopy.why('on ' + n) + ' Your place is kept.',
-      note: out ? '' : MM.anotherCopy.NOTE,
-      // Watching here comes first: the button that deletes is never the one pressed by the way.
-      acts: [here].concat(offered ? [[label, function () { askCopy(p.rating_key, titleOf(p)); }]] : []) };
+
+  /* A press refused while a play is held through a restart was of the play mediaman lost: the hold
+     goes on, as the TV soon picks it up. Only a TV no longer the person's is news then. */
+  function heldThrough(err) {
+    var d = err.data || {};
+    var unpaired = err.status === 410 && UNPAIRED.indexOf(d.reason || err.error) !== -1;
+    return holdsRestart() && !unpaired && (err.status === 410 || PASSING.indexOf(err.error) !== -1);
   }
 
   /* A press the TV refused: said on the open card, under what plays, else as any refusal. */
   function refuseSteer(err) {
-    if (!isOpen || sentTo(err) || isGone(err) || SILENT.indexOf(err.error) !== -1) { refuse(err); return; }
+    if (!isOpen || sentTo(err) || isGone(err) || heldThrough(err) || SILENT.indexOf(err.error) !== -1) { refuse(err); return; }
     note = { text: refusal(err), until: now() + NOTE_MS };
     tick();
   }
@@ -878,11 +891,19 @@
     var on = gone && onward(gone.last);
     if (!on || busy()) return;
     var id = tv.id;
-    var at = now();
+    var body = playBody(gone.last, on.rating_key, on.position_s);
+    var asked = now();
     starting[id] = true;
     render();
-    MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', { rating_key: on.rating_key, position_s: on.position_s })
-      .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); }, function (err) { refuse(err, on.rating_key); })
+    /* The TV may have picked up a play lost in a restart since it was last heard: asked first, and
+       followed if it plays. An `after` cannot guard it, as the restart forgot the play that ended. */
+    var fresh = gone.reason === 'restarted' ? getOne(id) : Promise.resolve(null);
+    fresh.then(function (heard) {
+      if (heard && heard.play) { if (tv && tv.id === id) hear(heard, asked); return; }
+      var at = now();
+      return MM.api.post(LIST + '/' + encodeURIComponent(id) + '/play', body)
+        .then(function (data) { if (tv && tv.id === id) hear(data.tv, at); });
+    }).then(null, function (err) { refuse(err, on.rating_key); })
       .then(function () {
         delete starting[id];
         render();
@@ -976,7 +997,7 @@
       leaving = null;
       if (then) { then(last || p); return; }
       // Only one's own, on a paired TV, is offered back: a Chromecast has let go of its session.
-      var back = !was.ended && was.id !== CAST && p.mine !== false
+      var back = !was.ended && was.id !== CAST && p.mine !== false && !(stopLater && stopLater.id === was.id)
         ? function () { return giveBack({ id: was.id, key: p.rating_key, at: last && last.position_s != null ? last.position_s : was.at, p: p }, null, p.play_id); }
         : null;
       if (!was.ended && saidByPage(was.id, back)) { if (isOpen) close(); }
@@ -988,7 +1009,16 @@
       done(data.tv && data.tv.last);
     }, function (err) {
       leaving = null;
-      if (err.error === 'not_playing') done(null);
+      // Nothing plays yet as the TV picks itself up after a restart: the server keeps it from going
+      // on, and until the hold ends the page stops and hides a pick-up it hears of before that.
+      if (err.error === 'not_playing' && holdsRestart() && tv && tv.id === was.id) {
+        stopLater = { id: was.id, key: p.rating_key, until: restarted.at + RESTART_HOLD_MS };
+        restarted = null;
+        tv.play = null;
+      }
+      // Something else plays: nothing was stopped, and what plays is shown.
+      if (err.error === 'stale') tick();
+      else if (err.error === 'not_playing') done(null);
       else refuse(err);
       render();
     });
@@ -1021,6 +1051,7 @@
   /* Where it plays, or goes on from where it was: another TV, or here. */
   var handing = false; // a TV is asked for what plays on this one, which ends it here
   var coming = false; // it comes here once the TV that was starting is stopped
+  var choosing = false; // Play on is open over the remote
   function choose() {
     if (coming) return;
     var from = tv;
@@ -1044,8 +1075,19 @@
         };
       },
       foot: 'Your place moves with it. The TV you leave stops.',
-      // Held sideways the phone's card is the screen: by its button, as elsewhere.
-      within: device() === 'laptop' ? els.sheet : null,
+      // On the remote, out of its pill, as the remote's other cards.
+      into: root,
+      grow: function (node) {
+        choosing = true;
+        reach();
+        var wide = Math.min(global.innerWidth - 24, Math.max(els.playOn.getBoundingClientRect().width, 340));
+        growCard(els.playOn, node, { width: wide, down: true, shut: function () { MM.playOn.close(); } });
+        return function (gone) {
+          choosing = false;
+          reach();
+          shrinkCard(gone);
+        };
+      },
       before: function () {
         pressed = now();
         var at = what().next ? 0 : position();
@@ -1239,7 +1281,8 @@
     showMini(true, false);
 
     var what = about();
-    var title = what.title + (episode(what) ? ' · ' + code(what) : '');
+    var tail = episode(what) ? ' · ' + code(what) : '';
+    var title = what.title + tail;
     var n = name();
     var line1 = coming ? 'Bringing it here' : gone ? 'Stopped on ' + n + (onward(gone.last) && !isCast() ? ' · tap to resume' : ' · tap to see why')
       : away ? 'Can’t reach mediaman' : isLost() ? (reconnecting() ? 'Reconnecting to ' + n + '…' : n + ' isn’t answering')
@@ -1251,13 +1294,14 @@
                   : p.state === 'buffering' ? 'Buffering on ' + n + '…'
                     : isPaused() && p.paused_by ? 'Paused by ' + p.paused_by
                       : p.mine === false ? p.by + '’s · on ' + n
-                        : (isPaused() ? 'Paused on ' : 'Playing on ') + n;
+                        : isPaused() ? 'Paused on ' + n : n;
     var dot = dotFor(p);
     mini.classList.toggle('is-bad', dot === 'is-bad');
     mini.classList.toggle('is-warn', dot === 'is-warn' && (isLost() || away));
     mini.classList.toggle('is-film', !episode(what));
     setDot(m('[data-mini-dot]'), dot);
-    MM.dom.setText(m('[data-mini-title]'), title);
+    MM.dom.setText(m('[data-mini-name]'), what.title);
+    MM.dom.setText(m('[data-mini-code]'), tail);
     MM.dom.setText(m('[data-mini-say]'), line1);
     attr(m('[data-open]'), 'aria-label', 'Open the remote: ' + title + '. ' + line1);
     MM.dom.setText(m('[data-mini-status]'), bad || away ? line1 : '');
@@ -1280,8 +1324,8 @@
     var order = others.map(function (t) { return t.id; }).indexOf(tv.id);
     setHidden(more, all.length < 2 || coming);
     if (!more.hidden) {
-      MM.dom.setText(more, (Math.max(0, order) + 1) + '/' + all.length);
-      attr(more, 'aria-label', 'Show the next TV, ' + all[1].name);
+      MM.dom.setText(more, 'TV ' + (Math.max(0, order) + 1) + '/' + all.length);
+      attr(more, 'aria-label', 'Show the next TV, ' + all[1].name + ' (TV ' + (Math.max(0, order) + 1) + ' of ' + all.length + ')');
     }
   }
 
@@ -1311,11 +1355,10 @@
     if (isLoading(p)) return { text: p.replaced ? tookOver(p) + '. ' + keptIn(p.replaced) : 'Starting on ' + n + '…', ico: 'spin' };
     if (p.state === 'buffering') return { text: 'Buffering on ' + n + '…', ico: 'spin' };
     if (isPaused() && p.paused_by) return { text: 'Paused by ' + p.paused_by + ' on ' + n };
-    if (p.mine === false && p.via === 'tv' && p.started_by) return { text: 'Started on the TV by ' + p.started_by + '. It counts towards ' + p.by + '’s Continue watching.' };
-    if (p.mine === false) return { text: p.by + ' started this. It counts towards ' + p.by + '’s Continue watching.' };
+    if (p.mine === false && p.via === 'tv' && p.started_by) return { text: 'Started on the TV by ' + p.started_by + '.' };
     if (hintNow && !isPaused()) return { text: 'You can lock this ' + device() + '. ' + (isCast() && p.next ? 'Keep this tab open for the next episode.' : 'The TV carries on.') };
     var c = chapterAt(position());
-    if (c) return { text: 'Chapter · ', strong: c.title };
+    if (c) return c.title === chapterLabel(c) ? { text: 'Chapter · ', strong: c.title } : { text: '', strong: chapterLabel(c) };
     return { text: isPaused() ? 'Paused' : '' };
   }
   var retryFn = null;
@@ -1326,7 +1369,7 @@
     var key = [s.text, s.strong, s.tone, s.ico, !!s.retry].join('|');
     if (key === sayOf) return;
     sayOf = key;
-    els.say.className = 'tv-rem__say' + (s.tone ? ' is-' + s.tone : '');
+    els.say.className = 'tv-rem__say' + (s.tone ? ' is-' + s.tone : '') + (s.strong ? ' is-one-line' : '');
     els.sayIco.className = 'tv-rem__say-ico' + (s.ico ? ' is-' + s.ico : '');
     els.hint.textContent = s.text;
     if (s.strong) els.hint.appendChild(document.createElement('b')).textContent = s.strong;
@@ -1356,7 +1399,9 @@
 
     // Where it plays, and whether it answers.
     var theirs = !!p && p.mine === false;
-    MM.dom.setText(els.chipName, (theirs ? p.by + '’s · ' : '') + name());
+    // On a phone the pill names the TV alone (_tv_remote.css): whose it is shows under the title.
+    MM.dom.setText(els.chipWhose, theirs ? p.by + '’s · ' : '');
+    MM.dom.setText(els.chipName, name());
     attr(els.chipIco, 'href', isCast() ? '#play-on-cast' : '#play-on-tv');
     setDot(els.chipDot, dotFor(p));
     attr(els.playOn, 'aria-label', 'Where it plays: ' + name() + (coming ? '' : ', change'));
@@ -1404,13 +1449,16 @@
     });
 
     setHidden(els.chapters, (what.chapters || []).length < 2);
+    showQuality(what);
     showTracks(what, steers);
 
     var level = shown('volume', tv ? tv.volume : null);
     var muted = shown('mute', !!(tv && tv.muted));
     var volumeKnown = !!tv && tv.can_volume && level != null;
-    // A TV that sets it with its own remote has no row: More says so.
+    // A TV that sets it with its own remote has no row: More says so. More is there where it has
+    // something: that, or on a keyboard its keys.
     setHidden(els.vol, !volumeKnown);
+    setHidden(els.more, !noVolume() && !mouse.matches);
     if (volumeKnown) {
       var pct = Math.round(level * 100);
       if (!dragVolume && Number(els.volume.value) !== pct) els.volume.value = String(pct);
@@ -1501,20 +1549,38 @@
       mark('player-band' + (x.start_s / d * width < GAP_APART_PX ? ' is-first' : '') +
         ((d - x.end_s) / d * width < GAP_APART_PX ? ' is-last' : ''), x.start_s, x.end_s);
     });
+    var edges = [];
+    (p.markers || []).forEach(function (x) { edges.push(x.start_s / d * width, x.end_s / d * width); });
     var last = 0;
+    var mask = '#000 0';
     (p.chapters || []).forEach(function (c) {
-      var x = c.start_s / d * width;
+      var at = c.start_s / d * width;
+      var x = at;
+      var off = GAP_APART_PX;
+      edges.forEach(function (e) { if (Math.abs(e - at) < off) { off = Math.abs(e - at); x = e; } });
       if (x - last < GAP_APART_PX || width - x < GAP_APART_PX) return;
       last = x;
-      mark('player-gap', c.start_s);
+      mask += ', #000 ' + (x - 1).toFixed(1) + 'px, transparent ' + (x - 1).toFixed(1) + 'px ' + (x + 1).toFixed(1) + 'px, #000 ' + (x + 1).toFixed(1) + 'px';
     });
+    // Cut out of each layer of the bar, so that the glass shows through on both sides of the thumb.
+    var track = els.marks.parentNode;
+    track.style.setProperty('--cuts', last ? 'linear-gradient(90deg, ' + mask + ')' : 'none');
+    track.style.setProperty('--seek-w', width + 'px');
   }
-  global.addEventListener('resize', function () { if (isOpen) render(); });
+  global.addEventListener('resize', function () {
+    if (grown) placeCard(grown);
+    if (isOpen) render();
+  });
 
   function chapterAt(t) {
     var list = (about() && about().chapters) || [];
     if (list.length < 2) return null;
     return list.filter(function (c) { return c.start_s <= t; }).pop() || list[0];
+  }
+
+  /* A chapter Plex named only by its number says where it stands among them. */
+  function chapterLabel(c) {
+    return /^Chapter \d+$/.test(c.title) ? c.title + ' of ' + about().chapters.length : c.title;
   }
 
   function paintTime() {
@@ -1530,9 +1596,9 @@
     MM.dom.setText(els.remaining, d ? '-' + fmt(d - t) : '');
     attr(els.seek, 'aria-valuemax', String(Math.round(d)));
     attr(els.seek, 'aria-valuenow', String(Math.round(t)));
-    attr(els.seek, 'aria-valuetext', fmt(t) + ' of ' + fmt(d));
     var c = chapterAt(t);
-    attr(els.chapters, 'aria-label', c ? 'Chapters: ' + c.title : 'Chapters');
+    attr(els.seek, 'aria-valuetext', fmt(t) + ' of ' + fmt(d) + (c ? ', ' + chapterLabel(c) : ''));
+    attr(els.chapters, 'aria-label', c ? 'Chapters: ' + chapterLabel(c) : 'Chapters');
     var p = play();
     if (p) renderSay(p);
     if (cardKey === 'upnext' && p && p.state === 'upnext') countDown(p);
@@ -1580,7 +1646,9 @@
     if (!p || leaving || isOff() || isLost()) return null;
     // A press that was just made is being carried out.
     if (busy()) return null;
-    if (p.state === 'failed' && p.error === 'unplayable_dolby_vision_5') return copyCard(p, n, here);
+    // The TV failing to open a converted stream that took the original's place is no better than an unplayable file.
+    var convertedFailed = p.error === 'tv' && FELL_BACK[p.original_why];
+    if (p.state === 'failed' && (/^unplayable/.test(p.error || '') || convertedFailed)) return copyCard(p, n, here);
     if (p.state === 'failed') {
       var title = p.error === 'cut_off' ? 'This stopped coming to ' + n : p.error === 'not_coming' ? 'This didn’t start on ' + n : 'This can’t play on ' + n;
       return { key: 'failed' + p.error, title: title, ask: true,
@@ -1659,6 +1727,8 @@
   var linkFn = null;
   function renderCard(p) {
     var card = cardFor(p);
+    // The swap is followed while its card shows, or its toasts are to come.
+    if (swap && !swap.aside && !(card && card.copy)) closeSwap();
     var key = card && card.key;
     els.ctl.classList.toggle('has-panel', !!card);
     if (!card) {
@@ -1726,15 +1796,218 @@
 
   /* What is under a menu is out of reach; the controls, under what the play waits for. */
   function reach() {
+    var over = !!menuOpen || choosing;
     var av = !!chooser && chooser.isOpen();
-    els.mid.inert = !!menuOpen || av;
-    els.bottom.inert = !!cardKey || !!menuOpen;
-    els.card.inert = !cardKey || !!menuOpen;
-    els.top.inert = !!menuOpen || av;
-    els.seekRow.inert = !!menuOpen || av;
-    els.sess.inert = !!menuOpen || av || !!gone || isOff();
+    els.mid.inert = over || av;
+    els.bottom.inert = !!cardKey || over;
+    els.card.inert = !cardKey || over;
+    els.top.inert = over || av;
+    els.seekRow.inert = over || av;
+    els.sess.inert = over || av || !!gone || isOff();
     els.play.toggleAttribute('data-modal-focus', !asks && !els.play.hidden && !els.play.inert);
     keepFocus();
+  }
+
+  /* ── a card grown out of its pill ── */
+
+  /* A card of the remote's (a menu, Audio & subtitles, Play on) grows out of the pill that opens it,
+     over the remote lightly dimmed, and goes back into it; with less motion it fades. A shape of its
+     own draws its glass as it grows, and its words, cut to that shape, read from about half way. One
+     at a time: a card on its way back is ended at once as another comes, so no press is lost. */
+  var CARD_IN_MS = 440;
+  var CARD_OUT_MS = 300;
+  var CARD_FADE_MS = 160;
+  var CARD_FADE_OUT_MS = 120;
+  var CARD_BACK = 'cubic-bezier(.32, 0, .18, 1)';
+  var grown = null; // the card open: {pill, card, veil, width, down, shape, ghost, runs, timer}
+  var going = null; // ends at once the card going back into its pill
+
+  function narrow() { return global.innerWidth < 700; }
+  function endCard() { if (going) going(); }
+  function rectOf(r) { return { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' }; }
+  /* The pill's own fill, which the shape starts in: drawn by the pill, or by its ::before. */
+  function fillOf(pill) {
+    var clear = function (c) { return !c || c === 'transparent' || /[,/]\s*0\)$/.test(c); };
+    var a = global.getComputedStyle(pill).backgroundColor;
+    var b = global.getComputedStyle(pill, '::before').backgroundColor;
+    return !clear(a) ? a : !clear(b) ? b : 'rgba(255, 255, 255, 0.08)';
+  }
+  function glassPaint(glass) { return { backgroundColor: glass.backgroundColor, borderColor: glass.borderColor, boxShadow: glass.boxShadow }; }
+  /* The card's words cut to the pill's box, *pr*, within the card's own, *fr*. */
+  function cutToPill(pr, fr) {
+    var cut = function (v) { return Math.max(0, v).toFixed(1) + 'px'; };
+    return 'inset(' + [pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left].map(cut).join(' ') + ' round ' + pr.height / 2 + 'px)';
+  }
+  function unlit(shadow) { return (shadow || 'none').replace(/rgba?\([^)]*\)/g, 'rgba(0, 0, 0, 0)'); }
+
+  /* Beside the middle of its pill, inside the remote's card where it fits there; from the pill's top
+     down (`down`), else from its foot up, unless there is more room under it than over it. */
+  function placeCard(g) {
+    var pr = g.pill.getBoundingClientRect();
+    var sheet = els.sheet.getBoundingClientRect();
+    var s = g.card.style;
+    var inside = g.width <= sheet.width - 16;
+    var lo = inside ? sheet.left + 8 : 12;
+    var hi = inside ? sheet.right - 8 : global.innerWidth - 12;
+    var over = pr.bottom - Math.max(12, sheet.top + 8);
+    var under = global.innerHeight - pr.top - 12;
+    s.width = g.width + 'px';
+    s.left = Math.max(lo, Math.min(hi - g.width, pr.left + pr.width / 2 - g.width / 2)) + 'px';
+    s.maxHeight = '';
+    var tall = g.card.offsetHeight || 0;
+    var down = g.down || tall > over && under > over;
+    // Fitting neither over nor under its pill, as on a phone held sideways, it has the remote's height.
+    var whole = tall > Math.max(over, under);
+    var top = Math.max(12, sheet.top + 8);
+    s.maxHeight = (whole ? global.innerHeight - 12 - top : down ? under : over) + 'px';
+    s.top = whole ? top + 'px' : down ? pr.top + 'px' : 'auto';
+    s.bottom = down || whole ? 'auto' : global.innerHeight - pr.bottom + 'px';
+    return pr;
+  }
+
+  /* The pill as it is drawn, over the shape as it starts to grow and as it ends going back. */
+  function ghostOf(pill, pr) {
+    var ghost = pill.cloneNode(true);
+    ['id', 'data-menu', 'data-play-on', 'data-av-btn', 'data-live'].forEach(function (k) { ghost.removeAttribute(k); });
+    ghost.classList.add('tv-card-ghost');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.inert = true;
+    Object.assign(ghost.style, rectOf(pr), { opacity: '' });
+    els.sheet.appendChild(ghost);
+    return ghost;
+  }
+
+  /* o: {width, down, shut: what closes it, as a tap beside it does}. */
+  function growCard(pill, card, o) {
+    endCard();
+    var veil = document.createElement('div');
+    veil.className = 'tv-card-veil';
+    veil.addEventListener('click', function () { o.shut(); });
+    root.appendChild(veil);
+    card.classList.add('tv-card');
+    card.classList.remove('is-leaving');
+    var g = grown = { pill: pill, card: card, veil: veil, width: o.width, down: !!o.down, runs: [], at: now(), settle: calm() ? CARD_FADE_MS : CARD_IN_MS };
+    var pr = placeCard(g);
+    var ghost = !calm() && typeof card.animate === 'function' ? ghostOf(pill, pr) : null;
+    // Under reduced motion the card only fades over it: the pill stays, rather than blink out.
+    if (!calm()) pill.style.opacity = '0';
+    if (typeof card.animate !== 'function') return;
+    if (calm()) {
+      g.runs = [veil, card].map(function (el) { return el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_FADE_MS, easing: 'ease-out' }); });
+      return;
+    }
+    var fr = card.getBoundingClientRect();
+    var drawn = global.getComputedStyle(card);
+    var glass = {
+      backgroundColor: drawn.backgroundColor, borderColor: drawn.borderLeftColor, boxShadow: drawn.boxShadow,
+      borderRadius: drawn.borderTopLeftRadius || '20px',
+    };
+    var shape = document.createElement('div');
+    shape.className = 'tv-card-shape';
+    Object.assign(shape.style, rectOf(fr), glass);
+    shape.style.webkitBackdropFilter = shape.style.backdropFilter = drawn.backdropFilter || drawn.webkitBackdropFilter || 'none';
+    root.appendChild(shape);
+    card.classList.add('is-bare');
+    g.shape = shape;
+    g.ghost = ghost;
+    card.style.transformOrigin = pr.left + pr.width / 2 - fr.left + 'px ' + (pr.top + pr.height / 2 - fr.top) + 'px';
+    var pillPaint = { backgroundColor: fillOf(pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) };
+    g.runs = [
+      shape.animate([Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' }), Object.assign(rectOf(fr), { borderRadius: glass.borderRadius })],
+        { duration: CARD_IN_MS, easing: springCurve() }),
+      // Its glass is whole early, so that what is under it never reads through the words.
+      shape.animate([pillPaint, glassPaint(glass)], { duration: CARD_IN_MS * 0.2, easing: 'ease-out' }),
+      ghost.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: CARD_IN_MS, fill: 'forwards' }),
+      card.animate([
+        { opacity: 0, transform: 'scale(.94)' },
+        { opacity: 0, transform: 'scale(.94)', offset: 0.1, easing: curve('--ease-out') || 'ease-out' },
+        { opacity: 1, transform: 'none', offset: 0.45 },
+        { opacity: 1, transform: 'none' },
+      ], { duration: CARD_IN_MS }),
+      // The words come early, so they are cut to the glass as it grows, never past its edge.
+      card.animate([
+        { clipPath: cutToPill(pr, fr) },
+        { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' },
+      ], { duration: CARD_IN_MS, easing: springCurve() }),
+      veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_IN_MS * 0.6, easing: 'ease-out' }),
+    ];
+    g.timer = setTimeout(function () { grownIn(g); }, CARD_IN_MS);
+  }
+
+  /* A press begun as a card grew over its own pill was a second tap of that pill: the row now under
+     the finger is left alone. A click with no press (keys, screen readers) has detail 0 and acts. */
+  root.addEventListener('click', function (e) {
+    var g = grown;
+    if (!g || !e.detail || !g.card.contains(e.target) || pressedAt >= g.at + g.settle) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+
+  /* Grown: the card draws its own glass again. */
+  function grownIn(g) {
+    clearTimeout(g.timer);
+    g.runs.splice(0).forEach(function (a) { a.cancel(); });
+    [g.shape, g.ghost].forEach(function (el) { if (el) el.remove(); });
+    g.shape = g.ghost = null;
+    g.card.classList.remove('is-bare');
+    g.card.style.transformOrigin = '';
+  }
+
+  /* Back into its pill, from where it is; then `gone`. What goes lets presses through: a pill pressed
+     meanwhile, its own too, opens its card. */
+  function shrinkCard(gone) {
+    var g = grown;
+    if (!g) { if (gone) gone(); return; }
+    grown = null;
+    var card = g.card;
+    var animated = typeof card.animate === 'function';
+    var from = g.shape ? g.shape.getBoundingClientRect() : animated && !calm() ? card.getBoundingClientRect() : null;
+    grownIn(g);
+    card.classList.add('is-leaving');
+    card.style.pointerEvents = g.veil.style.pointerEvents = 'none';
+    g.veil.inert = true;
+    var timer;
+    var end = function () {
+      clearTimeout(timer);
+      going = null;
+      g.runs.splice(0).forEach(function (a) { a.cancel(); });
+      [g.veil, g.shape, g.ghost].forEach(function (el) { if (el) el.remove(); });
+      card.classList.remove('is-leaving', 'is-bare');
+      card.style.pointerEvents = card.style.transformOrigin = '';
+      g.pill.style.opacity = '';
+      if (gone) gone();
+    };
+    going = end;
+    var fade = [{ opacity: 1 }, { opacity: 0 }];
+    if (!animated || calm()) {
+      if (animated) g.runs = [g.veil, card].map(function (el) { return el.animate(fade, { duration: CARD_FADE_OUT_MS, easing: 'ease-out', fill: 'forwards' }); });
+      timer = setTimeout(end, calm() ? CARD_FADE_OUT_MS : CARD_OUT_MS);
+      return;
+    }
+    var pr = g.pill.getBoundingClientRect();
+    var drawn = global.getComputedStyle(card);
+    var shape = g.shape = document.createElement('div');
+    shape.className = 'tv-card-shape';
+    shape.style.webkitBackdropFilter = shape.style.backdropFilter = drawn.backdropFilter || drawn.webkitBackdropFilter || 'none';
+    root.appendChild(shape);
+    var glass = { backgroundColor: drawn.backgroundColor, borderColor: drawn.borderLeftColor, boxShadow: drawn.boxShadow, borderRadius: drawn.borderTopLeftRadius || '20px' };
+    card.classList.add('is-bare');
+    g.ghost = ghostOf(g.pill, pr);
+    g.ghost.style.opacity = '0';
+    g.runs = [
+      shape.animate([Object.assign(rectOf(from), { borderRadius: glass.borderRadius }), Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' })],
+        { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),
+      shape.animate([glassPaint(glass), Object.assign(glassPaint(glass), { offset: 0.6 }),
+        { backgroundColor: fillOf(g.pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) }],
+      { duration: CARD_OUT_MS, fill: 'forwards' }),
+      card.animate([{ transform: 'none' }, { opacity: 0, transform: 'scale(.96)', offset: 0.35 }, { opacity: 0, transform: 'scale(.96)' }], { duration: CARD_OUT_MS, fill: 'forwards' }),
+      // As it opens: the words fade within the glass, never past its shrinking edge.
+      card.animate([{ clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' }, { clipPath: cutToPill(pr, card.getBoundingClientRect()) }],
+        { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),
+      g.ghost.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: CARD_OUT_MS, fill: 'forwards' }),
+      g.veil.animate(fade, { duration: CARD_OUT_MS, easing: 'ease-out', fill: 'forwards' }),
+    ];
+    timer = setTimeout(end, CARD_OUT_MS);
   }
 
   /* ── menus ── */
@@ -1742,73 +2015,165 @@
   var MENU = {
     chapters: function (p) {
       var at = chapterAt(position());
-      return { title: 'Chapters', rows: (p.chapters || []).map(function (c) {
-        return [c.title, fmt(c.start_s), c === at, function () { seekTo(c.start_s); }];
+      return { title: 'Chapters', chapters: true, rows: (p.chapters || []).map(function (c, n) {
+        return [c.title, fmt(c.start_s), c === at, function () { seekTo(c.start_s); }, false, chapterPic(p, c, n)];
       }) };
     },
-    /* The quality, what the TV does of its volume, and on a keyboard its keys. */
-    more: function (p) {
-      var what = p || about();
+    quality: function (p) {
       var steers = canSteer();
-      var cast = isCast();
-      var rows = cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }).map(function (q) {
-        var on = (what.quality || (cast ? 'auto' : 'original')) === q[0];
-        // Null once the stream has started without its video as it is.
-        var side = q[2];
-        if (on && q[0] === 'original' && what.copied === null) {
-          side = what.original_why === 'too_big_to_level' ? 'Too big to level — turn off Reduce loud sounds' : 'Plays as Automatic on this TV';
-        }
-        return [q[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: q[0] }); }];
+      var q = qualityOf(p);
+      var rows = q.offered.map(function (row) {
+        var on = q.plays === row[0];
+        var why = row[0] === 'original' && q.noOriginal;
+        // A start that failed once may well play the next time; any other reason would only convert again.
+        var off = why && p.original_why !== 'start_failed';
+        var side = why ? ROW_WHY[p.original_why] || ROW_NOT_PLAYED : row[2];
+        return [row[1], side, on, function () { if (!on && steers) start({ kind: 'quality', quality: row[0] }); }, off];
       });
-      return { title: 'More', group: rows.length ? 'Quality on ' + name() : '', rows: rows, stack: true, dead: !steers,
-        volume: !!tv && tv.can_volume === false, keys: mouse.matches };
+      return { title: 'Quality', group: 'On ' + name(), rows: rows, stack: true, dead: !steers };
+    },
+    /* What the TV does of its volume, and on a keyboard its keys: titled Keys when they are all it holds. */
+    more: function () {
+      var volume = noVolume();
+      var keys = mouse.matches;
+      return { title: keys && !volume ? 'Keys' : 'More', rows: [], volume: volume, keys: keys };
     },
   };
+  function noVolume() { return !!tv && tv.can_volume === false; }
+
+  /* The qualities offered for what plays, and the one it plays: where the server gives a reason the
+     picture did not go as it is, Automatic plays. None is offered for a Chromecast's play that has none. */
+  function qualityOf(what) {
+    var cast = isCast();
+    var noOriginal = !cast && !what.copied && !!what.original_why;
+    var asked = what.quality || (cast ? 'auto' : 'original');
+    return {
+      noOriginal: noOriginal,
+      plays: asked === 'original' && noOriginal ? 'auto' : asked,
+      offered: cast && !what.quality ? [] : QUALITIES.filter(function (q) { return !cast || q[0] !== 'original'; }),
+    };
+  }
+  function showQuality(what) {
+    var q = qualityOf(what);
+    var on = QUALITIES.filter(function (row) { return row[0] === q.plays; })[0];
+    setHidden(els.quality, !q.offered.length || !on);
+    if (!on) return;
+    MM.dom.setText(els.qualityName, on[3]);
+    attr(els.quality, 'aria-label', 'Quality: ' + on[1]);
+  }
 
   function openMenu(kind, from) {
     var p = play();
     if (kind === 'more' ? !about() : !p || !canSteer()) return;
+    endCard();
     var menu = MENU[kind](p);
     els.poTitle.textContent = menu.title;
     els.poList.textContent = '';
     els.poGroup.textContent = menu.group || '';
     els.poGroup.hidden = !menu.group;
     els.poKeys.hidden = !menu.keys;
-    menu.rows.forEach(function (r) {
+    els.poKeysHead.hidden = !menu.volume;
+    els.poList.classList.toggle('chapter-list', !!menu.chapters);
+    menu.rows.forEach(function (r, i) {
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'player-menu-item ' + (menu.stack ? 'player-menu-item--stack' : 'player-menu-item--split');
-      if (menu.dead) btn.setAttribute('aria-disabled', 'true');
+      if (menu.dead || r[4]) btn.setAttribute('aria-disabled', 'true');
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', r[2] ? 'true' : 'false');
-      var main = document.createElement('span');
-      main.className = 'player-menu-main';
-      main.textContent = r[0];
-      var side = document.createElement('span');
-      side.className = 'player-menu-side';
-      side.textContent = r[1];
-      btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
-      btn.addEventListener('click', function () { closeMenu(); r[3](); });
+      if (menu.chapters) chapterRow(btn, r, i);
+      else menuRow(btn, r, menu.stack);
+      btn.addEventListener('click', function () {
+        if (r[4]) return;
+        closeMenu();
+        r[3]();
+      });
       els.poList.appendChild(btn);
     });
     els.poNote.hidden = !menu.volume;
-    enter(els.po);
-    enter(els.poVeil);
+    els.po.hidden = els.po.inert = false;
     from.setAttribute('aria-expanded', 'true');
     menuOpen = { kind: kind, from: from };
     follow();
-    placeMenu();
     reach();
-    (els.poList.querySelector('[aria-checked="true"]') || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
+    var wide = Math.min(global.innerWidth - (narrow() ? 16 : 24), menu.chapters ? 400 : 340);
+    growCard(from, els.po, { width: wide, down: kind === 'more', shut: closeMenu });
+    // It opens on the row that is on, in the middle of what shows of the list where the list is long.
+    var on = els.poList.querySelector('[aria-checked="true"]');
+    els.poBody.scrollTop = on ? on.offsetTop - els.poBody.offsetTop - (els.poBody.clientHeight - on.offsetHeight) / 2 || 0 : 0;
+    if (menu.chapters) riseFromTop();
+    fadeEnds();
+    (on || els.poList.firstElementChild || els.po.querySelector('[data-po-close]')).focus({ preventScroll: true });
   }
+
+  function menuRow(btn, r, stack) {
+    btn.className = 'player-menu-item ' + (stack ? 'player-menu-item--stack' : 'player-menu-item--split');
+    var main = document.createElement('span');
+    main.className = 'player-menu-main';
+    main.textContent = r[0];
+    var side = document.createElement('span');
+    side.className = 'player-menu-side';
+    side.textContent = r[1];
+    btn.append(main, side, MM.dom.icon('i-check', 'player-menu-tick'));
+  }
+
+  /* As the Watch player's chapter menu (_player.css): the chapter's picture, or a tile with its
+     number while it has none, then its title and where it starts. */
+  function chapterRow(btn, r, i) {
+    btn.className = 'chapter-row';
+    var pic = document.createElement('span');
+    pic.className = 'chapter-thumb';
+    pic.setAttribute('data-n', String(i + 1));
+    if (r[5]) {
+      var img = document.createElement('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.addEventListener('load', function () { img.classList.add('is-loaded'); });
+      img.addEventListener('error', function () { img.remove(); });
+      img.src = r[5];
+      pic.appendChild(img);
+    }
+    var text = document.createElement('span');
+    text.className = 'chapter-text';
+    var title = document.createElement('span');
+    title.className = 'chapter-title';
+    title.textContent = r[0];
+    var time = document.createElement('span');
+    time.className = 'chapter-time';
+    time.textContent = r[1];
+    text.append(title, time);
+    btn.append(pic, text);
+  }
+
+  /* The picture of a chapter of what plays on a TV, as the TV's own people are given it. */
+  function chapterPic(p, c, n) {
+    if (!c.has_thumb || !tv || tv.id === CAST || p.rating_key == null) return null;
+    return LIST + '/' + encodeURIComponent(tv.id) + '/chapter/' + encodeURIComponent(p.rating_key) + '/' + n + '.jpg';
+  }
+
+  /* The rows rise one after another from the first in view, where the list opened. */
+  function riseFromTop() {
+    var top = els.poBody.getBoundingClientRect().top, first = -1;
+    Array.prototype.forEach.call(els.poList.children, function (row, i) {
+      if (first < 0 && row.getBoundingClientRect().bottom > top) first = i;
+      row.style.setProperty('--i', String(first < 0 ? 0 : Math.min(8, i - first)));
+    });
+  }
+
+  // What scrolls under the menu's title fades at an end that has more.
+  function fadeEnds() { MM.tracks.fadeEnds(els.poBody); }
+  els.poBody.addEventListener('scroll', fadeEnds);
 
   /* ── audio and subtitles ── */
 
   var avWrap = $('[data-av]');
   var chooser = MM.tracks ? MM.tracks.create({ wraps: [avWrap], opening: openTracks, closed: underTracks, pick: pickTracks, loud: pickLoud }) : null;
+  // Each settings pill swells round the pointer, as the top bar's islands do (core/swell.js).
+  if (MM.swell) MM.dom.qa('.tv-rem__tools .player-pill', root).forEach(function (pill) { MM.swell.attach(pill, { skin: '::before' }); });
 
   /* While it is open what is under it is out of reach, as under the remote's menus. */
   function underTracks(open) {
+    if (!open && grown && grown.card.classList.contains('player-av')) shrinkCard();
     els.mid.inert = els.top.inert = els.seekRow.inert = !!open;
     MM.dom.qa('.tv-rem__tp > *, .tv-rem__tools > *, .tv-rem__vol, .tv-rem__skip-slot, .tv-rem__sess', root).forEach(function (el) { if (el !== avWrap) el.inert = !!open; });
     if (!open) render();
@@ -1820,6 +2185,13 @@
   function openTracks() {
     closeMenu();
     underTracks(true);
+    // The chooser is drawn once this has returned: then it grows out of its pill.
+    Promise.resolve().then(function () {
+      var box = avWrap.querySelector('.player-av:not(.is-leaving)');
+      if (!box || !chooser.isOpen()) return;
+      var wide = narrow() ? global.innerWidth - 16 : Math.min(global.innerWidth - 24, 572);
+      growCard($('.player-av-btn'), box, { width: wide, shut: function () { chooser.close(true); } });
+    });
     var p = play();
     var key = p && String(p.rating_key);
     if (!key || key in keptFor) return;
@@ -1841,22 +2213,27 @@
       audio: p.audio || null, subtitle: p.subtitle && p.subtitle !== 'off' ? p.subtitle : null,
       audio_tracks: p.audio_tracks || [], subtitle_tracks: p.subtitle_tracks || [],
       remembered: !!kept.remembered, defaults: kept.defaults || null,
-      loud: p.mine !== false && typeof loudOn === 'boolean' ? { on: loudOn, available: loudAvailable, busy: loudBusy || !!loudStart } : null,
+      loud: loudState(p),
       title: p.title, series: episode(p), on: name(),
     }, change || {});
+  }
+
+  /* Someone else's play on a TV levels as their own setting says, which the play carries. */
+  function loudState(p) {
+    var busy = loudBusy || !!loudStart;
+    if (p.mine !== false) return typeof loudOn === 'boolean' ? { on: loudOn, available: loudAvailable, busy: busy } : null;
+    if (isCast() || typeof p.reduce_loud !== 'boolean') return null;
+    return { on: busy && loudFor !== null ? loudFor : p.reduce_loud, available: loudAvailable, busy: busy, for: p.by };
   }
 
   /* What the TV plays, or played; a pick only while it may be steered. */
   var loudAsked = false;
   function showTracks(what, steers) {
     if (!chooser) return;
-    // The switch is there when the sheet opens, not after it: asked once, as soon as a title plays.
+    // The switch is there when the sheet opens, not after it: asked as soon as a title plays.
     if (what && what.rating_key != null && loudOn === null && !loudAsked) {
       loudAsked = true;
-      var key = String(what.rating_key);
-      MM.api.get(tracksUrl(key)).then(function (data) {
-        if (heardKept(key, data)) showTracks(play(), canSteer());
-      }, function () { /* not known: the switch waits for the sheet */ });
+      askLoud(String(what.rating_key), 1);
     }
     chooser.set(what ? trackState(what) : null);
     // While Reduce loud sounds is saved and the picture starts again, the sheet stays open on its busy switch.
@@ -1865,6 +2242,21 @@
     avWrap.classList.toggle('is-dead', !held);
     if (!held) chooser.close(false);
     else if (chooser.isOpen()) underTracks(true);
+  }
+
+  /* A failed ask is asked again a little later, a few times, so that the switch is not missing for
+     the whole play. */
+  var LOUD_ASKS = 3;
+  var LOUD_ASK_MS = 2000; // before the second ask; twice as long before each after it
+  function askLoud(key, tries) {
+    MM.api.get(tracksUrl(key)).then(function (data) {
+      if (heardKept(key, data)) showTracks(play(), canSteer());
+    }, function () {
+      if (tries >= LOUD_ASKS) return;
+      setTimeout(function () {
+        if (loudOn === null && !ended) askLoud(key, tries + 1);
+      }, LOUD_ASK_MS * Math.pow(2, tries - 1));
+    });
   }
 
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
@@ -1878,12 +2270,14 @@
   var loudBusy = false;     // a save is not answered yet
   var loudAvailable = true; // whether this server can level at all, as it last said
   var loudStart = null;     // {id, from, at, timer} while a TV started again is waited for
+  var loudFor = null;       // what was pressed over someone else's play, shown while it is busy
 
   function endLoudStart() {
     if (!loudStart) return;
     clearTimeout(loudStart.timer);
     delete starting[loudStart.id];
     loudStart = null;
+    loudFor = null;
     render();
   }
 
@@ -1918,6 +2312,7 @@
      TV's again itself; a Chromecast is started again here. */
   function pickLoud(on) {
     var p = play();
+    if (p && p.mine === false && !isCast()) { pickTheirLoud(p, on); return; }
     if (!p || loudBusy || loudStart || !loudAvailable || on === loudSaved) { render(); return; }
     var id = tv.id;
     loudBusy = true;
@@ -1948,6 +2343,35 @@
 
   // Another person's play is not started again by the server.
   function canStart(p) { return p.mine !== false; }
+
+  /* Over someone else's play the TV changes their setting and starts their play again itself; the
+     switch is busy as over one's own, until the new play plays. */
+  function pickTheirLoud(p, on) {
+    if (loudBusy || loudStart || !loudAvailable || on === p.reduce_loud) { render(); return; }
+    var id = tv.id;
+    loudBusy = true;
+    loudFor = on;
+    starting[id] = true;
+    render();
+    post({ kind: 'loud', reduce_loud: on, play_id: p.play_id }).then(function (data) {
+      loudBusy = false;
+      // No command: the play already levels as asked, and is not started again.
+      if (!tv || tv.id !== id || data.id == null) { loudFor = null; delete starting[id]; render(); return; }
+      loudStart = { id: id, from: p.play_id, at: now(), timer: setTimeout(loudStartLate, LOUD_START_MS) };
+      // The answer may already show the new play.
+      heardStart(play());
+      render();
+    }, function (err) {
+      err = err || {};
+      loudBusy = false;
+      loudFor = null;
+      delete starting[id];
+      render();
+      // Where the TV is gone, was sent elsewhere or moved on to another play, that is what is said.
+      if (sentTo(err) || isGone(err) || PASSING.indexOf(err.error) !== -1) refuse(err);
+      else global.UIFeedback.error(LOUD_UNSAVED);
+    });
+  }
 
   /* Kept for the title, then the TV or Chromecast starts the picture again where it is, with what
      the server says now plays for the person. Only a change to tracks it cannot play goes back to
@@ -2045,29 +2469,14 @@
     return body;
   }
 
-  /* Over its button; a sheet on a phone, where the stylesheet places it. */
-  function placeMenu() {
-    if (!menuOpen) return;
-    var style = els.po.style;
-    style.left = style.bottom = style.maxHeight = '';
-    if (global.matchMedia('(max-width: 699.98px)').matches) return;
-    // Over the card's foot and within it, what is longer scrolling inside: never over the page.
-    var c = els.sheet.getBoundingClientRect();
-    var foot = Math.min(global.innerHeight, c.bottom) - 12;
-    style.maxHeight = Math.max(160, foot - Math.max(0, c.top) - 12) + 'px';
-    style.left = Math.max(12, Math.min(global.innerWidth - els.po.offsetWidth - 12, c.left + (c.width - els.po.offsetWidth) / 2)) + 'px';
-    style.bottom = global.innerHeight - foot + 'px';
-  }
-  global.addEventListener('resize', placeMenu);
-
   function closeMenu() {
     if (!menuOpen) return;
     var from = menuOpen.from;
     var held = els.po.contains(document.activeElement);
     menuOpen = null;
     follow();
-    leave(els.po);
-    leave(els.poVeil);
+    els.po.inert = true;
+    shrinkCard(function () { els.po.hidden = true; });
     from.setAttribute('aria-expanded', 'false');
     reach();
     if (held) from.focus({ preventScroll: true });
@@ -2083,8 +2492,8 @@
     var d = duration();
     var c = chapterAt(t);
     els.bubble.hidden = els.hover.hidden = false;
-    els.hover.style.left = t / d * 100 + '%';
-    els.bubbleTitle.textContent = c ? c.title : '';
+    els.hover.style.width = t / d * 100 + '%';
+    els.bubbleTitle.textContent = c ? chapterLabel(c) : '';
     els.bubbleTitle.hidden = !c;
     els.bubbleTime.textContent = fmt(t);
     // How far a drag moves it, from where it was.
@@ -2136,6 +2545,7 @@
 
   root.addEventListener('click', function (e) {
     function hit(sel) { return e.target.closest(sel); }
+    if (hit('.play-on')) return; // Play on's own
     var pill = hit('[data-menu]');
     // The second press of a double click on the bar lands on the card as it opens: a press that
     // began before the card settled does nothing on it, nor beside it where the bar stood. A key
@@ -2148,7 +2558,7 @@
       if (!b || e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) return;
     }
     if (hit('[data-close]') || e.target === els.veil) close();
-    else if (hit('[data-po-close]') || hit('[data-po-veil]')) closeMenu();
+    else if (hit('[data-po-close]')) closeMenu();
     else if (hit('[data-play]')) toggle();
     else if (hit('[data-back10]')) skip(-BACK_S);
     else if (hit('[data-fwd30]')) skip(FWD_S);
@@ -2175,6 +2585,12 @@
     void btn.offsetWidth;
     btn.classList.add('is-pressed');
   }
+  // Pressed stays until the ring has spread, however short the touch: then it comes back.
+  ['animationend', 'animationcancel'].forEach(function (type) {
+    root.addEventListener(type, function (e) {
+      if (e.animationName === 'tv-press') e.target.classList.remove('is-pressed');
+    });
+  });
 
   root.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2189,10 +2605,18 @@
         closeMenu();
         return;
       }
+      if (e.key === 'Tab') {
+        var all = MM.dom.qa('button', els.po);
+        var at = all.indexOf(document.activeElement);
+        var step = e.shiftKey ? -1 : 1;
+        e.preventDefault();
+        all[at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length].focus();
+        return;
+      }
       var rows = MM.dom.qa('[role="menuitemradio"]', els.poList);
       var i = rows.indexOf(document.activeElement);
       var to = { ArrowDown: (i + 1) % rows.length, ArrowUp: (i - 1 + rows.length) % rows.length, Home: 0, End: rows.length - 1 }[e.key];
-      if (to !== undefined) {
+      if (to !== undefined && rows.length) {
         e.preventDefault();
         e.stopPropagation();
         rows[to].focus();
@@ -2218,7 +2642,7 @@
     var key = { n: 1, N: 1, p: -1, P: -1 }[e.key];
     if (key) { e.preventDefault(); stepTo(key); return; }
     if (e.key === 'm' || e.key === 'M') { e.preventDefault(); mute(); return; }
-    if (e.key === '?') { e.preventDefault(); openMenu('more', els.more); return; }
+    if (e.key === '?' && !els.more.hidden) { e.preventDefault(); openMenu('more', els.more); return; }
     var step = { ArrowLeft: -BACK_S, ArrowRight: FWD_S }[e.key];
     if (e.target === els.seek) {
       if (step === undefined) step = { ArrowDown: -BACK_S, ArrowUp: BACK_S, PageDown: -60, PageUp: 60, Home: -Infinity, End: Infinity }[e.key];
@@ -2481,7 +2905,7 @@
       t.push({ el: els.thumb, k: 'opacity', shut: '0', open: '1', span: [0.45, 0.75], back: [0, 0.08] });
     }
     // The rest is not stretched: it comes in on the glass row by row, rising a little, and goes at once.
-    [MM.dom.qa('.tv-rem__tp > *', root).concat(els.card), [els.chapters, $('.player-av-btn')], [els.vol],
+    [MM.dom.qa('.tv-rem__tp > *', root).concat(els.card), [els.chapters, els.quality, $('.player-av-btn')], [els.vol],
       [els.sess, $('.tv-rem__keys')], [$('.tv-rem__skip-slot')], [$('.tv-rem__times'), track, els.thumb], [els.mid], MM.dom.qa('.tv-rem__head > *, .tv-rem__grab', root),
       [els.art, els.subtitle, els.title]].filter(function (row) {
       return row.some(function (el) { return el && !el.hidden && shared.indexOf(el) === -1; });
@@ -2717,6 +3141,7 @@
     isOpen = false;
     if (MM.playOn && MM.playOn.isOpen()) MM.playOn.close();
     closeMenu();
+    endCard(); // the card goes with the remote, not after it
     follow();
     endDrag(false);
     cardKey = null;

@@ -152,7 +152,7 @@ def test_a_viewer_gets_their_own_downloads_with_a_title_to_open(services, viewer
     assert (ember["ref"], ember["href"]) == ("tmdb-movie-11", "/movie/ember-coast-2024-tmdb11")
     assert ember["poster_url"] == "/api/watch/img/tmdb/w342/p11.jpg"
     assert ember["art_url"] == "/api/watch/img/tmdb/w1280/f11.jpg"
-    assert (harbour["ref"], harbour["href"]) == ("movie-900", "/watch/movie/900")
+    assert (harbour["ref"], harbour["href"]) == ("movie-900", "/movie/dry-harbour-2024-900")
     assert body["summary"] == {
         "total": 2,
         "active": 2,
@@ -239,7 +239,7 @@ def test_a_service_that_stops_answering_leaves_in_the_row_only_what_downloads_sh
     resp = _get(viewer)
     body = resp.json()
     assert body["items"] == viewer.get("/api/downloads").json()["queue"] == []
-    assert body["outage"] == "Downloads aren't available"
+    assert body["outage"] == "Downloads aren’t available"
     assert "10.0.0.9" not in resp.text
 
 
@@ -408,7 +408,7 @@ def test_a_service_that_stops_answering_leaves_the_ring_on_downloads_what_it_sho
     viewer.get("/api/downloads")  # a blip that ends at once: the next missed answer is an outage
     after = viewer.get("/api/downloads").json()
     assert after["strip"]["summary"]["total"] == len(after["queue"]) + bool(after["hero"])
-    assert after["strip"]["outage"] == "Downloads aren't available"
+    assert after["strip"]["outage"] == "Downloads aren’t available"
 
 
 def test_a_download_carries_what_critics_scored_it_as_the_ratings_cache_holds(

@@ -8,8 +8,9 @@
  * OK on a card opens its title screen; Play on a card in the library plays it on this TV. A row
  * that is not well formed is left out, never Home with it. After IDLE_MS with nothing pressed,
  * Home dims and drifts a little each DRIFT_MS against burn-in, as tv.js's own screens do; the
- * first press only wakes it. As a film ends or is stopped, the rows are read again and taken in
- * where they are, the focus left on its card.
+ * first press only wakes it. As a film ends or is stopped, and every few minutes while Home is
+ * left alone, the rows are read again and taken in where they are, the focus left on its card; after
+ * a film, before Home shows again.
  */
 (function () {
   'use strict';
@@ -20,14 +21,18 @@
   var IDLE_MS = 600000;
   var DRIFT_MS = 60000;
   var NEAR = 2;                  // rows either side of the focus whose pictures are kept
+  var SLIDE_MS = 250;            // as long as tv-rows.css's slide of the rows
   // Stage lines, as tv-rows.css draws them: the first row's top, and where a lower row comes to.
   var FIRST_LINE = 560, TOP_LINE = 170, STAGE_HEIGHT = 1080;
   var KIND = { movie: 'Film', show: 'Show' };
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var MOVES = { left: 1, right: 1, up: 1, down: 1 };
-  // After a film, read twice: Plex may take a moment to know where it got to.
-  var AGAIN_MS = [1500, 6000];
+  // After a film, Home is read once it has had READ_AFTER_MS to save where the film got to, and once
+  // more after AGAIN_MS.
+  var READ_AFTER_MS = 1000, AGAIN_MS = 6000;
+  // Home open this long is read again, once nothing has been pressed for STILL_MS.
+  var FRESH_MS = 180000, STILL_MS = 30000;
 
   var home = null;               // the Home on the screen, while there is one
 
@@ -68,21 +73,37 @@
     try { paint.drawImage(img, 0, 0, canvas.width, canvas.height); } catch (e) { /* It stays dark. */ }
   }
 
-  /* A picture in `layer`; `loaded` once it is there, `broken` where it never will be. */
+  /* A picture in `layer`; `loaded` once it is there and decoded, `broken` where it never will be. */
   function picture(layer, className, src, loaded, broken) {
-    var img = layer.appendChild(element('img', className));
+    var img = layer.appendChild(element('img', className)), done = false;
+    function came() {
+      if (done) return;
+      done = true;
+      var go = TV.safe(function () { loaded(img); });
+      // Decoded off the main thread first, so that the cross-fade does not stall on it.
+      if (img.decode) img.decode().then(go, go);
+      else go();
+    }
     img.alt = '';
-    img.onload = TV.safe(function () { loaded(img); });
-    img.onerror = TV.safe(function () { if (img.parentNode) layer.removeChild(img); broken(); });
+    img.onload = TV.safe(came);
+    img.onerror = TV.safe(function () {
+      if (done) return;
+      done = true;
+      if (img.parentNode) layer.removeChild(img);
+      broken();
+    });
     img.src = String(src);
-    if (img.complete && img.naturalWidth) loaded(img);
+    if (img.complete && img.naturalWidth) came();
   }
 
-  function heroArt(h, card) {
+  /* `came()` once its picture is in, or is known not to come. */
+  function heroArt(h, card, came) {
     var layer = element('div', 'tvh-art is-new');
     var shown = false;
     function show() {
       if (shown || h.gone) return;
+      // The focus has rested on another card since: this one's picture never shows under its words.
+      if (!ofHero(h, card)) { if (layer.parentNode) layer.parentNode.removeChild(layer); return; }
       shown = true;
       raf(TV.safe(function () {
         layer.className = 'tvh-art';
@@ -95,45 +116,105 @@
         }
       }));
     }
+    function done() { show(); came(); }
+    /* With no picture to show, the hero stands in on purpose: a wash in the title's tint, and a
+       poster of it where the poster goes. */
+    function none() {
+      var isShow = card.kind === 'show';
+      layer.setAttribute('data-noart', '');
+      TV.rows.standIn(layer, card.title, isShow);
+      TV.rows.standIn(layer.appendChild(element('span', 'tvh-poster tvh-blank is-none')), card.title, isShow);
+      done();
+    }
     function poster() {
-      if (!card.poster) { show(); return; }
+      if (!card.poster) { none(); return; }
       var canvas = layer.appendChild(element('canvas', 'tvh-wash'));
       canvas.width = 32;
       canvas.height = 18;
-      picture(layer, 'tvh-poster', card.poster, function (img) { wash(canvas, img); show(); }, show);
+      picture(layer, 'tvh-poster', card.poster, function (img) { wash(canvas, img); done(); }, none);
     }
     h.art.appendChild(layer);
-    if (card.backdrop) picture(layer, 'tvh-back', card.backdrop, show, poster);
+    if (card.backdrop) picture(layer, 'tvh-back', card.backdrop, done, poster);
     else poster();
     // A slow picture does not hold up the words: the old one fades all the same.
     if (!shown) setTimeout(TV.safe(show), FADE_MS * 3);
   }
 
-  function hero(h, card, kick) {
-    if (!card || h.heroCard === card || (h.heroCard && card.ref && h.heroCard.ref === card.ref)) return;
+  /* The backdrop of the next card the way the focus went along its row, or to the right where it
+     came from another, fetched while the focus rests on `button` so that the next rest shows its
+     picture at once. Each once; held, so that the browser keeps it in memory. */
+  function ahead(h, button) {
+    if (h.gone || !button) return;
+    var was = h.restedOn, track = button.parentNode;
+    h.restedOn = button;
+    var left = was && was.parentNode === track && indexIn(track.children, was) > indexIn(track.children, button);
+    var sides = [button, left ? button.previousElementSibling : button.nextElementSibling];
+    for (var i = 0; i < sides.length; i++) {
+      var card = sides[i] && sides[i].mmCard, src = card && card.backdrop ? String(card.backdrop) : '';
+      if (!src || h.fetched[src]) continue;
+      h.fetched[src] = true;
+      if (!i) continue;
+      var img = element('img');
+      img.src = src;
+      h.ahead.push(img);
+      if (h.ahead.length > 4) h.ahead.shift();
+    }
+  }
+
+  /* Whether `card` is the one the hero is of: Home read again brings the same title as a new card. */
+  function ofHero(h, card) {
+    return h.heroCard === card || Boolean(h.heroCard && card.ref && h.heroCard.ref === card.ref);
+  }
+
+  /* `button`: the card of the row the hero is of, if any. */
+  function hero(h, card, kick, button) {
+    if (!card || ofHero(h, card)) return;
     h.heroCard = card;
     h.heroKick = kick;
-    heroArt(h, card);
+    // Its neighbours' pictures wait for its own, never taking from it.
+    heroArt(h, card, function () { if (ofHero(h, card)) ahead(h, button); });
     heroText(h, card, kick);
   }
 
-  function follow(h, card, kick) {
+  function follow(h, card, kick, button) {
     clearTimeout(h.heroTimer);
-    h.heroTimer = setTimeout(TV.safe(function () { hero(h, card, kick); }), HERO_REST_MS);
+    h.heroTimer = setTimeout(TV.safe(function () { hero(h, card, kick, button); }), HERO_REST_MS);
   }
 
   /* ── the rows ── */
 
-  function scrollTo(h, at) {
-    if (h.rowAt === at) return;
+  /* `held`: row `at` stands on the first line, under the hero, with the rows above it out of sight:
+     rows came above the row on the first line, and it stays where it showed. It stays held until
+     the rows scroll to another. */
+  function scrollTo(h, at, held) {
+    var first = held || at === h.first ? at : 0;
+    if (h.rowAt === at && h.first === first) return;
     h.rowAt = at;
+    h.first = first;
     var top = 0;
     for (var i = 0; i < h.sections.length; i++) {
       if (i < at) top += TV.rows.height(h.sections[i]);
       h.sections[i].className = h.sections[i].className.replace(/ is-past/g, '') + (i < at ? ' is-past' : '');
     }
-    move(h.rows, 'translateY(' + (at ? TOP_LINE - FIRST_LINE - top : 0) + 'px)');
-    h.box.className = at ? 'tvh is-deep' : 'tvh';
+    move(h.rows, 'translateY(' + (at === first ? -top : TOP_LINE - FIRST_LINE - top) + 'px)');
+    h.box.className = at > first ? 'tvh is-deep' : 'tvh';
+  }
+  /* What `fn` moves of the rows happens at once: rows came or went under the focus, nobody moved it. */
+  function still(h, fn) {
+    var all = [h.rows], i;
+    for (i = 0; i < h.sections.length; i++) all.push(h.sections[i], h.sections[i].mmRow.track);
+    for (i = 0; i < all.length; i++) all[i].style.webkitTransition = all[i].style.transition = 'none';
+    fn();
+    // Read, so that the browser takes the moves in before their transitions are back.
+    void h.rows.offsetWidth;
+    for (i = 0; i < all.length; i++) all[i].style.webkitTransition = all[i].style.transition = '';
+  }
+  /* The rows scrolled to row `at` anew, at once. */
+  function rescroll(h, at) {
+    still(h, function () {
+      h.rowAt = -1;
+      scrollTo(h, at);
+    });
   }
 
   /* A focus that a scroll took out of sight comes to the row scrolled to, on its card nearest the
@@ -141,7 +222,7 @@
   function seen(h) {
     var now = TV.focus.current();
     if (!now || !h.el.contains(now)) return;
-    var at = rowOf(h, now), line = h.rowAt ? TOP_LINE : FIRST_LINE;
+    var at = rowOf(h, now), line = h.rowAt > h.first ? TOP_LINE : FIRST_LINE;
     for (var i = h.rowAt; i < at; i++) line += TV.rows.height(h.sections[i]);
     if (at === h.rowAt || (at > h.rowAt && line + TV.rows.height(h.sections[at]) <= STAGE_HEIGHT)) return;
     var cards = TV.rows.cards(h.sections[h.rowAt]), x = middle(now), best = cards[0], least = Infinity;
@@ -159,6 +240,13 @@
   function wakeNear(h, at) {
     for (var i = 0; i < h.sections.length; i++) TV.rows.wake(h.sections[i], Math.abs(i - at) <= NEAR);
   }
+  /* The rows beside the focus at once, as a move brings them into sight; the rest, woken or
+     emptied, once the slide is over, so that the move's own frame draws only what it shows. */
+  function wakeSoon(h, at) {
+    for (var i = Math.max(0, at - 1); i <= at + 1 && i < h.sections.length; i++) TV.rows.wake(h.sections[i], true);
+    clearTimeout(h.wakeTimer);
+    h.wakeTimer = setTimeout(TV.safe(function () { if (!h.gone) wakeNear(h, at); }), SLIDE_MS);
+  }
 
   /* Which row a card is in, counted from the top: rows come and go as Home is read again. */
   function rowOf(h, node) {
@@ -174,12 +262,12 @@
     return {
       wide: row.id === 'continue',
       chip: row.id === 'tonight' ? 'AI' : '',
-      open: function (card) { if (card.ref) TV.screen.push('title', { ref: card.ref }); },
+      open: function (card) { if (card.ref) TV.screen.push('title', { ref: card.ref, title: card.title, kind: card.kind }); },
       onFocus: function (card, button, how) {
         var at = rowOf(h, button);
         if (how !== 'pointer') scrollTo(h, at);
-        wakeNear(h, at);
-        follow(h, card, title);
+        wakeSoon(h, at);
+        follow(h, card, title, button);
       },
     };
   }
@@ -198,10 +286,12 @@
     return press;
   }
 
-  /* The focus comes down from the top bar to what has come, unless someone has moved it since. */
+  /* The focus comes down from the top bar to what has come, unless someone has moved it since; and
+     from what is no longer there whatever they did. */
   function land(h, node) {
-    if (!node || h.touched || TV.screen.top() !== 'home') return;
+    if (!node || TV.screen.top() !== 'home') return;
     var now = TV.focus.current();
+    if (now && h.touched) return;
     if (!now || !h.el.contains(now)) TV.focus.to(node);
   }
 
@@ -223,6 +313,7 @@
   }
 
   function emptied(h) {
+    h.empty = true;
     var search = document.getElementById('tva-search');
     var can = Boolean(search && search.getAttribute('hidden') === null);
     var press = message(h, 'Nothing to watch yet', can
@@ -253,11 +344,13 @@
   function opened(h, lead, title) {
     h.msg.textContent = '';
     h.msg.className = 'tvh-msg is-off';
-    wakeNear(h, 0);
+    h.empty = false;
     var first = TV.rows.cards(h.sections[0])[0];
     lead = lead && typeof lead === 'object' ? lead : first.mmCard;
     var ofFirst = lead === first.mmCard || (lead.ref && lead.ref === first.mmCard.ref);
-    hero(h, lead, ofFirst ? String(title || '') : '');
+    // The hero's picture is asked for before the cards' posters, which would queue it behind them.
+    hero(h, lead, ofFirst ? String(title || '') : '', ofFirst ? first : null);
+    wakeNear(h, 0);
     land(h, first);
     TV.screen.ready(h.el);
   }
@@ -269,14 +362,13 @@
     h.rows.insertBefore(section, h.sections[i] || null);
     h.sections.splice(i, 0, section);
     if (h.sections.length < 2) return;
-    var now = TV.focus.current(), was = h.rowAt;
-    h.rowAt = -1;
-    scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.max(was, 0));
-    wakeNear(h, h.rowAt);
+    var now = TV.focus.current();
+    rescroll(h, now && h.el.contains(now) ? rowOf(h, now) : Math.max(h.rowAt, 0));
   }
 
   /* The rows the server was too slow to make in time, asked for on their own. */
   function fetchLate(h, late) {
+    if (!h.waiting) h.lateFailed = null;
     h.waiting += late.length;
     for (var i = 0; i < late.length; i++) {
       TV.api.get('app/row/' + encodeURIComponent(late[i].id), lateCame(h, late[i]));
@@ -286,14 +378,20 @@
     return function (status, got) {
       h.waiting -= 1;
       if (h.gone) return;
-      var made = status === 200 && got && Array.isArray(got.items) ? sections({ rows: [{
+      var answered = status === 200 && got && Array.isArray(got.items);
+      if (!answered) h.lateFailed = { status: status, error: got && got.error };
+      var made = answered ? sections({ rows: [{
         id: row.id, title: row.title, items: got.items, after: got.after || null,
       }] }, function (whole) { return TV.rows.make(whole, opts(h, whole)); }) : [];
       if (made.length && !hasRow(h, row.id)) {
         put(h, made[0].section);
         if (h.sections.length === 1) opened(h, null, row.title);
+        else wakeNear(h, h.rowAt);
       }
-      if (!h.sections.length && !h.waiting) emptied(h);
+      if (h.sections.length || h.waiting) return;
+      // Nothing came, and a row that failed may hold what there is: not an empty library.
+      if (h.lateFailed) failed(h, h.lateFailed.status, h.lateFailed.error);
+      else emptied(h);
     };
   }
   function hasRow(h, id) {
@@ -317,7 +415,7 @@
     var late = ordered(h, got);
     var kept = sections(got, function (row) { return TV.rows.make(row, opts(h, row)); }), i;
     for (i = 0; i < kept.length; i++) put(h, kept[i].section);
-    if (kept.length) opened(h, got.hero, kept[0].row.title);
+    if (kept.length) { opened(h, got.hero, kept[0].row.title); TV.mark('home'); }
     else if (!late.length) emptied(h);
     fetchLate(h, late);
   }
@@ -326,6 +424,8 @@
   function renewed(h, got) {
     var was = TV.focus.current(), mine = was && h.el.contains(was) ? was : null;
     var fromRow = mine ? rowOf(h, mine) : h.rowAt, byId = {}, i;
+    // The row on the first line, under the hero, stays there as rows come or go above it.
+    var onFirst = h.rowAt === h.first;
     var fromAt = mine ? indexIn(TV.rows.cards(h.sections[fromRow]), mine) : 0;
     for (i = 0; i < h.sections.length; i++) byId[h.sections[i].mmRow.id] = h.sections[i];
     var late = ordered(h, got), missing = [];
@@ -339,25 +439,49 @@
       TV.rows.update(old, row);
       return old;
     });
-    if (!kept.length) return;
+    if (!kept.length) {
+      cleared(h);
+      if (!missing.length) emptied(h);
+      fetchLate(h, missing);
+      // The focus was on a card now gone, and there may be no button to take it.
+      if (mine && !TV.focus.current()) TV.focus.settle();
+      return;
+    }
     var next = [];
     for (i = 0; i < kept.length; i++) next.push(kept[i].section);
     for (i = 0; i < h.sections.length; i++) if (next.indexOf(h.sections[i]) < 0) h.rows.removeChild(h.sections[i]);
-    for (i = 0; i < next.length; i++) h.rows.appendChild(next[i]);
+    for (i = 0; i < next.length; i++) if (h.rows.children[i] !== next[i]) h.rows.insertBefore(next[i], h.rows.children[i] || null);
     var row = mine ? next.indexOf(h.sections[fromRow]) : -1;
     h.sections = next;
-    if (mine && !h.el.contains(mine)) {
-      // Its card went: the one now in its place, in its row or the row now where that was.
-      var cards = TV.rows.cards(next[row >= 0 ? row : Math.min(fromRow, next.length - 1)]);
-      TV.focus.to(cards[Math.min(fromAt, cards.length - 1)]);
-    }
-    var now = TV.focus.current();
-    h.rowAt = -1;
-    scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1));
+    still(h, function () {
+      if (mine && !h.el.contains(mine)) {
+        // Its card went: the one now in its place in its row; its row went: where the row now in
+        // its place was left, or the first card that row shows where it was not left or was paged since.
+        var into = next[row >= 0 ? row : Math.min(fromRow, next.length - 1)];
+        var cards = TV.rows.cards(into), track = into.mmRow.track;
+        var left = row >= 0 || (track.mmLast >= 0 && into.mmRow.look < 0), at = row >= 0 ? fromAt : left ? track.mmLast : TV.rows.shown(into);
+        // A card that shows already is not slid to its place.
+        TV.focus.to(cards[Math.min(at, cards.length - 1)], left ? 'key' : 'pointer');
+      }
+      var now = TV.focus.current();
+      h.rowAt = -1;
+      scrollTo(h, now && h.el.contains(now) ? rowOf(h, now) : Math.min(Math.max(fromRow, 0), next.length - 1), onFirst);
+    });
     wakeNear(h, h.rowAt);
     var same = h.heroCard && cardFor(next, h.heroCard.ref);
     if (same) { h.heroCard = same; heroText(h, same, h.heroKick, true); }
     fetchLate(h, missing);
+  }
+  /* Every row gone, with the hero over them. */
+  function cleared(h) {
+    for (var i = 0; i < h.sections.length; i++) h.rows.removeChild(h.sections[i]);
+    h.sections = [];
+    clearTimeout(h.heroTimer);
+    h.heroCard = null;
+    h.art.textContent = '';
+    h.text.textContent = '';
+    h.rowAt = -1;
+    scrollTo(h, 0);
   }
   function indexIn(list, item) {
     for (var i = 0; i < list.length; i++) if (list[i] === item) return i;
@@ -371,12 +495,21 @@
     return null;
   }
 
-  function reread(h) {
+  /* `then()` once it is answered, whatever the answer. */
+  function reread(h, then) {
+    h.readAt = Date.now();
     TV.api.get('app/home', function (status, got) {
-      // A Home that never drew its rows is left as it is, with its own way to try again.
-      if (!h.gone && h.sections.length && status === 200 && got && Array.isArray(got.rows)) renewed(h, got);
+      if (!h.gone && status === 200 && got && Array.isArray(got.rows)) {
+        h.fetched = {};
+        if (h.sections.length) renewed(h, got);
+        // An empty Home takes in what has come since; one that failed keeps its own way to try again.
+        else if (h.empty && got.rows.some(holds)) drawn(h, got);
+      }
+      if (then) then();
     });
   }
+
+  function holds(row) { return Boolean(row) && (row.pending === true || (Array.isArray(row.items) && row.items.length > 0)); }
 
   /* `again`: once more after a wait too long, the skeleton still up. */
   function load(h, again) {
@@ -407,12 +540,7 @@
         return;
       }
       if (status === 409 && got.error === 'in_use') {
-        TV.dialog({
-          title: String(got.title || 'Something') + ' is playing for ' + String(got.by || 'someone else') + '.',
-          text: 'Stop it and play this?',
-          buttons: [{ label: 'Cancel' }, { label: 'Play this', go: function () { play(card, true); } }],
-          focus: 1,
-        });
+        TV.stopFirst(got, function () { play(card, true); });
         return;
       }
       // people.js has it: who is watching is asked again.
@@ -423,7 +551,9 @@
 
   /* ── resting, against burn-in ── */
 
-  var restTimer = null, resting = false, drift = 0;
+  var restTimer = null, resting = false, drift = 0, stirred = 0;
+
+  function idle() { return (window.MMTV && window.MMTV.mode ? window.MMTV.mode() : 'idle') === 'idle'; }
 
   function look(name) {
     var root = document.documentElement;
@@ -432,8 +562,7 @@
     if (name && name !== 'tv-rest') root.classList.add(name);
   }
   function rest() {
-    var mode = window.MMTV && window.MMTV.mode ? window.MMTV.mode() : 'idle';
-    if (home && TV.screen.top() === 'home' && mode === 'idle') {
+    if (home && TV.screen.top() === 'home' && idle()) {
       resting = true;
       look(drift % 4 ? LOOKS[drift % 4] : 'tv-rest');
       drift += 1;
@@ -441,12 +570,34 @@
     restTimer = setTimeout(TV.safe(rest), DRIFT_MS);
   }
   function stir() {
+    stirred = Date.now();
     clearTimeout(restTimer);
     restTimer = null;
     if (resting) { resting = false; drift = 0; look(''); }
     if (home) restTimer = setTimeout(TV.safe(rest), IDLE_MS);
   }
 
+  /* Home on the screen is read again while it is left alone, its focus and its cards kept as they
+     were: Downloads move on and titles come. `woke`: the TV is back from standby, and Home is read at once. */
+  function freshen(woke) {
+    var h = home;
+    if (!h) return;
+    clearTimeout(h.freshTimer);
+    var now = Date.now();
+    var wait = woke === true ? 0 : Math.max(FRESH_MS - (now - h.readAt), stirred + STILL_MS - now);
+    if (wait <= 0) {
+      // Out of sight, under another screen or a film, it waits to be looked at again.
+      var seen = !document.hidden && TV.screen.top() === 'home' && idle();
+      if (seen) reread(h);
+      wait = seen ? FRESH_MS : STILL_MS;
+    }
+    h.freshTimer = setTimeout(TV.safe(freshen), wait);
+  }
+
+  document.addEventListener('visibilitychange', TV.safe(function () {
+    if (document.hidden || !home) return;
+    freshen(true);
+  }), false);
   document.addEventListener('keydown', TV.safe(stir), true);
   // A drift of a remote held still leaves Home to rest.
   document.addEventListener('mousemove', TV.safe(function (e) { if (window.MMTV.moved(e)) stir(); }), false);
@@ -454,7 +605,10 @@
   if (window.MMTV && window.MMTV.onPlayEnd) {
     window.MMTV.onPlayEnd(TV.safe(function () {
       var h = home;
-      for (var i = 0; h && i < AGAIN_MS.length; i++) setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS[i]);
+      if (!h) return;
+      // The film goes before the app shows again: Home on top waits for its rows, the focus on its card.
+      setTimeout(TV.safe(function () { reread(h); }), READ_AFTER_MS);
+      setTimeout(TV.safe(function () { reread(h); }), AGAIN_MS);
     }));
   }
 
@@ -467,17 +621,20 @@
       var h = {
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
-        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, touched: false, gone: false,
+        sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, first: 0,
+        empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
       home = h;
       stir();
       load(h);
+      freshen();
     },
     key: function (what) {
       var h = home;
       if (!h) return false;
-      // The first press only wakes a resting Home; stir() has already been told of it.
+      // The first press only wakes a resting Home: Home's own keydown listener, which runs after
+      // this one, stirs it.
       if (resting) return true;
       // Only a move keeps the focus where the person put it as the rows come.
       if (MOVES[what]) h.touched = true;
@@ -510,6 +667,8 @@
       if (!home) return;
       home.gone = true;
       clearTimeout(home.heroTimer);
+      clearTimeout(home.freshTimer);
+      clearTimeout(home.wakeTimer);
       home = null;
       stir();
     },

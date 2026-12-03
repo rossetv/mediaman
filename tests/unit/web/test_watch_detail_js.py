@@ -8,9 +8,12 @@ import json
 import re
 from pathlib import Path
 
+import jinja2
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_detail_harness.js"
+TEMPLATES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
 
 
 def _run(scenario: str) -> dict:
@@ -330,7 +333,7 @@ def test_escape_handled_by_an_open_keep_menu_leaves_the_overlay_open() -> None:
 
 def test_a_failed_load_says_so_with_try_again_and_close() -> None:
     out = _run("loadFails")
-    assert out["failed"] == {"line": "Couldn't load details", "buttons": ["Try again", "Close"]}
+    assert out["failed"] == {"line": "Couldn’t load details", "buttons": ["Try again", "Close"]}
     assert out["retried"]["text"] == "Download"
 
 
@@ -355,6 +358,8 @@ def test_download_turns_into_queued_then_downloading_then_ready_to_watch_in_plac
     assert queued["email"] is False
     assert out["downloading"]["primary"]["text"] == "Downloading 42%"
     assert out["downloading"]["bar"] == 42
+    # One block across the buttons' row: the pill fills as it comes in, its figures under it.
+    assert (out["downloading"]["fillInPill"], out["downloading"]["figuresInRow"]) == (True, True)
     assert "3.1 GB of 7.4 GB" in out["downloading"]["line"]
     assert out["downloading"]["line"].endswith("GB6 min left"), "the server's words, as they are"
     assert out["downloading"]["note"] == "Follow it in Downloading."
@@ -468,7 +473,7 @@ def test_a_poll_mid_share_keeps_sharing_and_copied_and_sends_one_request() -> No
 
 def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again() -> None:
     out = _run("downloadFails")
-    assert "Radarr did not answer" in out["err"]["text"]
+    assert "Try again later." in out["err"]["text"]
     assert out["err"]["role"] == "alert"
     assert out["err"]["primary"]["text"] == "Download"
     assert out["posts"] == 2
@@ -477,9 +482,37 @@ def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again(
 
 def test_a_download_the_arr_refused_outright_names_it_and_offers_no_try_again() -> None:
     assert _run("downloadRefused") == {
-        "text": "Couldn't add Meridian: Radarr didn't take it.",
+        "text": "Couldn’t add Meridian. Radarr didn't take it.",
         "retry": False,
     }
+
+
+def test_a_viewer_is_not_told_which_service_failed_to_add_a_title() -> None:
+    assert "Couldn’t add Meridian. Try again later." in _run("downloadFailsForViewer")
+
+
+def test_a_viewer_whose_add_is_refused_for_good_is_not_told_to_try_again() -> None:
+    assert _run("downloadRefusedForViewer") == {
+        "text": "Couldn’t add Meridian. It can’t be added right now.",
+        "retry": False,
+    }
+
+
+def test_a_viewer_asking_for_seasons_is_not_told_which_service_failed() -> None:
+    out = _run("seasonsFailForViewer")
+    assert out["again"] == {"said": "Couldn’t add those. Try again later.Try again", "retry": True}
+    assert out["final"] == {
+        "said": "Couldn’t add those. It can’t be added right now.",
+        "retry": False,
+    }
+
+
+def test_a_refused_ask_is_final_for_a_4xx_but_a_429_can_be_tried_again() -> None:
+    out = _run("seasonsRefusedByStatus")
+    assert out["404"]["retry"] is False
+    assert out["422"]["retry"] is False
+    assert out["429"]["retry"] is True
+    assert out["404"]["said"] == "Couldn’t add those. Not that one."
 
 
 def test_a_download_error_stands_above_the_list_of_seasons() -> None:
@@ -704,7 +737,7 @@ def test_seasons_are_asked_for_once_and_only_the_one_that_failed_again() -> None
 
 def test_a_refused_season_offers_no_retry_and_one_that_failed_does() -> None:
     out = _run("seasonsRefused")
-    assert out["refused"] == {"said": "Season 4 is leaving.", "retry": False}
+    assert out["refused"] == {"said": "Couldn’t add those. Season 4 is leaving.", "retry": False}
     taken = out["taken"]
     assert (taken["chip"][1], taken["retry"]) == ("Asked for", True)
     assert "Season 4 is asked for." in taken["said"] and "ouldn" not in taken["said"]
@@ -734,8 +767,8 @@ def test_what_another_request_is_said_to_ask_for_is_said_no_longer_than_it_is_so
 
 def test_a_download_refused_season_by_season_says_so_of_each() -> None:
     assert _run("seasonsUnsure")["each"] == {
-        "said": "Season 1 is leaving.Try again",
-        "retry": True,
+        "said": "Season 1 is leaving.",
+        "retry": False,
         "top": None,
         "primary": "Already added",
         "toasts": 0,
@@ -746,9 +779,9 @@ def test_a_download_refused_season_by_season_says_so_of_each() -> None:
 def test_no_answer_is_told_from_one_that_says_nothing() -> None:
     again = "Try again"
     assert _run("seasonsUnsure")["worded"] == [
-        "No answer came." + again,
-        "That didn’t work." + again,
-        "That didn’t work." + again,
+        "Couldn’t add those. No answer came." + again,
+        "Couldn’t add those." + again,
+        "Couldn’t add those.",
     ]
 
 
@@ -804,7 +837,7 @@ def test_an_answer_that_is_no_success_is_brought_into_view() -> None:
     assert out["still"] == [["ttl__error", "nearest", "auto"]]
     assert out["asked"] == []
     assert out["download"] == [["ttl__error", "nearest", "smooth"]]
-    assert out["lost"] == "Couldn't add Hollow Pines: No answer came.Try again"
+    assert out["lost"] == "Couldn’t add Hollow Pines. No answer came.Try again"
 
 
 def test_the_error_keeps_its_room_while_what_failed_is_asked_for_again() -> None:
@@ -940,7 +973,8 @@ def test_a_season_pill_swaps_the_episodes_in_place_and_keeps_focus() -> None:
 def test_an_episode_says_what_it_is_about_when_it_aired_and_what_was_seen_of_it() -> None:
     watched, begun, other, unaired = _run("seasonTexts")["rows"]
     assert (watched["about"], watched["meta"]) == ("It <i>begins</i>.", "50 min 4 May 2019")
-    assert (watched["tick"], watched["state"]) == (True, None)
+    # Watched, the row steps back; the mark beside it says so, not a tick on its picture.
+    assert (watched["watched"], watched["tick"], watched["state"]) == (True, False, None)
     assert (begun["state"], begun["meta"]) == ("Continue", "50 min 30 min left")
     # Only the episode Play plays is the one to continue.
     assert (other["state"], other["about"], other["more"]) == ("In progress", None, 0)
@@ -1111,6 +1145,33 @@ def test_the_season_delete_of_a_title_page_is_given_how_many_seasons_there_are()
     assert out["focused"] == ["admin-delete"]
 
 
+def test_the_keep_menu_over_the_facts_starts_between_two_rows_never_across_one() -> None:
+    out = _run("keepMenuEdges")
+    # Its top would cut the row at 280: it reaches up to just above that row.
+    assert out["100"] == {"below": False, "minHeight": "116px"}
+    # Over every fact and the panel's label, which it covers whole.
+    assert out["180"] == {"below": False, "minHeight": "180px"}
+    # Taller than all above the buttons: it opens under them, at its own height.
+    assert out["200"] == {"below": True, "minHeight": ""}
+
+
+def test_the_keep_menu_opens_the_way_that_fits_on_the_screen_and_is_brought_into_view() -> None:
+    out = _run("keepMenuOnScreen")
+    # Over the buttons its top would sit under the bar, hiding the item that takes focus.
+    assert out["underBar"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
+    # Under the buttons it would run off the screen's foot.
+    assert out["atFoot"] == {"below": False, "minHeight": "", "scrolled": ["nearest"]}
+    # Too tall for either: over the buttons when the sheet ends under them, else under them.
+    assert out["neither"] == {"below": False, "minHeight": "", "scrolled": ["nearest"]}
+    assert out["scrollsDown"] == {"below": True, "minHeight": "", "scrolled": ["nearest"]}
+
+
+def test_a_keep_menu_opened_off_screen_brings_keep_into_view_and_opens_by_where_it_stands() -> None:
+    out = _run("keepMenuOffScreen")
+    # Placed where Keep was, under the bar, it would open under a Keep nobody can see.
+    assert out == {"asked": ["nearest"], "below": False, "minHeight": "126px"}
+
+
 def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions() -> None:
     out = _run("adminFacts")
     assert "/api/watch/admin/title/movie-120" in out["gets"]
@@ -1243,6 +1304,9 @@ def test_a_link_that_names_a_season_opens_the_show_on_it() -> None:
     own = {"on": ["Season 2"], "first": False, "asked": 0}
     assert (out["own"], out["none"], out["gone"]) == (own, own, own)
     assert out["failed"] == {**own, "asked": 1}
+    assert out["path"] == out["named"]
+    # A show whose name is "Season" names no season in its own path.
+    assert out["slug"] == own
 
 
 def test_a_library_title_says_what_its_own_page_said_of_it() -> None:
@@ -1257,7 +1321,7 @@ def test_a_library_title_says_what_its_own_page_said_of_it() -> None:
     assert show["tabsInHero"] == 0
     assert show["toggles"] == [
         "Mark show as watched",
-        "Mark season as watched",
+        "Mark Season 2 as watched",
         "Mark Spring Tide as watched",
     ]
     assert out["left"] == "31 min left"
@@ -1277,11 +1341,11 @@ def test_the_bar_of_close_is_left_alone_while_a_title_goes() -> None:
     assert _run("turnedWhileLeaving") is False
 
 
-def test_each_face_of_the_watched_button_holds_its_own_icon() -> None:
-    assert _run("markedSeasonStays")["faces"] == [
-        [1, "Mark season as watched"],
-        [1, "Watched"],
-    ]
+def test_a_season_s_mark_holds_the_eye_and_the_check_and_words_for_either_state() -> None:
+    assert _run("markedSeasonStays")["faces"] == {
+        "icons": ["#i-eye", "#i-check-draw"],
+        "words": ["Mark season watched", "Season watched"],
+    }
 
 
 def test_a_show_waits_only_so_long_for_the_season_its_link_names() -> None:
@@ -1358,7 +1422,7 @@ def test_safe_path_keeps_only_same_site_paths_and_refuses_ones_with_tabs_or_newl
     assert set(out.values()) == {""}
 
 
-PLEX_ART = "/api/poster/120?kind=art"
+PLEX_ART = "/api/poster/120?kind=art&w=1280"
 BACKDROP = "/api/watch/img/tmdb/w1280/a.jpg"
 POSTER = "/api/poster/120"
 
@@ -1371,6 +1435,18 @@ def test_a_library_title_shows_the_banners_picture_then_the_backdrop_then_the_po
     assert out["tmdb"]["end"] == {"art": BACKDROP, "fill": None, "poster": None, "loaded": True}
     stand_in = {"art": None, "fill": POSTER, "poster": POSTER, "loaded": False}
     assert out["poster"]["end"] == stand_in
+
+
+def test_a_phone_asks_for_the_backdrop_at_the_narrower_width() -> None:
+    assert _run("pictureOnAPhone") == "/api/poster/120?kind=art&w=1280"
+
+
+def test_the_backdrop_is_asked_at_the_width_the_banner_picks_for_the_screen() -> None:
+    assert _run("pictureOnABigScreen") == {
+        "wide": "/api/poster/120?kind=art&w=1920",
+        "sharp": "/api/poster/120?kind=art&w=1920",
+        "plain": "/api/poster/120?kind=art&w=1280",
+    }
 
 
 def test_art_that_is_no_wide_picture_gives_way_to_the_backdrop_before_the_poster() -> None:
@@ -1463,6 +1539,39 @@ def test_a_season_marked_watched_stays_on_show_under_the_pointer_and_only_play_m
         "pressed": "true",
     }
     assert (out["moved"], out["focus"]) == (0, True)
+    assert out["onLine"] is True
+
+
+def test_the_marks_on_show_are_kept_as_the_page_is_drawn_again_after_a_mark() -> None:
+    # Made anew, the one just pressed would jump to its end and show its tip again.
+    kept = _run("markedSeasonStays")["kept"]
+    assert kept == {"mark": True, "said": True, "ep": True, "epPressed": "true"}
+
+
+def test_a_later_season_marked_watched_stays_watched_with_its_pill_checked() -> None:
+    out = _run("laterSeasonMarked")
+    assert (out["pressed"], out["pill"]) == ("true", "Season 2, watched")
+
+
+def test_a_mark_whose_change_is_on_its_way_keeps_its_pressed_state_through_another_answer() -> None:
+    assert _run("markOnItsWay") == "true"
+
+
+def test_what_a_season_mark_on_its_way_changed_beside_it_stays_through_another_answer() -> None:
+    assert _run("besideOnItsWay") == {"rows": [True, True], "pills": ["Season 1, watched", None]}
+
+
+def test_a_season_mark_is_named_with_its_season() -> None:
+    assert _run("laterSeasonMarked")["label"] == "Mark Season 2 as watched"
+
+
+def test_a_marks_tip_stays_away_after_a_press_until_the_pointer_leaves() -> None:
+    assert _run("saidUntilLeft") == {"blurred": True, "left": False, "keys": False}
+
+
+def test_the_page_is_drawn_again_after_a_mark_only_once_the_mark_has_drawn_itself() -> None:
+    out = _run("marksWaitForTheirDrawing")
+    assert out == {"waiting": "Play S1 · E1", "after": "Play S2 · E1", "ep": "true"}
 
 
 def test_a_card_that_is_gone_is_let_go_with_the_page_it_stood_on() -> None:
@@ -1795,7 +1904,7 @@ def test_a_drawn_page_that_cannot_be_had_keeps_what_its_preview_said_and_can_be_
 ):
     out = _run("drawnThenFailed")
     assert out["failed"] == {
-        "line": "Couldn't load details",
+        "line": "Couldn’t load details",
         "words": "A survey crew maps a drifting station.",
         "play": "Play",
         "skels": 0,
@@ -1999,6 +2108,17 @@ def test_a_title_not_out_yet_says_so_and_who_downloads_it_instead_of_queued() ->
     assert out["tmdb-movie-78"]["pill"] == "Queued"
 
 
+def test_while_it_is_asked_whether_a_title_is_out_its_state_s_place_is_held_at_a_pill_s_size() -> (
+    None
+):
+    out = _run("notOutAsking")
+    # Its place first among the buttons, drawn as the pill that most often comes to it, so the
+    # buttons after it do not move when it does; it holds the focus, so it is not hidden.
+    assert out["first"] is True
+    assert {"skel", "skel--pill", "ttl__asking"} <= set(out["cls"].split())
+    assert out["hidden"] is None
+
+
 def test_on_a_phone_the_sheet_at_its_top_pulled_down_far_or_flicked_closes_from_where_it_was_let_go() -> (
     None
 ):
@@ -2066,3 +2186,276 @@ def test_a_season_picked_on_a_show_is_named_in_the_address_without_a_new_entry()
 def test_what_radarr_says_with_its_own_full_stop_is_not_given_a_second() -> None:
     out = _run("troubled")["fixingStopped"]
     assert out["note"] == "Not an upgrade for existing movie file. Follow it in Downloading."
+
+
+def test_the_title_s_hero_takes_its_cards_tint_and_glyph_for_when_it_has_no_picture() -> None:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES))
+    tint = env.get_template("_watch_card.html").module.tint  # type: ignore[attr-defined]
+    loaded = _run("openFromCard")["loaded"]
+    assert (loaded["tint"], loaded["tv"]) == (str(tint("Meridian")), False)
+
+
+def test_a_title_with_no_picture_anywhere_drops_the_skeleton_for_a_short_head() -> None:
+    assert _run("openWithNoPicture") == {"skeleton": False, "short": True}
+
+
+def test_a_show_s_languages_line_keeps_its_place_while_a_mark_draws_the_title_again() -> None:
+    out = _run("languagesLineThroughAMark")
+    assert out["before"]["hidden"] is False
+    assert out["play"].startswith("Play S2")
+    assert "E5" in out["play"]
+    assert out["after"] == out["before"]
+
+
+def test_the_season_pills_are_one_tab_stop_that_the_arrow_keys_move_along() -> None:
+    out = _run("seasonPillKeys")
+    assert (out["role"], out["label"]) == ("toolbar", "Seasons")
+    assert out["opened"] == ["2"]
+    walked = [(k, step["focus"], step["stops"], step["prevented"]) for k, step in out["keys"]]
+    assert walked == [
+        ("ArrowRight", "3", ["3"], True),
+        ("ArrowRight", "4", ["4"], True),
+        ("ArrowRight", "4", ["4"], True),
+        ("ArrowRight", "4", ["4"], True),
+        ("Home", "1", ["1"], True),
+        ("ArrowLeft", "1", ["1"], True),
+        ("End", "4", ["4"], True),
+    ]
+    assert out["withAlt"] == {"focus": "4", "stops": ["4"], "prevented": False}
+    # Moving the focus picks nothing: Enter or Space does.
+    assert out["on"] == ["2"]
+
+
+def test_a_ring_pressed_on_a_row_lifted_by_the_hover_is_not_scrolled_for_the_lift() -> None:
+    assert _run("liftedRingPressed") == {"scroll": 300, "drawnAnew": True}
+
+
+def test_the_languages_line_names_a_few_subtitle_languages_and_counts_many() -> None:
+    assert _run("languagesLine") == {
+        "movie-120": "English audio · subtitles in 12\u00a0languages",
+        "movie-121": "English audio · English and French\u00a0subtitles",
+    }
+
+
+def test_back_to_a_title_still_waiting_for_radarr_asks_again_and_then_offers_download() -> None:
+    out = _run("lateThroughBack")
+    assert out["back"] == "Checking if it is asked for"
+    assert out["given"] == "Download"
+
+
+def test_a_title_opened_from_elsewhere_keeps_why_it_is_here_and_the_season_it_opens_on() -> None:
+    out = _run("openWithWhatIsKnown")
+    assert "A slow mystery at sea." in out["why"]
+    assert out["season"] is True
+    assert out["toEpisodes"] is True
+
+
+def test_only_the_latest_fifty_titles_left_come_back_as_they_were_left() -> None:
+    out = _run("keptAreCapped")
+    # The sixtieth is on show; of the fifty-nine left, the first nine are let go.
+    assert (out["first"], out["ninth"]) == (False, False)
+    assert (out["tenth"], out["fiftyNinth"]) == (True, True)
+
+
+def test_a_film_s_languages_are_read_once_it_opens_and_not_again_as_it_is_drawn_anew() -> None:
+    out = _run("languagesReadOnce")
+    assert (out["drawn"], out["opened"], out["redrawn"]) == (0, 1, 1)
+    assert out["words"] == "English audio · no subtitles"
+
+
+def test_opening_a_title_over_another_calls_off_what_that_one_asked_for() -> None:
+    assert _run("openCallsOffTheLast") == {"asked": True, "aborted": True}
+
+
+def test_back_to_a_title_left_during_its_trailer_does_not_play_the_trailer_again() -> None:
+    out = _run("backToATrailerLeft")
+    assert out["playing"] is True
+    assert out["title"] == "Meridian"
+    assert (out["trailer"], out["frame"]) == (False, False)
+
+
+def test_a_pick_s_copied_goes_back_to_share_though_another_was_shared_after_it() -> None:
+    out = _run("shareEachItsOwn")
+    assert out["first"] == "Share"
+
+
+def test_an_answer_asked_for_before_a_mark_does_not_undo_the_mark_it_comes_after() -> None:
+    out = _run("staleAnswerAfterAMark")
+    assert (out["held"], out["marked"]) == (True, "true")
+    assert out["after"] == "true"
+
+
+def test_one_title_fades_in_over_the_one_it_takes_the_place_of_both_ways() -> None:
+    out = _run("crossFadeBetweenTitles")
+    left = {"before": True, "hidden": "true", "inert": True, "ids": 0, "sheetFades": True}
+    assert out["forward"] == {"title": "Meridian", "scroll": 420, **left}
+    assert out["afterForward"] is False
+    assert out["back"] == {"title": "Brightwater", "scroll": 0, **left}
+    assert out["afterClose"] is False
+
+
+def test_a_fade_between_titles_is_called_off_by_the_next_title_or_a_close() -> None:
+    out = _run("crossFadeCalledOff")
+    assert out["copy"] == {"trailer": False, "admin": False}
+    assert (out["firstOff"], out["secondOff"]) == (True, True)
+
+
+def test_a_film_brought_back_by_back_reads_its_languages_again() -> None:
+    out = _run("languagesReadOnComeBack")
+    assert out["title"] == "Glass Harbour"
+    assert (out["opened"], out["back"]) == (1, 2)
+    assert out["words"] == "English audio · no\u00a0subtitles"
+
+
+def test_a_title_grows_out_of_its_card_and_shrinks_back_into_it() -> None:
+    out = _run("growsFromItsCard")
+    # The sheet, 980 wide with 860 of it in sight, drawn in the 120 by 180 poster at 100,500.
+    in_card = {
+        "transformOrigin": "0 0",
+        "transform": "translate(-50px, 460px) scale(0.20930232558139536)",
+        "clipPath": "rect(0px 573.3333333333333px 860px 0px round 38.22222222222222px)",
+    }
+    assert out["growing"] == {
+        "growing": True,
+        "first": in_card,
+        "last": "none",
+        "duration": 400,
+        "focus": True,
+    }
+    assert out["grown"] == {"growing": False, "cancelled": True}
+    assert out["closing"] == {
+        "shrinking": True,
+        "last": in_card,
+        "fill": "forwards",
+        "duration": 360,
+        "focus": True,
+        "hidden": False,
+    }
+    assert out["shut"] is True
+
+
+def test_a_title_fades_as_before_under_reduced_motion_without_a_card_or_with_its_card_out_of_sight() -> (
+    None
+):
+    out = _run("growFallsBack")
+    assert out["still"] == {"moved": 0, "leaving": True}
+    assert out["noCard"] == {"moved": 0, "entering": True}
+    assert out["offScreen"] == {"moved": 1, "leaving": True, "shrinking": False}
+
+
+def test_a_press_while_a_title_grows_is_answered_at_once() -> None:
+    out = _run("growInterrupted")
+    assert out["swapped"] == {
+        "title": "Brightwater",
+        "firstOff": True,
+        "ghost": {
+            "transform": "matrix(0.5, 0, 0, 0.5, 10, 20)",
+            "clip": "inset(1px 2px 3px 4px)",
+            "to": 0,
+            "ms": 150,
+        },
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+        "growing": True,
+        "gone": True,
+    }
+    assert out["back"] == {
+        "growOff": True,
+        "from": {
+            "transformOrigin": "0 0",
+            "transform": "matrix(0.5, 0, 0, 0.5, 10, 20)",
+            "clipPath": "inset(1px 2px 3px 4px)",
+        },
+        "fades": 0.6,
+        "shrinking": True,
+        "growing": False,
+    }
+
+
+def test_a_press_while_a_title_moves_opens_only_a_card_and_reaches_nothing_else() -> None:
+    out = _run("pressWhileGrowing")
+    # Over the card beside it, it opens that card's title, grown from that card.
+    assert out["card"] == {
+        "title": "Brightwater",
+        "at": "#title=show-300",
+        "prevented": True,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+    }
+    # On the page behind (a Keep button), the dim or the moving sheet's Close: nothing happens.
+    assert out["elsewhere"] == {
+        "title": "Meridian",
+        "open": True,
+        "at": "#title=tmdb-movie-77",
+        "menu": False,
+    }
+    assert out["settled"] == {"leaving": True}
+    # Shrinking, a card pressed opens its own title, grown from it.
+    assert out["shrinking"] == {
+        "title": "Brightwater",
+        "hidden": False,
+        "from": "translate(110px, 460px) scale(0.20930232558139536)",
+    }
+
+
+def test_a_growing_title_shows_its_words_only_over_whole_glass() -> None:
+    out = _run("growWordsAfterGlass")
+    grow = out["grow"]
+    assert grow["glassWhole"] <= 80
+    assert grow["words"] == 3
+    assert grow["wordsHidden"] == [0, 0, 0]
+    assert grow["wordsStart"] >= grow["glassWhole"]
+    assert grow["solid"] is True
+    shrink = out["shrink"]
+    assert shrink["words"] == 3
+    assert shrink["wordsGone"] <= shrink["glassFrom"]
+    # And no bare glass lies over the card long: it fades as soon as its words are gone.
+    assert shrink["glassFrom"] - shrink["wordsGone"] <= 30
+
+
+def test_a_title_is_cut_by_the_screen_as_it_grows_and_shrinks() -> None:
+    out = _run("growCutByTheScreen")
+    # Loading, 300 tall at 40 on a 900 screen: its cut reaches the screen's foot and a fifth past it.
+    assert out["grown"] == "rect(-48px 1028px 1040px -48px round 60px)"
+    # Scrolled 181 deep: only what is on the screen, from its top edge, flat and square to the page.
+    assert out["shrink"] == {
+        "transformOrigin": "0 0",
+        "transform": "none",
+        "clipPath": "rect(181px 1028px 1081px -48px round 60px)",
+    }
+
+
+def test_a_title_stepping_aside_for_another_page_never_shrinks() -> None:
+    assert _run("growAsideStepsBack") == {"moved": 1, "aside": True, "shrinking": False}
+
+
+def test_a_title_opened_from_inside_another_fades_rather_than_shrink_into_its_card() -> None:
+    out = _run("growNotIntoAnothersCard")
+    assert out == {"moved": 1, "leaving": True, "shrinking": False, "focus": True}
+
+
+def test_a_slow_title_grows_with_its_cards_poster_till_its_own_picture_comes() -> None:
+    out = _run("growWithTheCardsPoster")
+    card = "/api/poster/77?w=300"
+    assert out["growing"] == {"art": None, "fill": card, "poster": card, "loaded": False}
+    assert out["skel"] is True
+    assert out["come"]["art"] is not None
+    assert (out["come"]["fill"], out["come"]["poster"], out["come"]["loaded"]) == (None, None, True)
+
+
+def test_a_title_opened_from_a_suggestion_row_fades_in() -> None:
+    assert _run("growNotFromARow") == {"moved": 0, "entering": True}
+
+
+def test_only_the_latest_fifty_titles_heard_of_keep_their_download_state() -> None:
+    out = _run("downloadStatesCapped")
+    assert out["fewer"] != out["more"]
+    assert out["more"] == "Download"
+
+
+def test_a_title_just_queued_keeps_its_state_however_many_titles_are_heard_of_after() -> None:
+    assert _run("downloadStatesCapped")["justQueued"] == "Queued"
+
+
+def test_a_card_poster_loading_late_does_not_settle_the_title_before_its_own_picture() -> None:
+    out = _run("growStandInLoadsLate")
+    assert out["waiting"] is None
+    assert out["come"] is not None

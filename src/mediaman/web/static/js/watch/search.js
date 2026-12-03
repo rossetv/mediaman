@@ -27,6 +27,9 @@
   var HINT_IN_DELAY_MS = 60;
   var STEP_MS = 10000; // a step back this late was never made: a Back after it is the person's
   var SKELETONS = 6;
+  var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
+  var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
+  var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
   var PEOPLE = 6;
@@ -45,31 +48,11 @@
   var LENS = 'M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13M15.5 15.5L20 20';
   var PAGE_PARAMS = { genre: null, type: null, sort: null, where: null, decade: null, person: null, all: null, like: null };
   var LIKE_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$/;
-  var STATE_BADGES = {
-    queued: ['i-clock', 'Queued'],
-    needs_attention: ['i-triangle-exclamation', 'Needs attention'],
-    in_library: ['i-check', 'Ready'],
-    partial: ['i-check', 'Ready']
-  };
 
-  function dur(minutes) {
-    if (minutes >= 60) {
-      var rest = minutes % 60;
-      return Math.floor(minutes / 60) + ' h' + (rest ? ' ' + rest + ' min' : '');
-    }
-    return minutes + ' min';
-  }
+  var dur = window.MM.dom.minutes;
 
-  function leavingText(days) {
-    if (days < 0) return 'Leaving any day';
-    if (!days) return 'Leaving today';
-    return days === 1 ? 'Leaving in 1 day' : 'Leaving in ' + days + ' days';
-  }
-
-  function leavingShortText(days) {
-    if (days <= 0) return leavingText(days);
-    return days === 1 ? '1 day left' : days + ' days left';
-  }
+  var leavingText = window.MM.dom.leavingText;
+  var leavingShortText = window.MM.dom.leavingShortText;
 
   function leavingBadge(item) {
     if (typeof item.leaving_days !== 'number') return null;
@@ -120,19 +103,20 @@
     var ref = item.ref || (at ? at[1] + '-' + at[2] : '');
     if (ref) link.setAttribute('data-title-ref', ref);
     link.href = safePath(item.href) || '/';
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = posterUrl;
+      core.cardPoster(img, posterUrl);
       img.alt = '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
-    poster.appendChild(el('span', 'watch-card__title', item.title));
+    poster.appendChild(core.posterTitle(item.title));
     var badge = leavingBadge(item);
     if (badge) poster.appendChild(badge);
     if (item.progress_pct) {
@@ -205,20 +189,21 @@
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
     if (item.in_library) link.setAttribute('data-in-library', '');
     link.href = safePath(item.href) || '#title=' + encodeURIComponent(item.ref || '');
-    var poster = el('span', 'watch-card__poster');
+    var poster = core.posterBox(item);
     var posterUrl = safePath(item.poster_url);
     if (posterUrl) {
       var img = el('img');
-      img.src = posterUrl;
+      core.cardPoster(img, posterUrl);
       img.alt = '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.setAttribute('data-broken-on-error', '');
       poster.appendChild(img);
     }
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
-    poster.appendChild(el('span', 'watch-card__title', item.title));
-    [leavingBadge(item), plain ? null : stateBadge(item)].forEach(function (badge) {
+    poster.appendChild(core.posterTitle(item.title));
+    [leavingBadge(item), plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library)].forEach(function (badge) {
       if (badge) poster.appendChild(badge);
     });
     link.appendChild(poster);
@@ -233,41 +218,6 @@
 
   function kindLine(item) {
     return (item.kind === 'show' ? 'TV' : 'Movie') + (item.year ? ' · ' + item.year : '');
-  }
-
-  function stateBadge(item) {
-    var state = item.download_state;
-    if (item.in_library && state !== 'queued' && state !== 'downloading') state = 'in_library';
-    var icon;
-    var text;
-    var said = '';
-    var kind = state;
-    // All of it is in and still in the queue: the import is all that is left.
-    if (window.MM.downloading.importing(state, item.download_pct)) {
-      icon = 'i-arrow-down';
-      text = 'Importing';
-      kind = 'downloading';
-    } else if (state === 'downloading') {
-      icon = 'i-arrow-down';
-      if (typeof item.download_pct === 'number') {
-        said = 'Downloading ';
-        text = item.download_pct + '%';
-      } else {
-        text = 'Downloading';
-      }
-    } else if (STATE_BADGES[state]) {
-      icon = STATE_BADGES[state][0];
-      text = STATE_BADGES[state][1];
-      if (state === 'needs_attention') kind = 'queued';
-      else if (state !== 'queued') kind = 'in';
-    } else {
-      return null;
-    }
-    var badge = el('span', 'watch-badge watch-badge--state watch-badge--' + kind);
-    badge.appendChild(MM.dom.icon(icon));
-    if (said) badge.appendChild(el('span', 'sr-only', said));
-    badge.appendChild(document.createTextNode(text));
-    return badge;
   }
 
   /* ── Motion ── */
@@ -357,7 +307,7 @@
       if (keep.has(key)) return;
       g.nodes.delete(key);
       held.node.remove();
-      if (go && near(held.rect)) {
+      if (held.rect && go && near(held.rect)) {
         g.ghosts.appendChild(ghost(held.node, held.rect, around));
         fadeAway(held.node, held.opacity * 0.9, 130, true);
       }
@@ -452,15 +402,13 @@
     return head;
   }
 
-  function titleCount(n) { return n + (n === 1 ? ' title' : ' titles'); }
-
   /* A category's name inside a sentence: "action", "TV movie". */
   function lower(name) { return name.replace(/\S*[a-z]\S*/g, function (word) { return word.toLowerCase(); }); }
 
   /* "3 titles", or "60 of 297 titles" where more were found than are shown. */
   function setCount(head, count, of) {
     head.querySelector('.results-group__count').textContent =
-      typeof count !== 'number' ? '' : (of > count ? count + ' of ' : '') + titleCount(of > count ? of : count);
+      typeof count !== 'number' ? '' : (of > count ? count.toLocaleString('en-GB') + ' of ' : '') + core.plural(of > count ? of : count, 'title');
   }
 
   function times(n, make) {
@@ -535,9 +483,9 @@
   }
 
   /* These are drawn 30 to 64 px wide, so the smallest TMDB size is plenty. */
-  function small(url) {
-    var node = el('span', 'watch-mini');
+  function small(url, item) {
     var src = safePath(url);
+    var node = core.standIn(el('span', 'watch-mini'), item, src);
     if (src) {
       var img = el('img');
       img.src = src.replace(/^(\/api\/watch\/img\/tmdb\/)w(?:342|500|780|1280)\//, '$1w185/');
@@ -659,6 +607,7 @@
     var top = null; // the title all that is typed names, over the AI's answer
     var recorded = ''; // the search kept last
     var ownWords = ''; // what was typed or pressed last on this page: other words came with the address
+    var shutByKey = false; // a phone's field shut by Escape, the focus left in it so that Tab goes on from there
 
     function canExplore() { return data.tmdb_configured === true; }
 
@@ -667,20 +616,31 @@
     function focused() { return document.activeElement === input; }
 
     function sync() {
-      var on = focused();
+      var on = focused() && !shutByKey;
+      var was = box.classList.contains('is-focus');
       box.classList.toggle('is-focus', on);
       box.classList.toggle('has-value', !!input.value);
       box.classList.toggle('has-token', tokened);
       syncPill();
-      box.classList.toggle('is-open', on || ((!!input.value || tokened) && !asked()));
+      box.classList.toggle('is-open', on || !!input.value || tokened);
+      // A phone's field that shuts goes back into its button as it came out of it (the CSS's watch-search-shrink).
+      if (on) shut(false);
+      else if (was && !box.classList.contains('is-open') && phone.matches && !core.reduceMotion()) shut(true);
       // Another script may have hidden it; whether it shows is the bar's to say.
       clear.hidden = false;
-      makeRoom();
     }
+
+    var shutTimer = null;
+    function shut(on) {
+      clearTimeout(shutTimer);
+      box.classList.toggle('is-shutting', on);
+      // Past its end, in case it never plays.
+      if (on) shutTimer = setTimeout(function () { shut(false); }, core.tokenMs('--dur', 200) + 100);
+    }
+    box.addEventListener('animationend', function (e) { if (e.target === box && e.animationName === 'watch-search-shrink') shut(false); });
 
     /* ── Where it stands in the bar ── */
 
-    var wide = window.matchMedia('(min-width: 1100px)');
     var phone = window.matchMedia('(max-width: 699.98px)');
     var meter = bar.querySelector('.space-meter');
     var end = bar.querySelector('.nav-end'); // the meter's and the profile button's island
@@ -692,7 +652,7 @@
       if (short()) bar.classList.add('is-snug');
       if (short()) bar.classList.add('is-tight');
       short(); // the room that left
-      makeRoom();
+      bar.classList.add('is-fit');
     }
 
     function short() {
@@ -711,18 +671,6 @@
       fitBetween();
     }
 
-    /* The open field would cover the meter. */
-    function covers() {
-      return !!meter && wide.matches && box.offsetLeft + box.offsetWidth + 8 > end.offsetLeft;
-    }
-
-    function makeRoom() {
-      bar.classList.toggle('is-wide-open', box.classList.contains('is-open') && covers());
-    }
-
-    /* The focus is on what the open field covers. */
-    function asked() { return document.activeElement === meter && covers(); }
-
     function setPending(on) { box.classList.toggle('is-pending', on); }
 
     var hintIn = null; // the new words coming in
@@ -734,8 +682,9 @@
       if (!unseen) {
         var old = box.querySelector('.watch-search__ph.is-old');
         if (old) old.remove();
-        if (moves(hintText) && !input.value) {
-          var seen = getComputedStyle(hintText).opacity;
+        // Words not in view, as a phone's field grows (the CSS holds them back), change unseen.
+        var seen = getComputedStyle(hintText).opacity;
+        if (moves(hintText) && !input.value && Number(seen) > 0) {
           if (hintIn) hintIn.cancel();
           old = hintText.cloneNode(true);
           old.removeAttribute('id');
@@ -840,7 +789,7 @@
       var photo = face(p.profile_url, p.name);
       b.appendChild(photo);
       b.appendChild(el('span', 'watch-person__name', p.name));
-      b.appendChild(el('span', 'watch-person__count', titleCount(p.titles)));
+      b.appendChild(el('span', 'watch-person__count', core.plural(p.titles, 'title')));
       b.addEventListener('click', function () { explore.openPerson(p, photo); });
       return staged(b, 130 + i * 22);
     }
@@ -884,7 +833,7 @@
       if (link) link.querySelector('span').textContent = downloadsWords();
     }
 
-    function allWords(n) { return 'All ' + titleCount(n); }
+    function allWords(n) { return 'All ' + core.plural(n, 'title'); }
 
     document.addEventListener('mm:watch-total', function (e) {
       data.library_total = e.detail.total;
@@ -1128,13 +1077,34 @@
         if (!mine()) drawNewcomer(again);
         if (knows && knows.tonight) drawTonight(knows);
       }
-      drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
-        ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
+      if (!waiting && !explore.known()) sheet.appendChild(categoriesFailed());
+      else {
+        drawPart('Browse by category', 'watch-tiles', waiting ? times(FIRST.length, tileOutline) : first.map(genreTile),
+          ownOrder() && !waiting ? el('small', '', 'Most watched first') : null);
+      }
       drawLibrary(again);
       drawPart('People in your library', 'watch-people', held ? times(PEOPLE, personOutline) : folk.map(personTile));
       if (!offers && !data.taste) drawTries(false, knows, again, held || folk.length ? 190 : 130);
       drawPart('More categories', 'watch-tiles', more.map(genreTile));
       if (at) pick(byId(at));
+    }
+
+    /* In the categories' place: a line that says they could not be had, and an option to ask again.
+       The sheet drawn again keeps the same line, no longer an alert, so it is said once; a retry
+       that fails says so anew. */
+    var categoriesLine = null;
+    function categoriesFailed() {
+      if (categoriesLine) {
+        categoriesLine.removeAttribute('role');
+        return categoriesLine;
+      }
+      categoriesLine = failure(CATEGORIES_FAILED, function () {
+        categoriesLine = null;
+        drawSheet(explore.all(), true);
+        explore.categories().then(function (all) { drawSheet(all, false); });
+      });
+      option(categoriesLine.querySelector('button'), 'retry');
+      return categoriesLine;
     }
 
     function openSheet(on) {
@@ -1170,6 +1140,19 @@
     function leaveSheet() {
       openSheet(false);
       input.blur();
+    }
+
+    /* With nothing left to undo, the sheet closes, and a phone's field, which covers the bar, shuts
+       into its button; the focus stays in it, so Tab goes on from here and not from the page's top. */
+    function shutField() {
+      openSheet(false);
+      if (!phone.matches) return;
+      shutByKey = true;
+      sync();
+    }
+    function reopen() {
+      shutByKey = false;
+      sync();
     }
 
     /* The keyboard of a phone covers the bottom of the window, not of the page, and can push
@@ -1369,7 +1352,7 @@
       link.setAttribute('data-title-ref', t.ref);
       link.setAttribute('data-title', t.title);
       if (t.kind === 'movie' || t.kind === 'show') link.setAttribute('data-kind', t.kind);
-      link.appendChild(small(t.poster_url));
+      link.appendChild(small(t.poster_url, t));
       var words = link.appendChild(el('span', 'ask-top__words'));
       words.appendChild(el('small', '', 'Top match'));
       words.appendChild(el('b', '', t.title));
@@ -1732,11 +1715,17 @@
         list.push(suggestion('t-' + t.ref, 'title', {
           name: t.title, ref: t.ref, href: t.href, typed: typed,
           sub: t.subtitle || kindLine(t),
-          pic: function () { return small(t.poster_url); }
+          pic: function () { return small(t.poster_url, t); }
         }));
       });
       if (askable(q)) list.push(askSuggestion(q));
       return list;
+    }
+
+    /* Whether any of *list* shows: a narrow screen shows no titles among the suggestions. */
+    function suggestionsShow(list) {
+      var narrow = window.matchMedia(NARROW).matches;
+      return list.some(function (x) { return !narrow || x.key.charAt(0) !== 't'; });
     }
 
     /* What is typed is no wish, yet the AI may be asked for it: the last suggestion says so. */
@@ -1794,7 +1783,7 @@
               link.setAttribute('data-title', item.title);
               link.setAttribute('data-kind', item.kind === 'movie' ? 'movie' : 'show');
             }
-            link.appendChild(small(poster));
+            link.appendChild(small(poster, item));
             var text = link.appendChild(el('span', 'results-dl__text'));
             if (scores) text.appendChild(scores);
             text.appendChild(el('b', null, item.title));
@@ -2165,6 +2154,22 @@
           return;
         }
       }
+      // The first results of a page opened on a search wait for the library, which heads them, so
+      // TMDB's heading is never drawn below a skeleton that then goes; and, a moment at most, to know
+      // whether suggestions take a place of their own, so as not to move once they are there. A
+      // typed search shows its skeleton at once.
+      var libLate = lib.state === 'loading' && !lib.items;
+      if (c.opened && !c.waited && !(live && live.kind === 'results') && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
+        var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
+        if (c.waitMs !== ms) {
+          clearTimeout(c.waiting);
+          c.waitMs = ms;
+          c.waiting = setTimeout(function () { c.waited = true; paint(c); }, ms);
+        }
+        return;
+      }
+      clearTimeout(c.waiting);
+      c.waited = true;
       holdResults();
       // Old results stay, dimmed, until the library answers.
       if (lib.state === 'loading' && live.drawn && !lib.items) {
@@ -2417,7 +2422,7 @@
       if (asking && asking.item && asking.item.like) ai.lookSimilar(asking.item);
       var known = last && last.q === q ? last : null;
       var c = {
-        q: q, ctrl: new AbortController(), refocus: null,
+        q: q, ctrl: new AbortController(), refocus: null, opened: !!inPlace,
         // Of "similar to …", the title it names is searched for too, with or without the AI.
         find: (ai && ai.similarOf(q)) || q,
         lib: known && { items: known.lib.items, total: known.lib.total }, tmdb: known && { items: known.tmdb.items, held: known.tmdb.held }, cat: null,
@@ -2506,6 +2511,8 @@
     });
     input.addEventListener('keydown', function (e) {
       if (composing(e)) return;
+      // Any key but these opens the shut field again, ahead of what the key does in it.
+      if (shutByKey && !/^(Escape|Tab|Shift|Control|Alt|Meta)$/.test(e.key)) reopen();
       if (/^Arrow/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         if (e.key === 'ArrowDown' && !sheetOn && !stops().length) {
           openSheet(true);
@@ -2522,8 +2529,8 @@
           ai.stop(going);
           ai.keep({ q: null });
         } else if (input.value) clearSearch();
-        else if (sheetOn) leaveSheet();
-        else return;
+        else if (sheetOn || (phone.matches && box.classList.contains('is-focus'))) shutField();
+        else return; // the page's: on a category's page it goes back
         e.preventDefault();
         return;
       }
@@ -2594,6 +2601,7 @@
     }
     // Safari gives a pressed menu item no focus: the field may have it back before the Keep button does.
     input.addEventListener('blur', function (e) {
+      shutByKey = false;
       sync();
       letGo(inOver(e && e.relatedTarget));
     });
@@ -2602,10 +2610,10 @@
     });
     box.addEventListener('mousedown', function (e) {
       if (clear.contains(e.target)) { e.preventDefault(); return; } // the caret stays
-      if (e.target !== input) {
-        e.preventDefault();
-        input.focus({ preventScroll: true });
-      }
+      if (shutByKey) reopen();
+      if (e.target !== input) e.preventDefault();
+      // Now, not after the press as the browser would: the field opens before the sheet sets its words.
+      if (!focused()) input.focus({ preventScroll: true });
       openSheet(true);
     });
     // The caret stays in the bar while an option is pressed.
@@ -2657,7 +2665,8 @@
     if (window.ResizeObserver) {
       // In the next frame: it may change the meter's size itself.
       var sized = new window.ResizeObserver(function () { window.requestAnimationFrame(fitBetween); });
-      [end, bar.querySelector('.brand'), bar].forEach(function (n) { sized.observe(n); });
+      // The meter too, and the download chip beside it: either can take the meter's room inside an island that stays as wide.
+      [end, bar.querySelector('.brand'), bar, meter, bar.querySelector('.dl-chip-slot')].forEach(function (n) { if (n) sized.observe(n); });
     }
     bar.addEventListener('focusin', sync);
     bar.addEventListener('focusout', function () { setTimeout(sync); });
@@ -2787,6 +2796,9 @@
     });
 
     sync();
+    // Placed before it is first drawn, and only then free to move.
+    fitBetween();
+    window.requestAnimationFrame(function () { window.requestAnimationFrame(function () { bar.classList.add('is-placed'); }); });
     hintText.textContent = rest();
     sayList();
     showExamples();
@@ -2798,7 +2810,7 @@
     // A value the browser put back (going back to the page) gets its results.
     if (input.value.trim()) run(true);
     // Nothing the address names after all: the rows.
-    setTimeout(function () { if (view === 'results' && !live) show('browse'); });
+    setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
   window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };

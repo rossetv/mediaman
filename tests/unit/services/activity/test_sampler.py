@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from mediaman.services.activity.sampler import RETRY_AFTER, Sampler
+from mediaman.services.activity.sampler import DOCKER_EARLY, RETRY_AFTER, SIZE_EVERY, Sampler
 from mediaman.services.activity.sources import (
     DockerProxy,
     DockerUnavailable,
@@ -85,7 +85,7 @@ def test_a_reading_has_the_host_from_plex_and_each_app_by_its_own_source(
     assert r.sources == {"plex": "ok", "nzbget": "ok", "docker": "ok"}
     # The host and Plex as Plex gives them: shares of the server, whatever mediaman runs on.
     assert (p["cpu"], p["mem_pct"], p["plex_mem_pct"]) == (79.5, 50.0, 10.0)
-    assert (r.cores, r.mem_total) == (None, None)
+    assert (r.cores, r.mem_total) == (10, 64 * GB)  # the server's size, from Docker
     apps = p["apps"]
     assert apps["plex"] == [17.5, None]  # from Plex itself, not its container
     assert apps["mediaman"][0] == pytest.approx(10.0)
@@ -246,15 +246,31 @@ def test_mediaman_reads_its_own_cgroup_and_its_traffic_outside_loopback(tmp_path
     assert (own.cpu_seconds, own.mem, own.rx, own.tx) == (2.5, 151_000_000, 1200, 340)
 
 
+def _finished_calls(fake_http, stack, base):
+    """An Event set once a call to *base* has come back, whatever it gave."""
+    finished = threading.Event()
+
+    def handler(method, url, **kwargs):
+        try:
+            return stack(method, url, **kwargs)
+        finally:
+            if url.startswith(base):
+                finished.set()
+
+    fake_http.handler(handler)
+    return finished
+
+
 def test_a_source_that_hangs_is_down_once_the_budget_is_spent_and_then_left_alone(
-    conn, secret_key, stack, own
+    conn, secret_key, stack, own, fake_http
 ):
     configure(conn, secret_key)
     sampler = Sampler(read_own=own, cores=lambda: 10, budget=1.0)
     stack.hang.add("nzbget")
-    started = time.monotonic()
+    nzb_finished = _finished_calls(fake_http, stack, NZB)
     r = sampler.read(conn, secret_key, now=1000.0)
-    assert time.monotonic() - started < 3.0  # the budget is 1 s; NZBGet would take 10
+    # Back while NZBGet's call is still held: the reading did not wait for it.
+    assert not nzb_finished.is_set()
     assert r.sources == {"plex": "ok", "nzbget": "down", "docker": "ok"}
     asked = len([u for u in stack.calls if u.startswith(NZB)])
     sampler.read(conn, secret_key, now=1000.0 + RETRY_AFTER - 1)
@@ -279,9 +295,9 @@ def test_whoever_asks_while_a_reading_is_taken_gets_the_one_before_at_once(
         if len([u for u in stack.calls if u.startswith(PLEX)]) > asked:
             break
         time.sleep(0.01)
-    started = time.monotonic()
     assert sampler.read(conn, secret_key, now=1010.0, max_age=1) is first
-    assert time.monotonic() - started < 0.1
+    # The other reading is still stuck on Plex, so this answer did not wait for it.
+    assert taking.is_alive()
     stack.released.set()
     taking.join(5)
 
@@ -307,16 +323,73 @@ def test_an_odd_reply_is_that_source_down_and_rested_not_an_error(
     assert sampler._resting_now(source, 1000.0 + RETRY_AFTER - 1)
 
 
-def test_with_the_servers_size_set_its_cores_scale_each_apps_share(conn, secret_key, stack, own):
-    # mediaman's machine (a VM) has 4 cores; the server it runs on has 8.
-    sampler = Sampler(read_own=own, cores=lambda: 4)
+def test_the_servers_cores_from_docker_scale_each_apps_share(conn, secret_key, stack, own):
+    # mediaman's machine (a VM) has 4 cores; the server Docker runs on has 8.
+    sampler = Sampler(read_own=own, cores=lambda: 4, budget=5.0)
+    stack.info = {"NCPU": 8, "MemTotal": 16 * GB}
+    configure(conn, secret_key, plex=False, nzbget=False)
+    sampler.read(conn, secret_key, now=1000.0)
+    own.cpu += 2.0  # two seconds in two seconds: all of one core of the VM's four
+    stack.cpu[SONARR_ID] += 3_000
+    stack.system += 100_000
+    r = sampler.read(conn, secret_key, now=1002.0)
+    assert r.point["apps"]["mediaman"][0] == pytest.approx(12.5)  # of the server's eight
+    assert r.point["apps"]["sonarr"][0] == pytest.approx(3.0)  # Docker's own share stands
+    assert (r.cores, r.mem_total) == (8, 16 * GB)
+
+
+def test_a_proxy_that_refuses_info_gives_the_size_from_the_containers_figures(
+    conn, secret_key, stack, sampler
+):
+    stack.info = None
+    configure(conn, secret_key, plex=False, nzbget=False)
+    r = sampler.read(conn, secret_key, now=1000.0)
+    assert r.sources["docker"] == "ok"
+    # Sonarr's 2 GB cap is its own, not the server's.
+    assert (r.cores, r.mem_total) == (10, 32 * GB)
+
+
+def test_a_containers_unlimited_memory_is_not_taken_for_the_servers(
+    conn, secret_key, stack, sampler
+):
+    stack.info = None
+    stack.limits = {}
+    stack.host_mem = 9223372036854771712  # what cgroup v1 says for no limit
+    configure(conn, secret_key, plex=False, nzbget=False)
+    r = sampler.read(conn, secret_key, now=1000.0)
+    assert (r.cores, r.mem_total) == (10, None)
+
+
+def test_info_is_asked_once_in_a_while_not_at_every_reading(conn, secret_key, stack, sampler):
+    stack.info = None
+    configure(conn, secret_key, plex=False, nzbget=False)
+    for at in (1000.0, 1002.0, 1004.0):
+        assert sampler.read(conn, secret_key, now=at).cores == 10
+    assert len([u for u in stack.calls if u.endswith("/info")]) == 1
+    stack.info = {"NCPU": 12, "MemTotal": 48 * GB}
+    assert sampler.read(conn, secret_key, now=1000.0 + SIZE_EVERY).cores == 12
+
+
+def test_the_size_holds_while_docker_misses_a_reading(conn, secret_key, stack, sampler):
+    configure(conn, secret_key, plex=False, nzbget=False)
+    sampler.read(conn, secret_key, now=1000.0)
+    stack.down.add("docker")
+    r = sampler.read(conn, secret_key, now=1002.0)
+    assert r.sources["docker"] == "down"
+    assert (r.cores, r.mem_total) == (10, 64 * GB)
+
+
+def test_without_docker_the_size_is_unknown_and_an_old_setting_is_not_read(
+    conn, secret_key, stack, own
+):
+    sampler = Sampler(read_own=own, cores=lambda: 4, budget=5.0)
     configure(conn, secret_key, docker=False)
     server(conn, secret_key, server_cores="8", server_memory_gb="16")
     sampler.read(conn, secret_key, now=1000.0)
-    own.cpu += 2.0  # two seconds in two seconds: all of one core of the VM's four
+    own.cpu += 2.0
     r = sampler.read(conn, secret_key, now=1002.0)
-    assert r.point["apps"]["mediaman"][0] == pytest.approx(12.5)  # of the server's eight
-    assert (r.cores, r.mem_total) == (8, 16 * GB)
+    assert (r.cores, r.mem_total) == (None, None)
+    assert r.point["apps"]["mediaman"][0] == pytest.approx(25.0)  # of its own four cores
 
 
 def test_a_container_is_an_apps_by_its_image_or_its_own_name_not_a_part_of_either():
@@ -358,8 +431,38 @@ def test_a_docker_address_that_cannot_be_read_is_docker_down(conn, secret_key, s
     assert r.sources == {"plex": "ok", "nzbget": "ok", "docker": "down"}
 
 
+def _spend_budget_when_one_is_left(monkeypatch, stack):
+    """Freeze the sampler's own clock, and end the wait for the containers the moment every
+    one but the held one has answered, by stepping that clock past the reading's deadline.
+    No wall time decides it. Returns the timeout each wait was given, by how many it waited on."""
+    from concurrent import futures as cf
+    from types import SimpleNamespace
+
+    from mediaman.services.activity import sampler as mod
+
+    clock = [1000.0]
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    real_wait = cf.wait
+    asked: dict[int, float] = {}
+
+    def wait(fs, timeout=None):
+        fs = list(fs)
+        asked[len(fs)] = timeout
+        if len(fs) != 4:  # the reading's own wait for its three sources
+            return real_wait(fs, timeout=timeout)
+        for _ in range(500):
+            if stack.slow_entered.is_set() and sum(not f.done() for f in fs) == 1:
+                clock[0] += 100
+                return real_wait(fs, timeout=0)
+            real_wait(fs, timeout=0.01)
+        raise AssertionError("the containers never came down to the held one")
+
+    monkeypatch.setattr(mod, "wait", wait)
+    return asked
+
+
 def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_proxy_fault(
-    conn, secret_key, fake_http, fake_response, own, caplog
+    conn, secret_key, fake_http, fake_response, own, caplog, monkeypatch
 ):
     class OneSlow(Stack):
         def __call__(self, method, url, **kwargs):
@@ -367,23 +470,30 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
                 import requests
 
                 self.calls.append(url)
+                self.slow_entered.set()
                 self.released.wait(10)
                 raise requests.ConnectionError("cut")
             return super().__call__(method, url, **kwargs)
 
     stack = OneSlow(fake_response)
+    stack.slow_entered = threading.Event()
     fake_http.handler(stack)
     configure(conn, secret_key)
-    sampler = Sampler(read_own=own, cores=lambda: 10, budget=0.5)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    asked = _spend_budget_when_one_is_left(monkeypatch, stack)
     # The package logger's own level, not the root's: another test may have left it at INFO.
     with caplog.at_level("DEBUG", logger="mediaman"):
         r = sampler.read(conn, secret_key, now=1000.0)
         stack.released.set()
-        until = time.monotonic() + 5
-        while time.monotonic() < until and not any(
-            "transport error" in rec.getMessage() for rec in caplog.records
-        ):
+        for _ in range(500):
+            if any("transport error" in rec.getMessage() for rec in caplog.records):
+                break
             time.sleep(0.01)
+    # The reading waits its whole budget; Docker stops waiting for its containers a little
+    # before, so it is back in time to say which were late.
+    assert asked[3] == 5.0  # the three sources
+    assert DOCKER_EARLY > 0
+    assert asked[4] == pytest.approx(5.0 - DOCKER_EARLY)  # the four containers
     assert r.sources["docker"] == "down"
     down = [rec.getMessage() for rec in caplog.records if "source_down" in rec.getMessage()]
     assert len(down) == 1 and "1 of 4 containers" in down[0]

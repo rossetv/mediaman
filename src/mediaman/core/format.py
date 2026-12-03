@@ -120,6 +120,23 @@ def format_bytes(n: int | None) -> str:
     return f"{n} B"
 
 
+def timeleft_seconds(timeleft: object) -> int | None:
+    """Seconds in Radarr's or Sonarr's "[d.]hh:mm:ss"; None for anything else."""
+    if not isinstance(timeleft, str) or not timeleft:
+        return None
+    days, _, clock = (
+        timeleft.rpartition(".") if "." in timeleft.split(":")[0] else ("", "", timeleft)
+    )
+    parts = clock.split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        hours, mins, secs = (int(p) for p in parts)
+        return int(days or 0) * 86400 + hours * 3600 + mins * 60 + secs
+    except ValueError:
+        return None
+
+
 def minutes_left(seconds: float) -> int:
     """Whole minutes in *seconds* of a download's time left, as a clock counts them: 0 under a minute."""
     return int(max(0, seconds) // 60)

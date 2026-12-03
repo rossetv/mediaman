@@ -7,6 +7,7 @@
  *   - Render the storage stack bar (#ov-storage-bar / -chips / -big) by
  *     calling /api/dashboard/stats, at the same times — shown only when at
  *     least one disk threshold is saved.
+ *   - Paint each service's tile (#ov-status) as its check answers, and the line above them.
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
@@ -15,6 +16,7 @@
  * Exposes:
  *   MM.settings.overview.init({ boot, diskThresholds })
  *   MM.settings.overview.refreshOverviewHero(sent) — `sent`: the values of the last save, by id
+ *   MM.settings.overview.paintService(service, tone, word, optional) — called by integrations.js
  */
 (function () {
   'use strict';
@@ -74,13 +76,13 @@
 
     function addNote(text) {
       var note = document.createElement('span');
-      note.style.color = 'var(--t3)';
+      note.className = 'chip-note';
       note.textContent = text;
       chips.appendChild(note);
     }
 
     function renderUnconfigured() {
-      big.textContent = 'Not configured';
+      big.textContent = 'Not set up';
       bar.replaceChildren();
       chips.replaceChildren();
       addNote('Set library paths under Libraries & Paths to populate this view.');
@@ -172,8 +174,51 @@
     paintStorageBar((opts && opts.diskThresholds) || {});
   }
 
+  /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red. */
+  var DOT = { ok: 'ok', warn: 'warn', off: 'warn', err: 'err', refused: 'err' };
+
+  function paintService(service, tone, word, optional) {
+    var tile = document.querySelector('[data-ov-service="' + service + '"]');
+    if (!tile) return;
+    var bad = tone !== 'ok' && tone !== 'untested';
+    tile.setAttribute('data-tone', tone);
+    tile.hidden = optional && tone === 'off';
+    var link = tile.querySelector('.ov-svc');
+    if (link) {
+      link.classList.toggle('is-bad', bad);
+      // The word beside a problem already says it.
+      if (bad) link.removeAttribute('title'); else link.setAttribute('title', word);
+    }
+    var said = tile.querySelector('[data-ov-word]');
+    if (said) {
+      said.textContent = bad ? word : '';
+      said.hidden = !bad;
+    }
+    var dot = tile.querySelector('.conn-dot');
+    if (dot) {
+      dot.classList.remove('ok', 'warn', 'err');
+      if (DOT[tone]) dot.classList.add(DOT[tone]);
+      dot.setAttribute('role', 'img');
+      dot.setAttribute('aria-label', word);
+    }
+    paintSummary();
+  }
+
+  /* "All 9 services connected" once every shown tile has answered well, else how many are. */
+  function paintSummary() {
+    var line = document.getElementById('ov-services-sum');
+    if (!line) return;
+    var shown = Array.prototype.filter.call(document.querySelectorAll('[data-ov-service]'), function (tile) { return !tile.hidden; });
+    var tones = shown.map(function (tile) { return tile.getAttribute('data-tone'); });
+    var ok = tones.filter(function (t) { return t === 'ok'; }).length;
+    line.textContent = tones.some(function (t) { return !t || t === 'untested'; }) ? 'Checking services…'
+      : ok === shown.length ? 'All ' + ok + ' services connected'
+      : ok + ' of ' + shown.length + ' connected';
+  }
+
   MM.settings.overview = {
     init: init,
     refreshOverviewHero: refreshOverviewHero,
+    paintService: paintService,
   };
 })();

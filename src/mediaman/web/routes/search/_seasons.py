@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrError
+from mediaman.services.arr import ArrError, answer_within
 from mediaman.services.arr._sonarr_methods import SeriesChange
 from mediaman.services.arr._types import SonarrSeries
 from mediaman.services.arr.base import ArrClient, SeasonsNotListed
@@ -75,13 +75,13 @@ class SeasonPicks(BaseModel):
 
 
 def no_season() -> JSONResponse:
-    return respond_failure("Pick at least one season", status=400)
+    return respond_failure("Pick at least one season.", status=400)
 
 
 def seasons_not_listed(exc: SeasonsNotListed, asked: Sequence[int]) -> JSONResponse:
     """The refusal of seasons Sonarr does not list: the person's own pick, not a fault."""
     names = _names(exc.seasons)
-    message = f"{names[0].upper()}{names[1:]} can't be asked for yet."
+    message = f"{names[0].upper()}{names[1:]} can’t be asked for yet."
     if set(asked) - set(exc.seasons):
         message += " Untick " + ("it" if len(exc.seasons) == 1 else "them") + " to add the rest."
     return respond_failure(message, status=422)
@@ -154,7 +154,7 @@ def add_to_tracked_show(
     same request can be sent twice. Each season is recorded as it is added. Raises what Sonarr
     raises when the show cannot be read.
     """
-    with sonarr.within(REQUEST_SECONDS):
+    with answer_within(REQUEST_SECONDS):
         return _add_all(
             conn,
             sonarr,
@@ -280,14 +280,14 @@ def _gave_no_answer(exc: Exception) -> bool:
 
 
 _SHOW_OFF = (
-    "can't be asked for: downloads are off for this show, and turning them on would start other"
+    "can’t be asked for: downloads are off for this show, and turning them on would start other"
     " seasons"
 )
 # What each result says of its seasons, after their names: for one, and for more.
 _SAID: tuple[tuple[Result, str, str], ...] = (
     ("already_asked", "is already on its way", "are already on their way"),
     ("held", "is already here", "are already here"),
-    ("not_listed", "can't be asked for yet", "can't be asked for yet"),
+    ("not_listed", "can’t be asked for yet", "can’t be asked for yet"),
     (
         "leaving",
         "is about to be deleted: keep it first",
@@ -303,11 +303,11 @@ _SAID: tuple[tuple[Result, str, str], ...] = (
         _SHOW_OFF,
         _SHOW_OFF,
     ),
-    ("failed", "couldn't be added", "couldn't be added"),
+    ("failed", "couldn’t be added", "couldn’t be added"),
     (
         "unrecorded",
-        "is asked for, but mediaman couldn't note it",
-        "are asked for, but mediaman couldn't note it",
+        "is asked for, but mediaman couldn’t note it",
+        "are asked for, but mediaman couldn’t note it",
     ),
 )
 # The answer when no season is here or on its way, by the first result there is.
