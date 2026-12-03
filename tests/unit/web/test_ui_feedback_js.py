@@ -110,8 +110,11 @@ def test_a_confirm_shows_inside_whatever_is_full_screen() -> None:
 def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_oldest() -> None:
     assert _run("onPhone") == {
         "wide": ["b", "c", "d"],
-        # Elsewhere an Undo keeps its time.
-        "wideUndo": ["1 Undo", "2 Undo", "3 Undo", "4 Undo"],
+        # The cap of three holds with Undos too: the oldest Undo goes for a new Undo or error,
+        # and a plain toast gives way itself.
+        "wideUndo": ["2 Undo", "3 Undo", "4 Undo"],
+        "wideError": ["2 Undo", "3 Undo", "Error"],
+        "widePlain": ["1 Undo", "2 Undo", "3 Undo"],
         "phone": ["b", "c"],
         "phoneUndo": ["2 Undo", "3 Undo"],
         "undoStays": ["1 Undo", "b"],

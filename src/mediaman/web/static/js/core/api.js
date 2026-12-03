@@ -287,8 +287,8 @@
      * or a bare code, which vary by proxy and mean nothing to a person. The
      * framework's ``detail`` counts only where the server wrote it as a
      * sentence for people: a string ending in a full stop, on a 4xx that is
-     * not the framework's own (401, 403, 405); the framework's 404, "Not Found", has no full stop. A lost connection keeps
-     * its own sentence. */
+     * not the framework's own (401, 403, 405); the framework's 404, "Not
+     * Found", has no full stop. A lost connection keeps its own sentence. */
     messageOf: function (err, fallback) {
       if (!(err instanceof APIError)) return fallback;
       if (err.error === 'network_error') return err.message;
