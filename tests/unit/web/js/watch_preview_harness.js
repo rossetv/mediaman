@@ -824,7 +824,7 @@ const scenarios = {
   // A refusal that is final (a 4xx but 429) carries no try again; a viewer is not told which service refused it.
   async downloadFails4xx() {
     const out = {};
-    const cases = { bare: [404, undefined], named: [404, 'The download service doesn’t know this show'], again: [429, 'That request was just sent. Wait a moment before trying again.'] };
+    const cases = { bare: [404, undefined], named: [404, 'The download service doesn’t know this show.'], again: [429, 'That request was just sent. Wait a moment before trying again.'] };
     for (const admin of [false, true]) {
       for (const [name, [post, says]] of Object.entries(cases)) {
         const h = load({ post, says, ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
