@@ -3127,13 +3127,13 @@
         return;
       }
       var said = err && err.data && err.data.seasons;
-      tookSeasons(c, numbers, said, err && err.status === 0 ? 'No answer came.' : failedAsking(err), false, refusedOutright(err));
+      tookSeasons(c, numbers, said, failedAsking(err), false, refusedOutright(err));
     });
   }
 
   /* Why seasons were not asked for: a viewer is not told which service failed. */
   function failedAsking(err) {
-    var why = core.viewerRefusal(err) || MM.api.messageOf(err, '');
+    var why = err && err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, '');
     return 'Couldn’t add those.' + (why ? ' ' + why : '');
   }
 
@@ -3353,7 +3353,7 @@
         k.busy = false;
         k.tracked = true;
         redrawActions(ref);
-        tookSeasons(c, ticked, each, MM.api.messageOf(err, 'That didn’t work.'), false);
+        tookSeasons(c, ticked, each, MM.api.messageOf(err, 'That didn’t work.'), false, refusedOutright(err));
         return;
       }
       // 409: the Arr already has it, so trying again can only fail again. The
