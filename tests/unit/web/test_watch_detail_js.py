@@ -507,6 +507,14 @@ def test_a_viewer_asking_for_seasons_is_not_told_which_service_failed() -> None:
     }
 
 
+def test_a_refused_ask_is_final_for_a_4xx_but_a_429_can_be_tried_again() -> None:
+    out = _run("seasonsRefusedByStatus")
+    assert out["404"]["retry"] is False
+    assert out["422"]["retry"] is False
+    assert out["429"]["retry"] is True
+    assert "Not that one." in out["404"]["said"]
+
+
 def test_a_download_error_stands_above_the_list_of_seasons() -> None:
     assert _run("downloadErrorPlace") == ["ttl__error", "season-pick"]
 
@@ -773,7 +781,7 @@ def test_no_answer_is_told_from_one_that_says_nothing() -> None:
     assert _run("seasonsUnsure")["worded"] == [
         "No answer came." + again,
         "That didn’t work." + again,
-        "That didn’t work." + again,
+        "That didn’t work.",
     ]
 
 
