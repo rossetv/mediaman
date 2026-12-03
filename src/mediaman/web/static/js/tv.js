@@ -866,7 +866,10 @@
     // Where it stopped, which the last poll may be seconds behind: the place the title then offers.
     if (stop && play.url && loaded === id) try { wish.report = report(); } catch (e) { /* Nothing to report. */ }
     if (convertedOf === id) wish.decodes = decodes();
-    send('ask', token, wish, stop ? 10000 : ASK_MS, function (status, got) {
+    var wait = stop ? 10000 : ASK_MS;
+    send('ask', token, wish, wait, function answered(status, got) {
+      // A mediaman rolled back to before a Stop said where it stopped refuses that: asked again without.
+      if (status === 422 && wish.report) { delete wish.report; send('ask', token, wish, wait, answered); return; }
       var same = play && play.play_id === id;
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;

@@ -662,6 +662,12 @@ def test_a_key_first_brings_the_controls_back_and_then_works_them() -> None:
     assert out["active"] is True
 
 
+def test_a_stop_refused_by_an_older_mediaman_is_asked_again_without_where_it_stopped() -> None:
+    out = _run("stopRolledBack")
+    assert out["asks"] == [["play_id", "report", "what"], ["play_id", "what"]]
+    assert "isn’t answering" not in out["says"]
+
+
 def test_the_next_episode_is_asked_for_when_the_countdown_has_run_out() -> None:
     out = _run("upnext")
     assert out["reported"] == ["ended", 2880]
