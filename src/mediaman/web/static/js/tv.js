@@ -860,6 +860,8 @@
     }
     var wish = { play_id: id, what: what };
     if (what === 'again') wish.paused = Boolean(byItself) && !wanted;
+    // Where it stopped, which the last poll may be seconds behind: the place the title then offers.
+    if (stop && play.url && loaded === id) try { wish.report = report(); } catch (e) { /* Nothing to report. */ }
     if (convertedOf === id) wish.decodes = decodes();
     send('ask', token, wish, stop ? 10000 : ASK_MS, function (status, got) {
       var same = play && play.play_id === id;

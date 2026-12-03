@@ -3271,9 +3271,10 @@ const scenarios = {
     t.key(OK);
     const back = Math.round(at - t.video.currentTime);
     t.answers.ask = { ok: true };
+    const stoppedAt = t.video.currentTime;
     t.key(RIGHT); t.key(RIGHT); t.key(RIGHT); t.key(OK);
     await t.step(2000);
-    return { hidden, wakes, pauses, back, ask: t.last('ask').body, active: t.paths('poll').some((c) => c.body.active) };
+    return { hidden, wakes, pauses, back, stoppedAt, ask: t.last('ask').body, active: t.paths('poll').some((c) => c.body.active) };
   },
   async upnext() {
     const t = await playing();
