@@ -215,6 +215,7 @@ def test_a_viewer_is_told_a_failed_add_without_the_service_that_failed() -> None
     out = _run("downloadFailsToast")
     assert out["viewer"] == ["Couldn’t add Salt. Try again later."]
     assert out["admin"] != out["viewer"]
+    assert out["admin"][0].startswith("Couldn’t add Salt. ")
 
 
 def test_one_season_downloads_from_here_and_a_choice_of_seasons_opens_the_detail() -> None:
