@@ -1738,8 +1738,8 @@
     if (play) bar();
     if ((stalled || reloadDue) && which() !== shown) show();
     // A seek the browser takes a while over says so at once, over the controls as they are. Only
-    // a wait's own page keeps the pill otherwise.
-    if (shown !== 'buf') {
+    // a wait's own page, or the film come back from a wait for Plex, keeps the pill otherwise.
+    if (shown !== 'buf' && !(cutAt && shown === 'play')) {
       var seekWait = shown === 'play' && video.seeking && at - putAt >= SEEK_WAIT_MS && !landingQuiet();
       tellPill(document.getElementById('nw'), seekWait ? waitWords() : null, seekWait ? 'nw on' : 'nw');
     }
@@ -2479,8 +2479,8 @@
       var lost = (breaks && netBroke && begunOf === play.play_id) || cutAt;
       if (!loaded || !ready) return (reloadDue && faltering()) || pickingUp || shown === 'buf' || lost ? 'buf' : 'load';
       if (!wanted) return 'pause';
-      // A restart that plays what it holds for a moment is still the wait for Plex: no blink of the film.
-      if (cutAt) return 'buf';
+      // A restart that stops again is still the wait for Plex; one that plays on is the film again.
+      if (cutAt && stalled) return 'buf';
       if (stalled && (faltering() || shown === 'buf') && !landingQuiet()) return 'buf';
       return upCard && upCard.play === play.play_id ? 'credits' : 'play';
     }
@@ -2576,15 +2576,6 @@
     var frame = document.getElementById('fr');
     clearTimeout(waitTimer);
     if (name === 'buf') {
-      // A restart that plays again shows its film at once: only the pill stays, till it has played a while.
-      var flowing = cutAt && ready && !stalled;
-      if (flowing) {
-        if (frame && frame.className === 'on') frame.className = '';
-        var dark = document.getElementById('wl');
-        if (dark) dark.className = 'wl';
-        tellPill(pill, waitWords(), 'nw on');
-        return;
-      }
       if (shown !== 'buf') {
         waitFrom = now();
         // A skip's black is held: a still would be of what it jumped from.
@@ -2603,11 +2594,14 @@
       tellPill(pill, waitWords(), waitLong ? 'nw' : 'nw on');
       return;
     }
-    if (shown !== 'buf') return;
+    // A restart that plays on is the film again, under the pill till it has played a while: the
+    // pill does not blink off between restarts that play a moment.
+    var lingers = cutAt && name === 'play';
+    if (shown !== 'buf' && !lingers) return;
     waitLong = false;
     if (frame && frame.className === 'on') frame.className = '';
     pickingUp = false;
-    tellPill(pill, null, 'nw');
+    tellPill(pill, lingers ? waitWords() : null, lingers ? 'nw on' : 'nw');
   }
   function tellPill(pill, words, look) {
     if (!pill) return;
