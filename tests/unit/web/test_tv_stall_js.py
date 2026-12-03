@@ -55,7 +55,9 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
     assert out["moving"] == "playing"
     assert out["asks"] == [{"play_id": "p1", "what": "again", "paused": False}]
     assert "error" not in out["reports"] and out["kept"] is None
-    said = "Plex stopped sending the picture" if plex == "network" else "mediaman couldn’t reach Plex"
+    said = (
+        "Plex stopped sending the picture" if plex == "network" else "mediaman couldn’t reach Plex"
+    )
     assert out["says"].startswith(said)
 
 
@@ -96,7 +98,9 @@ def test_a_restart_that_plays_a_moment_before_failing_again_still_says_plex_stop
 
 def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_comes_back() -> None:
     out = _run("waitOverTitle")
-    assert out["waiting"]["pill"] == "nw on" and "Waiting for the network" in out["waiting"]["words"]
+    assert (
+        out["waiting"]["pill"] == "nw on" and "Waiting for the network" in out["waiting"]["words"]
+    )
     # Drawn again as the pill fades, the title waits for it to go before it shows.
     assert out["fading"] == {"pill": "nw", "title": "0"}
     assert (out["shown"], out["after"]) == ("", "")
@@ -138,7 +142,9 @@ def test_a_stream_that_fails_with_more_of_it_in_hand_plays_that_and_goes_on_from
 
 def test_plex_failing_every_segment_is_tried_again_for_three_minutes_before_the_error() -> None:
     out = _run("plexDownLong")
-    assert out["words"] and all(w.startswith("Plex stopped sending the picture") for w in out["words"])
+    assert out["words"] and all(
+        w.startswith("Plex stopped sending the picture") for w in out["words"]
+    )
     assert "Try again" not in out["said"]["minute"] and "Try again" not in out["said"]["late"]
     assert out["ended"]
 
