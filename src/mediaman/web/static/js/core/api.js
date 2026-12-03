@@ -287,7 +287,7 @@
      * or a bare code, which vary by proxy and mean nothing to a person. The
      * framework's ``detail`` counts only where the server wrote it as a
      * sentence for people: a string ending in a full stop, on a 4xx that is
-     * not the framework's own (401, 403, 404, 405). A lost connection keeps
+     * not the framework's own (401, 403, 405); the framework's 404, "Not Found", has no full stop. A lost connection keeps
      * its own sentence. */
     messageOf: function (err, fallback) {
       if (!(err instanceof APIError)) return fallback;
@@ -295,7 +295,7 @@
       var data = err.data || {};
       if (typeof data.message === 'string' && data.message) return data.message;
       var s = err.status;
-      var own = s >= 400 && s < 500 && s !== 401 && s !== 403 && s !== 404 && s !== 405;
+      var own = s >= 400 && s < 500 && s !== 401 && s !== 403 && s !== 405;
       var detail = data.detail;
       return (own && typeof detail === 'string' && /\.$/.test(detail)) ? detail : fallback;
     },
