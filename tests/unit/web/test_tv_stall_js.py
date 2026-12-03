@@ -88,6 +88,19 @@ def test_a_film_plex_stopped_sending_is_never_blamed_on_the_tv_as_it_starts_agai
     assert out["says"].startswith("Plex stopped sending the picture")
 
 
+def test_a_restart_that_plays_a_moment_before_failing_again_still_says_plex_stopped() -> None:
+    out = _run("nativeCutBlip")
+    assert out["says"].startswith("Plex stopped sending the picture")
+
+
+def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_comes_back() -> None:
+    out = _run("waitOverTitle")
+    assert out["waiting"]["pill"] == "nw on" and "Waiting for the network" in out["waiting"]["words"]
+    # Drawn again as the pill fades, the title waits for it to go before it shows.
+    assert out["fading"] == {"pill": "nw", "title": "0"}
+    assert (out["shown"], out["after"]) == ("", "")
+
+
 @pytest.mark.parametrize("when", ["shown", "frozen"])
 def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_not_kept(
     when,
