@@ -229,7 +229,8 @@
     }
     // At most three at once, two on a phone, and never a stack taller than the
     // host's height budget. The new toast always stays. Plain toasts go first,
-    // then errors, and only then (on a phone, short of room) the oldest with an action.
+    // then older errors, and only then (on a phone, short of room) the oldest with an action;
+    // on a phone the newest error stays.
     var phone = window.matchMedia('(max-width: 600px), (max-height: 420px)').matches;
     var most = phone ? 2 : 3;
     var live = function () {
@@ -255,10 +256,14 @@
       while (kids.length > 0 && (live().length > most || overBudget())) {
         var crowded = phone && live().length > most;
         var unfocused = function (c) { return !c.contains(document.activeElement); };
+        // On a phone the newest error on screen is kept, so it is never lost unseen.
+        var errors = kids.filter(function (c) { return is(c, 'ui-toast--error'); });
+        var kept = crowded && !is(node, 'ui-toast--error') ? errors[errors.length - 1] : null;
+        var spare = kids.filter(function (c) { return c !== kept; });
         var victim =
-          kids.filter(function (c) { return !is(c, 'ui-toast--error') && !is(c, 'ui-toast--action'); })[0] ||
-          kids.filter(function (c) { return !is(c, 'ui-toast--action'); })[0] ||
-          (crowded && kids.filter(unfocused)[0]);
+          spare.filter(function (c) { return !is(c, 'ui-toast--error') && !is(c, 'ui-toast--action'); })[0] ||
+          spare.filter(function (c) { return is(c, 'ui-toast--error'); })[0] ||
+          (crowded && spare.filter(unfocused)[0]);
         if (!victim) break;
         dismissToast(victim);
         kids = others();
