@@ -104,6 +104,8 @@ def test_the_controls_title_makes_way_for_the_wait_s_pill_in_its_corner_and_come
 def test_the_wait_for_plex_stays_on_screen_through_restarts_that_play_a_moment() -> None:
     out = _run("cutSteady")
     assert out["first"] == 0 and out["offs"] == 0
+    # One page behind it, not the controls each time a restart plays a moment.
+    assert out["pages"] == ["buf"]
 
 
 def test_a_restart_that_plays_on_shows_its_film_under_the_pill_till_it_has_played_a_while() -> None:
@@ -116,9 +118,19 @@ def test_ok_as_a_film_comes_back_from_a_long_wait_for_plex_does_not_stop_it() ->
     out = _run("cutLongRecovers")
     assert out["long"]
     assert "stop" not in out["asks"] and out["src"] and not out["paused"]
-    # As over any film that plays: its controls come up, the wait's page is gone, the pill stays.
-    assert (out["screen"], out["controls"], out["wait"]) == ("play", "ov", False)
-    assert out["pill"] == "nw on"
+    # The wait's page holds under the pill, its Stop gone with the dark.
+    assert (out["screen"], out["stop"], out["pill"]) == ("buf", False, "nw on")
+
+
+def test_mediaman_out_of_reach_is_never_said_to_be_plex_before_or_after() -> None:
+    out = _run("outage")
+    assert not any("Plex" in said for said in out["during"] + out["after"])
+    assert any("Waiting for the network" in said for said in out["during"])
+
+
+def test_a_stream_that_fails_with_more_of_it_in_hand_stops_where_the_wait_shows_it() -> None:
+    out = _run("breakAhead")
+    assert out["ran"] == 0 and out["frame"] == "on"
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])
