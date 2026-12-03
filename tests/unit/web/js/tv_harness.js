@@ -3529,6 +3529,44 @@ const scenarios = {
     const offs = seen.slice(first).filter((c, i, all) => i > 0 && c !== 'nw on' && all[i - 1] === 'nw on').length;
     return { first, offs, asks: t.paths('ask').length, says: t.says() };
   },
+  // As cutSteady, but the third restart plays on: the picture and the pill as it does, every 40 ms.
+  async cutRecovers() {
+    const t = tv({ kept: 'old', can: HEVC_TV });
+    let plays = 1;
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = () => { t.now = film({ play_id: 'p' + (plays += 1), copied: 'hevc-mp4', start_s: 100 }); return { ok: true }; };
+    t.now = film({ copied: 'hevc-mp4' });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(600);
+    t.video.stuck = true;
+    await t.step(4000);
+    const fail = () => { t.video.error = { code: 4 }; t.video.paused = true; t.video.fire('pause'); t.video.fire('error'); };
+    fail();
+    const load = () => { t.video.error = null; t.video.stuck = t.video.paused = false; t.video.fire('loadedmetadata'); t.video.fire('playing'); };
+    for (let i = 0; i < 2; i += 1) {
+      load();
+      await t.step(480);
+      t.video.stuck = true;
+      await t.step(520);
+      fail();
+      await t.step(1000);
+    }
+    load();
+    const seen = [];
+    for (let i = 0; i < 200; i += 1) {
+      await t.step(40);
+      seen.push({ at: i * 40, pill: t.node('nw').className, frame: t.node('fr').className });
+    }
+    const flowing = seen.filter((s) => s.at >= 1500 && s.at < 4500);
+    return {
+      frozen: flowing.filter((s) => s.frame === 'on').length,
+      pill: [...new Set(flowing.map((s) => s.pill))],
+      after: seen[seen.length - 1],
+    };
+  },
   async waitFails(how) {
     const t = tv({ kept: 'old', can: HEVC_TV });
     t.answers.poll = () => ready({ play: t.now });

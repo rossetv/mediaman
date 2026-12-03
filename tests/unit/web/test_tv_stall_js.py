@@ -106,6 +106,12 @@ def test_the_wait_for_plex_stays_on_screen_through_restarts_that_play_a_moment()
     assert out["first"] == 0 and out["offs"] == 0
 
 
+def test_a_restart_that_plays_on_shows_its_film_under_the_pill_till_it_has_played_a_while() -> None:
+    out = _run("cutRecovers")
+    assert out["frozen"] == 0 and out["pill"] == ["nw on"]
+    assert out["after"] == {"at": 7960, "pill": "nw", "frame": ""}
+
+
 @pytest.mark.parametrize("when", ["shown", "frozen"])
 def test_a_picture_that_fails_to_decode_after_it_showed_is_converted_and_its_sort_not_kept(
     when,
