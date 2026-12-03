@@ -178,7 +178,9 @@ def _check_dedup(admin: str, body: _DownloadRequest) -> JSONResponse | None:
             seasons_token,
         )
         return respond_failure(
-            "Duplicate request — wait a moment before retrying", status=429, duplicate=True
+            "That request was just sent. Wait a moment before trying again.",
+            status=429,
+            duplicate=True,
         )
     return None
 

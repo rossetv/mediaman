@@ -288,7 +288,7 @@ const scenarios = {
   async duplicate() {
     const p = await asked();
     await p.press(p.go());
-    await p.answer(0, new APIError(429, 'Duplicate request — wait a moment before retrying'));
+    await p.answer(0, new APIError(429, 'That request was just sent. Wait a moment before trying again.'));
     return { ids: ids(p), row: p.rows()[0] };
   },
 

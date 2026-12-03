@@ -821,6 +821,21 @@ const scenarios = {
     }
     return out;
   },
+  // A refusal that is final (a 4xx but 429) carries no try again; a viewer is not told which service refused it.
+  async downloadFails4xx() {
+    const out = {};
+    const cases = { bare: [404, undefined], named: [404, 'The download service doesn’t know this show'], again: [429, 'That request was just sent. Wait a moment before trying again.'] };
+    for (const admin of [false, true]) {
+      for (const [name, [post, says]] of Object.entries(cases)) {
+        const h = load({ post, says, ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
+        await h.rest('outside');
+        h.pv().querySelector('.pv__first').click();
+        await h.pass(50);
+        out[(admin ? 'admin ' : 'viewer ') + name] = h.toasts;
+      }
+    }
+    return out;
+  },
   async downloadShow() {
     const one = load({ api: { 'tmdb-tv-7': showOf([season(1, true), season(2, false)]) } });
     await one.rest('show');
