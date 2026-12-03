@@ -271,6 +271,8 @@ function stays(names, phone) {
 const onPhone = () => ({
   wide: stays(['a', 'b', 'c', 'd'], false),
   wideUndo: stays(['1 Undo', '2 Undo', '3 Undo', '4 Undo'], false),
+  wideError: stays(['1 Undo', '2 Undo', '3 Undo', 'Error'], false),
+  widePlain: stays(['1 Undo', '2 Undo', '3 Undo', 'a'], false),
   phone: stays(['a', 'b', 'c'], true),
   phoneUndo: stays(['1 Undo', '2 Undo', '3 Undo'], true),
   undoStays: stays(['1 Undo', 'a', 'b'], true),
