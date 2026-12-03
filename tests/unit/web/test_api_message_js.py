@@ -29,7 +29,7 @@ _LIST = {"detail": [{"loc": ["body", "tmdb_id"], "msg": "field required", "type"
     [
         (502, {"message": "Too many."}, "Too many."),
         (422, {"detail": "Choose at least one season."}, "Choose at least one season."),
-        (409, {"detail": "It’s no longer in the queue."}, "It’s no longer in the queue."),
+        (404, {"detail": "It’s no longer in the queue."}, "It’s no longer in the queue."),
         (401, {"detail": "Not authenticated"}, "FALLBACK"),
         (401, {"detail": "Not authenticated."}, "FALLBACK"),
         (404, {"detail": "Not Found"}, "FALLBACK"),
