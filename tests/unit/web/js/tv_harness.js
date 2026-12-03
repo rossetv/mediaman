@@ -3276,6 +3276,17 @@ const scenarios = {
     await t.step(2000);
     return { hidden, wakes, pauses, back, stoppedAt, ask: t.last('ask').body, active: t.paths('poll').some((c) => c.body.active) };
   },
+  // A Stop to a mediaman rolled back to before a Stop said where it stopped, which refuses what
+  // it does not know: it is asked again without that, and the film stops.
+  async stopRolledBack() {
+    const t = await playing();
+    await t.step(5000);
+    t.answers.ask = (call) => (call.body.report ? [422, { ok: false, error: 'invalid' }] : { ok: true });
+    t.key(OK);
+    t.key(RIGHT); t.key(RIGHT); t.key(RIGHT); t.key(OK);
+    await t.step(2000);
+    return { asks: t.paths('ask').map((c) => Object.keys(c.body).sort()), says: t.says() };
+  },
   async upnext() {
     const t = await playing();
     t.video.ended = true;
