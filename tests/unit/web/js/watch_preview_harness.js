@@ -809,6 +809,18 @@ const scenarios = {
     }
     return out;
   },
+  // What a failed download is told as, to a viewer, who is not told which service failed, and to an admin.
+  async downloadFailsToast() {
+    const out = {};
+    for (const admin of [false, true]) {
+      const h = load({ post: 500, ...(admin ? { pageData: { is_admin: true, can_download: { movie: true, show: true } } } : {}) });
+      await h.rest('outside');
+      h.pv().querySelector('.pv__first').click();
+      await h.pass(50);
+      out[admin ? 'admin' : 'viewer'] = h.toasts;
+    }
+    return out;
+  },
   async downloadShow() {
     const one = load({ api: { 'tmdb-tv-7': showOf([season(1, true), season(2, false)]) } });
     await one.rest('show');

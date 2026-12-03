@@ -491,6 +491,22 @@ def test_a_viewer_is_not_told_which_service_failed_to_add_a_title() -> None:
     assert "Couldn’t add Meridian. Try again later." in _run("downloadFailsForViewer")
 
 
+def test_a_viewer_whose_add_is_refused_for_good_is_not_told_to_try_again() -> None:
+    assert _run("downloadRefusedForViewer") == {
+        "text": "Couldn’t add Meridian. It can’t be added right now.",
+        "retry": False,
+    }
+
+
+def test_a_viewer_asking_for_seasons_is_not_told_which_service_failed() -> None:
+    out = _run("seasonsFailForViewer")
+    assert out["again"] == {"said": "Couldn’t add those. Try again later.Try again", "retry": True}
+    assert out["final"] == {
+        "said": "Couldn’t add those. It can’t be added right now.",
+        "retry": False,
+    }
+
+
 def test_a_download_error_stands_above_the_list_of_seasons() -> None:
     assert _run("downloadErrorPlace") == ["ttl__error", "season-pick"]
 
