@@ -61,7 +61,8 @@ def test_a_stream_that_fails_as_hls_plays_on_its_buffer_is_started_again_and_nev
 
 def test_a_stream_that_never_comes_though_plex_started_it_each_time_says_it_never_came() -> None:
     out = _run("hlsFails", "again")
-    assert [ask["play_id"] for ask in out["asks"]] == ["p1", "p2"]
+    # Plex's, it is started again till its three minutes are up, every play in turn.
+    assert [ask["play_id"] for ask in out["asks"]][:3] == ["p1", "p2", "p3"]
     # Plex answered every start, and nothing of the last came: the TV says so, not that Plex was out
     # of reach or that the TV could not open the picture.
     assert "couldn’t get it from Plex" in out["says"]
@@ -128,9 +129,18 @@ def test_mediaman_out_of_reach_is_never_said_to_be_plex_before_or_after() -> Non
     assert any("Waiting for the network" in said for said in out["during"])
 
 
-def test_a_stream_that_fails_with_more_of_it_in_hand_stops_where_the_wait_shows_it() -> None:
+def test_a_stream_that_fails_with_more_of_it_in_hand_plays_that_and_goes_on_from_its_end() -> None:
     out = _run("breakAhead")
-    assert out["ran"] == 0 and out["frame"] == "on"
+    # It plays to within the last two seconds it holds, and the stream loaded anew starts where
+    # the picture stopped: nothing played twice.
+    assert out["ran"] >= 8 and out["from"] == out["stopped"]
+
+
+def test_plex_failing_every_segment_is_tried_again_for_three_minutes_before_the_error() -> None:
+    out = _run("plexDownLong")
+    assert out["words"] and all(w.startswith("Plex stopped sending the picture") for w in out["words"])
+    assert "Try again" not in out["said"]["minute"] and "Try again" not in out["said"]["late"]
+    assert out["ended"]
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])

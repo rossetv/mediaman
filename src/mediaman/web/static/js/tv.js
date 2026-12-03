@@ -1286,6 +1286,13 @@
   video.addEventListener('loadedmetadata', placeCues);
 
   /* Whether the video holds nothing past where it stands: what froze it is what has not come. */
+  /* Whether the browser holds more of the film past where it stands. */
+  function ahead() {
+    var held = video.buffered, at = video.currentTime;
+    if (!held || typeof held.length !== 'number') return false;
+    for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return true;
+    return false;
+  }
   function starved() {
     var held = video.buffered, at = video.currentTime;
     if (!held || typeof held.length !== 'number') return false;
@@ -1294,6 +1301,7 @@
   }
 
   function unload() {
+    heldOut = false;
     landed();
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = false;
@@ -1536,15 +1544,20 @@
   var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
   var cutAt = 0;             // when Plex stopped sending a film that had played, through its starts again by itself
   var cutSeen = 0;           // when such a film's stream stopped, till a poll sent since says mediaman answers
+  var heldOut = false;       // a stream that stopped coming, played on to the end of what the TV holds of it
   function broke(decoded) {
     if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
+    // What it holds yet is played first, while it plays: the break is taken where that runs out.
+    if (!decoded && ready && wanted && !stalled && ahead()) { heldOut = true; return; }
+    heldOut = false;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
     netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
     // Plex's, once a poll sent since then is answered: with mediaman out of reach, it is not.
     if (netBroke && !cutAt && !cutSeen && !away && begunOf === play.play_id) { cutSeen = now(); tell(); }
-    if (breaks > 2 && netBroke && (tries < 2 || waitWhy)) {
+    // Plex's, it is tried again till the wait for it is given up on.
+    if (breaks > 2 && netBroke && (tries < 2 || waitWhy || cutAt)) {
       tries += 1;
       place = from;
       movedAt = now();
@@ -1566,7 +1579,7 @@
     there = false;
     stalled = true;
     reloadDue = true;
-    // What it holds yet is not played on behind the wait's still: it starts again from here.
+    // Whatever it holds past here is not played on behind the wait's still: it starts again from here.
     try { video.pause(); } catch (e) { /* Nothing plays. */ }
     falteredAt = now();
     show();
@@ -1678,6 +1691,7 @@
       tell();
       show();
     }
+    if (heldOut && loaded && (stalled || !ahead())) broke(false);
     if (loaded && overAt === null && !broken && !reloadDue) {
       var time = video.currentTime;
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
