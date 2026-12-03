@@ -3127,8 +3127,14 @@
         return;
       }
       var said = err && err.data && err.data.seasons;
-      tookSeasons(c, numbers, said, err && err.status === 0 ? 'No answer came.' : MM.api.messageOf(err, 'That didn’t work.'), false, refusedOutright(err));
+      tookSeasons(c, numbers, said, err && err.status === 0 ? 'No answer came.' : failedAsking(err), false, refusedOutright(err));
     });
+  }
+
+  /* Why seasons were not asked for: a viewer is not told which service failed. */
+  function failedAsking(err) {
+    var plain = core.viewerRefusal(err);
+    return plain ? 'Couldn’t add those. ' + plain : MM.api.messageOf(err, 'That didn’t work.');
   }
 
   /* The Arr refused the request itself: asking the same again would be refused again. */
@@ -3367,10 +3373,8 @@
         askAgain(c).then(function () { redrawActions(ref); }).catch(function () {});
         return;
       }
-      // A viewer is not told which service failed, only that it can be tried again.
-      var why = err && err.status === 0 ? 'No answer came.'
-        : !isAdmin && err && err.status >= 500 ? 'Try again later.'
-        : MM.api.messageOf(err, 'Something went wrong.');
+      // A viewer is not told which service failed.
+      var why = err && err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
       k.error = 'Couldn’t add ' + title + '. ' + why;
       // The Arr refused the request itself: the same press would be refused again.
       k.errorFinal = refusedOutright(err);
