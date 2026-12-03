@@ -963,6 +963,9 @@ def test_playing_over_a_film_of_someone_the_tv_is_shared_with_asks_by_name() -> 
     out = _run("takeNamed")
     assert "maren is watching Dune" in out["said"] and "Their place is kept" in out["said"]
     assert (out["take"], out["primary"]) == ("Play mine instead", True)
+    # Those who watch it together are named as one.
+    assert "maren and tobias are watching Dune" in _run("takeNamed", "tobias")["said"]
+    assert "maren and 2 others are watching Dune" in _run("takeNamed", "tobias,ines")["said"]
 
 
 def test_a_phone_sent_on_to_a_page_closes_the_remote_with_motion_and_goes_there() -> None:
@@ -1698,8 +1701,8 @@ def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
 
 # ── whom it is watched with ──
 
-_ASK = {"text": "Watching with someone?", "chips": [["wil", "false", "/a/wil.png"]], "acts": []}
-_TICKED = {"text": "Watching with", "chips": [["wil", "true", "/a/wil.png"]], "acts": []}
+_ASK = {"text": "Watching with someone?", "chips": [["wil", "false", "/a/wil.png"]]}
+_TICKED = {"text": "Watching with", "chips": [["wil", "true", "/a/wil.png"]]}
 _NOBODY = {"label": "Who’s watching", "open": "false", "on": False, "face": None}
 _WITH_WIL = {
     "label": "Watching with wil, change",
@@ -1747,40 +1750,6 @@ def test_a_press_ticks_at_once_tells_the_server_once_and_the_line_then_goes() ->
     assert out["whoAfter"] == _WITH_WIL
 
 
-@pytest.mark.parametrize(
-    ("answer", "sent", "toasts"),
-    [("yes", 2, ["Marked your earlier episodes as watched for wil."]), ("no", 1, [])],
-)
-def test_their_earlier_episodes_are_offered_after_the_tick_and_copied_only_on_a_yes(
-    answer: str, sent: int, toasts: list[str]
-) -> None:
-    out = _together("offer", answer)
-    assert out["ticked"] == _TICKED
-    assert out["offer"] == {
-        "text": "Copy your earlier episodes to wil?",
-        "chips": [],
-        "acts": ["Copy", "No"],
-    }
-    # A key held down on the button the offer took the place of copies nothing.
-    assert out["tooSoon"] == 1
-    assert out["after"] == _TICKED
-    assert out["sent"][0] == _TIE
-    assert len(out["sent"]) == sent
-    if sent == 2:
-        assert out["sent"][1] == ["/api/tvs/7/together/copy", {"play_id": "p1", "person": "wil"}]
-    # What the other had seen of them is not said.
-    assert out["toasts"] == toasts
-
-
-def test_an_offer_left_alone_goes_with_the_line_and_copies_nothing() -> None:
-    assert _together("offerLeft") == {
-        "offered": True,
-        "row": None,
-        "sent": 1,
-        "sub": _EPISODE + " · with wil",
-    }
-
-
 def test_a_title_watched_together_before_is_asked_ticked_and_a_press_unticks_it() -> None:
     out = _together("sticky")
     assert out["row"] == _TICKED
@@ -1795,14 +1764,13 @@ def test_a_title_watched_together_before_is_asked_ticked_and_a_press_unticks_it(
 def test_anothers_play_asks_whether_they_watch_too_and_they_join_only_themselves() -> None:
     out = _together("join")
     assert out["row"] == {
-        "text": "wil is playing this. Watching too?",
+        "text": "wil is playing this. You too?",
         "chips": [["Me too", "false", "/a/nat.png"]],
-        "acts": [],
     }
     assert out["sub"] == _EPISODE + " · wil’s"
     assert out["sent"] == [[_TIE[0], {"play_id": "p1", "person": "nat", "on": True}]]
     assert out["joined"] == _TICKED
-    assert out["subAfter"] == _EPISODE + " · wil’s, with you"
+    assert out["subAfter"] == _EPISODE + " · with wil"
     assert out["whoAfter"] == {**_WITH_WIL, "open": "true"}
 
 
@@ -1816,7 +1784,7 @@ def test_a_play_they_watch_too_already_is_not_asked_of_them_again() -> None:
     assert _together("joined") == {
         "row": None,
         "who": _WITH_WIL,
-        "sub": _EPISODE + " · wil’s, with you",
+        "sub": _EPISODE + " · with wil",
     }
 
 
@@ -1866,5 +1834,38 @@ def test_several_people_stay_on_one_line_and_are_named_as_a_group() -> None:
     assert out["two"] == _EPISODE + " · with wil and sof"
 
 
-def test_the_offer_takes_the_lines_place_with_a_rise_and_without_one_under_reduced_motion() -> None:
-    assert _together("still") == {"offer": ["Copy", "No"], "swap": False, "movesSwap": True}
+def test_what_a_change_of_the_lines_words_moves_glides_there_and_cuts_with_less_motion() -> None:
+    out = _together("glide")
+    # "Watching with someone?" became "Watching with": nine letters shorter, each side its own way.
+    assert out["moves"] == [
+        ["words", "translateX(-45px)", "none", 250],
+        ["button", "translateX(45px)", "none", 250],
+    ]
+    assert out["still"] == []
+
+
+def test_a_play_several_watch_is_named_as_theirs_together_and_joined_as_one() -> None:
+    out = _together("group")
+    asked = "wil and sof are playing this. You too?"
+    assert out["row"] == {"text": asked, "chips": [["Me too", "false", "/a/nat.png"]]}
+    assert out["sub"] == _EPISODE + " · wil and sof’s"
+    assert out["chip"] == "wil and sof’s · "
+    assert out["who"] == {**_NOBODY, "open": "true"}
+    # Having joined, it is watched with them all, and is no longer said to be theirs.
+    joined = {"text": "Watching with", "chips": [["wil and sof", "true", "/a/wil.png"]]}
+    assert out["joined"] == joined
+    assert out["subAfter"] == _EPISODE + " · with wil and sof"
+    assert out["chipAfter"] == ""
+    assert out["whoAfter"] == {
+        "label": "Watching with wil and sof, change",
+        "open": "true",
+        "on": True,
+        "face": "/a/wil.png",
+    }
+    assert out["bar"] == "With wil and sof · on Living room"
+    # More than two are its person and how many others.
+    assert out["three"] == [
+        "wil and 2 others are playing this. You too?",
+        _EPISODE + " · wil and 2 others’",
+    ]
+    assert out["barApart"] == "wil and 2 others’ · on Living room"

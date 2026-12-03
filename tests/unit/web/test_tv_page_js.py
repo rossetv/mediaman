@@ -147,6 +147,40 @@ def test_the_tv_names_and_shows_who_started_the_film_not_whose_tv_it_is() -> Non
     assert "Glass Orchard" in out["nameless"] and "starting it" not in out["nameless"]
 
 
+def test_a_film_several_watch_together_is_theirs_as_one_on_the_tv() -> None:
+    out = _run("watchedBy")
+    him, her = "/static/avatars/avatar-03.svg", "/static/avatars/avatar-05.svg"
+    assert "tobias and maren are starting it" in out["two"]["says"]
+    assert out["two"]["pictures"] == [him, her]
+    assert "tobias and 3 others are starting it" in out["four"]["says"]
+    # Over the picture: their faces, then their names; one who watches alone is not named there.
+    faces = [re.search(r'data-l="(.)"', face).group(1) for face in out["line"].split("</span>")[:2]]
+    assert faces == ["T", "M"] and out["line"].endswith("tobias and maren</div>")
+    assert out["alone"] is None
+    assert out["later"].endswith("tobias and 2 others</div>")
+    # Who paused it is one of them, named alone, and the film stays theirs.
+    assert out["paused"]["line"] == out["line"]
+    assert out["paused"]["by"].endswith("maren</span>")
+
+
+def test_faces_of_those_who_watch_together_stand_over_one_another_on_the_tv() -> None:
+    assert style(".who .av--s + .av--s", "tv.css")["margin-left"].startswith("-")
+    assert style(".ov .wg .av--s + .av--s", "tv.css")["margin-left"].startswith("-")
+    line = style(".ov .wg", "tv.css")
+    assert (line["white-space"], line["text-overflow"]) == ("nowrap", "ellipsis")
+
+
+def test_one_who_joins_what_plays_is_said_on_the_tv_once_as_it_happens() -> None:
+    assert _run("watchingToo") == [
+        "",
+        "<b>ines &#60;i&#62;</b> is watching too",
+        "",
+        "",
+        "<b>maren</b> and 2 others are watching too",
+        "",
+    ]
+
+
 def test_a_tv_left_open_through_an_update_loads_it_once_nothing_plays_and_once_only() -> None:
     out = _run("renewed")
     assert (out["playing"], out["idle"], out["kept"]) == (0, 1, "bbb")

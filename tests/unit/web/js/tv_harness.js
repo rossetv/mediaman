@@ -1087,9 +1087,11 @@ Object.assign(APP, {
     out.plays = t.bodies('play');
     return out;
   },
-  async titleBusy(choice) {
+  async titleBusy(how) {
+    // The button pressed, then, after a bar, whoever watches it with bob.
+    const [choice, together] = how.split('|');
     const t = await titled(MOVIE());
-    t.answers.play = (call) => (call.body.confirm ? { ok: true, id: 2 } : [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune' }]);
+    t.answers.play = (call) => (call.body.confirm ? { ok: true, id: 2 } : [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune', together: together ? together.split(',') : [] }]);
     t.hit('Resume');
     await t.step(20);
     const asked = t.dialog();
@@ -2260,6 +2262,58 @@ const scenarios = {
     u.run();
     await u.step(300);
     return { says: t.says(), pictures: t.pictures().map((p) => p.src), nameless: u.says() };
+  },
+  // A film several watch together is theirs as one: as it starts, and over its picture.
+  async watchedBy() {
+    const faces = { tobias: '/static/avatars/avatar-03.svg', maren: '/static/avatars/avatar-05.svg' };
+    const started = async (together) => {
+      const t = tv({ kept: 'old' });
+      t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines', 'ola'], avatars: faces, play: film({ by: 'tobias', together }) });
+      t.run();
+      await t.step(300);
+      return { says: t.says(), pictures: t.pictures().map((p) => p.src) };
+    };
+    const line = (t) => (t.html().match(/<div class="who wg">.*?<\/div>/) || [null])[0];
+    const over = async (together) => {
+      const t = await playing({ by: 'tobias', together });
+      t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines'], avatars: faces, play: t.now });
+      await t.step(2500);
+      return t;
+    };
+    const two = await over(['maren']);
+    const out = { two: await started(['maren']), four: await started(['maren', 'ines', 'ola']), line: line(two), alone: line(await over([])) };
+    // Whoever joins while it plays is named with the rest, and whoever pauses it is still named alone.
+    const later = await over([]);
+    later.now = film({ ...later.now, together: ['maren', 'ines'] });
+    await later.step(2500);
+    out.later = line(later);
+    two.video.fire('pause');
+    two.now = film({ ...two.now, state: 'paused', paused_by: 'maren' });
+    await two.step(2500);
+    out.paused = { line: line(two), by: (two.html().match(/<span class="by">.*?<\/span>[^<]*<\/span>/) || [null])[0] };
+    return out;
+  },
+  // Someone says on their phone that they watch what plays too: the TV says so once, as it happens.
+  async watchingToo() {
+    const t = app().run();
+    await t.step(50);
+    const toast = t.appDoc.getElementById('tvx-toast');
+    const said = [];
+    const next = async (more) => {
+      t.now = film({ by: 'tobias', via: 'tv', ...more });
+      toast.innerHTML = '';
+      await t.step(2200);
+      said.push(toast.innerHTML);
+    };
+    // One watched together from the start is not news.
+    await next({ together: ['maren'] });
+    await next({ together: ['maren', 'ines <i>'] });
+    await next({ together: ['maren', 'ines <i>'] });
+    await next({ together: [] });
+    await next({ together: ['maren', 'ines', 'ola'] });
+    // Another play, though the same people watch it, is not news either.
+    await next({ play_id: 'p2', together: ['maren', 'ines', 'ola', 'ada'] });
+    return said;
   },
   // mediaman was updated while the page was open: it loads itself anew once nothing plays, and
   // once only for a version, should what loads be the page as it was.

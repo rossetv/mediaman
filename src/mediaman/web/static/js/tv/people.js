@@ -386,6 +386,18 @@
     paintMe();
   }));
 
+  /* Someone says on their phone that they watch what plays too: the TV says so as it happens, for
+     the film's own screen names them only while its controls show. */
+  var playSeen = null;
+  window.MMTV.onPoll(TV.safe(function (got) {
+    var was = playSeen;
+    var now = playSeen = got && got.play ? { id: got.play.play_id, people: got.play.together || [] } : null;
+    if (!was || !now || was.id !== now.id) return;
+    var came = now.people.filter(function (n) { return was.people.indexOf(n) === -1; });
+    if (!came.length) return;
+    TV.toast(TV.namesOf(came.map(function (n) { return '<b>' + TV.esc(n) + '</b>'; })) + (came.length > 1 ? ' are' : ' is') + ' watching too', true);
+  }));
+
   window.MMTV.onPlayStart(function () { if (!opened) played = true; });
 
   TV.people = {

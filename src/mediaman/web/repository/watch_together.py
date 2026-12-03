@@ -1,24 +1,17 @@
 """Repository functions for the titles people watch together.
 
 Two people are tied for one title, a show or a movie, and only while both are paired with one TV
-does the tie do anything: a play of the title on that TV saves its place for each of them. Nothing
-here reads one person's progress for another, except `copy_seen`, which gives a person's own
-progress away.
+does the tie do anything: a play of the title on that TV saves its place for each of them, from
+then on. Nothing here reads or writes anyone's progress: what either saw before stays their own.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
 from datetime import datetime
 
 from mediaman.db import write_transaction
-from mediaman.web.repository.watch_progress import (
-    MarkTarget,
-    _utc_iso,
-    mark_watched,
-    show_progress,
-)
+from mediaman.web.repository.watch_progress import _utc_iso
 
 _PAIRED = "tvs.kind = 'page'"
 
@@ -115,43 +108,3 @@ def shared_titles(conn: sqlite3.Connection, username: str) -> dict[str, list[tup
     for row in rows:
         found.setdefault(row[0], []).append((row[1], row[2]))
     return found
-
-
-def _seen_before(
-    conn: sqlite3.Connection, username: str, show_key: str, but: str
-) -> list[MarkTarget]:
-    """The episodes of the show *username* has seen, but for the one *but*, as marks of them."""
-    return [
-        MarkTarget(p.rating_key, p.media_item_id or "", show_key, p.duration_s)
-        for p in show_progress(conn, username, show_key).values()
-        if p.seen and p.rating_key != but and p.media_item_id
-    ]
-
-
-def has_seen_before(conn: sqlite3.Connection, username: str, show_key: str, but: str) -> bool:
-    """Whether *username* has seen an episode of the show other than *but*.
-
-    It asks nothing of whoever they would give them to: what that person has seen is not the
-    giver's to learn.
-    """
-    return bool(_seen_before(conn, username, show_key, but))
-
-
-def copy_seen(
-    conn: sqlite3.Connection,
-    giver: str,
-    taker: str,
-    show_key: str,
-    but: str,
-    now: datetime,
-) -> int:
-    """Mark for *taker* the episodes of the show *giver* has seen, but for the one *but*; how many
-    the giver gave, whatever the taker had seen of them.
-
-    They are marks and not plays, so nothing counts as the taker's watch, and an episode the taker
-    has seen, or is part way through, keeps its place.
-    """
-    targets: Sequence[MarkTarget] = _seen_before(conn, giver, show_key, but)
-    if targets:
-        mark_watched(conn, taker, targets, now)
-    return len(targets)
