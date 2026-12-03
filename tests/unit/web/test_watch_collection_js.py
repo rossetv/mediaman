@@ -160,7 +160,7 @@ def test_at_the_limit_the_rest_is_not_asked_for_until_tried_again() -> None:
 def test_a_repeat_of_one_films_request_does_not_stop_the_rest() -> None:
     out = _run("duplicate")
     assert out["ids"] == [2, 3]
-    assert "Duplicate request" in out["row"]
+    assert "just sent" in out["row"]
 
 
 def test_closing_while_films_are_added_lets_them_go_on_and_opening_shows_them() -> None:
