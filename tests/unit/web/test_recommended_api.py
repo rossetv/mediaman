@@ -5,6 +5,7 @@ Covers share-token minting and related guards.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -547,3 +548,29 @@ class TestDownloadSeasonsOfARecommendation:
 
         assert resp.status_code == 200
         radarr.add_movie.assert_called_once_with(136315, "Severance")
+
+
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("radarr", "There’s no TMDB id for this film."),
+        ("sonarr", "There’s no TMDB id for this show."),
+    ],
+)
+def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str, said: str) -> None:
+    from types import SimpleNamespace
+
+    from mediaman.web.routes.recommended import api
+
+    add = getattr(api, f"_add_rec_to_{kind}")
+    with patch.object(api, f"build_{kind}_from_db", return_value=MagicMock()):
+        resp = add(
+            MagicMock(),
+            notify_email=None,
+            actor="admin",
+            row=SimpleNamespace(tmdb_id=None, title="X"),
+            mark=lambda: None,
+            secret_key="k",
+            picks=None,
+        )
+    assert json.loads(resp.body)["error"] == said
