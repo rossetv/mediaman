@@ -228,10 +228,10 @@
       listenForUndo();
     }
     // At most three at once, two on a phone, and never a stack taller than the
-    // host's height budget. The new toast always stays. Plain toasts go first,
-    // then older errors, and only then (on a phone, short of room) the oldest with an action;
-    // on a phone the newest error stays, and a plain toast
-    // with no plain one before it gives way rather than an action.
+    // host's height budget. Plain toasts go first, then older errors, and only
+    // then the oldest Undo. A new Undo or error always stays; a plain one with
+    // no plain toast before it gives way itself rather than an Undo. On a phone
+    // the newest error on screen is kept.
     var phone = window.matchMedia('(max-width: 600px), (max-height: 420px)').matches;
     var most = phone ? 2 : 3;
     var live = function () {
@@ -255,11 +255,11 @@
       tellShortcut();
       var kids = others();
       while (kids.length > 0 && (live().length > most || overBudget())) {
-        var crowded = phone && live().length > most;
+        var crowded = live().length > most;
         var unfocused = function (c) { return !c.contains(document.activeElement); };
         // On a phone the newest error on screen is kept, so it is never lost unseen.
         var errors = kids.filter(function (c) { return is(c, 'ui-toast--error'); });
-        var kept = crowded && !is(node, 'ui-toast--error') ? errors[errors.length - 1] : null;
+        var kept = phone && crowded && !is(node, 'ui-toast--error') ? errors[errors.length - 1] : null;
         var spare = kids.filter(function (c) { return c !== kept; });
         var victim =
           spare.filter(function (c) { return !is(c, 'ui-toast--error') && !is(c, 'ui-toast--action'); })[0] ||

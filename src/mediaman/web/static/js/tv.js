@@ -34,6 +34,8 @@
   var PILL_OUT_MS = 600;     // as long as tv.css's fade of the wait's pill
   var CUT_GAP_MS = 5000;     // a film Plex stopped sending is started again at once, then this later, then twice as long,
   var CUT_GAP_MAX_MS = 30000; // up to this: well inside mediaman's limit on what a TV asks
+  var LONG_HOLD_S = 2;       // played this long, a film back from a long wait for Plex shows under its pill
+  var holdOver = false;      // OK pressed as it plays within that hold: it shows at once
   var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
   var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
@@ -507,7 +509,8 @@
     var sentAt = polledAt;
     send('poll', token, data, 10000, function (status, got, retry) {
       polling = false;
-      if (status === 200 && cutSeen && sentAt >= cutSeen) { cutAt = cutSeen; cutSeen = 0; }
+      // Answered by the run of mediaman the stream broke under: a new run is a restart, not Plex.
+      if (status === 200 && cutSeen && sentAt >= cutSeen) { if (got.boot === boot) cutAt = cutSeen; cutSeen = 0; }
       else if (status !== 200 && status !== 429) cutAt = cutSeen = 0;
       if (mine !== loop || !token) { if (token) pollSoon(1000); return; }
       if (status === 404 && got.error === 'not_found') { heard(); refused(); return; }
@@ -1547,6 +1550,7 @@
      what came. */
   var netBroke = false;      // whether every break counted was of the stream's coming
   var begunOf = null;        // the play whose picture has played
+  var begunKey = null;       // and its title
   var waitAsk = null;        // the play asked to start again as it waited, till the server answers
   var waitWhy = '';          // what kept it from starting again, while it tries again by itself
   var cutOffOf = null;       // the play given up on as its stream stopped coming, not for its picture
@@ -1567,13 +1571,13 @@
     breaks += 1;
     // Plex's, once a poll sent since then is answered: with mediaman out of reach, it is not.
     if (netBroke && !cutAt && !cutSeen && !away && begunOf === play.play_id) { cutSeen = now(); tell(); }
-    // Plex's, it is tried again till the wait for it is given up on, each try further apart.
-    if (breaks > 2 && netBroke && cutAt) {
+    // Plex's, each break has it tried again, further apart each time, till the wait is given up on.
+    if (netBroke && cutAt) {
       if (againTimer) return;
       var id = play.play_id;
       var tryAgain = function () {
         againTimer = null;
-        if (!play || play.play_id !== id || broken || !cutAt) return;
+        if (!play || play.play_id !== id || broken || !cutAt || play.state === 'failed') return;
         cutTries += 1;
         cutAskedAt = movedAt = now();
         waitAsk = id;
@@ -1620,6 +1624,10 @@
   }
   function begun() {
     begunOf = play && play.play_id;
+    begunKey = play && play.rating_key;
+    // It plays again: no start again is waited for.
+    clearTimeout(againTimer);
+    againTimer = null;
     retriesOver();
     if (!ready) begunThere = false;
     triesAnew();
@@ -1714,6 +1722,8 @@
     // hls.js asks for a segment again for half a minute before it gives up, and each start again
     // by itself has three of those: past this long, the film is said to have stopped coming.
     if (cutAt && play && loaded === play.play_id && !broken && asked !== play.play_id && at - cutAt > CUT_MS) {
+      clearTimeout(againTimer);
+      againTimer = null;
       broken = true;
       cutOffOf = play.play_id;
       tell();
@@ -2506,12 +2516,17 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = WHY[play.error], title = STOPPED[play.error] || 'This can&rsquo;t play here';
+      var why = WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
       return page(middle(title, retrying() ? RETRYING : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
   var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start' };
+  /* Plex out of reach: a wait while the TV tries again by itself, then as the film went. */
+  function plexTitle() {
+    if (retrying()) return 'Waiting for Plex';
+    return begunKey === play.rating_key ? STOPPED.cut_off : STOPPED.not_coming;
+  }
 
   function faltering() { return now() - falteredAt >= NET_GRACE_MS; }
 
@@ -2625,7 +2640,9 @@
     clearTimeout(waitTimer);
     if (name === 'buf') {
       // A restart that plays shows its film, live and undimmed, under the pill: no still, no Stop.
-      if (cutAt && ready && !stalled) {
+      // The long wait's page, with its Stop, is held through a start again that plays a moment.
+      if (cutAt && ready && !stalled && !(waitLong && counted - countedAtLoad < LONG_HOLD_S && !holdOver)) {
+        holdOver = false;
         if (frame && frame.className === 'on') frame.className = '';
         if (waitLong) {
           waitLong = false;
@@ -2887,7 +2904,8 @@
     else if (what === 'r') { tries = cutTries = 0; if (cutAt) cutAt = now(); ask('again'); }
     else if (what === 's') ask('stop');
     else if (what === 'e') { if (!stopping) backToApp(true); }
-    else if (what === 'x') { if (mayLetGo()) letItGo(); }
+    // With the film moving again under the long wait's page, its Stop shows the film rather than stop it.
+    else if (what === 'x') { if (cutAt && ready && !stalled) { holdOver = true; show(); } else if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
     else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what, flat), true);
     else if (what === 't') openTracks();

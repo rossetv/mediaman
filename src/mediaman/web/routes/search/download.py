@@ -178,7 +178,9 @@ def _check_dedup(admin: str, body: _DownloadRequest) -> JSONResponse | None:
             seasons_token,
         )
         return respond_failure(
-            "Duplicate request — wait a moment before retrying", status=429, duplicate=True
+            "That request was just sent. Wait a moment before trying again.",
+            status=429,
+            duplicate=True,
         )
     return None
 
@@ -265,7 +267,7 @@ def _submit_movie(
 ) -> JSONResponse:
     radarr = build_radarr_from_db(conn, secret_key)
     if not radarr:
-        return respond_failure("Downloads aren’t set up for movies", status=503)
+        return respond_failure("Downloads aren’t set up for movies.", status=503)
     due = time.monotonic() + ASK_SECONDS
     try:
         with answer_within(ASK_SECONDS):
@@ -274,7 +276,8 @@ def _submit_movie(
             return respond_failure(f"'{body.title}' has already been added", status=409)
         if outcome == "bad_entry":
             return respond_failure(
-                "The download service has this movie, but not in a way that can be used", status=502
+                "The download service has this movie, but not in a way that can be used.",
+                status=502,
             )
     except (SafeHTTPError, _requests.RequestException, ValueError, ArrError) as exc:
         # Narrow exception list: SafeHTTPError covers Radarr's non-2xx
@@ -324,7 +327,7 @@ def _resolve_tvdb_id(
             return None, _not_answering("Sonarr")
         return None, respond_failure("Sonarr couldn’t look this show up.", status=502)
     if not lookup:
-        return None, respond_failure("The download service doesn’t know this show", status=404)
+        return None, respond_failure("The download service doesn’t know this show.", status=404)
     tvdb_id_raw = lookup.get("tvdbId")
     if not isinstance(tvdb_id_raw, int) or tvdb_id_raw <= 0:
         return None, respond_failure("There’s no TVDB id for this show.", status=422)
@@ -340,7 +343,7 @@ def _submit_tv(
 ) -> JSONResponse:
     sonarr = build_sonarr_from_db(conn, secret_key)
     if not sonarr:
-        return respond_failure("Downloads aren’t set up for shows", status=503)
+        return respond_failure("Downloads aren’t set up for shows.", status=503)
     due = time.monotonic() + ASK_SECONDS
 
     def ask_time() -> AbstractContextManager[None]:

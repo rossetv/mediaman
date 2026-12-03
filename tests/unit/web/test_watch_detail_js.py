@@ -767,8 +767,8 @@ def test_what_another_request_is_said_to_ask_for_is_said_no_longer_than_it_is_so
 
 def test_a_download_refused_season_by_season_says_so_of_each() -> None:
     assert _run("seasonsUnsure")["each"] == {
-        "said": "Season 1 is leaving.Try again",
-        "retry": True,
+        "said": "Season 1 is leaving.",
+        "retry": False,
         "top": None,
         "primary": "Already added",
         "toasts": 0,
@@ -779,7 +779,7 @@ def test_a_download_refused_season_by_season_says_so_of_each() -> None:
 def test_no_answer_is_told_from_one_that_says_nothing() -> None:
     again = "Try again"
     assert _run("seasonsUnsure")["worded"] == [
-        "No answer came." + again,
+        "Couldn’t add those. No answer came." + again,
         "Couldn’t add those." + again,
         "Couldn’t add those.",
     ]

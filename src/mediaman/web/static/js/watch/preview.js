@@ -934,6 +934,12 @@
     return a;
   }
 
+  /* An admin is told the server's reason for a refusal; a viewer is not. */
+  var seesReasons = (function () {
+    var node = document.getElementById('watch-page-data');
+    try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
+  })();
+
   /* Whether a film, or a show, can be downloaded here: Radarr gets the one, Sonarr the other. */
   var canDownload = (function () {
     var node = document.getElementById('watch-page-data');
@@ -1024,8 +1030,10 @@
       unkeep(p.card.ref);
       if (p.card.pick) unkeep(p.card.pick);
       var already = err && err.status === 409;
-      var why = core.viewerRefusal(err) || MM.api.messageOf(err, 'Try again.');
-      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '. ' + why, { variant: already ? 'info' : 'error' });
+      // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
+      var final = err && err.status >= 400 && err.status < 500 && err.status !== 429;
+      var why = core.viewerRefusal(err) || (final && !seesReasons ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
+      core.toast(already ? MM.api.messageOf(err, d.title + ' has already been added.') : 'Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: already ? 'info' : 'error' });
       if (err && err.status === 409) d.download.state = 'queued';
     }).then(function () {
       p.sending = false;

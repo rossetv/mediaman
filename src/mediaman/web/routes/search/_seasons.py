@@ -75,7 +75,7 @@ class SeasonPicks(BaseModel):
 
 
 def no_season() -> JSONResponse:
-    return respond_failure("Pick at least one season", status=400)
+    return respond_failure("Pick at least one season.", status=400)
 
 
 def seasons_not_listed(exc: SeasonsNotListed, asked: Sequence[int]) -> JSONResponse:

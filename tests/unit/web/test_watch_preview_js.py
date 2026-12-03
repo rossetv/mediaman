@@ -217,6 +217,17 @@ def test_a_viewer_is_told_a_failed_add_without_the_service_that_failed() -> None
     assert out["admin"] == ["Couldn’t add Salt. Radarr is full."]
 
 
+def test_a_final_refusal_of_a_preview_add_offers_no_try_again_and_names_no_service() -> None:
+    out = _run("downloadFails4xx")
+    assert out["viewer bare"] == ["Couldn’t add Salt. It can’t be added right now."]
+    assert out["viewer named"] == ["Couldn’t add Salt. It can’t be added right now."]
+    assert out["admin bare"] == ["Couldn’t add Salt."]
+    assert out["admin named"] == ["Couldn’t add Salt. The download service doesn’t know this show."]
+    assert out["viewer again"] == [
+        "Couldn’t add Salt. That request was just sent. Wait a moment before trying again."
+    ]
+
+
 def test_one_season_downloads_from_here_and_a_choice_of_seasons_opens_the_detail() -> None:
     out = _run("downloadShow")
     assert out["one"][0][1]["search_seasons"] == [2]

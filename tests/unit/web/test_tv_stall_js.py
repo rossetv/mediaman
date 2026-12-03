@@ -42,7 +42,9 @@ def test_a_wait_with_plex_out_of_reach_says_so_and_goes_on_trying_until_it_start
     out = _run("waitFails", "down")
     assert out["down"].startswith("mediaman couldn’t reach Plex")
     assert "Trying again by itself" in out["down"]
-    assert (out["again"], out["back"]) == (2, 3)
+    # Asked again at each break, no sooner than the spacing allows: three by the first check,
+    # and once more, which is answered, after the next 45 s without a picture.
+    assert (out["again"], out["back"]) == (3, 4)
     assert "error" not in out["reports"] and out["src"]
     assert out["says"].startswith("Plex stopped sending the picture")
 
@@ -122,6 +124,13 @@ def test_a_restart_that_plays_on_shows_its_film_under_the_pill_till_it_has_playe
     assert out["after"] == {"at": 7960, "pill": "nw", "frame": ""}
 
 
+@pytest.mark.parametrize("after", ["500", "1500"])
+def test_ok_as_a_film_starts_moving_under_the_long_wait_s_page_does_not_stop_it(after) -> None:
+    out = _run("cutLongRecovers", after)
+    assert out["long"]
+    assert "stop" not in out["asks"] and out["src"] and not out["paused"]
+
+
 def test_ok_as_a_film_comes_back_from_a_long_wait_for_plex_does_not_stop_it() -> None:
     out = _run("cutLongRecovers")
     assert out["long"]
@@ -160,6 +169,32 @@ def test_a_film_stopped_while_plex_is_waited_for_tells_mediaman_where_it_got_to(
     assert out["long"] and ["paused", out["at"]] in out["told"]
     # Told once its stop is answered, so that a title beneath shows Resume at that place.
     assert out["ended"] == [1]
+
+
+@pytest.mark.parametrize(
+    ("how", "over"), [("played", "This stopped coming"), ("never", "This didn&rsquo;t start")]
+)
+def test_plex_out_of_reach_reads_as_a_wait_for_plex_and_ends_as_the_film_went(how, over) -> None:
+    out = _run("plexUnreachable", how)
+    # Not the title of a TV that cannot open the picture, beside words that it is trying again.
+    assert out["trying"].startswith("mediaman Waiting for Plex") and "by itself" in out["trying"]
+    assert "play here" not in out["over"] and over in out["over"]
+
+
+def test_the_long_wait_s_page_holds_through_a_start_again_that_plays_a_second() -> None:
+    out = _run("longBlip")
+    assert out["before"] and out["gone"] == 0
+
+
+def test_a_film_broken_by_mediaman_restarting_is_never_said_to_be_plex() -> None:
+    out = _run("restartBlip")
+    assert not any("Plex" in said for said in out["said"])
+
+
+def test_once_plex_is_waited_for_each_break_asks_for_the_film_again() -> None:
+    out = _run("slowBreaks")
+    # A break of hls.js comes after half a minute of its own retries: each is enough, not three.
+    assert out["asked"][:3] == [30, 60, 90]
 
 
 @pytest.mark.parametrize("when", ["shown", "frozen"])

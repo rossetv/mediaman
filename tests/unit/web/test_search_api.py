@@ -1216,7 +1216,7 @@ class TestDownloadEndpoint:
             json={"media_type": "tv", "tmdb_id": 12345, "title": "BB", "monitored_seasons": []},
         )
         assert resp.status_code == 400
-        assert resp.json()["error"] == "Pick at least one season"
+        assert resp.json()["error"] == "Pick at least one season."
         sonarr.add_series.assert_not_called()
         sonarr.add_series_with_seasons.assert_not_called()
 
