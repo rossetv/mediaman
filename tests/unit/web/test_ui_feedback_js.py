@@ -115,10 +115,11 @@ def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_o
         "phone": ["b", "c"],
         "phoneUndo": ["2 Undo", "3 Undo"],
         "undoStays": ["1 Undo", "b"],
-        # an error goes last: the oldest Undo is dropped before it, and plain ones before that
-        "errorStays": ["Error", "2 Undo"],
+        # plain ones go first, then an error: an Undo is dropped last, and never before its time
+        "errorStays": ["1 Undo", "2 Undo"],
+        "undoOverError": ["1 Undo", "Error"],
         "errorLast": ["Error", "b"],
-        "errorOverUndo": ["Error", "a"],
+        "errorOverUndo": ["1 Undo", "a"],
     }
 
 
