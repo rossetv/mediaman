@@ -102,7 +102,7 @@
 {# Whom the person watches a title with, on its Continue watching poster: the first one's picture
    and their name. #}
 {% macro with_badge(together) -%}
-<span class="watch-card__with" title="{{ together.long }}"><img src="{{ together.avatar }}" alt="" loading="lazy" decoding="async"><span class="watch-card__with-name">{{ together.short }}</span></span>
+<span class="watch-card__with" title="{{ together.long }}"><img src="{{ together.avatar }}" alt="" loading="lazy" decoding="async"><span class="watch-card__with-name">With {{ together.names[0] }}</span>{% if together.names|length > 1 %}<span class="watch-card__with-more">+{{ together.names|length - 1 }}</span>{% endif %}</span>
 {%- endmacro %}
 
 {# A level's thumb, as ratings.js draws it. *on*: the person's own. *cuts*: a namespace(n=0) of

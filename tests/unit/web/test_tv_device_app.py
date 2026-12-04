@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.core.time import now_utc
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.rate_limit import RateLimiter
@@ -23,7 +24,7 @@ from mediaman.web.auth import tv_viewer
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.middleware.csrf import _csrf_route_is_exempt
 from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES
-from mediaman.web.repository import track_choices
+from mediaman.web.repository import track_choices, watch_progress, watch_together
 from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_app
@@ -282,6 +283,25 @@ def test_a_title_picked_on_the_tv_plays_as_the_chosen_person_and_is_logged(
         "SELECT COUNT(*) FROM audit_log WHERE action = 'sec:tv.app.play' AND actor = 'amy'"
     ).fetchone()
     assert logged == 1
+
+
+def test_a_title_picked_on_the_tv_asks_nobody_and_saves_for_whoever_watches_it_too(
+    tv, home, amy, bob, conn
+):
+    # From an earlier night: no phone is in a hand to ask, and none is needed.
+    (bob_id,) = conn.execute("SELECT id FROM admin_users WHERE username = 'bob'").fetchone()
+    assert watch_together.add(conn, home, "amy", bob_id, "101", now_utc())
+    tv.post("play", {"rating_key": "101"})
+    play = _tv_of(amy, home)["play"]
+    assert (play["asks"], play["together"]) == (False, ["bob"])
+    tv.poll("playing", 70, 70)
+    _command(amy, home, "stop")
+    places = {name: row.position_s for name in ("amy", "bob") for row in [_progress(conn, name)]}
+    assert places == {"amy": 70, "bob": 70}
+
+
+def _progress(conn, name):
+    return watch_progress.get_progress(conn, name, ["101"])["101"]
 
 
 def test_history_says_what_was_played_from_which_tv(tv, home, conn):

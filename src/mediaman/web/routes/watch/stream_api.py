@@ -84,6 +84,7 @@ from mediaman.web.repository.watch_progress import (
     CREDIT_SECONDS,
     WATCHED_FRACTION,
     get_progress,
+    is_watched,
     save_progress,
 )
 from mediaman.web.responses import respond_err, respond_ok
@@ -1014,13 +1015,23 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
 
 
 def save_for_other(
-    stream: StreamInfo, username: str, position_s: float, played_s: float, *, joining: bool = False
+    stream: StreamInfo,
+    username: str,
+    position_s: float,
+    played_s: float,
+    *,
+    joining: bool = False,
+    again: bool = False,
 ) -> None:
     """Save where *stream*, another person's, is as *username*'s place too: they watch it together.
 
     *stream* is as it was before its own person's place was saved. *joining*: they watch it from
     now, so where it is becomes their place though nothing has played since. Their own stream of
     the title, should they have one, is left as it is.
+
+    What they have finished stays finished: its person may play it again alone at the TV, and that
+    is not theirs to take back. *again*: they were said to watch this very play, so they are there
+    and it is theirs to watch again.
     """
     info = stream.info
     conn = get_db()
@@ -1036,6 +1047,13 @@ def save_for_other(
             and abs(position_s - last) < _SAME_PLACE_SECONDS
         )
         if still or abs(position_s - row.position_s) < _SAME_PLACE_SECONDS:
+            return
+        here = joining or again
+        if (
+            row.watched
+            and not here
+            and not is_watched(position_s, info.get("duration_s") or 0, info.get("credits_s"))
+        ):
             return
     save_progress(
         conn,

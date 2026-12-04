@@ -896,7 +896,7 @@ def _continue_watching(
 
 def watched_with(conn: sqlite3.Connection, username: str) -> dict[str, dict[str, Any]]:
     """Whom *username* watches each title with, as Continue watching says it, by the title's key:
-    their names, the words for a poster and for a line, and the first one's picture."""
+    their names, the words for a line, and the first one's picture."""
     shared = together.shared_titles(conn, username)
     if not shared:
         return {}
@@ -904,11 +904,9 @@ def watched_with(conn: sqlite3.Connection, username: str) -> dict[str, dict[str,
     said: dict[str, dict[str, Any]] = {}
     for key, people in shared.items():
         names = [name for _, name in people]
-        short, long = with_words(names)
         said[key] = {
             "names": names,
-            "short": short,
-            "long": long,
+            "long": with_words(names)[1],
             "avatar": pictures[people[0][0]],
         }
     return said

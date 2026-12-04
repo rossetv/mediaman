@@ -542,7 +542,6 @@ class TestWatchRows:
         show, film = _rows(ctx)["Continue watching"]
         assert show["together"] == {
             "names": ["cian"],
-            "short": "With cian",
             "long": "With cian",
             "avatar": show["together"]["avatar"],
         }
@@ -561,7 +560,7 @@ class TestWatchRows:
             conn.execute("INSERT INTO watch_together VALUES ('100', ?, ?, '2026')", (aoife, cian))
 
         [card] = _rows(get("/").json())["Continue watching"]
-        assert card["together"]["short"] == "With cian"
+        assert card["together"]["long"] == "With cian"
 
         with conn:
             conn.execute("DELETE FROM tv_people WHERE user_id = ?", (cian,))
@@ -570,13 +569,13 @@ class TestWatchRows:
         assert ctx["banner"]["together"] is None
 
     @pytest.mark.parametrize(
-        ("others", "short", "long"),
+        ("others", "long"),
         [
-            (["bran"], "With bran +1", "With bran and cian"),
-            (["bran", "dara"], "With bran +2", "With bran and 2 others"),
+            (["bran"], "With bran and cian"),
+            (["bran", "dara"], "With bran and 2 others"),
         ],
     )
-    def test_several_watched_with_are_named_briefly(self, get, conn, others, short, long):
+    def test_several_watched_with_are_named_briefly(self, get, conn, others, long):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
         for name in others:
             insert_admin_user(conn, username=name, role="viewer")
@@ -589,7 +588,7 @@ class TestWatchRows:
             )
 
         [card] = _rows(get("/").json())["Continue watching"]
-        assert (card["together"]["short"], card["together"]["long"]) == (short, long)
+        assert card["together"]["long"] == long
         assert card["together"]["names"] == sorted(["cian", *others])
 
     def test_the_banner_stands_for_the_first_card_whichever_kind_it_is(self, get, conn):

@@ -122,6 +122,16 @@ def _utc_iso(now: datetime) -> str:
     return ensure_tz(now).astimezone(UTC).isoformat()
 
 
+def is_watched(position_s: float, duration_s: float, credits_s: float | None = None) -> bool:
+    """Whether a place this far into an item is past where it counts as watched: its final
+    credits, where they are known and come first, or the watched mark."""
+    duration = _finite(duration_s)
+    watched_from = WATCHED_FRACTION * duration
+    if credits_s is not None:
+        watched_from = min(watched_from, credits_s)
+    return duration > 0 and min(_finite(position_s), duration) >= watched_from
+
+
 def save_progress(
     conn: sqlite3.Connection,
     *,
@@ -150,10 +160,7 @@ def save_progress(
     position = _finite(position_s)
     if duration > 0:
         position = min(position, duration)
-    watched_from = WATCHED_FRACTION * duration
-    if credits_s is not None:
-        watched_from = min(watched_from, credits_s)
-    watched = duration > 0 and position >= watched_from
+    watched = is_watched(position, duration, credits_s)
     threshold = min(CREDIT_SECONDS, WATCHED_FRACTION * duration) if duration > 0 else CREDIT_SECONDS
     now_iso = _utc_iso(now)
     credited_at = now_iso if _finite(played_s) >= threshold else None

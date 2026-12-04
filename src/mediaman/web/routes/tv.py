@@ -465,7 +465,7 @@ def _share_place(left: Left, stream: StreamInfo, position_s: float) -> None:
     for _, name in together.partners_on_tv(conn, held.id, left.user, title):
         # rationale: one person's place that will not save must not lose the others'.
         try:
-            save_for_other(stream, name, position_s, left.played_s)
+            save_for_other(stream, name, position_s, left.played_s, again=name in left.joined)
         except sqlite3.Error:
             logger.warning("tv: could not save a place for someone watching too", exc_info=True)
 
@@ -2150,13 +2150,16 @@ def _watched_with(held: repo.Tv, play_id: str, person: str) -> tuple[Play, int] 
 
 
 def _give_place(play: Play, person: str) -> None:
-    """Save where *play* is as *person*'s place, who watches it from now."""
-    if play.stream_id is None:
+    """Save where *play* is as *person*'s place, who watches it from now.
+
+    Only where the TV itself has said it is: where it was asked to start, or to seek to and has not
+    yet, is a phone's word, and nobody's phone puts a place in another person's account.
+    """
+    if play.stream_id is None or not play.reported:
         return
     try:
         stream = get_stream_manager().peek(play.stream_id, play.user)
-        place = play.place_s if play.placed else play.start_s
-        save_for_other(stream, person, place, 0.0, joining=True)
+        save_for_other(stream, person, play.position_s, 0.0, joining=True)
     except StreamGone:
         return
     except sqlite3.Error:
@@ -2190,22 +2193,26 @@ def watch_together(
         return respond_err("not_yours", status=403)
     conn = get_db()
     title = _title_key(play.about, play.rating_key)
-    was = body.person in {
-        name for _, name in together.partners_on_tv(conn, tv_id, play.user, title)
-    }
     if body.on:
-        together.add(conn, tv_id, play.user, person_id, title, now_utc())
-        if not was:
+        changed = together.add(conn, tv_id, play.user, person_id, title, now_utc())
+        if changed:
+            get_players().joined(held.token_hash or "", play.id, body.person)
             _give_place(play, body.person)
     else:
-        together.remove(conn, tv_id, play.user, person_id, title)
-    if was != body.on:
+        changed = together.remove(conn, tv_id, play.user, person_id, title)
+    # Two who say the same at once change it once, and history says it once.
+    if changed:
         security_event(
             conn,
             event="tv.together" if body.on else "tv.together_ended",
             actor=username,
             ip=get_client_ip(request),
-            detail={"device": held.name, "user": body.person, "title": play.about.get("title")},
+            detail={
+                "device": held.name,
+                "user": body.person,
+                "with": play.user,
+                "title": play.about.get("title"),
+            },
         )
     return respond_ok({"tv": _shown(held)})
 

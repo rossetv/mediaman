@@ -263,7 +263,6 @@ def test_progress_and_watched_marks_follow_the_card() -> None:
 
 _TOGETHER = {
     "names": ["Nat <3"],
-    "short": "With Nat <3",
     "long": "With Nat <3",
     "avatar": "/api/avatar/2",
 }
@@ -298,9 +297,20 @@ def test_the_banner_says_with_whom_after_its_label_and_only_when_watched_togethe
     assert "watch-banner__with" not in _watch(banner={**banner, "together": None})
     html = re.sub(r">\s+<", "><", _watch(banner={**banner, "together": _TOGETHER}))
     assert (
-        '<span class="watch-banner__with"><span aria-hidden="true">·</span>'
-        '<img src="/api/avatar/2" alt="" decoding="async">With Nat &lt;3</span>'
+        '<span class="watch-banner__with">'
+        '<img src="/api/avatar/2" alt="" decoding="async"><span>With Nat &lt;3</span></span>'
     ) in html
+
+
+def test_a_card_watched_with_several_counts_the_rest_apart_from_the_first_ones_name() -> None:
+    several = {**_TOGETHER, "names": ["Nat <3", "Wil", "Sof"], "long": "With Nat <3 and 2 others"}
+    html = _watch(rows=[{"title": "Continue watching", "items": [_card(together=several)]}])
+    assert (
+        '<span class="watch-card__with" title="With Nat &lt;3 and 2 others">'
+        '<img src="/api/avatar/2" alt="" loading="lazy" decoding="async">'
+        '<span class="watch-card__with-name">With Nat &lt;3</span>'
+        '<span class="watch-card__with-more">+2</span></span>'
+    ) in re.sub(r">\s+<", "><", html)
 
 
 def test_banner_shows_episodes_button_only_when_given() -> None:

@@ -153,14 +153,20 @@ def test_a_film_several_watch_together_is_theirs_as_one_on_the_tv() -> None:
     assert "tobias and maren are starting it" in out["two"]["says"]
     assert out["two"]["pictures"] == [him, her]
     assert "tobias and 3 others are starting it" in out["four"]["says"]
+    # No more faces than fit in a row, whoever they are; a name is words, whatever is in it.
+    assert "tobias and 5 others are starting it" in out["six"]["says"] and out["six"]["faces"] == 4
+    assert "tobias and &#60;b&#62;&#38; are starting it" in out["odd"]
+    # One who says so as it loads changes the words, and the page is not drawn again.
+    assert "tobias and maren are starting it" in out["joined"]["says"]
+    assert (out["joined"]["drawn"], out["joined"]["pictures"]) == (0, [him, her])
     # Over the picture: their faces, then their names; one who watches alone is not named there.
     faces = [re.search(r'data-l="(.)"', face).group(1) for face in out["line"].split("</span>")[:2]]
     assert faces == ["T", "M"] and out["line"].endswith("tobias and maren</div>")
     assert out["alone"] is None
-    assert out["later"].endswith("tobias and 2 others</div>")
+    assert out["later"].endswith("tobias and 2\xa0others</div>")
     # Who paused it is one of them, named alone, and the film stays theirs.
     assert out["paused"]["line"] == out["line"]
-    assert out["paused"]["by"].endswith("maren</span>")
+    assert out["paused"]["by"].endswith("tobias</span>") and "maren" not in out["paused"]["by"]
 
 
 def test_faces_of_those_who_watch_together_stand_over_one_another_on_the_tv() -> None:
@@ -176,7 +182,12 @@ def test_one_who_joins_what_plays_is_said_on_the_tv_once_as_it_happens() -> None
         "<b>ines &#60;i&#62;</b> is watching too",
         "",
         "",
-        "<b>maren</b> and 2 others are watching too",
+        "<b>maren</b> and 2\xa0others are watching too",
+        "",
+        "<b>maren</b> and <b>ines</b> are watching too",
+        "tvx-toast on is-over",
+        "tvx-toast is-over",
+        "",
         "",
     ]
 

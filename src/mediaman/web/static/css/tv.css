@@ -46,7 +46,7 @@ html.tv-page .tva { display: none; }
    empty between them. From-only, and filled backwards alone: the burn-in drift owns these boxes' transform once in. */
 .in .mid > *, .in .lc > *, .in .rc, .in .top > div, .in .bot > div { -webkit-animation: rise .7s cubic-bezier(.2, .8, .2, 1) .03s backwards; animation: rise .7s cubic-bezier(.2, .8, .2, 1) .03s backwards; }
 .in .mid > :nth-child(2), .in .lc > :nth-child(2), .in .rc, .in .top > :nth-child(2), .in .bot > :nth-child(2) { -webkit-animation-delay: .09s; animation-delay: .09s; }
-.in .mid > :nth-child(3), .in .lc > :nth-child(3), .in .bot > :nth-child(3) { -webkit-animation-delay: .15s; animation-delay: .15s; }
+.in .mid > :nth-child(3), .in .lc > :nth-child(3), .in .top > :nth-child(3), .in .bot > :nth-child(3) { -webkit-animation-delay: .15s; animation-delay: .15s; }
 .in .mid > :nth-child(4), .in .lc > :nth-child(4), .in .bot > :nth-child(4) { -webkit-animation-delay: .21s; animation-delay: .21s; }
 .in .mid > :nth-child(n+5), .in .lc > :nth-child(n+5), .in .bot > :nth-child(n+5) { -webkit-animation-delay: .27s; animation-delay: .27s; }
 /* The titles come down from the top edge; the people rise one by one, in their own time. */
@@ -144,6 +144,11 @@ html.tv-page .tva { display: none; }
    with them. */
 html.tv-ctl .tvx-toast { -webkit-transform: translate(-50%, -210px); transform: translate(-50%, -210px); }
 html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
+/* News of the film itself, told as it plays, comes at the top, level with its title and its notes:
+   the foot is its subtitles'. While the controls show, the line under the title says it instead. */
+.tvx-toast.is-over { bottom: auto; top: 84px; -webkit-transform: translate(-50%, -24px); transform: translate(-50%, -24px); }
+.tvx-toast.is-over.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+html.tv-ctl .tvx-toast.is-over, html.tv-ctl .tvx-toast.is-over.on { opacity: 0; visibility: hidden; -webkit-transform: translate(-50%, -24px); transform: translate(-50%, -24px); }
 /* Two lines of a title at most, and one of what it is. */
 .ov .t1 { font-size: 64px; line-height: 74px; letter-spacing: -.5px; text-shadow: 0 2px 18px rgba(0, 0, 0, .35); max-height: 148px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ov .t2 { margin-top: 8px; font-size: 34px; line-height: 44px; color: #e6e6e6; color: rgba(255, 255, 255, .9); text-shadow: 0 1px 12px rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -395,16 +400,22 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .av--s img { left: 4px; top: 4px; width: 56px; height: 56px; }
 .who { line-height: 68px; color: #dedee0; }
 /* Several who watch it together: each face over the edge of the one before, as one group. */
-.who .av--s + .av--s { margin-left: -36px; }
-.who .av--s { background: #2e2e33; }
+.who .av--s + .av--s { margin-left: -36px; background: #2e2e33; }
 /* Over a film that plays: who watches it, under its title, where there are several. */
 .ov .wg { margin-top: 14px; font-size: 30px; line-height: 52px; color: #e6e6e6; color: rgba(255, 255, 255, .9); text-shadow: 0 1px 12px rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov .wg .av--s { width: 52px; height: 52px; padding: 2px; margin: 0 14px 0 0; }
 .ov .wg .av--s + .av--s { margin-left: -26px; }
 .ov .wg .av--s:before { width: 44px; height: 44px; line-height: 44px; font-size: 20px; }
 .ov .wg .av--s img { left: 2px; top: 2px; width: 44px; height: 44px; }
+/* Nobody but its person watches it: no line. One who says they watch it too while the page is up
+   has the line come in by itself, as the page's own lines came. */
+.ov .wg:empty { display: none; }
+.ov .wg.is-new { -webkit-animation: drop .32s cubic-bezier(.2, .8, .2, 1) backwards; animation: drop .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+.start .who.is-new { -webkit-animation: in .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: in .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 @media (prefers-reduced-motion: reduce) {
   html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
+  .tvx-toast.is-over, .tvx-toast.is-over.on, html.tv-ctl .tvx-toast.is-over, html.tv-ctl .tvx-toast.is-over.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+  .ov .wg.is-new, .start .who.is-new { -webkit-animation: none; animation: none; }
   #fr.fr-dark { -webkit-animation: none; animation: none; }
   #fr.fr-back { -webkit-transition: none; transition: none; }
   .b, .ov, .sk, body:after, .dim:after { -webkit-transition: none; transition: none; }

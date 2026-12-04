@@ -166,6 +166,11 @@ html.has-tv-remote { overflow: hidden; }
    tooltip (tv-remote.js). */
 .tv-rem__title { font-size: 21px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
 .tv-rem__sub { margin-top: 2px; font-size: 14px; color: var(--t2); }
+/* Whose it is, after what it is: one line, on which what it is gives way first. */
+.tv-rem__sub.has-tail { display: flex; white-space: pre; }
+.tv-rem__sub.has-tail > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tv-rem__sub.has-tail > :first-child { flex: 0 1 auto; min-width: 4ch; }
+.tv-rem__sub.has-tail > :last-child { flex: none; max-width: calc(100% - 4ch); }
 
 /* One line of what is going on: a chapter, or why it waits; it never changes the card's height. */
 .tv-rem__say { transition: opacity var(--dur-fast) var(--ease-out); display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
@@ -193,22 +198,30 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__mid { display: grid; }
 .tv-rem__mid > * { grid-area: 1 / 1; min-width: 0; }
 .tv-rem__mid.has-with > .tv-rem__say { opacity: 0; }
+/* Its buttons' reach goes over the seek row's, which is drawn after it: a finger a little low is theirs. */
+.tv-rem__mid.has-with { z-index: 1; }
 .tv-rem__with { display: flex; align-items: center; justify-content: center; gap: 6px 10px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.25; color: var(--t2); text-align: center; transition: opacity var(--dur-fast) var(--ease-out); animation: tv-rise var(--dur-slow) var(--ease-out); }
 .tv-rem__with[hidden] { display: none; }
 .tv-rem__with.is-leaving { animation: tv-sink var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
 .tv-rem:has(.player-bubble:not([hidden])) .tv-rem__with { opacity: 0; pointer-events: none; }
-/* The words take a second line before a button does: two fit the line's height. */
 /* Its words keep to two lines, which is the height it is given: names too long for that are cut. */
 .tv-rem__with > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; text-wrap: balance; }
+/* Beside one button the words give way first, but never past a whole word: then the name in the button is cut. */
+.tv-rem__with:not(.is-many) > span { flex: 0 1000 auto; min-width: min-content; }
+.tv-rem__with:not(.is-many) > .tv-rem__who { flex: 0 1 auto; min-width: 0; }
+/* "Me too" is said whole: the words beside it give way, and are said shorter where they cannot. */
+.tv-rem__with:not(.is-many) > .tv-rem__who.is-me { flex: none; }
 /* More people than the line holds: it scrolls sideways, centred while they fit. */
-.tv-rem__with.is-many { justify-content: flex-start; margin-bottom: -4px; padding: 6px 16px 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.tv-rem__with.is-many { justify-content: flex-start; margin-bottom: -5px; padding: 6px 16px 5px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
 .tv-rem__with.is-many::-webkit-scrollbar { display: none; }
 .tv-rem__with.is-many > * { flex: none; }
+/* A long name among several is cut sooner, so that the next one shows. */
+.tv-rem__with.is-many .tv-rem__who > span { max-width: 11ch; }
 .tv-rem__with.is-many > :first-child { margin-left: auto; }
 .tv-rem__with.is-many > :last-child { margin-right: auto; }
 /* One of the TV's people: their face, their name, and a ring that fills as they are ticked. */
 .tv-rem__who { position: relative; display: inline-flex; align-items: center; flex: none; gap: 7px; max-width: 100%; height: 34px; padding: 0 10px 0 3px; border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-pill); background: var(--g-s3); box-shadow: var(--g-inset); color: var(--t1); font-size: 13px; font-weight: 600; transition: transform var(--dur-fast) var(--ease-out), background var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out); }
-.tv-rem__who::after { content: ""; position: absolute; inset: -5px -3px; }
+.tv-rem__who::after { content: ""; position: absolute; inset: -6px -3px; }
 .tv-rem__who > img { flex: none; width: 26px; height: 26px; border-radius: 50%; }
 .tv-rem__who > img[hidden] { display: none; }
 .tv-rem__who > img[hidden] + span { margin-left: 8px; }
@@ -218,13 +231,18 @@ html.has-tv-remote { overflow: hidden; }
   .tv-rem__who:hover { background: var(--g-s4); }
 }
 .tv-rem__who:active { transform: scale(.96); }
-.tv-rem__who[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 46%, transparent); border-top-color: color-mix(in srgb, var(--accent-hi) 72%, transparent); background: var(--rgba-accent-bg-hover); }
+.tv-rem__who[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 46%, transparent); border-top-color: color-mix(in srgb, var(--accent-hi) 72%, transparent); background: var(--rgba-accent-bg); }
+@media (hover: hover) {
+  .tv-rem__who[aria-pressed="true"]:hover { background: var(--rgba-accent-bg-hover); }
+}
 .tv-rem__who[aria-pressed="true"] > i { border-color: transparent; background-color: var(--accent); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.4l2.6 2.6L12 5.4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); animation: tv-tick var(--dur-slow) var(--rem-spring); }
 /* The round button that opens it: the face of whom it is watched with, ringed, once someone is. */
 .tv-rem__round--who > img { position: absolute; inset: 7px; width: 30px; height: 30px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); animation: tv-pop var(--dur-slow) var(--rem-spring); }
 .tv-rem__round--who > img[hidden] { display: none; }
-.tv-rem__round--who.is-on > .ico { visibility: hidden; }
+.tv-rem__round--who > .ico { transition: opacity var(--dur) var(--ease-out); }
+.tv-rem__round--who:has(> img:not([hidden])) > .ico { opacity: 0; }
 .tv-rem__round--who[aria-expanded="true"] { background: var(--g-s5); color: var(--t1); }
+.tv-rem__round--who[aria-expanded="true"] > img { box-shadow: 0 0 0 2px var(--accent-hi); }
 
 /* The seek bar: larger than the player's, as it is the main thing on a remote. */
 .tv-rem__seek { padding-top: 2px; }
@@ -772,6 +790,7 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 @media (forced-colors: active) {
   .tv-mini, .tv-po { border: 1px solid CanvasText; }
   .tv-mini__bar i { background: Highlight; forced-color-adjust: none; }
+  .tv-rem__who[aria-pressed="true"] > i { background-color: Highlight; forced-color-adjust: none; }
 }
 
 

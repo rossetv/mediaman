@@ -53,7 +53,7 @@
   var TIP_DONE = 'mm-tv-tip';
   var TIP_MS = 20000;
   var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
-  var TOAST_MS = 4000;
+  var TOAST_MS = TV.TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
   var BACK_REPEAT_MS = 120;        // a Back this soon after another is a held key's repeat, where the TV does not say so
   var BACK_HELD_MS = 600;          // a Back this soon after another with no keyup between is held, past a TV's first repeat
@@ -107,7 +107,7 @@
 
   TV.esc = window.MMTV && window.MMTV.esc;
   /* Several people as one: two are both named, more are counted. */
-  TV.namesOf = function (list) { return list.length < 3 ? list.join(' and ') : list[0] + ' and ' + (list.length - 1) + ' others'; };
+  TV.namesOf = function (list) { return list.length < 3 ? list.join(' and ') : list[0] + ' and ' + (list.length - 1) + '\u00a0others'; };
 
   /* ── the page's own check of its load, told to mediaman once ── */
 
@@ -493,14 +493,16 @@
   }
 
   var toastTimer = null;
-  TV.toast = function (words, isHtml) {
+  /* *over*: news of the film that plays, said at the top, clear of its subtitles. */
+  TV.toast = function (words, isHtml, over) {
     if (!toastNode) return;
     // Both stand on one line at the foot: the news takes the tip's place.
     untip();
     if (isHtml) toastNode.innerHTML = words; else toastNode.textContent = words;
-    toastNode.className = 'tvx-toast on';
+    toastNode.className = 'tvx-toast on' + (over ? ' is-over' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastNode.className = 'tvx-toast'; }, TOAST_MS);
+    // Where it stands stays as it goes: it leaves from there.
+    toastTimer = setTimeout(function () { toastNode.className = toastNode.className.replace(' on', ''); }, TOAST_MS);
   };
 
   /* ── keys ── */
