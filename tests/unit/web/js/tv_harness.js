@@ -106,21 +106,24 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     appendChild(page) { this.innerHTML = page.html; this.held = page.nodes; drawn(''); },
     getElementsByTagName() { return this.held; },
   });
-  let html = '';
+  let html = '', draws = 0;
   const drawn = (text) => {
     html = text;
+    draws += 1;
     Object.keys(nodes).forEach((id) => { if (!FIXED.includes(id)) delete nodes[id]; });
   };
   Object.defineProperty(nodes.s, 'innerHTML', { get: () => html, set: drawn });
+  // The stage with what the page wrote into its line of who watches the film.
+  const whole = () => html.replace('id="wh"></div>', () => 'id="wh">' + ((nodes.wh && nodes.wh.innerHTML) || '') + '</div>');
   // The pictures drawn on the stage, each with what the page set on it.
   let pictures = [];
   nodes.s.getElementsByTagName = (tag) => {
     if (tag !== 'img') return [];
-    pictures = (html.match(/<img [^>]*>/g) || []).map((markup) => ({ src: markup.match(/src="([^"]*)"/)[1].replace(/&#38;/g, '&'), className: '' }));
+    pictures = (whole().match(/<img [^>]*>/g) || []).map((markup) => ({ src: markup.match(/src="([^"]*)"/)[1].replace(/&#38;/g, '&'), className: '' }));
     return pictures;
   };
   Object.defineProperty(nodes.s, 'firstChild', {
-    get: () => (html ? { html, nodes: Object.keys(nodes).filter((id) => !FIXED.includes(id)).map((id) => nodes[id]) } : null),
+    get: () => (html ? { html: whole(), nodes: Object.keys(nodes).filter((id) => !FIXED.includes(id)).map((id) => nodes[id]) } : null),
   });
   const body = Object.assign(element(), { attrs: { 'data-base': base, 'data-hls': '/hls.js' } });
   if (version) body.attrs['data-v'] = version;
@@ -306,9 +309,11 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       document.onclick({ target });
     },
     look: () => body.className,
-    html: () => nodes.s.innerHTML,
+    html: () => whole(),
+    // How many times the stage has been drawn whole.
+    draws: () => draws,
     pictures: () => pictures,
-    says: () => nodes.s.innerHTML.replace(/<wbr>/g, '').replace(/<svg[^>]* aria-label="([^"]*)"[^>]*>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+    says: () => whole().replace(/<wbr>/g, '').replace(/<svg[^>]* aria-label="([^"]*)"[^>]*>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
     text: (id) => document.getElementById(id).innerHTML,
     paths: (p) => sent.filter((c) => c.path === p),
     last: (p) => sent.filter((c) => c.path === p).pop(),
@@ -1784,18 +1789,25 @@ const HOME = {
   async together() {
     const answer = HOME_ROWS();
     answer.hero = cardOf('c1', { progress: 0.4, together: { label: 'With nat', names: ['nat'] } });
-    answer.rows[0].items = [answer.hero, cardOf('c2', { progress: 0.75, together: { label: 'With zed +1', names: ['zed', 'nat'] } })];
+    answer.rows[0].items = [answer.hero, cardOf('c2', { progress: 0.75, together: { label: 'With Zed +1', names: ['Zed', 'nat'] } })];
     const t = await homeOpened({ answer, script: "TV.people = { avatarOf: function (n) { return n === 'nat' ? '/a/nat.png' : null; } };" });
     const mark = (n) => (n ? { text: n.textContent, face: n.querySelector('img') ? n.querySelector('img').src : null, plain: n.classList.contains('is-plain') } : null);
+    const more = (n) => (n.querySelector('.tvc-more') ? n.querySelector('.tvc-more').textContent : null);
     const cont = t.cardsIn(0);
     const out = {
       cards: cont.map((c) => mark(c.querySelector('.tvc-with'))),
       labels: cont.map((c) => c.getAttribute('aria-label')),
       hero: mark(t.find('.tvh-with')[0]), kick: t.text('.tvh-kick'),
       marks: t.find('.tvc-with').length,
+      more: t.find('.tvc-with').map(more),
     };
     const broke = t.find('.tvc-with')[0]; if (broke && broke.querySelector('img')) broke.querySelector('img').onerror();
     out.broken = mark(t.find('.tvc-with')[0]);
+    // Home read again with another person watching it: the card says so, where it stands.
+    let section = cont[0];
+    while (section && !(section.mmRow && section.mmRow.track)) section = section.parentNode;
+    t.win.TV.rows.update(section, { ...answer.rows[0], items: [cardOf('c1', { progress: 0.4, together: { label: 'With Zed', names: ['Zed'] } }), answer.rows[0].items[1]] });
+    out.renewed = { same: t.cardsIn(0)[0] === cont[0], mark: mark(t.cardsIn(0)[0].querySelector('.tvc-with')) };
     out.errors = t.errors;
     return out;
   },
@@ -2266,14 +2278,18 @@ const scenarios = {
   // A film several watch together is theirs as one: as it starts, and over its picture.
   async watchedBy() {
     const faces = { tobias: '/static/avatars/avatar-03.svg', maren: '/static/avatars/avatar-05.svg' };
-    const started = async (together) => {
+    const started = async (together, later) => {
       const t = tv({ kept: 'old' });
-      t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines', 'ola'], avatars: faces, play: film({ by: 'tobias', together }) });
+      t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines', 'ola'], avatars: faces, play: film({ by: 'tobias', together, ...(later ? { state: 'starting', url: null } : {}) }) });
       t.run();
       await t.step(300);
-      return { says: t.says(), pictures: t.pictures().map((p) => p.src) };
+      const drawn = t.draws();
+      // Whoever says they watch it too while the film is still on its way.
+      if (later) { together = later; await t.step(2500); }
+      return { says: t.says(), pictures: t.pictures().map((p) => p.src), faces: (t.html().match(/class="av av--s"/g) || []).length, html: t.html(), drawn: t.draws() - drawn };
     };
-    const line = (t) => (t.html().match(/<div class="who wg">.*?<\/div>/) || [null])[0];
+    // The line under the title, where it says anyone.
+    const line = (t) => { const m = t.html().match(/<div class="who wg" id="wh">(.*?)<\/div>/); return m && m[1] ? m[0] : null; };
     const over = async (together) => {
       const t = await playing({ by: 'tobias', together });
       t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines'], avatars: faces, play: t.now });
@@ -2282,13 +2298,16 @@ const scenarios = {
     };
     const two = await over(['maren']);
     const out = { two: await started(['maren']), four: await started(['maren', 'ines', 'ola']), line: line(two), alone: line(await over([])) };
+    out.six = await started(['maren', 'ines', 'ola', 'ada', 'bo']);
+    out.odd = (await started(['<b>&']))['html'];
+    out.joined = await started([], ['maren']);
     // Whoever joins while it plays is named with the rest, and whoever pauses it is still named alone.
     const later = await over([]);
     later.now = film({ ...later.now, together: ['maren', 'ines'] });
     await later.step(2500);
     out.later = line(later);
     two.video.fire('pause');
-    two.now = film({ ...two.now, state: 'paused', paused_by: 'maren' });
+    two.now = film({ ...two.now, state: 'paused', paused_by: 'tobias' });
     await two.step(2500);
     out.paused = { line: line(two), by: (two.html().match(/<span class="by">.*?<\/span>[^<]*<\/span>/) || [null])[0] };
     return out;
@@ -2313,6 +2332,23 @@ const scenarios = {
     await next({ together: ['maren', 'ines', 'ola'] });
     // Another play, though the same people watch it, is not news either.
     await next({ play_id: 'p2', together: ['maren', 'ines', 'ola', 'ada'] });
+    // One who comes while the last is still being told is told with them; and it is said over the
+    // film, at the top, where no subtitle is.
+    t.now = film({ by: 'tobias', via: 'tv', play_id: 'p3', together: [] });
+    await t.step(2200);
+    t.now = film({ ...t.now, together: ['maren'] });
+    await t.step(1100);
+    t.now = film({ ...t.now, together: ['maren', 'ines'] });
+    await t.step(1100);
+    said.push(toast.innerHTML, toast.className);
+    await t.step(4200);
+    said.push(toast.className);
+    // Nor one who joins as it loads, whom its own page names with the rest: then or after.
+    const mode = t.win.MMTV.mode;
+    t.win.MMTV.mode = () => 'load';
+    await next({ play_id: 'p3', together: ['maren', 'ines', 'bo'] });
+    t.win.MMTV.mode = mode;
+    await next({ play_id: 'p3', together: ['maren', 'ines', 'bo'] });
     return said;
   },
   // mediaman was updated while the page was open: it loads itself anew once nothing plays, and

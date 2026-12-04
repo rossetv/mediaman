@@ -85,7 +85,7 @@
     <section class="watch-banner" aria-label="Featured"{% if banner.dismiss_ref %} data-dismiss-ref="{{ banner.dismiss_ref }}"{% endif %}>
       {{ hero.pictures(banner) }}
       <div class="watch-banner__body">
-        {% if banner.kicker %}<span class="watch-banner__kicker">{{ banner.kicker }}{% if banner.together %}<span class="watch-banner__with"><span aria-hidden="true">·</span><img src="{{ banner.together.avatar }}" alt="" decoding="async">{{ banner.together.long }}</span>{% endif %}</span>{% endif %}
+        {% if banner.kicker %}<span class="watch-banner__kicker">{{ banner.kicker }}{% if banner.together %}<span class="watch-banner__with"><img src="{{ banner.together.avatar }}" alt="" decoding="async"><span>{{ banner.together.long }}</span></span>{% endif %}</span>{% endif %}
         {{ hero.title(banner.title) }}
         {% if banner.line %}
         <p class="watch-banner__line watch-banner__line--long">{{ banner.line }}</p>

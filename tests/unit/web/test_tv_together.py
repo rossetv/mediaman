@@ -17,13 +17,16 @@ from mediaman.web.repository.watch_progress import (
     MarkTarget,
     get_progress,
     mark_watched,
+    save_progress,
     unmark_watched,
 )
 from mediaman.web.routes import tv as tv_routes
+from mediaman.web.routes.watch import stream_api
 from tests.unit.web.test_tv import (  # noqa: F401
     Tv,
     _command,
     _play,
+    _stream_of,
     _tv_of,
     amy,
     app,
@@ -31,6 +34,7 @@ from tests.unit.web.test_tv import (  # noqa: F401
     clock,
     home,
     lookups,
+    manager,
     person,
     plex,
     tv,
@@ -84,6 +88,96 @@ def test_whoever_is_ticked_has_the_place_from_then_on(tv, shared, amy, bob, conn
     assert (_place(conn, "amy"), _place(conn, "bob")) == (400, 400)
 
 
+def test_a_place_only_a_phone_has_said_is_given_to_nobody(tv, shared, amy, bob, person, conn):
+    cat = person("cat")
+    tv.pair(cat)
+    # Where its person asked for it to start, near its end: the TV has said nothing of it yet.
+    _play(amy, shared, position_s=5500)
+    assert _with(amy, shared, "bob").status_code == 200
+    assert _place(conn, "bob") is None
+    # Nor where a phone asked it to go, which it has not taken: where the TV last said it was.
+    tv.poll("playing", 70, 70)
+    assert _command(bob, shared, "seek", position_s=5900).status_code == 200
+    assert _with(cat, shared, "cat").status_code == 200
+    assert _place(conn, "cat") == 70
+    assert get_progress(conn, "cat", ["101"])["101"].watched is False
+
+
+def test_one_who_watches_it_already_is_given_no_place_again(tv, shared, amy, bob, conn):
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    tv.poll("playing", 400, 400)
+    assert _with(amy, shared, "bob").status_code == 200
+    # Theirs is what the play saves, as its person's is: not wherever it is at each tap.
+    assert _place(conn, "bob") == 70
+
+
+def test_one_who_joins_a_paused_play_has_its_place_over_their_own(
+    tv, shared, amy, bob, conn, clock
+):
+    save_progress(
+        conn,
+        username="bob",
+        rating_key="101",
+        media_item_id="101",
+        show_rating_key=None,
+        position_s=100,
+        duration_s=6000,
+        played_s=100,
+        now=now_utc(),
+    )
+    _play(amy, shared)
+    clock.now += 11
+    tv.poll("playing", 400, 400)
+    tv.poll("paused", 400, 400)
+    _with(bob, shared, "bob")
+    assert _place(conn, "bob") == 400
+
+
+def test_what_its_person_plays_on_their_phone_is_not_the_others(tv, shared, amy, bob, conn):
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    _command(amy, shared, "stop")
+    assert (_place(conn, "amy"), _place(conn, "bob")) == (70, 70)
+    # On a page of their own, and on one that says it is a TV's.
+    for page in ({}, {"page": "tv-000001"}):
+        started = amy.post(
+            "/api/watch/stream", json={"rating_key": "101", "quality": "best", **page}
+        )
+        assert started.status_code == 200, started.text
+        stream = started.json()["stream_id"]
+        said = {"stream_id": stream, "position_s": 3000, "played_s": 500}
+        assert amy.post("/api/watch/progress", json=said).status_code == 200
+        amy.post(f"/api/watch/stream/{stream}/stop", json={"position_s": 3100, "played_s": 600})
+        assert (_place(conn, "amy"), _place(conn, "bob")) == (3100, 70)
+
+
+def test_what_its_person_says_of_the_tvs_stream_from_a_phone_is_not_the_others(
+    tv, shared, amy, bob, conn
+):
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    stream, _ = _stream_of(tv.token)
+    amy.post(
+        "/api/watch/progress", json={"stream_id": stream, "position_s": 5900, "played_s": 5000}
+    )
+    assert _place(conn, "bob") == 70
+
+
+def test_a_place_guessed_for_a_tv_gone_quiet_is_its_persons_alone(
+    tv, shared, amy, bob, conn, manager
+):
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    stream, _ = _stream_of(tv.token)
+    stream_api.save_tv_place("amy", manager.peek(stream, "amy"), 900.0, 800.0, False)
+    assert _place(conn, "bob") == 70
+
+
 def test_a_play_that_counts_as_a_watch_counts_for_both(tv, shared, amy, bob, conn, clock):
     _play(amy, shared)
     _with(amy, shared, "bob")
@@ -95,6 +189,63 @@ def test_a_play_that_counts_as_a_watch_counts_for_both(tv, shared, amy, bob, con
         "SELECT username, watched, credited_at IS NOT NULL FROM watch_progress ORDER BY username"
     ).fetchall()
     assert [tuple(row) for row in rows] == [("amy", 1, 1), ("bob", 1, 1)]
+
+
+def _finished(conn, name, key="101"):
+    row = get_progress(conn, name, [key])[key]
+    return row.watched, row.position_s
+
+
+def test_what_the_other_finished_stays_finished_when_its_person_plays_it_again(
+    tv, shared, amy, bob, conn, clock
+):
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    clock.now += 11
+    tv.poll("playing", 5900, 400)
+    _command(amy, shared, "stop")
+    assert _finished(conn, "bob") == (True, 5900)
+    # Another night, perhaps alone at the TV: the two watch it together still, and nobody says
+    # the other is there.
+    _play(amy, shared)
+    clock.now += 11
+    tv.poll("playing", 300, 300)
+    _command(amy, shared, "stop")
+    assert _finished(conn, "amy") == (False, 300)
+    assert _finished(conn, "bob") == (True, 5900)
+
+
+def test_one_said_to_watch_this_play_watches_again_what_they_finished(
+    tv, shared, amy, bob, conn, clock
+):
+    save_progress(
+        conn,
+        username="bob",
+        rating_key="101",
+        media_item_id="101",
+        show_rating_key=None,
+        position_s=5900,
+        duration_s=6000,
+        played_s=400,
+        now=now_utc(),
+    )
+    _play(amy, shared)
+    # Said before the TV has said where it is: nothing is given yet.
+    _with(amy, shared, "bob")
+    assert _finished(conn, "bob") == (True, 5900)
+    clock.now += 11
+    tv.poll("playing", 300, 300)
+    _command(amy, shared, "stop")
+    assert _finished(conn, "bob") == (False, 300)
+    # And said once the TV has: given there and then.
+    _play(amy, shared)
+    assert _with(bob, shared, "bob", on=False).status_code == 200
+    mark_watched(conn, "bob", [MarkTarget("101", "101", None, 6000)], now_utc())
+    clock.now += 11
+    tv.poll("playing", 900, 300)
+    _with(bob, shared, "bob")
+    assert _finished(conn, "bob") == (False, 900)
 
 
 def test_it_holds_for_every_later_episode_of_the_show_and_for_no_other_title(
@@ -153,6 +304,15 @@ def test_someone_who_left_the_tv_gets_nothing_more(tv, shared, amy, bob, conn):
     assert (_place(conn, "amy"), _place(conn, "bob")) == (400, 70)
 
 
+def test_once_its_person_has_left_the_tv_nobody_else_gets_anything_more(tv, shared, amy, bob, conn):
+    _play(bob, shared)
+    tv.poll("playing", 70, 70)
+    _with(bob, shared, "amy")
+    assert bob.delete(f"/api/tvs/{shared}").status_code == 200
+    assert _place(conn, "amy") == 70
+    assert together.partners_on_tv(conn, shared, "bob", "101") == []
+
+
 def test_a_place_that_cannot_be_saved_for_the_other_still_saves_for_the_plays_own_person(
     tv, shared, amy, bob, conn, monkeypatch
 ):
@@ -179,6 +339,22 @@ def test_a_paused_tv_left_on_does_not_undo_what_the_other_marked_meanwhile(
     clock.now += 11
     tv.poll("paused", 400, 400)
     assert get_progress(conn, "bob", ["101"])["101"].watched is True
+
+
+def test_a_stop_with_nothing_played_since_leaves_the_mark_the_other_took_back(
+    tv, shared, amy, bob, conn, clock
+):
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    for at in (5800, 5900):
+        clock.now += 11
+        tv.poll("playing", at, at)
+    clock.now += 11
+    tv.poll("paused", 5900, 5900)
+    assert get_progress(conn, "bob", ["101"])["101"].watched is True
+    unmark_watched(conn, "bob", "movie", "101")
+    _command(amy, shared, "stop")
+    assert get_progress(conn, "bob", ["101"])["101"].watched is False
 
 
 def test_a_paused_tv_left_on_does_not_mark_again_what_the_other_took_their_mark_from(
@@ -290,7 +466,26 @@ def test_three_watch_as_one_group_and_one_who_leaves_it_leaves_them_all(
     assert _tv_of(bob, shared)["play"]["together"] == ["amy"]
     tv.poll("playing", 300, 300)
     _command(bob, shared, "stop")
-    assert (_place(conn, "amy"), _place(conn, "bob"), _place(conn, "cat")) == (300, 300, 0)
+    assert (_place(conn, "amy"), _place(conn, "bob"), _place(conn, "cat")) == (300, 300, None)
+
+
+def test_one_who_leaves_it_leaves_those_away_from_the_tv_as_well(
+    tv, shared, amy, bob, person, conn
+):
+    cat = person("cat")
+    tv.pair(cat)
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    _with(amy, shared, "cat")
+    assert cat.delete(f"/api/tvs/{shared}").status_code == 200
+    assert _tv_of(bob, shared)["play"]["together"] == []
+    _with(bob, shared, "bob", on=False)
+    _command(amy, shared, "stop")
+    # Cat is back, and her play of it is Amy's and not Bob's, who left it.
+    tv.pair(cat)
+    _play(cat, shared, position_s=0)
+    assert tv.poll()["play"]["together"] == ["amy"]
+    assert _tv_of(bob, shared)["play"]["joined"] is False
 
 
 def test_ending_it_for_one_who_does_not_watch_it_with_them_ends_nothing_of_theirs(
@@ -430,6 +625,9 @@ def test_each_change_is_written_to_history_once(tv, shared, amy, bob, conn):
         ("sec:tv.together", "amy"),
         ("sec:tv.together_ended", "bob"),
     ]
+    # Whose play it was is kept with it: the one who changed it need not be them.
+    told = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:tv.together_ended'")
+    assert '"with":"amy"' in told.fetchone()[0]
 
 
 # ── the repository ──

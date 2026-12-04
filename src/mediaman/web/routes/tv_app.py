@@ -15,6 +15,7 @@ import re
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from functools import cache
 from typing import Annotated, Any
 from urllib.parse import parse_qs
 
@@ -304,10 +305,14 @@ def _coming(state: object, done: object) -> str | None:
 
 
 def _card(
-    request: Request, held: repo.Tv, raw: dict[str, Any], strip_held: Held
+    request: Request,
+    held: repo.Tv,
+    raw: dict[str, Any],
+    strip_held: Held,
+    here: Callable[[], frozenset[str]],
 ) -> dict[str, Any] | None:
     """One card as the TV shows it, from a card of any of the Watch page's rows; None for one
-    that names no title the TV can open."""
+    that names no title the TV can open. *here* reads the names of the TV's people."""
     ref = raw.get("library_ref") or raw.get("dismiss_ref") or raw.get("ref")
     href = raw.get("href")
     href = href if isinstance(href, str) else ""
@@ -345,17 +350,16 @@ def _card(
         ),
         "progress": pct / 100 if isinstance(pct, int | float) and pct else None,
         "state": _coming(state, done),
-        "together": _watched_with(held, raw.get("together")),
+        "together": _watched_with(here, raw.get("together")),
     }
 
 
-def _watched_with(held: repo.Tv, shared: Any) -> dict[str, Any] | None:
+def _watched_with(here: Callable[[], frozenset[str]], shared: Any) -> dict[str, Any] | None:
     """Whom a card's person watches its title with, of this TV's people: the TV has their
     pictures, and a play on it is theirs too. Those of another TV are not named on this one."""
     if not isinstance(shared, dict):
         return None
-    here = set(repo.people(get_db(), held.id))
-    names = [name for name in shared["names"] if name in here]
+    names = [name for name in shared["names"] if name in here()]
     return {"label": pages.with_words(names)[0], "names": names} if names else None
 
 
@@ -370,7 +374,9 @@ def _cards(
     """*raws* as cards, said as the strip says them: as read once by the caller, or read now."""
     if strip_held is None:
         strip_held = _strip_held(request)
-    cards = (_card(request, held, raw, strip_held) for raw in raws if isinstance(raw, dict))
+    # Read once for all the cards, and only where one is of a title watched together.
+    here = cache(lambda: frozenset(repo.people(get_db(), held.id)))
+    cards = (_card(request, held, raw, strip_held, here) for raw in raws if isinstance(raw, dict))
     return [card for card in cards if card is not None]
 
 
