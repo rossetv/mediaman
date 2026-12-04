@@ -17,7 +17,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
@@ -39,6 +39,7 @@ from mediaman.services.media_meta import plex_stream
 from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality
 from mediaman.services.media_meta.plex_stream import (
     StreamGone,
+    StreamInfo,
     StreamManager,
     StreamReplaced,
     get_stream_manager,
@@ -70,6 +71,7 @@ from mediaman.web.auth.session_store import validate_session
 from mediaman.web.auth.tv_viewer import Viewer, device_tv, device_viewer
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
+from mediaman.web.repository import watch_together as together
 from mediaman.web.repository.ratings import find_user_id
 from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
 from mediaman.web.repository.watch_progress import get_progress
@@ -93,6 +95,7 @@ from mediaman.web.routes.watch.stream_api import (
     _window_of,
     plex_failure,
     previous_of,
+    save_for_other,
 )
 from mediaman.web.routes.watch.tracks_api import _Choice as _TrackChoice
 from mediaman.web.routes.watch.tracks_api import set_tracks
@@ -337,6 +340,13 @@ _Ms = Annotated[int, Field(ge=0, le=3_600_000)]
 _Px = Annotated[int, Field(ge=0, le=16_384)]
 
 
+class _Together(_Body):
+    play_id: _PlayId
+    #: Who is to watch what plays with its person, or no longer: one of the TV's people.
+    person: str = Field(min_length=1, max_length=64)
+    on: StrictBool
+
+
 class _Check(_Body):
     """What a TV's page measured of itself as it loaded: its size, and how many milliseconds
     from the start of the load each step took."""
@@ -381,6 +391,7 @@ _NameBody = Annotated[_Rename, Depends(_read(_Rename))]
 _PlayBody = Annotated[_PlayOn, Depends(_read(_PlayOn))]
 _CommandBody = Annotated[_Command, Depends(_read(_Command))]
 _CheckBody = Annotated[_Check, Depends(_read(_Check, 4096))]
+_TogetherBody = Annotated[_Together, Depends(_read(_Together, 4096))]
 
 
 def _session(request: Request, username: str) -> str:
@@ -441,6 +452,22 @@ def _save_place(manager: StreamManager, left: Left) -> None:
         except StreamGone:
             stream = manager.reaped(left.stream_id, left.user)
         _save(stream, left.user, left.position_s, left.played_s)
+        _share_place(left, stream, left.position_s)
+
+
+def _share_place(left: Left, stream: StreamInfo, position_s: float) -> None:
+    """Save the place for everyone its person watches the title with, of the TV's people."""
+    conn = get_db()
+    held = repo.find_by_token(conn, left.tv) if left.tv else None
+    if held is None:
+        return
+    title = str(stream.info.get("show_rating_key") or stream.rating_key)
+    for _, name in together.partners_on_tv(conn, held.id, left.user, title):
+        # rationale: one person's place that will not save must not lose the others'.
+        try:
+            save_for_other(stream, name, position_s, left.played_s, again=name in left.joined)
+        except sqlite3.Error:
+            logger.warning("tv: could not save a place for someone watching too", exc_info=True)
 
 
 def save_places(budget: float = _SAVE_BUDGET_S) -> None:
@@ -576,6 +603,10 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     if play is not None:
         play["loud"] = _loud_of(players, key, play["play_id"])
         play["loud_available"] = plex_stream.loud_available()
+        # Whoever watches it with its person: the TV says whose it is as one.
+        play["together"] = _watching_with(held, play["by"], _title_key(play, play["rating_key"]))
+        # Asked on its person's remote alone.
+        play.pop("asks", None)
     searching, typed = players.search(key)
     waits = "playing" if play is not None else "searching" if searching else "idle"
     if waits in ("idle", "playing") and players.phone_near(key):
@@ -1198,6 +1229,7 @@ def _start_on(
     unchanged: str | None = None,
     resumed: str | None = None,
     retry_tracks: bool = False,
+    asks: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
@@ -1262,6 +1294,7 @@ def _start_on(
             unchanged=unchanged,
             resumed=resumed,
             kind=item.type,
+            asks=asks,
         )
         was = _played_before(conn, key, over, rating_key, players)
         if resumed:
@@ -1715,6 +1748,12 @@ def _shown(held: repo.Tv) -> dict[str, Any]:
         # Their own pause needs no name.
         if play["paused_by"] == held.owner:
             play["paused_by"] = None
+        watching = _watching_with(held, play["by"], _title_key(play, play["rating_key"]))
+        # Who watches it with its person, and whether the one who looks is among them.
+        play["together"] = [name for name in watching if name != held.owner]
+        play["joined"] = not mine and held.owner in watching
+        # Only whoever started it is asked whom they watch it with.
+        play["asks"] = mine and bool(play.get("asks"))
     return {
         "id": held.id,
         "kind": held.kind,
@@ -2011,6 +2050,8 @@ def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Usern
         after=body.after,
         asked_by=session_hash,
         asker=username,
+        # An Undo puts back what was on: nobody is asked again whom they watch it with.
+        asks=body.over is None and body.after is None,
     )
     if isinstance(done, Response):
         return done
@@ -2048,6 +2089,18 @@ def _not_behind_saved(
     return saved.position_s
 
 
+def _title_key(about: Mapping[str, Any], rating_key: str) -> str:
+    """What names the title a play is of for those who watch it together: the show an episode is
+    of, as its progress has it, or the movie."""
+    show = about.get("show_ref")
+    return show.removeprefix("show-") if isinstance(show, str) and show else rating_key
+
+
+def _watching_with(held: repo.Tv, person: str, title: str) -> list[str]:
+    """The names of those of the TV's people who watch the title with *person*."""
+    return [name for _, name in together.partners_on_tv(get_db(), held.id, person, title)]
+
+
 def _others_play(held: repo.Tv, username: str) -> dict[str, Any] | None:
     """Who else is watching what on a TV paired with several people, where that is on."""
     try:
@@ -2056,7 +2109,13 @@ def _others_play(held: repo.Tv, username: str) -> dict[str, Any] | None:
         return None
     if play.user == username or play.state in ("ended", "failed", "still"):
         return None
-    return {"by": play.user, "title": play.about.get("title")}
+    watching = _watching_with(held, play.user, _title_key(play.about, play.rating_key))
+    return {
+        "by": play.user,
+        "title": play.about.get("title"),
+        # Whoever else watches it with them: it is theirs too that would be stopped.
+        "together": [name for name in watching if name != username],
+    }
 
 
 @router.post("/api/tvs/{tv_id}/commands")
@@ -2073,6 +2132,89 @@ def command_tv(request: Request, tv_id: _TvId, body: _CommandBody, username: _Us
     if isinstance(done, Response):
         return done
     return respond_ok({"id": done, "tv": _shown(held)})
+
+
+def _watched_with(held: repo.Tv, play_id: str, person: str) -> tuple[Play, int] | Response:
+    """What plays on the TV and the id of *person*, one of its people who is not the play's own;
+    the refusal otherwise."""
+    try:
+        play = get_players().current(held.token_hash or "", play_id)
+    except (NotPlaying, Stale) as exc:
+        return _refusal(exc)
+    people = {name: user_id for user_id, name in repo.members(get_db(), held.id)}
+    if play.state == "failed" or play.user not in people:
+        return _refusal(NotPlaying())
+    if person not in people or person == play.user:
+        return _not_found()
+    return play, people[person]
+
+
+def _give_place(play: Play, person: str) -> None:
+    """Save where *play* is as *person*'s place, who watches it from now.
+
+    Only where the TV itself has said it is: where it was asked to start, or to seek to and has not
+    yet, is a phone's word, and nobody's phone puts a place in another person's account.
+    """
+    if play.stream_id is None or not play.reported:
+        return
+    try:
+        stream = get_stream_manager().peek(play.stream_id, play.user)
+        save_for_other(stream, person, play.position_s, 0.0, joining=True)
+    except StreamGone:
+        return
+    except sqlite3.Error:
+        # They are watching it together all the same: the play's next save is theirs too.
+        logger.warning("tv: could not save a place for someone watching too", exc_info=True)
+
+
+@router.post("/api/tvs/{tv_id}/together")
+def watch_together(
+    request: Request, tv_id: _TvId, body: _TogetherBody, username: _Username
+) -> Response:
+    """Have one of the TV's people watch what plays on it with its person, or no longer.
+
+    The play's person may say so of anyone the TV is paired with, and anyone of themselves: all
+    of them can see what plays on it as it is. It holds for the title, a show or a movie, on every
+    TV the two are paired with, until one of them ends it.
+    """
+    _session(request, username)
+    limited = _limited(_CHANGE_LIMITER, username)
+    if limited is not None:
+        return limited
+    held = _own(username, tv_id)
+    if isinstance(held, Response):
+        return held
+    get_players().phone_seen(held.token_hash or "")
+    found = _watched_with(held, body.play_id, body.person)
+    if isinstance(found, Response):
+        return found
+    play, person_id = found
+    if username not in (play.user, body.person):
+        return respond_err("not_yours", status=403)
+    conn = get_db()
+    title = _title_key(play.about, play.rating_key)
+    if body.on:
+        changed = together.add(conn, tv_id, play.user, person_id, title, now_utc())
+        if changed:
+            get_players().joined(held.token_hash or "", play.id, body.person)
+            _give_place(play, body.person)
+    else:
+        changed = together.remove(conn, tv_id, play.user, person_id, title)
+    # Two who say the same at once change it once, and history says it once.
+    if changed:
+        security_event(
+            conn,
+            event="tv.together" if body.on else "tv.together_ended",
+            actor=username,
+            ip=get_client_ip(request),
+            detail={
+                "device": held.name,
+                "user": body.person,
+                "with": play.user,
+                "title": play.about.get("title"),
+            },
+        )
+    return respond_ok({"tv": _shown(held)})
 
 
 def _change_quality(

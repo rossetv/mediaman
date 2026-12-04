@@ -87,6 +87,25 @@
 .tvc-w .tvc-img { object-position: 50% 22%; }
 .tvc-w .tvc-pic:after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 130px; background: linear-gradient(0deg, rgba(0, 0, 0, .8), rgba(0, 0, 0, 0)); }
 .tvc-bar { position: absolute; z-index: 2; left: 20px; right: 20px; bottom: 16px; }
+/* Whom the person watches it with: a face and a name, on its Continue watching card and after the hero's kicker. */
+.tvc-with { position: absolute; z-index: 2; left: 14px; top: 14px; max-width: 212px; height: 40px; line-height: 40px; padding: 0 16px 0 5px;
+  display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  -webkit-box-sizing: border-box; box-sizing: border-box; border-radius: 980px; background: rgba(0, 0, 0, .66); color: #fff;
+  font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+.tvc-with img, .tvh-with img { width: 30px; height: 30px; margin: -3px 9px 0 0; border-radius: 50%; vertical-align: middle; object-fit: cover; }
+.tvc-with img { -webkit-box-flex: 0; -webkit-flex: none; flex: none; margin: 0 9px 0 0; }
+.tvc-with span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tvc-more { -webkit-box-flex: 0; -webkit-flex: none; flex: none; margin-left: .28em; }
+/* In the hero's kicker a person's name is as it is written, not in the kicker's capitals. */
+.tvh-with { letter-spacing: 0; text-transform: none; }
+.tvc-with.is-plain { padding-left: 16px; }
+.tvc-w .tvc-with { max-width: 392px; }
+/* The app's glass where the TV knows it: its tint and its lit edge, with no blur over what scrolls. */
+@supports (--a: 0) {
+  .tvc-with { line-height: 38px; background: var(--g-solid); border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: var(--r-pill); }
+}
+.tvh-with:before { content: '\00b7'; margin: 0 14px; }
+.tvh-with img { margin: -4px 10px 0 0; }
 
 .tvc-dl .tvc-pic:after { content: ''; position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, .58); }
 .tvc-st { position: absolute; z-index: 2; left: 50%; top: 50%; height: 44px; line-height: 44px; margin: -22px 0 0; min-width: 180px; max-width: 236px;

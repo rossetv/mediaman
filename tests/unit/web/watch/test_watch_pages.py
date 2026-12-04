@@ -261,6 +261,27 @@ def get(app_factory, conn, templates_stub, library, plex, monkeypatch):
     return _get
 
 
+def _ids(conn, *names: str) -> list[int]:
+    return [
+        conn.execute("SELECT id FROM admin_users WHERE username = ?", (name,)).fetchone()[0]
+        for name in names
+    ]
+
+
+def _share_a_tv(conn, owner: int, *others: int) -> None:
+    """Pair everyone with one TV of *owner*."""
+    with conn:
+        tv_id = conn.execute(
+            "INSERT INTO tvs (owner_id, kind, name, token_hash, created_at)"
+            " VALUES (?, 'page', 'Den', 'hash', '2026')",
+            (owner,),
+        ).lastrowid
+        conn.executemany(
+            "INSERT OR IGNORE INTO tv_people (tv_id, user_id, paired_at) VALUES (?, ?, '2026')",
+            [(tv_id, person) for person in (owner, *others)],
+        )
+
+
 def _rows(ctx: dict) -> dict[str, list[dict]]:
     return {row["title"]: row["items"] for row in ctx["rows"]}
 
@@ -380,6 +401,7 @@ class TestWatchRows:
                 "mark_kind": "episode",
                 "mark_key": "521",
                 "dismiss_ref": "show-500",
+                "together": None,
                 "tmdb_ref": None,
                 "level": None,
                 "leaving_days": None,
@@ -506,6 +528,68 @@ class TestWatchRows:
         assert (banner["dismiss_ref"], banner["mark_key"]) == ("show-500", "521")
         assert banner["primary"]["href"] == card["href"]
         assert get("/", user="cian").json()["banner"]["title"] == "Glasshouse"
+
+    def test_a_title_watched_together_says_with_whom_on_its_card_and_the_banner(self, get, conn):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=60)
+        _play(conn, "aoife", "512", position=3000, duration=3000, item="501", show="500")
+        _play(conn, "cian", "512", position=3000, duration=3000, item="501", show="500")
+        aoife, cian = _ids(conn, "aoife", "cian")
+        _share_a_tv(conn, aoife, cian)
+        with conn:
+            conn.execute("INSERT INTO watch_together VALUES ('500', ?, ?, '2026')", (aoife, cian))
+
+        ctx = get("/").json()
+        show, film = _rows(ctx)["Continue watching"]
+        assert show["together"] == {
+            "names": ["cian"],
+            "long": "With cian",
+            "avatar": show["together"]["avatar"],
+        }
+        assert show["together"]["avatar"].startswith("/")
+        assert film["together"] is None
+        assert ctx["banner"]["together"] == show["together"]
+        # The other of the two is told the same of the one.
+        theirs = get("/", user="cian").json()
+        assert _rows(theirs)["Continue watching"][0]["together"]["names"] == ["aoife"]
+
+    def test_a_film_watched_together_says_so_and_no_longer_once_they_share_no_tv(self, get, conn):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
+        aoife, cian = _ids(conn, "aoife", "cian")
+        _share_a_tv(conn, aoife, cian)
+        with conn:
+            conn.execute("INSERT INTO watch_together VALUES ('100', ?, ?, '2026')", (aoife, cian))
+
+        [card] = _rows(get("/").json())["Continue watching"]
+        assert card["together"]["long"] == "With cian"
+
+        with conn:
+            conn.execute("DELETE FROM tv_people WHERE user_id = ?", (cian,))
+        ctx = get("/").json()
+        assert _rows(ctx)["Continue watching"][0]["together"] is None
+        assert ctx["banner"]["together"] is None
+
+    @pytest.mark.parametrize(
+        ("others", "long"),
+        [
+            (["bran"], "With bran and cian"),
+            (["bran", "dara"], "With bran and 2 others"),
+        ],
+    )
+    def test_several_watched_with_are_named_briefly(self, get, conn, others, long):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
+        for name in others:
+            insert_admin_user(conn, username=name, role="viewer")
+        ids = _ids(conn, "aoife", "cian", *others)
+        _share_a_tv(conn, *ids)
+        with conn:
+            conn.executemany(
+                "INSERT INTO watch_together VALUES ('100', ?, ?, '2026')",
+                [(ids[0], other) for other in ids[1:]],
+            )
+
+        [card] = _rows(get("/").json())["Continue watching"]
+        assert card["together"]["long"] == long
+        assert card["together"]["names"] == sorted(["cian", *others])
 
     def test_the_banner_stands_for_the_first_card_whichever_kind_it_is(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=60)

@@ -99,6 +99,12 @@
 <span class="watch-badge watch-badge--watched">{{ icon("i-eye") }}<span class="watch-badge__word">Watched</span></span>
 {%- endmacro %}
 
+{# Whom the person watches a title with, on its Continue watching poster: the first one's picture
+   and their name. #}
+{% macro with_badge(together) -%}
+<span class="watch-card__with" title="{{ together.long }}"><img src="{{ together.avatar }}" alt="" loading="lazy" decoding="async"><span class="watch-card__with-name">With {{ together.names[0] }}</span>{% if together.names|length > 1 %}<span class="watch-card__with-more">+{{ together.names|length - 1 }}</span>{% endif %}</span>
+{%- endmacro %}
+
 {# A level's thumb, as ratings.js draws it. *on*: the person's own. *cuts*: a namespace(n=0) of
    the page being drawn, which numbers its double thumbs' masks. It is not kept here: an imported
    template is made once, and shared by every page and every thread. Without it every thumb fails
@@ -177,6 +183,7 @@
       <span class="watch-card__title">{% for word in item.title.split() %}{% if not loop.first %} {% endif %}<span class="watch-card__word">{{ word }}</span>{% endfor %}</span>
       {% if item.leaving_days is not none %}{{ leaving_badge(item.leaving_days, item.leaving_season) }}{% endif %}
       {{ state_badge(item) }}
+      {% if item.together %}{{ with_badge(item.together) }}{% endif %}
       {% if item.watched %}{{ watched_badge() }}{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
     </span>

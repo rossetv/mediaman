@@ -2249,6 +2249,32 @@
     return '<div class="mid">' + BRAND + (extra || '') + '<div class="h">' + head + '</div><div class="l">' + lines + '</div>' + offer(list) + '</div>';
   }
   function starter() { return play ? play.by : null; }
+  /* Everyone whose play it is: its person, then whoever watches it with them. */
+  function watching() { return play && play.by ? [play.by].concat(play.together || []) : []; }
+  var WATCHING_FACES = 4;    // of them, drawn in a row, each over the edge of the one before
+  /* Their faces and their names, as one: two are both named, more are counted. */
+  function together(after) {
+    var all = watching();
+    // The count stays with its word where the line breaks.
+    var names = all.length < 3 ? all.join(' and ') : all[0] + ' and ' + (all.length - 1) + '\u00a0others';
+    return all.slice(0, WATCHING_FACES).map(function (w) { return face(w, true); }).join('') + esc(names) + (after || '');
+  }
+  /* Who watches it, in a line of its own on the page that loads it and under its title: written
+     again by itself as someone says they watch it too, so that the page it stands on (the spinner,
+     the controls and their focus) is not drawn again. */
+  function who(name) {
+    var node = document.getElementById('wh');
+    if (!node) return;
+    var several = watching().length > 1;
+    var said = name === 'load' ? together(several ? ' are starting it' : ' is starting it') : several ? together() : '';
+    if (node.mmSaid === said) return;
+    // Told while its page is up, it comes in by itself; drawn with its page, it comes with it.
+    var news = node.mmSaid !== undefined && !calm();
+    node.mmSaid = node.innerHTML = said;
+    watchFaces();
+    node.className = node.className.replace(' is-new', '');
+    if (news) { void node.offsetWidth; node.className += ' is-new'; }
+  }
   function everyone() { return (me.people && me.people.length ? me.people : [me.owner]); }
   /* A person's picture over their letter, which shows where there is none or it fails to load.
      The letter is drawn from an attribute, so the words of the page stay the person's name. */
@@ -2342,7 +2368,7 @@
      over the knob says where a seek goes. */
   function overlay(paused) {
     return '<div class="ov" id="ov"><div class="sc-p"></div><div class="sc-t"></div><div class="sc-b"></div>' +
-      '<div class="top" id="tp">' + titles() + '</div><div class="bot" id="bt">' +
+      '<div class="top" id="tp">' + titles() + '<div class="who wg" id="wh"></div></div><div class="bot" id="bt">' +
       (paused ? '<div class="pz" id="pz"><div>' + (stopping ? glyph('stop') + stopping : blocked ? glyph('play') + 'Press OK to play' : glyph('pause') + 'Paused' + (play && play.paused_by && me && me.people && me.people.length > 1 ? '<span class="by"> by ' + face(play.paused_by, true) + esc(play.paused_by) + '</span>' : '')) + '</div></div>' : '') +
       '<div class="ln"><div class="bar" id="sb"><div class="rl"><b class="bf" id="bf"></b><b class="p" id="pr"></b>' + markNodes() + '</div>' +
       '<div class="kn" id="kn"><b></b></div><div class="tip" id="tip" aria-hidden="true"><div id="tipb"><b id="tipt"></b><span id="tipd"></span><i id="tipa"></i></div></div></div>' +
@@ -2479,7 +2505,7 @@
       return page(middle('This TV&rsquo;s browser can&rsquo;t play films', 'It is missing what mediaman needs.<br>Ask an admin to add this TV by its address.', [['Try anyway', 'a']]));
     },
     load: function () {
-      return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who">' + face(starter(), true) + esc(starter()) + ' is starting it</div>' : '') + '</div>' + offer([]);
+      return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who" id="wh"></div>' : '') + '</div>' + offer([]);
     },
     soon: function () { return art(true) + '<div class="mid start">' + SPIN + '<div class="l">Starting</div></div>' + offer([]); },
     play: function () { return overlay(false); },
@@ -2582,6 +2608,7 @@
       var pausedLine = name === 'play' && shown === 'pause' && document.getElementById('pz');
       swap(name !== shown && !(FOCUS[name] && FOCUS[shown]));
       stage.innerHTML = html;
+      who(name);
       // Controls drawn again, as a film pauses or plays on, start from how they were (the overlay's
       // state, the bar and the focus, all set before anything is laid out), so that they move into
       // how they are now rather than cut: they come back in, and Play turns into Pause.
@@ -2598,6 +2625,7 @@
       if (after) void after.offsetWidth;
       if (name === 'next' || name === 'credits') drain();
     }
+    who(name);
     waiting(name);
     corner();
     if (name !== shown) {

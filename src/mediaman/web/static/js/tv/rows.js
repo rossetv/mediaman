@@ -64,6 +64,28 @@
     return box;
   }
 
+  /* Whom the person watches a title with: the first one's face, where this TV has it, and the
+     words. Null where they watch it with nobody. */
+  function withMark(data, className) {
+    var shared = data.together;
+    if (!shared || !shared.label) return null;
+    var mark = element('span', className);
+    var face = TV.people && TV.people.avatarOf ? TV.people.avatarOf(String((shared.names || [])[0] || '')) : null;
+    if (face) {
+      var img = element('img');
+      img.alt = '';
+      img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); mark.classList.add('is-plain'); };
+      img.src = String(face);
+      mark.appendChild(img);
+    } else mark.classList.add('is-plain');
+    // The count of the others is a part of its own, kept whole where the name before it is cut.
+    var words = String(shared.label);
+    var cut = (shared.names || []).length > 1 ? words.lastIndexOf(' +') : -1;
+    mark.appendChild(element('span', '', cut > 0 ? words.slice(0, cut + 1) : words));
+    if (cut > 0) mark.appendChild(element('span', 'tvc-more', words.slice(cut + 1)));
+    return mark;
+  }
+
   function card(data, state) {
     var button = element('button', 'tvc' + (state.wide ? ' tvc-w' : ''));
     button.setAttribute('type', 'button');
@@ -73,10 +95,10 @@
     return button;
   }
   /* What a card draws of its data: one that still draws the same is not drawn again. */
-  function looks(data) { return [data.title, data.poster, data.state, data.progress].join('|'); }
+  function looks(data) { return [data.title, data.poster, data.state, data.progress, data.together && data.together.label].join('|'); }
   function dress(button, data) {
     button.mmCard = data;
-    button.setAttribute('aria-label', String(data.title || ''));
+    button.setAttribute('aria-label', String(data.title || '') + (data.together && data.together.label ? ', ' + String(data.together.label).replace(/^W/, 'w') : ''));
     if (COMING[data.state]) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
   }
 
@@ -104,6 +126,8 @@
       var bar = pic.appendChild(element('span', 'tvc-bar'));
       bar.appendChild(element('i')).style.width = Math.round(Math.min(1, data.progress) * 100) + '%';
     }
+    var shared = withMark(data, 'tvc-with');
+    if (shared) pic.appendChild(shared);
     button.appendChild(element('span', 'tvc-cap', title));
   }
   function empty(button) {
@@ -222,6 +246,7 @@
 
   TV.rows = {
     standIn: standIn,
+    withMark: withMark,
     coming: function (card) { return COMING[card.state] || ''; },
     make: function (row, opts) {
       opts = opts || {};
