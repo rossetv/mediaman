@@ -191,7 +191,7 @@
   }
 
   function about(tv) {
-    if (tv.on && tv.play && tv.play.title && tv.play.state !== 'ended') return 'Playing ' + tv.play.title + (tv.play.mine === false ? ' for ' + tv.play.by : '');
+    if (tv.on && tv.play && tv.play.title && tv.play.state !== 'ended') return 'Playing ' + tv.play.title + (tv.play.mine === false ? (tv.play.joined ? ' with ' : ' for ') + namesOf([tv.play.by].concat(tv.play.together || [])) : '');
     return tv.on ? 'On and ready' : lastSeen(tv);
   }
 
@@ -207,11 +207,13 @@
     };
   }
 
+  /* Those who watch a title together, named as one. */
+  function namesOf(list) { return list.length < 3 ? list.join(' and ') : list[0] + ' and ' + (list.length - 1) + ' others'; }
+
   function busy(tv, who) {
     var by = who && who.by;
-    // Those who watch it together are named as one.
     var all = by ? [by].concat(who.together || []) : [];
-    var names = all.length < 3 ? all.join(' and ') : all[0] + ' and ' + (all.length - 1) + ' others';
+    var names = namesOf(all);
     return {
       id: idOf(tv),
       title: by ? names + (all.length > 1 ? ' are' : ' is') + ' watching ' + (who.title || 'something') : 'Someone is watching on this TV',

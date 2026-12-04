@@ -78,7 +78,11 @@
       img.src = String(face);
       mark.appendChild(img);
     } else mark.classList.add('is-plain');
-    mark.appendChild(element('span', '', String(shared.label)));
+    // The count of the others is a part of its own, kept whole where the name before it is cut.
+    var words = String(shared.label);
+    var cut = (shared.names || []).length > 1 ? words.lastIndexOf(' +') : -1;
+    mark.appendChild(element('span', '', cut > 0 ? words.slice(0, cut + 1) : words));
+    if (cut > 0) mark.appendChild(element('span', 'tvc-more', words.slice(cut + 1)));
     return mark;
   }
 
@@ -94,7 +98,7 @@
   function looks(data) { return [data.title, data.poster, data.state, data.progress, data.together && data.together.label].join('|'); }
   function dress(button, data) {
     button.mmCard = data;
-    button.setAttribute('aria-label', String(data.title || '') + (data.together && data.together.label ? ', ' + String(data.together.label).toLowerCase() : ''));
+    button.setAttribute('aria-label', String(data.title || '') + (data.together && data.together.label ? ', ' + String(data.together.label).replace(/^W/, 'w') : ''));
     if (COMING[data.state]) button.classList.add('tvc-dl'); else button.classList.remove('tvc-dl');
   }
 

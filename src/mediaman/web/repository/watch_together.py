@@ -51,15 +51,15 @@ def add(
     person_id: int,
     title_key: str,
     now: datetime,
-) -> None:
+) -> bool:
     """Have the person *person_id* watch the title with *username*, whose play it is, and with
-    everyone on the TV who watches it with them already."""
+    everyone on the TV who watches it with them already. Whether that changed anything."""
     with write_transaction(conn):
         me = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
         if me is None or me[0] == person_id:
-            return
+            return False
         group = [me[0], *(found for found, _ in partners_on_tv(conn, tv_id, username, title_key))]
-        conn.executemany(
+        done = conn.executemany(
             "INSERT OR IGNORE INTO watch_together (title_key, user_id, with_id, created_at)"
             " VALUES (?, ?, ?, ?)",
             [
@@ -68,26 +68,35 @@ def add(
                 if member != person_id
             ],
         )
+        return done.rowcount > 0
 
 
 def remove(
     conn: sqlite3.Connection, tv_id: int, username: str, person_id: int, title_key: str
-) -> None:
+) -> bool:
     """Have the person *person_id* no longer watch the title with *username*, whose play it is,
-    nor with anyone on the TV who watches it with them."""
+    nor with anyone who watches it with them. Whether that changed anything."""
     with write_transaction(conn):
         me = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
         if me is None:
-            return
+            return False
         group = [me[0], *(found for found, _ in partners_on_tv(conn, tv_id, username, title_key))]
         # One who does not watch it with them has nothing to end here: their ties to the others
         # are their own.
         if person_id not in group:
-            return
-        conn.executemany(
+            return False
+        # Those of them who are away from this TV as well: else one who comes back to it would
+        # find the person who left watching with them still.
+        away = [row[0] for row in conn.execute(_PARTNERS, (username, title_key))]
+        done = conn.executemany(
             "DELETE FROM watch_together WHERE title_key = ? AND user_id = ? AND with_id = ?",
-            [(title_key, *_pair(person_id, member)) for member in group if member != person_id],
+            [
+                (title_key, *_pair(person_id, member))
+                for member in {*group, *away}
+                if member != person_id
+            ],
         )
+        return done.rowcount > 0
 
 
 def shared_titles(conn: sqlite3.Connection, username: str) -> dict[str, list[tuple[int, str]]]:
