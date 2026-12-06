@@ -437,6 +437,13 @@ const SKIPS = {
    half-way where it is asked mid-move. */
 /* A play on a TV that noa shares with wes, the remote open: the line that asks whom it is watched
    with, and the round button that shows it. */
+/* The face in a button: its picture, or the letter that stands where there is none. */
+function faceIn(el) {
+  const face = el.querySelectorAll('.avatar').find((a) => !a.classList.contains('is-leaving'));
+  if (!face) return null;
+  const img = face.querySelector('img');
+  return img ? img.getAttribute('src') : face.querySelector('.avatar__letter').textContent;
+}
 async function watching(play, more = {}) {
   const p = await page({
     me: 'noa',
@@ -451,12 +458,12 @@ async function watching(play, more = {}) {
     if (row.hidden || row.classList.contains('is-leaving')) return null;
     return {
       text: row.querySelector('[data-with-text]').textContent,
-      chips: row.querySelectorAll('[data-with-who]').map((b) => [b.querySelector('span').textContent, b.getAttribute('aria-pressed'), b.querySelector('img').getAttribute('src')]),
+      chips: row.querySelectorAll('[data-with-who]').map((b) => [b.querySelector('[data-with-name]').textContent, b.getAttribute('aria-pressed'), faceIn(b)]),
     };
   };
   p.who = () => {
     const b = p.$('[data-who]');
-    return b.hidden ? null : { label: b.getAttribute('aria-label'), open: b.getAttribute('aria-expanded'), on: b.classList.contains('is-on'), face: p.$('[data-who-face]').hidden ? null : p.$('[data-who-face]').getAttribute('src') };
+    return b.hidden ? null : { label: b.getAttribute('aria-label'), open: b.getAttribute('aria-expanded'), on: b.classList.contains('is-on'), face: faceIn(b) };
   };
   p.sub = () => p.$('[data-subtitle]').textContent;
   p.asked = () => p.api.calls.filter((c) => c.method === 'POST' && /\/together/.test(c.url)).map((c) => [c.url, c.body]);
@@ -619,33 +626,48 @@ const WITH = {
   },
   // The words change length as someone is ticked: they and the buttons glide to where they then stand.
   async glide() {
-    const run = async (opts) => {
-      const p = await watching({}, { page: opts });
+    const run = async (opts, play = {}, who = 'wes') => {
+      const p = await watching(play, { page: opts });
       const row = p.$('[data-with]');
       const text = row.querySelector('[data-with-text]');
-      const moves = [];
+      const moves = [], ghosts = [];
       for (const el of [text, row.querySelector('[data-with-who]')]) {
         el.getBoundingClientRect = () => {
           // Centred on 250: the words on its left, ten letters' width each side of a gap.
           const half = text.textContent.length * 5;
           const width = el === text ? half * 2 : 80;
           const left = el === text ? 200 - half : 300 + half;
-          return { left, width, right: left + width };
+          return { left, width, right: left + width, top: 6, height: 17 };
         };
-        el.animate = (frames, o) => { moves.push([el === text ? 'words' : 'button', frames[0].transform, frames[1].transform, o.duration, frames[0].clipPath]); return { cancel() {} }; };
+        el.animate = (frames, o) => {
+          if (frames[0].transform) moves.push([el === text ? 'words' : 'button', frames[0].transform, frames[1].transform, o.duration, frames[0].clipPath]);
+          else moves.push(['words fade', frames[0].opacity, frames[1].opacity, o.duration, o.delay, o.fill]);
+          return { cancel() {} };
+        };
       }
-      await p.press('[data-with-who="wes"]');
+      // What the line said, laid over it as its words change: told apart by what it says.
+      const proto = Object.getPrototypeOf(text);
+      proto.animate = function (frames, o) {
+        const move = {};
+        moves.push(['was: ' + this.textContent, frames[1].transform || frames[1].opacity, frames[0].clipPath, frames[1].clipPath, o.duration]);
+        ghosts.push(() => { if (move.onfinish) move.onfinish(); return p.$('.tv-rem__mid').querySelectorAll('.tv-rem__was').length; });
+        return move;
+      };
+      await p.press('[data-with-who="' + who + '"]');
       await p.pass(100);
       // Words that stay as they are move nothing.
       await p.pass(3000);
       const shorter = moves.splice(0);
       // Unticked, the words grow again: they come out from under the button as it goes.
-      await p.press('[data-with-who="wes"]');
+      await p.press('[data-with-who="' + who + '"]');
       await p.pass(100);
-      return [shorter, moves];
+      delete proto.animate;
+      return [shorter, moves, ghosts.map((end) => end())];
     };
-    const [moves, back] = await run({});
-    return { moves, back, still: (await run({ still: true })).flat() };
+    const [moves, back, left] = await run({});
+    // Another sentence altogether: what it said fades out, and what it says fades in after it.
+    const [other] = await run({}, { mine: false, by: 'wes', asks: false }, 'noa');
+    return { moves, back, left, other, still: (await run({ still: true })).flat() };
   },
   // Whoever unticks themselves is not asked again as the line goes: its answer was that press.
   async leaves() {
@@ -802,12 +824,22 @@ const WITH = {
       delete proto.clientHeight;
     }
   },
-  // A face that will not load leaves the round button its icon.
-  async noFace() {
-    const p = await watching({ together: ['wes'] });
-    const before = p.who().face;
-    p.$('[data-who-face]').listeners.error.forEach((fn) => fn({}));
-    return { before, after: p.who().face };
+  // One with no picture is their letter, in their button and in the round one; a face is made anew
+  // only as whose it is changes, and a tick made while the line is open is one its ring answers.
+  async faces() {
+    const p = await watching({ asks: false, together: ['wes'] }, { tv: { avatars: { noa: '/a/noa.png' } } });
+    await p.press('[data-who]');
+    await p.pass(100);
+    const chip = p.$('[data-with-who="wes"]');
+    const out = { round: p.who().face, chip: faceIn(chip), classes: chip.querySelector('.avatar').className,
+      tick: chip.querySelector('.tv-rem__tick use').getAttribute('href'), liveAtOpen: chip.classList.contains('is-live') };
+    const face = chip.querySelector('.avatar'), round = p.$('[data-who] .avatar');
+    await p.pass(1500);
+    out.kept = chip.querySelector('.avatar') === face && p.$('[data-who] .avatar') === round;
+    await p.press('[data-with-who="wes"]');
+    await p.pass(100);
+    out.unticked = { round: p.who().face, pressed: chip.getAttribute('aria-pressed'), live: chip.classList.contains('is-live') };
+    return out;
   },
   // One who watches it too is told their own place is saved, as it is.
   async stopped() {

@@ -2306,6 +2306,20 @@ const scenarios = {
     later.now = film({ ...later.now, together: ['maren', 'ines'] });
     await later.step(2500);
     out.later = line(later);
+    // The last of them gone while the controls show: the line goes before it is emptied.
+    const wh = later.node('wh');
+    later.now = film({ ...later.now, together: [] });
+    const going = async () => { for (let i = 0; i < 60; i += 1) { await later.step(50); if (/is-gone/.test(wh.className)) return true; } return false; };
+    out.going = [await going(), line(later) === out.later];
+    await later.step(250);
+    out.gone = [wh.className, line(later)];
+    // One who comes after it has gone is said as the first was, and stays said.
+    later.now = film({ ...later.now, together: ['ines'] });
+    const back = () => /tobias and ines<\/div>$/.test(line(later) || '');
+    for (let i = 0; i < 60 && !back(); i += 1) await later.step(50);
+    const cls = wh.className;
+    await later.step(400);
+    out.back = [cls, back()];
     two.video.fire('pause');
     two.now = film({ ...two.now, state: 'paused', paused_by: 'tobias' });
     await two.step(2500);
@@ -4199,17 +4213,26 @@ const scenarios = {
   async controlsUp() {
     const t = await playing({}, 3000);
     const up = () => /(^| )tv-ctl( |$)/.test(t.win.document.documentElement.className);
+    const going = () => /(^| )tv-ctl-out( |$)/.test(t.win.document.documentElement.className);
     t.key(RIGHT);
     await t.step(100);
     const woken = up();
-    await t.step(6000);
+    // As they go by themselves the page says so for as long as they take, and no longer.
+    const went = [going()];
+    for (let i = 0; i < 80 && up(); i += 1) await t.step(50);
+    went.push(going());
+    await t.step(250);
+    went.push(going());
+    await t.step(100);
+    went.push(going());
+    await t.step(1500);
     const gone = up();
     t.key(RIGHT);
     await t.step(100);
     const again = up();
     t.now = null;
     await t.step(1500);
-    return { woken, gone, again, ended: up() };
+    return { woken, went, gone, again, wokenAgain: going(), ended: up() };
   },
   // A picture that freezes with no error, and freezes again each time its stream is loaded anew
   // and comes, as where a browser cannot play it on from some point; Plex answers throughout.

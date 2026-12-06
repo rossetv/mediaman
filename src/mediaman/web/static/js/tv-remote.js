@@ -67,6 +67,9 @@
   var WITH_HELD_MS = 2000; // and on, while the pointer or the keyboard is in it
   var WITH_KEPT_MS = 4000; // that a press on it stands for what the server has not said yet
   var WITH_GLIDE_MS = 250; // that its words and buttons take to where a change of its words puts them
+  var WITH_OUT_MS = 100; // that words another sentence takes the place of fade out in
+  var WITH_IN_MS = 150; // and that sentence fades in, once they are gone
+  var WITH_LINE_PX = 24; // taller than which its words are on two lines
   var WITH_TWICE_MS = 400; // within which a second press on one of its buttons is the first one's bounce
   var WITH_ASKED = 'mm-tv-with'; // what this page asked it of by itself already
   var WITH_ASKED_MAX = 12;
@@ -151,7 +154,7 @@
   var els = {
     title: $('[data-title]'), subtitle: $('[data-subtitle]'), hint: $('[data-hint]'), say: $('[data-say]'),
     sayIco: $('[data-say-ico]'), retry: $('[data-retry]'),
-    who: $('[data-who]'), whoFace: $('[data-who-face]'), withRow: $('[data-with]'),
+    who: $('[data-who]'), withRow: $('[data-with]'),
     ring: $('[data-ring]'), mid: $('[data-mid]'), bottom: $('[data-bottom]'), top: $('[data-head]'), ctl: $('[data-ctl]'),
     seekRow: $('[data-seek-row]'), seek: $('[data-seek]'), played: $('[data-played]'), thumb: $('[data-thumb]'),
     marks: $('[data-marks]'), hover: $('[data-seek-hover]'), bubble: $('[data-bubble]'), sum: $('[data-sum]'),
@@ -1458,6 +1461,7 @@
     clearTimeout(withRow.timer);
     if (withRow.told && els.status.textContent === withRow.told) els.status.textContent = '';
     withRow = null;
+    unsay();
     var held = els.withRow.contains(document.activeElement);
     if (atOnce) { enter(els.withRow); els.withRow.hidden = true; } else leave(els.withRow);
     els.mid.classList.remove('has-with');
@@ -1466,18 +1470,66 @@
     if (held && isOpen && !els.who.hidden) els.who.focus({ preventScroll: true });
   }
 
+  /* One of the line's buttons: a face, a name, and the ring a tick is drawn in. */
   function withChip(who) {
     var chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'tv-rem__who';
     chip.setAttribute('data-with-who', who);
-    var face = chip.appendChild(document.createElement('img'));
-    face.alt = '';
-    face.addEventListener('error', function () { face.hidden = true; });
-    chip.appendChild(document.createElement('span'));
-    chip.appendChild(document.createElement('i')).setAttribute('aria-hidden', 'true');
+    chip.appendChild(document.createElement('span')).setAttribute('data-with-name', '');
+    var ring = chip.appendChild(document.createElement('span'));
+    ring.className = 'tv-rem__tick';
+    ring.setAttribute('aria-hidden', 'true');
+    ring.appendChild(MM.dom.icon('i-check-draw', 'tv-rem__check'));
     return chip;
   }
+  /* *el*'s face: *who*'s, their picture over their letter. It is made anew only as whose it is
+     changes: one that takes another's place comes in as new, and the last one goes as it came. */
+  function setFace(el, who) {
+    var key = who ? who + '\n' + faceOf(who) : '';
+    var was = el.getAttribute('data-face');
+    if (was === key) return;
+    el.setAttribute('data-face', key);
+    MM.dom.qa('.avatar', el).forEach(function (face) {
+      if (who || calm() || face.classList.contains('is-leaving')) { face.remove(); return; }
+      face.classList.add('is-leaving');
+      setTimeout(function () { face.remove(); }, LEAVE_MS);
+    });
+    if (!who) return;
+    var face = el.insertBefore(MM.dom.avatar(who, faceOf(who)), el.firstChild);
+    if (was) face.classList.add('is-new');
+  }
+  /* The words the line said go as its new ones come. What a line that only lost its end no longer
+     says is covered by the button that comes over it; other words fade out, and the ones that take
+     their place fade in after them. *words* and *button*: how its words and its first button move. */
+  function wordsGo(text, said, words, button, kin, how) {
+    unsay();
+    var was = words.was, is = words.is;
+    var lost = Math.max(0, was.width - is.width);
+    // Words on two lines, or scrolled, are not ones a line laid over them can stand in for.
+    var plain = was.height <= WITH_LINE_PX && is.height <= WITH_LINE_PX && !els.withRow.scrollLeft;
+    if (!kin) text.mmFade = text.animate([{ opacity: 0 }, { opacity: 1 }], { duration: WITH_IN_MS, delay: plain ? WITH_OUT_MS : 0, fill: 'backwards' });
+    if (!plain || kin && !lost) return;
+    var mid = els.mid.getBoundingClientRect();
+    var ghost = document.createElement('span');
+    ghost.className = 'tv-rem__was';
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.textContent = said;
+    ghost.style.left = (was.left - mid.left) + 'px';
+    ghost.style.top = (was.top - mid.top) + 'px';
+    els.mid.appendChild(ghost);
+    // Of the same words, only the end that went is drawn: the rest is the line's own.
+    var kept = kin ? is.width : 0;
+    // A button that grew stands over their end before it has moved at all.
+    var under = button ? Math.max(0, was.right - (button.is.left + button.by) + (button.is.left - is.right)) : 0;
+    var move = ghost.animate([
+      { transform: 'none', clipPath: 'inset(0 ' + under + 'px 0 ' + kept + 'px)' },
+      { transform: 'translateX(' + (is.left - was.left) + 'px)', clipPath: 'inset(0 ' + lost + 'px 0 ' + kept + 'px)' },
+    ], how);
+    move.onfinish = move.oncancel = function () { ghost.remove(); };
+    if (!kin) ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: WITH_OUT_MS, fill: 'forwards' });
+  }
+  function unsay() { MM.dom.qa('.tv-rem__was', els.mid).forEach(function (el) { el.remove(); }); }
   /* The line's words and buttons: made anew only as whom it asks of changes, so that a tick is
      drawn on the button pressed. */
   function drawWith(p) {
@@ -1490,6 +1542,7 @@
       var keyed = row.contains(document.activeElement);
       withRow.shape = shape;
       row.textContent = '';
+      unsay();
       row.appendChild(document.createElement('span')).setAttribute('data-with-text', '');
       people.forEach(function (who) { row.appendChild(withChip(who)); });
       // More people than the line holds are scrolled to: it stays one line.
@@ -1509,15 +1562,11 @@
       any = any || on;
       // Their own button says who they join, and once they have, whom they watch it with.
       var shown = mine ? who : on ? p.by : me;
-      var face = chip.querySelector('img');
-      var src = faceOf(shown);
-      if (face.getAttribute('src') !== src) {
-        face.hidden = !src;
-        if (src) face.setAttribute('src', src);
-        else face.removeAttribute('src');
-      }
-      MM.dom.setText(chip.querySelector('span'), mine ? who : on ? namesOf(theirs) : 'Me too');
+      setFace(chip, shown);
+      MM.dom.setText(chip.querySelector('[data-with-name]'), mine ? who : on ? namesOf(theirs) : 'Me too');
       chip.classList.toggle('is-me', !mine && !on);
+      // A tick made while the line is open is one its ring answers; one it opens on is only there.
+      if (chip.hasAttribute('aria-pressed') && chip.getAttribute('aria-pressed') !== String(on)) chip.classList.add('is-live');
       attr(chip, 'aria-pressed', String(on));
     });
     var words = any ? 'Watching with' : mine ? 'Watching with someone?'
@@ -1528,18 +1577,26 @@
     if (withRow.tells && !withRow.told) els.status.textContent = withRow.told = any ? words + ' ' + namesOf(watchedWith(p)) : words;
     // Words of another length move what stands beside them: each glides to where it now stands.
     glides.forEach(function (el) { if (el.mmGlide) el.mmGlide.cancel(); });
+    if (text.mmFade) text.mmFade.cancel();
+    var said = text.textContent;
     MM.dom.setText(text, words);
     // Names too long for its two lines leave the question whole: the line above says whose it is.
     if (!any && !mine && text.scrollHeight > text.clientHeight + 1) MM.dom.setText(text, 'Watching this too?');
-    glides.forEach(function (el, i) {
+    // Words that only lost or gained their end are the same words still: nothing of them fades.
+    var kin = said.indexOf(text.textContent) === 0 || text.textContent.indexOf(said) === 0;
+    var how = { duration: WITH_GLIDE_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' };
+    var moves = glides.map(function (el, i) {
       var is = el.getBoundingClientRect();
       // A button whose own words changed keeps to its far edge, the one that hardly moves.
       var by = el !== text && Math.abs(is.width - was[i].width) > 1 ? was[i].right - is.right : was[i].left - is.left;
+      return { el: el, was: was[i], is: is, by: by };
+    });
+    moves.forEach(function (m) {
       // Words that grew come out from under the button as it goes, not ahead of it.
-      var grew = el === text ? Math.max(0, is.width - was[i].width) : 0;
-      if (Math.abs(by) < 1 && !grew) return;
-      el.mmGlide = el.animate([{ transform: 'translateX(' + by + 'px)', clipPath: 'inset(0 ' + grew + 'px 0 0)' }, { transform: 'none', clipPath: 'inset(0 0 0 0)' }],
-        { duration: WITH_GLIDE_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      var grew = m.el === text ? Math.max(0, m.is.width - m.was.width) : 0;
+      if (m.el === text) wordsGo(text, said, m, moves[1], kin, how);
+      if (Math.abs(m.by) < 1 && !grew) return;
+      m.el.mmGlide = m.el.animate([{ transform: 'translateX(' + m.by + 'px)', clipPath: 'inset(0 ' + grew + 'px 0 0)' }, { transform: 'none', clipPath: 'inset(0 0 0 0)' }], how);
     });
   }
 
@@ -1558,12 +1615,7 @@
     if (!withRow && plain && unasked && !els.mid.inert && !hintNow) openWith(p, true);
     if (withRow) drawWith(p);
     var them = watchedWith(p);
-    var face = them.length ? faceOf(them[0]) : '';
-    if (els.whoFace.getAttribute('src') !== face) {
-      els.whoFace.hidden = !face;
-      if (face) els.whoFace.setAttribute('src', face);
-      else els.whoFace.removeAttribute('src');
-    }
+    setFace(els.who, them.length ? them[0] : '');
     els.who.classList.toggle('is-on', them.length > 0);
     attr(els.who, 'aria-label', them.length ? 'Watching with ' + namesOf(them) + ', change' : 'Who’s watching');
     attr(els.who, 'title', them.length ? 'Watching with ' + namesOf(them) : 'Who’s watching');
@@ -1613,7 +1665,6 @@
     });
   }
 
-  els.whoFace.addEventListener('error', function () { els.whoFace.hidden = true; });
   // A mouse that comes to the line keeps it while it is there; one it opened under does not.
   els.withRow.addEventListener('pointermove', function (e) {
     if (!withRow || e.pointerType !== 'mouse') return;
