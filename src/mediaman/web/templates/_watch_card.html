@@ -3,6 +3,7 @@
    watch/browse.js and watch/search.js build the same card markup, and watch/core.js
    the same marks and scores; keep them in step. #}
 {% from "_components.html" import icon %}
+{% from "_avatar.html" import avatar %}
 
 {% macro dur(minutes) -%}
   {%- if minutes >= 60 -%}{{ minutes // 60 }} h{% if minutes % 60 %} {{ minutes % 60 }} min{% endif %}{%- else -%}{{ minutes }} min{%- endif -%}
@@ -102,7 +103,7 @@
 {# Whom the person watches a title with, on its Continue watching poster: the first one's picture
    and their name. #}
 {% macro with_badge(together) -%}
-<span class="watch-card__with" title="{{ together.long }}"><img src="{{ together.avatar }}" alt="" loading="lazy" decoding="async"><span class="watch-card__with-name">With {{ together.names[0] }}</span>{% if together.names|length > 1 %}<span class="watch-card__with-more">+{{ together.names|length - 1 }}</span>{% endif %}</span>
+<span class="watch-card__with" title="{{ together.long }}">{{ avatar(together.names[0], together.avatar, 96) }}<span class="watch-card__with-name">With {{ together.names[0] }}</span>{% if together.names|length > 1 %}<span class="watch-card__with-more">+{{ together.names|length - 1 }}</span>{% endif %}</span>
 {%- endmacro %}
 
 {# A level's thumb, as ratings.js draws it. *on*: the person's own. *cuts*: a namespace(n=0) of

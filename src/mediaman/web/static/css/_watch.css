@@ -217,7 +217,7 @@
 /* Whom the person watches it with, after the kicker's words. */
 .watch-banner__with { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin-left: 4px; letter-spacing: 0; text-transform: none; }
 .watch-banner__with > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.watch-banner__with > img { flex: none; width: 16px; height: 16px; border-radius: 50%; }
+.watch-banner__with > .avatar { width: 16px; height: 16px; }
 /* A title clamps to --title-lines. A clamp can cut inside a word, so a long title gets smaller
    text and enough lines to fit. The padding keeps the last line's descenders unclipped. */
 .watch-banner__title {
@@ -587,7 +587,7 @@
   line-height: 1;
   white-space: nowrap;
 }
-.watch-card__with > img { flex: none; width: 18px; height: 18px; border-radius: 50%; }
+.watch-card__with > .avatar { width: 18px; height: 18px; }
 .watch-card__with-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* How many more, which a long name does not cut. */
 .watch-card__with-more { flex: none; margin-left: -1px; }
@@ -630,7 +630,7 @@
   .watch-badge--leaving { --badge-pad: 3px 7px; --badge-r: var(--r-md); left: 6px; right: 6px; max-width: none; padding: 0; }
   .watch-badge--watched { right: 6px; gap: 4px; }
   .watch-card__with { top: 6px; left: 6px; max-width: calc(100% - 12px); height: 22px; padding-right: 7px; font-size: 10px; }
-  .watch-card__with > img { width: 16px; height: 16px; }
+  .watch-card__with > .avatar { width: 16px; height: 16px; }
   :is(.watch-badge--watched, .watch-badge--unwatched) > .ico { font-size: 12px; }
 }
 /* A state pill on a poster under about 120px, three across a phone, keeps its words clear of its

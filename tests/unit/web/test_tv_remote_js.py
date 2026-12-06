@@ -1837,16 +1837,35 @@ def test_several_people_stay_on_one_line_and_are_named_as_a_group() -> None:
 def test_what_a_change_of_the_lines_words_moves_glides_there_and_cuts_with_less_motion() -> None:
     out = _together("glide")
     # "Watching with someone?" became "Watching with": nine letters shorter, each side its own way.
+    # What it no longer says goes with it, covered from its end by the button that comes.
     assert out["moves"] == [
+        [
+            "was: Watching with someone?",
+            "translateX(45px)",
+            "inset(0 0px 0 130px)",
+            "inset(0 90px 0 130px)",
+            250,
+        ],
         ["words", "translateX(-45px)", "none", 250, "inset(0 0px 0 0)"],
         ["button", "translateX(45px)", "none", 250, "inset(0 0px 0 0)"],
     ]
+    # Once there, nothing of what it said is left over the line.
+    assert out["left"] == [0]
     # Longer again, the words are uncovered from where they ended, under the button that goes.
     assert out["back"] == [
         ["words", "translateX(45px)", "none", 250, "inset(0 90px 0 0)"],
         ["button", "translateX(-45px)", "none", 250, "inset(0 0px 0 0)"],
     ]
     assert out["still"] == []
+
+
+def test_another_sentence_fades_in_after_the_one_it_takes_the_place_of() -> None:
+    """Two sentences never stand over each other: the old is all but gone as the new comes."""
+    fade_in, moved, fade_out, *rest = _together("glide")["other"]
+    assert fade_in == ["words fade", 0, 1, 150, 100, "backwards"]
+    assert moved[0] == "was: wes is playing this. You too?" and moved[2] == "inset(0 0px 0 0px)"
+    assert fade_out == ["was: wes is playing this. You too?", 0, None, None, 100]
+    assert [move[0] for move in rest] == ["words", "button"]
 
 
 def test_whoever_unticks_themselves_is_not_asked_again_as_the_line_goes() -> None:
@@ -1927,8 +1946,17 @@ def test_names_too_long_for_the_line_leave_the_question_whole() -> None:
     assert out["joined"] == "Watching with"
 
 
-def test_a_face_that_will_not_load_leaves_the_round_button_its_icon() -> None:
-    assert _together("noFace") == {"before": "/a/wes.png", "after": None}
+def test_a_face_is_the_apps_avatar_and_a_tick_its_drawn_check() -> None:
+    """One with no picture is their letter; a face is not made twice; only a tick made here pops."""
+    assert _together("faces") == {
+        "round": "W",
+        "chip": "W",
+        "classes": "avatar avatar--letter",
+        "tick": "#i-check-draw",
+        "liveAtOpen": False,
+        "kept": True,
+        "unticked": {"round": None, "pressed": "false", "live": True},
+    }
 
 
 def test_one_who_watches_it_too_is_told_their_own_place_is_saved() -> None:

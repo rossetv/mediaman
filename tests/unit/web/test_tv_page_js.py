@@ -164,6 +164,10 @@ def test_a_film_several_watch_together_is_theirs_as_one_on_the_tv() -> None:
     assert faces == ["T", "M"] and out["line"].endswith("tobias and maren</div>")
     assert out["alone"] is None
     assert out["later"].endswith("tobias and 2\xa0others</div>")
+    # The last of them gone, the line keeps its words while it goes, and is emptied after.
+    assert out["going"] == [True, True]
+    assert out["gone"] == ["", None]
+    assert out["back"] == [" is-new", True]
     # Who paused it is one of them, named alone, and the film stays theirs.
     assert out["paused"]["line"] == out["line"]
     assert out["paused"]["by"].endswith("tobias</span>") and "maren" not in out["paused"]["by"]
@@ -174,6 +178,12 @@ def test_faces_of_those_who_watch_together_stand_over_one_another_on_the_tv() ->
     assert style(".ov .wg .av--s + .av--s", "tv.css")["margin-left"].startswith("-")
     line = style(".ov .wg", "tv.css")
     assert (line["white-space"], line["text-overflow"]) == ("nowrap", "ellipsis")
+
+
+def test_the_line_of_who_watches_goes_in_the_time_the_tv_waits_to_empty_it() -> None:
+    going = style(".ov .wg.is-gone", "tv.css")["animation"]
+    assert going.startswith("fade .2s ") and going.endswith(" forwards")
+    assert "var WHO_GONE_MS = 200;" in (STATIC / "js/tv.js").read_text()
 
 
 def test_one_who_joins_what_plays_is_said_on_the_tv_once_as_it_happens() -> None:
@@ -1296,7 +1306,21 @@ def test_back_from_a_code_to_pair_another_person_ends_the_code() -> None:
 
 def test_the_page_says_while_the_player_controls_show_so_a_toast_sits_above_them() -> None:
     out = _run("controlsUp")
-    assert out == {"woken": True, "gone": False, "again": True, "ended": False}
+    went = out.pop("went")
+    assert out == {"woken": True, "gone": False, "again": True, "wokenAgain": False, "ended": False}
+    # As they go, it says so for the time they take: what their line told comes after them.
+    assert went == [False, True, True, False]
+
+
+def test_news_of_the_film_waits_for_the_controls_to_have_gone() -> None:
+    css = (STATIC / "css/tv.css").read_text()
+    hidden = "{ opacity: 0; visibility: hidden;"
+    rule = "html.tv-ctl-out .tvx-toast.is-over, html.tv-ctl-out .tvx-toast.is-over.on " + hidden
+    assert rule in css
+    # tv.js keeps the mark for as long as the controls take to fade.
+    fade = re.search(r"\.ov\.hide \{ opacity: 0;[^}]*transition: opacity \.(\d+)s", css)[1]
+    wait = re.search(r"var CTL_OUT_MS = (\d+);", (STATIC / "js/tv.js").read_text())[1]
+    assert int(wait) == int(fade) * 100
 
 
 @pytest.mark.parametrize("then", ["", "unpair"])

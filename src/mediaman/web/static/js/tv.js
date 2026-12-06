@@ -22,6 +22,7 @@
   var LOST_AFTER = 8000;
   var TOLD_GAP_MS = 10000;   // longer than any wait between polls: the page slept, and mediaman may have restarted
   var OVERLAY_MS = 4000;
+  var CTL_OUT_MS = 300;      // that they take to go, as tv.css fades them (.ov.hide)
   var STALL_MS = 1500;
   var SEEK_WAIT_MS = 600;    // a seek within what the browser holds is over long before
   var LAND_QUIET_MS = 6000;  // a skip's jump holds black this long before a wait is put in words
@@ -2252,6 +2253,7 @@
   /* Everyone whose play it is: its person, then whoever watches it with them. */
   function watching() { return play && play.by ? [play.by].concat(play.together || []) : []; }
   var WATCHING_FACES = 4;    // of them, drawn in a row, each over the edge of the one before
+  var WHO_GONE_MS = 200;     // that their line takes to go, as tv.css fades it
   /* Their faces and their names, as one: two are both named, more are counted. */
   function together(after) {
     var all = watching();
@@ -2270,9 +2272,20 @@
     if (node.mmSaid === said) return;
     // Told while its page is up, it comes in by itself; drawn with its page, it comes with it.
     var news = node.mmSaid !== undefined && !calm();
+    clearTimeout(node.mmGone);
+    node.className = node.className.replace(' is-new', '').replace(' is-gone', '');
+    // The last of its company gone while its page is up, it goes as it came: its words stay till it has.
+    if (news && !said) {
+      node.mmSaid = said;
+      node.className += ' is-gone';
+      node.mmGone = setTimeout(function () {
+        node.innerHTML = '';
+        node.className = node.className.replace(' is-gone', '');
+      }, WHO_GONE_MS);
+      return;
+    }
     node.mmSaid = node.innerHTML = said;
     watchFaces();
-    node.className = node.className.replace(' is-new', '');
     if (news) { void node.offsetWidth; node.className += ' is-new'; }
   }
   function everyone() { return (me.people && me.people.length ? me.people : [me.owner]); }
@@ -2581,6 +2594,7 @@
 
   var leftTimer = null;
   var shown = '', drawn = '', dressed = '', focus = 0, hideTimer = null, hidden = false;
+  var ctlUp = false, ctlOutTimer = null;   // whether the controls are up, and the wait while they go
   // The app opens over the idle page only once the page has loaded; a poll answered before then
   // would have the idle page seen for a frame first.
   var parsed = Boolean(document.readyState && document.readyState !== 'loading'), idleHeld = false;
@@ -2816,7 +2830,15 @@
     // The panel is over the controls: they go while it is open, so that none shows through it.
     if (node) node.className = (hidden && shown === 'play' ? 'ov hide' : 'ov') + (shown === 'pause' ? ' paused' : '') + (tipping ? ' seeking' : '') + (panel ? ' tk-on' : '');
     // A toast over the player sits above its controls while they show (tv.css).
-    rootClass('tv-ctl', Boolean(node) && !(hidden && shown === 'play') && !panel);
+    var up = Boolean(node) && !(hidden && shown === 'play') && !panel;
+    rootClass('tv-ctl', up);
+    // News of the film that their line told comes once they have gone, not through them as they go.
+    if (up || ctlUp) {
+      clearTimeout(ctlOutTimer);
+      rootClass('tv-ctl-out', !up);
+      if (!up) ctlOutTimer = setTimeout(function () { rootClass('tv-ctl-out', false); }, CTL_OUT_MS);
+    }
+    ctlUp = up;
     placeCues();
   }
 
