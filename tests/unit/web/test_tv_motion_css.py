@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from tests.unit.web._css import rules, style, text
+from tests.unit.web._css import medias, rules, style, text
 
 
 def test_the_old_hero_picture_stays_whole_under_the_one_fading_in() -> None:
@@ -72,3 +72,108 @@ def test_the_app_fades_out_as_the_player_comes() -> None:
     assert re.search(
         r"@keyframes tva-out \{ from \{ visibility: visible; opacity: 1; \}", text("tv-app.css")
     )
+
+
+# ── one who says they watch what plays too ──
+
+_REDUCED = "(prefers-reduced-motion: reduce)"
+_JOIN_FRAMES = ("tvp-land", "tvp-ring", "tvp-say", "tvp-more", "tvp-glint")
+
+
+def _seconds(value: str) -> float:
+    return float(value.rstrip("s"))
+
+
+def _moves(transition: str) -> dict[str, float]:
+    """What a transition moves, and for how long each."""
+    parts = re.sub(r"cubic-bezier\([^)]*\)", "", transition).split(",")
+    return {part.split()[0]: _seconds(part.split()[1]) for part in parts}
+
+
+def test_the_joining_toast_springs_into_place_and_leaves_quicker() -> None:
+    away = style(".tvx-toast.is-join", "tv-people.css")
+    here = style(".tvx-toast.is-join.on", "tv-people.css")
+    # By transition, never a keyframe: the film's controls take it away part-way, and it turns
+    # back from where it got to.
+    for state in (away, here):
+        assert "animation" not in state
+        assert set(_moves(state["transition"])) == {"opacity", "visibility", "transform"}
+    assert "scale(.9)" in away["transform"] and "scale(1)" in here["transform"]
+    # Past its place and back as it comes; straight out as it goes, in about half the time.
+    spring = re.search(r"transform \S+ cubic-bezier\(([^)]*)\)", here["transition"])
+    assert spring and float(spring[1].split(",")[1]) > 1
+    assert _moves(away["transition"])["transform"] <= _moves(here["transition"])["transform"] / 1.5
+
+
+def test_the_face_lands_first_then_the_words_then_the_ring_spreads() -> None:
+    face = style(".tvp-join .tvp-av", "tv-people.css")["animation"]
+    words = style(".tvp-join-say", "tv-people.css")["animation"]
+    ring = style(".tvp-join .tvp-av:after", "tv-people.css")["animation"]
+    assert ("tvp-land" in face, "tvp-say" in words, "tvp-ring" in ring) == (True, True, True)
+    wait = [
+        _seconds(re.sub(r"cubic-bezier\([^)]*\)", "", a).split()[2]) for a in (face, words, ring)
+    ]
+    assert wait == sorted(wait) and len(set(wait)) == 3
+    # Nothing shows of the face or the words until their turn: the toast is not seen settling.
+    assert "backwards" in face and "backwards" in words
+    # The ring is the face's own, shown here though a small face has none.
+    assert style(".tvp-av--m:after", "tv-people.css")["display"] == "none"
+    assert style(".tvp-join .tvp-av:after", "tv-people.css")["display"] == "block"
+
+
+def test_several_faces_land_one_after_another() -> None:
+    first = style(".tvp-join .tvp-av", "tv-people.css")["animation"]
+    second = style(".tvp-join .tvp-av + .tvp-av", "tv-people.css")
+    third = style(".tvp-join .tvp-av + .tvp-av + .tvp-av", "tv-people.css")
+    waits = [
+        _seconds(re.sub(r"cubic-bezier\([^)]*\)", "", first).split()[2]),
+        _seconds(second["animation-delay"]),
+        _seconds(third["animation-delay"]),
+    ]
+    assert waits == sorted(waits) and len(set(waits)) == 3
+    # They overlap, each edged in the toast's own ground.
+    assert second["margin-left"].startswith("-")
+    ground = re.search(r"rgb\([^)]*\)", style(".tvx-toast", "tv-app.css")["background"])
+    assert ground and ground[0] in second["box-shadow"]
+
+
+def test_one_more_lands_beside_faces_that_stay_as_they_are() -> None:
+    assert style(".tvp-join .tvp-av.was", "tv-people.css")["animation"] == "none"
+    assert style(".tvp-join .tvp-av.was:after", "tv-people.css")["animation"] == "none"
+    # Nothing waits on a toast that is there already, and it swells once about them all.
+    now = style(".tvp-join.is-more .tvp-join-faces .tvp-av", "tv-people.css")
+    assert now["animation-delay"] == "0s"
+    assert style(".tvp-join.is-more .tvp-join-say", "tv-people.css")["animation-delay"] == "0s"
+    assert "tvp-more" in style(".tvx-toast.is-join.is-more", "tv-people.css")["animation"]
+
+
+def test_the_joining_toast_moves_only_place_and_strength() -> None:
+    sheet = text("tv-people.css")
+    for name in _JOIN_FRAMES:
+        bodies = re.findall(rf"@(?:-webkit-)?keyframes {name} \{{(.*)\}}", sheet)
+        assert bodies, name
+        for body in bodies:
+            moved = set(re.findall(r"([a-z-]+):", body))
+            assert moved <= {"opacity", "transform", "-webkit-transform"}, (name, moved)
+
+
+def test_the_glint_is_for_a_tv_that_draws_glass_and_crosses_once() -> None:
+    glint = medias(".tvx-toast.is-join.on:after", "tv-people.css", "animation", "tvp-glint")
+    assert glint == [("@supports (--a: 0)",)]
+    once = style(".tvx-toast.is-join.on:after", "tv-people.css", "@supports (--a: 0)")["animation"]
+    assert "infinite" not in once
+
+
+def test_with_motion_reduced_the_joining_toast_only_fades() -> None:
+    for selector in (".tvx-toast.is-join", ".tvx-toast.is-join.on"):
+        calm = style(selector, "tv-people.css", _REDUCED)
+        assert calm["transform"] == "translate(-50%, 0)"
+        assert set(_moves(calm["transition"])) == {"opacity", "visibility"}
+    for selector in (
+        ".tvx-toast.is-join.is-more",
+        ".tvx-toast.is-join.on:after",
+        ".tvp-join .tvp-av",
+        ".tvp-join .tvp-av:after",
+        ".tvp-join-say",
+    ):
+        assert style(selector, "tv-people.css", _REDUCED)["animation"] == "none"

@@ -177,18 +177,37 @@ def test_faces_of_those_who_watch_together_stand_over_one_another_on_the_tv() ->
 
 
 def test_one_who_joins_what_plays_is_said_on_the_tv_once_as_it_happens() -> None:
+    picture = "/static/avatars/avatar-05.svg"
     assert _run("watchingToo") == [
         "",
-        "<b>ines &#60;i&#62;</b> is watching too",
+        {
+            "faces": ["I"],
+            "say": "<b>ines &#60;i&#62;</b> is watching too",
+            "card": "tvp-join",
+        },
         "",
         "",
-        "<b>maren</b> and 2\xa0others are watching too",
+        # As many faces as the words can name: the rest are its "others".
+        {
+            "faces": [f"M {picture}", "I", "O"],
+            "say": "<b>maren</b> and 3\xa0others are watching too",
+            "card": "tvp-join",
+        },
         "",
-        "<b>maren</b> and <b>ines</b> are watching too",
-        "tvx-toast on is-over",
-        "tvx-toast is-over",
+        "tvx-toast on is-over is-join",
+        # One more while it shows: the face that was there stays as it is, and the toast swells.
+        {
+            "faces": [f"M {picture} (was)", "I"],
+            "say": "<b>maren</b> and <b>ines</b> are watching too",
+            "card": "tvp-join is-more",
+        },
+        "tvx-toast on is-over is-join is-more",
+        "tvx-toast is-over is-join is-more",
         "",
         "",
+        # Plain words said next take the toast whole, and its place at the foot.
+        "Plain words",
+        "tvx-toast on",
     ]
 
 

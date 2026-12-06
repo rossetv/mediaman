@@ -493,13 +493,16 @@
   }
 
   var toastTimer = null;
-  /* *over*: news of the film that plays, said at the top, clear of its subtitles. */
-  TV.toast = function (words, isHtml, over) {
+  /* *words* are text, markup where *isHtml*, or a node made for it. *kind* is how it is said:
+     'is-over' for news of the film that plays, at the top and clear of its subtitles. */
+  TV.toast = function (words, isHtml, kind) {
     if (!toastNode) return;
     // Both stand on one line at the foot: the news takes the tip's place.
     untip();
-    if (isHtml) toastNode.innerHTML = words; else toastNode.textContent = words;
-    toastNode.className = 'tvx-toast on' + (over ? ' is-over' : '');
+    if (words && words.nodeType) { toastNode.textContent = ''; toastNode.appendChild(words); }
+    else if (isHtml) toastNode.innerHTML = words;
+    else toastNode.textContent = words;
+    toastNode.className = 'tvx-toast on' + (kind ? ' ' + kind : '');
     clearTimeout(toastTimer);
     // Where it stands stays as it goes: it leaves from there.
     toastTimer = setTimeout(function () { toastNode.className = toastNode.className.replace(' on', ''); }, TOAST_MS);
