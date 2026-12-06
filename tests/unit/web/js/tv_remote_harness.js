@@ -435,13 +435,13 @@ const SKIPS = {
 /* Moves recorded rather than run: each element's animations, with their keyframes, and a way to end
    them all. The bar and the card stand where they would on a laptop; what is moved reads as
    half-way where it is asked mid-move. */
-/* A play on a TV that nat shares with wil, the remote open: the line that asks whom it is watched
+/* A play on a TV that noa shares with wes, the remote open: the line that asks whom it is watched
    with, and the round button that shows it. */
 async function watching(play, more = {}) {
   const p = await page({
-    me: 'nat',
-    tvs: [aTv({ people: ['nat', 'wil'], avatars: { nat: '/a/nat.png', wil: '/a/wil.png', sof: '/a/sof.png' }, ...more.tv,
-      play: aPlay({ mine: true, by: 'nat', asks: true, together: [], joined: false, ...play }) })],
+    me: 'noa',
+    tvs: [aTv({ people: ['noa', 'wes'], avatars: { noa: '/a/noa.png', wes: '/a/wes.png', sof: '/a/sof.png' }, ...more.tv,
+      play: aPlay({ mine: true, by: 'noa', asks: true, together: [], joined: false, ...play }) })],
     ...more.page,
   });
   await p.open();
@@ -490,16 +490,16 @@ const WITH = {
   },
   // Nobody else is on the TV: nothing to ask, and no button for it.
   async alone() {
-    const p = await watching({}, { tv: { people: ['nat'] } });
+    const p = await watching({}, { tv: { people: ['noa'] } });
     return { row: p.row(), who: p.who() };
   },
   // A press ticks at once, before the server has said so, and tells the server.
   async tick() {
     const p = await watching({}, { page: { withHold: [] } });
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     const out = { atOnce: p.row(), subAtOnce: p.sub(), sent: p.asked() };
     // A second press while the first is out is not sent.
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     out.sentOnce = p.asked().length;
     p.api.withHold.shift()();
     await p.pass(100);
@@ -516,9 +516,9 @@ const WITH = {
   },
   // A title watched together before: they are ticked as it is asked, and a press unticks.
   async sticky() {
-    const p = await watching({ together: ['wil'] });
+    const p = await watching({ together: ['wes'] });
     const out = { row: p.row(), who: p.who(), sub: p.sub() };
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
     out.unticked = p.row();
     out.sent = p.asked();
@@ -528,9 +528,9 @@ const WITH = {
   },
   // Another's play: whether they watch it too is asked of them, and is theirs alone to say.
   async join() {
-    const p = await watching({ mine: false, by: 'wil', asks: false });
+    const p = await watching({ mine: false, by: 'wes', asks: false });
     const out = { row: p.row(), who: p.who(), sub: p.sub() };
-    await p.press('[data-with-who="nat"]');
+    await p.press('[data-with-who="noa"]');
     await p.pass(100);
     out.joined = p.row();
     out.sent = p.asked();
@@ -540,20 +540,20 @@ const WITH = {
   },
   // Asked once of a title: the next episode by itself does not ask whoever let the first go by.
   async joinOnce() {
-    const p = await watching({ mine: false, by: 'wil', asks: false, show_ref: 'show-77' });
+    const p = await watching({ mine: false, by: 'wes', asks: false, show_ref: 'show-77' });
     const first = !!p.row();
     await p.pass(10000);
-    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, show_ref: 'show-77', mine: false, by: 'wil', asks: false, together: [], joined: false });
+    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, show_ref: 'show-77', mine: false, by: 'wes', asks: false, together: [], joined: false });
     await p.pass(3000);
     const next = p.row();
     // Another title of theirs is asked of.
-    p.api.tvs[0].play = aPlay({ play_id: 'p3', rating_key: '7001', show_ref: 'show-78', mine: false, by: 'wil', asks: false, together: [], joined: false });
+    p.api.tvs[0].play = aPlay({ play_id: 'p3', rating_key: '7001', show_ref: 'show-78', mine: false, by: 'wes', asks: false, together: [], joined: false });
     await p.pass(3000);
     return { first, next, other: !!p.row(), who: p.who() };
   },
   // One they watch already is not asked of them again.
   async joined() {
-    const p = await watching({ mine: false, by: 'wil', asks: false, joined: true });
+    const p = await watching({ mine: false, by: 'wes', asks: false, joined: true });
     return { row: p.row(), who: p.who(), sub: p.sub() };
   },
   // The round button shows the line and puts it away; the keyboard goes into it and holds it.
@@ -576,16 +576,16 @@ const WITH = {
   // The next episode is another play: the line of the last goes, and who watches stays.
   async nextPlay() {
     const p = await watching({});
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
-    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, mine: true, by: 'nat', asks: false, together: ['wil'], joined: false });
+    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, mine: true, by: 'noa', asks: false, together: ['wes'], joined: false });
     await p.pass(3000);
     return { row: p.row(), sub: p.sub(), who: p.who() };
   },
   // A press the server refuses is undone and said.
   async refused() {
     const p = await watching({}, { page: { refuseNext: ['not_playing'] } });
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
     return { row: p.row(), sub: p.sub(), toasts: p.toasts };
   },
@@ -606,12 +606,12 @@ const WITH = {
   },
   // More people than fit stay on one line, and those ticked are named in order.
   async many() {
-    const p = await watching({}, { tv: { people: ['nat', 'wil', 'sof', 'max'] } });
+    const p = await watching({}, { tv: { people: ['noa', 'wes', 'sof', 'max'] } });
     const out = { many: p.$('[data-with]').classList.contains('is-many'), chips: p.row().chips.map((c) => c[0]) };
-    for (const who of ['wil', 'sof', 'max']) { await p.press('[data-with-who="' + who + '"]'); await p.pass(100); }
+    for (const who of ['wes', 'sof', 'max']) { await p.press('[data-with-who="' + who + '"]'); await p.pass(100); }
     out.sub = p.sub();
     out.who = p.who();
-    const two = await watching({ together: ['wil', 'sof'] }, { tv: { people: ['nat', 'wil', 'sof'] } });
+    const two = await watching({ together: ['wes', 'sof'] }, { tv: { people: ['noa', 'wes', 'sof'] } });
     out.two = two.sub();
     const one = await watching({});
     out.one = one.$('[data-with]').classList.contains('is-many');
@@ -634,13 +634,13 @@ const WITH = {
         };
         el.animate = (frames, o) => { moves.push([el === text ? 'words' : 'button', frames[0].transform, frames[1].transform, o.duration, frames[0].clipPath]); return { cancel() {} }; };
       }
-      await p.press('[data-with-who="wil"]');
+      await p.press('[data-with-who="wes"]');
       await p.pass(100);
       // Words that stay as they are move nothing.
       await p.pass(3000);
       const shorter = moves.splice(0);
       // Unticked, the words grow again: they come out from under the button as it goes.
-      await p.press('[data-with-who="wil"]');
+      await p.press('[data-with-who="wes"]');
       await p.pass(100);
       return [shorter, moves];
     };
@@ -649,10 +649,10 @@ const WITH = {
   },
   // Whoever unticks themselves is not asked again as the line goes: its answer was that press.
   async leaves() {
-    const p = await watching({ mine: false, by: 'wil', asks: false, joined: true });
+    const p = await watching({ mine: false, by: 'wes', asks: false, joined: true });
     await p.press('[data-who]', { detail: 1 });
     await p.pass(100);
-    await p.press('[data-with-who="nat"]');
+    await p.press('[data-with-who="noa"]');
     await p.pass(100);
     const out = { unticked: p.row(), sent: p.asked() };
     await p.pass(10000);
@@ -664,13 +664,13 @@ const WITH = {
   // A second press on a button right after the first is its bounce; one later is a change of mind.
   async twice() {
     const p = await watching({});
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
     const out = { bounced: p.asked().length, ticked: p.row().chips[0][1] };
     await p.pass(400);
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
     out.later = p.asked().length;
     out.unticked = p.row().chips[0][1];
@@ -681,14 +681,14 @@ const WITH = {
     const p = await watching({}, { page: { withFail: ['not_found', 404] } });
     const reads = () => p.api.calls.filter((c) => c.method === 'GET' && /^\/api\/tvs/.test(c.url)).length;
     const before = reads();
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
     return { open: p.isOpen(), ticked: p.row() && p.row().chips[0][1], asked: reads() > before, toasts: p.toasts };
   },
   // A tick the server never answers is given up on, undone and said.
   async hung() {
     const p = await watching({}, { page: { withHang: true } });
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     const out = { atOnce: p.who().on };
     await p.pass(9500);
     out.waited = p.who().on;
@@ -705,7 +705,7 @@ const WITH = {
     out.afterHint = !!first.row();
     const p = await watching({ asks: false });
     await p.openTracks();
-    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, mine: true, by: 'nat', asks: true, together: [], joined: false });
+    p.api.tvs[0].play = aPlay({ play_id: 'p2', rating_key: '9002', episode: 5, mine: true, by: 'noa', asks: true, together: [], joined: false });
     await p.pass(3000);
     out.underSheet = { sheet: p.$('.tv-rem__mid').inert, row: p.row() };
     return out;
@@ -717,7 +717,7 @@ const WITH = {
   },
   // The TV's people are in one order wherever they are told: by name, as the server has them.
   async order() {
-    const p = await watching({}, { tv: { people: ['Zed', 'nat', 'bea', 'Al'] } });
+    const p = await watching({}, { tv: { people: ['Zed', 'noa', 'bea', 'Al'] } });
     const out = { chips: p.row().chips.map((c) => c[0]) };
     for (const who of ['Zed', 'Al']) { await p.press('[data-with-who="' + who + '"]'); await p.pass(100); }
     out.sub = p.sub();
@@ -741,7 +741,7 @@ const WITH = {
   },
   // A wheel that turns up and down goes along a line too long for its room, and holds it.
   async wheel() {
-    const p = await watching({}, { tv: { people: ['nat', 'wil', 'sof', 'max'] } });
+    const p = await watching({}, { tv: { people: ['noa', 'wes', 'sof', 'max'] } });
     const row = p.$('[data-with]');
     Object.assign(row, { scrollWidth: 600, clientWidth: 300, scrollLeft: 0 });
     let stopped = 0;
@@ -768,7 +768,7 @@ const WITH = {
     out.gone = said();
     await p.press('[data-who]', { detail: 1 });
     out.byHand = said();
-    const sticky = await watching({ together: ['wil'] });
+    const sticky = await watching({ together: ['wes'] });
     out.ticked = sticky.$('[data-status]').textContent;
     return out;
   },
@@ -777,10 +777,10 @@ const WITH = {
     const p = await watching({});
     const parts = () => ({ tail: p.$('[data-subtitle]').classList.contains('has-tail'), parts: p.$('[data-subtitle]').querySelectorAll('span').map((el) => el.textContent) });
     const out = { alone: parts() };
-    await p.press('[data-with-who="wil"]');
+    await p.press('[data-with-who="wes"]');
     await p.pass(100);
     out.together = parts();
-    const film = await watching({ season: null, episode: null, episode_title: null, year: null, together: ['wil'] });
+    const film = await watching({ season: null, episode: null, episode_title: null, year: null, together: ['wes'] });
     out.film = { ...(() => ({ tail: film.$('[data-subtitle]').classList.contains('has-tail'), says: film.sub() }))() };
     return out;
   },
@@ -790,10 +790,10 @@ const WITH = {
     Object.defineProperty(proto, 'scrollHeight', { configurable: true, get() { return this.hasAttribute('data-with-text') && this.textContent.length > 40 ? 51 : 34; } });
     Object.defineProperty(proto, 'clientHeight', { configurable: true, get() { return 34; } });
     try {
-      const long = await watching({ mine: false, by: 'maximiliana-josephine', asks: false, together: ['sof'] }, { tv: { people: ['nat', 'maximiliana-josephine', 'sof'] } });
-      const short = await watching({ mine: false, by: 'wil', asks: false });
+      const long = await watching({ mine: false, by: 'maximiliana-josephine', asks: false, together: ['sof'] }, { tv: { people: ['noa', 'maximiliana-josephine', 'sof'] } });
+      const short = await watching({ mine: false, by: 'wes', asks: false });
       const out = { long: long.row().text, sub: long.sub(), short: short.row().text };
-      await long.press('[data-with-who="nat"]');
+      await long.press('[data-with-who="noa"]');
       await long.pass(100);
       out.joined = long.row().text;
       return out;
@@ -804,7 +804,7 @@ const WITH = {
   },
   // A face that will not load leaves the round button its icon.
   async noFace() {
-    const p = await watching({ together: ['wil'] });
+    const p = await watching({ together: ['wes'] });
     const before = p.who().face;
     p.$('[data-who-face]').listeners.error.forEach((fn) => fn({}));
     return { before, after: p.who().face };
@@ -812,7 +812,7 @@ const WITH = {
   // One who watches it too is told their own place is saved, as it is.
   async stopped() {
     const say = async (play) => {
-      const p = await watching({ mine: false, by: 'wil', asks: false, ...play });
+      const p = await watching({ mine: false, by: 'wes', asks: false, ...play });
       await p.press('#tv-remote [data-stop]');
       await p.pass(1000);
       return p.toasts;
@@ -821,16 +821,16 @@ const WITH = {
   },
   // A play several watch is theirs as one, to whoever is not among them and to whoever joins them.
   async group() {
-    const p = await watching({ mine: false, by: 'wil', asks: false, together: ['sof'] }, { tv: { people: ['nat', 'wil', 'sof'] } });
+    const p = await watching({ mine: false, by: 'wes', asks: false, together: ['sof'] }, { tv: { people: ['noa', 'wes', 'sof'] } });
     const whose = () => p.$('[data-chip-whose]').textContent;
     const out = { row: p.row(), sub: p.sub(), who: p.who(), chip: whose() };
-    await p.press('[data-with-who="nat"]');
+    await p.press('[data-with-who="noa"]');
     await p.pass(100);
     Object.assign(out, { joined: p.row(), subAfter: p.sub(), whoAfter: p.who(), chipAfter: whose() });
     await p.press('[data-close]');
     await p.pass(400);
     out.bar = p.bar().says;
-    const apart = await watching({ mine: false, by: 'wil', asks: false, together: ['sof', 'max'] }, { tv: { people: ['nat', 'wil', 'sof', 'max'] } });
+    const apart = await watching({ mine: false, by: 'wes', asks: false, together: ['sof', 'max'] }, { tv: { people: ['noa', 'wes', 'sof', 'max'] } });
     out.three = [apart.row().text, apart.sub()];
     await apart.press('[data-close]');
     await apart.pass(400);
@@ -2164,7 +2164,7 @@ const scenarios = {
   // Another TV's play, in the list of where to play: whose it is, or with whom the person watches it.
   async sheetWhose() {
     const says = async (play) => {
-      const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, name: 'Bedroom', play: aPlay({ play_id: 'p9', title: 'Salt Road', mine: false, by: 'wil', ...play }) })] });
+      const p = await page({ sheet: true, tvs: [aTv(), aTv({ id: 8, name: 'Bedroom', play: aPlay({ play_id: 'p9', title: 'Salt Road', mine: false, by: 'wes', ...play }) })] });
       const create = p.doc.createElement;
       p.doc.createElement = (tag) => {
         const el = create(tag);
