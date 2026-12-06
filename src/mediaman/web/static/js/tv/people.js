@@ -389,6 +389,21 @@
   /* Someone says on their phone that they watch what plays too: the TV says so as it happens, for
      the film's own screen names them only while its controls show. Not while it loads: that page
      names them all as it is, and what is said then is who sent the film. */
+  var JOIN_FACES = 3;        // as many faces as the words can name: any more are its "others"
+  /* What the toast says of them: their faces, then the words. *told* are those it shows already,
+     whose faces stay as they are while the others land beside them. */
+  function joinCard(came, told) {
+    var card = element('div', 'tvp-join' + (told.length ? ' is-more' : ''));
+    var faces = element('span', 'tvp-join-faces');
+    for (var i = 0; i < came.length && i < JOIN_FACES; i++) {
+      faces.appendChild(face({ name: came[i], avatar: avatarOf(came[i]) }, 'tvp-av--s' + (told.indexOf(came[i]) === -1 ? '' : ' was')));
+    }
+    var say = element('span', 'tvp-join-say');
+    say.innerHTML = TV.namesOf(came.map(function (n) { return '<b>' + TV.esc(n) + '</b>'; })) + (came.length > 1 ? ' are' : ' is') + ' watching too';
+    card.appendChild(faces);
+    card.appendChild(say);
+    return card;
+  }
   var playSeen = null;
   var cameLately = [];
   var cameAt = 0;
@@ -402,7 +417,11 @@
     var told = Date.now() - cameAt < TV.TOAST_MS ? cameLately.filter(function (n) { return now.people.indexOf(n) !== -1 && came.indexOf(n) === -1; }) : [];
     came = cameLately = told.concat(came);
     cameAt = Date.now();
-    TV.toast(TV.namesOf(came.map(function (n) { return '<b>' + TV.esc(n) + '</b>'; })) + (came.length > 1 ? ' are' : ' is') + ' watching too', true, true);
+    var card = joinCard(came, told);
+    TV.toast(card, false, 'is-over is-join');
+    // One more beside those it shows: it swells once about them all, each time anew.
+    var pill = told.length ? card.parentNode : null;
+    if (pill) { void pill.offsetWidth; pill.className += ' is-more'; }
   }));
 
   window.MMTV.onPlayStart(function () { if (!opened) played = true; });

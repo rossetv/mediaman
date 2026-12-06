@@ -2314,33 +2314,46 @@ const scenarios = {
   },
   // Someone says on their phone that they watch what plays too: the TV says so once, as it happens.
   async watchingToo() {
-    const t = app().run();
+    const t = app();
+    // One of them has a picture; the others their letter.
+    t.answers.poll = () => ready({ play: t.now || null, people: ['tobias', 'maren', 'ines', 'ola'], avatars: { maren: '/static/avatars/avatar-05.svg' } });
+    t.run();
     await t.step(50);
     const toast = t.appDoc.getElementById('tvx-toast');
     const said = [];
+    // What the toast holds: the words, and before them the faces, each by its letter, its picture
+    // where it has one, and whether it was shown already.
+    const read = () => {
+      const card = toast.children[0];
+      if (!card) return toast.textContent || '';
+      const faces = card.children[0].children.map((f) => f.getAttribute('data-l') +
+        (f.children[0] ? ' ' + f.children[0].src : '') + (/ was$/.test(f.className) ? ' (was)' : ''));
+      return { faces, say: card.children[1].innerHTML, card: card.className };
+    };
     const next = async (more) => {
       t.now = film({ by: 'tobias', via: 'tv', ...more });
-      toast.innerHTML = '';
+      toast.textContent = '';
       await t.step(2200);
-      said.push(toast.innerHTML);
+      said.push(read());
     };
     // One watched together from the start is not news.
     await next({ together: ['maren'] });
     await next({ together: ['maren', 'ines <i>'] });
     await next({ together: ['maren', 'ines <i>'] });
     await next({ together: [] });
-    await next({ together: ['maren', 'ines', 'ola'] });
+    await next({ together: ['maren', 'ines', 'ola', 'ada'] });
     // Another play, though the same people watch it, is not news either.
-    await next({ play_id: 'p2', together: ['maren', 'ines', 'ola', 'ada'] });
-    // One who comes while the last is still being told is told with them; and it is said over the
-    // film, at the top, where no subtitle is.
+    await next({ play_id: 'p2', together: ['maren', 'ines', 'ola', 'ada', 'bea'] });
+    // One who comes while the last is still being told is told with them, landing beside the face
+    // that shows already; and it is said over the film, at the top, where no subtitle is.
     t.now = film({ by: 'tobias', via: 'tv', play_id: 'p3', together: [] });
     await t.step(2200);
     t.now = film({ ...t.now, together: ['maren'] });
     await t.step(1100);
+    said.push(toast.className);
     t.now = film({ ...t.now, together: ['maren', 'ines'] });
     await t.step(1100);
-    said.push(toast.innerHTML, toast.className);
+    said.push(read(), toast.className);
     await t.step(4200);
     said.push(toast.className);
     // Nor one who joins as it loads, whom its own page names with the rest: then or after.
@@ -2349,6 +2362,9 @@ const scenarios = {
     await next({ play_id: 'p3', together: ['maren', 'ines', 'bo'] });
     t.win.MMTV.mode = mode;
     await next({ play_id: 'p3', together: ['maren', 'ines', 'bo'] });
+    // What is said next in plain words takes the toast whole.
+    t.win.TV.toast('Plain words');
+    said.push(read(), toast.className);
     return said;
   },
   // mediaman was updated while the page was open: it loads itself anew once nothing plays, and
