@@ -262,8 +262,8 @@ def test_progress_and_watched_marks_follow_the_card() -> None:
 
 
 _TOGETHER = {
-    "names": ["Nat <3"],
-    "long": "With Nat <3",
+    "names": ["Noa <3"],
+    "long": "With Noa <3",
     "avatar": "/api/avatar/2",
 }
 
@@ -277,9 +277,9 @@ def test_a_card_watched_together_says_with_whom_on_its_poster_and_no_other_does(
     )
     assert html.count('class="watch-card__with"') == 1
     assert (
-        '<span class="watch-card__with" title="With Nat &lt;3">'
+        '<span class="watch-card__with" title="With Noa &lt;3">'
         '<img src="/api/avatar/2" alt="" loading="lazy" decoding="async">'
-        '<span class="watch-card__with-name">With Nat &lt;3</span></span>'
+        '<span class="watch-card__with-name">With Noa &lt;3</span></span>'
     ) in re.sub(r">\s+<", "><", html)
 
 
@@ -298,17 +298,17 @@ def test_the_banner_says_with_whom_after_its_label_and_only_when_watched_togethe
     html = re.sub(r">\s+<", "><", _watch(banner={**banner, "together": _TOGETHER}))
     assert (
         '<span class="watch-banner__with">'
-        '<img src="/api/avatar/2" alt="" decoding="async"><span>With Nat &lt;3</span></span>'
+        '<img src="/api/avatar/2" alt="" decoding="async"><span>With Noa &lt;3</span></span>'
     ) in html
 
 
 def test_a_card_watched_with_several_counts_the_rest_apart_from_the_first_ones_name() -> None:
-    several = {**_TOGETHER, "names": ["Nat <3", "Wil", "Sof"], "long": "With Nat <3 and 2 others"}
+    several = {**_TOGETHER, "names": ["Noa <3", "Wes", "Sof"], "long": "With Noa <3 and 2 others"}
     html = _watch(rows=[{"title": "Continue watching", "items": [_card(together=several)]}])
     assert (
-        '<span class="watch-card__with" title="With Nat &lt;3 and 2 others">'
+        '<span class="watch-card__with" title="With Noa &lt;3 and 2 others">'
         '<img src="/api/avatar/2" alt="" loading="lazy" decoding="async">'
-        '<span class="watch-card__with-name">With Nat &lt;3</span>'
+        '<span class="watch-card__with-name">With Noa &lt;3</span>'
         '<span class="watch-card__with-more">+2</span></span>'
     ) in re.sub(r">\s+<", "><", html)
 

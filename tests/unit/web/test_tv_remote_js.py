@@ -1701,17 +1701,17 @@ def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
 
 # ── whom it is watched with ──
 
-_ASK = {"text": "Watching with someone?", "chips": [["wil", "false", "/a/wil.png"]]}
-_TICKED = {"text": "Watching with", "chips": [["wil", "true", "/a/wil.png"]]}
+_ASK = {"text": "Watching with someone?", "chips": [["wes", "false", "/a/wes.png"]]}
+_TICKED = {"text": "Watching with", "chips": [["wes", "true", "/a/wes.png"]]}
 _NOBODY = {"label": "Who’s watching", "open": "false", "on": False, "face": None}
 _WITH_WIL = {
-    "label": "Watching with wil, change",
+    "label": "Watching with wes, change",
     "open": "false",
     "on": True,
-    "face": "/a/wil.png",
+    "face": "/a/wes.png",
 }
 _EPISODE = "S1 · E4 · The Grafting Knife"
-_TIE = ["/api/tvs/7/together", {"play_id": "p1", "person": "wil", "on": True}]
+_TIE = ["/api/tvs/7/together", {"play_id": "p1", "person": "wes", "on": True}]
 
 
 def _together(name: str, *args: str):
@@ -1740,13 +1740,13 @@ def test_a_play_that_does_not_ask_shows_only_the_button_and_a_tv_of_one_person_n
 def test_a_press_ticks_at_once_tells_the_server_once_and_the_line_then_goes() -> None:
     out = _together("tick")
     assert out["atOnce"] == _TICKED
-    assert out["subAtOnce"] == _EPISODE + " · with wil"
+    assert out["subAtOnce"] == _EPISODE + " · with wes"
     assert out["sent"] == [_TIE]
     assert out["sentOnce"] == 1
     assert out["row"] == _TICKED
     assert out["who"] == {**_WITH_WIL, "open": "true"}
     assert out["stillAt8s"] and out["after"] is None
-    assert out["subAfter"] == _EPISODE + " · with wil"
+    assert out["subAfter"] == _EPISODE + " · with wes"
     assert out["whoAfter"] == _WITH_WIL
 
 
@@ -1754,7 +1754,7 @@ def test_a_title_watched_together_before_is_asked_ticked_and_a_press_unticks_it(
     out = _together("sticky")
     assert out["row"] == _TICKED
     assert out["who"] == {**_WITH_WIL, "open": "true"}
-    assert out["sub"] == _EPISODE + " · with wil"
+    assert out["sub"] == _EPISODE + " · with wes"
     assert out["unticked"] == _ASK
     assert out["sent"] == [[_TIE[0], {**_TIE[1], "on": False}]]
     assert out["subAfter"] == _EPISODE
@@ -1764,13 +1764,13 @@ def test_a_title_watched_together_before_is_asked_ticked_and_a_press_unticks_it(
 def test_anothers_play_asks_whether_they_watch_too_and_they_join_only_themselves() -> None:
     out = _together("join")
     assert out["row"] == {
-        "text": "wil is playing this. You too?",
-        "chips": [["Me too", "false", "/a/nat.png"]],
+        "text": "wes is playing this. You too?",
+        "chips": [["Me too", "false", "/a/noa.png"]],
     }
-    assert out["sub"] == _EPISODE + " · wil’s"
-    assert out["sent"] == [[_TIE[0], {"play_id": "p1", "person": "nat", "on": True}]]
+    assert out["sub"] == _EPISODE + " · wes’s"
+    assert out["sent"] == [[_TIE[0], {"play_id": "p1", "person": "noa", "on": True}]]
     assert out["joined"] == _TICKED
-    assert out["subAfter"] == _EPISODE + " · with wil"
+    assert out["subAfter"] == _EPISODE + " · with wes"
     assert out["whoAfter"] == {**_WITH_WIL, "open": "true"}
 
 
@@ -1784,7 +1784,7 @@ def test_a_play_they_watch_too_already_is_not_asked_of_them_again() -> None:
     assert _together("joined") == {
         "row": None,
         "who": _WITH_WIL,
-        "sub": _EPISODE + " · with wil",
+        "sub": _EPISODE + " · with wes",
     }
 
 
@@ -1794,7 +1794,7 @@ def test_the_round_button_shows_the_line_and_the_keyboard_goes_into_it_and_holds
     assert out["who"] == {**_NOBODY, "open": "true"}
     assert out["focusByPointer"] is None
     assert out["closed"] is None
-    assert out["focus"] == "wil"
+    assert out["focus"] == "wes"
     assert out["heldByKeyboard"]
     assert out["afterBlur"] is None
 
@@ -1802,7 +1802,7 @@ def test_the_round_button_shows_the_line_and_the_keyboard_goes_into_it_and_holds
 def test_the_next_episode_does_not_ask_and_says_whom_it_is_still_watched_with() -> None:
     assert _together("nextPlay") == {
         "row": None,
-        "sub": "S1 · E5 · The Grafting Knife · with wil",
+        "sub": "S1 · E5 · The Grafting Knife · with wes",
         "who": _WITH_WIL,
     }
 
@@ -1828,10 +1828,10 @@ def test_nothing_is_asked_over_what_went_wrong() -> None:
 def test_several_people_stay_on_one_line_and_are_named_as_a_group() -> None:
     out = _together("many")
     assert out["many"] and not out["one"]
-    assert out["chips"] == ["max", "sof", "wil"]
+    assert out["chips"] == ["max", "sof", "wes"]
     assert out["sub"] == _EPISODE + " · with max and 2 others"
     assert out["who"]["label"] == "Watching with max and 2 others, change"
-    assert out["two"] == _EPISODE + " · with sof and wil"
+    assert out["two"] == _EPISODE + " · with sof and wes"
 
 
 def test_what_a_change_of_the_lines_words_moves_glides_there_and_cuts_with_less_motion() -> None:
@@ -1851,8 +1851,8 @@ def test_what_a_change_of_the_lines_words_moves_glides_there_and_cuts_with_less_
 
 def test_whoever_unticks_themselves_is_not_asked_again_as_the_line_goes() -> None:
     out = _together("leaves")
-    assert out["unticked"]["chips"] == [["Me too", "false", "/a/nat.png"]]
-    assert out["sent"] == [["/api/tvs/7/together", {"play_id": "p1", "person": "nat", "on": False}]]
+    assert out["unticked"]["chips"] == [["Me too", "false", "/a/noa.png"]]
+    assert out["sent"] == [["/api/tvs/7/together", {"play_id": "p1", "person": "noa", "on": False}]]
     assert out["after"] is None and out["later"] is None
 
 
@@ -1907,66 +1907,66 @@ def test_asked_by_itself_the_line_is_read_out_once_and_its_words_go_with_it() ->
         "asked": "Watching with someone?",
         "gone": "",
         "byHand": "",
-        "ticked": "Watching with wil",
+        "ticked": "Watching with wes",
     }
 
 
 def test_whose_it_is_is_a_part_of_its_own_under_the_title() -> None:
     out = _together("subLine")
     assert out["alone"] == {"tail": False, "parts": []}
-    assert out["together"] == {"tail": True, "parts": [_EPISODE, " · with wil"]}
+    assert out["together"] == {"tail": True, "parts": [_EPISODE, " · with wes"]}
     # With nothing before it, it is the whole line.
-    assert out["film"] == {"tail": False, "says": "with wil"}
+    assert out["film"] == {"tail": False, "says": "with wes"}
 
 
 def test_names_too_long_for_the_line_leave_the_question_whole() -> None:
     out = _together("longNames")
     assert out["long"] == "Watching this too?"
     assert out["sub"].endswith(" · maximiliana-josephine and sof’s")
-    assert out["short"] == "wil is playing this. You too?"
+    assert out["short"] == "wes is playing this. You too?"
     assert out["joined"] == "Watching with"
 
 
 def test_a_face_that_will_not_load_leaves_the_round_button_its_icon() -> None:
-    assert _together("noFace") == {"before": "/a/wil.png", "after": None}
+    assert _together("noFace") == {"before": "/a/wes.png", "after": None}
 
 
 def test_one_who_watches_it_too_is_told_their_own_place_is_saved() -> None:
     out = _together("stopped")
     assert out["joined"] == ["Stopped. Your place is saved at 20:00."]
-    assert out["apart"] == ["Stopped. wil’s place is saved at 20:00."]
+    assert out["apart"] == ["Stopped. wes’s place is saved at 20:00."]
 
 
 def test_another_tvs_play_says_whose_it_is_or_with_whom_in_the_list_of_where_to_play() -> None:
     assert _run("sheetWhose") == {
-        "theirs": "Playing Salt Road for wil and 2 others",
-        "joined": "Playing Salt Road with wil and sof",
-        "one": "Playing Salt Road for wil",
+        "theirs": "Playing Salt Road for wes and 2 others",
+        "joined": "Playing Salt Road with wes and sof",
+        "one": "Playing Salt Road for wes",
     }
 
 
 def test_a_play_several_watch_is_named_as_theirs_together_and_joined_as_one() -> None:
     out = _together("group")
-    asked = "wil and sof are playing this. You too?"
-    assert out["row"] == {"text": asked, "chips": [["Me too", "false", "/a/nat.png"]]}
-    assert out["sub"] == _EPISODE + " · wil and sof’s"
-    assert out["chip"] == "wil and sof’s · "
+    asked = "wes and sof are playing this. You too?"
+    assert out["row"] == {"text": asked, "chips": [["Me too", "false", "/a/noa.png"]]}
+    assert out["sub"] == _EPISODE + " · wes and sof’s"
+    assert out["chip"] == "wes and sof’s · "
     assert out["who"] == {**_NOBODY, "open": "true"}
     # Having joined, it is watched with them all, and is no longer said to be theirs.
-    joined = {"text": "Watching with", "chips": [["wil and sof", "true", "/a/wil.png"]]}
+    joined = {"text": "Watching with", "chips": [["wes and sof", "true", "/a/wes.png"]]}
     assert out["joined"] == joined
-    assert out["subAfter"] == _EPISODE + " · with wil and sof"
+    assert out["subAfter"] == _EPISODE + " · with wes and sof"
     assert out["chipAfter"] == ""
     assert out["whoAfter"] == {
-        "label": "Watching with wil and sof, change",
+        "label": "Watching with wes and sof, change",
         "open": "true",
         "on": True,
-        "face": "/a/wil.png",
+        "face": "/a/wes.png",
     }
-    assert out["bar"] == "With wil and sof · on Living room"
+    assert out["bar"] == "With wes and sof · on Living room"
     # More than two are its person and how many others.
     assert out["three"] == [
-        "wil and 2 others are playing this. You too?",
-        _EPISODE + " · wil and 2 others’",
+        "wes and 2 others are playing this. You too?",
+        _EPISODE + " · wes and 2 others’",
     ]
-    assert out["barApart"] == "wil and 2 others’ · on Living room"
+    assert out["barApart"] == "wes and 2 others’ · on Living room"

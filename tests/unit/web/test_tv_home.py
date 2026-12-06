@@ -36,18 +36,18 @@ def test_a_title_watched_together_says_with_whom_on_its_card_and_in_the_hero() -
     out = _run("together")
     # The face is of the first named, where this TV has it; the words stand alone where not.
     assert out["cards"] == [
-        {"text": "With nat", "face": "/a/nat.png", "plain": False},
+        {"text": "With noa", "face": "/a/noa.png", "plain": False},
         {"text": "With Zed +1", "face": None, "plain": True},
     ]
     # How many more is a part of its own, which stays whole where a long name is cut.
     assert out["more"] == [None, "+1"]
     # Said aloud after the title, the name as it is written.
-    assert out["labels"] == ["Title c1, with nat", "Title c2, with Zed +1"]
-    assert out["hero"] == {"text": "With nat", "face": "/a/nat.png", "plain": False}
-    assert out["kick"] == ["Continue watchingWith nat"]
+    assert out["labels"] == ["Title c1, with noa", "Title c2, with Zed +1"]
+    assert out["hero"] == {"text": "With noa", "face": "/a/noa.png", "plain": False}
+    assert out["kick"] == ["Continue watchingWith noa"]
     # No card of another row has one.
     assert out["marks"] == 2
-    assert out["broken"] == {"text": "With nat", "face": None, "plain": True}
+    assert out["broken"] == {"text": "With noa", "face": None, "plain": True}
     assert out["renewed"] == {
         "same": True,
         "mark": {"text": "With Zed", "face": None, "plain": True},

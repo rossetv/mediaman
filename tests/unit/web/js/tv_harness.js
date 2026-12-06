@@ -1788,9 +1788,9 @@ const HOME = {
   // the first of them, and the words alone where it has none or the picture fails.
   async together() {
     const answer = HOME_ROWS();
-    answer.hero = cardOf('c1', { progress: 0.4, together: { label: 'With nat', names: ['nat'] } });
-    answer.rows[0].items = [answer.hero, cardOf('c2', { progress: 0.75, together: { label: 'With Zed +1', names: ['Zed', 'nat'] } })];
-    const t = await homeOpened({ answer, script: "TV.people = { avatarOf: function (n) { return n === 'nat' ? '/a/nat.png' : null; } };" });
+    answer.hero = cardOf('c1', { progress: 0.4, together: { label: 'With noa', names: ['noa'] } });
+    answer.rows[0].items = [answer.hero, cardOf('c2', { progress: 0.75, together: { label: 'With Zed +1', names: ['Zed', 'noa'] } })];
+    const t = await homeOpened({ answer, script: "TV.people = { avatarOf: function (n) { return n === 'noa' ? '/a/noa.png' : null; } };" });
     const mark = (n) => (n ? { text: n.textContent, face: n.querySelector('img') ? n.querySelector('img').src : null, plain: n.classList.contains('is-plain') } : null);
     const more = (n) => (n.querySelector('.tvc-more') ? n.querySelector('.tvc-more').textContent : null);
     const cont = t.cardsIn(0);
