@@ -25,6 +25,7 @@ from mediaman.db import init_db, set_connection
 from mediaman.services.infra import SafeHTTPError
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download import router as download_router
 
 
@@ -50,7 +51,7 @@ def _authed_client(db_path, secret_key):
     create_user(conn, "admin", "password1234", enforce_policy=False)
     token = create_session(conn, "admin")
     client = TestClient(app)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     return client
 
 
@@ -69,7 +70,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         mock_queue_item = {
             "movie": {
@@ -113,7 +114,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         resp = client.get("/api/download/status?service=&tmdb_id=0")
         assert resp.status_code == 422
@@ -125,7 +126,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         mock_client = MagicMock()
         mock_client.get_movie_by_tmdb.return_value = {
@@ -152,7 +153,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         mock_client = MagicMock()
         mock_client.get_movie_by_tmdb.return_value = None
@@ -178,7 +179,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         # Reset the module-level limiter so earlier tests don't
         # contaminate our bucket.
@@ -219,7 +220,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         mock_queue_item = {
             "movie": {"title": "Test", "tmdbId": 77, "images": []},
@@ -250,7 +251,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         mock_client = MagicMock()
         mock_client.get_movie_by_tmdb.side_effect = SafeHTTPError(
@@ -273,7 +274,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         # sizeleft (10 GB) > size (5 GB) → naive math yields -100% progress.
         # The clamp must coerce that to 0.
@@ -306,7 +307,7 @@ class TestDownloadStatusAPI:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         # A malformed Arr response with size as a string (which used to make
         # ``size_total > 0`` raise TypeError) must round-trip cleanly.

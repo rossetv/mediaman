@@ -18,6 +18,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _library
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
@@ -90,7 +91,7 @@ def client_of(app_factory, conn, radarr, sonarr):
         if email:
             _address(conn, username, email, None, at=_ago(days=100))
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, username))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, username))
         return client
 
     return make

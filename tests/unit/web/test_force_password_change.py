@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.force_password_change import (
     _FORCE_CHANGE_IP_LIMITER,
     _FORCE_CHANGE_LIMITER,
@@ -65,16 +66,16 @@ class TestForceChange:
         assert len(rows) == 1
 
     def test_success_signs_in_with_a_new_session_and_ends_the_old(self, client):
-        old = client.cookies["session_token"]
+        old = client.cookies[HOST_SESSION_COOKIE]
         resp = self._post(client, old="password1234")
         assert (resp.status_code, resp.headers["location"]) == (302, "/")
-        new = resp.cookies["session_token"]
+        new = resp.cookies[HOST_SESSION_COOKIE]
         assert new != old
         for token, signed_in in ((new, True), (old, False)):
             # The answer's cookie sits in the jar beside the one set here, and is sent with it
             # unless marked Secure; the jar holds only the token under test.
             client.cookies.clear()
-            client.cookies.set("session_token", token)
+            client.cookies.set(HOST_SESSION_COOKIE, token)
             page = client.get("/force-password-change", follow_redirects=False)
             assert (page.status_code == 200) is signed_in
 

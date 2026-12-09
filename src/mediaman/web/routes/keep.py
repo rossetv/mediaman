@@ -43,6 +43,7 @@ from mediaman.services.scheduled_actions import (
 )
 from mediaman.services.scheduled_actions.days_left import days_left
 from mediaman.web.auth.middleware import get_current_admin, get_optional_user_from_token
+from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, VALID_KEEP_DURATIONS
 from mediaman.web.repository.library_query import title_ref
@@ -110,7 +111,7 @@ _FAILED_STATES = {
 
 
 def _signed_in(request: Request) -> bool:
-    token = request.cookies.get("session_token")
+    token = read_session_token(request)
     return get_optional_user_from_token(token, request=request) is not None
 
 
@@ -374,7 +375,7 @@ def keep_submit(request: Request, token: str, duration: str = Form(default="")) 
             now=now,
         ),
         audit_detail=f"Kept for {duration}",
-        actor=get_optional_user_from_token(request.cookies.get("session_token"), request=request),
+        actor=get_optional_user_from_token(read_session_token(request), request=request),
     )
     if failure is not None:
         return _submit_failure(request, "already_processed", 409, token)

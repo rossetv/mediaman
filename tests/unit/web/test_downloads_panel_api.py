@@ -13,6 +13,7 @@ from mediaman.services.downloads.coming_up import Coming
 from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.downloads.strip import Answer, Strip, StripItem
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
 
@@ -59,7 +60,7 @@ def _client(app_factory, conn, me: str) -> TestClient:
     requested.record(conn, "maya", "movie", 1, NOW)
     requested.record(conn, "alex", "tv", 3, NOW)
     client = TestClient(downloads_app(app_factory, conn), raise_server_exceptions=True)
-    client.cookies.set("session_token", create_session(conn, me))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, me))
     return client
 
 
@@ -163,7 +164,7 @@ def test_only_an_admin_is_told_nzbget_s_speed(app_factory, conn):
     client = _client(app_factory, conn, "alex")
     with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload):
         assert client.get("/api/downloads").json()["rate"] == 6_500_000
-        client.cookies.set("session_token", create_session(conn, "sam"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "sam"))
         assert "rate" not in client.get("/api/downloads").json()
 
 
@@ -321,7 +322,7 @@ def test_a_viewer_and_an_admin_polling_one_held_build_are_each_told_their_own(
     _held(monkeypatch)
     admin = _client(app_factory, conn, "alex")
     viewer = TestClient(admin.app, raise_server_exceptions=True)
-    viewer.cookies.set("session_token", create_session(conn, "sam"))
+    viewer.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "sam"))
     with patch(
         "mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload
     ) as build:
@@ -366,7 +367,7 @@ def test_try_again_marks_the_item_pending_for_everyone_until_its_state_changes(
     admin = _client(app_factory, conn, "alex")
     insert_admin_user(conn, username="bo", role="admin")
     other = TestClient(admin.app, raise_server_exceptions=True)
-    other.cookies.set("session_token", create_session(conn, "bo"))
+    other.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "bo"))
     with patch("mediaman.web.routes.downloads.build_downloads_response") as build:
         build.side_effect = _stuck_payload("Stopped trying")
         assert _retry_pending(admin) is False

@@ -14,6 +14,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
 
@@ -248,7 +249,7 @@ def test_the_downloads_api_says_a_viewers_outage_once(app_factory, conn) -> None
     insert_admin_user(conn, username="person", role="viewer")
     app = app_factory(downloads_router, conn=conn)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "person"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
     down = {
         "hero": None,
         "queue": [],

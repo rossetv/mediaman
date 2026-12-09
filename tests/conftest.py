@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 import bcrypt
 import pytest
 
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+
 # Tests directory root, used by ``pytest_collection_modifyitems`` to attach
 # unit/integration markers based on which subtree a test file lives under.
 _TESTS_ROOT = Path(__file__).resolve().parent
@@ -540,7 +542,7 @@ def authed_client():
 
             grant_recent_reauth(conn, token, username)
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
     return _build
@@ -575,7 +577,7 @@ def viewer_client():
         create_user(conn, username, password, enforce_policy=False, role="viewer")
         token = create_session(conn, username)
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
     return _build

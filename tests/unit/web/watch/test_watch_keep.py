@@ -14,6 +14,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     record_removed_files,
 )
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.routes.watch import browse_api
 from tests.helpers.factories import (
@@ -37,7 +38,7 @@ def client(app_factory, conn, monkeypatch):
     insert_media_item(conn, id="900", plex_rating_key="900", title="Hidden", plex_library_id=9)
     app = app_factory(browse_api.router, conn=conn)
     test_client = TestClient(app)
-    test_client.cookies.set("session_token", create_session(conn, "aoife"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
     return test_client
 
 
@@ -87,7 +88,7 @@ def test_an_admin_is_told_the_keep_it_made_and_a_viewer_is_not(client, conn):
     )
     client.post("/api/watch/unkeep", json={"media_item_id": "100"})
     insert_admin_user(conn, username="root", role="admin")
-    client.cookies.set("session_token", create_session(conn, "root"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "root"))
 
     resp = client.post("/api/watch/keep", json={"media_item_id": "100", "days": 30})
 
@@ -261,7 +262,7 @@ def test_only_the_person_who_kept_can_undo(client, conn):
     action_id = _schedule(conn)
     client.post("/api/watch/keep", json={"media_item_id": "100", "days": 30})
     insert_admin_user(conn, username="niamh", role="viewer")
-    client.cookies.set("session_token", create_session(conn, "niamh"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "niamh"))
 
     resp = client.post("/api/watch/unkeep", json={"media_item_id": "100"})
 

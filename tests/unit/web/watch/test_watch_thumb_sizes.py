@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexUnavailable
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_settings
 
@@ -60,7 +61,7 @@ def client(app_factory, conn):
 
     app = app_factory(browse_api.router, full_screen, conn=conn)
     test_client = TestClient(app)
-    test_client.cookies.set("session_token", create_session(conn, "aoife"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
     return test_client
 
 
