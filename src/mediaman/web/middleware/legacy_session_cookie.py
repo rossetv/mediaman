@@ -36,6 +36,8 @@ def _expiring_header() -> str:
     return scratch.headers["set-cookie"]
 
 
+# rationale: built once, so its ``expires=`` is the process's start time; that is always past
+# and ``Max-Age=0`` wins anyway, so the header expires the cookie whenever it is sent.
 _EXPIRING_HEADER = _expiring_header()
 
 

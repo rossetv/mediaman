@@ -238,3 +238,26 @@ def test_the_name_check_would_see_a_spelled_name():
     assert _NAME.search('request.cookies.get("session_token")')
     assert _NAME.search('response.set_cookie("__Host-session_token", t)')
     assert not _NAME.search("session_token: str | None = Depends(read_session_token)")
+
+
+# FastAPI's ``Cookie()`` takes the cookie's name from the parameter's, so
+# ``session_token: str | None = Cookie(default=None)`` reads the plain cookie without spelling it.
+_COOKIE_PARAM = re.compile(r"\bCookie\(")
+
+
+def test_no_module_reads_a_cookie_through_a_fastapi_cookie_parameter():
+    offenders = []
+    for path in sorted(_SOURCE.rglob("*.py")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if _COOKIE_PARAM.search(line):
+                offenders.append(f"{path.relative_to(_SOURCE)}:{number}: {line.strip()}")
+    assert offenders == [], (
+        "read the session cookie with Depends(read_session_token) from mediaman.web.cookies, "
+        "not a FastAPI Cookie() parameter, which would read it under the parameter's name"
+    )
+
+
+def test_the_cookie_parameter_check_would_see_one():
+    assert _COOKIE_PARAM.search("session_token: str | None = Cookie(default=None)")
+    assert _COOKIE_PARAM.search("token: str = Cookie(alias='x')")
+    assert not _COOKIE_PARAM.search("session_token: str | None = Depends(read_session_token)")
