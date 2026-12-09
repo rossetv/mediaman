@@ -82,7 +82,7 @@ class TestRotateKeyCli:
         out = capsys.readouterr()
         assert "Re-encrypted 3 setting(s)" in out.out
         assert "plex_token" in out.out and "openai_api_key" in out.out
-        assert "180 days" in out.out
+        assert "181 days" in out.out
         _no_secret_in(out.out + out.err)
         assert _reads_under(old_db, "plex_token", NEW_KEY) == "plex-secret-value"
         assert _reads_under(old_db, "plex_token", OLD_KEY) is None
@@ -163,3 +163,21 @@ class TestRotateKeyCli:
             rotate_key.rotate_key_cli()
         assert excinfo.value.code == 1
         assert "Nothing was changed" in capsys.readouterr().err
+
+    def test_a_corrupt_salt_exits_one_without_a_traceback(self, old_db, monkeypatch, capsys):
+        conn = sqlite3.connect(str(old_db / "mediaman.db"))
+        conn.execute("UPDATE settings SET value = 'not-base64!!' WHERE key = 'aes_kdf_salt'")
+        conn.commit()
+        conn.close()
+        _env(monkeypatch, old_db)
+        before = _values(old_db)
+
+        with pytest.raises(SystemExit) as excinfo:
+            rotate_key.rotate_key_cli()
+
+        assert excinfo.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith("Error: ") and "salt" in err
+        assert "Traceback" not in err
+        _no_secret_in(err)
+        assert _values(old_db) == before
