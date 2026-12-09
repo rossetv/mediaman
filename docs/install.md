@@ -68,7 +68,7 @@ Open `http://localhost:8282` in Chrome or Firefox. The session cookie is `Secure
 [ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman printenv MEDIAMAN_SECRET_KEY > mediaman.key) && [ -s mediaman.key ] && echo ok
 ```
 
-It prints `ok` only when it made the file and the file holds a key. If it prints nothing, stop here and change nothing else. If `mediaman.key` was there already, do not touch it: it may be the only copy of your key. If the line made it but left it empty, delete it and look at why `docker compose exec` failed.
+It prints `ok` only when it made the file and the file holds a key. If it prints nothing, stop here and change nothing else. If `mediaman.key` was there already, do not touch it: it may be the only copy of your key. If the line made it but left it empty, `[ -s mediaman.key ] || rm mediaman.key` removes it only while it is empty; then look at why `docker compose exec` failed.
 
 mediaman runs as user 1000 and must be able to read the file. If `id -u` does not print 1000, run `sudo chown 1000 mediaman.key`.
 
