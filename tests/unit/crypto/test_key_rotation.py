@@ -325,12 +325,14 @@ class TestReencryptSettings:
 
         thread = threading.Thread(target=rotate)
         thread.start()
-        thread.join(timeout=0.3)
-        # It cannot finish while the writer holds the lock.
-        assert thread.is_alive()
-        writer.commit()
-        writer.close()
-        thread.join(timeout=10)
+        try:
+            thread.join(timeout=0.3)
+            # It cannot finish while the writer holds the lock.
+            assert thread.is_alive()
+        finally:
+            writer.commit()
+            writer.close()
+            thread.join(timeout=10)
 
         assert not thread.is_alive()
         assert "error" not in result

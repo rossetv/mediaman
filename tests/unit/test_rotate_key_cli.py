@@ -178,6 +178,7 @@ class TestRotateKeyCli:
         assert excinfo.value.code == 1
         err = capsys.readouterr().err
         assert err.startswith("Error: ") and "salt" in err
+        assert ".." not in err and err.rstrip().endswith("Nothing was changed.")
         assert "Traceback" not in err
         _no_secret_in(err)
         assert _values(old_db) == before

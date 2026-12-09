@@ -110,7 +110,7 @@ def rotate_key_cli() -> None:
         _fail(str(exc))
     except CryptoError as exc:
         # A corrupt or tampered HKDF salt row; the message names no key or value.
-        _fail(f"{exc}. Nothing was changed.")
+        _fail(f"{str(exc).rstrip('.')}. Nothing was changed.")
     except sqlite3.Error as exc:
         _fail(f"the database could not be written ({exc}). Nothing was changed.")
     finally:
