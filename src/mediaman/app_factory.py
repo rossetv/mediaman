@@ -13,6 +13,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 - mediaman.bootstrap.crypto — AES canary + legacy-ciphertext sweep.
 - mediaman.bootstrap.scan_jobs — scheduler start/stop.
 - mediaman.bootstrap.data_dir — data-dir writability probe.
+- mediaman.bootstrap.tls — the OpenSSL version outbound TLS runs on.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from mediaman.bootstrap.crypto import bootstrap_crypto
 from mediaman.bootstrap.data_dir import DataDirNotWritableError
 from mediaman.bootstrap.db import bootstrap_db
 from mediaman.bootstrap.scan_jobs import bootstrap_scheduling, shutdown_scheduling
+from mediaman.bootstrap.tls import log_openssl_version
 from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
@@ -482,6 +484,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except ConfigError as exc:
         logger.critical("Configuration error at startup: %s", exc)
         sys.exit(1)
+
+    log_openssl_version()
 
     try:
         bootstrap_db(app, config)
