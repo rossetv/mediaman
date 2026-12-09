@@ -198,7 +198,7 @@ location ~ ^/api/(watch/stream|cast)/ {
 Someone who records your traffic today may read it later, with a quantum computer. The key exchange `X25519MLKEM768` guards against that, and current Chrome, Edge, Firefox and Safari offer it. Your proxy has to accept it:
 
 - Caddy 2.10 or later does. If you set `curves`, keep `x25519mlkem768` in it.
-- Traefik 3.4.2 or later does, and 2.11.26 or later; `traefik version` shows the Go, which must be 1.24 or later. A `curvePreferences` list turns it off: remove the list, or, on Traefik 3.5 or later, keep `X25519MLKEM768` in it.
+- Traefik 3.4.2 or later does, and 2.11.26 or later on the 2.11 line; `traefik version` shows the Go, which must be 1.24 or later. A `curvePreferences` list turns it off: remove the list, or, on Traefik 3.5 or later, keep `X25519MLKEM768` in it.
 - nginx does when it runs with OpenSSL 3.5 or later; `nginx -V` names the OpenSSL. If your config has an `ssl_ecdh_curve` line, then, and only with OpenSSL 3.5 or later, make it `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`. Older OpenSSL does not know that name, and nginx will not start.
 
 To check, with OpenSSL 3.5 or later on your own machine:
