@@ -122,6 +122,29 @@ Under Libraries & Paths choose the Plex libraries mediaman reads, and give each 
 
 Also under General & Schedule, Base URL is the address people open mediaman at. The links in emails and the TV page are made from it.
 
+### Https to your services
+
+Over `http://`, the Plex token, the API keys and NZBGet's password cross your network as plain text. Over `https://` they do not:
+
+- Plex has an https name of its own: your server's address with dashes, then its own code, as in `https://192-168-1-10.<code>.plex.direct:32400`. Its certificate is for that name, and mediaman trusts it already. `openssl s_client -connect 192.168.1.10:32400 </dev/null 2>/dev/null | openssl x509 -noout -subject` shows the code, in `*.<code>.plex.direct`. The name points at a home address, and some routers and DNS filters drop such answers to guard against DNS rebinding; then let them answer for `plex.direct`. `MEDIAMAN_STRICT_EGRESS` refuses home addresses, and this one too.
+- Radarr, Sonarr and NZBGet: the https address of a reverse proxy in front of them, or their own https if you have turned it on.
+
+mediaman checks every certificate, and has no switch to skip that. A certificate from your own CA works once mediaman trusts it: make a file that holds the public CAs and yours, mount it, and name it in `REQUESTS_CA_BUNDLE`.
+
+```bash
+docker compose exec -T mediaman sh -c 'cat "$(python -m certifi)"' > ca-bundle.pem
+cat my-ca.pem >> ca-bundle.pem
+```
+
+```yaml
+    environment:
+      REQUESTS_CA_BUNDLE: /certs/ca-bundle.pem
+    volumes:
+      - ./ca-bundle.pem:/certs/ca-bundle.pem:ro
+```
+
+Then `docker compose up -d`. mediaman trusts only what is in that file, so without the public CAs TMDB, OpenAI and Mailgun stop working. Make it again after an update, so it holds the image's newest list.
+
 ## People
 
 In Settings, under Users & Access, press Add user. New people choose their own password when they first sign in.
@@ -169,6 +192,22 @@ location ~ ^/api/(watch/stream|cast)/ {
 ```
 
 `access_log off` keeps out of the proxy's log the addresses TVs read their streams at. Those play without signing in, for up to 6 hours, so turn the log off for `/api/cast/` in any other proxy too.
+
+### Post-quantum key exchange
+
+Someone who records your traffic today may read it later, with a quantum computer. The key exchange `X25519MLKEM768` guards against that, and current Chrome, Edge, Firefox and Safari offer it. Your proxy has to accept it:
+
+- Caddy 2.10 or later does. If you set `curves`, keep `x25519mlkem768` in it.
+- Traefik built with Go 1.24 or later does: 3.4.2 and later, and `traefik version` shows the Go. If you set `curvePreferences`, keep `X25519MLKEM768` in it.
+- nginx does when it runs with OpenSSL 3.5 or later; `nginx -V` names the OpenSSL. If your config has an `ssl_ecdh_curve` line, put it first: `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`.
+
+To check, with OpenSSL 3.5 or later on your own machine:
+
+```bash
+openssl s_client -connect mediaman.example.com:443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+```
+
+It says `Negotiated TLS1.3 group: X25519MLKEM768`. Chrome shows the key exchange too, in DevTools under Security. Only the key exchange changes: the certificate stays RSA or ECDSA, so this keeps what is sent private, and does not change how the server proves who it is.
 
 ## Deletion
 
@@ -266,6 +305,7 @@ mediaman does not start on a database too old for it. The error names the image 
 | `MEDIAMAN_DELETE_ROOTS` | none: no scheduled deletion | Folders scheduled deletion may delete from, separated by `:` |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |
+| `REQUESTS_CA_BUNDLE` | the public CAs in the image | A file of the CAs mediaman trusts for https to your services and the internet; see [Https to your services](#https-to-your-services) |
 
 [`.env.example`](../.env.example) describes the rest: port, data folder, allowed hosts, HSTS and others seldom needed. Add one under `environment:` to use it. A longer [compose file](../docker-compose.yml), with limits and a build from source, is in the repository; it needs Docker Compose 2.24 or later. On older Compose, remove its `env_file` block, or replace it with the line `env_file: .env` and create an empty `.env`.
 
