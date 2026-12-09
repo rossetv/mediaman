@@ -81,12 +81,16 @@ def _read_secret_key_file(path: str) -> str:
             f"MEDIAMAN_SECRET_KEY_FILE {path!r} is larger than "
             f"{_SECRET_KEY_FILE_MAX_BYTES} bytes; it should hold only the key"
         )
+    # rationale: the UnicodeDecodeError carries the raw bytes, so the
+    # ConfigError is raised outside the ``except`` block. ``from None`` alone
+    # would still leave the bytes on ``__context__``.
+    text: str | None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        # ``from None``: the UnicodeDecodeError carries the raw bytes, which
-        # would otherwise reach the traceback.
-        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is not UTF-8 text") from None
+        text = None
+    if text is None:
+        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is not UTF-8 text")
     key = text.strip()
     if not key:
         raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is empty")
