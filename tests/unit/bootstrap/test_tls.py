@@ -26,20 +26,26 @@ class TestOpensslReport:
         assert message == "Outbound TLS uses OpenSSL 3.5.7 9 Jun 2026"
 
     @pytest.mark.parametrize(
-        "version_info",
-        [(3, 4, 0, 1, 0), (3, 0, 0, 13, 0), (1, 1, 1, 23, 15)],
+        ("version_info", "version"),
+        [
+            ((3, 4, 0, 1, 0), "OpenSSL 3.4.1 11 Feb 2025"),
+            ((3, 0, 0, 13, 0), "OpenSSL 3.0.13 30 Jan 2024"),
+            ((1, 1, 1, 23, 15), "OpenSSL 1.1.1w  11 Sep 2023"),
+        ],
     )
-    def test_older_is_a_warning(self, version_info):
-        level, message = openssl_report(version_info, "OpenSSL 3.0.13 30 Jan 2024")
+    def test_older_is_a_warning(self, version_info, version):
+        level, message = openssl_report(version_info, version)
 
         assert level == logging.WARNING
-        assert message.startswith("Outbound TLS uses OpenSSL 3.0.13 30 Jan 2024")
+        assert message.startswith(f"Outbound TLS uses {version},")
         assert "post-quantum" in message
 
     def test_libressl_is_a_warning(self):
-        level, _ = openssl_report((2, 8, 3, 0, 15), "LibreSSL 2.8.3")
+        # LibreSSL reports 0x20000000 whatever its release, which CPython reads as 2.0.0.
+        level, message = openssl_report((2, 0, 0, 0, 0), "LibreSSL 3.9.2")
 
         assert level == logging.WARNING
+        assert message.startswith("Outbound TLS uses LibreSSL 3.9.2,")
 
 
 class TestLogOpensslVersion:
