@@ -19,14 +19,15 @@ from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
 from mediaman.core.audit import security_event
-from mediaman.crypto import RotationError, RotationReport, reencrypt_settings
+from mediaman.crypto import CryptoError, RotationError, RotationReport, reencrypt_settings
 from mediaman.db import init_db
 from mediaman.db.connection import SchemaTooOldError
 
 # The longest a signed link mailed under the old key lasts: unsubscribe links and
-# mailed pictures (180 days). Keep links last a day past their deletion, longer
-# only with a grace period over 179 days. docs/install.md states the same.
-KEEP_PREVIOUS_DAYS = 180
+# mailed posters last 180 days, and a mailed TMDB picture's expiry is rounded up
+# to a whole UTC day, so up to 181. Keep links last a day past their deletion,
+# longer only with a grace period over 180 days. docs/install.md states the same.
+KEEP_PREVIOUS_DAYS = 181
 
 
 def _fail(message: str) -> NoReturn:
@@ -107,6 +108,9 @@ def rotate_key_cli() -> None:
             )
     except RotationError as exc:
         _fail(str(exc))
+    except CryptoError as exc:
+        # A corrupt or tampered HKDF salt row; the message names no key or value.
+        _fail(f"{exc}. Nothing was changed.")
     except sqlite3.Error as exc:
         _fail(f"the database could not be written ({exc}). Nothing was changed.")
     finally:

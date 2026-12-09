@@ -93,13 +93,13 @@ class Config:
     each deletion.
     """
 
-    secret_key: str
+    # Both keys are kept out of repr so a logged or printed Config does not show them.
+    secret_key: str = field(repr=False)
     port: int = 8282
     data_dir: str = "/data"
     bind_host: str = ""
     trusted_proxies: str = ""
     # ``MEDIAMAN_SECRET_KEY_PREVIOUS``: the key being rotated away from, or None.
-    # Kept out of repr so a logged Config does not print it.
     secret_key_previous: str | None = field(default=None, repr=False)
 
 

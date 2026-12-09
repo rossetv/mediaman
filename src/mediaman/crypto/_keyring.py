@@ -14,10 +14,9 @@ mediaman.crypto.aes and mediaman.crypto.tokens only.
 
 from __future__ import annotations
 
-import threading
-
+# Set once at startup and only read afterwards; rebinding one module global is
+# atomic, so no lock is needed.
 _previous_secret_key: str | None = None
-_lock = threading.Lock()
 
 
 def set_previous_secret_key(previous: str | None) -> None:
@@ -27,11 +26,9 @@ def set_previous_secret_key(previous: str | None) -> None:
     restart without ``MEDIAMAN_SECRET_KEY_PREVIOUS`` stops honouring the old key.
     """
     global _previous_secret_key
-    with _lock:
-        _previous_secret_key = previous or None
+    _previous_secret_key = previous or None
 
 
 def previous_secret_key() -> str | None:
     """Return the previous key set at startup, or ``None`` when no rotation is under way."""
-    with _lock:
-        return _previous_secret_key
+    return _previous_secret_key

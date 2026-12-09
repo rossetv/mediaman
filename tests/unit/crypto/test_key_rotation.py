@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import sqlite3
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -296,6 +297,48 @@ class TestReencryptSettings:
         with pytest.raises(RotationError):
             reencrypt_settings(old_install, current, previous)
         assert _all_values(old_install) == before
+
+    def test_waits_for_a_concurrent_writer_and_sees_what_it_wrote(self, old_install):
+        """The app saving a setting mid-rotation: the rotation waits for its write lock, then
+        finds the new row already under the current key and leaves it as it is."""
+        db_file = old_install.execute("PRAGMA database_list").fetchone()[2]
+        writer = sqlite3.connect(db_file)
+        writer.execute("BEGIN IMMEDIATE")
+        saved = encrypt_value("omdb-new", NEW_KEY, conn=old_install, aad=b"omdb_api_key")
+        writer.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) "
+            "VALUES ('omdb_api_key', ?, 1, '2026-01-01')",
+            (saved,),
+        )
+        result: dict[str, object] = {}
+
+        def rotate() -> None:
+            conn = sqlite3.connect(db_file)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=10000")
+            try:
+                result["report"] = reencrypt_settings(conn, NEW_KEY, OLD_KEY)
+            except BaseException as exc:
+                result["error"] = exc
+            finally:
+                conn.close()
+
+        thread = threading.Thread(target=rotate)
+        thread.start()
+        thread.join(timeout=0.3)
+        # It cannot finish while the writer holds the lock.
+        assert thread.is_alive()
+        writer.commit()
+        writer.close()
+        thread.join(timeout=10)
+
+        assert not thread.is_alive()
+        assert "error" not in result
+        report = result["report"]
+        assert report.already_current == ("omdb_api_key",)
+        assert report.reencrypted == (CANARY, "plex_token", "sonarr_api_key")
+        assert _value(old_install, "omdb_api_key") == saved
+        assert _reads_under(old_install, "plex_token", NEW_KEY) == "plex-secret-value"
 
     def test_works_while_the_process_also_accepts_the_previous_key(self, old_install):
         """The app's fallback must not make an old row look current to the rotation."""

@@ -1,6 +1,6 @@
 """Re-encrypt every encrypted setting from the previous ``MEDIAMAN_SECRET_KEY`` to the current one.
 
-The core of ``mediaman-rotate-key`` (mediaman.bootstrap.rotate_key). It decrypts
+The core of ``mediaman-rotate-key`` (mediaman.rotate_key). It decrypts
 each row with one named key at a time, never through decrypt_value's fallback,
 so it knows which rows are already under the current key and leaves them alone.
 

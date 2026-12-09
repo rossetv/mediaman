@@ -269,10 +269,16 @@ To change the key, for example because someone else may have seen `.env`, keep t
    echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" >> .env
    ```
 
-3. Under `environment:` in `docker-compose.yml`, add:
+3. If your `docker-compose.yml` has `env_file:`, as the longer one in the repository does, skip this step. Otherwise add a line under `environment:`, below `MEDIAMAN_SECRET_KEY`. In the file under [Start it](#start-it):
 
    ```yaml
          MEDIAMAN_SECRET_KEY_PREVIOUS: ${MEDIAMAN_SECRET_KEY_PREVIOUS:-}
+   ```
+
+   In a file whose lines there begin with `-`:
+
+   ```yaml
+         - MEDIAMAN_SECRET_KEY_PREVIOUS=${MEDIAMAN_SECRET_KEY_PREVIOUS:-}
    ```
 
 4. Start it again, and encrypt what you entered in Settings with the new key:
@@ -284,7 +290,7 @@ To change the key, for example because someone else may have seen `.env`, keep t
 
    It names the settings it changed. It changes all of them or none, and you can run it again. Until it has run, the log warns that settings are still under the old key.
 
-5. After 180 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last 180 days, download links 14 days, and Keep links a day past the deletion. If your grace period is longer than 179 days, wait that long and a day.
+5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, download links 14 days, and Keep links a day past the deletion. If your grace period is longer than 180 days, wait that long and a day.
 
 Until you remove it, the old key still makes links that mediaman accepts. If it leaked, do step 5 straight after step 4: links in emails already sent then stop working. Backups made before still open with the old key, so if one of them leaked too, also change the tokens and keys you entered in Settings, at each service.
 
