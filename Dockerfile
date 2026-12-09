@@ -85,6 +85,14 @@ RUN groupadd --gid 1000 mediaman \
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
+# Outbound TLS (TMDB, OpenAI, Mailgun, OMDb, Plex and the Arrs over https) runs on
+# this image's OpenSSL. From 3.5 it offers the hybrid post-quantum X25519MLKEM768
+# key exchange by default, and neither Python's ssl nor urllib3 replaces the group
+# list. A base image with an older OpenSSL fails the build here rather than
+# silently falling back to classical key exchange.
+RUN /opt/venv/bin/python -c "import ssl, sys; \
+ssl.OPENSSL_VERSION_INFO >= (3, 5) or sys.exit('OpenSSL 3.5+ is needed for post-quantum TLS, got ' + ssl.OPENSSL_VERSION); \
+print(ssl.OPENSSL_VERSION)"
 # ffmpeg levels the sound server-side for the "Reduce loud sounds" option.
 COPY --from=ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
 # A wrong configure fails the image build here, not at the first playback.
@@ -98,14 +106,6 @@ RUN ffmpeg -hide_banner -encoders | grep -qw aac \
     && ffmpeg -hide_banner -demuxers | grep -qw mov \
     && ffmpeg -hide_banner -encoders | grep -qw subrip \
     && ffmpeg -hide_banner -muxers | grep -qw srt
-# Outbound TLS (TMDB, OpenAI, Mailgun, OMDb, Plex and the Arrs over https) runs on
-# this image's OpenSSL. From 3.5 it offers the hybrid post-quantum X25519MLKEM768
-# key exchange by default, and neither Python's ssl nor urllib3 replaces the group
-# list. A base image with an older OpenSSL fails the build here rather than
-# silently falling back to classical key exchange.
-RUN /opt/venv/bin/python -c "import ssl, sys; \
-ssl.OPENSSL_VERSION_INFO >= (3, 5) or sys.exit('OpenSSL 3.5+ is needed for post-quantum TLS, got ' + ssl.OPENSSL_VERSION); \
-print(ssl.OPENSSL_VERSION)"
 ENV PATH="/opt/venv/bin:$PATH"
 # The app's own leveller, with its exact ffmpeg arguments, levels two real segments (the second
 # warmed up by the first), and its subtitle reader takes a text subtitle out of a Matroska file,
