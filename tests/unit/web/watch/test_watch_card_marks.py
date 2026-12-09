@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from mediaman.core.time import now_utc
 from mediaman.services.watch_catalog import LibraryIndex
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings, seen_titles
 from mediaman.web.repository.watch_progress import (
     MarkTarget,
@@ -56,7 +57,7 @@ def as_user(app_factory, library, tmdb, arr, plex, templates_stub):
 
     def _client(username):
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(library, username))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(library, username))
         return client
 
     return _client

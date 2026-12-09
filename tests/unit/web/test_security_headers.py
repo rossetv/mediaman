@@ -18,6 +18,7 @@ from mediaman.web import (
     SecurityHeadersMiddleware,
     register_security_middleware,
 )
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.security_headers import _build_csp
 from tests.helpers.factories import insert_settings
 
@@ -1008,7 +1009,7 @@ class TestForcePasswordChangeHealthExempt:
             return {"status": "ok"}
 
         client = TestClient(app)
-        client.cookies.set("session_token", "any-stale-cookie")
+        client.cookies.set(HOST_SESSION_COOKIE, "any-stale-cookie")
         resp = client.get("/healthz")
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}
@@ -1022,7 +1023,7 @@ class TestForcePasswordChangeHealthExempt:
             return {"status": "ready"}
 
         client = TestClient(app)
-        client.cookies.set("session_token", "any-stale-cookie")
+        client.cookies.set(HOST_SESSION_COOKIE, "any-stale-cookie")
         resp = client.get("/readyz")
         assert resp.status_code == 200
 

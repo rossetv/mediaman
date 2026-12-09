@@ -14,6 +14,7 @@ from mediaman.crypto import generate_poll_token
 from mediaman.db import init_db, set_connection
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download import reset_download_caches
 from mediaman.web.routes.download import router as download_router
 from tests.helpers.factories import insert_settings
@@ -123,7 +124,7 @@ def test_a_signed_in_viewer_is_not_told_what_sonarr_says(app_of, conn):
     conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'vera'")
     conn.commit()
     client = TestClient(app_of([_stuck()]))
-    client.cookies.set("session_token", create_session(conn, "vera"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "vera"))
     data = client.get("/api/download/status?service=sonarr&tmdb_id=63726").json()
     assert data["state"] == "needs_attention"
     assert (data["attention"], data["attention_hint"]) == ("", "")

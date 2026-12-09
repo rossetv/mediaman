@@ -10,6 +10,7 @@ from mediaman.services.rate_limit import limiters
 from mediaman.web.auth.password_hash import get_user_email, set_user_email
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_LIMITER,
     _SESSIONS_LIST_LIMITER,
@@ -36,7 +37,7 @@ def client(conn, viewer_client):
 
 
 def test_a_viewer_sets_their_own_email_after_confirming_their_password(client, conn):
-    grant_recent_reauth(conn, client.cookies["session_token"], "viewer")
+    grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "viewer")
 
     resp = client.patch("/api/users/me/email", json={"email": "vic@example.com"})
 
@@ -76,7 +77,7 @@ def test_a_person_s_list_of_sign_ins_marks_the_one_they_are_on(client, conn):
 def test_a_viewer_signs_out_their_other_devices_and_nobody_else_s(client, conn):
     theirs = create_session(conn, "boss")
     other = create_session(conn, "viewer")
-    mine = client.cookies["session_token"]
+    mine = client.cookies[HOST_SESSION_COOKIE]
     grant_recent_reauth(conn, mine, "viewer")
 
     resp = client.post("/api/users/sessions/revoke-others")
@@ -95,12 +96,12 @@ def test_other_devices_stay_signed_in_until_the_password_is_confirmed(client, co
         resp = client.post("/api/users/sessions/revoke-others")
 
     assert (resp.status_code, resp.json()["reauth_required"]) == (403, True)
-    assert "session_token" not in resp.cookies
+    assert HOST_SESSION_COOKIE not in resp.cookies
     assert validate_session(conn, other) == "viewer"
 
 
 def test_a_viewer_signs_out_one_of_their_devices_and_nobody_else_s(client, conn):
-    grant_recent_reauth(conn, client.cookies["session_token"], "viewer")
+    grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "viewer")
     theirs, other = create_session(conn, "boss"), create_session(conn, "viewer")
 
     def end(public_id):
@@ -121,7 +122,7 @@ def test_a_viewer_signs_out_one_of_their_devices_and_nobody_else_s(client, conn)
 
 def test_signing_out_other_devices_is_limited_for_each_person(client, conn):
     other = create_session(conn, "viewer")
-    grant_recent_reauth(conn, client.cookies["session_token"], "viewer")
+    grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "viewer")
     while _SESSIONS_REVOKE_LIMITER.check("viewer"):
         pass
 

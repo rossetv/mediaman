@@ -6,13 +6,12 @@ The page itself, the rate limit and the return address have their own files
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session, validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE, PLAIN_SESSION_COOKIE
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 
@@ -35,16 +34,15 @@ class TestLoginSubmit:
         _create_admin(conn)
         client = TestClient(_app, raise_server_exceptions=True)
 
-        with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-            resp = client.post(
-                "/login",
-                data={"username": "admin", "password": "password1234"},
-                follow_redirects=False,
-            )
+        resp = client.post(
+            "/login",
+            data={"username": "admin", "password": "password1234"},
+            follow_redirects=False,
+        )
 
         assert resp.status_code == 302
         assert resp.headers["location"] == "/"
-        assert "session_token" in resp.cookies
+        assert HOST_SESSION_COOKIE in resp.cookies
 
     def test_no_session_cookie_on_failed_login(self, _app, conn):
         _create_admin(conn)
@@ -53,13 +51,13 @@ class TestLoginSubmit:
             "/login",
             data={"username": "admin", "password": "wrongpassword"},
         )
-        assert "session_token" not in resp.cookies
+        assert HOST_SESSION_COOKIE not in resp.cookies
 
     def test_a_failed_login_leaves_the_session_already_there(self, _app, conn):
         _create_admin(conn)
         client = TestClient(_app)
         token = create_session(conn, "admin")
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         client.post("/login", data={"username": "admin", "password": "WRONG"})
 
@@ -69,7 +67,7 @@ class TestLoginSubmit:
         _create_admin(conn)
         elsewhere = create_session(conn, "admin")
         client = TestClient(_app, follow_redirects=False)
-        client.cookies.set("session_token", create_session(conn, "admin"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
 
         resp = client.post("/login", data={"username": "admin", "password": "password1234"})
 
@@ -83,12 +81,11 @@ class TestLoginSubmit:
             guesser.post("/login", data={"username": "admin", "password": "wrong"})
 
         owner = TestClient(_app, client=("203.0.113.7", 50000))
-        with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-            resp = owner.post(
-                "/login",
-                data={"username": "admin", "password": "password1234"},
-                follow_redirects=False,
-            )
+        resp = owner.post(
+            "/login",
+            data={"username": "admin", "password": "password1234"},
+            follow_redirects=False,
+        )
 
         assert resp.status_code == 302
 
@@ -104,7 +101,7 @@ class TestLogout:
         _create_admin(conn)
         token = create_session(conn, "admin")
         client = TestClient(_app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         resp = client.post("/api/auth/logout", follow_redirects=False)
         assert resp.status_code == 302
@@ -115,7 +112,7 @@ class TestLogout:
         _create_admin(conn)
         token = create_session(conn, "admin")
         client = TestClient(_app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         client.post("/api/auth/logout")
 
@@ -135,7 +132,7 @@ class TestLogout:
         _create_admin(conn)
         token = create_session(conn, "admin")
         client = TestClient(_app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         resp = client.post("/api/auth/logout", follow_redirects=False)
         set_cookie = resp.headers.get("set-cookie", "")
@@ -144,10 +141,41 @@ class TestLogout:
         assert "samesite=strict" in set_cookie.lower()
         assert "httponly" in set_cookie.lower()
 
+    def test_logout_clears_the_host_cookie_and_the_plain_one(self, _app, conn):
+        """Signing out leaves neither name behind: the one in use and the pre-prefix one."""
+        _create_admin(conn)
+        client = TestClient(_app, raise_server_exceptions=True)
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
+        client.cookies.set(PLAIN_SESSION_COOKIE, "old")
+
+        resp = client.post("/api/auth/logout", follow_redirects=False)
+
+        cleared = {}
+        for header in resp.headers.get_list("set-cookie"):
+            name = header.split("=", 1)[0]
+            cleared[name] = header.lower()
+        assert set(cleared) == {HOST_SESSION_COOKIE, PLAIN_SESSION_COOKIE}
+        for header in cleared.values():
+            assert "max-age=0" in header
+            assert "path=/" in header
+            assert "secure" in header
+
+    def test_logout_with_only_the_plain_cookie_is_not_signed_in(self, _app, conn):
+        """While cookies are Secure the plain name is no session, even a real one's token."""
+        _create_admin(conn)
+        token = create_session(conn, "admin")
+        client = TestClient(_app, raise_server_exceptions=True)
+        client.cookies.set(PLAIN_SESSION_COOKIE, token)
+
+        resp = client.post("/api/auth/logout", follow_redirects=False)
+
+        assert resp.status_code == 401
+        assert validate_session(conn, token) == "admin"
+
     def test_logout_with_invalid_token_clears_cookie(self, _app):
         """Stale-token logout must clear the cookie so the browser stops sending it."""
         client = TestClient(_app, raise_server_exceptions=True)
-        client.cookies.set("session_token", "stale-fake-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "stale-fake-token")
 
         resp = client.post("/api/auth/logout")
         assert resp.status_code == 401
@@ -155,7 +183,7 @@ class TestLogout:
         # Either an explicit Max-Age=0 / expires-in-the-past or just
         # a Set-Cookie that names session_token with an expired timestamp
         # — either way the header must mention the cookie.
-        assert "session_token" in set_cookie
+        assert HOST_SESSION_COOKIE in set_cookie
 
 
 class TestAuditUsernameSanitisation:
@@ -217,13 +245,12 @@ class TestWeakPasswordCoalescing:
         _create_admin(conn, password="weak1234567a")  # passes minlength but weak overall
         client = TestClient(_app, raise_server_exceptions=True)
 
-        with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-            # First login flips the flag.
-            client.post("/login", data={"username": "admin", "password": "weak1234567a"})
-            # Second login — flag is already set; no new audit row.
-            client.post("/login", data={"username": "admin", "password": "weak1234567a"})
-            # Third login — same.
-            client.post("/login", data={"username": "admin", "password": "weak1234567a"})
+        # First login flips the flag.
+        client.post("/login", data={"username": "admin", "password": "weak1234567a"})
+        # Second login — flag is already set; no new audit row.
+        client.post("/login", data={"username": "admin", "password": "weak1234567a"})
+        # Third login — same.
+        client.post("/login", data={"username": "admin", "password": "weak1234567a"})
 
         rows = conn.execute(
             "SELECT id FROM audit_log WHERE action='sec:password.weak_detected'"
@@ -244,12 +271,11 @@ class TestUaHashInAuditLog:
         client = TestClient(_app, raise_server_exceptions=True)
 
         attacker_ua = "Mozilla/" + "X" * 5000
-        with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-            client.post(
-                "/login",
-                data={"username": "admin", "password": "password1234"},
-                headers={"User-Agent": attacker_ua},
-            )
+        client.post(
+            "/login",
+            data={"username": "admin", "password": "password1234"},
+            headers={"User-Agent": attacker_ua},
+        )
 
         row = conn.execute(
             "SELECT detail FROM audit_log WHERE action='sec:login.success'"

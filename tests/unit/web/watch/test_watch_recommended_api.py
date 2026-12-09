@@ -15,6 +15,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations.throttle import record_manual_refresh
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import watch_library
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes.watch import catalog_api, recommended_api
@@ -59,7 +60,7 @@ def _client(app_factory, conn, role: str) -> TestClient:
     insert_settings(conn, plex_libraries='["1"]')
     insert_admin_user(conn, username=role, role=role)
     client = TestClient(app_factory(recommended_api.router, conn=conn))
-    client.cookies.set("session_token", create_session(conn, role))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
     return client
 
 
@@ -397,7 +398,7 @@ class TestCards:
         insert_admin_user(conn, username="viewer", role="viewer")
         conn.commit()
         client = TestClient(app_factory(recommended_api.router, catalog_api.router, conn=conn))
-        client.cookies.set("session_token", create_session(conn, "viewer"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
 
         assert client.get("/api/watch/discover").status_code == 200
         assert client.get("/api/watch/recommended").status_code == 200

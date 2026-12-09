@@ -60,6 +60,8 @@ Keep `.env` safe; only you can read it (an older `.env` needs `chmod 600 .env`).
 
 Open `http://localhost:8282` in Chrome or Firefox. The session cookie is `Secure`, so from Safari or another machine use https, or set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` under `environment:` and run `docker compose up -d` again.
 
+The session cookie is `__Host-session_token`, which only this host can set. With `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` it is `session_token`, as a browser takes a `__Host-` cookie only when it is `Secure`. A browser that still has the older `session_token` cookie is signed out once, and the cookie removed.
+
 ### Moving from `docker run`
 
 If you started mediaman with `docker run`, do not make a new key: the database opens only with the one your container has. Make a folder with the `docker-compose.yml` above, and in it:
