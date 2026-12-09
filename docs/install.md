@@ -126,7 +126,7 @@ Also under General & Schedule, Base URL is the address people open mediaman at. 
 
 Over `http://`, the Plex token, the API keys and NZBGet's password cross your network as plain text. Over `https://` they do not:
 
-- Plex has an https name of its own: your server's address with dashes, then its own code, as in `https://192-168-1-10.<code>.plex.direct:32400`. Its certificate is for that name, and mediaman trusts it already. `openssl s_client -connect 192.168.1.10:32400 </dev/null 2>/dev/null | openssl x509 -noout -subject` shows the code, in `*.<code>.plex.direct`. The name points at a home address, and some routers and DNS filters drop such answers to guard against DNS rebinding; then let them answer for `plex.direct`. `MEDIAMAN_STRICT_EGRESS` refuses home addresses, and this one too.
+- Plex has an https name of its own: your server's address with dashes, then its own code, as in `https://192-168-1-10.<code>.plex.direct:32400`. Its certificate is for that name, and mediaman trusts it already. `openssl s_client -connect 192.168.1.10:32400 </dev/null 2>/dev/null | openssl x509 -noout -subject` shows the code, in `*.<code>.plex.direct`. The name points at a home address, and some routers and DNS filters drop such answers to guard against DNS rebinding; then let them answer for `plex.direct`. With `MEDIAMAN_STRICT_EGRESS` on, mediaman refuses home addresses, so it refuses this name too.
 - Radarr, Sonarr and NZBGet: the https address of a reverse proxy in front of them, or their own https if you have turned it on.
 
 mediaman checks every certificate, and has no switch to skip that. A certificate from your own CA works once mediaman trusts it: make a file that holds the public CAs and yours, mount it, and name it in `REQUESTS_CA_BUNDLE`.
@@ -198,8 +198,8 @@ location ~ ^/api/(watch/stream|cast)/ {
 Someone who records your traffic today may read it later, with a quantum computer. The key exchange `X25519MLKEM768` guards against that, and current Chrome, Edge, Firefox and Safari offer it. Your proxy has to accept it:
 
 - Caddy 2.10 or later does. If you set `curves`, keep `x25519mlkem768` in it.
-- Traefik built with Go 1.24 or later does: 3.4.2 and later, and `traefik version` shows the Go. If you set `curvePreferences`, keep `X25519MLKEM768` in it.
-- nginx does when it runs with OpenSSL 3.5 or later; `nginx -V` names the OpenSSL. If your config has an `ssl_ecdh_curve` line, put it first: `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`.
+- Traefik 3.4.2 or later does, and 2.11.26 or later; `traefik version` shows the Go, which must be 1.24 or later. A `curvePreferences` list turns it off: remove the list, or, on Traefik 3.5 or later, keep `X25519MLKEM768` in it.
+- nginx does when it runs with OpenSSL 3.5 or later; `nginx -V` names the OpenSSL. If your config has an `ssl_ecdh_curve` line, then, and only with OpenSSL 3.5 or later, make it `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`. Older OpenSSL does not know that name, and nginx will not start.
 
 To check, with OpenSSL 3.5 or later on your own machine:
 
@@ -207,7 +207,7 @@ To check, with OpenSSL 3.5 or later on your own machine:
 openssl s_client -connect mediaman.example.com:443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
 ```
 
-It says `Negotiated TLS1.3 group: X25519MLKEM768`. Chrome shows the key exchange too, in DevTools under Security. Only the key exchange changes: the certificate stays RSA or ECDSA, so this keeps what is sent private, and does not change how the server proves who it is.
+It says `Negotiated TLS1.3 group: X25519MLKEM768`. Chrome shows the key exchange too: in DevTools, open Privacy and security and choose the site. Only the key exchange changes: the certificate stays RSA or ECDSA, so this keeps what is sent private, and does not change how the server proves who it is.
 
 ## Deletion
 

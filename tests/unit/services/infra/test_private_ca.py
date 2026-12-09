@@ -120,6 +120,7 @@ class _OkHandler(http.server.BaseHTTPRequestHandler):
 def https_url(private_ca, monkeypatch) -> Iterator[str]:
     """An https server on 127.0.0.1 with the private CA's certificate; yields its URL."""
     for name in (
+        "MEDIAMAN_STRICT_EGRESS",
         "REQUESTS_CA_BUNDLE",
         "CURL_CA_BUNDLE",
         "HTTPS_PROXY",
@@ -171,8 +172,10 @@ _SESSIONS: list[Callable[[str], int]] = [
 
 @pytest.mark.parametrize("fetch", _SESSIONS)
 def test_unknown_ca_is_refused(fetch, https_url):
-    with pytest.raises((SafeHTTPError, requests.exceptions.SSLError)):
+    with pytest.raises((SafeHTTPError, requests.exceptions.SSLError)) as refused:
         fetch(https_url)
+    # SafeHTTPError names only the error's type; the verification failure is in its cause.
+    assert "CERTIFICATE_VERIFY_FAILED" in f"{refused.value} {refused.value.__cause__}"
 
 
 @pytest.mark.parametrize("fetch", _SESSIONS)
