@@ -65,8 +65,10 @@ Open `http://localhost:8282` in Chrome or Firefox. The session cookie is `Secure
 `docker inspect` shows a container's environment, and with it the key. To keep it out, give mediaman the key as a file. With mediaman running, copy its key into `mediaman.key`:
 
 ```bash
-(umask 077 && docker compose exec -T mediaman printenv MEDIAMAN_SECRET_KEY > mediaman.key)
+(umask 077 && docker compose exec -T mediaman printenv MEDIAMAN_SECRET_KEY > mediaman.key) && [ -s mediaman.key ] && echo ok
 ```
+
+It prints `ok` only when the file holds a key. If it does not, stop here and change nothing else.
 
 mediaman runs as user 1000 and must be able to read the file. If `id -u` does not print 1000, run `sudo chown 1000 mediaman.key`.
 
@@ -85,7 +87,7 @@ secrets:
     file: ./mediaman.key
 ```
 
-Then remove the `MEDIAMAN_SECRET_KEY` line from `.env`, and run `docker compose up -d`. With both set, mediaman does not start. Keep `mediaman.key` safe, as you kept `.env`.
+Then put `#` in front of the `MEDIAMAN_SECRET_KEY` line in `.env`, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, as you kept `.env`, and back it up in its place.
 
 ### Moving from `docker run`
 
@@ -259,7 +261,7 @@ Plex gets no watched marks, progress or history from mediaman. Trailers play fro
 
 ## Backup, update, roll back
 
-Everything is in the `mediaman-data` volume and in `.env`. Back up both, with mediaman stopped:
+Everything is in the `mediaman-data` volume and in `.env`, or `mediaman.key` if you moved the key to a file. Back up both, with mediaman stopped:
 
 ```bash
 docker compose stop

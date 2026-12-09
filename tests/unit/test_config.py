@@ -209,13 +209,13 @@ class TestSecretKeyFile:
         assert load_config().secret_key == _GOOD_KEY
 
     def test_non_utf8_file_is_refused_without_the_bytes(self, monkeypatch, tmp_path):
-        """The decode error carries the raw bytes, so it must not be chained."""
+        """The decode error carries the raw bytes, so it must be neither cause nor context."""
         path = self._key_file(tmp_path, b"\xff\xfe" + _GOOD_KEY.encode())
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY_FILE", str(path))
         with pytest.raises(ConfigError, match="not UTF-8") as excinfo:
             load_config()
         assert excinfo.value.__cause__ is None
-        assert excinfo.value.__suppress_context__
+        assert excinfo.value.__context__ is None
 
     def test_unreadable_file_is_refused(self, monkeypatch, tmp_path):
         if os.geteuid() == 0:
