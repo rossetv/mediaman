@@ -4,11 +4,36 @@ from __future__ import annotations
 
 import ipaddress
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class ConfigError(Exception):
     pass
+
+
+_GENERATE_HINT = 'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
+
+
+def _secret_from_env(name: str) -> str | None:
+    """Return the secret named *name* from the environment, or ``None`` when unset or empty.
+
+    The one place a secret key is read, so ``MEDIAMAN_SECRET_KEY`` and
+    ``MEDIAMAN_SECRET_KEY_PREVIOUS`` gain a ``<name>_FILE`` variant
+    together when one is added here.
+    """
+    return os.environ.get(name) or None
+
+
+def _check_secret_strength(name: str, secret: str) -> None:
+    """Raise ConfigError naming *name* when *secret* fails the minimum-entropy bar."""
+    from mediaman.crypto._aes_key import _is_secret_key_strong
+
+    if not _is_secret_key_strong(secret):
+        raise ConfigError(
+            f"{name} looks weak. Use at least 64 hex chars "
+            "(256 bits from secrets.token_hex(32)) or 43+ URL-safe "
+            f"base64 chars. {_GENERATE_HINT}"
+        )
 
 
 def _check_trusted_proxy_widths(raw: str) -> None:
@@ -73,6 +98,9 @@ class Config:
     data_dir: str = "/data"
     bind_host: str = ""
     trusted_proxies: str = ""
+    # ``MEDIAMAN_SECRET_KEY_PREVIOUS``: the key being rotated away from, or None.
+    # Kept out of repr so a logged Config does not print it.
+    secret_key_previous: str | None = field(default=None, repr=False)
 
 
 def load_config() -> Config:
@@ -86,27 +114,28 @@ def load_config() -> Config:
     value is the root of every downstream security property (AES key
     derivation, HMAC token signing, session cookie integrity), so
     accepting a low-entropy input here would silently invalidate
-    every other guarantee in the app.
+    every other guarantee in the app. ``MEDIAMAN_SECRET_KEY_PREVIOUS``,
+    set only while rotating the key, must pass the same check and differ
+    from it.
 
     Raises ConfigError with a clear message on any invalid value
     so operators see an actionable error rather than a cryptic crash.
     """
-    secret_key = os.environ.get("MEDIAMAN_SECRET_KEY")
+    secret_key = _secret_from_env("MEDIAMAN_SECRET_KEY")
     if not secret_key:
-        raise ConfigError(
-            "MEDIAMAN_SECRET_KEY must be set. "
-            'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
-        )
+        raise ConfigError(f"MEDIAMAN_SECRET_KEY must be set. {_GENERATE_HINT}")
+    _check_secret_strength("MEDIAMAN_SECRET_KEY", secret_key)
 
-    from mediaman.crypto._aes_key import _is_secret_key_strong
-
-    if not _is_secret_key_strong(secret_key):
-        raise ConfigError(
-            "MEDIAMAN_SECRET_KEY looks weak. Use at least 64 hex chars "
-            "(256 bits from secrets.token_hex(32)) or 43+ URL-safe "
-            "base64 chars. Generate one with: "
-            'python -c "import secrets; print(secrets.token_hex(32))"'
-        )
+    # Set only while rotating the key; see docs/install.md. It is held to the
+    # same bar: a weak old key accepted here would still pass links as valid.
+    secret_key_previous = _secret_from_env("MEDIAMAN_SECRET_KEY_PREVIOUS")
+    if secret_key_previous is not None:
+        _check_secret_strength("MEDIAMAN_SECRET_KEY_PREVIOUS", secret_key_previous)
+        if secret_key_previous == secret_key:
+            raise ConfigError(
+                "MEDIAMAN_SECRET_KEY_PREVIOUS is the same as MEDIAMAN_SECRET_KEY. Set it to "
+                "the old key while rotating, or remove it."
+            )
 
     raw_port = os.environ.get("MEDIAMAN_PORT", "8282").strip()
     try:
@@ -141,4 +170,5 @@ def load_config() -> Config:
         data_dir=data_dir,
         bind_host=bind_host,
         trusted_proxies=trusted_proxies,
+        secret_key_previous=secret_key_previous,
     )

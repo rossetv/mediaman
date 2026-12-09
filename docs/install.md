@@ -258,11 +258,42 @@ There are no version numbers: `latest` is the newest build, and each one is also
 
 mediaman does not start on a database too old for it. The error names the image to start once, or the two to start in order, to bring it up to date; they are for amd64 only.
 
+### Change the key
+
+To change the key, for example because someone else may have seen `.env`, keep the old one beside the new one for a while. What you entered in Settings, and the links in emails already sent, then keep working.
+
+1. Back up, as above.
+2. In `.env`, rename `MEDIAMAN_SECRET_KEY` to `MEDIAMAN_SECRET_KEY_PREVIOUS`. Then add a new key:
+
+   ```bash
+   echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" >> .env
+   ```
+
+3. Under `environment:` in `docker-compose.yml`, add:
+
+   ```yaml
+         MEDIAMAN_SECRET_KEY_PREVIOUS: ${MEDIAMAN_SECRET_KEY_PREVIOUS:-}
+   ```
+
+4. Start it again, and encrypt what you entered in Settings with the new key:
+
+   ```bash
+   docker compose up -d
+   docker compose exec mediaman mediaman-rotate-key
+   ```
+
+   It names the settings it changed. It changes all of them or none, and you can run it again. Until it has run, the log warns that settings are still under the old key.
+
+5. After 180 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last 180 days, download links 14 days, and Keep links a day past the deletion. If your grace period is longer than 179 days, wait that long and a day.
+
+Until you remove it, the old key still makes links that mediaman accepts. If it leaked, do step 5 straight after step 4: links in emails already sent then stop working. Backups made before still open with the old key, so if one of them leaked too, also change the tokens and keys you entered in Settings, at each service.
+
 ## Environment
 
 | Variable | Default | What it does |
 |---|---|---|
 | `MEDIAMAN_SECRET_KEY` | required | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
+| `MEDIAMAN_SECRET_KEY_PREVIOUS` | none | The old key, only while you [change the key](#change-the-key). It must be as strong, and not the same. |
 | `MEDIAMAN_DELETE_ROOTS` | none: no scheduled deletion | Folders scheduled deletion may delete from, separated by `:` |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |

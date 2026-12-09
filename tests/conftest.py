@@ -95,6 +95,21 @@ def _reset_rate_limiters():
     clear_cache()
 
 
+@pytest.fixture(autouse=True)
+def _no_previous_secret_key():
+    """Start and end each test with no previous ``MEDIAMAN_SECRET_KEY`` accepted.
+
+    The previous key is process-wide (set once at startup), so one left by a
+    test, or by an app lifespan a test ran, would quietly widen what every
+    later test in the worker accepts.
+    """
+    from mediaman.crypto import set_previous_secret_key
+
+    set_previous_secret_key(None)
+    yield
+    set_previous_secret_key(None)
+
+
 def _fake_getaddrinfo(host, port, *args, **kwargs):
     """Every hostname resolves to a benign public IP.
 
