@@ -129,3 +129,50 @@ class TestTrustedProxyWidth:
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
         monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", value)
         assert load_config().trusted_proxies == value
+
+
+_OTHER_GOOD_KEY = "fedcba9876543210" * 4
+
+
+class TestPreviousSecretKey:
+    def test_unset_means_no_rotation(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.delenv("MEDIAMAN_SECRET_KEY_PREVIOUS", raising=False)
+        assert load_config().secret_key_previous is None
+
+    def test_empty_counts_as_unset(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", "")
+        assert load_config().secret_key_previous is None
+
+    def test_loads_a_strong_previous_key(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", _OTHER_GOOD_KEY)
+        cfg = load_config()
+        assert cfg.secret_key == _GOOD_KEY
+        assert cfg.secret_key_previous == _OTHER_GOOD_KEY
+
+    def test_rejects_a_previous_key_equal_to_the_current_one(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", _GOOD_KEY)
+        with pytest.raises(ConfigError, match="MEDIAMAN_SECRET_KEY_PREVIOUS is the same"):
+            load_config()
+
+    @pytest.mark.parametrize("weak", ["too-short", "a" * 64, "deadbeef" * 8])
+    def test_rejects_a_weak_previous_key_and_names_it(self, monkeypatch, weak):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", weak)
+        with pytest.raises(ConfigError, match="MEDIAMAN_SECRET_KEY_PREVIOUS looks weak") as exc:
+            load_config()
+        assert weak not in str(exc.value)
+
+    def test_the_current_key_is_checked_first(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "a" * 64)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", _OTHER_GOOD_KEY)
+        with pytest.raises(ConfigError, match="^MEDIAMAN_SECRET_KEY looks weak"):
+            load_config()
+
+    def test_previous_key_is_kept_out_of_repr(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", _OTHER_GOOD_KEY)
+        assert _OTHER_GOOD_KEY not in repr(load_config())
