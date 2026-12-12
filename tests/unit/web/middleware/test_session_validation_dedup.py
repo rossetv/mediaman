@@ -23,6 +23,7 @@ from mediaman.db import init_db, set_connection
 from mediaman.web.auth.middleware import get_current_admin, resolve_cached_session
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 
 
@@ -69,7 +70,7 @@ class TestSingleValidationPerRequest:
         monkeypatch.setattr(mw, "validate_session", counting_validate)
 
         client = TestClient(_app(conn))
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.get("/api/whoami", headers={"User-Agent": "ua"})
 
         assert resp.status_code == 200
@@ -98,7 +99,7 @@ class TestSingleValidationPerRequest:
         monkeypatch.setattr(mw, "validate_session", counting_validate)
 
         client = TestClient(_app(conn))
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         # No User-Agent header sent at all.
         resp = client.get("/api/whoami", headers={"User-Agent": ""})
 

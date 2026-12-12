@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import stat
 from dataclasses import dataclass, field
 
 
@@ -65,6 +66,101 @@ def _check_trusted_proxy_widths(raw: str) -> None:
             )
 
 
+#: Upper bound on the bytes read from ``MEDIAMAN_SECRET_KEY_FILE``. A real key
+#: is under 200 bytes; the cap only exists so a path pointed at the wrong file
+#: cannot stall or exhaust memory at startup.
+_SECRET_KEY_FILE_MAX_BYTES = 4096
+
+
+def _read_secret_key_file(path: str) -> str:
+    """Return the stripped contents of the secret-key file at *path*.
+
+    Every error names the path but never the contents: a file holding a
+    near-miss key (or the wrong secret entirely) must not end up in logs.
+
+    rationale: the file is opened non-blocking and must be a regular file,
+    so a path pointed at a FIFO cannot block startup on ``open`` and one
+    pointed at a device such as ``/dev/zero`` is refused before any read.
+    Symlinks are followed, as Kubernetes secret mounts rely on them.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as exc:
+        raise ConfigError(
+            f"MEDIAMAN_SECRET_KEY_FILE {path!r} cannot be read: {exc.strerror}"
+        ) from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is not a regular file")
+    with os.fdopen(fd, "rb") as fh:
+        try:
+            raw = fh.read(_SECRET_KEY_FILE_MAX_BYTES + 1)
+        except OSError as exc:
+            raise ConfigError(
+                f"MEDIAMAN_SECRET_KEY_FILE {path!r} cannot be read: {exc.strerror}"
+            ) from exc
+    if len(raw) > _SECRET_KEY_FILE_MAX_BYTES:
+        raise ConfigError(
+            f"MEDIAMAN_SECRET_KEY_FILE {path!r} is larger than "
+            f"{_SECRET_KEY_FILE_MAX_BYTES} bytes; it should hold only the key"
+        )
+    # rationale: the UnicodeDecodeError carries the raw bytes, so the
+    # ConfigError is raised outside the ``except`` block. ``from None`` alone
+    # would still leave the bytes on ``__context__``.
+    text: str | None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+    if text is None:
+        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is not UTF-8 text")
+    key = text.strip()
+    if not key:
+        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is empty")
+    return key
+
+
+def _resolve_secret_key() -> str:
+    """Return the root secret from ``MEDIAMAN_SECRET_KEY`` or ``MEDIAMAN_SECRET_KEY_FILE``.
+
+    This is the only place the secret is read from the environment, so the
+    file form works for the server and every CLI alike.
+
+    An empty value counts as unset: the example compose file always passes
+    ``MEDIAMAN_SECRET_KEY=${MEDIAMAN_SECRET_KEY}``, which is blank for an
+    operator who uses the file instead. Both set to non-empty values is an
+    error rather than a precedence rule, since guessing which one the
+    operator meant could silently start with the wrong key.
+    """
+    env_key = os.environ.get("MEDIAMAN_SECRET_KEY", "")
+    key_file = os.environ.get("MEDIAMAN_SECRET_KEY_FILE", "").strip()
+
+    if env_key and key_file:
+        raise ConfigError(
+            "MEDIAMAN_SECRET_KEY and MEDIAMAN_SECRET_KEY_FILE are both set; set only one"
+        )
+    if key_file:
+        secret_key = _read_secret_key_file(key_file)
+        source = f"The key in MEDIAMAN_SECRET_KEY_FILE {key_file!r}"
+    elif env_key:
+        secret_key = env_key
+        source = "MEDIAMAN_SECRET_KEY"
+    else:
+        raise ConfigError(
+            "MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set. " + _GENERATE_HINT
+        )
+
+    from mediaman.crypto._aes_key import _is_secret_key_strong
+
+    if not _is_secret_key_strong(secret_key):
+        raise ConfigError(
+            f"{source} looks weak. Use at least 64 hex chars "
+            "(256 bits from secrets.token_hex(32)) or 43+ URL-safe "
+            "base64 chars. " + _GENERATE_HINT
+        )
+    return secret_key
+
+
 @dataclass(frozen=True)
 class Config:
     """Bootstrap configuration — loaded once at startup from env vars.
@@ -110,7 +206,9 @@ def load_config() -> Config:
     (Plex, Sonarr, Radarr, etc.) are stored in the database
     and managed via the Settings UI.
 
-    ``MEDIAMAN_SECRET_KEY`` must pass a minimum-entropy check — the
+    The secret key comes from ``MEDIAMAN_SECRET_KEY`` or from the file
+    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _resolve_secret_key).
+    Either way it must pass a minimum-entropy check — the
     value is the root of every downstream security property (AES key
     derivation, HMAC token signing, session cookie integrity), so
     accepting a low-entropy input here would silently invalidate
@@ -121,10 +219,7 @@ def load_config() -> Config:
     Raises ConfigError with a clear message on any invalid value
     so operators see an actionable error rather than a cryptic crash.
     """
-    secret_key = _secret_from_env("MEDIAMAN_SECRET_KEY")
-    if not secret_key:
-        raise ConfigError(f"MEDIAMAN_SECRET_KEY must be set. {_GENERATE_HINT}")
-    _check_secret_strength("MEDIAMAN_SECRET_KEY", secret_key)
+    secret_key = _resolve_secret_key()
 
     # Set only while rotating the key; see docs/install.md. It is held to the
     # same bar: a weak old key accepted here would still pass links as valid.

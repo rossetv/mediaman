@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.library import router as library_router
 
 
@@ -30,7 +31,7 @@ class TestPageSessionBinding:
 
         app = app_factory(library_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         resp = client.get(
             "/library",
@@ -46,7 +47,7 @@ class TestPageSessionBinding:
 
         app = app_factory(library_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         resp = client.get(
             "/library",

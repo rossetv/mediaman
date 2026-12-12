@@ -68,6 +68,7 @@ from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.auth.session_store import validate_session
 from mediaman.web.auth.tv_viewer import Viewer, device_tv, device_viewer
+from mediaman.web.cookies import read_session_token
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.ratings import find_user_id
@@ -385,7 +386,7 @@ _CheckBody = Annotated[_Check, Depends(_read(_Check, 4096))]
 
 def _session(request: Request, username: str) -> str:
     """The hash of the person's session, which may have ended while the body was on its way."""
-    token = request.cookies.get("session_token", "")
+    token = read_session_token(request) or ""
     still = validate_session(
         get_db(),
         token,

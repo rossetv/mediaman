@@ -4,7 +4,7 @@ import logging
 import sqlite3
 from collections.abc import Iterable
 
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import security_event
@@ -20,7 +20,7 @@ from mediaman.web.auth.password_hash._change_password import (
     is_same_password,
 )
 from mediaman.web.auth.session_store import create_session, list_sessions_for, remembered_until
-from mediaman.web.cookies import is_request_secure, set_session_cookie
+from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.models.users import ChangePasswordBody
 from mediaman.web.repository import tv as tvs
 from mediaman.web.responses import respond_err, respond_ok
@@ -78,7 +78,7 @@ def api_change_password(
     request: Request,
     body: ChangePasswordBody,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     """Change the current user's password. Per-actor (_PASSWORD_CHANGE_LIMITER) and per-IP
     (_PASSWORD_CHANGE_IP_LIMITER) throttles stop a stolen cookie being replayed unbounded

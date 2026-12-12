@@ -16,6 +16,7 @@ from mediaman.services.arr.base import ArrClient, ArrUpstreamError, SeasonsNotLi
 from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.watch_catalog import gate
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_subscriber
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
@@ -50,7 +51,7 @@ def authed_client(app):
     create_user(app.state.db, "admin", "password123", enforce_policy=False)
     token = create_session(app.state.db, "admin")
     client = TestClient(app)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     client.headers.update({"Origin": "http://testserver"})
     return client
 
@@ -331,7 +332,7 @@ class TestDiscoverEndpoint:
         create_user(app.state.db, "admin", "password123", enforce_policy=False)
         token = create_session(app.state.db, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.get("/api/search/discover")
         assert resp.status_code == 502
         assert "error" in resp.json()
