@@ -1022,7 +1022,6 @@ def save_for_other(
     played_s: float,
     *,
     joining: bool = False,
-    again: bool = False,
 ) -> None:
     """Save where *stream*, another person's, is as *username*'s place too: they watch it together.
 
@@ -1030,9 +1029,8 @@ def save_for_other(
     now, so where it is becomes their place though nothing has played since. Their own stream of
     the title, should they have one, is left as it is.
 
-    What they have finished stays finished: its person may play it again alone at the TV, and that
-    is not theirs to take back. *again*: they were said to watch this very play, so they are there
-    and it is theirs to watch again.
+    What they have finished stays finished: another person's play may mark it watched or move
+    their place, but never takes a watch of theirs back.
     """
     info = stream.info
     conn = get_db()
@@ -1049,11 +1047,8 @@ def save_for_other(
         )
         if still or abs(position_s - row.position_s) < _SAME_PLACE_SECONDS:
             return
-        here = joining or again
-        if (
-            row.watched
-            and not here
-            and not is_watched(position_s, info.get("duration_s") or 0, info.get("credits_s"))
+        if row.watched and not is_watched(
+            position_s, info.get("duration_s") or 0, info.get("credits_s")
         ):
             return
     save_progress(

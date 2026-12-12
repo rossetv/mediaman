@@ -101,8 +101,6 @@ class Left:
     user_id: int
     #: The TV it played on, by the hash of its token: not part of what tells two places apart.
     tv: str = field(default="", compare=False)
-    #: Who was said to watch it too while it played.
-    joined: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -194,8 +192,6 @@ class Play:
     #: Whether its person started it from a phone or computer just now: their remote then asks
     #: whom they watch it with.
     asks: bool = False
-    #: Who was said to watch it too while it plays: they are at the TV for this one.
-    joined: set[str] = field(default_factory=set)
 
     @property
     def over(self) -> bool:
@@ -328,7 +324,6 @@ class Players:
                 end,
                 play.user_id,
                 play.tv,
-                frozenset(play.joined),
             )
         )
         play.saved_at = self._clock()
@@ -783,13 +778,6 @@ class Players:
             play = self._tv(token_hash).play
             if play is not None and play.id == play_id:
                 play.previous_item = item
-
-    def joined(self, token_hash: str, play_id: str, name: str) -> None:
-        """Note that *name* was said to watch the play too."""
-        with self._lock:
-            play = self._tv(token_hash).play
-            if play is not None and play.id == play_id:
-                play.joined.add(name)
 
     def due_next(self, token_hash: str, play_id: str) -> Play:
         """What plays, where its countdown has run out; raises ``Stale`` where it has not."""

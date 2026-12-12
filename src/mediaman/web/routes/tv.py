@@ -466,7 +466,7 @@ def _share_place(left: Left, stream: StreamInfo, position_s: float) -> None:
     for _, name in together.partners_on_tv(conn, held.id, left.user, title):
         # rationale: one person's place that will not save must not lose the others'.
         try:
-            save_for_other(stream, name, position_s, left.played_s, again=name in left.joined)
+            save_for_other(stream, name, position_s, left.played_s)
         except sqlite3.Error:
             logger.warning("tv: could not save a place for someone watching too", exc_info=True)
 
@@ -2197,7 +2197,6 @@ def watch_together(
     if body.on:
         changed = together.add(conn, tv_id, play.user, person_id, title, now_utc())
         if changed:
-            get_players().joined(held.token_hash or "", play.id, body.person)
             _give_place(play, body.person)
     else:
         changed = together.remove(conn, tv_id, play.user, person_id, title)
