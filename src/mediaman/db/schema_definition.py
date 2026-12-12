@@ -324,6 +324,19 @@ CREATE TABLE IF NOT EXISTS watch_dismissed (
     PRIMARY KEY (username, title_key)
 );
 
+-- Two people who watch a title together: a play of it on a TV both are paired with saves its
+-- place for each. title_key is the show's rating key, or the movie's. One row a pair, the
+-- lower id first.
+CREATE TABLE IF NOT EXISTS watch_together (
+    title_key TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    with_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (title_key, user_id, with_id),
+    CHECK (user_id < with_id)
+);
+CREATE INDEX IF NOT EXISTS idx_watch_together_with ON watch_together(with_id);
+
 -- What TMDB says of each library title: media_items has only its ids. id_type is "movie" or
 -- "tv" (TMDB ids) or "tvdb" (a show known by that id alone); details is NULL when TMDB has no
 -- such title or marks it adult.

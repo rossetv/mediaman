@@ -3757,6 +3757,33 @@ class TestProgress:
             ("new-show", "2026-11-26"),
         ]
 
+    @pytest.mark.parametrize("empty_lists", [0, 2])
+    def test_a_title_watched_together_stays_so_under_its_new_key(
+        self, show_conn, freezer, empty_lists
+    ):
+        _sync(show_conn, films=[*_FILM_ROWS, _show_film("f2")], seasons=_SHOW)
+        _play(show_conn, "f1")
+        _play(show_conn, "show-s1e1", media="show-s1", show="show")
+        _play(show_conn, "show-s1e1", user="bo", media="show-s1", show="show")
+        with show_conn:
+            show_conn.executemany(
+                "INSERT INTO watch_together VALUES (?, 1, 2, '2026-11-25')",
+                [("f1",), ("show",), ("f2",)],
+            )
+        for _ in range(empty_lists):
+            freezer.tick(60)
+            _sync(show_conn, films=[_show_film("f2")])
+
+        freezer.tick(60)
+        _sync(show_conn, films=[*_NEW_FILM_ROWS, _show_film("f2")], seasons=_REKEYED)
+
+        tied = show_conn.execute("SELECT * FROM watch_together ORDER BY title_key").fetchall()
+        assert [tuple(r) for r in tied] == [
+            ("f2", 1, 2, "2026-11-25"),
+            ("new-f1", 1, 2, "2026-11-25"),
+            ("new-show", 1, 2, "2026-11-25"),
+        ]
+
     @pytest.mark.parametrize("episode", [{"number": 7}, {"path": "/tv/show/Season 1/x.mkv"}])
     def test_an_episode_of_another_number_or_file_does_not_take_the_progress(
         self, show_conn, freezer, episode

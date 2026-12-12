@@ -166,6 +166,11 @@ html.has-tv-remote { overflow: hidden; }
    tooltip (tv-remote.js). */
 .tv-rem__title { font-size: 21px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; overflow: hidden; }
 .tv-rem__sub { margin-top: 2px; font-size: 14px; color: var(--t2); }
+/* Whose it is, after what it is: one line, on which what it is gives way first. */
+.tv-rem__sub.has-tail { display: flex; white-space: pre; }
+.tv-rem__sub.has-tail > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tv-rem__sub.has-tail > :first-child { flex: 0 1 auto; min-width: 4ch; }
+.tv-rem__sub.has-tail > :last-child { flex: none; max-width: calc(100% - 4ch); }
 
 /* One line of what is going on: a chapter, or why it waits; it never changes the card's height. */
 .tv-rem__say { transition: opacity var(--dur-fast) var(--ease-out); display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.35; color: var(--t2); text-align: center; text-wrap: balance; }
@@ -187,6 +192,79 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__say > span:not([class]) { min-width: 0; }
 /* A chapter's name never takes a second line; the whole of it is still read out. */
 .tv-rem__say.is-one-line > [data-hint] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Whom its person watches it with, asked in the line's place for a few seconds: the two lie in one
+   cell, so that the card keeps its height as one gives way to the other. */
+.tv-rem__mid { position: relative; display: grid; }
+.tv-rem__mid > * { grid-area: 1 / 1; min-width: 0; }
+.tv-rem__mid.has-with > .tv-rem__say { opacity: 0; }
+/* Its buttons' reach goes over the seek row's, which is drawn after it: a finger a little low is theirs. */
+.tv-rem__mid.has-with { z-index: 1; }
+.tv-rem__with { display: flex; align-items: center; justify-content: center; gap: 6px 10px; min-height: 40px; padding: 6px 4px 0; font-size: 13.5px; line-height: 1.25; color: var(--t2); text-align: center; transition: opacity var(--dur-fast) var(--ease-out); }
+.tv-rem__with[hidden] { display: none; }
+/* It comes as the card's own things do, its words and then each of its buttons a step behind. */
+.tv-rem__with > * { animation: tv-rise var(--dur-slow) var(--rem-spring) backwards; }
+@media (prefers-reduced-motion: no-preference) {
+  .tv-rem__with > :nth-child(2) { animation-delay: 45ms; }
+  .tv-rem__with > :nth-child(3) { animation-delay: 80ms; }
+  .tv-rem__with > :nth-child(n + 4) { animation-delay: 110ms; }
+}
+.tv-rem__with.is-leaving { animation: tv-sink var(--dur-fast) var(--ease-out) forwards; pointer-events: none; }
+.tv-rem:has(.player-bubble:not([hidden])) .tv-rem__with { opacity: 0; pointer-events: none; }
+/* The words it said, for the moment its new ones take their place (tv-remote.js lays them over it and moves them). */
+.tv-rem__was { position: absolute; font-size: 13.5px; line-height: 1.25; color: var(--t2); white-space: nowrap; pointer-events: none; }
+/* Its words keep to two lines, which is the height it is given: names too long for that are cut. */
+.tv-rem__with > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; text-wrap: balance; }
+/* Beside one button the words give way first, but never past a whole word: then the name in the button is cut. */
+.tv-rem__with:not(.is-many) > span { flex: 0 1000 auto; min-width: min-content; }
+.tv-rem__with:not(.is-many) > .tv-rem__who { flex: 0 1 auto; min-width: 0; }
+/* "Me too" is said whole: the words beside it give way, and are said shorter where they cannot. */
+.tv-rem__with:not(.is-many) > .tv-rem__who.is-me { flex: none; }
+/* More people than the line holds: it scrolls sideways, centred while they fit. */
+.tv-rem__with.is-many { justify-content: flex-start; margin-bottom: -5px; padding: 6px 16px 5px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.tv-rem__with.is-many::-webkit-scrollbar { display: none; }
+.tv-rem__with.is-many > * { flex: none; }
+/* A long name among several is cut sooner, so that the next one shows. */
+.tv-rem__with.is-many .tv-rem__who > [data-with-name] { max-width: 11ch; }
+.tv-rem__with.is-many > :first-child { margin-left: auto; }
+.tv-rem__with.is-many > :last-child { margin-right: auto; }
+/* One of the TV's people: their face, their name, and a ring their tick is drawn in. A veil on the
+   card's glass, as its other buttons are, and the tick of an episode's row (.mk-ep__ring, in _watch_detail.css). */
+.tv-rem__who { position: relative; display: inline-flex; align-items: center; flex: none; gap: 7px; max-width: 100%; height: 34px; padding: 0 7px 0 4px; border-radius: var(--r-pill); background: var(--g-s3); color: var(--t1); font-size: 13px; font-weight: 500; transition: transform var(--dur-fast) var(--ease-out), background var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+.tv-rem__who::after { content: ""; position: absolute; inset: -6px -3px; }
+.tv-rem__who > .avatar { width: 26px; height: 26px; font-size: 11px; }
+/* A face that takes another's place in its button comes in as the round button's does. */
+.tv-rem__who > .avatar.is-new { animation: tv-pop var(--dur-slow) var(--rem-spring); }
+.tv-rem__who > [data-with-name] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-rem__tick { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 20px; height: 20px; border: 1.5px solid color-mix(in srgb, var(--t1) 26%, transparent); border-radius: 50%; color: var(--t3); transition: background var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+/* The check writes itself in, and goes back the way it came as it fades: undrawn to its first dot, it would stand there. */
+.tv-rem__check { width: 14px; height: 14px; stroke-dasharray: 16; stroke-dashoffset: 16; opacity: 0; transition: stroke-dashoffset var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+@media (hover: hover) {
+  .tv-rem__who:hover { background: var(--g-s4); }
+  .tv-rem__who:not([aria-pressed="true"]):hover > .tv-rem__tick { border-color: color-mix(in srgb, var(--t1) 55%, transparent); }
+}
+.tv-rem__who:active { transform: scale(.97); }
+.tv-rem__who[aria-pressed="true"] { background: var(--rgba-accent-bg); color: var(--accent-text); }
+@media (hover: hover) {
+  .tv-rem__who[aria-pressed="true"]:hover { background: var(--rgba-accent-bg-hover); }
+}
+.tv-rem__who[aria-pressed="true"] > .tv-rem__tick { border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--accent-hi); }
+.tv-rem__who[aria-pressed="true"] .tv-rem__check { stroke-dashoffset: 0; opacity: 1; }
+/* The ring answers a tick made while it is looked at, not one the line opens on. */
+/* Its own keyframes, the page's mark's by another name: watch/marks.js takes whatever ends mk-pop for a mark of its own. */
+.tv-rem__who.is-live[aria-pressed="true"] > .tv-rem__tick { animation: tv-give calc(var(--dur-fast) * 2) var(--ease-out); }
+@keyframes tv-give { 40% { transform: scale(1.12); } }
+/* The round button that opens it: the face of whom it is watched with, once someone is, ringed as
+   the profile button's is while what it opens is open. The ring is drawn on the face, so that it
+   comes and goes with it, and is no outline: on the card an outline is the keyboard's. */
+.tv-rem__round--who > .avatar { position: absolute; inset: 7px; width: 30px; height: 30px; font-size: 12px; animation: tv-pop var(--dur-slow) var(--rem-spring); }
+.tv-rem__round--who > .avatar.is-leaving { animation: tv-pop-out var(--dur-fast) var(--ease-out) forwards; }
+@keyframes tv-pop-out { to { opacity: 0; transform: scale(.8); } }
+.tv-rem__round--who > .ico { transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+.tv-rem__round--who:has(> .avatar:not(.is-leaving)) > .ico { opacity: 0; transform: scale(.6); }
+.tv-rem__round--who[aria-expanded="true"] { background: var(--g-s5); color: var(--t1); }
+.tv-rem__round--who > .avatar::after { content: ""; position: absolute; inset: -3.5px; border: 1.5px solid var(--t1); border-radius: 50%; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); pointer-events: none; }
+.tv-rem__round--who[aria-expanded="true"] > .avatar::after { opacity: 1; }
 
 /* The seek bar: larger than the player's, as it is the main thing on a remote. */
 .tv-rem__seek { padding-top: 2px; }
@@ -422,7 +500,7 @@ html.has-tv-rem .play-on__foot .ico { flex: none; width: 16px; height: 16px; mar
   .tv-rem__title { display: block; font-size: 17px; white-space: nowrap; text-overflow: ellipsis; }
   .tv-rem__sub { margin-top: 0; font-size: 13px; }
   .tv-rem__mid { grid-area: mid; }
-  .tv-rem__say { justify-content: flex-start; text-align: left; }
+  .tv-rem__say, .tv-rem__with { justify-content: flex-start; text-align: left; }
   .tv-rem__seek { grid-area: seek; align-self: end; }
   .tv-rem__ctl { grid-area: ctl; align-self: center; }
   .tv-rem__skip-slot { height: 44px; padding: 0; }
@@ -719,8 +797,11 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 }
 /* Less motion: what comes and goes fades, and nothing moves, turns or springs. */
 @media (prefers-reduced-motion: reduce) {
-  .tv-rem__skip, .tv-rem__panel, .tv-mini, .tv-rem__ring { animation: tv-fade var(--dur-fast) var(--ease-out); }
+  .tv-rem__skip, .tv-rem__panel, .tv-mini, .tv-rem__ring, .tv-rem__with > *, .tv-rem__round--who > .avatar, .tv-rem__who > .avatar.is-new { animation: tv-fade var(--dur-fast) var(--ease-out); }
   .tv-rem__skip.is-leaving, .tv-rem__panel.is-leaving, .tv-mini.is-leaving { animation: tv-fade-out var(--dur-fast) var(--ease-out) forwards; }
+  .tv-rem__who.is-live[aria-pressed="true"] > .tv-rem__tick { animation: none; }
+  .tv-rem__who:active, .tv-rem__round--who:has(> .avatar:not(.is-leaving)) > .ico { transform: none; }
+  .tv-rem__check { transition: none; }
   .tv-rem__ring::after, .tv-rem__say-ico.is-spin, .tv-mini .player-btn-ring, .tv-rem .player-btn-ring, .tv-rem .player-seek-thumb.is-pending::after { animation: loading-pulse 1.6s ease-in-out infinite; }
   .tv-dot.is-warn, .tv-rem.is-load .tv-rem__art::after, .tv-rem__play.is-morph .ico, .tv-po .player-menu-item[aria-checked="true"] .player-menu-tick { animation: none; }
   .tv-rem__btn.is-pressed::after, .tv-rem__round.is-pressed::after { animation: none; }
@@ -732,6 +813,7 @@ html.has-tv-remote .tv-mini { opacity: 0; }
 @media (forced-colors: active) {
   .tv-mini, .tv-po { border: 1px solid CanvasText; }
   .tv-mini__bar i { background: Highlight; forced-color-adjust: none; }
+  .tv-rem__who[aria-pressed="true"] > .tv-rem__tick { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
 }
 
 

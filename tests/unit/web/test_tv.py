@@ -839,7 +839,14 @@ def test_starting_over_the_others_film_asks_first_by_name(tv, shared, amy, bob, 
     asked = _play(bob, shared, "102")
     assert (asked.status_code, asked.json()) == (
         409,
-        {"ok": False, "error": "in_use", "playing": True, "by": "amy", "title": "Film"},
+        {
+            "ok": False,
+            "error": "in_use",
+            "playing": True,
+            "by": "amy",
+            "title": "Film",
+            "together": [],
+        },
     )
     assert _tv_of(bob, shared)["play"]["rating_key"] == "101"
     assert _play(bob, shared, "102", confirm=True).status_code == 200

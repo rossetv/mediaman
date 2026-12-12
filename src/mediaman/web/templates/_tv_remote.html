@@ -48,6 +48,8 @@
         <svg class="ico tv-rem__chip-ico" aria-hidden="true" focusable="false"><use data-chip-ico href="#play-on-tv"/></svg>
         <span><span class="tv-rem__whose" data-chip-whose></span><span data-chip-name></span></span>{{ icon("i-chevron-down", "tv-rem__caret") }}
       </button>
+      {# Whom its person watches it with: opens the line that asks. Their face, once someone does. #}
+      <button type="button" class="tv-rem__round tv-rem__round--who" data-who aria-expanded="false" aria-controls="tv-rem-with" aria-label="Who’s watching" title="Who’s watching" hidden>{{ icon("i-users") }}</button>
       <button type="button" class="tv-rem__round" data-menu="more" aria-haspopup="dialog" aria-expanded="false" aria-label="More" title="Keys" hidden>{{ icon("i-ellipsis") }}</button>
     </div>
 
@@ -59,9 +61,11 @@
       </div>
     </div>
 
-    {# One line, of one height whatever it says: a chapter, or why it waits. #}
+    {# One line, of one height whatever it says: a chapter, or why it waits. In its place for a few
+       seconds, whom its person watches it with: tv-remote.js writes the people. #}
     <div class="tv-rem__mid" data-mid>
       <p class="tv-rem__say" role="status" data-say><span class="tv-rem__say-ico" data-say-ico aria-hidden="true"></span><span data-hint></span><button type="button" class="tv-rem__act" data-retry hidden>Try again</button></p>
+      <div class="tv-rem__with" id="tv-rem-with" role="group" aria-label="Watching together" data-with hidden></div>
     </div>
 
     <div class="tv-rem__seek" data-seek-row>

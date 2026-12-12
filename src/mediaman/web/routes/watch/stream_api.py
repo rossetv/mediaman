@@ -27,7 +27,7 @@ from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
 from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.db import get_db
+from mediaman.db import get_db, write_transaction
 from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
 from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
 from mediaman.services.infra.settings_reader import get_setting
@@ -85,6 +85,7 @@ from mediaman.web.repository.watch_progress import (
     CREDIT_SECONDS,
     WATCHED_FRACTION,
     get_progress,
+    is_watched,
     save_progress,
 )
 from mediaman.web.responses import respond_err, respond_ok
@@ -1012,6 +1013,58 @@ def _save(stream: StreamInfo, username: str, position_s: float, played_s: float)
     )
     get_stream_manager().note_saved(username, stream, position_s, played_s)
     return watched
+
+
+def save_for_other(
+    stream: StreamInfo,
+    username: str,
+    position_s: float,
+    played_s: float,
+    *,
+    joining: bool = False,
+) -> None:
+    """Save where *stream*, another person's, is as *username*'s place too: they watch it together.
+
+    *stream* is as it was before its own person's place was saved. *joining*: they watch it from
+    now, so where it is becomes their place though nothing has played since. Their own stream of
+    the title, should they have one, is left as it is.
+
+    What they have finished stays finished: another person's play may mark it watched or move
+    their place, but never takes a watch of theirs back.
+    """
+    info = stream.info
+    conn = get_db()
+    # A mark made between the read and the save would otherwise be taken back by it.
+    with write_transaction(conn):
+        row = get_progress(conn, username, [stream.rating_key]).get(stream.rating_key)
+        if row is not None:
+            # As for the stream's own person: nothing played since, and a mark, a mark taken back or
+            # a dismissal stands.
+            last = stream.saved_position_s
+            still = (
+                not joining
+                and played_s <= stream.saved_played_s
+                and last is not None
+                and abs(position_s - last) < _SAME_PLACE_SECONDS
+            )
+            if still or abs(position_s - row.position_s) < _SAME_PLACE_SECONDS:
+                return
+            if row.watched and not is_watched(
+                position_s, info.get("duration_s") or 0, info.get("credits_s")
+            ):
+                return
+        save_progress(
+            conn,
+            username=username,
+            rating_key=stream.rating_key,
+            media_item_id=info.get("media_item_id"),
+            show_rating_key=info.get("show_rating_key"),
+            position_s=position_s,
+            duration_s=info.get("duration_s") or 0,
+            played_s=min(played_s, stream.elapsed_s + _PLAYED_SLACK_SECONDS),
+            now=now_utc(),
+            credits_s=info.get("credits_s"),
+        )
 
 
 def save_tv_place(

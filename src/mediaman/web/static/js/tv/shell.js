@@ -53,7 +53,7 @@
   var TIP_DONE = 'mm-tv-tip';
   var TIP_MS = 20000;
   var TIP_SEEN_MS = 3000;          // a click goes through the tip's first moments without putting it away: it may not have been read
-  var TOAST_MS = 4000;
+  var TOAST_MS = TV.TOAST_MS = 4000;
   var BACK_WAIT_MS = 1000;         // a browser that never answers history.back() with popstate
   var BACK_REPEAT_MS = 120;        // a Back this soon after another is a held key's repeat, where the TV does not say so
   var BACK_HELD_MS = 600;          // a Back this soon after another with no keyup between is held, past a TV's first repeat
@@ -106,6 +106,8 @@
   };
 
   TV.esc = window.MMTV && window.MMTV.esc;
+  /* Several people as one: two are both named, more are counted. */
+  TV.namesOf = function (list) { return list.length < 3 ? list.join(' and ') : list[0] + ' and ' + (list.length - 1) + '\u00a0others'; };
 
   /* ── the page's own check of its load, told to mediaman once ── */
 
@@ -482,7 +484,7 @@
   TV.stopFirst = function (got, play) {
     TV.dialog({
       title: 'Stop what is playing?',
-      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by || 'someone else') + '. Stop it and play this?',
+      text: (got.title ? '“' + got.title + '”' : 'Something') + ' is playing for ' + (got.by ? TV.namesOf([got.by].concat(got.together || [])) : 'someone else') + '. Stop it and play this?',
       buttons: [{ label: 'Cancel' }, { label: 'Play this', go: play }],
     });
   };
@@ -491,14 +493,19 @@
   }
 
   var toastTimer = null;
-  TV.toast = function (words, isHtml) {
+  /* *words* are text, markup where *isHtml*, or a node made for it. *kind* is how it is said:
+     'is-over' for news of the film that plays, at the top and clear of its subtitles. */
+  TV.toast = function (words, isHtml, kind) {
     if (!toastNode) return;
     // Both stand on one line at the foot: the news takes the tip's place.
     untip();
-    if (isHtml) toastNode.innerHTML = words; else toastNode.textContent = words;
-    toastNode.className = 'tvx-toast on';
+    if (words && words.nodeType) { toastNode.textContent = ''; toastNode.appendChild(words); }
+    else if (isHtml) toastNode.innerHTML = words;
+    else toastNode.textContent = words;
+    toastNode.className = 'tvx-toast on' + (kind ? ' ' + kind : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastNode.className = 'tvx-toast'; }, TOAST_MS);
+    // Where it stands stays as it goes: it leaves from there.
+    toastTimer = setTimeout(function () { toastNode.className = toastNode.className.replace(' on', ''); }, TOAST_MS);
   };
 
   /* ── keys ── */

@@ -32,6 +32,44 @@ def test_home_draws_its_good_rows_leaves_out_a_bad_one_and_focuses_the_first_car
     assert out["errors"] == []
 
 
+def test_a_title_watched_together_says_with_whom_on_its_card_and_in_the_hero() -> None:
+    out = _run("together")
+    # The face is of the first named, where this TV has it; the words stand alone where not.
+    assert out["cards"] == [
+        {"text": "With noa", "face": "/a/noa.png", "plain": False},
+        {"text": "With Zed +1", "face": None, "plain": True},
+    ]
+    # How many more is a part of its own, which stays whole where a long name is cut.
+    assert out["more"] == [None, "+1"]
+    # Said aloud after the title, the name as it is written.
+    assert out["labels"] == ["Title c1, with noa", "Title c2, with Zed +1"]
+    assert out["hero"] == {"text": "With noa", "face": "/a/noa.png", "plain": False}
+    assert out["kick"] == ["Continue watchingWith noa"]
+    # No card of another row has one.
+    assert out["marks"] == 2
+    assert out["broken"] == {"text": "With noa", "face": None, "plain": True}
+    assert out["renewed"] == {
+        "same": True,
+        "mark": {"text": "With Zed", "face": None, "plain": True},
+    }
+    assert out["errors"] == []
+
+
+def test_the_mark_of_a_title_watched_together_is_readable_from_the_sofa() -> None:
+    mark = style(".tvc-with", "tv-rows.css")
+    # No smaller nor lighter than the smallest words the TV app sets anywhere.
+    assert (mark["position"], mark["font-size"], mark["font-weight"]) == ("absolute", "24px", "700")
+    # Longer names are cut short inside the picture and never widen it; the count after them stays.
+    assert mark["overflow"] == "hidden"
+    assert style(".tvc-with span", "tv-rows.css")["text-overflow"] == "ellipsis"
+    assert style(".tvc-more", "tv-rows.css")["flex"] == "none"
+    # In the hero's kicker, which is set in capitals, a name stays as it is written.
+    assert style(".tvh-with", "tv-rows.css")["text-transform"] == "none"
+    edge = 2 * int(mark["left"][:-2])
+    assert int(mark["max-width"][:-2]) + edge == int(style(".tvc-pic", "tv-rows.css")["width"][:-2])
+    assert int(style(".tvc-w .tvc-with", "tv-rows.css")["max-width"][:-2]) + edge == 420
+
+
 def test_the_hero_changes_only_once_the_focus_rests_and_cross_fades_to_one_picture() -> None:
     out = _run("hero")
     assert (out["soon"], out["passing"]) == ("Title c1", "Title c1")

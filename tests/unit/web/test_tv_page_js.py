@@ -147,6 +147,80 @@ def test_the_tv_names_and_shows_who_started_the_film_not_whose_tv_it_is() -> Non
     assert "Glass Orchard" in out["nameless"] and "starting it" not in out["nameless"]
 
 
+def test_a_film_several_watch_together_is_theirs_as_one_on_the_tv() -> None:
+    out = _run("watchedBy")
+    him, her = "/static/avatars/avatar-03.svg", "/static/avatars/avatar-05.svg"
+    assert "tobias and maren are starting it" in out["two"]["says"]
+    assert out["two"]["pictures"] == [him, her]
+    assert "tobias and 3 others are starting it" in out["four"]["says"]
+    # No more faces than fit in a row, whoever they are; a name is words, whatever is in it.
+    assert "tobias and 5 others are starting it" in out["six"]["says"] and out["six"]["faces"] == 4
+    assert "tobias and &#60;b&#62;&#38; are starting it" in out["odd"]
+    # One who says so as it loads changes the words, and the page is not drawn again.
+    assert "tobias and maren are starting it" in out["joined"]["says"]
+    assert (out["joined"]["drawn"], out["joined"]["pictures"]) == (0, [him, her])
+    # Over the picture: their faces, then their names; one who watches alone is not named there.
+    faces = [re.search(r'data-l="(.)"', face).group(1) for face in out["line"].split("</span>")[:2]]
+    assert faces == ["T", "M"] and out["line"].endswith("tobias and maren</div>")
+    assert out["alone"] is None
+    assert out["later"].endswith("tobias and 2\xa0others</div>")
+    # The last of them gone, the line keeps its words while it goes, and is emptied after.
+    assert out["going"] == [True, True]
+    assert out["gone"] == ["", None]
+    assert out["back"] == [" is-new", True]
+    # Who paused it is one of them, named alone, and the film stays theirs.
+    assert out["paused"]["line"] == out["line"]
+    assert out["paused"]["by"].endswith("tobias</span>") and "maren" not in out["paused"]["by"]
+
+
+def test_faces_of_those_who_watch_together_stand_over_one_another_on_the_tv() -> None:
+    assert style(".who .av--s + .av--s", "tv.css")["margin-left"].startswith("-")
+    assert style(".ov .wg .av--s + .av--s", "tv.css")["margin-left"].startswith("-")
+    line = style(".ov .wg", "tv.css")
+    assert (line["white-space"], line["text-overflow"]) == ("nowrap", "ellipsis")
+
+
+def test_the_line_of_who_watches_goes_in_the_time_the_tv_waits_to_empty_it() -> None:
+    going = style(".ov .wg.is-gone", "tv.css")["animation"]
+    assert going.startswith("fade .2s ") and going.endswith(" forwards")
+    assert "var WHO_GONE_MS = 200;" in (STATIC / "js/tv.js").read_text()
+
+
+def test_one_who_joins_what_plays_is_said_on_the_tv_once_as_it_happens() -> None:
+    picture = "/static/avatars/avatar-05.svg"
+    assert _run("watchingToo") == [
+        "",
+        {
+            "faces": ["I"],
+            "say": "<b>ines &#60;i&#62;</b> is watching too",
+            "card": "tvp-join",
+        },
+        "",
+        "",
+        # As many faces as the words can name: the rest are its "others".
+        {
+            "faces": [f"M {picture}", "I", "O"],
+            "say": "<b>maren</b> and 3\xa0others are watching too",
+            "card": "tvp-join",
+        },
+        "",
+        "tvx-toast on is-over is-join",
+        # One more while it shows: the face that was there stays as it is, and the toast swells.
+        {
+            "faces": [f"M {picture} (was)", "I"],
+            "say": "<b>maren</b> and <b>ines</b> are watching too",
+            "card": "tvp-join is-more",
+        },
+        "tvx-toast on is-over is-join is-more",
+        "tvx-toast is-over is-join is-more",
+        "",
+        "",
+        # Plain words said next take the toast whole, and its place at the foot.
+        "Plain words",
+        "tvx-toast on",
+    ]
+
+
 def test_a_tv_left_open_through_an_update_loads_it_once_nothing_plays_and_once_only() -> None:
     out = _run("renewed")
     assert (out["playing"], out["idle"], out["kept"]) == (0, 1, "bbb")
@@ -1232,7 +1306,21 @@ def test_back_from_a_code_to_pair_another_person_ends_the_code() -> None:
 
 def test_the_page_says_while_the_player_controls_show_so_a_toast_sits_above_them() -> None:
     out = _run("controlsUp")
-    assert out == {"woken": True, "gone": False, "again": True, "ended": False}
+    went = out.pop("went")
+    assert out == {"woken": True, "gone": False, "again": True, "wokenAgain": False, "ended": False}
+    # As they go, it says so for the time they take: what their line told comes after them.
+    assert went == [False, True, True, False]
+
+
+def test_news_of_the_film_waits_for_the_controls_to_have_gone() -> None:
+    css = (STATIC / "css/tv.css").read_text()
+    hidden = "{ opacity: 0; visibility: hidden;"
+    rule = "html.tv-ctl-out .tvx-toast.is-over, html.tv-ctl-out .tvx-toast.is-over.on " + hidden
+    assert rule in css
+    # tv.js keeps the mark for as long as the controls take to fade.
+    fade = re.search(r"\.ov\.hide \{ opacity: 0;[^}]*transition: opacity \.(\d+)s", css)[1]
+    wait = re.search(r"var CTL_OUT_MS = (\d+);", (STATIC / "js/tv.js").read_text())[1]
+    assert int(wait) == int(fade) * 100
 
 
 @pytest.mark.parametrize("then", ["", "unpair"])
