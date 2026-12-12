@@ -13,6 +13,7 @@ from mediaman.services.rate_limit.instances import (
     SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER,
 )
 from mediaman.web.auth.reauth import grant_recent_reauth
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.secrets import SECRET_FIELDS, SENSITIVE_KEYS
 
@@ -111,7 +112,7 @@ class TestSensitiveSettingsRequireReauth:
         assert (resp.status_code, resp.json()["error"]) == (403, "reauth_required")
         assert looked_up == []
 
-        grant_recent_reauth(conn, client.cookies["session_token"], "admin")
+        grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "admin")
         resp = client.put("/api/settings", json=body)
         assert (resp.status_code, resp.json()["error"]) == (400, "ssrf_blocked")
         assert looked_up == [body["sonarr_url"]]

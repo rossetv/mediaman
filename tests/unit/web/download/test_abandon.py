@@ -23,6 +23,7 @@ from mediaman.db import init_db, set_connection
 from mediaman.services.arr.fetcher import FetchResult
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 
 DAY = 24 * 3600.0
@@ -46,7 +47,7 @@ class TestAbandonEndpoint:
         create_user(conn, "admin", "password1234", enforce_policy=False)
         token = create_session(conn, "admin")
         client = TestClient(app)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
     def test_movie_happy_path(self, db_path, secret_key, monkeypatch):
@@ -400,7 +401,7 @@ class TestAbandonEndpoint:
         create_user(conn, "vera", "password1234", enforce_policy=False)
         conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'vera'")
         conn.commit()
-        client.cookies.set("session_token", create_session(conn, "vera"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "vera"))
 
         resp = client.post("/api/downloads/radarr%3ATenet/abandon", json={"arr_id": 42})
 

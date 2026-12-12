@@ -11,6 +11,7 @@ from mediaman.services.plex_link.plex_tv import PlexIdentity
 from mediaman.web.auth.password_hash import authenticate, create_user
 from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
 from mediaman.web.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url, find_user_id, set_drawn
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
@@ -474,7 +475,7 @@ class TestRevokeOneSession:
         device = TestClient(
             client.app,
             headers={"user-agent": "Mozilla/5.0 (X11; Linux) Firefox/130.0"},
-            cookies={"session_token": gone},
+            cookies={HOST_SESSION_COOKIE: gone},
         )
         assert device.get("/api/users/sessions").status_code == 200
 
@@ -504,7 +505,7 @@ class TestRevokeOneSession:
 
     def test_never_ends_the_session_it_is_asked_from(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        mine = client.cookies["session_token"]
+        mine = client.cookies[HOST_SESSION_COOKIE]
 
         resp = client.delete(f"/api/users/sessions/{self._id(conn, mine)}")
 

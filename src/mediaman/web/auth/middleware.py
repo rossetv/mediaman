@@ -36,7 +36,7 @@ binding (User-Agent + client IP) is consistently applied:
 
 `is_admin`
     Convenience predicate over `get_optional_user_from_token` that
-    pulls the ``session_token`` cookie off the request itself.  Used by
+    pulls the session cookie off the request itself.  Used by
     page-rendering routes that toggle admin-only UI affordances on or off
     without rejecting anonymous callers (keep and kept).
 
@@ -49,7 +49,7 @@ from __future__ import annotations
 import sqlite3
 from urllib.parse import quote, urlencode
 
-from fastapi import Cookie, HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from starlette.responses import RedirectResponse
 
 from mediaman.db import get_db
@@ -57,6 +57,7 @@ from mediaman.services.rate_limit import get_client_ip
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.auth.return_path import safe_return_path
 from mediaman.web.auth.session_store import validate_session
+from mediaman.web.cookies import read_session_token
 
 # Alias for the resolve_page_session return union, used for type annotations at call sites.
 PageSession = tuple[str, sqlite3.Connection] | RedirectResponse
@@ -129,7 +130,7 @@ def resolve_cached_session(
 
 def get_current_user(
     request: Request,
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> str:
     """FastAPI dependency — returns the username of any valid session (admin or viewer) or raises 401.
 
@@ -150,7 +151,7 @@ def get_current_user(
 
 def get_current_admin(
     request: Request,
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> str:
     """FastAPI dependency — returns the username of an admin session, 401 without a session
     and 403 for any other role (a viewer, or an account whose role is unknown).
@@ -166,7 +167,7 @@ def get_current_admin(
 
 def get_optional_user(
     request: Request,
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> str | None:
     """FastAPI dependency — returns username or None (no error).
 
@@ -228,7 +229,7 @@ def resolve_page_session(
     sign-in and back otherwise. Every page route uses this helper so the
     UA/IP fingerprint check is always applied.
     """
-    token = request.cookies.get("session_token")
+    token = read_session_token(request)
     if not token:
         return RedirectResponse(_login_path(request), status_code=302)
     conn = get_db()
@@ -259,7 +260,7 @@ def is_admin(request: Request) -> bool:
     Used by page routes that gate admin-only UI affordances without
     rejecting anonymous visitors (keep, kept).
     """
-    username = get_optional_user_from_token(request.cookies.get("session_token"), request=request)
+    username = get_optional_user_from_token(read_session_token(request), request=request)
     if username is None:
         return False
     return get_user_role(get_db(), username) == "admin"

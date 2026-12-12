@@ -14,6 +14,7 @@ from mediaman.services.arr import _library_hold
 from mediaman.services.arr.search_trigger import get_search_info, reset_search_triggers
 from mediaman.services.downloads.download_queue import _reset_previous_queue
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router
 
 _NOW = datetime(2026, 1, 10, 12, tzinfo=UTC)
@@ -111,7 +112,7 @@ def downloads(app_factory, conn, freezer, monkeypatch):
     )
     conn.commit()
     client = TestClient(app_factory(router, conn=conn))
-    client.cookies.set("session_token", create_session(conn, "boss"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "boss"))
     yield Downloads(client, radarr, sonarr)
     reset_search_triggers()
     _reset_previous_queue()

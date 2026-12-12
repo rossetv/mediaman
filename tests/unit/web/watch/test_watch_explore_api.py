@@ -15,6 +15,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _explore, _gate, _library, _title_meta
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes.watch import catalog_api, explore_api
 from tests.helpers.factories import (
@@ -82,7 +83,7 @@ def app(app_factory, conn):
 def viewer(app, conn):
     insert_admin_user(conn, username="viewer", role="viewer")
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "viewer"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
     return client
 
 

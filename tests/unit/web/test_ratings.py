@@ -14,6 +14,7 @@ import mediaman
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import disk_cache
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.repository import ratings as repo
 from mediaman.web.repository.watch_progress import save_progress
@@ -94,7 +95,7 @@ def as_user(app_factory, conn, tmdb):
 
     def _client(username):
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, username))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, username))
         return client
 
     for username in ("aoife", "cian"):

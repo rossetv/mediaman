@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+
 ROOT = Path(__file__).resolve().parents[2]
 VIEWPORT = {"width": 1920, "height": 1080}
 
@@ -131,7 +133,7 @@ class Tv:
             f"{self.server.url}/api/tvs/pair",
             data={"code": code},
             headers={
-                "Cookie": f"session_token={self.server.people[who]}",
+                "Cookie": f"{HOST_SESSION_COOKIE}={self.server.people[who]}",
                 "Origin": self.server.url,
             },
         )

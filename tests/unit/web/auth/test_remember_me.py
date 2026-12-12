@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from fastapi.templating import Jinja2Templates
@@ -151,13 +150,12 @@ def client(app_factory, conn):
 
 
 def _sign_in(client, **extra):
-    with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-        return client.post(
-            "/login",
-            data={"username": "alice", "password": _PASSWORD, **extra},
-            headers={"user-agent": _SAFARI},
-            follow_redirects=False,
-        )
+    return client.post(
+        "/login",
+        data={"username": "alice", "password": _PASSWORD, **extra},
+        headers={"user-agent": _SAFARI},
+        follow_redirects=False,
+    )
 
 
 def _max_age(resp) -> int:
@@ -215,8 +213,7 @@ def test_signing_out_everywhere_keeps_this_device_remembered_to_its_cap(
     from mediaman.web.routes.users import router as users_router
 
     client, ends = _remembered_client(app_factory, authed_client, conn, users_router)
-    with patch("mediaman.web.routes.users.sessions.is_request_secure", return_value=False):
-        resp = client.post("/api/users/sessions/revoke-others")
+    resp = client.post("/api/users/sessions/revoke-others")
     assert resp.status_code == 200
     _kept_to_its_cap(resp, conn, ends)
 
@@ -236,8 +233,7 @@ def test_signing_out_everywhere_counts_only_sessions_still_signed_in(
         ((datetime.now(UTC) - timedelta(hours=25)).isoformat(), hash_token(idle)),
     )
     conn.commit()
-    with patch("mediaman.web.routes.users.sessions.is_request_secure", return_value=False):
-        resp = client.post("/api/users/sessions/revoke-others")
+    resp = client.post("/api/users/sessions/revoke-others")
     assert resp.json()["revoked"] == 1
 
 
@@ -247,11 +243,10 @@ def test_changing_the_password_keeps_this_device_remembered_to_its_cap(
     from mediaman.web.routes.users import router as users_router
 
     client, ends = _remembered_client(app_factory, authed_client, conn, users_router)
-    with patch("mediaman.web.routes.users.passwords.is_request_secure", return_value=False):
-        resp = client.post(
-            "/api/users/change-password",
-            json={"old_password": "password1234", "new_password": "Harbour-glass-27-quay"},
-        )
+    resp = client.post(
+        "/api/users/change-password",
+        json={"old_password": "password1234", "new_password": "Harbour-glass-27-quay"},
+    )
     assert resp.status_code == 200
     _kept_to_its_cap(resp, conn, ends)
 
@@ -271,12 +266,11 @@ def test_a_forced_password_change_keeps_this_device_remembered_to_its_cap(
         app_factory, authed_client, conn, force_router, state_extras={"templates": templates_stub}
     )
     new = "Harbour-glass-27-quay"
-    with patch("mediaman.web.routes.force_password_change.is_request_secure", return_value=False):
-        resp = client.post(
-            "/force-password-change",
-            data={"old_password": "password1234", "new_password": new, "confirm_password": new},
-            follow_redirects=False,
-        )
+    resp = client.post(
+        "/force-password-change",
+        data={"old_password": "password1234", "new_password": new, "confirm_password": new},
+        follow_redirects=False,
+    )
     assert resp.status_code == 302
     _kept_to_its_cap(resp, conn, ends)
 

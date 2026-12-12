@@ -9,6 +9,7 @@ from mediaman.db import set_connection
 from mediaman.main import create_app
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 _ORIGIN = {"origin": "http://testserver"}
 
@@ -176,7 +177,7 @@ def test_a_flagged_viewer_is_sent_to_change_its_password_first(guarded_app, conn
         conn, "v", "password1234", enforce_policy=False, role="viewer", must_change_password=True
     )
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "v"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "v"))
 
     resp = client.get("/settings", follow_redirects=False)
 
@@ -213,7 +214,7 @@ def test_a_viewer_lands_on_watch_after_a_forced_password_change(real_app, conn):
         must_change_password=True,
     )
     client = TestClient(real_app)
-    client.cookies.set("session_token", create_session(conn, "v"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "v"))
 
     resp = client.post(
         "/force-password-change",

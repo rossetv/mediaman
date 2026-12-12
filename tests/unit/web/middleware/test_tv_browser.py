@@ -10,6 +10,7 @@ from mediaman.db import init_db, set_connection
 from mediaman.web import register_security_middleware
 from mediaman.web.auth.password_hash import create_user, set_must_change_password
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 SAMSUNG = (
     "Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -168,6 +169,6 @@ def test_an_address_opened_on_purpose_stays(client):
 def test_a_tv_signed_in_as_a_flagged_admin_goes_to_tv_not_the_password_form(client):
     create_user(client.conn, "alice", "correct-password-99", enforce_policy=False)
     set_must_change_password(client.conn, "alice", True)
-    client.cookies.set("session_token", create_session(client.conn, "alice"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(client.conn, "alice"))
     resp = client.get("/", headers={"User-Agent": LG}, follow_redirects=False)
     assert resp.headers["location"] == "/tv"

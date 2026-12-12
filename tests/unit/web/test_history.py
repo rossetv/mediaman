@@ -19,6 +19,7 @@ from mediaman.scanner.repository.audit import (
 )
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.history import GROUPS
 from mediaman.web.routes.history import _PER_PAGE_DEFAULT, _PER_PAGE_MAX, ACTION_BADGE_CLASS
 from mediaman.web.routes.history import router as history_router
@@ -179,7 +180,7 @@ class TestHistoryPageClamp:
 
         app = self._make_page_app(app_factory, conn)
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         resp = client.get("/history?pane=1&page=10000")
         assert resp.status_code == 200
@@ -195,7 +196,7 @@ class TestHistoryPageClamp:
 
         app = self._make_page_app(app_factory, conn)
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         # ``int("-5")`` is valid but max(1, -5) clamps the lower end.
         resp = client.get("/history?pane=1&page=-5")

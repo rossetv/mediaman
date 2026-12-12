@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import browse_api
 from tests.helpers.factories import (
     insert_admin_user,
@@ -30,7 +31,7 @@ def client(app_factory, conn, monkeypatch):
     insert_media_item(conn, id="100", plex_rating_key="100", title="Glasshouse")
     app = app_factory(browse_api.router, conn=conn)
     test_client = TestClient(app)
-    test_client.cookies.set("session_token", create_session(conn, "root"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "root"))
     return test_client
 
 
@@ -79,7 +80,7 @@ def test_undo_after_forever_puts_the_deletion_back_as_it_was(client, conn, actio
 
 def test_a_viewer_cannot_keep_forever(client, conn, action_id):
     insert_admin_user(conn, username="aoife", role="viewer")
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     resp = _keep_forever(client)
 
@@ -91,7 +92,7 @@ def test_a_viewer_cannot_keep_forever(client, conn, action_id):
 def test_only_the_admin_who_kept_forever_can_undo(client, conn, action_id, role):
     _keep_forever(client)
     insert_admin_user(conn, username="niamh", role=role)
-    client.cookies.set("session_token", create_session(conn, "niamh"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "niamh"))
 
     resp = _undo(client)
 

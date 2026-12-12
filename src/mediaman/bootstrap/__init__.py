@@ -13,6 +13,7 @@ All names are re-exported unchanged from their canonical homes:
 - mediaman.bootstrap.crypto — AES canary, legacy-ciphertext migration
 - mediaman.bootstrap.scan_jobs — scheduler start/stop
 - mediaman.bootstrap.data_dir — data-dir writability probe
+- mediaman.bootstrap.tls — startup log of the OpenSSL outbound TLS runs on
 """
 
 from __future__ import annotations

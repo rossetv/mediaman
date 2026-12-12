@@ -60,6 +60,37 @@ Keep `.env` safe; only you can read it (an older `.env` needs `chmod 600 .env`).
 
 Open `http://localhost:8282` in Chrome or Firefox. The session cookie is `Secure`, so from Safari or another machine use https, or set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` under `environment:` and run `docker compose up -d` again.
 
+The session cookie is `__Host-session_token`, which only this host can set. With `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` it is `session_token`, as a browser takes a `__Host-` cookie only when it is `Secure`. A browser that still has the older `session_token` cookie is signed out once, and the cookie removed.
+
+### The key in a file
+
+`docker inspect` shows a container's environment, and with it the key. To keep it out, give mediaman the key as a file. With mediaman running, copy its key into `mediaman.key`:
+
+```bash
+[ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman printenv MEDIAMAN_SECRET_KEY > mediaman.key) && [ -s mediaman.key ] && echo ok
+```
+
+It prints `ok` only when it made the file and the file holds a key. If it prints nothing, stop here and change nothing else. If `mediaman.key` was there already, do not touch it: it may be the only copy of your key. If the line made it but left it empty, `[ -s mediaman.key ] || rm mediaman.key` removes it only while it is empty; then look at why `docker compose exec` failed.
+
+mediaman runs as user 1000 and must be able to read the file. If `id -u` does not print 1000, run `sudo chown 1000 mediaman.key`.
+
+In `docker-compose.yml`, replace the `MEDIAMAN_SECRET_KEY` line, and add `secrets:` under `mediaman:` and at the end of the file:
+
+```yaml
+services:
+  mediaman:
+    environment:
+      MEDIAMAN_SECRET_KEY_FILE: /run/secrets/mediaman_key
+    secrets:
+      - mediaman_key
+
+secrets:
+  mediaman_key:
+    file: ./mediaman.key
+```
+
+Then put `#` in front of the `MEDIAMAN_SECRET_KEY` line in `.env`, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, as you kept `.env`, and back it up with `.env`.
+
 ### Moving from `docker run`
 
 If you started mediaman with `docker run`, do not make a new key: the database opens only with the one your container has. Make a folder with the `docker-compose.yml` above, and in it:
@@ -122,6 +153,29 @@ Under Libraries & Paths choose the Plex libraries mediaman reads, and give each 
 
 Also under General & Schedule, Base URL is the address people open mediaman at. The links in emails and the TV page are made from it.
 
+### Https to your services
+
+Over `http://`, the Plex token, the API keys and NZBGet's password cross your network as plain text. Over `https://` they do not:
+
+- Plex has an https name of its own: your server's address with dashes, then its own code, as in `https://192-168-1-10.<code>.plex.direct:32400`. Its certificate is for that name, and mediaman trusts it already. `openssl s_client -connect 192.168.1.10:32400 </dev/null 2>/dev/null | openssl x509 -noout -subject` shows the code, in `*.<code>.plex.direct`. The name points at a home address, and some routers and DNS filters drop such answers to guard against DNS rebinding; then let them answer for `plex.direct`. With `MEDIAMAN_STRICT_EGRESS` on, mediaman refuses home addresses, so it refuses this name too.
+- Radarr, Sonarr and NZBGet: the https address of a reverse proxy in front of them, or their own https if you have turned it on.
+
+mediaman checks every certificate, and has no switch to skip that. A certificate from your own CA works once mediaman trusts it: make a file that holds the public CAs and yours, mount it, and name it in `REQUESTS_CA_BUNDLE`.
+
+```bash
+docker compose exec -T mediaman sh -c 'cat "$(python -m certifi)"' > ca-bundle.pem
+cat my-ca.pem >> ca-bundle.pem
+```
+
+```yaml
+    environment:
+      REQUESTS_CA_BUNDLE: /certs/ca-bundle.pem
+    volumes:
+      - ./ca-bundle.pem:/certs/ca-bundle.pem:ro
+```
+
+Then `docker compose up -d`. mediaman trusts only what is in that file, so without the public CAs TMDB, OpenAI and Mailgun stop working. Make it again after an update, so it holds the image's newest list.
+
 ## People
 
 In Settings, under Users & Access, press Add user. New people choose their own password when they first sign in.
@@ -169,6 +223,22 @@ location ~ ^/api/(watch/stream|cast)/ {
 ```
 
 `access_log off` keeps out of the proxy's log the addresses TVs read their streams at. Those play without signing in, for up to 6 hours, so turn the log off for `/api/cast/` in any other proxy too.
+
+### Post-quantum key exchange
+
+Someone who records your traffic today may read it later, with a quantum computer. The key exchange `X25519MLKEM768` guards against that, and current Chrome, Edge, Firefox and Safari offer it. Your proxy has to accept it:
+
+- Caddy 2.10 or later does. If you set `curves`, keep `x25519mlkem768` in it.
+- Traefik 3.4.2 or later does, and 2.11.26 or later on the 2.11 line; `traefik version` shows the Go, which must be 1.24 or later. A `curvePreferences` list turns it off: remove the list, or, on Traefik 3.5 or later, keep `X25519MLKEM768` in it.
+- nginx does when it runs with OpenSSL 3.5 or later; `nginx -V` names the OpenSSL. If your config has an `ssl_ecdh_curve` line, then, and only with OpenSSL 3.5 or later, make it `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`. Older OpenSSL does not know that name, and nginx will not start.
+
+To check, with OpenSSL 3.5 or later on your own machine:
+
+```bash
+openssl s_client -connect mediaman.example.com:443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep 'Negotiated TLS1.3 group'
+```
+
+It says `Negotiated TLS1.3 group: X25519MLKEM768`. Chrome shows the key exchange too: in DevTools, open Privacy and security and choose the site. Only the key exchange changes: the certificate stays RSA or ECDSA, so this keeps what is sent private, and does not change how the server proves who it is.
 
 ## Deletion
 
@@ -232,7 +302,7 @@ Plex gets no watched marks, progress or history from mediaman. Trailers play fro
 
 ## Backup, update, roll back
 
-Everything is in the `mediaman-data` volume and in `.env`. Back up both, with mediaman stopped:
+Everything is in the `mediaman-data` volume and in `.env`, or `mediaman.key` if you moved the key to a file. Back up both, with mediaman stopped:
 
 ```bash
 docker compose stop
@@ -262,10 +332,12 @@ mediaman does not start on a database too old for it. The error names the image 
 
 | Variable | Default | What it does |
 |---|---|---|
-| `MEDIAMAN_SECRET_KEY` | required | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
+| `MEDIAMAN_SECRET_KEY` | required, or the file below | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
+| `MEDIAMAN_SECRET_KEY_FILE` | none | A file that holds the key, in place of `MEDIAMAN_SECRET_KEY`: see [The key in a file](#the-key-in-a-file). Setting both stops the start. |
 | `MEDIAMAN_DELETE_ROOTS` | none: no scheduled deletion | Folders scheduled deletion may delete from, separated by `:` |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |
+| `REQUESTS_CA_BUNDLE` | the public CAs in the image | A file of the CAs mediaman trusts for https to your services and the internet; see [Https to your services](#https-to-your-services) |
 
 [`.env.example`](../.env.example) describes the rest: port, data folder, allowed hosts, HSTS and others seldom needed. Add one under `environment:` to use it. A longer [compose file](../docker-compose.yml), with limits and a build from source, is in the repository; it needs Docker Compose 2.24 or later. On older Compose, remove its `env_file` block, or replace it with the line `env_file: .env` and create an empty `.env`.
 
