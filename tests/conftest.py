@@ -71,12 +71,18 @@ def _cheap_bcrypt(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_secret_key_file_from_the_shell(monkeypatch):
-    """A ``MEDIAMAN_SECRET_KEY_FILE`` exported in the developer's shell must not reach a test.
+def _no_secret_keys_from_the_shell(monkeypatch):
+    """A key file or old key exported in the developer's shell must not reach a test.
 
-    Tests that set ``MEDIAMAN_SECRET_KEY`` would otherwise fail on "both are set".
+    Tests that set ``MEDIAMAN_SECRET_KEY`` would otherwise fail on "both are set",
+    or load an old key they did not ask for.
     """
-    monkeypatch.delenv("MEDIAMAN_SECRET_KEY_FILE", raising=False)
+    for name in (
+        "MEDIAMAN_SECRET_KEY_FILE",
+        "MEDIAMAN_SECRET_KEY_PREVIOUS",
+        "MEDIAMAN_SECRET_KEY_PREVIOUS_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

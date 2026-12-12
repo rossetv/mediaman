@@ -1,9 +1,9 @@
 """``mediaman-rotate-key``: re-encrypt the stored secrets under a new ``MEDIAMAN_SECRET_KEY``.
 
 Run with ``MEDIAMAN_SECRET_KEY`` set to the new key and
-``MEDIAMAN_SECRET_KEY_PREVIOUS`` to the old one, the same environment the
-app runs with, so ``docker compose exec mediaman mediaman-rotate-key`` works
-as is. The app may keep running: the pass takes the database's write lock,
+``MEDIAMAN_SECRET_KEY_PREVIOUS`` to the old one, or their ``_FILE`` forms,
+the same environment the app runs with, so
+``docker compose exec mediaman mediaman-rotate-key`` works as is. The app may keep running: the pass takes the database's write lock,
 and the app reads every setting through either key meanwhile.
 
 It prints setting names and counts, never a value or a key.
@@ -81,8 +81,9 @@ def rotate_key_cli() -> None:
         _fail(f"configuration is invalid: {exc}")
     if not config.secret_key_previous:
         _fail(
-            "MEDIAMAN_SECRET_KEY_PREVIOUS is not set. Set it to the old key, and "
-            "MEDIAMAN_SECRET_KEY to the new one, then run this again."
+            "MEDIAMAN_SECRET_KEY_PREVIOUS is not set. Set it, or "
+            "MEDIAMAN_SECRET_KEY_PREVIOUS_FILE, to the old key, and MEDIAMAN_SECRET_KEY "
+            "to the new one, then run this again."
         )
 
     # Not init_db's job to create it here: a rotation of an empty new database

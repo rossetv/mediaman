@@ -12,31 +12,6 @@ class ConfigError(Exception):
     pass
 
 
-_GENERATE_HINT = 'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
-
-
-def _secret_from_env(name: str) -> str | None:
-    """Return the secret named *name* from the environment, or ``None`` when unset or empty.
-
-    The one place a secret key is read, so ``MEDIAMAN_SECRET_KEY`` and
-    ``MEDIAMAN_SECRET_KEY_PREVIOUS`` gain a ``<name>_FILE`` variant
-    together when one is added here.
-    """
-    return os.environ.get(name) or None
-
-
-def _check_secret_strength(name: str, secret: str) -> None:
-    """Raise ConfigError naming *name* when *secret* fails the minimum-entropy bar."""
-    from mediaman.crypto._aes_key import _is_secret_key_strong
-
-    if not _is_secret_key_strong(secret):
-        raise ConfigError(
-            f"{name} looks weak. Use at least 64 hex chars "
-            "(256 bits from secrets.token_hex(32)) or 43+ URL-safe "
-            f"base64 chars. {_GENERATE_HINT}"
-        )
-
-
 def _check_trusted_proxy_widths(raw: str) -> None:
     """Raise ConfigError for a trusted-proxy entry wider than IPv4 /8 or IPv6 /7.
 
@@ -66,14 +41,16 @@ def _check_trusted_proxy_widths(raw: str) -> None:
             )
 
 
-#: Upper bound on the bytes read from ``MEDIAMAN_SECRET_KEY_FILE``. A real key
-#: is under 200 bytes; the cap only exists so a path pointed at the wrong file
-#: cannot stall or exhaust memory at startup.
+#: Upper bound on the bytes read from a ``*_FILE`` secret. A real key is under
+#: 200 bytes; the cap only exists so a path pointed at the wrong file cannot
+#: stall or exhaust memory at startup.
 _SECRET_KEY_FILE_MAX_BYTES = 4096
 
+_GENERATE_HINT = 'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
 
-def _read_secret_key_file(path: str) -> str:
-    """Return the stripped contents of the secret-key file at *path*.
+
+def _read_secret_file(file_var: str, path: str) -> str:
+    """Return the stripped contents of the secret file at *path*, named by *file_var*.
 
     Every error names the path but never the contents: a file holding a
     near-miss key (or the wrong secret entirely) must not end up in logs.
@@ -86,22 +63,18 @@ def _read_secret_key_file(path: str) -> str:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except OSError as exc:
-        raise ConfigError(
-            f"MEDIAMAN_SECRET_KEY_FILE {path!r} cannot be read: {exc.strerror}"
-        ) from exc
+        raise ConfigError(f"{file_var} {path!r} cannot be read: {exc.strerror}") from exc
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
-        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is not a regular file")
+        raise ConfigError(f"{file_var} {path!r} is not a regular file")
     with os.fdopen(fd, "rb") as fh:
         try:
             raw = fh.read(_SECRET_KEY_FILE_MAX_BYTES + 1)
         except OSError as exc:
-            raise ConfigError(
-                f"MEDIAMAN_SECRET_KEY_FILE {path!r} cannot be read: {exc.strerror}"
-            ) from exc
+            raise ConfigError(f"{file_var} {path!r} cannot be read: {exc.strerror}") from exc
     if len(raw) > _SECRET_KEY_FILE_MAX_BYTES:
         raise ConfigError(
-            f"MEDIAMAN_SECRET_KEY_FILE {path!r} is larger than "
+            f"{file_var} {path!r} is larger than "
             f"{_SECRET_KEY_FILE_MAX_BYTES} bytes; it should hold only the key"
         )
     # rationale: the UnicodeDecodeError carries the raw bytes, so the
@@ -113,18 +86,22 @@ def _read_secret_key_file(path: str) -> str:
     except UnicodeDecodeError:
         text = None
     if text is None:
-        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is not UTF-8 text")
+        raise ConfigError(f"{file_var} {path!r} is not UTF-8 text")
     key = text.strip()
     if not key:
-        raise ConfigError(f"MEDIAMAN_SECRET_KEY_FILE {path!r} is empty")
+        raise ConfigError(f"{file_var} {path!r} is empty")
     return key
 
 
-def _resolve_secret_key() -> str:
-    """Return the root secret from ``MEDIAMAN_SECRET_KEY`` or ``MEDIAMAN_SECRET_KEY_FILE``.
+def _secret_from_env(name: str) -> tuple[str, str, str] | None:
+    """Return the secret from *name* or from the file named by ``<name>_FILE``.
 
-    This is the only place the secret is read from the environment, so the
-    file form works for the server and every CLI alike.
+    The result is ``(secret, variable, where)``: the variable it came from,
+    and how to name it in an error, with the path for a file. ``None`` when
+    neither is set.
+
+    This is the only place a secret key is read from the environment, so the
+    file form works for both keys, the server and every CLI alike.
 
     An empty value counts as unset: the example compose file always passes
     ``MEDIAMAN_SECRET_KEY=${MEDIAMAN_SECRET_KEY}``, which is blank for an
@@ -132,33 +109,28 @@ def _resolve_secret_key() -> str:
     error rather than a precedence rule, since guessing which one the
     operator meant could silently start with the wrong key.
     """
-    env_key = os.environ.get("MEDIAMAN_SECRET_KEY", "")
-    key_file = os.environ.get("MEDIAMAN_SECRET_KEY_FILE", "").strip()
+    file_var = f"{name}_FILE"
+    value = os.environ.get(name, "")
+    path = os.environ.get(file_var, "").strip()
+    if value and path:
+        raise ConfigError(f"{name} and {file_var} are both set; set only one")
+    if path:
+        return _read_secret_file(file_var, path), file_var, f"The key in {file_var} {path!r}"
+    if value:
+        return value, name, name
+    return None
 
-    if env_key and key_file:
-        raise ConfigError(
-            "MEDIAMAN_SECRET_KEY and MEDIAMAN_SECRET_KEY_FILE are both set; set only one"
-        )
-    if key_file:
-        secret_key = _read_secret_key_file(key_file)
-        source = f"The key in MEDIAMAN_SECRET_KEY_FILE {key_file!r}"
-    elif env_key:
-        secret_key = env_key
-        source = "MEDIAMAN_SECRET_KEY"
-    else:
-        raise ConfigError(
-            "MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set. " + _GENERATE_HINT
-        )
 
+def _check_secret_strength(where: str, secret: str) -> None:
+    """Raise ConfigError naming *where* when *secret* fails the minimum-entropy bar."""
     from mediaman.crypto._aes_key import _is_secret_key_strong
 
-    if not _is_secret_key_strong(secret_key):
+    if not _is_secret_key_strong(secret):
         raise ConfigError(
-            f"{source} looks weak. Use at least 64 hex chars "
+            f"{where} looks weak. Use at least 64 hex chars "
             "(256 bits from secrets.token_hex(32)) or 43+ URL-safe "
-            "base64 chars. " + _GENERATE_HINT
+            f"base64 chars. {_GENERATE_HINT}"
         )
-    return secret_key
 
 
 @dataclass(frozen=True)
@@ -207,28 +179,37 @@ def load_config() -> Config:
     and managed via the Settings UI.
 
     The secret key comes from ``MEDIAMAN_SECRET_KEY`` or from the file
-    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _resolve_secret_key).
+    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _secret_from_env).
     Either way it must pass a minimum-entropy check — the
     value is the root of every downstream security property (AES key
     derivation, HMAC token signing, session cookie integrity), so
     accepting a low-entropy input here would silently invalidate
-    every other guarantee in the app. ``MEDIAMAN_SECRET_KEY_PREVIOUS``,
-    set only while rotating the key, must pass the same check and differ
+    every other guarantee in the app. ``MEDIAMAN_SECRET_KEY_PREVIOUS``
+    (or ``MEDIAMAN_SECRET_KEY_PREVIOUS_FILE``), set only while rotating
+    the key, must pass the same check and differ
     from it.
 
     Raises ConfigError with a clear message on any invalid value
     so operators see an actionable error rather than a cryptic crash.
     """
-    secret_key = _resolve_secret_key()
+    current = _secret_from_env("MEDIAMAN_SECRET_KEY")
+    if current is None:
+        raise ConfigError(
+            f"MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set. {_GENERATE_HINT}"
+        )
+    secret_key, current_var, current_where = current
+    _check_secret_strength(current_where, secret_key)
 
     # Set only while rotating the key; see docs/install.md. It is held to the
     # same bar: a weak old key accepted here would still pass links as valid.
-    secret_key_previous = _secret_from_env("MEDIAMAN_SECRET_KEY_PREVIOUS")
-    if secret_key_previous is not None:
-        _check_secret_strength("MEDIAMAN_SECRET_KEY_PREVIOUS", secret_key_previous)
+    secret_key_previous: str | None = None
+    previous = _secret_from_env("MEDIAMAN_SECRET_KEY_PREVIOUS")
+    if previous is not None:
+        secret_key_previous, previous_var, previous_where = previous
+        _check_secret_strength(previous_where, secret_key_previous)
         if secret_key_previous == secret_key:
             raise ConfigError(
-                "MEDIAMAN_SECRET_KEY_PREVIOUS is the same as MEDIAMAN_SECRET_KEY. Set it to "
+                f"{previous_var} is the same as {current_var}. Set it to "
                 "the old key while rotating, or remove it."
             )
 

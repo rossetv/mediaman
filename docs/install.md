@@ -330,7 +330,7 @@ mediaman does not start on a database too old for it. The error names the image 
 
 ### Change the key
 
-To change the key, for example because someone else may have seen `.env`, keep the old one beside the new one for a while. What you entered in Settings, and the links in emails already sent, then keep working.
+To change the key, for example because someone else may have seen `.env`, keep the old one beside the new one for a while. What you entered in Settings, and the links in emails already sent, then keep working. If the key is in `mediaman.key`, as under [The key in a file](#the-key-in-a-file), steps 2, 3 and 5 are [below](#with-the-key-in-a-file).
 
 1. Back up, as above.
 2. In `.env`, rename `MEDIAMAN_SECRET_KEY` to `MEDIAMAN_SECRET_KEY_PREVIOUS`. Then add a new key:
@@ -364,6 +364,39 @@ To change the key, for example because someone else may have seen `.env`, keep t
 
 Until you remove it, the old key still makes links that mediaman accepts. If it leaked, do step 5 straight after step 4: links in emails already sent then stop working. Backups made before still open with the old key, so if one of them leaked too, also change the tokens and keys you entered in Settings, at each service.
 
+#### With the key in a file
+
+In place of step 2, move the old key aside and make a new one:
+
+```bash
+[ ! -e mediaman.key.previous ] && mv mediaman.key mediaman.key.previous && (umask 077 && openssl rand -hex 32 > mediaman.key) && echo ok
+```
+
+If it prints nothing, `mediaman.key.previous` is there from an earlier change: move it, with the backups it opens, somewhere safe first.
+
+If `id -u` does not print 1000, run `sudo chown 1000 mediaman.key`.
+
+In place of step 3, give mediaman the old file as a second secret. In `docker-compose.yml`:
+
+```yaml
+services:
+  mediaman:
+    environment:
+      MEDIAMAN_SECRET_KEY_FILE: /run/secrets/mediaman_key
+      MEDIAMAN_SECRET_KEY_PREVIOUS_FILE: /run/secrets/mediaman_key_previous
+    secrets:
+      - mediaman_key
+      - mediaman_key_previous
+
+secrets:
+  mediaman_key:
+    file: ./mediaman.key
+  mediaman_key_previous:
+    file: ./mediaman.key.previous
+```
+
+In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman_key_previous` lines you added, and run `docker compose up -d`. Keep `mediaman.key.previous` with the backups made before step 4: they open only with it.
+
 ## Environment
 
 | Variable | Default | What it does |
@@ -371,6 +404,7 @@ Until you remove it, the old key still makes links that mediaman accepts. If it 
 | `MEDIAMAN_SECRET_KEY` | required, or the file below | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
 | `MEDIAMAN_SECRET_KEY_FILE` | none | A file that holds the key, in place of `MEDIAMAN_SECRET_KEY`: see [The key in a file](#the-key-in-a-file). Setting both stops the start. |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS` | none | The old key, only while you [change the key](#change-the-key). It must be as strong, and not the same. |
+| `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` | none | A file that holds the old key, in place of `MEDIAMAN_SECRET_KEY_PREVIOUS`. Setting both stops the start. |
 | `MEDIAMAN_DELETE_ROOTS` | none: no scheduled deletion | Folders scheduled deletion may delete from, separated by `:` |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |
