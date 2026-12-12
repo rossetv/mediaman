@@ -4,6 +4,11 @@ Tokens are HMAC-signed, per-purpose domain-separated, and time-limited.
 Each token type derives a per-purpose sub-key via
 ``HMAC-SHA256(secret, info)``, preventing cross-token confusion.
 
+Tokens are signed with the current key only. While a key is rotated they are
+checked against the current key and ``MEDIAMAN_SECRET_KEY_PREVIOUS`` (see
+mediaman.crypto._keyring), so links mailed before the rotation keep working
+until the operator removes the previous key.
+
 Each public ``generate_*`` / ``validate_*`` function wraps the private
 ``_encode_signed`` / ``_validate_signed`` primitives with a fixed
 purpose label.  Adding a new token type means adding one purpose
@@ -34,6 +39,8 @@ import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import NotRequired, TypedDict, cast
+
+from ._keyring import previous_secret_key
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +203,8 @@ _SUBKEY_CACHE_MAX_ENTRIES = 64
 
 # Per-process HMAC sub-key cache; avoids re-deriving for every token validation.
 # Single-worker invariant. The entry count is bounded by
-# N_PURPOSES (6) × N_KEY_ROTATIONS — well below 64 in practice, so the
+# N_PURPOSES (8) × the keys in use (the current and, while rotating, the
+# previous one) — well below 64 in practice, so the
 # clear-all eviction path is never triggered in production; a comment rather
 # than lru_cache suffices here.
 # The cache key is a SHA-256 digest of the master secret, NOT the raw
@@ -214,10 +222,9 @@ def _derive_token_subkey(secret_key: str, purpose: bytes) -> bytes:
 
     The cache is keyed on ``sha256(secret_key)`` rather than the raw
     plaintext secret so the master key is never held as a long-lived
-    dict key. The cache assumes a process-lifetime-constant
-    secret key — an in-process key rotation would leave stale (but
-    bounded, ≤ _SUBKEY_CACHE_MAX_ENTRIES) entries; rotation is
-    a process restart in this single-worker design.
+    dict key. The cache assumes process-lifetime-constant keys (the
+    current one and, while rotating, the previous one) — changing either
+    is a process restart in this single-worker design.
     """
     cache_key = (hashlib.sha256(secret_key.encode()).digest(), purpose)
     with _subkey_cache_lock:
@@ -254,7 +261,8 @@ def _validate_signed(token: str, secret_key: str, purpose: bytes) -> TokenPayloa
        HMAC-SHA256 over megabytes of attacker-controlled bytes before
        the constant-time signature comparison rejects the token.
     3. Both parts are canonical unpadded URL-safe base64.
-    4. Constant-time signature comparison.
+    4. Constant-time signature comparison, against the current key and
+       the previous one while a rotation is under way.
     5. JSON parse + dict-shape check.
     6. ``exp`` field — must be a non-bool int/float in the future.
        (``bool`` is a subclass of ``int`` in Python, so the explicit
@@ -279,8 +287,7 @@ def _validate_signed(token: str, secret_key: str, purpose: bytes) -> TokenPayloa
         # One token, one spelling: the text must be exactly what _encode_signed emits.
         if _b64encode(payload_bytes) != parts[0] or _b64encode(sig) != parts[1]:
             return None
-        expected_sig = _sign(secret_key, purpose, payload_bytes)
-        if not hmac.compare_digest(sig, expected_sig):
+        if not _signed_by_an_accepted_key(sig, secret_key, purpose, payload_bytes):
             return None
         payload = json.loads(payload_bytes)
         if not isinstance(payload, dict):
@@ -319,6 +326,20 @@ def _validate_signed(token: str, secret_key: str, purpose: bytes) -> TokenPayloa
             (token.split(".", 1)[1][:8] if "." in token else "<no-dot>"),
         )
         return None
+
+
+def _signed_by_an_accepted_key(sig: bytes, secret_key: str, purpose: bytes, payload: bytes) -> bool:
+    """True when *sig* is *payload*'s signature under *secret_key* or the previous key.
+
+    rationale: with a previous key set, both signatures are always computed
+    and both comparisons always run (``|``, not ``or``), so the time taken
+    does not say which key, if either, signed the token.
+    """
+    matched = hmac.compare_digest(sig, _sign(secret_key, purpose, payload))
+    previous = previous_secret_key()
+    if previous is not None:
+        matched |= hmac.compare_digest(sig, _sign(previous, purpose, payload))
+    return matched
 
 
 def _encode_signed(payload: Mapping[str, object], secret_key: str, purpose: bytes) -> str:
@@ -364,8 +385,11 @@ def rebuild_keep_token(
     """Re-mint the keep token of a scheduled deletion from its stored columns.
 
     Only the token's SHA-256 is stored, so the token is regenerated (keep tokens carry
-    no nonce) under the current expiry rule and then the 30-day rule; the one
-    whose hash equals *token_hash* is returned, or ``None`` when neither matches.
+    no nonce) under the current expiry rule and then the 30-day rule, with *secret_key*
+    and then, while a key is rotated, the previous key; the one whose hash equals
+    *token_hash* is returned, or ``None`` when none matches. A token minted under the
+    previous key is returned as it was mailed, and validate_keep_token accepts it
+    until the previous key is removed.
     """
     if not token_hash:
         return None
@@ -375,15 +399,18 @@ def rebuild_keep_token(
             int((scheduled_at + _KEEP_TOKEN_MIN_TTL).timestamp()),
         )
     )
-    for expires_at in candidates:
-        token = generate_keep_token(
-            media_item_id=media_item_id,
-            action_id=action_id,
-            expires_at=expires_at,
-            secret_key=secret_key,
-        )
-        if hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), token_hash):
-            return token
+    previous = previous_secret_key()
+    keys = (secret_key,) if previous is None else (secret_key, previous)
+    for key in keys:
+        for expires_at in candidates:
+            token = generate_keep_token(
+                media_item_id=media_item_id,
+                action_id=action_id,
+                expires_at=expires_at,
+                secret_key=key,
+            )
+            if hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), token_hash):
+                return token
     return None
 
 
