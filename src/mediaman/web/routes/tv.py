@@ -457,7 +457,12 @@ def _save_place(manager: StreamManager, left: Left) -> None:
 
 
 def _share_place(left: Left, stream: StreamInfo, position_s: float) -> None:
-    """Save the place for everyone its person watches the title with, of the TV's people."""
+    """Save the place for everyone its person watches the title with, of the TV's people.
+
+    Only where the TV itself has said it is, as for ``_give_place``.
+    """
+    if not left.reported:
+        return
     conn = get_db()
     held = repo.find_by_token(conn, left.tv) if left.tv else None
     if held is None:

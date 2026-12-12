@@ -103,6 +103,18 @@ def test_a_place_only_a_phone_has_said_is_given_to_nobody(tv, shared, amy, bob, 
     assert get_progress(conn, "cat", ["101"])["101"].watched is False
 
 
+def test_a_place_a_restart_took_from_a_phone_is_given_to_nobody(tv, shared, amy, bob, conn):
+    _play(amy, shared)
+    tv.poll("playing", 70, 70)
+    _with(amy, shared, "bob")
+    # Sent where a phone asked, then started again there before the TV said a word of it.
+    assert _command(bob, shared, "seek", position_s=5900).status_code == 200
+    assert _command(amy, shared, "quality", quality="low").status_code == 200
+    _command(amy, shared, "stop")
+    assert _place(conn, "amy") == 5900
+    assert _finished(conn, "bob") == (False, 70)
+
+
 def test_one_who_watches_it_already_is_given_no_place_again(tv, shared, amy, bob, conn):
     _play(amy, shared)
     tv.poll("playing", 70, 70)
