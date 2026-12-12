@@ -19,6 +19,7 @@ from mediaman.services.openai import client as openai_client
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _library
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import next_api
 from mediaman.web.routes.watch.next_mix import BLOOM_BYTES, MAX_SEEDS, Bloom, MixState
 from tests.helpers.factories import (
@@ -105,7 +106,7 @@ def app(app_factory, conn):
 def viewer(app, conn):
     insert_admin_user(conn, username="viewer", role="viewer")
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "viewer"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
     return client
 
 

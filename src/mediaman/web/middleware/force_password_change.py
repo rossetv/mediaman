@@ -16,6 +16,7 @@ import json
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 from mediaman.web.middleware.viewer_guard import is_ticket_route, run_session_check
 
@@ -93,7 +94,7 @@ class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
     _ALLOWED_PATHS = ("/unsubscribe",)
 
     async def answer(self, request: Request) -> Response | None:
-        token = request.cookies.get("session_token")
+        token = read_session_token(request)
         if not token:
             return None
 

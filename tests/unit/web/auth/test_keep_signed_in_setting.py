@@ -206,13 +206,12 @@ def test_the_sign_in_page_has_no_box_when_it_is_off(client, conn):
 
 def test_a_ticked_box_from_a_page_left_open_counts_for_nothing_once_it_is_off(client, conn):
     _choose(conn, "off")
-    with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-        resp = client.post(
-            "/login",
-            data={"username": "alice", "password": _PASSWORD, "remember": "1"},
-            headers={"user-agent": _SAFARI},
-            follow_redirects=False,
-        )
+    resp = client.post(
+        "/login",
+        data={"username": "alice", "password": _PASSWORD, "remember": "1"},
+        headers={"user-agent": _SAFARI},
+        follow_redirects=False,
+    )
     assert resp.status_code == 302
     assert "max-age=86400" in resp.headers["set-cookie"].lower()
     assert conn.execute("SELECT remembered FROM admin_sessions").fetchone()[0] == 0

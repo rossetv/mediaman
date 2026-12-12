@@ -36,7 +36,12 @@ from mediaman.web.auth.session_store import (
     remembered_until,
     validate_session,
 )
-from mediaman.web.cookies import is_request_secure, set_session_cookie
+from mediaman.web.cookies import (
+    clear_session_cookie,
+    is_request_secure,
+    read_session_token,
+    set_session_cookie,
+)
 from mediaman.web.models._common import _MAX_USERNAME_LEN
 from mediaman.web.repository import tv as tvs
 from mediaman.web.responses import respond_err
@@ -240,7 +245,7 @@ def login_submit(
     user_agent = request.headers.get("user-agent", "")
     weak_password = _flag_weak_password(conn, username, password, client_ip)
 
-    replaced = request.cookies.get("session_token")
+    replaced = read_session_token(request)
     replaced_user = replaced and validate_session(
         conn, replaced, user_agent=user_agent, client_ip=client_ip, request_supplied=True
     )
@@ -280,20 +285,6 @@ def login_submit(
     return response
 
 
-def _clear_session_cookie(response: Response, *, secure: bool) -> None:
-    """Clear the session cookie with explicit attributes. A deletion Set-Cookie matches by
-    (name, domain, path), so pin them here to the same source of truth as
-    set_session_cookie.
-    """
-    response.delete_cookie(
-        "session_token",
-        path="/",
-        samesite="strict",
-        secure=secure,
-        httponly=True,
-    )
-
-
 @router.post("/api/auth/logout")
 def logout(request: Request) -> Response:
     """Log out the current session.
@@ -302,7 +293,7 @@ def logout(request: Request) -> Response:
     Set-Cookie clear (closes forced-logout CSRF). The Origin middleware alone is not enough:
     some legacy webviews and programmatic clients omit Origin.
     """
-    token = request.cookies.get("session_token")
+    token = read_session_token(request)
     if not token:
         return respond_err("not_authenticated", status=401)
     conn = get_db()
@@ -323,7 +314,7 @@ def logout(request: Request) -> Response:
         # earlier branch (no token at all), so this only fires for the
         # legitimate "expired session" case.
         stale_response = respond_err("not_authenticated", status=401)
-        _clear_session_cookie(stale_response, secure=secure)
+        clear_session_cookie(stale_response, secure=secure)
         return stale_response
     destroy_session(conn, token)
     logger.info("logout: session terminated for user=%s", _sanitise_log_field(username))
@@ -334,5 +325,5 @@ def logout(request: Request) -> Response:
         ip=client_ip,
     )
     redirect_response = RedirectResponse("/login?out=1", status_code=302)
-    _clear_session_cookie(redirect_response, secure=secure)
+    clear_session_cookie(redirect_response, secure=secure)
     return redirect_response

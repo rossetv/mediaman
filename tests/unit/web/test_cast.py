@@ -53,6 +53,7 @@ from mediaman.web.auth.session_store import (
     end_other_session,
 )
 from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import save_progress
@@ -458,7 +459,7 @@ def _progress(client, stream_id: str):
 def test_a_cast_stopped_from_another_device_is_said_to_be_stopped(alice, conn):
     started = _cast(alice)
     phone = TestClient(alice.app, headers=dict(alice.headers))
-    phone.cookies.set("session_token", create_session(conn, "alice"))
+    phone.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "alice"))
     assert phone.post(f"/api/watch/stream/{started['stream_id']}/stop").status_code == 204
     resp = _progress(alice, started["stream_id"])
     assert resp.status_code == 410
@@ -662,7 +663,7 @@ def test_starting_needs_a_session_and_is_not_open_to_other_origins(alice, tv):
 
 
 def _sign_out(client, conn, clock, started):
-    destroy_session(conn, client.cookies["session_token"])
+    destroy_session(conn, client.cookies[HOST_SESSION_COOKIE])
 
 
 def _new_password(client, conn, clock, started):
@@ -793,7 +794,7 @@ def sign_in(app, templates_stub, monkeypatch):
             follow_redirects=False,
         )
         assert resp.status_code == 302
-        return TestClient(app, cookies={"session_token": resp.cookies["session_token"]})
+        return TestClient(app, cookies={HOST_SESSION_COOKIE: resp.cookies[HOST_SESSION_COOKIE]})
 
     return go
 
@@ -819,7 +820,7 @@ def test_a_ticket_is_no_session_and_its_stream_id_is_no_ticket(alice, tv):
     ticket = _ticket(started["url"])
     assert tv.get(f"/api/cast/{started['stream_id']}/index.m3u8").status_code == 404
     assert tv.get(f"/api/watch/stream/{started['stream_id']}/index.m3u8").status_code == 401
-    tv.cookies.set("session_token", ticket)
+    tv.cookies.set(HOST_SESSION_COOKIE, ticket)
     assert _start(tv).status_code == 401
 
 
@@ -836,7 +837,7 @@ def test_past_the_limit_on_failures_every_bad_request_is_refused_alike(
     alice, tv, conn, monkeypatch
 ):
     url = _cast(alice)["url"]
-    destroy_session(conn, alice.cookies["session_token"])
+    destroy_session(conn, alice.cookies[HOST_SESSION_COOKIE])
     monkeypatch.setattr(cast._FAILURE_LIMITER, "_max_attempts", 1)
     now = time.monotonic()
     monkeypatch.setattr(limiters, "time", SimpleNamespace(monotonic=lambda: now))
@@ -916,7 +917,7 @@ def test_a_cast_left_in_the_final_credits_is_watched(
 def test_the_session_ending_stops_the_stream_on_plex_without_a_read(alice, conn, plex):
     _cast(alice)
     session = plex.decision()["session"]
-    destroy_session(conn, alice.cookies["session_token"])
+    destroy_session(conn, alice.cookies[HOST_SESSION_COOKIE])
     assert plex_stream.get_stream_manager().reap() == 1
     assert (f"{TRANSCODE}/stop", {"session": session}) in plex.calls
 
@@ -1267,13 +1268,13 @@ def whole(app, conn, secret_key, monkeypatch):
     create_user(conn, "alice", "password1234", enforce_policy=False, role="viewer")
     phone = TestClient(whole_app, headers={"User-Agent": "a phone", **ORIGIN})
     session = create_session(conn, "alice", user_agent="a phone", client_ip="testclient")
-    phone.cookies.set("session_token", session)
+    phone.cookies.set(HOST_SESSION_COOKIE, session)
     return phone
 
 
 def _with_cookie(phone, session: str) -> TestClient:
     client = TestClient(phone.app, headers=TV_AGENT, follow_redirects=False)
-    client.cookies.set("session_token", session)
+    client.cookies.set(HOST_SESSION_COOKIE, session)
     return client
 
 
@@ -1288,7 +1289,7 @@ def test_a_tv_that_sends_the_phones_cookie_ends_neither_session_nor_ticket(
     whole, conn, method, address
 ):
     url = _cast(whole)["url"]
-    tv = _with_cookie(whole, whole.cookies["session_token"])
+    tv = _with_cookie(whole, whole.cookies[HOST_SESSION_COOKIE])
     resp = tv.request(method, address(url))
     assert resp.status_code == (204 if method == "OPTIONS" else 200)
     assert _sessions(conn, "alice") == 1
@@ -1307,7 +1308,7 @@ def test_the_cookie_of_someone_who_must_change_their_password_does_not_hide_a_st
 
 
 def test_a_made_up_ticket_with_the_phones_cookie_leaves_the_session(whole, conn):
-    tv = _with_cookie(whole, whole.cookies["session_token"])
+    tv = _with_cookie(whole, whole.cookies[HOST_SESSION_COOKIE])
     made_up = f"/api/cast/{'x' * 43}/index.m3u8"
     assert tv.get(made_up).status_code == 404
     assert tv.get(_segment_url(made_up)).status_code == 404
@@ -1338,12 +1339,12 @@ def test_starting_for_a_tv_still_checks_the_session(whole, conn):
     ],
 )
 def test_no_other_address_skips_the_check_of_the_cookie(whole, conn, path):
-    _with_cookie(whole, whole.cookies["session_token"]).get(path)
+    _with_cookie(whole, whole.cookies[HOST_SESSION_COOKIE]).get(path)
     assert _sessions(conn, "alice") == 0
 
 
 def test_another_method_on_a_ticket_route_does_not_skip_the_check_of_the_cookie(whole, conn):
-    tv = _with_cookie(whole, whole.cookies["session_token"])
+    tv = _with_cookie(whole, whole.cookies[HOST_SESSION_COOKIE])
     tv.post(f"/api/cast/{'x' * 43}/index.m3u8", headers=ORIGIN)
     assert _sessions(conn, "alice") == 0
 
@@ -1361,7 +1362,7 @@ def test_an_ordinary_path_is_told_from_a_ticket_route_without_walking_the_routes
 
 def test_a_ticket_route_is_known_by_its_decoded_path(whole, conn):
     url = _cast(whole)["url"]
-    tv = _with_cookie(whole, whole.cookies["session_token"])
+    tv = _with_cookie(whole, whole.cookies[HOST_SESSION_COOKIE])
     assert tv.get(url.replace("cast", "c%61st")).status_code == 200
     assert _sessions(conn, "alice") == 1
 
@@ -1659,7 +1660,7 @@ def _sign_out_everywhere(client, conn, clock, started):
 
 
 def _sign_out_from_elsewhere(client, conn, clock, started):
-    casting = hash_token(client.cookies["session_token"])
+    casting = hash_token(client.cookies[HOST_SESSION_COOKIE])
     (public_id,) = conn.execute(
         "SELECT public_id FROM admin_sessions WHERE token_hash = ?", (casting,)
     ).fetchone()

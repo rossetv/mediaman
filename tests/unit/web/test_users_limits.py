@@ -8,6 +8,7 @@ from mediaman.services.rate_limit import RateLimiter, limiters
 from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER, SUBSCRIBER_WRITE_LIMITER
 from mediaman.web.auth.password_hash import LastAdminError
 from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.subscribers import router as subscribers_router
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
@@ -52,7 +53,7 @@ def send(app_factory, authed_client, conn):
         def send(method, path, **body):
             return client.request(method, path.format(vic=vic, me=me), **body)
 
-        send.token = client.cookies["session_token"]
+        send.token = client.cookies[HOST_SESSION_COOKIE]
         return send
 
     return _build

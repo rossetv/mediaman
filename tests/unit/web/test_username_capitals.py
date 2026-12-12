@@ -12,6 +12,7 @@ from mediaman.web.auth import cli as cli_mod
 from mediaman.web.auth.login_lockout import admin_unlock, record_failure, spelled_login_ip_key
 from mediaman.web.auth.password_hash import UserExistsError, create_user, list_users
 from mediaman.web.auth.session_store import validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.auth import _limiter, _success_limiter
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.users import router as users_router
@@ -43,17 +44,16 @@ def _insert_unchecked(conn, username: str, password: str) -> None:
 
 
 def _sign_in(client, username: str, password: str):
-    with patch("mediaman.web.routes.auth.is_request_secure", return_value=False):
-        return client.post(
-            "/login", data={"username": username, "password": password}, follow_redirects=False
-        )
+    return client.post(
+        "/login", data={"username": username, "password": password}, follow_redirects=False
+    )
 
 
 def test_sign_in_with_other_capitals_opens_a_session_under_the_stored_name(client, conn):
     create_user(conn, "Admin", _PASSWORD, enforce_policy=False)
     resp = _sign_in(client, "aDMIN", _PASSWORD)
     assert resp.status_code == 302
-    token = resp.cookies["session_token"]
+    token = resp.cookies[HOST_SESSION_COOKIE]
     assert validate_session(conn, token, user_agent="testclient", client_ip="testclient") == "Admin"
 
 
@@ -89,7 +89,7 @@ def test_a_lock_kept_under_the_name_as_spelled_still_holds(client, conn):
     create_user(conn, "Admin", _PASSWORD, enforce_policy=False)
     for _ in range(5):
         record_failure(conn, spelled_login_ip_key("Admin", "testclient"))
-    assert "session_token" not in _sign_in(client, "Admin", _PASSWORD).cookies
+    assert HOST_SESSION_COOKIE not in _sign_in(client, "Admin", _PASSWORD).cookies
 
 
 def test_unlocking_an_account_clears_the_lock_its_capitals_variants_set(client, conn):
@@ -99,7 +99,7 @@ def test_unlocking_an_account_clears_the_lock_its_capitals_variants_set(client, 
     _limiter.reset()
     with conn:
         admin_unlock(conn, "Admin")
-    assert "session_token" in _sign_in(client, "Admin", _PASSWORD).cookies
+    assert HOST_SESSION_COOKIE in _sign_in(client, "Admin", _PASSWORD).cookies
 
 
 def test_a_failed_sign_in_is_recorded_under_the_account_it_counts_against(client, conn):
@@ -117,16 +117,16 @@ def test_capital_variants_share_one_lock(client, conn):
         assert _sign_in(client, typed, "wrong-guess").status_code == 200
     _limiter.reset()
     resp = _sign_in(client, "admin", _PASSWORD)
-    assert "session_token" not in resp.cookies
+    assert HOST_SESSION_COOKIE not in resp.cookies
 
 
 def test_names_differing_only_in_capitals_need_the_exact_name(client, conn):
     _insert_unchecked(conn, "Viewer", "first-password")
     _insert_unchecked(conn, "viewer", "second-password")
-    assert "session_token" not in _sign_in(client, "VIEWER", "first-password").cookies
-    assert "session_token" not in _sign_in(client, "VIEWER", "second-password").cookies
-    assert "session_token" in _sign_in(client, "Viewer", "first-password").cookies
-    assert "session_token" in _sign_in(client, "viewer", "second-password").cookies
+    assert HOST_SESSION_COOKIE not in _sign_in(client, "VIEWER", "first-password").cookies
+    assert HOST_SESSION_COOKIE not in _sign_in(client, "VIEWER", "second-password").cookies
+    assert HOST_SESSION_COOKIE in _sign_in(client, "Viewer", "first-password").cookies
+    assert HOST_SESSION_COOKIE in _sign_in(client, "viewer", "second-password").cookies
 
 
 def test_an_unknown_name_gets_the_usual_refusal_and_its_text_back(client, conn):

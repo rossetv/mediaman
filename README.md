@@ -127,6 +127,6 @@ docker compose up -d
 docker compose exec mediaman mediaman-create-user
 ```
 
-Keep `.env`: your settings cannot be read without its key. Open `http://localhost:8282` in Chrome or Firefox; for Safari or another machine, see [Sign in](docs/install.md#sign-in). Then [connect Plex and the rest](docs/install.md#connect-your-services). The guide also covers https, deletion, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
+Keep `.env`: your settings cannot be read without its key. If you later [move the key to a file](docs/install.md#the-key-in-a-file), keep that file instead. Open `http://localhost:8282` in Chrome or Firefox; for Safari or another machine, see [Sign in](docs/install.md#sign-in). Then [connect Plex and the rest](docs/install.md#connect-your-services). The guide also covers https, deletion, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
 
 mediaman is under the [MIT licence](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).

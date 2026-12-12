@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from mediaman.services.infra import SafeHTTPError
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -303,7 +304,7 @@ class TestPosterEndpointAuth:
         insert_media_item(conn, id="12345", plex_library_id=1)
         _scan(conn)
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         r = client.get("/api/poster/12345")
         assert r.status_code == 200
 
@@ -342,7 +343,7 @@ class TestPosterEndpointAuth:
         from mediaman.web.auth.session_store import create_session
 
         insert_admin_user(conn, username="person", role=role)
-        client.cookies.set("session_token", create_session(conn, "person"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
 
     def test_viewer_refused_for_item_outside_scanned_libraries(self, tmp_path):
         client, conn = self._build_test_app(tmp_path, self._KEY)
@@ -422,7 +423,7 @@ class TestPosterEndpointAuth:
         create_user(conn, "admin", "long-enough-test-password-please", enforce_policy=False)
         token = create_session(conn, "admin")
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         r = client.get("/api/poster/abc")
         assert r.status_code == 404
 
@@ -794,7 +795,7 @@ class TestPosterPublicRateLimit:
         insert_media_item(conn, id="12345", plex_library_id=1)
         _scan(conn)
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
 
         # Admin gets unlimited access — burst past the IP cap with no 429s.
         for _ in range(80):
@@ -1403,7 +1404,7 @@ class TestPosterTmdbBackdrop:
             if signed:
                 url = sign_poster_url(key, self._KEY) + "&kind=art" + query
             else:
-                client.cookies.set("session_token", token)
+                client.cookies.set(HOST_SESSION_COOKIE, token)
                 url = f"/api/poster/{key}?kind=art{query}"
             return client.get(url, follow_redirects=False), asked
 

@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import catalog_api
 from tests.helpers.factories import (
     insert_admin_user,
@@ -46,7 +47,7 @@ def library(conn):
 def _client(app_factory, conn, role):
     insert_admin_user(conn, username=role, role=role)
     client = TestClient(app_factory(catalog_api.router, conn=conn))
-    client.cookies.set("session_token", create_session(conn, role))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
     return client
 
 
