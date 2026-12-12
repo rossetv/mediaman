@@ -14,6 +14,7 @@ from mediaman.services.downloads import requested, strip
 from mediaman.services.downloads.download_queue import _reset_previous_queue
 from mediaman.services.watch_catalog import clear_library_index, invalidate
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router
@@ -90,7 +91,7 @@ def viewer(app_factory, conn):
     app = app_factory(router, downloads_router, conn=conn)
     app.add_middleware(ViewerGuardMiddleware)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "guest"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "guest"))
     return client
 
 

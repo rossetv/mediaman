@@ -20,6 +20,7 @@ from mediaman.web.auth.password_hash import (
 from mediaman.web.auth.password_hash._change_password import password_changed_at
 from mediaman.web.auth.password_policy import password_issues
 from mediaman.web.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import tv as tvs
 from mediaman.web.routes.users.passwords import rules_of
 from tests.helpers.factories import insert_admin_user
@@ -189,7 +190,7 @@ class TestTheLock:
 
     def test_another_person_is_told_nothing_of_it(self, client, conn):
         _lock(conn)
-        client.cookies.set("session_token", create_session(conn, "boss"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "boss"))
 
         assert _change(client, old="wrong").json()["locked"] is False
 
@@ -247,7 +248,7 @@ class TestLastChanged:
         change_password(
             conn, "viewer", _NEW, _OLD, audit_actor="viewer", audit_ip="-", audit_event=event
         )
-        client.cookies.set("session_token", create_session(conn, "viewer"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
 
         assert self._given(client, templates_stub) == {
             "at": "2026-04-02T08:00:00+00:00",

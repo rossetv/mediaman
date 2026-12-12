@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mediaman.web.cookies import read_session_token
 from mediaman.web.error_pages import refusal
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 
@@ -178,7 +179,7 @@ class CSRFOriginMiddleware(AnswerFirstMiddleware):
 
         origin = request.headers.get("origin")
         referer = request.headers.get("referer")
-        has_session = bool(request.cookies.get("session_token"))
+        has_session = bool(read_session_token(request))
         # Compare hosts only by default (see class docstring for why scheme
         # equality was reverted for the reverse-proxy case). Use
         # ``_normalise_origin`` for the IPv6 + default-port handling.
@@ -204,7 +205,7 @@ class CSRFOriginMiddleware(AnswerFirstMiddleware):
         # If neither header is present AND no session cookie is present,
         # assume a non-browser API client (curl, scripts). Those callers
         # don't have CSRF exposure — they don't ride a victim's cookie.
-        # However, if a session_token cookie IS present and neither Origin
+        # However, if a session cookie IS present and neither Origin
         # nor Referer was sent, the request is ambiguous: a browser that
         # drops both headers can still carry the session cookie and be
         # exploited via a CSRF form. Reject those to close the gap.

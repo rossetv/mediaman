@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import mediaman.web
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session, destroy_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.library import router as library_router
@@ -49,7 +50,7 @@ def test_a_session_turned_down_is_said_to_have_ended(client, conn, ended):
         create_user(conn, "alice", "test-password-long-enough", enforce_policy=False)
         token = create_session(conn, "alice", user_agent="testclient", client_ip="testclient")
         destroy_session(conn, token)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     to = _landing(client)
     assert to == "/login?out=expired&next=%2Flibrary"
     assert _EXPIRED in client.get(to).text

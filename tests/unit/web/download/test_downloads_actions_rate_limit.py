@@ -10,6 +10,7 @@ from mediaman.config import Config
 from mediaman.db import init_db, set_connection
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import downloads
 
 
@@ -24,7 +25,7 @@ def client(db_path, secret_key, monkeypatch):
     monkeypatch.setattr(downloads, "_lookup_dl_item", lambda *a, **k: None)
     create_user(conn, "admin", "password1234", enforce_policy=False)
     test_client = TestClient(app)
-    test_client.cookies.set("session_token", create_session(conn, "admin"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
     return test_client
 
 

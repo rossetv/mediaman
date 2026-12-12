@@ -13,6 +13,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 - mediaman.bootstrap.crypto — AES canary + legacy-ciphertext sweep.
 - mediaman.bootstrap.scan_jobs — scheduler start/stop.
 - mediaman.bootstrap.data_dir — data-dir writability probe.
+- mediaman.bootstrap.tls — the OpenSSL version outbound TLS runs on.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from mediaman.bootstrap.crypto import bootstrap_crypto
 from mediaman.bootstrap.data_dir import DataDirNotWritableError
 from mediaman.bootstrap.db import bootstrap_db
 from mediaman.bootstrap.scan_jobs import bootstrap_scheduling, shutdown_scheduling
+from mediaman.bootstrap.tls import log_openssl_version
 from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
@@ -461,14 +463,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     Orchestrates the bootstrap steps in dependency order:
 
-    1. DB first — every later step needs an open connection.
-    2. Crypto canary — must run before the scheduler so a key mismatch
+    1. OpenSSL version — logged once; a warning if outbound TLS cannot
+       use post-quantum key exchange. Never fatal.
+    2. DB — every step after it needs an open connection.
+    3. Crypto canary — must run before the scheduler so a key mismatch
        refuses to spawn background jobs that would silently fail.
-    3. Scheduling — opt-in; failures here are logged but do NOT take
+    4. Scheduling — opt-in; failures here are logged but do NOT take
        the web UI down.
-    4. Startup reconciliation — best-effort sweeps of crash-stranded
+    5. Startup reconciliation — best-effort sweeps of crash-stranded
        state, after the scheduler is up.
-    5. Watch streams — the stream manager and its reaper. At shutdown the
+    6. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
 
     Fatal startup errors are converted into a single clean log line
@@ -482,6 +486,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except ConfigError as exc:
         logger.critical("Configuration error at startup: %s", exc)
         sys.exit(1)
+
+    log_openssl_version()
 
     try:
         bootstrap_db(app, config)

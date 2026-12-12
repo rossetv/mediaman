@@ -23,6 +23,7 @@ from mediaman.services.openai.search_assist import answers, phrases, tonight
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _library, _title_meta
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import search_assist as repo
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -221,7 +222,7 @@ def people(app_factory, conn, db_path, tmdb, model):
         )
         conn.commit()
         clients[name[:3]] = TestClient(app)
-        clients[name[:3]].cookies.set("session_token", create_session(conn, name))
+        clients[name[:3]].cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
     return clients
 
 

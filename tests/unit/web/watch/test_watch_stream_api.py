@@ -34,6 +34,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import save_progress, unmark_watched
 from mediaman.web.routes.watch import stream_api
@@ -1614,7 +1615,7 @@ def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
         client.request(
             "GET",
             f"/api/watch/stream/{stream_id}/seg/00000.ts",
-            headers={"Cookie": f"session_token={alice.cookies.get('session_token')}"},
+            headers={"Cookie": f"{HOST_SESSION_COOKIE}={alice.cookies.get(HOST_SESSION_COOKIE)}"},
         )
         answer = client.getresponse()
         assert answer.status == 200

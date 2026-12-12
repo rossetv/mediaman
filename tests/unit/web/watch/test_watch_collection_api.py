@@ -16,6 +16,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _collection, _library
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import catalog_api, pages
 from tests.helpers.factories import (
     insert_admin_user,
@@ -69,7 +70,7 @@ def viewer(app_factory, conn, plex):
     conn.commit()
     insert_admin_user(conn, username="viewer", role="viewer")
     client = TestClient(app_factory(catalog_api.router, conn=conn))
-    client.cookies.set("session_token", create_session(conn, "viewer"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
     return client
 
 

@@ -11,6 +11,7 @@ from mediaman.main import create_app
 from mediaman.web.auth.password_hash import create_user, set_must_change_password
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.auth.session_store import create_session, destroy_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import tv as repo
 from tests.helpers.assets import loaded_files
 from tests.unit.web.test_cast import ORIGIN
@@ -46,7 +47,7 @@ def amy(whole, conn):
     conn.commit()
     phone = TestClient(whole, headers={"User-Agent": "a phone", **ORIGIN})
     session = create_session(conn, "amy", user_agent="a phone", client_ip="testclient")
-    phone.cookies.set("session_token", session)
+    phone.cookies.set(HOST_SESSION_COOKIE, session)
     return phone
 
 
@@ -74,7 +75,7 @@ def _watching(tv, amy, home) -> str:
 
 def test_a_viewers_tv_plays_after_the_phone_signed_out(tv, amy, home, conn, manager):  # noqa: F811
     url = _watching(tv, amy, home)
-    destroy_session(conn, amy.cookies["session_token"])
+    destroy_session(conn, amy.cookies[HOST_SESSION_COOKIE])
     manager.reap()
     assert tv.client.get(url).status_code == 200
     assert tv.client.get(_segment(url)).status_code == 200
@@ -100,7 +101,7 @@ def _must_change(tv, amy, home, conn):
 
 
 def _everywhere(tv, amy, home, conn):
-    grant_recent_reauth(conn, amy.cookies["session_token"], "amy")
+    grant_recent_reauth(conn, amy.cookies[HOST_SESSION_COOKIE], "amy")
     assert amy.post("/api/users/sessions/revoke-others").status_code == 200
     # Signing out everywhere unpairs every TV too: the last of its people, Amy unpairs it.
     assert repo.find(conn, home) is None
@@ -118,7 +119,7 @@ def test_the_ticket_and_the_stream_end(tv, amy, home, conn, manager, end):  # no
 
 @pytest.mark.parametrize("origin", [None, "null", "https://elsewhere.example"])
 def test_a_tv_with_a_session_cookie_and_any_origin_ends_no_session(tv, amy, home, conn, origin):
-    tv.client.cookies.set("session_token", amy.cookies["session_token"])
+    tv.client.cookies.set(HOST_SESSION_COOKIE, amy.cookies[HOST_SESSION_COOKIE])
     tv.client.headers["User-Agent"] = "a TV"
     if origin is not None:
         tv.client.headers["Origin"] = origin
@@ -136,7 +137,7 @@ def test_a_tv_whose_cookie_is_of_someone_who_must_change_their_password_goes_on(
         " VALUES ('bob', 'x', '2026-01-01', 1)"
     )
     conn.commit()
-    tv.client.cookies.set("session_token", create_session(conn, "bob"))
+    tv.client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "bob"))
     assert tv.poll()["state"] == "ready"
 
 
@@ -191,7 +192,7 @@ def test_a_page_of_nobody_holds_no_remote(whole, path):
 def test_the_tvs_own_page_opens_with_any_cookie_and_ends_no_session(tv, amy, home, conn, flagged):
     set_must_change_password(conn, "amy", flagged)
     session = create_session(conn, "amy", user_agent="a phone", client_ip="testclient")
-    tv.client.cookies.set("session_token", session)
+    tv.client.cookies.set(HOST_SESSION_COOKIE, session)
     tv.client.headers["User-Agent"] = "a TV"
     (before,) = conn.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()
     assert tv.client.get("/tv", follow_redirects=False).status_code == 200
@@ -203,7 +204,7 @@ def test_the_tvs_own_page_opens_with_any_cookie_and_ends_no_session(tv, amy, hom
 def root(whole, conn):
     create_user(conn, "root", "password1234", enforce_policy=False)
     admin = TestClient(whole, headers=ORIGIN)
-    admin.cookies.set("session_token", create_session(conn, "root"))
+    admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "root"))
     return admin
 
 
