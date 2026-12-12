@@ -71,6 +71,15 @@ def _cheap_bcrypt(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_secret_key_file_from_the_shell(monkeypatch):
+    """A ``MEDIAMAN_SECRET_KEY_FILE`` exported in the developer's shell must not reach a test.
+
+    Tests that set ``MEDIAMAN_SECRET_KEY`` would otherwise fail on "both are set".
+    """
+    monkeypatch.delenv("MEDIAMAN_SECRET_KEY_FILE", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _reset_rate_limiters():
     """Reset every live RateLimiter before each test.
 
