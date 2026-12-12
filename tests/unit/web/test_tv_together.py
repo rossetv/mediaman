@@ -216,9 +216,7 @@ def test_what_the_other_finished_stays_finished_when_its_person_plays_it_again(
     assert _finished(conn, "bob") == (True, 5900)
 
 
-def test_one_said_to_watch_this_play_watches_again_what_they_finished(
-    tv, shared, amy, bob, conn, clock
-):
+def _bob_finished(conn):
     save_progress(
         conn,
         username="bob",
@@ -230,22 +228,35 @@ def test_one_said_to_watch_this_play_watches_again_what_they_finished(
         played_s=400,
         now=now_utc(),
     )
+
+
+def test_what_one_said_to_watch_this_play_finished_stays_finished(
+    tv, shared, amy, bob, conn, clock
+):
+    _bob_finished(conn)
     _play(amy, shared)
-    # Said before the TV has said where it is: nothing is given yet.
     _with(amy, shared, "bob")
-    assert _finished(conn, "bob") == (True, 5900)
     clock.now += 11
     tv.poll("playing", 300, 300)
     _command(amy, shared, "stop")
-    assert _finished(conn, "bob") == (False, 300)
-    # And said once the TV has: given there and then.
+    assert _finished(conn, "amy") == (False, 300)
+    assert _finished(conn, "bob") == (True, 5900)
+
+
+def test_what_one_who_joins_finished_stays_finished_till_it_ends_again(
+    tv, shared, amy, bob, conn, clock
+):
+    _bob_finished(conn)
     _play(amy, shared)
-    assert _with(bob, shared, "bob", on=False).status_code == 200
-    mark_watched(conn, "bob", [MarkTarget("101", "101", None, 6000)], now_utc())
     clock.now += 11
     tv.poll("playing", 900, 300)
-    _with(bob, shared, "bob")
-    assert _finished(conn, "bob") == (False, 900)
+    assert _with(bob, shared, "bob").status_code == 200
+    assert _finished(conn, "bob") == (True, 5900)
+    # Played on to its end together, it is his watch still, from there.
+    clock.now += 11
+    tv.poll("playing", 5950, 600)
+    _command(amy, shared, "stop")
+    assert _finished(conn, "bob") == (True, 5950)
 
 
 def test_it_holds_for_every_later_episode_of_the_show_and_for_no_other_title(
