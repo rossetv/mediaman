@@ -56,6 +56,7 @@ from mediaman.web.auth.session_store import (
     destroy_all_sessions_for,
     destroy_session,
 )
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository.track_choices import Defaults, set_defaults
@@ -176,7 +177,7 @@ def person(app, conn):
             )
             conn.commit()
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, name))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
         return client
 
     return sign_in
@@ -585,12 +586,12 @@ def test_a_pairing_that_cannot_be_read_back_is_not_stored(tv, amy, conn, monkeyp
 
 
 def test_pairing_needs_a_session_that_is_there_when_it_is_stored(tv, amy, conn):
-    destroy_session(conn, amy.cookies["session_token"])
+    destroy_session(conn, amy.cookies[HOST_SESSION_COOKIE])
     with pytest.raises(repo.SessionEnded):
         repo.pair(
             conn,
             username="amy",
-            session_hash=tv_routes.hash_token(amy.cookies["session_token"]),
+            session_hash=tv_routes.hash_token(amy.cookies[HOST_SESSION_COOKIE]),
             token_hash="hash",
             name=None,
             again=None,
@@ -605,7 +606,7 @@ def test_pairing_needs_a_session_of_the_person_it_is_stored_for(tv, amy, bob, co
         repo.pair(
             conn,
             username="amy",
-            session_hash=tv_routes.hash_token(bob.cookies["session_token"]),
+            session_hash=tv_routes.hash_token(bob.cookies[HOST_SESSION_COOKIE]),
             token_hash="hash",
             name=None,
             again=None,
@@ -634,7 +635,7 @@ def test_what_a_body_asks_for_is_done_for_a_session_that_is_still_there(app, tv,
     play_id = tv.poll()["play"]["play_id"]
     app.dependency_overrides[get_current_user] = lambda: "amy"
     code, _ = tv.code()
-    destroy_session(conn, amy.cookies["session_token"])
+    destroy_session(conn, amy.cookies[HOST_SESSION_COOKIE])
     for answer in (
         amy.post("/api/tvs/pair", json={"code": code}),
         _play(amy, home, "102"),
@@ -725,7 +726,7 @@ def test_a_tv_paired_anew_meanwhile_is_neither_paired_over_nor_removed(tv, home,
     taken = repo.pair(
         conn,
         username="bob",
-        session_hash=tv_routes.hash_token(bob.cookies["session_token"]),
+        session_hash=tv_routes.hash_token(bob.cookies[HOST_SESSION_COOKIE]),
         token_hash="other",
         name=None,
         again=was,
@@ -1015,7 +1016,7 @@ def test_the_phones_sign_out_leaves_the_tv_playing_and_signing_out_everywhere_en
 ):
     _play(amy, home)
     stream_id, _ = _stream_of(tv.token)
-    destroy_session(conn, amy.cookies["session_token"])
+    destroy_session(conn, amy.cookies[HOST_SESSION_COOKIE])
     manager.reap()
     assert tv.poll("playing", 70)["play"]["state"] == "playing"
     assert _lives(manager, stream_id)
@@ -1031,7 +1032,7 @@ def test_the_phones_sign_out_leaves_the_tv_playing_and_signing_out_everywhere_en
 
 def test_a_tvs_token_is_no_session(tv, home, app):
     client = TestClient(app)
-    client.cookies.set("session_token", tv.token)
+    client.cookies.set(HOST_SESSION_COOKIE, tv.token)
     assert client.get("/api/tvs").status_code == 401
     headers = {"X-TV-Token": tv.token, "Authorization": f"Bearer {tv.token}"}
     assert TestClient(app).get(f"/api/tvs/{home}", headers=headers).status_code == 401

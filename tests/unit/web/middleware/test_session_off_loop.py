@@ -20,6 +20,7 @@ from mediaman.db import set_connection
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import _validate, create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 
@@ -69,7 +70,7 @@ def test_another_request_is_answered_while_a_session_write_waits_on_the_lock(
         transport = httpx.ASGITransport(app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             signed_in = asyncio.create_task(
-                client.get("/me", headers={"cookie": f"session_token={token}"})
+                client.get("/me", headers={"cookie": f"{HOST_SESSION_COOKIE}={token}"})
             )
             await asyncio.to_thread(reached.wait, _PATIENCE_SECONDS)
             health = await client.get("/healthz")

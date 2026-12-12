@@ -12,6 +12,7 @@ from mediaman.app_factory import create_app
 from mediaman.db import set_connection
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware import viewer_guard
 
 _HTML = {"Accept": "text/html"}
@@ -30,7 +31,7 @@ def app(conn, secret_key):
 def _client(app, conn, role: str) -> TestClient:
     create_user(conn, role, "password1234", role=role, enforce_policy=False)
     client = TestClient(app, raise_server_exceptions=False)
-    client.cookies.set("session_token", create_session(conn, role))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
     return client
 
 
@@ -61,7 +62,7 @@ def test_a_viewer_is_shown_no_admin_link_on_an_error_page(app, conn):
 
 @pytest.mark.parametrize("cookie", [None, "stale"])
 def test_an_error_page_for_nobody_signed_in_has_no_nav(app, cookie):
-    client = TestClient(app, cookies={"session_token": cookie} if cookie else None)
+    client = TestClient(app, cookies={HOST_SESSION_COOKIE: cookie} if cookie else None)
 
     resp = client.get("/no/such/page", headers=_HTML)
 

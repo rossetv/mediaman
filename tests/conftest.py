@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 import bcrypt
 import pytest
 
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+
 # Tests directory root, used by ``pytest_collection_modifyitems`` to attach
 # unit/integration markers based on which subtree a test file lives under.
 _TESTS_ROOT = Path(__file__).resolve().parent
@@ -66,6 +68,15 @@ def _cheap_bcrypt(request, monkeypatch):
     monkeypatch.setattr("mediaman.web.auth.password_hash._change_password.BCRYPT_ROUNDS", 4)
     # Checked against for every unknown or locked-out user, so its cost is paid on each try.
     monkeypatch.setattr("mediaman.web.auth._password_hash_helpers._DUMMY_HASH", _CHEAP_DUMMY_HASH)
+
+
+@pytest.fixture(autouse=True)
+def _no_secret_key_file_from_the_shell(monkeypatch):
+    """A ``MEDIAMAN_SECRET_KEY_FILE`` exported in the developer's shell must not reach a test.
+
+    Tests that set ``MEDIAMAN_SECRET_KEY`` would otherwise fail on "both are set".
+    """
+    monkeypatch.delenv("MEDIAMAN_SECRET_KEY_FILE", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -540,7 +551,7 @@ def authed_client():
 
             grant_recent_reauth(conn, token, username)
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
     return _build
@@ -575,7 +586,7 @@ def viewer_client():
         create_user(conn, username, password, enforce_policy=False, role="viewer")
         token = create_session(conn, username)
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
     return _build

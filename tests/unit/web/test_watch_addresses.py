@@ -13,6 +13,7 @@ from mediaman.db import set_connection
 from mediaman.main import create_app
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 _SHELL = 'id="watch-page"'
 
@@ -74,7 +75,7 @@ def signed_in(app, conn):
     def _make(role: str) -> TestClient:
         create_user(conn, role, "Correct-Horse-9-battery", enforce_policy=False, role=role)
         client = TestClient(app, follow_redirects=False)
-        client.cookies.set("session_token", create_session(conn, role))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
         return client
 
     return _make

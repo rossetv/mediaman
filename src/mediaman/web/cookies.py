@@ -1,13 +1,30 @@
 """Session-cookie primitives and the secure-cookie scheme resolver.
 
-Single source of truth for everything that touches the ``session_token``
-cookie: the canonical ``max_age``, the helper that writes the cookie with
-the agreed attributes, and the ``is_request_secure`` resolver that decides
-whether the ``Secure`` flag should be set on a given request.
+Single source of truth for everything that touches the session cookie:
+its name, the canonical ``max_age``, the helpers that read, write and
+clear the cookie with the agreed attributes, and the ``is_request_secure``
+resolver that decides whether the ``Secure`` flag should be set on a given
+request.
+
+The cookie is named ``__Host-session_token`` whenever it is ``Secure``, and
+plain ``session_token`` only when the operator has turned ``Secure`` off for
+plain http.  A browser accepts a ``__Host-`` cookie only when it is
+``Secure``, has ``Path=/`` and carries no ``Domain``, and only from the host
+itself, so a sibling subdomain or a tampered http:// page on the same host
+cannot plant one ("cookie tossing").  Every module reads, writes and clears
+the cookie through the helpers here; none spells the name itself.
 
 Centralising the secure-cookie decision here keeps the auth, force-password-change,
 users.passwords and users.sessions routes on one answer; all four import
 `is_request_secure` from this module.
+
+rationale: the cookie's name follows ``is_request_secure``, so a request
+that wrote the cookie under one name and a later request that looked for it
+under the other would sign the person out on every page (a login loop).
+``is_request_secure`` therefore answers False only for the process-wide
+``MEDIAMAN_FORCE_SECURE_COOKIES=false``; nothing a request carries
+(scheme, ``X-Forwarded-Proto``, a trusted proxy or not) can turn ``Secure``
+off for it.  Keep it so.
 
 Allowed dependencies: `mediaman.services.rate_limit` for the
 trusted-proxy CIDR helpers, `mediaman.core.time` for the clock, plus FastAPI / Starlette
@@ -23,7 +40,7 @@ import os
 from datetime import datetime
 from functools import lru_cache
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from starlette.responses import Response
 
 from mediaman.core.time import now_utc
@@ -38,24 +55,103 @@ logger = logging.getLogger(__name__)
 SESSION_COOKIE_MAX_AGE: int = 86400  # 24 hours
 
 
+#: The session cookie's name while cookies are ``Secure``: the default, and every https
+#: deployment.
+HOST_SESSION_COOKIE = "__Host-session_token"
+
+#: The session cookie's name while ``MEDIAMAN_FORCE_SECURE_COOKIES=false``.  A browser refuses
+#: a ``__Host-`` cookie without ``Secure``, so plain http keeps the unprefixed name.  It is also
+#: the name every session cookie had before the prefix, so a Secure deployment still meets it
+#: once per browser after the upgrade.
+PLAIN_SESSION_COOKIE = "session_token"
+
+
+def session_cookie_name(*, secure: bool) -> str:
+    """The name the session cookie has while cookies are, or are not, ``Secure``."""
+    return HOST_SESSION_COOKIE if secure else PLAIN_SESSION_COOKIE
+
+
+def read_session_token(request: Request) -> str | None:
+    """The session token *request* carries, or None.  Also a FastAPI dependency.
+
+    While cookies are ``Secure`` only ``__Host-session_token`` counts.  A plain
+    ``session_token`` alongside it is never taken as the session: anyone who can set a
+    cookie for a sibling subdomain, or on an http:// page of this host, can plant that one,
+    and accepting it would sign the victim into the planter's account (session fixation).
+    `LegacySessionCookieMiddleware` expires it instead.
+    """
+    return request.cookies.get(session_cookie_name(secure=is_request_secure(request))) or None
+
+
+def require_session_token(request: Request) -> str:
+    """`read_session_token` for a route that already needs a signed-in person: 401 without one.
+
+    The route's own ``get_current_user`` dependency normally refuses first, with the same
+    answer.
+    """
+    token = read_session_token(request)
+    if token is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return token
+
+
 def set_session_cookie(
     response: Response, token: str, *, secure: bool, ends_at: datetime | None = None
 ) -> None:
     """Set the session cookie: for 24 hours, or for a remembered session until its *ends_at*.
 
     A remembered cookie lives as long as its session can; the server keeps the session's idle
-    end, so the cookie needs no renewing while it is used.
+    end, so the cookie needs no renewing while it is used.  ``Path=/`` and no ``Domain`` are
+    what the ``__Host-`` name requires; they are spelled out so a change of Starlette's
+    defaults cannot make browsers drop the cookie.
     """
     max_age = SESSION_COOKIE_MAX_AGE
     if ends_at is not None:
         max_age = max(int((ends_at - now_utc()).total_seconds()), 0)
     response.set_cookie(
-        "session_token",
+        session_cookie_name(secure=secure),
         token,
+        path="/",
+        domain=None,
         httponly=True,
         samesite="strict",
         max_age=max_age,
         secure=secure,
+    )
+
+
+def clear_session_cookie(response: Response, *, secure: bool) -> None:
+    """Clear the session cookie under both its names.
+
+    A deletion Set-Cookie matches by (name, domain, path), so the attributes are pinned to
+    the ones `set_session_cookie` writes.  Clearing the other name too means signing out
+    leaves no session cookie behind after the operator has switched ``Secure`` on or off,
+    and takes the pre-prefix cookie with it.  The ``__Host-`` deletion must itself be
+    ``Secure``, or the browser ignores it.
+    """
+    response.delete_cookie(
+        HOST_SESSION_COOKIE, path="/", samesite="strict", secure=True, httponly=True
+    )
+    response.delete_cookie(
+        PLAIN_SESSION_COOKIE, path="/", samesite="strict", secure=secure, httponly=True
+    )
+
+
+def carries_unused_plain_cookie(request: Request) -> bool:
+    """True when *request* carries a plain ``session_token`` that cookies being ``Secure``
+    means it cannot use."""
+    return PLAIN_SESSION_COOKIE in request.cookies and is_request_secure(request)
+
+
+def expire_plain_session_cookie(response: Response) -> None:
+    """Expire a plain ``session_token`` on *response*, with the attributes it was set with.
+
+    Only for while cookies are ``Secure``: the cookie was written ``Secure`` then too.  A
+    copy planted with a ``Domain`` of a parent domain is not removed by this (its
+    (name, domain, path) differs), but it is ignored all the same.
+    """
+    response.delete_cookie(
+        PLAIN_SESSION_COOKIE, path="/", samesite="strict", secure=True, httponly=True
     )
 
 
@@ -94,6 +190,9 @@ def is_request_secure(request: Request) -> bool:
        is a belt-and-braces check: if the app genuinely sees an HTTP
        request AND the operator hasn't opted out, we STILL set the
        cookie Secure so it can't be sent on a plaintext loopback.
+
+    The answer is therefore the same for every request a process serves,
+    which the session cookie's name relies on (see the module docstring).
     """
     override = _secure_cookie_override()
     if override == "true":

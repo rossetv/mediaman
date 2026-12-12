@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Annotated, Any, Literal
 from xml.etree.ElementTree import Element
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
@@ -78,6 +78,7 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
+from mediaman.web.cookies import require_session_token
 from mediaman.web.encoding import takes_gzip
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import (
@@ -312,7 +313,7 @@ def start_stream(
     request: Request,
     body: _WatchStartRequest,
     username: str = Depends(get_current_user),
-    session_token: str = Cookie(),
+    session_token: str = Depends(require_session_token),
 ) -> Response:
     """Start a stream of a movie or episode from offset 0 for the signed-in person.
 

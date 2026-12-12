@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
@@ -20,7 +20,12 @@ from mediaman.web.auth.session_store import (
     list_sessions_for,
     remembered_until,
 )
-from mediaman.web.cookies import is_request_secure, set_session_cookie
+from mediaman.web.cookies import (
+    is_request_secure,
+    read_session_token,
+    require_session_token,
+    set_session_cookie,
+)
 from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.plex_link import carry_attempt
@@ -62,7 +67,7 @@ _SESSION_SAFE_KEYS = (
 def api_list_sessions(
     request: Request,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """List active sessions for the signed-in user.
 
@@ -82,7 +87,7 @@ def api_list_sessions(
 def api_revoke_other_sessions(
     request: Request,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Revoke every session for the signed-in user except the current one. Requires a recent
     reauth ticket, so a stolen session cookie cannot sign the owner out. Reauth tickets bound
@@ -150,7 +155,7 @@ def api_revoke_session(
     public_id: str,
     request: Request,
     username: str = Depends(get_current_user),
-    session_token: str = Cookie(default=""),
+    session_token: str = Depends(require_session_token),
 ) -> Response:
     """End one other session of the signed-in user. Requires a recent reauth ticket, so a stolen
     session cookie cannot sign the owner's devices out one by one. A session already gone and

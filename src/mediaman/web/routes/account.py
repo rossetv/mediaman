@@ -18,6 +18,7 @@ from mediaman.web.auth.middleware import resolve_page_session
 from mediaman.web.auth.password_hash import get_user_email
 from mediaman.web.auth.password_hash._change_password import password_changed_at
 from mediaman.web.auth.reauth import reauth_seconds_left
+from mediaman.web.cookies import read_session_token
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import search_assist as assist_repo
 from mediaman.web.routes.watch.pages import watch_shell
@@ -87,9 +88,7 @@ def account_page(request: Request) -> Response:
             ),
             "auto_skip": track_choices.skips_on_tv(conn, username),
             "role": getattr(request.state, "user_role", "admin"),
-            "password_good_for": reauth_seconds_left(
-                conn, request.cookies.get("session_token"), username
-            ),
+            "password_good_for": reauth_seconds_left(conn, read_session_token(request), username),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

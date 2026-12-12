@@ -22,6 +22,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _library, _season
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import search as search_routes
 from mediaman.web.routes.recommended import api as recommended_api
@@ -245,7 +246,7 @@ def _login(app_factory, conn, role):
     insert_admin_user(conn, username=role, role=role)
     app = app_factory(catalog_api.router, search_routes.router, recommended_api.router, conn=conn)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, role))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
     return client
 
 
@@ -1363,7 +1364,7 @@ class TestTmdbTitle:
         codes = {viewer.get(f"/api/watch/title/{ref}/ratings").status_code for ref in refs}
 
         assert codes == {404}
-        viewer.cookies.set("session_token", create_session(conn, "other"))
+        viewer.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "other"))
         assert viewer.get(f"/api/watch/title/pick-{pick}/ratings").status_code == 200
 
     @pytest.mark.parametrize("ref", ["movie-100", "show-500"])

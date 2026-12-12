@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Cookie, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,6 +35,7 @@ from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.reauth import has_recent_reauth, reauth_seconds_left
 from mediaman.web.auth.user_crud import find_username_by_user_id
+from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes._ids import RowId
 
@@ -189,7 +190,8 @@ def _start_in(username: str) -> int:
 
 @router.get("/api/account/plex")
 def api_plex_link(
-    username: str = Depends(get_current_user), session_token: str | None = Cookie(default=None)
+    username: str = Depends(get_current_user),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     conn = get_db()
     link = repository.get_link(conn, username)
@@ -220,7 +222,7 @@ def api_start_or_confirm(
     request: Request,
     body: _PlexLinkBody | None = None,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     """Start a sign-in at Plex, or save the link once the person has said whose account it is.
 
@@ -362,7 +364,7 @@ def _confirm(
 def api_check(
     request: Request,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     """How this session's sign-in is going, asking plex.tv at most once every two seconds."""
     if not _CHECK_LIMITER.check(username):
@@ -387,7 +389,7 @@ def api_check(
 def api_cancel(
     body: _CancelBody,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     session = hash_token(session_token or "")
     attempt = _attempts.get(session, username)

@@ -5,6 +5,7 @@ from mediaman.web.auth.password_policy import (
     password_issues,
     policy_summary,
 )
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
 
@@ -275,7 +276,7 @@ class TestForcePasswordChangePage:
             client_ip="testclient",
         )
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         # Any protected URL — middleware should redirect to /force-password-change
         resp = client.get("/library")
         assert resp.status_code == 302
@@ -301,7 +302,7 @@ class TestForcePasswordChangePage:
             client_ip="testclient",
         )
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.get("/force-password-change")
         assert resp.status_code == 200
         assert "Choose a new password" in resp.text and "Save and continue" in resp.text
@@ -327,7 +328,7 @@ class TestForcePasswordChangePage:
             client_ip="testclient",
         )
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.post(
             "/force-password-change",
             data={
@@ -365,7 +366,7 @@ class TestForcePasswordChangePage:
             client_ip="testclient",
         )
 
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.post(
             "/force-password-change",
             data={

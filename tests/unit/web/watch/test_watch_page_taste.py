@@ -16,6 +16,7 @@ import mediaman
 from mediaman.core.time import now_utc
 from mediaman.services.watch_catalog import _title_meta
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import pages
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
 
@@ -63,7 +64,7 @@ def _played(conn, username, *tmdb_ids):
 
 
 def _taste(client, conn, username):
-    client.cookies.set("session_token", create_session(conn, username))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, username))
     resp = client.get("/watch")
     assert resp.status_code == 200
     (embedded,) = _ISLAND.findall(resp.text)
