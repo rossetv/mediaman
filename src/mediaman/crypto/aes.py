@@ -6,6 +6,11 @@ per-install random 16-byte salt; ciphertexts are v2-prefixed (``0x02``).
 The setting key name is passed as GCM AAD on every encrypt/decrypt so
 each ciphertext is bound to the row it lives in — moving a ciphertext
 between rows fails authentication.
+
+During a key rotation decrypt_value also tries ``MEDIAMAN_SECRET_KEY_PREVIOUS``
+(see mediaman.crypto._keyring); encrypt_value always uses the current key.
+The canary check and mediaman.crypto.rotation decrypt with one named key at a
+time (_decrypt_with_key), so they can tell which key a value is under.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from ._aes_key import (
     _resolve_salt,
     _salt_cache_pop,
 )
+from ._keyring import previous_secret_key
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +79,9 @@ def decrypt_value(
 ) -> str:
     """Decrypt an AES-256-GCM v2 value produced by encrypt_value.
 
+    Tries *secret_key*, then the previous key set at startup (if any), so a
+    setting not yet re-encrypted by ``mediaman-rotate-key`` still reads.
+
     Args:
         encrypted: Base64url-encoded ciphertext.
         secret_key: Master ``MEDIAMAN_SECRET_KEY``.
@@ -88,8 +97,32 @@ def decrypt_value(
         ValueError: On a v2-shaped ciphertext when no salt source is
             supplied (neither *conn* nor *salt*) — a key-material
             configuration error, distinct from an authentication failure.
-        InvalidTag: When the ciphertext fails authentication.
+        InvalidTag: When the ciphertext fails authentication under every
+            accepted key.
     """
+    try:
+        return _decrypt_with_key(encrypted, secret_key, conn=conn, salt=salt, aad=aad)
+    except InvalidTag:
+        previous = previous_secret_key()
+        if previous is None:
+            raise
+        # rationale: a settings ciphertext comes from the local DB, not from a
+        # request, so which key opened it is no timing oracle worth hiding.
+        try:
+            return _decrypt_with_key(encrypted, previous, conn=conn, salt=salt, aad=aad)
+        except InvalidTag:
+            raise InvalidTag() from None
+
+
+def _decrypt_with_key(
+    encrypted: str,
+    secret_key: str,
+    *,
+    conn: sqlite3.Connection | None = None,
+    salt: bytes | None = None,
+    aad: bytes | None = None,
+) -> str:
+    """Decrypt *encrypted* under *secret_key* alone; same contract as decrypt_value."""
     if not encrypted:
         raise CryptoInputError("decrypt_value: empty ciphertext")
     if len(encrypted) > _MAX_CIPHERTEXT_LEN:
@@ -120,10 +153,28 @@ def decrypt_value(
     raise InvalidTag()
 
 
+def _opens_under(
+    conn: sqlite3.Connection, key: str, value: str, secret_key: str | None, plaintext: str | None
+) -> bool:
+    """True when the settings row *key* holding *value* decrypts under *secret_key* alone.
+
+    With *plaintext*, it must also decrypt to exactly that. ``None`` as the
+    key (no previous key configured) never opens anything.
+    """
+    if not secret_key:
+        return False
+    try:
+        got = _decrypt_with_key(value, secret_key, conn=conn, aad=key.encode())
+    except (InvalidTag, ValueError, CryptoInputError):
+        return False
+    return plaintext is None or got == plaintext
+
+
 def is_canary_valid(
     conn: sqlite3.Connection,
     secret_key: str,
     *,
+    previous_secret_key: str | None = None,
     on_failure: collections.abc.Callable[[str], None] | None = None,
 ) -> bool:
     """Verify the AES key can decrypt a stored canary value.
@@ -133,9 +184,16 @@ def is_canary_valid(
     with that key; otherwise the check fails and logs which settings
     still need re-entering or clearing.
 
+    During a rotation (*previous_secret_key* set), a canary that decrypts
+    under the previous key passes with a warning to run
+    ``mediaman-rotate-key``: decrypt_value falls back to that key, so every
+    setting still reads. Each key is tried on its own here, never through
+    that fallback, so the verdict says which key the database is under.
+
     Args:
         conn:       Open SQLite connection.
         secret_key: Master ``MEDIAMAN_SECRET_KEY``.
+        previous_secret_key: ``MEDIAMAN_SECRET_KEY_PREVIOUS``, or ``None``.
         on_failure: Optional callback invoked with the failure-reason string
                     when the check fails.  The caller (typically
                     ``bootstrap_crypto`` in ``app_factory``) passes a closure
@@ -178,13 +236,22 @@ def is_canary_valid(
         return True
 
     try:
-        decrypted = decrypt_value(
+        decrypted = _decrypt_with_key(
             row["value"],
             secret_key,
             conn=conn,
             aad=_CANARY_SETTING_KEY.encode(),
         )
     except (InvalidTag, ValueError, CryptoInputError):
+        if _opens_under(
+            conn, _CANARY_SETTING_KEY, row["value"], previous_secret_key, _CANARY_PLAINTEXT
+        ):
+            logger.warning(
+                "Encrypted settings are still under MEDIAMAN_SECRET_KEY_PREVIOUS. They "
+                "are read with it for now; run mediaman-rotate-key to re-encrypt them "
+                "under MEDIAMAN_SECRET_KEY."
+            )
+            return True
         return _reseal_canary_or_fail(conn, secret_key, on_failure)
 
     if decrypted != _CANARY_PLAINTEXT:
@@ -197,7 +264,39 @@ def is_canary_valid(
             "them on the Settings page.",
         )
 
+    if previous_secret_key:
+        _log_rows_left_under_previous(conn, previous_secret_key)
     return True
+
+
+def _log_rows_left_under_previous(conn: sqlite3.Connection, previous_secret_key: str) -> None:
+    """Say whether any setting is still under the previous key, once the canary is current.
+
+    A setting re-entered under the old key after ``mediaman-rotate-key`` ran
+    cannot happen (the app encrypts under the current key only), but a
+    database restored from a backup taken before the rotation can hold one.
+    Names are logged, never values.
+    """
+    rows = conn.execute(
+        "SELECT key, value FROM settings WHERE encrypted=1 AND key != ? ORDER BY key",
+        (_CANARY_SETTING_KEY,),
+    ).fetchall()
+    left = [
+        r["key"]
+        for r in rows
+        if _opens_under(conn, r["key"], r["value"], previous_secret_key, None)
+    ]
+    if left:
+        logger.warning(
+            "These encrypted settings are still under MEDIAMAN_SECRET_KEY_PREVIOUS: %s. "
+            "Run mediaman-rotate-key before removing it.",
+            ", ".join(map(repr, left)),
+        )
+    else:
+        logger.info(
+            "MEDIAMAN_SECRET_KEY_PREVIOUS is set and no setting is encrypted under it. "
+            "Remove it once the links mailed before the rotation have expired."
+        )
 
 
 def _reseal_canary_or_fail(
@@ -212,6 +311,11 @@ def _reseal_canary_or_fail(
     scans can read all their credentials again and the canary is
     rewritten. While any one still fails, the canary is left alone and
     the check fails, naming those settings (never their values).
+
+    Only *secret_key* counts here, not the previous key: rewriting the
+    canary while a setting is readable only under the previous key would
+    hide that setting until the previous key is removed and it stops
+    reading.
     """
     # The cached salt may belong to a database swapped in under the same
     # path; re-read it so the probe and any rewrite use this DB's salt.
@@ -223,12 +327,11 @@ def _reseal_canary_or_fail(
         "SELECT key, value FROM settings WHERE encrypted=1 AND key != ? ORDER BY key",
         (_CANARY_SETTING_KEY,),
     ).fetchall()
-    unreadable = []
-    for row in rows:
-        try:
-            decrypt_value(row["value"], secret_key, conn=conn, aad=row["key"].encode())
-        except (InvalidTag, ValueError, CryptoInputError):
-            unreadable.append(row["key"])
+    unreadable = [
+        row["key"]
+        for row in rows
+        if not _opens_under(conn, row["key"], row["value"], secret_key, None)
+    ]
 
     if unreadable:
         return _fail_canary(
@@ -237,9 +340,10 @@ def _reseal_canary_or_fail(
             "canary_decrypt_invalid_tag",
             "AES key mismatch — MEDIAMAN_SECRET_KEY changed and these encrypted "
             f"settings cannot be decrypted with it: {', '.join(map(repr, unreadable))}. "
-            "Put the previous MEDIAMAN_SECRET_KEY back, or re-enter or clear each "
-            "of these settings on the Settings page, then restart mediaman — the "
-            "key is checked only at startup.",
+            "Set MEDIAMAN_SECRET_KEY_PREVIOUS to the old key and run mediaman-rotate-key, "
+            "or put the old MEDIAMAN_SECRET_KEY back, or re-enter or clear each of these "
+            "settings on the Settings page, then restart mediaman — the key is checked "
+            "only at startup.",
         )
 
     ciphertext = encrypt_value(
