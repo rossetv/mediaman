@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
+from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
 from mediaman.web.middleware.obscure_405 import Obscure405Middleware
 from mediaman.web.middleware.request_timing import RequestTimingMiddleware
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
@@ -71,6 +72,8 @@ def register_security_middleware(app: FastAPI) -> None:
     #   SecurityHeaders: wraps everything below so even 400 / 413 / 403 error
     #     responses from inner middlewares carry the security headers.
     #   TrustedHost: hostile Host: header rejected before anything else reads it.
+    #   LegacySessionCookie: expires an unusable plain ``session_token`` on every
+    #     answer below it, refusals by the inner middlewares included.
     #   BodySizeLimit: caps the body before inner middlewares spend cycles
     #     on a multi-gigabyte upload.
     #   Obscure405: rewrites /api/* 405 → 401 before CSRF sees the response.
@@ -89,13 +92,15 @@ def register_security_middleware(app: FastAPI) -> None:
     # SecurityHeaders is outermost of the two.
     # Starlette's add_middleware is LIFO — last added is outermost.
     # With this ordering the execution chain is:
-    #   RequestTiming → SecurityHeaders → TrustedHost → BodySizeLimit → Obscure405 → CSRF → TvBrowser
+    #   RequestTiming → SecurityHeaders → TrustedHost → LegacySessionCookie → BodySizeLimit
+    #     → Obscure405 → CSRF → TvBrowser
     #     → ForcePasswordChange
     #     → ViewerGuard
     # SecurityHeaders wraps the send of everything inside it, so 413 responses
     # (emitted directly by BodySizeLimit's raw ASGI send) have the security
     # headers added before egress.
     app.add_middleware(BodySizeLimitMiddleware)
+    app.add_middleware(LegacySessionCookieMiddleware)
 
     raw_allowed_hosts = os.environ.get("MEDIAMAN_ALLOWED_HOSTS", "")
     allowed_hosts = _parse_allowed_hosts(raw_allowed_hosts)

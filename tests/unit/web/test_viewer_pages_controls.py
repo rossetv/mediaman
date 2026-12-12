@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 import mediaman
 from mediaman.services.downloads import requested, strip
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.watch.pages import router as watch_router
 from tests.helpers.factories import insert_admin_user
@@ -85,7 +86,7 @@ def make_client(app_factory, conn):
             return await call_next(request)
 
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", create_session(conn, "person"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
         return client
 
     return _make

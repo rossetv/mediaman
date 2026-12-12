@@ -20,6 +20,7 @@ from mediaman.services.downloads import requested
 from mediaman.services.downloads.strip import StripItem
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 _TEMPLATES = Path(mediaman.__file__).parent / "web" / "templates"
 
@@ -92,7 +93,7 @@ def signed_in(conn, monkeypatch, secret_key):
         for tmdb_id in _ASKED:
             requested.record(conn, "person", "movie", tmdb_id, datetime(2026, 11, 30, tzinfo=UTC))
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, "person"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
         return client
 
     return _make
@@ -125,7 +126,7 @@ def test_the_viewer_guard_still_lets_a_viewer_reach_downloads(guarded_app, conn,
     app, reached = guarded_app
     create_user(conn, "v", "password1234", enforce_policy=False, role="viewer")
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "v"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "v"))
 
     client.get(path, follow_redirects=False)
 

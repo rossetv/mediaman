@@ -16,6 +16,7 @@ from mediaman.services.media_meta.plex_watch import (
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, save_progress
 from mediaman.web.routes.watch import all_titles, browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
@@ -37,7 +38,7 @@ def client(app_factory, conn):
     insert_admin_user(conn, username="aoife", role="viewer")
     app = app_factory(browse_api.router, conn=conn)
     test_client = TestClient(app)
-    test_client.cookies.set("session_token", create_session(conn, "aoife"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
     return test_client
 
 
@@ -68,7 +69,7 @@ def _search(client, q: str) -> list[dict]:
 def _as_admin(client, conn):
     insert_admin_user(conn, username="boss", role="admin")
     admin = TestClient(client.app)
-    admin.cookies.set("session_token", create_session(conn, "boss"))
+    admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "boss"))
     return admin
 
 

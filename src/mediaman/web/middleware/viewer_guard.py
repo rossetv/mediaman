@@ -26,6 +26,7 @@ from starlette.routing import Match
 from mediaman.db import get_db
 from mediaman.web.auth.middleware import LANDING_PATH, resolve_cached_session
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 
 #: ``(method, path template)`` pairs a viewer may reach. The public token
@@ -253,7 +254,7 @@ class ViewerGuardMiddleware(AnswerFirstMiddleware):
     """Put the session's user and role on the request; refuse non-admins off the allowlist."""
 
     async def answer(self, request: Request) -> Response | None:
-        token = request.cookies.get("session_token")
+        token = read_session_token(request)
         if not token:
             return None
 

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import pages
 from tests.unit.web.watch.test_watch_pages import NOW, library  # noqa: F401
 
@@ -62,7 +63,7 @@ def play(app_factory, conn, templates_stub, library, plex_http, monkeypatch):  #
     monkeypatch.setattr(pages, "now_utc", lambda: NOW)
     app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     def _get(path: str, *, navigate: bool = False):
         headers = {"Sec-Fetch-Mode": "navigate"} if navigate else {}

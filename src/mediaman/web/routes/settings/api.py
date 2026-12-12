@@ -25,7 +25,7 @@ from typing import Annotated
 
 import requests as _requests
 from defusedxml.ElementTree import ParseError
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from plexapi.exceptions import PlexApiException
 from pydantic import Field
@@ -60,6 +60,7 @@ from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER as _SE
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
 from mediaman.web.auth.reauth import has_recent_reauth
+from mediaman.web.cookies import read_session_token
 from mediaman.web.models import SettingsUpdate
 from mediaman.web.repository.settings import (
     fetch_encrypted_key_set as _encrypted_keys,
@@ -346,7 +347,7 @@ def api_update_settings(
     request: Request,
     body: _SettingsPut,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Persist settings from the request body.
 
