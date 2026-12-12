@@ -101,6 +101,9 @@ class Left:
     user_id: int
     #: The TV it played on, by the hash of its token: not part of what tells two places apart.
     tv: str = field(default="", compare=False)
+    #: Whether the TV said so of this play itself, rather than the place being the one it was sent
+    #: to start from.
+    reported: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -324,6 +327,7 @@ class Players:
                 end,
                 play.user_id,
                 play.tv,
+                reported=play.reported,
             )
         )
         play.saved_at = self._clock()
