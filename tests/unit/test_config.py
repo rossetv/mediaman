@@ -300,3 +300,85 @@ class TestPreviousSecretKey:
         shown = repr(load_config())
         assert _GOOD_KEY not in shown
         assert _OTHER_GOOD_KEY not in shown
+
+
+class TestPreviousSecretKeyFile:
+    """``MEDIAMAN_SECRET_KEY_PREVIOUS_FILE`` reads the old key from a file, by the same rules."""
+
+    def _key_file(self, tmp_path, content: str, name: str = "old_key"):
+        path = tmp_path / name
+        path.write_text(content)
+        return path
+
+    def test_reads_previous_key_from_file(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        path = self._key_file(tmp_path, _OTHER_GOOD_KEY + "\n")
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(path))
+        assert load_config().secret_key_previous == _OTHER_GOOD_KEY
+
+    def test_both_keys_from_files(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("MEDIAMAN_SECRET_KEY", raising=False)
+        monkeypatch.setenv(
+            "MEDIAMAN_SECRET_KEY_FILE", str(self._key_file(tmp_path, _GOOD_KEY, "new_key"))
+        )
+        monkeypatch.setenv(
+            "MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(self._key_file(tmp_path, _OTHER_GOOD_KEY))
+        )
+        cfg = load_config()
+        assert (cfg.secret_key, cfg.secret_key_previous) == (_GOOD_KEY, _OTHER_GOOD_KEY)
+
+    def test_both_set_is_refused(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", _OTHER_GOOD_KEY)
+        path = self._key_file(tmp_path, _OTHER_GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(path))
+        with pytest.raises(
+            ConfigError,
+            match="MEDIAMAN_SECRET_KEY_PREVIOUS and MEDIAMAN_SECRET_KEY_PREVIOUS_FILE are both set",
+        ):
+            load_config()
+
+    def test_empty_env_previous_counts_as_unset(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS", "")
+        path = self._key_file(tmp_path, _OTHER_GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(path))
+        assert load_config().secret_key_previous == _OTHER_GOOD_KEY
+
+    def test_empty_file_variable_counts_as_unset(self, monkeypatch):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", "")
+        assert load_config().secret_key_previous is None
+
+    def test_equal_to_the_current_key_is_refused(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        path = self._key_file(tmp_path, _GOOD_KEY)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(path))
+        with pytest.raises(ConfigError, match="MEDIAMAN_SECRET_KEY_PREVIOUS_FILE is the same"):
+            load_config()
+
+    def test_weak_key_names_the_path_not_the_key(self, monkeypatch, tmp_path):
+        weak = "mediaman-weak-old-key-do-not-print"
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        path = self._key_file(tmp_path, weak)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(path))
+        with pytest.raises(
+            ConfigError, match="MEDIAMAN_SECRET_KEY_PREVIOUS_FILE .* looks weak"
+        ) as exc:
+            load_config()
+        assert str(path) in str(exc.value)
+        assert weak not in str(exc.value)
+
+    def test_unreadable_file_names_the_path_not_the_key(self, monkeypatch, tmp_path):
+        if os.geteuid() == 0:
+            pytest.skip("root reads a file whatever its mode")
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+        path = self._key_file(tmp_path, _OTHER_GOOD_KEY)
+        path.chmod(0)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(path))
+        with pytest.raises(
+            ConfigError, match="^MEDIAMAN_SECRET_KEY_PREVIOUS_FILE .* cannot be read"
+        ) as exc:
+            load_config()
+        assert str(path) in str(exc.value)
+        assert _OTHER_GOOD_KEY not in str(exc.value)

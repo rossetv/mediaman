@@ -87,6 +87,20 @@ class TestRotateKeyCli:
         assert _reads_under(old_db, "plex_token", NEW_KEY) == "plex-secret-value"
         assert _reads_under(old_db, "plex_token", OLD_KEY) is None
 
+    def test_reads_both_keys_from_files(self, old_db, monkeypatch, tmp_path, capsys):
+        """Keys kept as Docker secrets reach the command through the same config."""
+        new_file, old_file = tmp_path / "new.key", tmp_path / "old.key"
+        new_file.write_text(NEW_KEY + "\n")
+        old_file.write_text(OLD_KEY + "\n")
+        _env(monkeypatch, old_db, current="", previous=None)
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_FILE", str(new_file))
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY_PREVIOUS_FILE", str(old_file))
+
+        rotate_key.rotate_key_cli()
+
+        assert "Re-encrypted 3 setting(s)" in capsys.readouterr().out
+        assert _reads_under(old_db, "plex_token", NEW_KEY) == "plex-secret-value"
+
     def test_writes_an_audit_row_without_values(self, old_db, monkeypatch):
         _env(monkeypatch, old_db)
         rotate_key.rotate_key_cli()
