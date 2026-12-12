@@ -20,6 +20,7 @@ from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _gate, _library
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository.ratings import RatedTitle, find_user_id
 from mediaman.web.repository.search import upsert_ratings_cache
@@ -155,7 +156,7 @@ def app(app_factory, library):
 def _login(app, conn, role):
     insert_admin_user(conn, username=role, role=role)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, role))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, role))
     return client
 
 

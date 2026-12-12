@@ -17,6 +17,7 @@ from mediaman.main import create_app
 from mediaman.services.mail.newsletter import SendResult
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_subscriber
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
@@ -51,7 +52,7 @@ def authed_client(app):
     create_user(conn, "testadmin", "testpass123", enforce_policy=False)
     token = create_session(conn, "testadmin")
     client = TestClient(app)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     client.headers.update({"Origin": "http://testserver"})
     return client
 

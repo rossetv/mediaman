@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.library_query import fetch_library
 from mediaman.web.routes.watch import browse_api
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
@@ -17,7 +18,7 @@ def client(app_factory, conn):
     insert_settings(conn, plex_libraries='["1"]')
     insert_admin_user(conn, username="aoife", role="viewer")
     test_client = TestClient(app_factory(browse_api.router, conn=conn))
-    test_client.cookies.set("session_token", create_session(conn, "aoife"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
     return test_client
 
 
@@ -106,7 +107,7 @@ def test_an_admins_search_ranks_a_forgiven_title_after_the_rest(app_factory, con
     insert_settings(conn, plex_libraries='["1"]')
     insert_admin_user(conn, username="root", role="admin")
     admin = TestClient(app_factory(browse_api.router, conn=conn))
-    admin.cookies.set("session_token", create_session(conn, "root"))
+    admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "root"))
     _show(conn, "1", "War Horse")
     _show(conn, "2", "House")
 

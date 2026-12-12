@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.services.watch_catalog import _arr
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
 
@@ -24,7 +25,7 @@ def test_a_viewer_may_head_the_front_page(guarded_app, conn, viewer_client):
 def test_an_old_title_address_moves_for_good(app_factory, conn, path):
     insert_admin_user(conn, username="aoife", role="viewer")
     client = TestClient(app_factory(pages.router, conn=conn), follow_redirects=False)
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     resp = client.get(path)
 
@@ -60,7 +61,7 @@ def client(app_factory, conn):
     insert_settings(conn, plex_libraries='["1"]')
     insert_admin_user(conn, username="aoife", role="viewer")
     test_client = TestClient(app_factory(browse_api.router, conn=conn))
-    test_client.cookies.set("session_token", create_session(conn, "aoife"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
     return test_client
 
 

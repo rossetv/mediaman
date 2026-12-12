@@ -28,7 +28,7 @@ from mediaman.web.auth.password_hash import change_password
 from mediaman.web.auth.password_hash._change_password import change_lock, is_same_password
 from mediaman.web.auth.password_policy import password_issues, policy_summary
 from mediaman.web.auth.session_store import remembered_until
-from mediaman.web.cookies import is_request_secure, set_session_cookie
+from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.repository import tv as tvs
 from mediaman.web.routes.tv import end_plays_of
 from mediaman.web.routes.users.passwords import lock_words, rules_of
@@ -226,7 +226,7 @@ def force_change_submit(
         return refuse(refusal)
 
     # Read first: the change ends this session with the others.
-    ends = remembered_until(conn, request.cookies.get("session_token"))
+    ends = remembered_until(conn, read_session_token(request))
     try:
         new_token = _rotate_and_reissue(
             conn, username, old_password, new_password, client_ip, request, ends

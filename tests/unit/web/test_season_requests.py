@@ -23,6 +23,7 @@ from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.spec import SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError
 from mediaman.web.auth.password_hash import create_user, set_user_email
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.recommended import api as recommended_api
 from mediaman.web.routes.search import _seasons
@@ -121,7 +122,7 @@ def viewer(app, authed_client):
     create_user(app.state.db, "amy", "password123", enforce_policy=False, role="viewer")
     set_user_email(app.state.db, "amy", "amy@example.com")
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(app.state.db, "amy"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(app.state.db, "amy"))
     client.headers.update({"Origin": "http://testserver"})
     return client
 
