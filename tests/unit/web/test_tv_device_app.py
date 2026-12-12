@@ -21,6 +21,7 @@ from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.tv import players
 from mediaman.web.auth import tv_viewer
 from mediaman.web.auth.reauth import grant_recent_reauth
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import _csrf_route_is_exempt
 from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES
 from mediaman.web.repository import track_choices
@@ -748,7 +749,7 @@ def test_a_picture_plex_does_not_have_is_a_plain_404(tv, home, app):
 def test_signing_out_everywhere_unpairs_the_person_from_every_tv(app, tv, home, amy, bob, conn):
     alone = App(app)
     alone.pair(amy)
-    grant_recent_reauth(conn, amy.cookies["session_token"], "amy")
+    grant_recent_reauth(conn, amy.cookies[HOST_SESSION_COOKIE], "amy")
     assert amy.post("/api/users/sessions/revoke-others").status_code == 200
     assert repo.people(conn, home) == ["bob"]
     assert repo.owned(conn, "amy") == []

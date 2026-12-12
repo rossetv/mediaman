@@ -15,6 +15,7 @@ from mediaman.services.downloads.download_queue import _reset_previous_queue
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.watch_catalog import clear_library_index, invalidate
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download.status import _radarr_status
 from mediaman.web.routes.download.status._radarr import _radarr_queue_item
 from mediaman.web.routes.download.status._sonarr import _sonarr_aggregate, _sonarr_queue_entries
@@ -75,7 +76,7 @@ def client(app_factory, conn, templates_stub):
         downloads_router, strip_router, conn=conn, state_extras={"templates": templates_stub}
     )
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "admin"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
     return client
 
 

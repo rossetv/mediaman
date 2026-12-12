@@ -22,7 +22,7 @@ from functools import partial
 from itertools import chain, count
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Cookie, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
@@ -62,6 +62,7 @@ from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.session_store import session_idle_ended
+from mediaman.web.cookies import require_session_token
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.tv import is_paired
 from mediaman.web.responses import respond_err, respond_ok
@@ -133,7 +134,7 @@ def start_cast(
     request: Request,
     body: _CastRequest,
     username: str = Depends(get_current_user),
-    session_token: str = Cookie(),
+    session_token: str = Depends(require_session_token),
 ) -> Response:
     """Start a stream any TV can play and return the address the TV reads it at.
 

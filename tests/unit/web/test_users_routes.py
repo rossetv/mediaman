@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.web.auth.session_store import create_session, validate_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
@@ -29,7 +30,7 @@ def _build(app_factory, authed_client, conn, *, with_reauth: bool = True):
     it stored, so tests can compare against the post-rotation cookie."""
     app = app_factory(users_router, conn=conn)
     client = authed_client(app, conn, with_reauth=with_reauth)
-    token = client.cookies.get("session_token")
+    token = client.cookies.get(HOST_SESSION_COOKIE)
     return client, token
 
 
@@ -89,7 +90,7 @@ class TestRevokeOthersReissueCookie:
         assert resp.status_code == 200
 
         # A new cookie must have been issued
-        new_cookie = resp.cookies.get("session_token")
+        new_cookie = resp.cookies.get(HOST_SESSION_COOKIE)
         assert new_cookie is not None
         # The new cookie must differ from the original (old session was destroyed)
         assert new_cookie != old_token
@@ -105,7 +106,7 @@ class TestRevokeOthersReissueCookie:
         client, _ = _build(app_factory, authed_client, conn)
 
         resp = client.post("/api/users/sessions/revoke-others")
-        new_cookie = resp.cookies.get("session_token")
+        new_cookie = resp.cookies.get(HOST_SESSION_COOKIE)
 
         assert validate_session(conn, new_cookie) == "admin"
 
@@ -134,7 +135,7 @@ class TestChangePasswordCookie:
             json={"old_password": "password1234", "new_password": "NewStrongPass!99"},
         )
         assert resp.status_code == 200
-        new_cookie = resp.cookies.get("session_token")
+        new_cookie = resp.cookies.get(HOST_SESSION_COOKIE)
         assert new_cookie is not None
         assert new_cookie != old_token
 
@@ -151,5 +152,5 @@ class TestChangePasswordCookie:
             "/api/users/change-password",
             json={"old_password": "password1234", "new_password": "NewStrongPass!99"},
         )
-        new_cookie = resp.cookies.get("session_token")
+        new_cookie = resp.cookies.get(HOST_SESSION_COOKIE)
         assert validate_session(conn, new_cookie) == "admin"

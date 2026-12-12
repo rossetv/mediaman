@@ -7,6 +7,7 @@ from fastapi import Body, HTTPException
 from fastapi.testclient import TestClient
 
 from mediaman.app_factory import create_app
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 _HTML = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
 
@@ -212,7 +213,7 @@ def test_a_refused_cross_site_post_for_a_non_html_caller_keeps_its_text(client):
 
 
 def test_a_cookie_post_with_no_origin_is_refused_the_same_way(client):
-    client.cookies.set("session_token", "x")
+    client.cookies.set(HOST_SESSION_COOKIE, "x")
 
     page = client.post("/login", data={}, headers=_HTML)
     plain = client.post("/login", data={})

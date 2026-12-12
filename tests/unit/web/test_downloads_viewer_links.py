@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.services.downloads import requested
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user, insert_settings
 
@@ -54,7 +55,7 @@ def _api(app_factory, conn, role, payload=_payload) -> dict:
         requested.record(conn, "person", kind, tmdb_id, datetime(2026, 11, 30, tzinfo=UTC))
     app = app_factory(downloads_router, conn=conn)
     client = TestClient(app, raise_server_exceptions=True)
-    client.cookies.set("session_token", create_session(conn, "person"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
     with patch("mediaman.web.routes.downloads.build_downloads_response", side_effect=payload):
         return client.get("/api/downloads").json()
 

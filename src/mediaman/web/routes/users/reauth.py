@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import security_event
@@ -15,6 +15,7 @@ from mediaman.web.auth.reauth import (
     reauth_window_seconds,
     verify_reauth_password,
 )
+from mediaman.web.cookies import read_session_token
 from mediaman.web.models.users import ReauthBody
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.users.rate_limits import _REAUTH_LIMITER, too_many
@@ -29,7 +30,7 @@ def api_reauth(
     request: Request,
     body: ReauthBody,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     """Establish a "recent reauth" ticket for the current session, the prelude to any
     privilege-establishing endpoint.
