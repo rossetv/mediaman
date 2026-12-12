@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.time import now_utc
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, unmark_watched
 from mediaman.web.routes.watch import browse_api, library_order, library_row_api, pages
 from tests.helpers.factories import (
@@ -64,7 +65,7 @@ def client(app_factory, conn, templates_stub, monkeypatch):
         state_extras={"templates": templates_stub},
     )
     test_client = TestClient(app)
-    test_client.cookies.set("session_token", create_session(conn, "aoife"))
+    test_client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
     return test_client
 
 
@@ -230,7 +231,7 @@ def test_what_one_person_has_seen_of_a_show_says_nothing_to_another(client, conn
         return [c["subtitle"] for c in rows["TV"]]
 
     mine = tv()
-    client.cookies.set("session_token", create_session(conn, "cian"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "cian"))
 
     assert (mine, tv()) == (["TV · 1 season · 1 left"], ["TV · 1 season"])
 
@@ -303,7 +304,7 @@ def test_not_watched_first_goes_by_the_asking_persons_own_marks(titled, conn):
     first = _page(titled, "movies", sort="unwatched", limit=2)
     assert _names(first["items"]) == plain[:2]
     theirs = TestClient(titled.app)
-    theirs.cookies.set("session_token", create_session(conn, "cian"))
+    theirs.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "cian"))
     assert _names(_all(theirs, "movies", 2, sort="unwatched")) == [
         "The Amber Garden",
         *plain[2:],

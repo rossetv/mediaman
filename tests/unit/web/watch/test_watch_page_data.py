@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 import mediaman
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import pages
 from tests.helpers.factories import insert_admin_user, insert_suggestion
 
@@ -36,7 +37,7 @@ def test_page_data_has_no_markup_characters_and_parses_to_the_same_search(app_fa
         state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATES))},
     )
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "viewer"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
 
     resp = client.get("/watch?q=" + quote(_QUERY, safe=""))
 
@@ -78,7 +79,7 @@ def test_picks_are_not_embedded_in_the_page_so_their_text_never_reaches_the_mark
         state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATES))},
     )
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "admin"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
 
     resp = client.get("/watch")
 
@@ -103,10 +104,10 @@ def test_an_admin_s_page_comes_with_its_storage_meter_drawn_and_a_viewer_s_with_
         state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATES))},
     )
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "admin"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
     meter = re.search(r'<button type="button" class="space-meter[^>]*>', client.get("/").text)
     # Its figure and marks are there from the first frame, not filled in after the page loads.
     assert meter and "aria-busy" not in meter[0] and "deletions are off" in meter[0]
 
-    client.cookies.set("session_token", create_session(conn, "viewer"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
     assert "space-meter" not in client.get("/").text

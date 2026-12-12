@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.avatars import drawn
 from mediaman.web.auth.reauth import grant_recent_reauth
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
@@ -179,7 +180,7 @@ def test_the_page_knows_how_long_this_sessions_password_is_good_for(
 ):
     app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
     client = authed_client(app, conn)
-    token = client.cookies.get("session_token")
+    token = client.cookies.get(HOST_SESSION_COOKIE)
     username = conn.execute("SELECT username FROM admin_users").fetchone()["username"]
 
     def good_for() -> int:

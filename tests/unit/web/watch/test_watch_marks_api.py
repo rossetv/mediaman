@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from mediaman.services.media_meta.plex_watch import PlexUnavailable
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.repository import ratings, seen_titles
 from mediaman.web.repository import watch_library as lib
@@ -80,7 +81,7 @@ def as_user(app_factory, conn, plex, clock):
 
     def _client(username):
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, username))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, username))
         return client
 
     for username in ("aoife", "cian"):
@@ -689,7 +690,7 @@ def on_the_page(app_factory, conn, client, templates_stub, monkeypatch):
     monkeypatch.setattr(pages, "_reachable_until", [float("inf")])
     app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
     page = TestClient(app)
-    page.cookies.set("session_token", create_session(conn, "aoife"))
+    page.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     def _read():
         rows = page.get("/watch").json()["rows"]

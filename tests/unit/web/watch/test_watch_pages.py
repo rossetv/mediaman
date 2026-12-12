@@ -34,6 +34,7 @@ from mediaman.services.media_meta.plex_watch import (
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.tv import players
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.repository.watch_progress import (
     MarkTarget,
@@ -255,7 +256,7 @@ def get(app_factory, conn, templates_stub, library, plex, monkeypatch):
 
     def _get(path: str, user: str = "aoife"):
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, user))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, user))
         return client.get(path)
 
     return _get
@@ -1142,7 +1143,7 @@ def title(app_factory, conn, library, plex, monkeypatch):
 
     def _get(path: str, user: str = "aoife"):
         client = TestClient(app)
-        client.cookies.set("session_token", create_session(conn, user))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, user))
         return client.get(path)
 
     return _get
@@ -1160,7 +1161,7 @@ class TestOldTitleAddresses:
 
         def _get(path: str):
             client = TestClient(app, follow_redirects=False)
-            client.cookies.set("session_token", create_session(conn, "aoife"))
+            client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
             return client.get(path)
 
         return _get
@@ -1663,7 +1664,7 @@ def test_gone_and_unreachable_pages_say_so_in_plain_words(
     )
     app.mount("/static", StaticFiles(directory=str(_WEB / "static")), name="static")
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     # An episode is gone from Plex: the text must not call it a film.
     play = client.get("/watch/play/123456")
@@ -1691,7 +1692,7 @@ def test_pages_render_with_the_real_templates(app_factory, conn, library, plex, 
     )
     app.mount("/static", StaticFiles(directory=str(_WEB / "static")), name="static")
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     for path, text in [
         ("/", "Leaving in 2 days"),
@@ -1715,7 +1716,7 @@ def _page(app_factory, conn, monkeypatch, url: str, user: str, *, guard: bool = 
     if guard:
         app.add_middleware(ViewerGuardMiddleware)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, user))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, user))
     return client.get(url, follow_redirects=False)
 
 

@@ -17,6 +17,7 @@ from mediaman.db import set_connection
 from mediaman.main import create_app
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
 from mediaman.web.routes.settings import router as settings_router
@@ -440,7 +441,7 @@ def real_app(conn):
 def test_a_flagged_admin_changes_their_password_before_any_pane(real_app, conn):
     create_user(conn, "a", "password1234", enforce_policy=False, must_change_password=True)
     client = TestClient(real_app, follow_redirects=False)
-    client.cookies.set("session_token", create_session(conn, "a"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "a"))
 
     for path in ("/settings", "/settings?pane=1", "/account?pane=1", "/history"):
         assert client.get(path).headers["location"] == "/force-password-change", path

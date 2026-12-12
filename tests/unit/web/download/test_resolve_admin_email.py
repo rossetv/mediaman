@@ -12,6 +12,7 @@ from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.search import (
     _DOWNLOAD_ADMIN_LIMITER,
     _DOWNLOAD_IP_LIMITER,
@@ -68,7 +69,7 @@ def _reset_limiters():
 def _authed_client(application, db_conn, username: str = "admin") -> TestClient:
     token = create_session(db_conn, username)
     client = TestClient(application)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     client.headers.update({"Origin": "http://testserver"})
     return client
 
