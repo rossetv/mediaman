@@ -26,6 +26,8 @@ COUNTDOWN_SECONDS = 10.0
 ASK_AFTER_EPISODES = 3
 ASK_AFTER_SECONDS = 2 * 3600.0
 STILL_SECONDS = 600.0
+#: How long after its person asked for a play their remote asks whom they watch it with.
+WITH_ASK_SECONDS = 120.0
 SAVE_SECONDS = 10.0
 #: How often where a play got to is kept where a restart finds it.
 NOTE_SECONDS = 5.0
@@ -97,6 +99,11 @@ class Left:
     played_s: float
     end: bool
     user_id: int
+    #: The TV it played on, by the hash of its token: not part of what tells two places apart.
+    tv: str = field(default="", compare=False)
+    #: Whether the TV said so of this play itself, rather than the place being the one it was sent
+    #: to start from.
+    reported: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -149,6 +156,9 @@ class Play:
     reported_at: float = 0.0
     #: Whether the TV has said where it is.
     placed: bool = False
+    #: Whether the TV has said so of this play itself: a start again from where the play before it
+    #: was sent is placed before the TV says anything of it.
+    reported: bool = False
     saved_at: float = 0.0
     #: The ticket is in it.
     url: str | None = field(default=None, repr=False)
@@ -180,6 +190,11 @@ class Play:
     resumed: str | None = None
     #: The title's type in Plex: "movie" or "episode".
     kind: str = "movie"
+    #: The TV it plays on, by the hash of its token, once begun.
+    tv: str = ""
+    #: Whether its person started it from a phone or computer just now: their remote then asks
+    #: whom they watch it with.
+    asks: bool = False
 
     @property
     def over(self) -> bool:
@@ -303,7 +318,18 @@ class Players:
         if play.stream_id is None:
             return
         place = play.position_s if play.placed else None
-        self._left.append(Left(play.user, play.stream_id, place, play.played_s, end, play.user_id))
+        self._left.append(
+            Left(
+                play.user,
+                play.stream_id,
+                place,
+                play.played_s,
+                end,
+                play.user_id,
+                play.tv,
+                reported=play.reported,
+            )
+        )
         play.saved_at = self._clock()
         if end:
             play.stream_id = play.url = None
@@ -387,6 +413,7 @@ class Players:
             if play.sought is not None and tv.acked >= play.sought[0]:
                 play.sought = None
             play.position_s, play.placed, play.reported_at = report.position_s, True, now
+            play.reported = True
             play.played_s = max(play.played_s, report.played_s)
         if report.state == "ended":
             self._at_end(tv, play, counted=report.counted)
@@ -678,6 +705,7 @@ class Players:
                 tv.sitting, tv.active_at = 0, self._clock()
             play.position_s = play.start_s
             play.saved_at = self._clock()
+            play.tv = token_hash
             tv.last_before = (tv.last, tv.last_id)
             tv.play, tv.last, tv.last_id = play, None, None
             return self._command(tv, "load")
@@ -976,6 +1004,7 @@ class Players:
             "reduce_loud": play.reduce_loud,
             "via": play.via,
             "unchanged": play.unchanged,
+            "asks": play.asks and now - play.asked < WITH_ASK_SECONDS,
         }
 
 

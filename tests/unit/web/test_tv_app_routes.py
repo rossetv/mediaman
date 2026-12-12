@@ -34,7 +34,7 @@ from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
-from tests.unit.web.test_tv_device_app import _with_thumb, amy, bob, home, tv  # noqa: F401
+from tests.unit.web.test_tv_device_app import App, _with_thumb, amy, bob, home, tv  # noqa: F401
 from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
 
 _ROUTES = [
@@ -197,6 +197,67 @@ def test_home_has_the_chosen_persons_rows_with_the_tvs_own_pictures(
     assert answer["hero"] == going_on
     assert going_on["poster"].startswith(f"/api/tv/device/img/{home}/plex/102?k=")
     assert tv.client.get(going_on["poster"]).status_code == 200
+
+
+def test_a_title_the_chosen_person_watches_with_another_says_so_on_its_card_and_the_hero(
+    tv, home, library, conn
+):
+    _watched_part(conn, "amy", "102")
+    _watched_part(conn, "amy", "101")
+    amy_id, bob_id = (
+        conn.execute("SELECT id FROM admin_users WHERE username = ?", (name,)).fetchone()[0]
+        for name in ("amy", "bob")
+    )
+    with conn:
+        conn.execute(
+            "INSERT INTO watch_together VALUES ('102', ?, ?, '2026')",
+            (min(amy_id, bob_id), max(amy_id, bob_id)),
+        )
+
+    answer = tv.get("app/home").json()
+    cards = {c["ref"]: c for c in next(r for r in answer["rows"] if r["id"] == "continue")["items"]}
+    # The names are the TV's to find its own picture of; the web page's address is not sent.
+    assert cards["movie-102"]["together"] == {"label": "With bob", "names": ["bob"]}
+    assert cards["movie-101"]["together"] is None
+    assert all(c["together"] is None for c in _row(answer, "movies"))
+
+    tv.choose(conn, "bob")
+    theirs = tv.get("app/home").json()
+    assert all(c["together"] is None for row in theirs["rows"] for c in row["items"])
+
+
+def test_a_tv_names_nobody_its_person_watches_a_title_with_on_another_tv(
+    tv, home, library, conn, person, amy, app
+):
+    """Whoever sits at this TV is not told of someone only another TV is shared with."""
+    other = App(app)
+    other.pair(amy)
+    other.pair(person("cat"))
+    _watched_part(conn, "amy", "102")
+    ids = {
+        name: conn.execute("SELECT id FROM admin_users WHERE username = ?", (name,)).fetchone()[0]
+        for name in ("amy", "bob", "cat")
+    }
+    with conn:
+        conn.execute(
+            "INSERT INTO watch_together VALUES ('102', ?, ?, '2026')",
+            (min(ids["amy"], ids["cat"]), max(ids["amy"], ids["cat"])),
+        )
+
+    [card] = _row(tv.get("app/home").json(), "continue")
+    assert card["together"] is None
+
+    with conn:
+        conn.execute(
+            "INSERT INTO watch_together VALUES ('102', ?, ?, '2026')",
+            (min(ids["amy"], ids["bob"]), max(ids["amy"], ids["bob"])),
+        )
+    [card] = _row(tv.get("app/home").json(), "continue")
+    assert card["together"] == {"label": "With bob", "names": ["bob"]}
+
+
+def _row(answer, row_id):
+    return next(r for r in answer["rows"] if r["id"] == row_id)["items"]
 
 
 def _plex_widths(tv, monkeypatch, addresses) -> list[str]:

@@ -62,7 +62,9 @@ from mediaman.web.repository import search_assist as assist_repo
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as tvs
 from mediaman.web.repository import watch_library as lib
+from mediaman.web.repository import watch_together as together
 from mediaman.web.repository.asked import has_any
+from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.repository.library_query import count_titles
 from mediaman.web.repository.watch_progress import (
     MIN_RESUME_SECONDS,
@@ -367,6 +369,8 @@ def card(
         "mark_kind": mark_kind,
         "mark_key": mark_key,
         "dismiss_ref": dismiss_ref,
+        # Whom the person watches it with: Continue watching alone says so.
+        "together": None,
         **(title_fields or {"tmdb_ref": None, "level": None}),
         "leaving_days": leaving["days"] if leaving else None,
         "keep_id": leaving["keep_id"] if leaving else None,
@@ -780,6 +784,7 @@ def _continue_watching(
     """This person's Continue watching cards, and the banner, which stands for the first."""
     cards: list[dict[str, Any]] = []
     banner: dict[str, Any] | None = None
+    shared = watched_with(conn, username)
     entries = continue_watching(conn, username)
     plex.read_items(
         [
@@ -814,6 +819,7 @@ def _continue_watching(
                     title_fields=_title_fields(marks, movie),
                 )
             )
+            cards[-1]["together"] = shared.get(movie.key)
             if banner is None:
                 banner = _banner(movie, left_text, pct, href, "movie")
                 _mark_banner(banner, cards[-1])
@@ -841,6 +847,7 @@ def _continue_watching(
                     title_fields=_title_fields(marks, show),
                 )
             )
+            cards[-1]["together"] = shared.get(show.key)
             if banner is None:
                 line = _episode_line(episode.season_index, episode.index, episode.title)
                 banner = _banner(show, line, None, href, "show")
@@ -870,6 +877,7 @@ def _continue_watching(
                 title_fields=_title_fields(marks, show),
             )
         )
+        cards[-1]["together"] = shared.get(show.key)
         if banner is None:
             if item is not None:
                 line = _episode_line(item.parent_index, item.index, item.title)
@@ -884,6 +892,33 @@ def _continue_watching(
             banner["line_short"] = line_short
             banner["episodes_href"] = episodes_href
     return cards, banner
+
+
+def watched_with(conn: sqlite3.Connection, username: str) -> dict[str, dict[str, Any]]:
+    """Whom *username* watches each title with, as Continue watching says it, by the title's key:
+    their names, the words for a line, and the first one's picture."""
+    shared = together.shared_titles(conn, username)
+    if not shared:
+        return {}
+    pictures = avatar_urls(conn, {user_id for people in shared.values() for user_id, _ in people})
+    said: dict[str, dict[str, Any]] = {}
+    for key, people in shared.items():
+        names = [name for _, name in people]
+        said[key] = {
+            "names": names,
+            "long": with_words(names)[1],
+            "avatar": pictures[people[0][0]],
+        }
+    return said
+
+
+def with_words(names: Sequence[str]) -> tuple[str, str]:
+    """Whom a title is watched with, in the few words a poster holds and in those of a line."""
+    more = len(names) - 1
+    if not more:
+        return f"With {names[0]}", f"With {names[0]}"
+    rest = names[1] if more == 1 else f"{more} others"
+    return f"With {names[0]} +{more}", f"With {names[0]} and {rest}"
 
 
 def _episode_line(season: int | None, episode: int | None, title: str) -> str:
@@ -914,7 +949,7 @@ def _banner(
 
 def _mark_banner(banner: dict[str, Any], of: dict[str, Any]) -> None:
     """Give the banner the marks of the card it stands for."""
-    copied = ("watched", "mark_kind", "mark_key", "dismiss_ref")
+    copied = ("watched", "mark_kind", "mark_key", "dismiss_ref", "together")
     banner.update({k: of[k] for k in copied})
 
 

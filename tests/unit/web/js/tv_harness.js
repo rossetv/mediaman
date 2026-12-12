@@ -106,21 +106,24 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     appendChild(page) { this.innerHTML = page.html; this.held = page.nodes; drawn(''); },
     getElementsByTagName() { return this.held; },
   });
-  let html = '';
+  let html = '', draws = 0;
   const drawn = (text) => {
     html = text;
+    draws += 1;
     Object.keys(nodes).forEach((id) => { if (!FIXED.includes(id)) delete nodes[id]; });
   };
   Object.defineProperty(nodes.s, 'innerHTML', { get: () => html, set: drawn });
+  // The stage with what the page wrote into its line of who watches the film.
+  const whole = () => html.replace('id="wh"></div>', () => 'id="wh">' + ((nodes.wh && nodes.wh.innerHTML) || '') + '</div>');
   // The pictures drawn on the stage, each with what the page set on it.
   let pictures = [];
   nodes.s.getElementsByTagName = (tag) => {
     if (tag !== 'img') return [];
-    pictures = (html.match(/<img [^>]*>/g) || []).map((markup) => ({ src: markup.match(/src="([^"]*)"/)[1].replace(/&#38;/g, '&'), className: '' }));
+    pictures = (whole().match(/<img [^>]*>/g) || []).map((markup) => ({ src: markup.match(/src="([^"]*)"/)[1].replace(/&#38;/g, '&'), className: '' }));
     return pictures;
   };
   Object.defineProperty(nodes.s, 'firstChild', {
-    get: () => (html ? { html, nodes: Object.keys(nodes).filter((id) => !FIXED.includes(id)).map((id) => nodes[id]) } : null),
+    get: () => (html ? { html: whole(), nodes: Object.keys(nodes).filter((id) => !FIXED.includes(id)).map((id) => nodes[id]) } : null),
   });
   const body = Object.assign(element(), { attrs: { 'data-base': base, 'data-hls': '/hls.js' } });
   if (version) body.attrs['data-v'] = version;
@@ -306,9 +309,11 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
       document.onclick({ target });
     },
     look: () => body.className,
-    html: () => nodes.s.innerHTML,
+    html: () => whole(),
+    // How many times the stage has been drawn whole.
+    draws: () => draws,
     pictures: () => pictures,
-    says: () => nodes.s.innerHTML.replace(/<wbr>/g, '').replace(/<svg[^>]* aria-label="([^"]*)"[^>]*>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+    says: () => whole().replace(/<wbr>/g, '').replace(/<svg[^>]* aria-label="([^"]*)"[^>]*>/g, '$1').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
     text: (id) => document.getElementById(id).innerHTML,
     paths: (p) => sent.filter((c) => c.path === p),
     last: (p) => sent.filter((c) => c.path === p).pop(),
@@ -1087,9 +1092,11 @@ Object.assign(APP, {
     out.plays = t.bodies('play');
     return out;
   },
-  async titleBusy(choice) {
+  async titleBusy(how) {
+    // The button pressed, then, after a bar, whoever watches it with bob.
+    const [choice, together] = how.split('|');
     const t = await titled(MOVIE());
-    t.answers.play = (call) => (call.body.confirm ? { ok: true, id: 2 } : [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune' }]);
+    t.answers.play = (call) => (call.body.confirm ? { ok: true, id: 2 } : [409, { ok: false, error: 'in_use', playing: true, by: 'bob', title: 'Dune', together: together ? together.split(',') : [] }]);
     t.hit('Resume');
     await t.step(20);
     const asked = t.dialog();
@@ -1777,6 +1784,33 @@ const HOME = {
       errors: t.errors,
     };
   },
+  // A title watched together says with whom on its card and in the hero: the face the TV has of
+  // the first of them, and the words alone where it has none or the picture fails.
+  async together() {
+    const answer = HOME_ROWS();
+    answer.hero = cardOf('c1', { progress: 0.4, together: { label: 'With noa', names: ['noa'] } });
+    answer.rows[0].items = [answer.hero, cardOf('c2', { progress: 0.75, together: { label: 'With Zed +1', names: ['Zed', 'noa'] } })];
+    const t = await homeOpened({ answer, script: "TV.people = { avatarOf: function (n) { return n === 'noa' ? '/a/noa.png' : null; } };" });
+    const mark = (n) => (n ? { text: n.textContent, face: n.querySelector('img') ? n.querySelector('img').src : null, plain: n.classList.contains('is-plain') } : null);
+    const more = (n) => (n.querySelector('.tvc-more') ? n.querySelector('.tvc-more').textContent : null);
+    const cont = t.cardsIn(0);
+    const out = {
+      cards: cont.map((c) => mark(c.querySelector('.tvc-with'))),
+      labels: cont.map((c) => c.getAttribute('aria-label')),
+      hero: mark(t.find('.tvh-with')[0]), kick: t.text('.tvh-kick'),
+      marks: t.find('.tvc-with').length,
+      more: t.find('.tvc-with').map(more),
+    };
+    const broke = t.find('.tvc-with')[0]; if (broke && broke.querySelector('img')) broke.querySelector('img').onerror();
+    out.broken = mark(t.find('.tvc-with')[0]);
+    // Home read again with another person watching it: the card says so, where it stands.
+    let section = cont[0];
+    while (section && !(section.mmRow && section.mmRow.track)) section = section.parentNode;
+    t.win.TV.rows.update(section, { ...answer.rows[0], items: [cardOf('c1', { progress: 0.4, together: { label: 'With Zed', names: ['Zed'] } }), answer.rows[0].items[1]] });
+    out.renewed = { same: t.cardsIn(0)[0] === cont[0], mark: mark(t.cardsIn(0)[0].querySelector('.tvc-with')) };
+    out.errors = t.errors;
+    return out;
+  },
   // The hero waits for the focus to rest before it changes.
   async hero() {
     const t = await homeOpened();
@@ -2240,6 +2274,112 @@ const scenarios = {
     u.run();
     await u.step(300);
     return { says: t.says(), pictures: t.pictures().map((p) => p.src), nameless: u.says() };
+  },
+  // A film several watch together is theirs as one: as it starts, and over its picture.
+  async watchedBy() {
+    const faces = { tobias: '/static/avatars/avatar-03.svg', maren: '/static/avatars/avatar-05.svg' };
+    const started = async (together, later) => {
+      const t = tv({ kept: 'old' });
+      t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines', 'ola'], avatars: faces, play: film({ by: 'tobias', together, ...(later ? { state: 'starting', url: null } : {}) }) });
+      t.run();
+      await t.step(300);
+      const drawn = t.draws();
+      // Whoever says they watch it too while the film is still on its way.
+      if (later) { together = later; await t.step(2500); }
+      return { says: t.says(), pictures: t.pictures().map((p) => p.src), faces: (t.html().match(/class="av av--s"/g) || []).length, html: t.html(), drawn: t.draws() - drawn };
+    };
+    // The line under the title, where it says anyone.
+    const line = (t) => { const m = t.html().match(/<div class="who wg" id="wh">(.*?)<\/div>/); return m && m[1] ? m[0] : null; };
+    const over = async (together) => {
+      const t = await playing({ by: 'tobias', together });
+      t.answers.poll = () => ready({ people: ['maren', 'tobias', 'ines'], avatars: faces, play: t.now });
+      await t.step(2500);
+      return t;
+    };
+    const two = await over(['maren']);
+    const out = { two: await started(['maren']), four: await started(['maren', 'ines', 'ola']), line: line(two), alone: line(await over([])) };
+    out.six = await started(['maren', 'ines', 'ola', 'ada', 'bo']);
+    out.odd = (await started(['<b>&']))['html'];
+    out.joined = await started([], ['maren']);
+    // Whoever joins while it plays is named with the rest, and whoever pauses it is still named alone.
+    const later = await over([]);
+    later.now = film({ ...later.now, together: ['maren', 'ines'] });
+    await later.step(2500);
+    out.later = line(later);
+    // The last of them gone while the controls show: the line goes before it is emptied.
+    const wh = later.node('wh');
+    later.now = film({ ...later.now, together: [] });
+    const going = async () => { for (let i = 0; i < 60; i += 1) { await later.step(50); if (/is-gone/.test(wh.className)) return true; } return false; };
+    out.going = [await going(), line(later) === out.later];
+    await later.step(250);
+    out.gone = [wh.className, line(later)];
+    // One who comes after it has gone is said as the first was, and stays said.
+    later.now = film({ ...later.now, together: ['ines'] });
+    const back = () => /tobias and ines<\/div>$/.test(line(later) || '');
+    for (let i = 0; i < 60 && !back(); i += 1) await later.step(50);
+    const cls = wh.className;
+    await later.step(400);
+    out.back = [cls, back()];
+    two.video.fire('pause');
+    two.now = film({ ...two.now, state: 'paused', paused_by: 'tobias' });
+    await two.step(2500);
+    out.paused = { line: line(two), by: (two.html().match(/<span class="by">.*?<\/span>[^<]*<\/span>/) || [null])[0] };
+    return out;
+  },
+  // Someone says on their phone that they watch what plays too: the TV says so once, as it happens.
+  async watchingToo() {
+    const t = app();
+    // One of them has a picture; the others their letter.
+    t.answers.poll = () => ready({ play: t.now || null, people: ['tobias', 'maren', 'ines', 'ola'], avatars: { maren: '/static/avatars/avatar-05.svg' } });
+    t.run();
+    await t.step(50);
+    const toast = t.appDoc.getElementById('tvx-toast');
+    const said = [];
+    // What the toast holds: the words, and before them the faces, each by its letter, its picture
+    // where it has one, and whether it was shown already.
+    const read = () => {
+      const card = toast.children[0];
+      if (!card) return toast.textContent || '';
+      const faces = card.children[0].children.map((f) => f.getAttribute('data-l') +
+        (f.children[0] ? ' ' + f.children[0].src : '') + (/ was$/.test(f.className) ? ' (was)' : ''));
+      return { faces, say: card.children[1].innerHTML, card: card.className };
+    };
+    const next = async (more) => {
+      t.now = film({ by: 'tobias', via: 'tv', ...more });
+      toast.textContent = '';
+      await t.step(2200);
+      said.push(read());
+    };
+    // One watched together from the start is not news.
+    await next({ together: ['maren'] });
+    await next({ together: ['maren', 'ines <i>'] });
+    await next({ together: ['maren', 'ines <i>'] });
+    await next({ together: [] });
+    await next({ together: ['maren', 'ines', 'ola', 'ada'] });
+    // Another play, though the same people watch it, is not news either.
+    await next({ play_id: 'p2', together: ['maren', 'ines', 'ola', 'ada', 'bea'] });
+    // One who comes while the last is still being told is told with them, landing beside the face
+    // that shows already; and it is said over the film, at the top, where no subtitle is.
+    t.now = film({ by: 'tobias', via: 'tv', play_id: 'p3', together: [] });
+    await t.step(2200);
+    t.now = film({ ...t.now, together: ['maren'] });
+    await t.step(1100);
+    said.push(toast.className);
+    t.now = film({ ...t.now, together: ['maren', 'ines'] });
+    await t.step(1100);
+    said.push(read(), toast.className);
+    await t.step(4200);
+    said.push(toast.className);
+    // Nor one who joins as it loads, whom its own page names with the rest: then or after.
+    const mode = t.win.MMTV.mode;
+    t.win.MMTV.mode = () => 'load';
+    await next({ play_id: 'p3', together: ['maren', 'ines', 'bo'] });
+    t.win.MMTV.mode = mode;
+    await next({ play_id: 'p3', together: ['maren', 'ines', 'bo'] });
+    // What is said next in plain words takes the toast whole.
+    t.win.TV.toast('Plain words');
+    said.push(read(), toast.className);
+    return said;
   },
   // mediaman was updated while the page was open: it loads itself anew once nothing plays, and
   // once only for a version, should what loads be the page as it was.
@@ -4073,17 +4213,26 @@ const scenarios = {
   async controlsUp() {
     const t = await playing({}, 3000);
     const up = () => /(^| )tv-ctl( |$)/.test(t.win.document.documentElement.className);
+    const going = () => /(^| )tv-ctl-out( |$)/.test(t.win.document.documentElement.className);
     t.key(RIGHT);
     await t.step(100);
     const woken = up();
-    await t.step(6000);
+    // As they go by themselves the page says so for as long as they take, and no longer.
+    const went = [going()];
+    for (let i = 0; i < 80 && up(); i += 1) await t.step(50);
+    went.push(going());
+    await t.step(250);
+    went.push(going());
+    await t.step(100);
+    went.push(going());
+    await t.step(1500);
     const gone = up();
     t.key(RIGHT);
     await t.step(100);
     const again = up();
     t.now = null;
     await t.step(1500);
-    return { woken, gone, again, ended: up() };
+    return { woken, went, gone, again, wokenAgain: going(), ended: up() };
   },
   // A picture that freezes with no error, and freezes again each time its stream is loaded anew
   // and comes, as where a browser cannot play it on from some point; Plex answers throughout.

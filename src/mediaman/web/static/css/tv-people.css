@@ -152,6 +152,53 @@ html.tv-wait .tva-bar { visibility: hidden; }
   .code .cap { color: var(--g-t3); }
 }
 
+/* ── one who says they watch what plays too ── */
+
+/* The toast (tv-app.css) says it over the film, at the top (tv.css). It springs down into its
+   place; the face of the one who came lands in it, and a ring spreads from the face; the words
+   follow the face in. It leaves the way it came, and quicker. One who comes while it shows lands
+   beside the first, whose face stays as it is, and the toast swells once about them both. */
+.tvx-toast.is-join { padding: 12px 44px 12px 12px; -webkit-transform: translate(-50%, -40px) scale(.9); transform: translate(-50%, -40px) scale(.9);
+  -webkit-transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility .2s, -webkit-transform .28s cubic-bezier(.4, 0, 1, 1);
+  transition: opacity .2s cubic-bezier(.4, 0, 1, 1), visibility .2s, transform .28s cubic-bezier(.4, 0, 1, 1); }
+.tvx-toast.is-join.on { -webkit-transform: translate(-50%, 0) scale(1); transform: translate(-50%, 0) scale(1);
+  -webkit-transition: opacity .18s linear, visibility .18s, -webkit-transform .55s cubic-bezier(.22, 1.3, .36, 1);
+  transition: opacity .18s linear, visibility .18s, transform .55s cubic-bezier(.22, 1.3, .36, 1); }
+.tvx-toast.is-join.is-more { -webkit-animation: tvp-more .42s cubic-bezier(.2, .8, .2, 1); animation: tvp-more .42s cubic-bezier(.2, .8, .2, 1); }
+.tvp-join { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: center; -webkit-align-items: center; align-items: center; }
+.tvp-join-faces { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-flex: 0; -webkit-flex: none; flex: none; margin-right: 22px; }
+.tvp-join .tvp-av { width: 56px; height: 56px; -webkit-animation: tvp-land .52s cubic-bezier(.2, .8, .2, 1) .05s backwards; animation: tvp-land .52s cubic-bezier(.2, .8, .2, 1) .05s backwards; }
+.tvp-join .tvp-av:before { line-height: 56px; font-size: 24px; }
+/* Faces overlap, each edged in the toast's own ground, and land one after another. */
+.tvp-join .tvp-av + .tvp-av { margin-left: -18px; box-shadow: 0 0 0 3px rgb(24, 24, 28); -webkit-animation-delay: .13s; animation-delay: .13s; }
+.tvp-join .tvp-av + .tvp-av + .tvp-av { -webkit-animation-delay: .21s; animation-delay: .21s; }
+/* The face's own ring, drawn on its edge and let go from it once the face has landed. */
+.tvp-join .tvp-av:after { display: block; left: 0; top: 0; right: 0; bottom: 0; border-width: 3px; -webkit-transition: none; transition: none;
+  -webkit-animation: tvp-ring .75s cubic-bezier(.2, .8, .2, 1) .3s; animation: tvp-ring .75s cubic-bezier(.2, .8, .2, 1) .3s; }
+.tvp-join .tvp-av + .tvp-av:after { -webkit-animation-delay: .38s; animation-delay: .38s; }
+.tvp-join .tvp-av + .tvp-av + .tvp-av:after { -webkit-animation-delay: .46s; animation-delay: .46s; }
+.tvp-join .tvp-av.was, .tvp-join .tvp-av.was:after { -webkit-animation: none; animation: none; }
+.tvp-join-say { min-width: 0; overflow: hidden; text-overflow: ellipsis; -webkit-animation: tvp-say .46s cubic-bezier(.2, .8, .2, 1) .13s backwards; animation: tvp-say .46s cubic-bezier(.2, .8, .2, 1) .13s backwards; }
+/* Beside faces that were there already, nothing waits on the toast's own coming: the one more
+   lands and the words change at once. */
+.tvp-join.is-more .tvp-join-faces .tvp-av, .tvp-join.is-more .tvp-join-say { -webkit-animation-delay: 0s; animation-delay: 0s; }
+.tvp-join.is-more .tvp-join-faces .tvp-av:after { -webkit-animation-delay: .25s; animation-delay: .25s; }
+@-webkit-keyframes tvp-land { 0% { opacity: 0; -webkit-transform: scale(.4); } 55% { opacity: 1; -webkit-transform: scale(1.12); } 80% { -webkit-transform: scale(.98); } 100% { -webkit-transform: scale(1); } }
+@keyframes tvp-land { 0% { opacity: 0; transform: scale(.4); } 55% { opacity: 1; transform: scale(1.12); } 80% { transform: scale(.98); } 100% { transform: scale(1); } }
+@-webkit-keyframes tvp-ring { 0% { opacity: 0; -webkit-transform: scale(1); } 18% { opacity: .9; } 100% { opacity: 0; -webkit-transform: scale(1.42); } }
+@keyframes tvp-ring { 0% { opacity: 0; transform: scale(1); } 18% { opacity: .9; } 100% { opacity: 0; transform: scale(1.42); } }
+@-webkit-keyframes tvp-say { from { opacity: 0; -webkit-transform: translateX(-18px); } }
+@keyframes tvp-say { from { opacity: 0; transform: translateX(-18px); } }
+@-webkit-keyframes tvp-more { 40% { -webkit-transform: translate(-50%, 0) scale(1.045); } }
+@keyframes tvp-more { 40% { transform: translate(-50%, 0) scale(1.045); } }
+/* Glass catches the light once as it comes. */
+@supports (--a: 0) {
+  .tvx-toast.is-join:after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 34%;
+    background: linear-gradient(100deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, .12) 50%, rgba(255, 255, 255, 0)); transform: translateX(-110%); }
+  .tvx-toast.is-join.on:after { animation: tvp-glint .9s cubic-bezier(.4, 0, .2, 1) .28s; }
+}
+@keyframes tvp-glint { to { transform: translateX(300%); } }
+
 /* ── reduced motion: no growth and no slide, only short fades ── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -161,4 +208,6 @@ html.tv-wait .tva-bar { visibility: hidden; }
   .tvx .tvp-item.is-f, .tvx .tvp-item.is-kept, .tva .tvs-switch.is-f { -webkit-transform: none; transform: none; }
   .tvs-knob:after { -webkit-transition: none; transition: none; }
   .tvp-av:after, .tvs-knob:before { -webkit-transition: opacity .15s; transition: opacity .15s; }
+  .tvx-toast.is-join, .tvx-toast.is-join.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); -webkit-transition: opacity .15s, visibility .15s; transition: opacity .15s, visibility .15s; }
+  .tvx-toast.is-join.is-more, .tvx-toast.is-join.on:after, .tvp-join .tvp-av, .tvp-join .tvp-av:after, .tvp-join-say { -webkit-animation: none; animation: none; }
 }

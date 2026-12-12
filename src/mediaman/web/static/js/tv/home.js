@@ -51,7 +51,11 @@
   function heroText(h, card, kick, still) {
     var text = h.text;
     text.textContent = '';
-    if (kick) text.appendChild(element('div', 'tvh-kick', kick));
+    if (kick) {
+      var shared = TV.rows.withMark(card, 'tvh-with');
+      var line = text.appendChild(element('div', 'tvh-kick', kick));
+      if (shared) line.appendChild(shared);
+    }
     text.appendChild(element('h1', 'tvh-title', String(card.title || '')));
     var meta = text.appendChild(element('div', 'tvh-meta'));
     var bits = [card.year, KIND[card.kind], TV.rows.coming(card)];
