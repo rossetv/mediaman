@@ -60,6 +60,35 @@ Keep `.env` safe; only you can read it (an older `.env` needs `chmod 600 .env`).
 
 Open `http://localhost:8282` in Chrome or Firefox. The session cookie is `Secure`, so from Safari or another machine use https, or set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` under `environment:` and run `docker compose up -d` again.
 
+### The key in a file
+
+`docker inspect` shows a container's environment, and with it the key. To keep it out, give mediaman the key as a file. With mediaman running, copy its key into `mediaman.key`:
+
+```bash
+[ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman printenv MEDIAMAN_SECRET_KEY > mediaman.key) && [ -s mediaman.key ] && echo ok
+```
+
+It prints `ok` only when it made the file and the file holds a key. If it prints nothing, stop here and change nothing else. If `mediaman.key` was there already, do not touch it: it may be the only copy of your key. If the line made it but left it empty, `[ -s mediaman.key ] || rm mediaman.key` removes it only while it is empty; then look at why `docker compose exec` failed.
+
+mediaman runs as user 1000 and must be able to read the file. If `id -u` does not print 1000, run `sudo chown 1000 mediaman.key`.
+
+In `docker-compose.yml`, replace the `MEDIAMAN_SECRET_KEY` line, and add `secrets:` under `mediaman:` and at the end of the file:
+
+```yaml
+services:
+  mediaman:
+    environment:
+      MEDIAMAN_SECRET_KEY_FILE: /run/secrets/mediaman_key
+    secrets:
+      - mediaman_key
+
+secrets:
+  mediaman_key:
+    file: ./mediaman.key
+```
+
+Then put `#` in front of the `MEDIAMAN_SECRET_KEY` line in `.env`, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, as you kept `.env`, and back it up with `.env`.
+
 ### Moving from `docker run`
 
 If you started mediaman with `docker run`, do not make a new key: the database opens only with the one your container has. Make a folder with the `docker-compose.yml` above, and in it:
@@ -271,7 +300,7 @@ Plex gets no watched marks, progress or history from mediaman. Trailers play fro
 
 ## Backup, update, roll back
 
-Everything is in the `mediaman-data` volume and in `.env`. Back up both, with mediaman stopped:
+Everything is in the `mediaman-data` volume and in `.env`, or `mediaman.key` if you moved the key to a file. Back up both, with mediaman stopped:
 
 ```bash
 docker compose stop
@@ -301,7 +330,8 @@ mediaman does not start on a database too old for it. The error names the image 
 
 | Variable | Default | What it does |
 |---|---|---|
-| `MEDIAMAN_SECRET_KEY` | required | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
+| `MEDIAMAN_SECRET_KEY` | required, or the file below | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
+| `MEDIAMAN_SECRET_KEY_FILE` | none | A file that holds the key, in place of `MEDIAMAN_SECRET_KEY`: see [The key in a file](#the-key-in-a-file). Setting both stops the start. |
 | `MEDIAMAN_DELETE_ROOTS` | none: no scheduled deletion | Folders scheduled deletion may delete from, separated by `:` |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |
