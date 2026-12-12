@@ -72,27 +72,18 @@ def add(
 def remove(
     conn: sqlite3.Connection, tv_id: int, username: str, person_id: int, title_key: str
 ) -> bool:
-    """Have the person *person_id* no longer watch the title with *username*, whose play it is,
-    nor with anyone who watches it with them. Whether that changed anything."""
+    """Have the person *person_id* no longer watch the title with *username*, whose play it is.
+    Whether that changed anything.
+
+    Their ties to anyone else who watches it with *username* are their own, and stay.
+    """
     with write_transaction(conn):
         me = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
-        if me is None:
+        if me is None or me[0] == person_id:
             return False
-        group = [me[0], *(found for found, _ in partners_on_tv(conn, tv_id, username, title_key))]
-        # One who does not watch it with them has nothing to end here: their ties to the others
-        # are their own.
-        if person_id not in group:
-            return False
-        # Those of them who are away from this TV as well: else one who comes back to it would
-        # find the person who left watching with them still.
-        away = [row[0] for row in conn.execute(_PARTNERS, (username, title_key))]
-        done = conn.executemany(
+        done = conn.execute(
             "DELETE FROM watch_together WHERE title_key = ? AND user_id = ? AND with_id = ?",
-            [
-                (title_key, *_pair(person_id, member))
-                for member in {*group, *away}
-                if member != person_id
-            ],
+            (title_key, *_pair(person_id, me[0])),
         )
         return done.rowcount > 0
 
