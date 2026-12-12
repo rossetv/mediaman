@@ -1,12 +1,12 @@
-"""Encryption and HMAC-token signing — facade over aes and tokens.
+"""Encryption and HMAC-token signing — facade over aes, tokens and rotation.
 
 Callers import every symbol from mediaman.crypto.
 
 Allowed dependencies: cryptography (AESGCM, HKDF), stdlib hmac,
 hashlib, secrets, and mediaman.core (time helpers only).
-Forbidden: no DB access beyond canary/salt rows (via mediaman.crypto.aes
-only), no logging of key material, no imports from mediaman.services or
-mediaman.web.
+Forbidden: no DB access beyond the encrypted settings rows, canary and salt
+(via mediaman.crypto.aes and mediaman.crypto.rotation only), no logging of
+key material, no imports from mediaman.services or mediaman.web.
 """
 
 from __future__ import annotations
@@ -19,11 +19,13 @@ from __future__ import annotations
 import hmac
 
 from ._aes_key import CryptoError, CryptoInputError
+from ._keyring import set_previous_secret_key
 from .aes import (
     decrypt_value,
     encrypt_value,
     is_canary_valid,
 )
+from .rotation import RotationError, RotationReport, reencrypt_settings
 from .tokens import (
     generate_download_token,
     generate_keep_token,
@@ -50,6 +52,8 @@ from .tokens import (
 __all__ = [
     "CryptoError",
     "CryptoInputError",
+    "RotationError",
+    "RotationReport",
     "decrypt_value",
     "encrypt_value",
     "generate_download_token",
@@ -62,6 +66,8 @@ __all__ = [
     "generate_watch_next_cursor",
     "is_canary_valid",
     "mail_tmdb_image_url",
+    "reencrypt_settings",
+    "set_previous_secret_key",
     "sign_poster_url",
     "sign_tmdb_image_url",
     "site_tmdb_image_url",

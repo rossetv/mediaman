@@ -2,7 +2,9 @@
 
 Owns the second step of startup. After the DB is open, validate the
 ``MEDIAMAN_SECRET_KEY`` against the persisted canary so a key mismatch
-refuses to spawn background jobs that would silently fail. The canary
+refuses to spawn background jobs that would silently fail. A canary still
+under ``MEDIAMAN_SECRET_KEY_PREVIOUS`` passes with a warning to run
+``mediaman-rotate-key``, since every setting still reads through it. The canary
 verdict is stashed on ``app.state.canary_ok``; downstream
 mediaman.bootstrap.scan_jobs.bootstrap_scheduling reads the flag
 and refuses to start the scheduler when it is false.
@@ -26,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 
 def bootstrap_crypto(app: FastAPI, config: Config) -> None:
-    """Run the AES canary check and stash the result on ``app.state``.
+    """Accept the previous key, if set, then run the AES canary check and stash its verdict.
+
+    The verdict goes on ``app.state.canary_ok``.
 
     Does NOT refuse to start on a mismatch — the admin must still be
     able to log in to re-enter secrets. The downstream
@@ -42,6 +46,17 @@ def bootstrap_crypto(app: FastAPI, config: Config) -> None:
     (see incident c089474: 13-day scheduler outage caused by a stale import
     that was swallowed as a false canary failure).
     """
+    from mediaman.crypto import set_previous_secret_key
+
+    # Before anything reads a setting or checks a token: both fall back to it.
+    set_previous_secret_key(config.secret_key_previous)
+    if config.secret_key_previous:
+        logger.warning(
+            "MEDIAMAN_SECRET_KEY_PREVIOUS is set: links and settings made under the old "
+            "key are still accepted. Remove it once the rotation is done; see the install "
+            "guide."
+        )
+
     canary_ok = False
     try:
         from mediaman.core.audit import security_event
@@ -68,7 +83,14 @@ def bootstrap_crypto(app: FastAPI, config: Config) -> None:
             except sqlite3.DatabaseError:  # pragma: no cover — best-effort audit write; DB errors must not override the security verdict
                 logger.exception("aes.canary_failed audit write failed reason=%s", reason)
 
-        canary_ok = bool(is_canary_valid(db, config.secret_key, on_failure=_on_canary_failure))
+        canary_ok = bool(
+            is_canary_valid(
+                db,
+                config.secret_key,
+                previous_secret_key=config.secret_key_previous,
+                on_failure=_on_canary_failure,
+            )
+        )
     # cold-start: surface crypto/DB failures as canary_ok=False
     # so the operator UI can signal the mismatch without crashing the web server.
     # ImportError / ModuleNotFoundError are deliberately re-raised — a missing
