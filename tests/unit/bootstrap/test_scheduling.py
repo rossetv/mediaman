@@ -356,6 +356,7 @@ class TestBootstrapCryptoFailClosed:
 
         class _Cfg:
             secret_key = "0123456789abcdef" * 4
+            secret_key_previous = None
 
         bootstrap_crypto(app, _Cfg())
         assert app.state.canary_ok is False
@@ -388,6 +389,7 @@ class TestBootstrapCryptoFailClosed:
 
         class _Cfg:
             secret_key = "0123456789abcdef" * 4
+            secret_key_previous = None
 
         bootstrap_crypto(app, _Cfg())
         assert app.state.canary_ok is True, (

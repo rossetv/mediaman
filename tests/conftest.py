@@ -71,12 +71,18 @@ def _cheap_bcrypt(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_secret_key_file_from_the_shell(monkeypatch):
-    """A ``MEDIAMAN_SECRET_KEY_FILE`` exported in the developer's shell must not reach a test.
+def _no_secret_keys_from_the_shell(monkeypatch):
+    """A key file or old key exported in the developer's shell must not reach a test.
 
-    Tests that set ``MEDIAMAN_SECRET_KEY`` would otherwise fail on "both are set".
+    Tests that set ``MEDIAMAN_SECRET_KEY`` would otherwise fail on "both are set",
+    or load an old key they did not ask for.
     """
-    monkeypatch.delenv("MEDIAMAN_SECRET_KEY_FILE", raising=False)
+    for name in (
+        "MEDIAMAN_SECRET_KEY_FILE",
+        "MEDIAMAN_SECRET_KEY_PREVIOUS",
+        "MEDIAMAN_SECRET_KEY_PREVIOUS_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +110,21 @@ def _reset_rate_limiters():
     yield
     reset_all_limiters()
     clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_previous_secret_key():
+    """Start and end each test with no previous ``MEDIAMAN_SECRET_KEY`` accepted.
+
+    The previous key is process-wide (set once at startup), so one left by a
+    test, or by an app lifespan a test ran, would quietly widen what every
+    later test in the worker accepts.
+    """
+    from mediaman.crypto import set_previous_secret_key
+
+    set_previous_secret_key(None)
+    yield
+    set_previous_secret_key(None)
 
 
 def _fake_getaddrinfo(host, port, *args, **kwargs):
