@@ -501,23 +501,19 @@ def test_one_who_leaves_it_leaves_the_plays_person(tv, shared, amy, bob, person,
     assert (_place(conn, "amy"), _place(conn, "bob"), _place(conn, "cat")) == (300, 300, None)
 
 
-def test_one_who_leaves_it_leaves_those_away_from_the_tv_as_well(
-    tv, shared, amy, bob, person, conn
-):
+def test_one_who_leaves_a_play_keeps_the_ties_made_on_another(tv, shared, amy, bob, person, conn):
     cat = person("cat")
     tv.pair(cat)
+    _play(bob, shared)
+    _with(cat, shared, "cat")
+    _command(bob, shared, "stop")
     _play(amy, shared)
-    _with(amy, shared, "bob")
-    _with(amy, shared, "cat")
-    assert cat.delete(f"/api/tvs/{shared}").status_code == 200
-    assert _tv_of(bob, shared)["play"]["together"] == []
-    _with(bob, shared, "bob", on=False)
+    _with(bob, shared, "bob")
+    _with(cat, shared, "cat")
+    assert _with(bob, shared, "bob", on=False).status_code == 200
     _command(amy, shared, "stop")
-    # Cat is back, and her play of it is Amy's and not Bob's, who left it.
-    tv.pair(cat)
-    _play(cat, shared, position_s=0)
-    assert tv.poll()["play"]["together"] == ["amy"]
-    assert _tv_of(bob, shared)["play"]["joined"] is False
+    _play(bob, shared, position_s=0)
+    assert _tv_of(bob, shared)["play"]["together"] == ["cat"]
 
 
 def test_ending_it_for_one_who_does_not_watch_it_with_them_ends_nothing_of_theirs(
