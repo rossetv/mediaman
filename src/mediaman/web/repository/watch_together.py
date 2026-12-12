@@ -52,21 +52,19 @@ def add(
     title_key: str,
     now: datetime,
 ) -> bool:
-    """Have the person *person_id* watch the title with *username*, whose play it is, and with
-    everyone on the TV who watches it with them already. Whether that changed anything."""
+    """Have the person *person_id* watch the title with *username*, whose play it is. Whether that
+    changed anything.
+
+    Nobody else who watches it with *username* is tied to them: they may not be at the TV.
+    """
     with write_transaction(conn):
         me = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
         if me is None or me[0] == person_id:
             return False
-        group = [me[0], *(found for found, _ in partners_on_tv(conn, tv_id, username, title_key))]
-        done = conn.executemany(
+        done = conn.execute(
             "INSERT OR IGNORE INTO watch_together (title_key, user_id, with_id, created_at)"
             " VALUES (?, ?, ?, ?)",
-            [
-                (title_key, *_pair(person_id, member), _utc_iso(now))
-                for member in group
-                if member != person_id
-            ],
+            (title_key, *_pair(person_id, me[0]), _utc_iso(now)),
         )
         return done.rowcount > 0
 

@@ -459,9 +459,7 @@ def test_either_of_them_ends_it_and_what_was_saved_stays(tv, shared, amy, bob, c
     assert (_place(conn, "amy"), _place(conn, "bob")) == (400, 70)
 
 
-def test_three_watch_as_one_group_and_one_who_leaves_it_leaves_them_all(
-    tv, shared, amy, bob, person, conn
-):
+def test_one_who_joins_watches_with_the_plays_person_alone(tv, shared, amy, bob, person, conn):
     cat = person("cat")
     tv.pair(cat)
     _play(amy, shared)
@@ -470,13 +468,24 @@ def test_three_watch_as_one_group_and_one_who_leaves_it_leaves_them_all(
     assert _tv_of(amy, shared)["play"]["together"] == ["bob", "cat"]
     assert _tv_of(bob, shared)["play"]["together"] == ["cat"]
     _command(amy, shared, "stop")
-    # Bob's play of it is Cat's too, though it was Amy each of them joined.
+    # Cat joined Amy, not Bob, who may play it when she is not there.
     _play(bob, shared, position_s=0)
-    assert _tv_of(bob, shared)["play"]["together"] == ["amy", "cat"]
-    assert _with(cat, shared, "cat", on=False).status_code == 200
     assert _tv_of(bob, shared)["play"]["together"] == ["amy"]
     tv.poll("playing", 300, 300)
     _command(bob, shared, "stop")
+    assert (_place(conn, "amy"), _place(conn, "bob"), _place(conn, "cat")) == (300, 300, None)
+
+
+def test_one_who_leaves_it_leaves_the_plays_person(tv, shared, amy, bob, person, conn):
+    cat = person("cat")
+    tv.pair(cat)
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    _with(amy, shared, "cat")
+    assert _with(cat, shared, "cat", on=False).status_code == 200
+    assert _tv_of(amy, shared)["play"]["together"] == ["bob"]
+    tv.poll("playing", 300, 300)
+    _command(amy, shared, "stop")
     assert (_place(conn, "amy"), _place(conn, "bob"), _place(conn, "cat")) == (300, 300, None)
 
 
