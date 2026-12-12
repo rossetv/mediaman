@@ -29,7 +29,7 @@ classifiers = [
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi~=0.165",
-    "uvicorn[standard]~=0.54",
+    "uvicorn[standard]~=0.55",
     "jinja2~=3.1",
     "plexapi~=4.18",
     "requests~=2.34",
@@ -58,10 +58,10 @@ dev = [
     # under our filterwarnings=error that deprecation is a hard collection error,
     # so the TestClient needs httpx2 present. Test-only — the app uses httpx at
     # runtime (it is NOT in requirements.lock and never enters the prod image).
-    "httpx2~=2.16",
+    "httpx2~=2.18",
     "ruff~=0.17.6",
     "mypy~=2.4",
-    "coverage[toml]~=7.17",
+    "coverage[toml]~=7.18",
     "types-requests~=2.33",
     # freezegun is the canonical clock for tests that exercise time-dependent
     # behaviour (lockout windows, session idle expiry, "X days ago" formatters).

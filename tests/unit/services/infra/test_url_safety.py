@@ -205,6 +205,28 @@ class TestPublicHostnamesAllowed:
         assert not is_safe_outbound_url("http://radarr.example.com")
 
 
+class TestPlexDirectHostnames:
+    """Plex's https name for a LAN server resolves to that server's private address.
+
+    The install guide offers it as the Plex URL, so it must pass the guard and
+    be pinned to the address it resolved to, unless egress is strict.
+    """
+
+    URL = "https://192-168-1-10.0123456789abcdef0123456789abcdef.plex.direct:32400"
+
+    def test_allowed_and_pinned(self, fake_dns, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_STRICT_EGRESS", raising=False)
+        fake_dns(["192.168.1.10"])
+        safe, hostname, pinned = resolve_safe_outbound_url(self.URL)
+        assert safe
+        assert hostname == "192-168-1-10.0123456789abcdef0123456789abcdef.plex.direct"
+        assert pinned == ("192.168.1.10",)
+
+    def test_refused_under_strict_egress(self, fake_dns):
+        fake_dns(["192.168.1.10"])
+        assert not is_safe_outbound_url(self.URL, strict_egress=True)
+
+
 class TestUserinfoRejected:
     @pytest.mark.parametrize(
         "url",
