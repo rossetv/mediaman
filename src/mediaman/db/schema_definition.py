@@ -336,6 +336,17 @@ CREATE TABLE IF NOT EXISTS watch_together (
     CHECK (user_id < with_id)
 );
 CREATE INDEX IF NOT EXISTS idx_watch_together_with ON watch_together(with_id);
+-- On tv_people, so that every way a person is unpaired ends the ties they no longer share a TV for,
+-- and none comes back with a TV paired later.
+CREATE TRIGGER IF NOT EXISTS watch_together_unpaired
+AFTER DELETE ON tv_people
+BEGIN
+    DELETE FROM watch_together WHERE OLD.user_id IN (user_id, with_id)
+        AND NOT EXISTS (SELECT 1 FROM tv_people mine
+            JOIN tv_people theirs ON theirs.tv_id = mine.tv_id
+            WHERE mine.user_id = watch_together.user_id
+            AND theirs.user_id = watch_together.with_id);
+END;
 
 -- What TMDB says of each library title: media_items has only its ids. id_type is "movie" or
 -- "tv" (TMDB ids) or "tvdb" (a show known by that id alone); details is NULL when TMDB has no
