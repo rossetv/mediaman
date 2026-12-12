@@ -362,7 +362,9 @@ To change the key, for example because someone else may have seen `.env`, keep t
 
 5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, download links 14 days, and Keep links a day past the deletion. If your grace period is longer than 180 days, wait that long and a day.
 
-Until you remove it, the old key still makes links that mediaman accepts. If it leaked, do step 5 straight after step 4: links in emails already sent then stop working. Backups made before still open with the old key, so if one of them leaked too, also change the tokens and keys you entered in Settings, at each service.
+If you forget, the old key stops opening links on its own 181 days after mediaman first started with it, and the log asks you to remove it. What you entered in Settings still reads with it after that, so you are never locked out of Settings.
+
+Until then, the old key still makes links that mediaman accepts. If it leaked, do step 5 straight after step 4: links in emails already sent then stop working. Backups made before still open with the old key, so if one of them leaked too, also change the tokens and keys you entered in Settings, at each service.
 
 ### Change a key kept in a file
 

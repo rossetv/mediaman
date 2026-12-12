@@ -4,7 +4,9 @@ Owns the second step of startup. After the DB is open, validate the
 ``MEDIAMAN_SECRET_KEY`` against the persisted canary so a key mismatch
 refuses to spawn background jobs that would silently fail. A canary still
 under ``MEDIAMAN_SECRET_KEY_PREVIOUS`` passes with a warning to run
-``mediaman-rotate-key``, since every setting still reads through it. The canary
+``mediaman-rotate-key``, since every setting still reads through it. Tokens
+signed with the previous key are accepted for 181 days from the first startup
+that saw it, recorded in the ``settings`` table by a hash of that key. The canary
 verdict is stashed on ``app.state.canary_ok``; downstream
 mediaman.bootstrap.scan_jobs.bootstrap_scheduling reads the flag
 and refuses to start the scheduler when it is false.
@@ -15,9 +17,15 @@ and re-enter the secret when a mismatch is detected.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import sqlite3
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
+
+from mediaman.core.time import now_iso, now_utc, parse_iso_strict_utc
+from mediaman.crypto._keyring import KEEP_PREVIOUS_DAYS
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -25,6 +33,8 @@ if TYPE_CHECKING:
     from mediaman.config import Config
 
 logger = logging.getLogger(__name__)
+
+PREVIOUS_SEEN_KEY = "secret_key_previous_seen"
 
 
 def bootstrap_crypto(app: FastAPI, config: Config) -> None:
@@ -49,13 +59,27 @@ def bootstrap_crypto(app: FastAPI, config: Config) -> None:
     from mediaman.crypto import set_previous_secret_key
 
     # Before anything reads a setting or checks a token: both fall back to it.
-    set_previous_secret_key(config.secret_key_previous)
-    if config.secret_key_previous:
-        logger.warning(
-            "MEDIAMAN_SECRET_KEY_PREVIOUS is set: links and settings made under the old "
-            "key are still accepted. Remove it once the rotation is done; see the install "
-            "guide."
-        )
+    previous = config.secret_key_previous
+    if not previous:
+        set_previous_secret_key(None)
+    else:
+        tokens_until = _previous_key_tokens_until(app.state.db, previous)
+        set_previous_secret_key(previous, tokens_until=tokens_until.timestamp())
+        if now_utc() >= tokens_until:
+            logger.warning(
+                "MEDIAMAN_SECRET_KEY_PREVIOUS has been set for over %d days, so links made "
+                "with the old key are no longer accepted; settings still read through it. "
+                "Remove MEDIAMAN_SECRET_KEY_PREVIOUS (or MEDIAMAN_SECRET_KEY_PREVIOUS_FILE) "
+                "and restart mediaman; see the install guide.",
+                KEEP_PREVIOUS_DAYS,
+            )
+        else:
+            logger.warning(
+                "MEDIAMAN_SECRET_KEY_PREVIOUS is set: links and settings made under the old "
+                "key are still accepted, links until %s. Remove it once the rotation is "
+                "done; see the install guide.",
+                tokens_until.date().isoformat(),
+            )
 
     canary_ok = False
     try:
@@ -101,6 +125,41 @@ def bootstrap_crypto(app: FastAPI, config: Config) -> None:
         logger.exception("AES canary check failed unexpectedly")
         canary_ok = False
     app.state.canary_ok = canary_ok
+
+
+def _previous_key_tokens_until(conn: sqlite3.Connection, previous: str) -> datetime:
+    """Return when tokens signed with *previous* stop being accepted.
+
+    That is KEEP_PREVIOUS_DAYS after the first startup that saw *previous*. The
+    moment is stored under a hash of the key, so a different previous key starts
+    a new window.
+    """
+    fingerprint = hashlib.sha256(b"mediaman-previous-key\0" + previous.encode()).hexdigest()
+    window = timedelta(days=KEEP_PREVIOUS_DAYS)
+    try:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (PREVIOUS_SEEN_KEY,)
+        ).fetchone()
+        if row is not None:
+            try:
+                seen = json.loads(row[0])
+                if seen["fingerprint"] == fingerprint:
+                    first_seen = parse_iso_strict_utc(seen["first_seen"])
+                    if first_seen is not None:
+                        return first_seen + window
+            except (ValueError, TypeError, KeyError):
+                pass
+        now = now_iso()
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+            "encrypted = 0, updated_at = excluded.updated_at",
+            (PREVIOUS_SEEN_KEY, json.dumps({"fingerprint": fingerprint, "first_seen": now}), now),
+        )
+        conn.commit()
+    except sqlite3.Error:
+        logger.exception("could not record when MEDIAMAN_SECRET_KEY_PREVIOUS was first seen")
+    return now_utc() + window
 
 
 __all__ = ["bootstrap_crypto"]

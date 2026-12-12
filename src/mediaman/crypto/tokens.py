@@ -7,7 +7,8 @@ Each token type derives a per-purpose sub-key via
 Tokens are signed with the current key only. While a key is rotated they are
 checked against the current key and ``MEDIAMAN_SECRET_KEY_PREVIOUS`` (see
 mediaman.crypto._keyring), so links mailed before the rotation keep working
-until the operator removes the previous key.
+until the operator removes the previous key, or at most 181 days after mediaman
+first saw it.
 
 Each public ``generate_*`` / ``validate_*`` function wraps the private
 ``_encode_signed`` / ``_validate_signed`` primitives with a fixed
@@ -40,7 +41,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import NotRequired, TypedDict, cast
 
-from ._keyring import previous_secret_key
+from ._keyring import previous_token_key
 
 logger = logging.getLogger(__name__)
 
@@ -336,7 +337,7 @@ def _signed_by_an_accepted_key(sig: bytes, secret_key: str, purpose: bytes, payl
     does not say which key, if either, signed the token.
     """
     matched = hmac.compare_digest(sig, _sign(secret_key, purpose, payload))
-    previous = previous_secret_key()
+    previous = previous_token_key()
     if previous is not None:
         matched |= hmac.compare_digest(sig, _sign(previous, purpose, payload))
     return matched
@@ -389,7 +390,7 @@ def rebuild_keep_token(
     and then, while a key is rotated, the previous key; the one whose hash equals
     *token_hash* is returned, or ``None`` when none matches. A token minted under the
     previous key is returned as it was mailed, and validate_keep_token accepts it
-    until the previous key is removed.
+    while it accepts the previous key.
     """
     if not token_hash:
         return None
@@ -399,7 +400,7 @@ def rebuild_keep_token(
             int((scheduled_at + _KEEP_TOKEN_MIN_TTL).timestamp()),
         )
     )
-    previous = previous_secret_key()
+    previous = previous_token_key()
     keys = (secret_key,) if previous is None else (secret_key, previous)
     for key in keys:
         for expires_at in candidates:
