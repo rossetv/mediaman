@@ -674,16 +674,72 @@ def test_the_titles_a_person_shares_name_only_those_they_share_a_tv_with(
     assert together.shared_titles(conn, "bob") == {}
 
 
-def test_those_who_watch_together_do_so_again_once_paired_with_one_tv_again(
-    app, tv, shared, amy, bob, conn
+def _ties(conn):
+    return conn.execute("SELECT count(*) FROM watch_together").fetchone()[0]
+
+
+def test_one_who_leaves_the_tv_watches_with_nobody_there_and_not_again_once_back(
+    tv, shared, amy, bob, conn
 ):
     _play(amy, shared, "503")
     _with(amy, shared, "bob")
     _command(amy, shared, "stop")
     assert bob.delete(f"/api/tvs/{shared}").status_code == 200
+    assert _ties(conn) == 0
     tv.pair(bob)
     _play(amy, shared, "503", position_s=0)
-    assert _tv_of(amy, shared)["play"]["together"] == ["bob"]
+    assert _tv_of(amy, shared)["play"]["together"] == []
+
+
+def test_one_who_leaves_a_tv_still_watches_with_whoever_shares_another_with_them(
+    app, tv, shared, amy, bob, person, conn
+):
+    cat = person("cat")
+    tv.pair(cat)
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    _with(amy, shared, "cat")
+    other = Tv(app)
+    other.pair(amy, name="Bedroom")
+    other.pair(bob)
+    assert amy.delete(f"/api/tvs/{shared}").status_code == 200
+    ids = dict(conn.execute("SELECT username, id FROM admin_users").fetchall())
+    rows = conn.execute("SELECT user_id, with_id FROM watch_together").fetchall()
+    assert [tuple(row) for row in rows] == [(ids["amy"], ids["bob"])]
+
+
+def test_a_tv_unpaired_for_everyone_ends_the_ties_of_those_who_share_no_other(
+    app, tv, shared, amy, bob, person, conn
+):
+    cat = person("cat")
+    tv.pair(cat)
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    _with(amy, shared, "cat")
+    other = Tv(app)
+    other.pair(amy, name="Bedroom")
+    other.pair(cat)
+    assert tv.post("unpair").status_code == 200
+    rows = conn.execute("SELECT with_id FROM watch_together").fetchall()
+    assert [row[0] for row in rows] == [
+        conn.execute("SELECT id FROM admin_users WHERE username = 'cat'").fetchone()[0]
+    ]
+
+
+def test_one_an_admin_unpairs_watches_with_nobody_there(tv, shared, amy, bob, person, conn):
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    root = person("root", role="admin")
+    assert root.delete(f"/api/tvs/{shared}/people/bob").status_code == 200
+    assert _ties(conn) == 0
+
+
+def test_one_whose_password_changes_watches_with_nobody(tv, shared, amy, bob, conn):
+    _play(amy, shared)
+    _with(amy, shared, "bob")
+    conn.execute("UPDATE admin_users SET must_change_password = 1 WHERE username = 'bob'")
+    conn.commit()
+    assert _ties(conn) == 0
 
 
 def test_a_person_who_is_deleted_watches_with_nobody(tv, shared, amy, bob, conn):
