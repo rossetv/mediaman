@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import (
     insert_kept_show,
     insert_media_item,
@@ -44,7 +45,7 @@ def authed_client(app):
     create_user(conn, "testadmin", "testpass123", enforce_policy=False)
     token = create_session(conn, "testadmin")
     client = TestClient(app)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     client.headers.update({"Origin": "http://testserver"})
     return client
 

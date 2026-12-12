@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.search import (
     _DOWNLOAD_ADMIN_LIMITER,
     _DOWNLOAD_IP_LIMITER,
@@ -47,7 +48,7 @@ def authed_client(app):
     create_user(app.state.db, "admin", "password123", enforce_policy=False)
     token = create_session(app.state.db, "admin")
     client = TestClient(app)
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     # CSRF middleware refuses cookie-authenticated unsafe
     # requests with no Origin/Referer; supply a same-origin Origin so
     # the rate-limit test reaches the limiter rather than the CSRF gate.

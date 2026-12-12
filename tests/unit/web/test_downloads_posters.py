@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
 
@@ -49,7 +50,7 @@ def test_tmdb_posters_are_loaded_through_mediaman_and_no_other_address_is_passed
     insert_admin_user(conn, username="person")
     app = app_factory(downloads_router, conn=conn)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "person"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
     built = deepcopy(_PAYLOAD)
     with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=built):
         answer = client.get("/api/downloads")
@@ -71,7 +72,7 @@ def test_the_downloads_api_tells_what_is_ready_of_a_recent_show(app_factory, con
     insert_admin_user(conn, username="person")
     app = app_factory(downloads_router, conn=conn)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "person"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
     recent = [{**_item(""), "readiness": ready} for ready in ("part", "unknown", "ready")]
     built = {**deepcopy(_PAYLOAD), "recent": recent}
     with (

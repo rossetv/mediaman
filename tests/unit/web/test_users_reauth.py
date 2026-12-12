@@ -21,6 +21,7 @@ from mediaman.web.auth.reauth import (
     has_recent_reauth,
 )
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_LIMITER,
     _REAUTH_LIMITER,
@@ -34,7 +35,7 @@ def _build(app_factory, authed_client, conn, *, with_reauth: bool = False):
     """Return ``(client, token)``. Reauth NOT granted by default — opt in."""
     app = app_factory(users_router, conn=conn)
     client = authed_client(app, conn, with_reauth=with_reauth)
-    token = client.cookies.get("session_token")
+    token = client.cookies.get(HOST_SESSION_COOKIE)
     return client, token
 
 
@@ -104,7 +105,7 @@ class TestReauthEndpoint:
         password = "пароль-\U0001f3ac-café-longer"
         create_user(conn, "zoë", password, enforce_policy=True)
         client = TestClient(app_factory(users_router, conn=conn))
-        client.cookies.set("session_token", create_session(conn, "zoë"))
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "zoë"))
 
         assert client.post("/api/auth/reauth", json={"password": password}).status_code == 200
 

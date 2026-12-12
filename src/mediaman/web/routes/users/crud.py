@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
@@ -32,6 +32,7 @@ from mediaman.web.auth.password_hash import (
 from mediaman.web.auth.password_policy import password_issues
 from mediaman.web.auth.reauth import has_recent_reauth
 from mediaman.web.auth.user_crud import find_username_by_user_id
+from mediaman.web.cookies import read_session_token
 from mediaman.web.models.users import CreateUserBody, UpdateEmailBody
 from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.responses import respond_err, respond_failure, respond_ok
@@ -146,7 +147,7 @@ def api_create_user(
     request: Request,
     body: _CreateUserBody,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Create a new user with the given role. Requires a recent reauth ticket, so a stolen
     session cookie cannot mint a permanent account that survives session rotation. The new
@@ -230,7 +231,7 @@ def api_delete_user(
     user_id: RowId,
     request: Request,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Delete an admin user (not yourself). Requires a recent reauth ticket, so a stolen
     session cookie alone cannot delete other admins.
@@ -287,7 +288,7 @@ def api_set_user_role(
     body: _UpdateRoleBody,
     request: Request,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Change another user's role. Requires a recent reauth ticket, like delete: a stolen
     session cookie alone must not promote an account to admin. Refuses to change your own
@@ -334,7 +335,7 @@ def api_set_my_email(
     body: UpdateEmailBody,
     request: Request,
     username: str = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Set or clear the signed-in user's notification email. Requires a recent reauth ticket, so
     a stolen session cookie alone cannot redirect download alerts to an attacker's inbox.
@@ -380,7 +381,7 @@ def api_set_user_email(
     body: UpdateEmailBody,
     request: Request,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Set or clear another user's notification email. Requires a recent reauth ticket, like a
     role change. A newsletter subscriber's address may be given, another user's never.
@@ -445,7 +446,7 @@ def api_unlock_user(
     user_id: RowId,
     request: Request,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Clear the lockout for an admin account.
 
@@ -513,7 +514,7 @@ def api_reset_password(
     user_id: RowId,
     request: Request,
     admin: str = Depends(get_current_admin),
-    session_token: str | None = Cookie(default=None),
+    session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Give another user a temporary password, shown once to the admin, which they must change
     at their next sign-in; every session of theirs ends. Requires a recent reauth ticket, so a

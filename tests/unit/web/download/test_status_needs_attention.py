@@ -14,6 +14,7 @@ from mediaman.crypto import generate_poll_token
 from mediaman.db import init_db, set_connection
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download import reset_download_caches
 from mediaman.web.routes.download import router as download_router
 
@@ -53,7 +54,7 @@ def app(db_path, secret_key):
 def test_an_admin_is_told_it_needs_attention_and_why(app, db_path):
     create_user(app.state.db, "admin", "password1234", enforce_policy=False)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(app.state.db, "admin"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(app.state.db, "admin"))
     data = client.get("/api/download/status?service=sonarr&tmdb_id=63726").json()
     assert (data["state"], data["state_label"]) == (
         "needs_attention",

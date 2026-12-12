@@ -26,6 +26,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 
 
@@ -97,7 +98,7 @@ class TestSafeMethodsBypass:
         """The session-cookie guard only applies to mutating methods; GET
         with a session cookie and a cross-origin Origin must still pass."""
         client = TestClient(_make_app())
-        client.cookies.set("session_token", "some-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-token")
         resp = client.get("/api/thing", headers={"Origin": "https://evil.example.com"})
         assert resp.status_code == 200
 
@@ -275,21 +276,21 @@ class TestMissingOriginBehaviour:
     def test_no_origin_with_session_cookie_rejected(self):
         """Session cookie present but no Origin/Referer must return 403."""
         client = TestClient(_make_app())
-        client.cookies.set("session_token", "some-session-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-session-token")
         resp = client.post("/api/thing")
         assert resp.status_code == 403
 
     def test_session_cookie_with_matching_origin_allowed(self):
         """Session cookie + correct Origin header → passes the CSRF check."""
         client = TestClient(_make_app())
-        client.cookies.set("session_token", "some-session-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-session-token")
         resp = client.post("/api/thing", headers={"Origin": "http://testserver"})
         assert resp.status_code == 200
 
     def test_session_cookie_with_mismatching_origin_rejected(self):
         """Session cookie + wrong Origin → must be rejected."""
         client = TestClient(_make_app())
-        client.cookies.set("session_token", "some-session-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-session-token")
         resp = client.post(
             "/api/thing",
             headers={"Origin": "https://attacker.example.com"},
@@ -384,7 +385,7 @@ class TestExemptRoutesAllowlist:
         """Exempt routes bypass the entire CSRF check, including the
         session-cookie + no-Origin guard."""
         client = TestClient(self._app_with_exempt_routes())
-        client.cookies.set("session_token", "some-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-token")
         resp = client.post("/keep/mytoken")
         assert resp.status_code == 200
 
@@ -432,7 +433,7 @@ class TestCSRFErrorResponseContent:
 
     def test_missing_origin_with_cookie_body_contains_csrf_sentinel(self):
         client = TestClient(_make_app())
-        client.cookies.set("session_token", "some-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-token")
         resp = client.post("/api/thing")
         assert resp.status_code == 403
         assert b"CSRF" in resp.content
@@ -470,7 +471,7 @@ class TestCsrfNoOriginWithCookie:
             return {"ok": True}
 
         client = TestClient(app)
-        client.cookies.set("session_token", "some-session-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-session-token")
         resp = client.post("/api/thing")
         assert resp.status_code == 403
         assert b"CSRF" in resp.content
@@ -487,7 +488,7 @@ class TestCsrfNoOriginWithCookie:
             return {"ok": True}
 
         client = TestClient(app)
-        client.cookies.set("session_token", "some-session-token")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-session-token")
         resp = client.post("/api/thing", headers={"Origin": "http://testserver"})
         assert resp.status_code == 200
 
@@ -503,7 +504,7 @@ class TestCsrfNoOriginWithCookie:
             return {"ok": True}
 
         client = TestClient(app)
-        client.cookies.set("session_token", "some-session")
+        client.cookies.set(HOST_SESSION_COOKIE, "some-session")
         resp = client.post("/keep/testtoken")
         assert resp.status_code == 200
 
@@ -628,7 +629,7 @@ class TestEmptyExpectedHostFailsClosed:
         session cookie present this must 403, not slip past on ``"" == ""``.
         """
         client = TestClient(_make_app(), base_url="http://testserver")
-        client.cookies.set("session_token", "tok")
+        client.cookies.set(HOST_SESSION_COOKIE, "tok")
         resp = client.post("/api/thing", headers={"Origin": "http://[::bad"})
         assert resp.status_code == 403
 
@@ -640,7 +641,7 @@ class TestEmptyExpectedHostFailsClosed:
         # Force the expected-host resolution to empty regardless of input.
         monkeypatch.setattr(csrf_mod, "_normalise_origin", lambda *a, **k: ("", ""))
         client = TestClient(_make_app(), base_url="http://testserver")
-        client.cookies.set("session_token", "tok")
+        client.cookies.set(HOST_SESSION_COOKIE, "tok")
         resp = client.post("/api/thing", headers={"Origin": "http://testserver"})
         assert resp.status_code == 403
 
@@ -666,14 +667,14 @@ class TestSchemeTighteningOnHttps:
         """Same host but http:// Origin against an https request carrying a
         session cookie is rejected (scheme downgrade)."""
         client = TestClient(_make_app(), base_url="https://testserver")
-        client.cookies.set("session_token", "tok")
+        client.cookies.set(HOST_SESSION_COOKIE, "tok")
         resp = client.post("/api/thing", headers={"Origin": "http://testserver"})
         assert resp.status_code == 403
 
     def test_https_origin_on_https_request_with_cookie_allowed(self):
         """Matching https:// Origin on an https request passes."""
         client = TestClient(_make_app(), base_url="https://testserver")
-        client.cookies.set("session_token", "tok")
+        client.cookies.set(HOST_SESSION_COOKIE, "tok")
         resp = client.post("/api/thing", headers={"Origin": "https://testserver"})
         assert resp.status_code == 200
 
@@ -683,7 +684,7 @@ class TestSchemeTighteningOnHttps:
         scheme) — the check stays host-only so an https Origin still
         matches and the deployment is not broken."""
         client = TestClient(_make_app(), base_url="http://testserver")
-        client.cookies.set("session_token", "tok")
+        client.cookies.set(HOST_SESSION_COOKIE, "tok")
         # Browser is actually on https and sends https Origin; request
         # resolves as http. Host matches → allowed (host-only).
         resp = client.post("/api/thing", headers={"Origin": "https://testserver"})

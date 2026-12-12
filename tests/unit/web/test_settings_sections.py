@@ -13,6 +13,7 @@ from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.rate_limit import limiters
 from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
@@ -142,7 +143,7 @@ _SENSITIVE = {"openai_api_key": "a-key"}
 
 
 def _unticketed_save(client, conn) -> tuple[int, str]:
-    revoke_reauth(conn, client.cookies["session_token"])
+    revoke_reauth(conn, client.cookies[HOST_SESSION_COOKIE])
     resp = client.put("/api/settings", json=_SENSITIVE)
     return resp.status_code, resp.json()["error"]
 
@@ -151,7 +152,7 @@ def test_a_save_that_asks_for_the_password_first_takes_one_try(client, conn, mon
     monkeypatch.setattr(SETTINGS_WRITE_LIMITER, "_max_attempts", 3)
     for _ in range(3):
         assert _unticketed_save(client, conn) == (403, "reauth_required")
-        grant_recent_reauth(conn, client.cookies["session_token"], "admin")
+        grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "admin")
         assert client.put("/api/settings", json=_SENSITIVE).status_code == 200
     # the saves themselves are still counted, and no ticket is asked for once they are used up
     assert client.put("/api/settings", json=_SENSITIVE).status_code == 429
@@ -175,12 +176,12 @@ def test_many_saves_without_a_password_check_shut_nobody_out_for_the_day(
         assert _unticketed_save(client, conn) == (403, "reauth_required")
     clock[0] += 60
     assert _unticketed_save(client, conn) == (403, "reauth_required")
-    grant_recent_reauth(conn, client.cookies["session_token"], "admin")
+    grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "admin")
     assert client.put("/api/settings", json=_SENSITIVE).status_code == 200
 
 
 def test_saves_with_a_refused_address_count(client, conn) -> None:
-    grant_recent_reauth(conn, client.cookies["session_token"], "admin")
+    grant_recent_reauth(conn, client.cookies[HOST_SESSION_COOKIE], "admin")
     body = {"json": {"sonarr_url": "http://169.254.169.254/"}}
     answers = [client.put("/api/settings", **body).status_code for _ in range(21)]
     assert answers == [400] * 20 + [429]

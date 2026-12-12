@@ -11,6 +11,7 @@ from mediaman.main import create_app
 from mediaman.services.rate_limit import reset_all_limiters
 from mediaman.services.tv import players
 from mediaman.services.tv.players import Choice, Play, Players
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
@@ -69,7 +70,7 @@ def test_a_password_change_ends_the_persons_film_and_says_so(admin, board, conn)
     assert changed.status_code == 200, changed.text
     assert (board.view(_KEY)["play"], board.view(_KEY)["last"]["stopped_by"]) == (None, "admin")
     (tv_id,) = conn.execute("SELECT id FROM tvs").fetchone()
-    admin.cookies.set("session_token", changed.cookies["session_token"])
+    admin.cookies.set(HOST_SESSION_COOKIE, changed.cookies[HOST_SESSION_COOKIE])
     gone = admin.get(f"/api/tvs/{tv_id}")
     assert (gone.status_code, gone.json()["reason"], gone.json()["stopped"]) == (
         410,
@@ -87,7 +88,7 @@ def test_removing_an_account_ends_its_film_as_stopped_by_the_admin(admin, board,
 
 def _unpaired_with_the_film(client, conn, token):
     (tv_id,) = conn.execute("SELECT id FROM tvs").fetchone()
-    client.cookies.set("session_token", token)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
     gone = client.get(f"/api/tvs/{tv_id}")
     return gone.status_code, gone.json().get("reason"), gone.json().get("stopped")
 
@@ -107,7 +108,7 @@ def test_a_weak_password_at_sign_in_ends_the_persons_film_and_the_tv_route_says_
     )
     assert signed_in.status_code == 302, signed_in.text
     assert (board.view(_KEY)["play"], board.view(_KEY)["last"]["stopped_by"]) == (None, "admin")
-    token = signed_in.cookies["session_token"]
+    token = signed_in.cookies[HOST_SESSION_COOKIE]
     assert _unpaired_with_the_film(client, conn, token) == (410, "account", "Film")
 
 
@@ -130,7 +131,7 @@ def test_after_a_weak_password_at_sign_in_the_phone_is_sent_to_change_it(
     )
     assert signed_in.status_code == 302, signed_in.text
     assert (board.view(_KEY)["play"], board.view(_KEY)["last"]["stopped_by"]) == (None, "admin")
-    phone.cookies.set("session_token", signed_in.cookies["session_token"])
+    phone.cookies.set(HOST_SESSION_COOKIE, signed_in.cookies[HOST_SESSION_COOKIE])
     (tv_id,) = conn.execute("SELECT id FROM tvs").fetchone()
     read = phone.get(f"/api/tvs/{tv_id}", follow_redirects=False)
     assert (read.status_code, read.headers["location"]) == (302, "/force-password-change")
@@ -161,5 +162,5 @@ def test_a_forced_password_change_ends_the_persons_film_and_unpairs_them(
     )
     assert changed.status_code == 302, changed.text
     assert (board.view(_KEY)["play"], board.view(_KEY)["last"]["stopped_by"]) == (None, "admin")
-    token = changed.cookies["session_token"]
+    token = changed.cookies[HOST_SESSION_COOKIE]
     assert _unpaired_with_the_film(client, conn, token) == (410, "account", "Film")

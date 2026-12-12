@@ -20,6 +20,7 @@ from mediaman.services.openai.recommendations import prompts, user_picks
 from mediaman.services.openai.recommendations.reasons import SHARED_WHY
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import ratings
 from mediaman.web.repository.recommended import group_into_batches
 from mediaman.web.routes import recommended
@@ -76,7 +77,7 @@ def people(app_factory, conn, db_path):
         )
         conn.commit()
         clients[name] = TestClient(app)
-        clients[name].cookies.set("session_token", create_session(conn, name))
+        clients[name].cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
     return clients
 
 

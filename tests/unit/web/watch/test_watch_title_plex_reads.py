@@ -11,6 +11,7 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.media_meta.plex_watch import PlexWatch
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import catalog_api, pages
 from tests.unit.web.watch.test_watch_pages import (  # noqa: F401
     NOW,
@@ -76,7 +77,7 @@ def test_a_show_reads_the_season_it_opens_on_once(app_factory, conn, library, pl
     _play(conn, "aoife", "521", position=3000, duration=3000, item="502", show="500")
     app = app_factory(catalog_api.router, conn=conn)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     body = client.get("/api/watch/title/show-500").json()
 
@@ -88,7 +89,7 @@ def test_a_show_reads_the_season_it_opens_on_once(app_factory, conn, library, pl
 def test_the_last_seasons_tab_reads_its_episodes_once(app_factory, conn, library, plex_http):  # noqa: F811
     app = app_factory(catalog_api.router, conn=conn)
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "aoife"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     body = client.get("/api/watch/title/show-500/season/2").json()
 

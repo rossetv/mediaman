@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from mediaman.db import init_db, set_connection
 from mediaman.web.auth.password_hash import create_user, set_must_change_password
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 
 
@@ -30,7 +31,7 @@ def client(db_path, monkeypatch):
         return {"ok": True}
 
     c = TestClient(app)
-    c.cookies.set("session_token", create_session(conn, "alice"))
+    c.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "alice"))
     return c
 
 

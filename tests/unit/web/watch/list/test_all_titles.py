@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import library_query
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes.watch import all_titles, library_row_api, pages
@@ -79,7 +80,7 @@ def viewer(app_factory, conn):
     tick_library(conn)
     insert_admin_user(conn, username="ivo", role="viewer")
     client = TestClient(app_factory(library_row_api.router, pages.router, conn=conn))
-    client.cookies.set("session_token", create_session(conn, "ivo"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "ivo"))
     return client
 
 
@@ -263,7 +264,7 @@ def test_a_viewer_s_link_to_an_admin_s_filter_and_order_shows_the_usual_one(
     monkeypatch.setattr(pages, "plex_is_configured", lambda _conn: True)
     app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "ivo"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "ivo"))
 
     ctx = client.get("/?all=library&type=stale&sort=size").json()
 
@@ -329,7 +330,7 @@ def test_the_all_titles_page_reads_what_a_person_has_seen_once(
     monkeypatch.setattr(pages, "plex_is_configured", lambda _conn: True)
     app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
     client = TestClient(app)
-    client.cookies.set("session_token", create_session(conn, "ivo"))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "ivo"))
     reads = {"shows": 0, "films": 0}
     real_shows, real_films = pages.lib.show_seen, pages.seen_titles.seen_films
 

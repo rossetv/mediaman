@@ -36,6 +36,7 @@ from mediaman.web.auth.middleware import (
     is_admin,
     resolve_page_session,
 )
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 
 def _make_mock_request(
@@ -50,7 +51,7 @@ def _make_mock_request(
     populated; everything else is left as a ``MagicMock`` default.
     """
     req = MagicMock()
-    req.cookies = {"session_token": session_token} if session_token else {}
+    req.cookies = {HOST_SESSION_COOKIE: session_token} if session_token else {}
     req.headers = {}
     if user_agent is not None:
         req.headers["user-agent"] = user_agent
@@ -78,7 +79,7 @@ def _real_request(
     deterministic.
     """
     req = MagicMock()
-    req.cookies = {"session_token": session_token} if session_token else {}
+    req.cookies = {HOST_SESSION_COOKIE: session_token} if session_token else {}
     req.headers.get = lambda key, default=None: user_agent if key == "user-agent" else default
     req.client.host = client_ip
     return req
@@ -170,7 +171,7 @@ class TestGetCurrentAdmin:
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=False)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         return app, client, token
 
     def test_valid_session_returns_username(self, conn):
@@ -191,7 +192,7 @@ class TestGetCurrentAdmin:
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=False)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.get("/who")
         assert resp.status_code == 200
         assert resp.json()["username"] == "admin"
@@ -226,7 +227,7 @@ class TestGetCurrentAdmin:
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=False)
-        client.cookies.set("session_token", "a" * 64)
+        client.cookies.set(HOST_SESSION_COOKIE, "a" * 64)
         resp = client.get("/who")
         assert resp.status_code == 401
 
@@ -272,7 +273,7 @@ class TestGetOptionalAdmin:
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", token)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
         resp = client.get("/who")
         assert resp.status_code == 200
         assert resp.json()["username"] == "admin"
@@ -308,7 +309,7 @@ class TestGetOptionalAdmin:
             return {"username": username}
 
         client = TestClient(app, raise_server_exceptions=True)
-        client.cookies.set("session_token", "b" * 64)
+        client.cookies.set(HOST_SESSION_COOKIE, "b" * 64)
         resp = client.get("/who")
         assert resp.status_code == 200
         assert resp.json()["username"] is None
