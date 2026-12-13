@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 import mediaman
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.dashboard import _data as dashboard_data
 from mediaman.web.routes.watch import pages
 from tests.helpers.factories import insert_admin_user, insert_suggestion
 
@@ -92,9 +93,11 @@ def test_picks_are_not_embedded_in_the_page_so_their_text_never_reaches_the_mark
 
 
 def test_an_admin_s_page_comes_with_its_storage_meter_drawn_and_a_viewer_s_with_none(
-    app_factory, conn, monkeypatch
+    app_factory, conn, monkeypatch, tmp_path
 ):
     monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
+    # No media folder, whatever the machine running this has at the default path.
+    monkeypatch.setattr(dashboard_data, "_get_media_path", lambda: str(tmp_path / "none"))
     insert_admin_user(conn, username="admin", role="admin")
     insert_admin_user(conn, username="viewer", role="viewer")
     conn.commit()
