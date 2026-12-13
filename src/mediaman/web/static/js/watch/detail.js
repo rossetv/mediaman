@@ -4692,23 +4692,27 @@
     panel.appendChild(rows);
   }
 
-  /* The season that leaves fades over the one that comes. It is never taken off the page
-     before: what is easing in it would start over. */
+  /* The season that leaves fades out over the one that comes, which eases in once it has gone
+     (--ttl-after). It is never taken off the page before: what is easing in it would start over. */
   function crossfade(old, fresh) {
     var last = old.parentNode.querySelector('.ttl__season.is-gone');
     if (last) last.remove();
     old.before(fresh);
     fitTexts(fresh);
-    fresh.classList.add('is-arriving');
     if (!old.animate || core.reduceMotion()) {
+      fresh.classList.add('is-arriving');
       old.remove();
       return;
     }
+    var out = core.tokenMs('--dur-fast', 150);
+    // Eased out, the old is all but gone two thirds of the way through.
+    fresh.style.setProperty('--ttl-after', Math.round(out * 2 / 3) + 'ms');
+    fresh.classList.add('is-arriving');
     old.style.top = fresh.offsetTop + 'px';
     old.classList.add('is-gone');
     old.setAttribute('aria-hidden', 'true');
     old.inert = true;
-    var fade = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: core.tokenMs('--dur', 200), fill: 'forwards' });
+    var fade = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: out, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
     fade.onfinish = fade.oncancel = function () { old.remove(); };
   }
 
