@@ -1180,10 +1180,12 @@ def watch_shell(
         payload_for(conn, request.app.state.config.secret_key, username, answer) if answer else None
     )
     # An old answer is said by its age in the list; nothing failed unless the answer says so.
-    # The scripted row keeps the outage: it says so until its first poll.
     listed = downloading
     if answer is not None and downloading and downloading_as_of and not answer.strip.outage:
         listed = downloading | {"outage": ""}
+    # The scripted row starts only from a fresh answer: an old one is old because nobody asked
+    # lately, and would open the row on titles long gone, then shut it at the first poll.
+    seeded = None if downloading_as_of else downloading
     library_total = sum(count_titles(conn).values()) if is_admin else len(titles)
     downloads_on = can_download(conn, request.app.state.config.secret_key)
     return _render(
@@ -1203,7 +1205,7 @@ def watch_shell(
             "picks_on": picks_on,
             "asked_waiting": set_up and asked_waiting,
             # How many cards the Downloading row opens with, so their room is kept from the start.
-            "downloading_held": sum(i["mine"] for i in downloading["items"]) if downloading else 0,
+            "downloading_held": sum(i["mine"] for i in seeded["items"]) if seeded else 0,
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
             "downloading": listed,
@@ -1225,7 +1227,7 @@ def watch_shell(
                 if grid
                 else None,
                 "settings_tmdb_href": "/settings#setg-integrations" if is_admin else None,
-                "downloading": downloading,
+                "downloading": seeded,
                 "taste": _search_taste(conn, username, now),
             },
         },
