@@ -21,7 +21,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.e2e.watch import library as lib
+
+# For a test that judges single animation frames in real time.
+steady_frames = pytest.mark.skipif(
+    bool(os.environ.get("CI")),
+    reason="a shared runner draws frames too unevenly to judge them one by one",
+)
 
 # Name: (width, height). The TV is a desktop-sized screen seen from the sofa.
 VIEWPORTS = {
