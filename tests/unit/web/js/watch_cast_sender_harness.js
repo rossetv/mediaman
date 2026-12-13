@@ -434,7 +434,7 @@ const scenarios = {
         page.posts.length = 0;
         const before = Object.keys(w.storage).length;
         const local = { removeItem: (k) => { delete w.storage[k]; } };
-        const document = { getElementById: (id) => (id === 'tv-remote' && signedIn ? {} : null) };
+        const document = { querySelector: (sel) => (sel === '.login-page[data-signed-in]' && signedIn ? {} : null) };
         vm.runInNewContext(fs.readFileSync(path.join(JS, 'signed-out.js'), 'utf8'), { window: { document, location: { search }, sessionStorage: local, localStorage: local } });
         if (Object.keys(w.storage).length !== before) page.listeners.storage({ key: RECORD, newValue: null });
         const posts = places(page);

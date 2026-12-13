@@ -1,6 +1,6 @@
 """Origin/Referer-based CSRF defence for state-changing requests.
 
-Belt-and-braces on top of ``SameSite=Strict`` session cookies — covers
+Belt-and-braces on top of ``SameSite=Lax`` session cookies — covers
 legacy browsers, in-app webviews, and anything that might ship cookies
 without honouring the SameSite attribute. See
 `CSRFOriginMiddleware` for the full rationale.
@@ -43,8 +43,8 @@ _CSRF_PROTECTED_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE", "TRACE", 
 # ``/download/abc/extra`` even if those happen to share the prefix.
 _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # POST /download/{token} — public download submit.  Authorised by
-    # an HMAC-signed download token in the URL; SameSite=Strict cookies
-    # would block legitimate clickthroughs from webmail.
+    # an HMAC-signed download token in the URL; a browser sends no session
+    # cookie with a form posted from webmail.
     ("POST", re.compile(r"^/download/[^/]+$")),
     # POST /keep/{token} — public snooze for scheduled deletions.
     # Authorised by an HMAC-signed keep token in the URL.
@@ -137,7 +137,7 @@ def _normalise_origin(value: str, default_scheme: str | None = None) -> tuple[st
 class CSRFOriginMiddleware(AnswerFirstMiddleware):
     """Reject state-changing requests whose Origin/Referer mismatches the host.
 
-    Belt-and-braces defence on top of ``SameSite=Strict`` session
+    Belt-and-braces defence on top of ``SameSite=Lax`` session
     cookies. SameSite covers modern browsers; Origin checks cover
     legacy browsers, in-app webviews, and anything that might ship
     cookies without honouring the SameSite attribute.

@@ -102,10 +102,12 @@ class TestSetSessionCookie:
         assert "domain" not in attrs
 
     @pytest.mark.parametrize("secure", [True, False])
-    def test_cookie_is_httponly_samesite_strict_for_24_hours(self, secure):
+    def test_cookie_is_httponly_samesite_lax_for_24_hours(self, secure):
+        """Lax, not Strict: a Strict cookie is left out of a page opened from a link outside
+        the site, which would show the person signed in the sign-in page."""
         _, _, attrs = self._set(secure=secure)
         assert "httponly" in attrs
-        assert attrs["samesite"].lower() == "strict"
+        assert attrs["samesite"].lower() == "lax"
         assert attrs["max-age"] == "86400"
 
 

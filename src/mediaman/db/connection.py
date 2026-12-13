@@ -151,6 +151,7 @@ _ADDED_COLUMNS = (
     ("admin_sessions", "device_label", "TEXT"),
     ("admin_sessions", "public_id", "TEXT"),
     ("admin_sessions", "remembered", "INTEGER NOT NULL DEFAULT 0"),
+    ("admin_sessions", "lax_cookie", "INTEGER NOT NULL DEFAULT 0"),
     ("audit_log", "actor_id", "INTEGER"),
     ("arr_import_retries", "tried_at", "TEXT"),
     ("arr_import_retries", "tried_episodes", "TEXT"),

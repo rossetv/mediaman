@@ -200,7 +200,9 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     -- Names the session to its owner without its token; random, never derived from it.
     public_id TEXT,
     -- 1 when its owner ticked Keep me signed in: a longer life, and no tie to the network.
-    remembered INTEGER NOT NULL DEFAULT 0
+    remembered INTEGER NOT NULL DEFAULT 0,
+    -- 0 for a session whose cookie was issued SameSite=Strict, which its browser still holds.
+    lax_cookie INTEGER NOT NULL DEFAULT 0
 );
 
 -- The TVs to play on. A page is a TV's browser its owner paired with a code; it holds the token

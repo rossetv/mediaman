@@ -21,7 +21,7 @@ from mediaman.services.rate_limit import (
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.known_device import known_device, set_known_device
-from mediaman.web.auth.middleware import LANDING_PATH
+from mediaman.web.auth.middleware import LANDING_PATH, get_optional_user_from_token
 from mediaman.web.auth.password_hash import (
     account_name,
     authenticate,
@@ -90,7 +90,16 @@ def _ua_hash(user_agent: str) -> str:
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, out: str = Query(default="")) -> HTMLResponse:
+def login_page(
+    request: Request,
+    out: str = Query(default=""),
+    next_page: str = Query(default="", alias="next"),
+) -> Response:
+    # Whoever is signed in already goes on to the page they asked for. Not when the address
+    # says why they are here: a page sends its person here when a call of its own is refused,
+    # and sending them back to it would go round for ever.
+    if not out and get_optional_user_from_token(read_session_token(request), request=request):
+        return RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
     templates = cast(Jinja2Templates, request.app.state.templates)
     return templates.TemplateResponse(
         request,

@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% import "_password.html" as pw %}
+{# The remote and Play on belong to the app: here they would sit over a form that asks who is there. #}
+{% set signed_out_page = true %}
 
 {% block title %}Sign in · mediaman{% endblock %}
 
@@ -7,7 +9,7 @@
 
 {% block content %}
 {# is-entering: the card settles as the page opens; after a refusal it stands where it was and login.js makes room for the line. #}
-<div class="login-page login-page--signin{% if not error %} is-entering{% endif %}{% if signed_out %} is-out{% endif %}">
+<div class="login-page login-page--signin{% if not error %} is-entering{% endif %}{% if signed_out %} is-out{% endif %}"{% if request is defined and request.state and request.state.username is defined %} data-signed-in{% endif %}>
   {# The lights, which Watch draws the same way, so the two pages meet on one frame. #}
   <div class="mm-sky" aria-hidden="true"><i></i><i></i></div>
   <div class="login-card">

@@ -934,7 +934,7 @@ class TestCSRFHostOnly:
     and sets ``Origin: https://...``.  The cross-scheme attack the
     harden was guarding against is already closed by ``Secure`` cookie
     flag (browser refuses to send the cookie over HTTP) and
-    ``SameSite=Strict`` on the session cookie.
+    ``SameSite=Lax`` on the session cookie.
     """
 
     def test_cross_scheme_same_host_accepted(self):
