@@ -1247,12 +1247,14 @@ def _title_of_fields(
         )
     if library_ref is None and can_download(conn, secret)["movie" if kind == "movie" else "show"]:
         state, pct = arr.state(kind, tmdb_id)
-        # Radarr counts as downloading what waits its turn; the way back says it is queued.
-        if (
-            kind == "movie"
-            and state == "downloading"
-            and tmdb_id in arr.caches.get("radarr_queue_waiting", ())
-        ):
+        # Radarr and Sonarr count as downloading what waits its turn. Any title whose queue
+        # entries all wait reads queued, as the Downloads page says, with or without an eviction.
+        waiting: set[int] = (
+            arr.caches.get("radarr_queue_waiting", set())
+            if kind == "movie"
+            else arr.caches.get("sonarr_queue_waiting", set())
+        )
+        if state == "downloading" and tmdb_id in waiting:
             state = "queued"
         if (out["evicted"] or out["evicted_seasons"]) and state in (
             ACTION_IN_LIBRARY,
@@ -1836,10 +1838,13 @@ def _last_watched_by(
     if aside is not None and (last is None or later(aside[0], last[0]) == aside[0]):
         last = (aside[0], aside[1])
         place = aside[2] if aside[1] == username else None
+    when = last[0] if last else None
+    # Who watched in a Plex app is not known: a date only Plex has is nobody's in particular.
+    ours = bool(last and last[1] == username and later(when, plex_last) == when)
     return {
-        "last_watched": later(last[0] if last else None, plex_last),
-        "last_watched_by_you": bool(last and last[1] == username),
-        "last_watched_place": None if place is None else int(place),
+        "last_watched": later(when, plex_last),
+        "last_watched_by_you": ours,
+        "last_watched_place": int(place) if ours and place is not None else None,
     }
 
 
