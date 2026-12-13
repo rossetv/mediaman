@@ -228,6 +228,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 }
 .space-pane.is-on { opacity: 1; pointer-events: auto; transform: none; transition-property: opacity, transform, bottom; transition-duration: var(--dur-fast), var(--dur), var(--dur); transition-timing-function: var(--ease-out); }
 .space__panes.is-swap .space-pane.is-on { transition-delay: calc(var(--dur-fast) * .6); }
+/* Room for a toast is made in one step, so none of it is ever over a row. */
+.space__panes.is-room .space-pane { transition-property: opacity, transform; }
 /* While more is below, what is at the foot fades out into the glass; at the end it does not. */
 @property --space-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @supports (animation-timeline: scroll()) {
@@ -250,6 +252,12 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space__rule[data-rule="off"] .space__rule-dot { background: var(--t4); }
 .space__rule[data-rule="stopped"] .space__rule-dot { background: var(--danger); }
 .space__settings { flex: none; }
+/* Under a toast that stands over it the foot's words and button fade, so none of them reads through
+   it or shows half beside it, and come back once it has gone. */
+.space__foot > * { transition: opacity var(--dur-fast) var(--ease-out), visibility 0s; }
+.space__foot > .btn { transition: var(--btn-moves), opacity var(--dur-fast) var(--ease-out), visibility 0s; }
+.space__foot.is-covered > * { opacity: 0; visibility: hidden; transition: opacity var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast); }
+.space__foot.is-covered > .btn { transition: var(--btn-moves), opacity var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast); }
 
 /* A focus target that is not a control: an empty list, when the last row goes. */
 .space-pane :is(.space-empty, .space-list-head__title):focus { outline: none; }
@@ -766,11 +774,29 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 @media (min-width: 700px) and (max-width: 1099.98px) {
   html.has-space body .ui-toast-host { right: calc(max(12px, env(safe-area-inset-right, 0px)) + 20px); bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 84px); }
 }
-@media (min-width: 700px) and (max-width: 1099.98px) and (max-height: 500px) {
-  html.has-space body .ui-toast-host { bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 74px); }
-}
 @media (max-width: 699.98px) {
   html.has-space body .ui-toast-host { bottom: calc(env(safe-area-inset-bottom, 0px) + 78px); }
+}
+/* A screen too short to give up any of the list: the toast stands over the whole of the panel's
+   foot for its stay, so no half of a word of it shows beside, and the foot is whole again once it
+   has gone. */
+@media (min-width: 700px) and (max-width: 1099.98px) and (max-height: 500px) {
+  html.has-space body .ui-toast-host {
+    left: calc(100vw - max(12px, env(safe-area-inset-right, 0px)) - min(520px, calc(100vw - 24px)) + 8px);
+    right: calc(max(12px, env(safe-area-inset-right, 0px)) + 8px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 6px);
+    max-width: none;
+    align-items: stretch;
+  }
+}
+@media (max-width: 699.98px) and (max-height: 500px) {
+  html.has-space body .ui-toast-host {
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+    max-width: none;
+    align-items: stretch;
+  }
 }
 /* A small text link is 44px tall to a finger, without growing. */
 @media (pointer: coarse) {
@@ -799,6 +825,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-layer { transition: opacity var(--dur) linear; }
   .space-layer.is-off { transform: none; }
   .ui-toast-host .ui-toast { transform: none !important; }
+  .space__foot > *, .space__foot > .btn, .space__foot.is-covered > *, .space__foot.is-covered > .btn { transition: none; }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
   .space-meter:hover .space-meter__bar,
