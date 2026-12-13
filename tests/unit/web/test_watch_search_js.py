@@ -416,6 +416,22 @@ def test_a_typed_search_the_library_has_nothing_for_never_shows_a_heading_over_n
     ]
 
 
+def test_a_typed_search_with_titles_in_both_sections_draws_the_library_first_in_either_order() -> (
+    None
+):
+    out = _run("typedSearchBothSections")
+    both = [["In your library", "Available to download"], False, 0]
+    assert out["tmdb"] == [[[], True], both]
+    assert out["lib"] == [[["In your library", "Available to download"], True], both]
+
+
+def test_a_library_that_never_answers_does_not_hold_back_what_tmdb_found() -> None:
+    out = _run("typedLibraryHangs")
+    assert out["held"] == [[], False]
+    assert out["capped"] == [["Available to download"], False]
+    assert out["late"] == [["In your library", "Available to download"], False]
+
+
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
     out = _run("phraseResults")
     assert out["urls"][2] == "/api/watch/explore?genre=action&type=movie"
