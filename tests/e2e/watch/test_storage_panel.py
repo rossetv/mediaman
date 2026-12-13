@@ -254,12 +254,47 @@ def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
         page.context.close()
 
 
+def _record(page: Any, action: Any, sample: str, done: str, timeout_ms: int = 20000) -> list[Any]:
+    """One real animation frame at a time, *sample* (a page function) is read, from before *action*
+    until *done* (a page function of the readings so far) holds. A motion that never ends is an
+    error, not a short list."""
+    page.evaluate(
+        """([sample, done, ms]) => {
+          const read = new Function('return (' + sample + ')')();
+          const over = new Function('return (' + done + ')')();
+          window.__rec = [];
+          const t0 = performance.now();
+          window.__fin = new Promise((resolve, reject) => {
+            const tick = () => {
+              window.__rec.push(read());
+              if (over(window.__rec)) resolve();
+              else if (performance.now() - t0 > ms) reject(new Error('the motion never ended'));
+              else requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+        }""",
+        [sample, done, timeout_ms],
+    )
+    action()
+    page.evaluate("() => window.__fin")
+    return page.evaluate("() => window.__rec")
+
+
+# True while anything in the panel is still moving: a roll, a swap, a layer on its way out, or any
+# animation or transition that has an end and runs on the clock (not the scroll-driven fade).
+_BUSY = """!!document.querySelector('.space-roll, .space-swap, .space-fig.is-rolling')
+  || document.querySelectorAll('.space-stage > .space-layer').length > 1
+  || document.querySelector('.space__panel').getAnimations({ subtree: true })
+    .some(a => a.timeline instanceof DocumentTimeline && a.playState === 'running'
+      && a.effect.getComputedTiming().iterations !== Infinity)"""
+
 # One real frame of the figures: where the bar and the tiles stand, and for each pair of old and
 # new words the part of each that shows through the clip that holds them.
-_FILM = """(first) => { window.__rec = []; let n = 0;
+_FILM = """() => {
   const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
   const cut = (r, c) => [Math.max(r[0], c[0]), Math.max(r[1], c[1]), Math.min(r[2], c[2]), Math.min(r[3], c[3])];
-  const tick = () => {
+  const read = () => {
     const fig = document.querySelector('.space-fig');
     const fc = box(fig);
     const frame = { shown: [], still: ['.space-bar', '.space-stats', ...[0, 1, 2].map(i => `.space-stat:nth-child(${i + 1})`),
@@ -293,10 +328,10 @@ _FILM = """(first) => { window.__rec = []; let n = 0;
     }
     frame.words = words;
     frame.free = document.querySelectorAll('.space-stat[data-part="free"] .space-roll').length;
-    window.__rec.push(frame);
-    if (++n < 40) requestAnimationFrame(tick);
+    frame.busy = BUSY;
+    return frame;
   };
-  requestAnimationFrame(tick); }"""
+  return read(); }""".replace("BUSY", _BUSY)
 
 
 def _seen(rect: list[float]) -> bool:
@@ -343,10 +378,13 @@ def _no_two_words_in_the_same_pixels(rec: list[dict[str, Any]], still: tuple[str
 
 
 def _film(page: Any, action: Any) -> list[dict[str, Any]]:
-    page.evaluate(_FILM, None)
-    action()
-    page.wait_for_timeout(900)
-    return page.evaluate("() => window.__rec")
+    # From before the click to the first quiet frame after something moved.
+    return _record(
+        page,
+        action,
+        _FILM,
+        "rec => rec.some(f => f.busy) && !rec[rec.length - 1].busy",
+    )
 
 
 @pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
@@ -388,18 +426,16 @@ def test_storage_keep_goes_from_its_dim_straight_into_the_collapse(
         _tab(page, "reclaimable")
         page.click("[data-space-keep]")
         page.wait_for_selector("#watch-keep-menu.is-open")
-        page.evaluate(
-            """() => { window.__rec = []; let n = 0;
-              const tick = () => {
-                const b = document.querySelector('[data-space-keep="1000"]');
-                window.__rec.push(b ? parseFloat(getComputedStyle(b.closest('.space-item')).opacity) : 0);
-                if (++n < 60) requestAnimationFrame(tick);
-              };
-              requestAnimationFrame(tick); }"""
+        # From before the click until the row has gone, which it must have after dimming.
+        rec = _record(
+            page,
+            lambda: page.click("#watch-keep-menu [data-days='7']"),
+            """() => {
+              const b = document.querySelector('[data-space-keep="1000"]');
+              return b ? parseFloat(getComputedStyle(b.closest('.space-item')).opacity) : 0;
+            }""",
+            "rec => rec.some(o => o < 1) && rec[rec.length - 1] === 0",
         )
-        page.click("#watch-keep-menu [data-days='7']")
-        page.wait_for_timeout(1200)
-        rec = page.evaluate("() => window.__rec")
         seen = rec[next(i for i, o in enumerate(rec) if o < 1) :]
         assert all(b <= a + 1e-6 for a, b in itertools.pairwise(seen)), seen
         assert seen[-1] < 0.1
@@ -434,15 +470,16 @@ def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
     page = _open(browser, watch_state, "1280", reduced)
     try:
         _panel(page)
-        tabs = "[...document.querySelectorAll('.space-pane')].map(p => parseFloat(getComputedStyle(p).opacity))"
-        figs = "[...document.querySelectorAll('.space-fig__one')].map(n => parseFloat(getComputedStyle(n).opacity))"
-        film = f"""() => {{ window.__rec = []; let n = 0;
-          const tick = () => {{ window.__rec.push([{tabs}, {figs}]); if (++n < 24) requestAnimationFrame(tick); }};
-          requestAnimationFrame(tick); }}"""
-        page.evaluate(film)
-        page.click("#space-tab-reclaimable")
-        page.wait_for_timeout(500)
-        rec = page.evaluate("() => window.__rec")
+        sample = """() => [
+          [...document.querySelectorAll('.space-pane')].map(p => parseFloat(getComputedStyle(p).opacity)),
+          [...document.querySelectorAll('.space-fig__one')].map(n => parseFloat(getComputedStyle(n).opacity)),
+        ]"""
+        rec = _record(
+            page,
+            lambda: page.click("#space-tab-reclaimable"),
+            sample,
+            "rec => { const t = rec[rec.length - 1][0]; return t[0] === 0 && t[1] === 1; }",
+        )
         gone = [i for i, (t, _) in enumerate(rec) if max(t) < 0.99]
         if reduced:
             assert gone == [], gone
@@ -450,11 +487,13 @@ def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
             assert gone
         page.click("#space-tab-storage")
         capture.settle(page)
-        page.evaluate(film)
-        page.click(".space-cat[data-k='movie']")
-        page.wait_for_timeout(500)
-        rec = page.evaluate("() => window.__rec")
         if reduced:
+            rec = _record(
+                page,
+                lambda: page.click(".space-cat[data-k='movie']"),
+                sample,
+                "rec => { const f = rec[rec.length - 1][1]; return f[0] === 0 && f[1] === 1; }",
+            )
             flips = [f for _, f in rec if 0 < f[0] < 1 or 0 < f[1] < 1]
             assert flips == [], flips
             page.click(".space-seg[data-k='tv']")
@@ -524,14 +563,15 @@ def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
         page.click("#watch-keep-menu [data-days='7']")
         page.wait_for_selector(".ui-toast__action")
         capture.settle(page)
-        page.wait_for_timeout(400)
-        top = page.evaluate("() => document.querySelector('.ui-toast').getBoundingClientRect().top")
-        assert page.evaluate(f"() => {pane}.getBoundingClientRect().bottom") <= top
+        # The pane ends above the toast once its own move is over.
+        page.wait_for_function(
+            f"() => {pane}.getBoundingClientRect().bottom"
+            " <= document.querySelector('.ui-toast').getBoundingClientRect().top"
+        )
         assert page.evaluate(f"() => {pane}.scrollTop") == 0
         page.click(".ui-toast__action")
         page.wait_for_selector("text=Keep undone for Brass Sparrow.")
         capture.settle(page)
-        page.wait_for_timeout(400)
         assert page.evaluate(f"() => {pane}.scrollTop") == 0
         under = page.evaluate(
             f"() => document.querySelector('[data-space-keep=\"1000\"]').closest('.space-item')"

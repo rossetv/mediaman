@@ -222,10 +222,14 @@
   function roll(node, words) {
     if (!node) return;
     var want = typeof words === 'string' ? words : words.textContent;
-    if (node.__said === want || (node.__said === undefined && node.textContent === want)) return;
+    // What it says now is what it shows, or what it is rolling to; never a remembered string a
+    // count has since written over.
+    var rolling = !!node.__rollEnd && !!node.firstElementChild && node.firstElementChild.classList.contains('space-roll');
+    if ((rolling ? node.__rollTo : node.textContent) === want) return;
     if (node.__rollEnd) node.__rollEnd();
     var had = node.textContent.trim() !== '';
     node.__said = want;
+    node.__rollTo = want;
     var fresh = typeof words === 'string' ? text(words) : words;
     if (!had || reduce() || !node.animate || !node.isConnected) {
       node.textContent = '';
@@ -251,6 +255,7 @@
     var left = runs.length;
     function end() {
       node.__rollEnd = null;
+      node.__rollTo = null;
       runs.forEach(function (r) { r.cancel(); });
       if (wrap.parentNode !== node) return;
       node.textContent = '';
@@ -1801,20 +1806,23 @@
      stay, the count of the link rolls, the old rows go and then the new come, never in the same pixels. */
   function changeKind(next, k) {
     var cur = Z.stage.querySelector('.space-layer:not(.is-off)');
+    // A change still on its way is finished where it stands, so each starts from a whole layer.
     if (cur && cur.__changeEnd) cur.__changeEnd();
     if (!cur || reduce() || !cur.animate) { swapLayer(next, 0); return; }
     var head = cur.firstElementChild;
     var neu = next.firstElementChild;
-    var title = head.querySelector(':scope > span');
-    roll(title, neu.querySelector(':scope > span').textContent);
+    var title = toArray(head.children).filter(function (c) { return c.tagName === 'SPAN'; })[0];
+    var newTitle = toArray(neu.children).filter(function (c) { return c.tagName === 'SPAN'; })[0];
+    roll(title, newTitle.textContent);
     var link = head.querySelector('.space-all');
     var fresh = neu.querySelector('.space-all');
+    var drop = null;
     if (link && fresh) {
       link.setAttribute('href', fresh.getAttribute('href'));
       if (fresh.hasAttribute('aria-busy')) link.setAttribute('aria-busy', 'true'); else link.removeAttribute('aria-busy');
       roll(link.querySelector('span'), fresh.querySelector('span').textContent);
     } else if (link) {
-      after(anim(link, [{ opacity: 1 }, { opacity: 0 }], 90, { fill: 'forwards' }), function () { link.remove(); });
+      drop = link;
     } else if (fresh) {
       head.append(fresh);
       anim(fresh, [{ opacity: 0 }, { opacity: 1 }], dur(), { delay: 90, fill: 'backwards' });
@@ -1826,15 +1834,19 @@
     gone.forEach(function (c) { c.inert = true; holder.append(c); });
     coming.forEach(function (c) { holder.append(c); });
     cur.setAttribute('data-layer', k);
-    var left = gone.length + coming.length;
+    var left = gone.length + coming.length + (drop ? 1 : 0);
+    // Every step below belongs to this change: once it has ended, or a newer one has taken over, what
+    // is left of them does nothing.
     function end() {
       cur.__changeEnd = null;
+      if (drop) drop.remove();
       gone.forEach(function (c) { c.remove(); });
       coming.forEach(function (c) { cur.append(c); });
       holder.remove();
     }
     cur.__changeEnd = end;
     function one() { if (--left === 0 && cur.__changeEnd === end) end(); }
+    if (drop) after(anim(drop, [{ opacity: 1 }, { opacity: 0 }], 90, { fill: 'forwards' }), one);
     gone.forEach(function (c) { after(anim(c, [{ opacity: 1 }, { opacity: 0 }], 90, { easing: 'linear', fill: 'forwards' }), one); });
     coming.forEach(function (c) { after(anim(c, [{ opacity: 0 }, { opacity: 1 }], dur(), { delay: 90, fill: 'backwards' }), one); });
   }
@@ -1907,7 +1919,7 @@
     var line = k === 'other' ? 'Not part of any title · none of it is reclaimable' : subOf(k) + ' · ' + roomWords(k);
     Z.kindN.__bytes = kind.size_bytes;
     [[Z.kindN, size(kind.size_bytes)], [Z.kindName, KINDS[k].name], [Z.kindLine, line]].forEach(function (x) {
-      if (x[0].__said !== x[1]) { x[0].textContent = x[1]; x[0].__said = x[1]; }
+      if (x[0].textContent !== x[1]) { x[0].textContent = x[1]; x[0].__said = x[1]; }
     });
   }
 
