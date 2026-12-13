@@ -378,7 +378,7 @@
     if (!key) return null;
     var resume = /[?&]resume=1/.test(href) || /^Resume/.test(p.label || '');
     return {
-      key: String(key), resume: resume, label: p.label || (resume ? 'Resume' : 'Play'), at: null,
+      key: String(key), resume: resume, label: p.label || (resume ? 'Resume' : 'Play'), at: typeof p.kept_place === 'number' ? p.kept_place : null,
       left: p.minutes_left ? '· ' + minutes(p.minutes_left) + ' left' : '',
     };
   }
@@ -1055,7 +1055,7 @@
     var said = going && ep.minutes_left ? minutes(ep.minutes_left) + ' left' : ep.watched ? 'Watched' : ep.minutes ? minutes(ep.minutes) : '';
     var label = (ep.number !== null && ep.number !== undefined ? 'E' + ep.number : 'Special') + (said ? ' · ' + said : '');
     var made = card(track, 'wide', ep.thumb_url, label, ep.title || label, ep.title ? label : '', function () {
-      if (ep.key) play(s, String(ep.key), going ? null : 0);
+      if (ep.key) play(s, String(ep.key), going ? (typeof ep.kept_place === 'number' ? ep.kept_place : null) : 0);
     });
     made.mmKey = 'episode ' + ep.key;
     var gone = seasonsBack(s, s.data)[s.season];

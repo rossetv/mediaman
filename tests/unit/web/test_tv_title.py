@@ -651,6 +651,19 @@ const scenarios = {
     out.errors = t.errors;
     return out;
   },
+  // A season back before the scan gives the place back: the server says where each was left.
+  async showKept() {
+    const data = show(['ready', 'ready']);
+    data.play = { label: 'Resume S1 · E1', href: '/watch/play/e1?resume=1', kept_place: 900 };
+    data.episodes = [{ number: 1, title: 'Episode 1', minutes: 45, thumb_url: null, key: 'e1', state: 'in_progress', minutes_left: 30, kept_place: 900, watched: false }];
+    const t = await titled('show-5', data);
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Resume');
+    await t.step(9000);
+    t.hit('E1 · 30 min left');
+    await t.step(20);
+    return { plays: t.bodies('play'), errors: t.errors };
+  },
   async castUnderAButton() {
     const faces = [{ person_id: 7, name: 'Petra Lund', character: 'Juniper' }, { person_id: 8, name: 'Ansel Reed', character: 'The Stranger' }];
     const t = await titled('tmdb-movie-77', film('evicted', null, { cast: faces }));
@@ -881,6 +894,14 @@ def test_a_film_opened_back_before_its_place_is_restored_resumes_where_the_serve
         out["look"]["buttons"][0].startswith("Resume") and out["look"]["buttons"][1] == "Start over"
     )
     assert out["plays"] == [{"rating_key": "201", "position_s": 2460, "confirm": False}]
+    assert out["errors"] == []
+
+
+def test_a_season_back_before_its_place_is_restored_resumes_its_episode_where_it_was_left(
+    evicted,
+) -> None:
+    out = evicted("showKept")
+    assert [p["position_s"] for p in out["plays"]] == [900, 900]
     assert out["errors"] == []
 
 

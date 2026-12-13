@@ -62,6 +62,11 @@ class WatchProgress:
 
 
 @dataclass(frozen=True, slots=True)
+class KeptProgress(WatchProgress):
+    """Progress set aside while the title was away, read before the scan gives it back."""
+
+
+@dataclass(frozen=True, slots=True)
 class MarkTarget:
     """One movie or episode to mark watched, as its progress row would be keyed."""
 
@@ -393,6 +398,34 @@ def kept_place_by_tmdb_id(conn: sqlite3.Connection, username: str, tmdb_id: int)
         (username, tmdb_id),
     ).fetchone()
     return None if row is None else float(row["position_s"])
+
+
+def kept_show_places(
+    conn: sqlite3.Connection, username: str, tvdb_id: int | None, tmdb_id: int | None
+) -> dict[tuple[int, int], KeptProgress]:
+    """*username*'s progress set aside from a show's evicted episodes, by (season, episode
+    number), for episodes back in the library whose progress the scan has not given back yet."""
+    if not tvdb_id and not tmdb_id:
+        return {}
+    rows = conn.execute(
+        "SELECT rating_key, position_s, duration_s, watched, updated_at, seen_at, season_number,"
+        " episode_number FROM pruned_progress WHERE username = ? AND season_number IS NOT NULL"
+        " AND episode_number IS NOT NULL AND (tvdb_id = ? OR tmdb_id = ?) ORDER BY updated_at",
+        (username, tvdb_id or 0, tmdb_id or 0),
+    )
+    return {
+        (row["season_number"], row["episode_number"]): KeptProgress(
+            row["rating_key"],
+            None,
+            None,
+            row["position_s"],
+            row["duration_s"],
+            bool(row["watched"]),
+            row["updated_at"],
+            row["seen_at"],
+        )
+        for row in rows
+    }
 
 
 def get_progress(
