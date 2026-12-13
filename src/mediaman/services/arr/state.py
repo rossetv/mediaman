@@ -80,6 +80,8 @@ class SonarrCaches(TypedDict):
     sonarr_queue_tmdb_ids: set[int]
     sonarr_queue_progress: NotRequired[dict[int, int]]
     sonarr_queue_attention: NotRequired[set[int]]
+    #: tmdbIds whose queued downloads wait their turn, none begun; absent in hand-built ones.
+    sonarr_queue_waiting: NotRequired[set[int]]
 
 
 class ArrCaches(RadarrCaches, SonarrCaches):
@@ -476,12 +478,13 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
     series, queue = _index_and_queue(
         client, items_getter="get_series", cache_name="build_sonarr_cache"
     )
-    progress, held, _waiting = _queue_progress(queue, "series")
+    progress, held, waiting = _queue_progress(queue, "series")
     return {
         "sonarr_series": series,  # type: ignore[typeddict-item]
         "sonarr_queue_tmdb_ids": set(progress),
         "sonarr_queue_progress": progress,
         "sonarr_queue_attention": held,
+        "sonarr_queue_waiting": waiting,
     }
 
 

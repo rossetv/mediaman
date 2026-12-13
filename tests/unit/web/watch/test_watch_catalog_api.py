@@ -1283,6 +1283,64 @@ class TestTmdbTitle:
         assert body["evicted"]["step"] == "queued"
         assert (body["download"]["state"], body["download"]["pct"]) == ("queued", 0)
 
+    def test_an_evicted_season_waiting_in_sonarr_s_queue_is_queued_not_downloading(
+        self, viewer, library, tmdb, arr
+    ):
+        _evict(library, "520", "Far Shore", tmdb_id=77, tvdb_id=7700, season=2)
+        arr.series = [
+            {
+                "id": 9,
+                "tmdbId": 77,
+                "tvdbId": 7700,
+                "monitored": True,
+                "seasons": [
+                    {
+                        "seasonNumber": 2,
+                        "monitored": True,
+                        "statistics": {"totalEpisodeCount": 8, "episodeCount": 8},
+                    }
+                ],
+            }
+        ]
+        arr.queue.append(
+            {
+                "status": "queued",
+                "trackedDownloadState": "downloading",
+                "trackedDownloadStatus": "ok",
+                "size": 1000,
+                "sizeleft": 1000,
+                "series": {"id": 9, "tmdbId": 77},
+                "episode": {"seasonNumber": 2},
+            }
+        )
+
+        body = viewer.get("/api/watch/title/tmdb-tv-77").json()
+
+        assert [(s["season"], s["step"]) for s in body["evicted_seasons"]] == [(2, "queued")]
+        assert (body["download"]["state"], body["download"]["pct"]) == ("queued", 0)
+
+    def test_an_evicted_season_with_one_episode_downloading_is_downloading(
+        self, viewer, library, tmdb, arr
+    ):
+        _evict(library, "520", "Far Shore", tmdb_id=77, tvdb_id=7700, season=2)
+        arr.series = [{"id": 9, "tmdbId": 77, "tvdbId": 7700, "monitored": True, "seasons": []}]
+        for status, left in (("queued", 1000), ("downloading", 500)):
+            arr.queue.append(
+                {
+                    "status": status,
+                    "trackedDownloadState": "downloading",
+                    "trackedDownloadStatus": "ok",
+                    "size": 1000,
+                    "sizeleft": left,
+                    "series": {"id": 9, "tmdbId": 77},
+                    "episode": {"seasonNumber": 2},
+                }
+            )
+
+        body = viewer.get("/api/watch/title/tmdb-tv-77").json()
+
+        assert body["download"]["state"] == "downloading"
+
     def test_the_genres_and_cast_name_what_they_lead_to(self, viewer, tmdb, arr):
         tmdb.detail[12]["genres"] = [{"id": 27, "name": "Horror"}]
         tmdb.detail[12]["credits"] = {"cast": [{"id": 4, "name": "Glass Marlowe"}]}

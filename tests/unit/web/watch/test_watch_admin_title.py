@@ -334,11 +334,17 @@ def test_the_later_of_plexs_date_and_the_saved_progress_is_the_last_watched(admi
     library.commit()
     newer = _facts(admin, "movie-100")
 
-    assert (older["last_watched"], older["last_watched_by_you"]) == (
+    # Plex's later date is nobody's in particular: neither "by you" nor a place goes with it.
+    assert (older["last_watched"], older["last_watched_by_you"], older["last_watched_place"]) == (
         "2026-11-30T20:00:00+00:00",
-        True,
+        False,
+        None,
     )
-    assert newer["last_watched"] == "2026-12-02T20:00:00+00:00"
+    assert (newer["last_watched"], newer["last_watched_by_you"], newer["last_watched_place"]) == (
+        "2026-12-02T20:00:00+00:00",
+        True,
+        2460,
+    )
 
 
 def _set_aside(conn, username, position_s, updated_at, *, tmdb_id=77, watched=0):
