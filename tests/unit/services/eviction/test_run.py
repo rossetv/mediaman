@@ -1673,3 +1673,27 @@ def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_i
     assert _notice(conn, str(tv))["kind"] == "untrusted"
     assert _audits(conn, "eviction_stopped") == [(f"_disk:{tv}", "eviction_stopped", "untrusted")]
     assert not [a for a in _audits(conn) if a[0] == "show"]
+
+
+def test_the_line_passes_over_a_title_whose_delete_radarr_took_and_books_it_once(
+    conn, disk, monkeypatch
+):
+    radarr = _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 5 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    next_up = _movie(conn, disk, "next", days_untouched=100, radarr_id=8)
+    _asked_radarr_with_real_marks(conn, film)
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert not os.path.exists(next_up)
+    assert [a[0] for a in _audits(conn, "evicted")] == ["next"]
+
+    os.unlink(film)
+    _pass(conn)
+    _pass(conn)
+
+    assert [a[0] for a in _audits(conn, "evicted")] == ["next", "film"]
+    assert conn.execute("SELECT COUNT(*) FROM deleted_media").fetchone()[0] == 2
+    assert radarr.deleted == []
