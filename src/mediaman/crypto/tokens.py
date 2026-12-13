@@ -112,6 +112,17 @@ class TvResumeTicketPayload(TypedDict):
     """UNIX timestamp at which the token expires."""
 
 
+class DeviceTokenPayload(TypedDict):
+    """Payload of the token a browser holds once it has signed in to an account."""
+
+    dev: str
+    """Id of the browser, 32 hex characters."""
+    acct: str
+    """Keyed digest of the account the browser signed in to, as it was then."""
+    exp: int | float
+    """UNIX timestamp at which the token expires."""
+
+
 class PollTokenPayload(TypedDict):
     """Payload carried by a short-lived polling-capability token."""
 
@@ -162,6 +173,8 @@ class TokenPayload(TypedDict, total=False):
     mid: str
     svc: str
     nonce: str
+    dev: str
+    acct: str
 
 
 # Outer cap on the dotted ``payload.signature`` token string. Tokens
@@ -187,6 +200,10 @@ _TOKEN_PURPOSE_POLL = b"mediaman-token-poll-v1"
 _TOKEN_PURPOSE_TMDB_IMAGE = b"mediaman-token-tmdb-image-v1"
 _TOKEN_PURPOSE_WATCH_NEXT = b"mediaman-token-watch-next-v1"
 _TOKEN_PURPOSE_TV_RESUME = b"mediaman-token-tv-resume-v1"
+_TOKEN_PURPOSE_DEVICE = b"mediaman-token-device-v1"
+_TOKEN_PURPOSE_DEVICE_ACCOUNT = b"mediaman-token-device-account-v1"
+
+_DEVICE_ID_RE = re.compile(r"[0-9a-f]{32}")
 
 # As long as a mailed poster's signature (generate_poster_token's default) lasts.
 _MAIL_PICTURE_TTL_DAYS = 180
@@ -204,7 +221,7 @@ _SUBKEY_CACHE_MAX_ENTRIES = 64
 
 # Per-process HMAC sub-key cache; avoids re-deriving for every token validation.
 # Single-worker invariant. The entry count is bounded by
-# N_PURPOSES (8) × the keys in use (the current and, while rotating, the
+# N_PURPOSES (10) × the keys in use (the current and, while rotating, the
 # previous one) — well below 64 in practice, so the
 # clear-all eviction path is never triggered in production; a comment rather
 # than lru_cache suffices here.
@@ -615,6 +632,49 @@ def validate_tv_resume_ticket(token: str, secret_key: str) -> TvResumeTicketPayl
     if result is None or not isinstance(cast(dict[str, object], result).get("st"), dict):
         return None
     return cast(TvResumeTicketPayload, result)
+
+
+def _device_account_digest(secret_key: str, account: str) -> bytes:
+    return _b64encode(_sign(secret_key, _TOKEN_PURPOSE_DEVICE_ACCOUNT, account.encode())).encode()
+
+
+def generate_device_token(*, device: str, account: str, expires_at: int, secret_key: str) -> str:
+    """Issue the token that marks the browser *device* as known to *account*.
+
+    *account* is the caller's text for the account as it now is. The token carries a keyed
+    digest of it only, so it tells nothing of the account and ends when that text changes.
+    """
+    payload = {
+        "dev": device,
+        "acct": _device_account_digest(secret_key, account).decode(),
+        "exp": expires_at,
+    }
+    return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_DEVICE)
+
+
+def validate_device_token(token: str, secret_key: str) -> DeviceTokenPayload | None:
+    """Validate and decode a token of generate_device_token; ``None`` when it is invalid,
+    expired or tampered. Whose it is, is device_token_is_of's to say."""
+    result = _validate_signed(token, secret_key, _TOKEN_PURPOSE_DEVICE)
+    if result is None:
+        return None
+    device, account = result.get("dev"), result.get("acct")
+    if not isinstance(device, str) or not isinstance(account, str):
+        return None
+    return cast(DeviceTokenPayload, result) if _DEVICE_ID_RE.fullmatch(device) else None
+
+
+def device_token_is_of(payload: DeviceTokenPayload, account: str, secret_key: str) -> bool:
+    """Whether *payload* was issued for *account*, under *secret_key* or the previous key.
+
+    Both digests are computed and compared, as in _signed_by_an_accepted_key.
+    """
+    held = payload["acct"].encode()
+    matched = hmac.compare_digest(held, _device_account_digest(secret_key, account))
+    previous = previous_token_key()
+    if previous is not None:
+        matched |= hmac.compare_digest(held, _device_account_digest(previous, account))
+    return matched
 
 
 def generate_poll_token(

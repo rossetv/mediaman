@@ -14,6 +14,9 @@ itself, so a sibling subdomain or a tampered http:// page on the same host
 cannot plant one ("cookie tossing").  Every module reads, writes and clears
 the cookie through the helpers here; none spells the name itself.
 
+The known-device cookie (see `mediaman.web.auth.known_device`) is named and
+written here in the same way.
+
 Centralising the secure-cookie decision here keeps the auth, force-password-change,
 users.passwords and users.sessions routes on one answer; all four import
 `is_request_secure` from this module.
@@ -134,6 +137,36 @@ def clear_session_cookie(response: Response, *, secure: bool) -> None:
     )
     response.delete_cookie(
         PLAIN_SESSION_COOKIE, path="/", samesite="strict", secure=secure, httponly=True
+    )
+
+
+#: The known-device cookie's names, prefixed as the session cookie's are and for the same reason:
+#: one planted from a sibling subdomain would take the place of the browser's own.
+HOST_DEVICE_COOKIE = "__Host-known_device"
+PLAIN_DEVICE_COOKIE = "known_device"
+
+
+def read_device_token(request: Request) -> str | None:
+    """The known-device token *request* carries, or None; under the one name, as the session's."""
+    name = HOST_DEVICE_COOKIE if is_request_secure(request) else PLAIN_DEVICE_COOKIE
+    return request.cookies.get(name) or None
+
+
+def set_device_cookie(response: Response, token: str, *, secure: bool, max_age: int) -> None:
+    """Set the known-device cookie, with the session cookie's attributes.
+
+    ``Path=/`` is what the ``__Host-`` name requires, and what lets a signed-in page see
+    whether the browser has the cookie yet.  Signing out does not clear it.
+    """
+    response.set_cookie(
+        HOST_DEVICE_COOKIE if secure else PLAIN_DEVICE_COOKIE,
+        token,
+        path="/",
+        domain=None,
+        httponly=True,
+        samesite="strict",
+        max_age=max_age,
+        secure=secure,
     )
 
 

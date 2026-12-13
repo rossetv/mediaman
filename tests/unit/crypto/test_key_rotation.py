@@ -15,7 +15,9 @@ from cryptography.exceptions import InvalidTag
 from mediaman.crypto import (
     RotationError,
     decrypt_value,
+    device_token_is_of,
     encrypt_value,
+    generate_device_token,
     generate_download_token,
     generate_keep_token,
     generate_poll_token,
@@ -26,6 +28,7 @@ from mediaman.crypto import (
     is_canary_valid,
     reencrypt_settings,
     set_previous_secret_key,
+    validate_device_token,
     validate_download_token,
     validate_keep_token,
     validate_poll_token,
@@ -351,6 +354,15 @@ class TestReencryptSettings:
         assert _reads_under(old_install, "plex_token", NEW_KEY) == "plex-secret-value"
 
 
+_ACCOUNT = "7.$2b$12$a-password-hash"
+
+
+def _validate_device(token: str, secret: str) -> object:
+    """A device token's payload, when the token is also of the account it was minted for."""
+    payload = validate_device_token(token, secret)
+    return payload if payload and device_token_is_of(payload, _ACCOUNT, secret) else None
+
+
 def _tokens_under(secret: str) -> dict[str, tuple[str, object]]:
     """One token of every signed type, minted under *secret*, with its validator."""
     exp = int(time.time()) + 3600
@@ -391,6 +403,12 @@ def _tokens_under(secret: str) -> dict[str, tuple[str, object]]:
         "poll": (
             generate_poll_token(media_item_id="1", service="radarr", tmdb_id=1, secret_key=secret),
             validate_poll_token,
+        ),
+        "device": (
+            generate_device_token(
+                device="0" * 32, account=_ACCOUNT, expires_at=exp, secret_key=secret
+            ),
+            _validate_device,
         ),
     }
 

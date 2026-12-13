@@ -27,6 +27,8 @@ from .aes import (
 )
 from .rotation import RotationError, RotationReport, reencrypt_settings
 from .tokens import (
+    device_token_is_of,
+    generate_device_token,
     generate_download_token,
     generate_keep_token,
     generate_poll_token,
@@ -39,6 +41,7 @@ from .tokens import (
     sign_poster_url,
     sign_tmdb_image_url,
     site_tmdb_image_url,
+    validate_device_token,
     validate_download_token,
     validate_keep_token,
     validate_poll_token,
@@ -55,7 +58,9 @@ __all__ = [
     "RotationError",
     "RotationReport",
     "decrypt_value",
+    "device_token_is_of",
     "encrypt_value",
+    "generate_device_token",
     "generate_download_token",
     "generate_keep_token",
     "generate_poll_token",
@@ -71,6 +76,7 @@ __all__ = [
     "sign_poster_url",
     "sign_tmdb_image_url",
     "site_tmdb_image_url",
+    "validate_device_token",
     "validate_download_token",
     "validate_keep_token",
     "validate_poll_token",

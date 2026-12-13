@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
+from mediaman.web.middleware.known_device import KnownDeviceMiddleware
 from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
 from mediaman.web.middleware.obscure_405 import Obscure405Middleware
 from mediaman.web.middleware.request_timing import RequestTimingMiddleware
@@ -69,6 +70,8 @@ def register_security_middleware(app: FastAPI) -> None:
     # Order matters: add_middleware is LIFO — the last call added is the
     # outermost middleware.  Execution order (outermost → innermost):
     #   RequestTiming: times the whole answer, refusals by the others included.
+    #   KnownDevice: adds its cookie only to an answer SecurityHeaders has marked
+    #     no-store, so it must see that header: outside it.
     #   SecurityHeaders: wraps everything below so even 400 / 413 / 403 error
     #     responses from inner middlewares carry the security headers.
     #   TrustedHost: hostile Host: header rejected before anything else reads it.
@@ -92,7 +95,8 @@ def register_security_middleware(app: FastAPI) -> None:
     # SecurityHeaders is outermost of the two.
     # Starlette's add_middleware is LIFO — last added is outermost.
     # With this ordering the execution chain is:
-    #   RequestTiming → SecurityHeaders → TrustedHost → LegacySessionCookie → BodySizeLimit
+    #   RequestTiming → KnownDevice → SecurityHeaders → TrustedHost → LegacySessionCookie
+    #     → BodySizeLimit
     #     → Obscure405 → CSRF → TvBrowser
     #     → ForcePasswordChange
     #     → ViewerGuard
@@ -106,6 +110,7 @@ def register_security_middleware(app: FastAPI) -> None:
     allowed_hosts = _parse_allowed_hosts(raw_allowed_hosts)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(KnownDeviceMiddleware)
     app.add_middleware(RequestTimingMiddleware)
     if allowed_hosts == ["*"]:
         # The default of ``*`` keeps the door open for operators who
