@@ -13,13 +13,14 @@ session check ran for gets nothing.  And the answer is one no cache may keep, as
 with a cache time of its own; a cookie on an answer a proxy stores would be handed to
 whoever is served the copy.  The middleware therefore sits outside that one.
 
+The cookie is an extra: whatever fails while it is made, the answer goes out without it.
+
 Pure ASGI, like every middleware here: the app's response passes through as it is sent.
 """
 
 from __future__ import annotations
 
 import logging
-import sqlite3
 
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
@@ -35,16 +36,29 @@ from mediaman.web.middleware.viewer_guard import run_session_check
 logger = logging.getLogger(__name__)
 
 
+def _session_lacking_cookie(request: Request) -> str | None:
+    """The session token *request* carries, when its browser may still lack the cookie."""
+    token = read_session_token(request)
+    return token if token and device_cookie_due(request, token) else None
+
+
 def _set_cookie_header(request: Request, username: str, token: str) -> str | None:
     """The Set-Cookie value for the browser signed in to *username* with *token*, or None when
     it gets none."""
     scratch = Response()
-    try:
-        set_known_device(request, scratch, get_db(), username, token)
-    except (RuntimeError, sqlite3.Error):
-        # The page is answered all the same; the next request tries again.
-        logger.warning("auth.known_device_not_set", exc_info=True)
+    set_known_device(request, scratch, get_db(), username, token)
     return scratch.headers.get("set-cookie")
+
+
+async def _add_cookie(request: Request, token: str, headers: MutableHeaders) -> None:
+    """Add the cookie to *headers*, the answer's, where the rationale above lets it."""
+    username = checked_session_user(request, token)
+    if username is None or "no-store" not in headers.get("cache-control", ""):
+        return
+    # A read of the database: off the event loop.
+    header = await run_session_check(_set_cookie_header, request, username, token)
+    if header is not None:
+        headers.append("set-cookie", header)
 
 
 class KnownDeviceMiddleware:
@@ -58,20 +72,23 @@ class KnownDeviceMiddleware:
             await self.app(scope, receive, send)
             return
         request = Request(scope)
-        token = read_session_token(request)
-        if not token or not device_cookie_due(request, token):
+        try:
+            token = _session_lacking_cookie(request)
+        # rationale: the cookie is an extra; whatever goes wrong with it, the page is answered.
+        except Exception:
+            logger.warning("auth.known_device_not_set", exc_info=True)
+            token = None
+        if token is None:
             await self.app(scope, receive, send)
             return
 
         async def sending(message: Message) -> None:
             if message["type"] == "http.response.start":
-                headers = MutableHeaders(scope=message)
-                username = checked_session_user(request, token)
-                if username is not None and "no-store" in headers.get("cache-control", ""):
-                    # A read of the database: off the event loop.
-                    header = await run_session_check(_set_cookie_header, request, username, token)
-                    if header is not None:
-                        headers.append("set-cookie", header)
+                try:
+                    await _add_cookie(request, token, MutableHeaders(scope=message))
+                # rationale: as above; the next request tries again.
+                except Exception:
+                    logger.warning("auth.known_device_not_set", exc_info=True)
             await send(message)
 
         await self.app(scope, receive, sending)

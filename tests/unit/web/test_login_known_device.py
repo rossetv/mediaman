@@ -89,6 +89,7 @@ class _Site:
     def __init__(self, app) -> None:
         self._app = app
         self._networks = itertools.count(1)
+        self.secret_key = app.state.config.secret_key
 
     def client(self, address, **cookies):
         client = TestClient(self._app, client=(address, 50000), follow_redirects=False)
@@ -198,9 +199,28 @@ def _forged(site, conn):
     )
 
 
+def _signed_for_another_purpose(site, conn):
+    """The account's own cookie, signed with the site's key as a keep link is."""
+    payload, _, _ = _device(site.sign_in(_HOME)).partition(".")
+    fields = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    return "admin", tokens._encode_signed(fields, site.secret_key, tokens._TOKEN_PURPOSE_KEEP)
+
+
 def _of_another_account(site, conn):
     create_user(conn, "other", _PASSWORD, enforce_policy=False)
     return "admin", _device(site.sign_in(_HOME, "other"))
+
+
+def _of_another_account_with_the_same_password_hash(site, conn):
+    create_user(conn, "other", _PASSWORD, enforce_policy=False)
+    cookie = _device(site.sign_in(_HOME, "other"))
+    conn.execute(
+        "UPDATE admin_users SET password_hash ="
+        " (SELECT password_hash FROM admin_users WHERE username = 'other')"
+        " WHERE username = 'admin'"
+    )
+    conn.commit()
+    return "admin", cookie
 
 
 def _of_an_account_for_a_name_without_one(site, conn):
@@ -236,7 +256,9 @@ def _of_an_account_made_again(site, conn):
     [
         _nonsense,
         _forged,
+        _signed_for_another_purpose,
         _of_another_account,
+        _of_another_account_with_the_same_password_hash,
         _of_an_account_for_a_name_without_one,
         _from_before_a_password_change,
         _from_before_a_reset,
@@ -456,6 +478,40 @@ def test_a_page_is_answered_though_the_cookie_could_not_be_made(site, conn, monk
 
     assert page.status_code == 200
     assert _set_cookies(page) == {}
+
+
+def _no_cookie_due(request, token):
+    raise ValueError("no cookie")
+
+
+def _no_cookie_made(*args):
+    raise ValueError("no cookie")
+
+
+async def _no_thread(func, *args):
+    raise OSError("no thread")
+
+
+@pytest.mark.parametrize(
+    ("broken", "by"),
+    [
+        ("device_cookie_due", _no_cookie_due),
+        ("set_known_device", _no_cookie_made),
+        ("run_session_check", _no_thread),
+    ],
+    ids=["telling whether one is due", "making it", "leaving the event loop to make it"],
+)
+def test_a_page_is_answered_whatever_fails_while_its_cookie_is_made(
+    site, conn, monkeypatch, caplog, broken, by
+):
+    session = create_session(conn, "admin")
+    monkeypatch.setattr(device_middleware, broken, by)
+
+    page = site.page(session)
+
+    assert (page.status_code, page.json()) == (200, {"user": "admin"})
+    assert _set_cookies(page) == {}
+    assert "auth.known_device_not_set" in caplog.text
 
 
 def _ended(conn):

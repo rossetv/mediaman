@@ -492,6 +492,10 @@ _KEY_LABELS = {
 }
 _VALUE_WORDS = {
     "bad_credentials": "Wrong name or password",
+    "slowed_password_not_read": (
+        "Too many wrong passwords for this name lately, so this try had to wait its turn;"
+        " its password was not read"
+    ),
     "wrong_old_password": "The current password was wrong",
     "server_changed": "Another Plex server was set",
     "moved": "Linked to another person instead",

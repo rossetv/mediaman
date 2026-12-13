@@ -54,6 +54,9 @@ refused as a wrong password is. This is never a lock: an address the
 account signed in from in the last `_KNOWN_CLIENT_DAYS` days is not
 slowed, so a stranger's guesses cannot keep the owner out. A sign-in
 does not clear the count; it ends with its window, or by admin unlock.
+A clock set back leaves times ahead of it: a count that began in the
+future, or a next turn further off than `_ACCOUNT_SLOW_SECONDS`, is
+read as one that cannot be read, and holds nobody back.
 
 Nor is a browser the account signed in with in that time, wherever it
 is now: it shows a cookie (see `mediaman.web.auth.known_device`). The
@@ -538,12 +541,33 @@ def record_failure(conn: sqlite3.Connection, username: str) -> int | None:
     return minutes
 
 
+def _in_window(first_failure: datetime | None, now: datetime) -> bool:
+    """Whether a count begun at *first_failure* still counts at *now*.
+
+    Not one begun in the future: the clock was set back, and how long ago it began is unknown.
+    """
+    return first_failure is not None and timedelta(0) <= now - first_failure <= timedelta(
+        hours=_DECAY_HOURS
+    )
+
+
 def _slowed(row: sqlite3.Row | None, now: datetime) -> bool:
     """Whether the account-wide counter *row* slows its username's login attempts at *now*."""
     if row is None or int(row["failure_count"] or 0) < _ACCOUNT_SLOW_AFTER:
         return False
-    first_failure = _parse_iso(row["first_failure_at"])
-    return first_failure is not None and now - first_failure <= timedelta(hours=_DECAY_HOURS)
+    return _in_window(_parse_iso(row["first_failure_at"]), now)
+
+
+def _must_wait(next_turn_at: str | None, now: datetime) -> bool:
+    """Whether a slowed attempt at *now* has to wait for the turn stored as *next_turn_at*.
+
+    A time that cannot be read holds nobody back, and neither does one further off than a
+    turn ever is, which a clock set back leaves: this must never become a lock.
+    """
+    next_turn = _parse_iso(next_turn_at)
+    return next_turn is not None and now < next_turn <= now + timedelta(
+        seconds=_ACCOUNT_SLOW_SECONDS
+    )
 
 
 def _signed_in_from(conn: sqlite3.Connection, username: str, client_ip: str) -> bool:
@@ -569,29 +593,34 @@ def take_login_turn(
     for an address its account signed in from or a known browser *device*
     that is not locked. Otherwise only when `_ACCOUNT_SLOW_SECONDS` have
     passed since the last attempt let through, which this one then
-    becomes. A refusal writes nothing, so refused attempts never push the
-    next turn back.
+    becomes. A refusal writes nothing and waits for no write lock, so
+    refused attempts never push the next turn back, nor hold up a write.
     """
     key = login_account_key(username)
-    now = now_utc()
     row = conn.execute(
-        "SELECT failure_count, first_failure_at FROM login_failures WHERE username = ?", (key,)
+        "SELECT failure_count, first_failure_at, locked_until FROM login_failures"
+        " WHERE username = ?",
+        (key,),
     ).fetchone()
+    # The clock is read after the row, here and below: a turn stored by then is never
+    # further off than a turn lasts, unless the clock was set back.
+    now = now_utc()
     if (
         not _slowed(row, now)
         or _signed_in_with(conn, username, device)
         or _signed_in_from(conn, username, client_ip)
     ):
         return True
-    # Read under the write lock, so that of attempts sent at once only one takes the turn.
+    if _must_wait(row["locked_until"], now):
+        return False
+    # Read again under the write lock, so that of attempts sent at once only one takes the turn.
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT locked_until FROM login_failures WHERE username = ?", (key,)
         ).fetchone()
-        # A time that cannot be read holds nobody back: this must never become a lock.
-        next_turn = _parse_iso(row["locked_until"]) if row else None
-        if next_turn is not None and next_turn > now:
+        now = now_utc()
+        if row is not None and _must_wait(row["locked_until"], now):
             return False
         conn.execute(
             "UPDATE login_failures SET locked_until = ? WHERE username = ?",
@@ -603,13 +632,13 @@ def take_login_turn(
 def record_account_failure(conn: sqlite3.Connection, username: str) -> None:
     """Count a wrong login password for *username* towards the slowing of its attempts."""
     key = login_account_key(username)
-    now = now_utc()
-    now_iso = now.isoformat()
     with conn:
         conn.execute("BEGIN IMMEDIATE")
+        # Read under the lock: a count another attempt began a moment ago is not in the future.
+        now = now_utc()
+        now_iso = now.isoformat()
         row = _update_failure_row(conn, key, now_iso)
-        first_failure = _parse_iso(row["first_failure_at"])
-        if first_failure is None or now - first_failure > timedelta(hours=_DECAY_HOURS):
+        if not _in_window(_parse_iso(row["first_failure_at"]), now):
             conn.execute(
                 "UPDATE login_failures "
                 "SET failure_count = 1, first_failure_at = ?, locked_until = NULL "

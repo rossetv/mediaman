@@ -382,6 +382,15 @@ class TestNothingSensitive:
         assert "typed-name" not in view.summary
 
 
+def test_a_sign_in_refused_unread_says_so_and_not_that_the_password_was_wrong():
+    view = _describe(
+        action="sec:login.failed",
+        detail='actor=admin ip=8.8.8.8 {"reason":"slowed_password_not_read"}',
+    )
+    assert "had to wait its turn; its password was not read" in _by_label(view)["Reason"]
+    assert "Wrong" not in _all_values(view)
+
+
 class TestPage:
     def _client(self, app_factory, authed_client, conn):
         app = app_factory(history_router, conn=conn, state_extras={"templates": _TEMPLATES})

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+import json
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -11,8 +13,10 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
+from mediaman.core.time import now_utc
+from mediaman.db import init_db
 from mediaman.web.auth import login_lockout
-from mediaman.web.auth.login_lockout import admin_unlock
+from mediaman.web.auth.login_lockout import admin_unlock, login_account_key, take_login_turn
 from mediaman.web.auth.password_hash import (
     _authenticate,
     change_password,
@@ -234,3 +238,151 @@ def test_wrong_passwords_at_re_auth_do_not_slow_sign_in(site, conn):
 
     site.stranger()
     assert site.stranger(password=_PASSWORD).status_code == _SIGNED_IN
+
+
+def _slowed_by_hand(conn, name="admin"):
+    """The name slowed, with its turn free, and no sign-in page between."""
+    for _ in range(login_lockout._ACCOUNT_SLOW_AFTER):
+        login_lockout.record_account_failure(conn, name)
+
+
+def test_of_two_attempts_at_once_only_one_takes_the_turn(conn, db_path):
+    _slowed_by_hand(conn)
+    ready, go, taken = threading.Barrier(3), threading.Event(), []
+
+    def attempt(address):
+        own = init_db(str(db_path))
+        ready.wait(5)
+        go.wait(5)
+        taken.append(take_login_turn(own, "admin", address))
+        own.close()
+
+    attempts = [
+        threading.Thread(target=attempt, args=(address,))
+        for address in ("198.51.100.1", "198.51.101.1")
+    ]
+    for thread in attempts:
+        thread.start()
+    ready.wait(5)
+    # No write is let through until both have found the turn free.
+    conn.execute("BEGIN IMMEDIATE")
+    go.set()
+    attempts[0].join(0.5)
+    conn.rollback()
+    for thread in attempts:
+        thread.join()
+
+    assert sorted(taken) == [False, True]
+
+
+def test_a_wrong_password_counted_just_after_another_began_the_count_adds_to_it(conn, db_path):
+    ready, go = threading.Event(), threading.Event()
+
+    def count():
+        own = init_db(str(db_path))
+        ready.set()
+        go.wait(5)
+        login_lockout.record_account_failure(own, "admin")
+        own.close()
+
+    late = threading.Thread(target=count)
+    late.start()
+    assert ready.wait(5)
+    conn.execute("BEGIN IMMEDIATE")
+    go.set()
+    late.join(0.3)
+    # Begun after the other attempt set out, and written before it.
+    conn.execute(
+        "INSERT INTO login_failures (username, failure_count, first_failure_at) VALUES (?, 5, ?)",
+        (login_account_key("admin"), now_utc().isoformat()),
+    )
+    conn.commit()
+    late.join()
+
+    row = conn.execute("SELECT failure_count FROM login_failures").fetchone()
+    assert row["failure_count"] == 6
+
+
+def test_a_refused_attempt_does_not_wait_for_a_write_under_way(conn, db_path):
+    _slowed_by_hand(conn)
+    assert take_login_turn(conn, "admin", "198.51.100.1")
+    other = init_db(str(db_path))
+    other.execute("PRAGMA busy_timeout=0")
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        assert take_login_turn(other, "admin", "198.51.101.1") is False
+    finally:
+        conn.rollback()
+        other.close()
+
+
+def _next_turn(conn, name="admin"):
+    return conn.execute(
+        "SELECT locked_until FROM login_failures WHERE username = ?", (login_account_key(name),)
+    ).fetchone()["locked_until"]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    ["not a time", lambda: (now_utc() + timedelta(seconds=31)).isoformat()],
+    ids=["unreadable", "further off than a turn"],
+)
+def test_a_next_turn_that_cannot_be_right_holds_nobody_back_and_is_set_again(
+    site, conn, freezer, stored
+):
+    site.slow()
+    conn.execute(
+        "UPDATE login_failures SET locked_until = ? WHERE username = ?",
+        (stored if isinstance(stored, str) else stored(), login_account_key("admin")),
+    )
+    conn.commit()
+
+    assert site.stranger(password=_PASSWORD).status_code == _SIGNED_IN
+    assert _next_turn(conn) == (now_utc() + timedelta(seconds=30)).isoformat()
+    assert site.stranger(password=_PASSWORD).status_code == _REFUSED
+
+
+def test_a_count_that_began_before_the_clock_was_set_back_slows_nobody(site, freezer):
+    site.slow()
+    freezer.tick(timedelta(days=-2))
+
+    assert site.stranger(password=_PASSWORD).status_code == _SIGNED_IN
+    # The next wrong password is the first of a new day's count.
+    for _ in range(_SLOW_AFTER - 1):
+        site.stranger()
+    assert site.stranger(password=_PASSWORD).status_code == _SIGNED_IN
+    site.stranger()
+    site.stranger()
+    assert site.stranger(password=_PASSWORD).status_code == _REFUSED
+
+
+def test_a_turn_taken_before_the_clock_was_set_back_is_given_again(site, freezer):
+    for _ in range(_SLOW_AFTER):
+        site.stranger()
+    freezer.tick(timedelta(minutes=10))
+    site.stranger()  # takes the turn
+    freezer.tick(timedelta(minutes=-5))
+
+    assert site.stranger(password=_PASSWORD).status_code == _SIGNED_IN
+    assert site.stranger(password=_PASSWORD).status_code == _REFUSED
+    freezer.tick(30)
+    assert site.stranger(password=_PASSWORD).status_code == _SIGNED_IN
+
+
+def _failed_sign_ins(conn) -> list[str]:
+    """Why each failed sign-in in the history failed, oldest first."""
+    rows = conn.execute(
+        "SELECT detail FROM audit_log WHERE action = 'sec:login.failed' ORDER BY id"
+    ).fetchall()
+    return [json.loads("{" + row["detail"].partition(" {")[2])["reason"] for row in rows]
+
+
+def test_the_history_says_a_slowed_attempt_was_refused_unread_and_not_that_it_was_wrong(site, conn):
+    site.slow()
+    read = _failed_sign_ins(conn)
+
+    site.stranger(password=_PASSWORD)
+
+    assert read == ["bad_credentials"] * (_SLOW_AFTER + 1)
+    assert _failed_sign_ins(conn) == [*read, "slowed_password_not_read"]
