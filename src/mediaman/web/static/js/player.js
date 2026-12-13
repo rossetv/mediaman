@@ -189,6 +189,7 @@
   var THUMB_TRIES = 3;
   /* How close an open menu may come to the left of the window. */
   var MENU_EDGE = 12;
+  var MENU_MIN_H = 132; // px: a menu's head and two rows, however short the window
   /* The cut at a band's end is this wide, as in the CSS. */
   var BAND_CUT_PX = 2;
   /* The skip button stays this long; after that it comes and goes with the controls. */
@@ -3431,16 +3432,19 @@
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
   }
-  /* A menu that opens up from its control, near the left of a narrow window, would open past
-     it: it is moved in, as far as it must, clear of a notch too. In a short window it stops
-     short of the title above it. */
+  /* A menu that opens from its control near either side of a narrow window would open past it:
+     it is moved in, as far as it must, clear of a notch too. In a short window it stops short of
+     the title above it, though never shorter than a few rows. */
   function keepInside(menu) {
     menu.style.marginRight = '';
     menu.style.maxHeight = '';
     if (!window.getComputedStyle || window.getComputedStyle(menu).position !== 'absolute') return;
-    var edge = MENU_EDGE + (parseFloat(window.getComputedStyle(root).getPropertyValue('--player-safe-left')) || 0);
-    var left = menu.getBoundingClientRect().left;
-    if (left < edge) menu.style.marginRight = (left - edge) + 'px';
+    var safe = window.getComputedStyle(root);
+    var edge = MENU_EDGE + (parseFloat(safe.getPropertyValue('--player-safe-left')) || 0);
+    var end = window.innerWidth - MENU_EDGE - (parseFloat(safe.getPropertyValue('--player-safe-right')) || 0);
+    var box = menu.getBoundingClientRect();
+    if (box.left < edge) menu.style.marginRight = (box.left - edge) + 'px';
+    else if (box.right > end) menu.style.marginRight = Math.min(box.right - end, box.left - edge) + 'px';
     if (menu.closest('.player-top') || !menu.offsetParent) return;
     var head = 0;
     Array.prototype.forEach.call(q('.player-top').children, function (el) {
@@ -3448,7 +3452,7 @@
     });
     /* Its place in the layout, not where its opening animation has it now. */
     var top = menu.offsetParent.getBoundingClientRect().top + menu.offsetTop;
-    if (head && top < head + MENU_EDGE) menu.style.maxHeight = (top + menu.offsetHeight - head - MENU_EDGE) + 'px';
+    if (head && top < head + MENU_EDGE) menu.style.maxHeight = Math.max(MENU_MIN_H, top + menu.offsetHeight - head - MENU_EDGE) + 'px';
   }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }
@@ -5591,6 +5595,7 @@
       pressNote = null;
     },
     closed: function () { sayPress(); },
+    placed: keepInside,
     pick: pickTracks,
     loud: pickLoud,
   }) : null;

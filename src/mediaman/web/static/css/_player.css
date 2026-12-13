@@ -19,6 +19,7 @@
   --player-foot: max(14px, env(safe-area-inset-bottom));
   /* Read by player.js, which keeps an open menu clear of a notch. */
   --player-safe-left: env(safe-area-inset-left, 0px);
+  --player-safe-right: env(safe-area-inset-right, 0px);
   position: fixed;
   inset: 0;
   z-index: var(--z-nav);

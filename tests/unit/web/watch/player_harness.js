@@ -1150,6 +1150,38 @@ function languagesServer(p) {
   return asked;
 }
 
+/* The title's foot at 120, and the chapters opening up from a control at *at*, *tall* px of them:
+   what is left of the menu under the title. With `deeper`, Audio & subtitles instead, whose first
+   view is 146 px and its deeper one *tall*. */
+async function shortMenu(p, at, tall, deeper) {
+  if (deeper) await languagesOpen(p);
+  else {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+  }
+  p.win.getComputedStyle = () => ({ position: 'absolute', getPropertyValue: () => '' });
+  const wrap = { getBoundingClientRect: () => ({ top: +at, bottom: +at + 44, left: 0, right: 100 }) };
+  const menu = deeper ? box(p) : p.q('[data-chapter-menu]');
+  const high = () => (deeper && !menu.classList.contains('lp-deep') ? 146 : +tall);
+  Object.defineProperties(menu, { offsetParent: { get: () => wrap }, offsetTop: { get: () => -high() - 4 }, offsetHeight: { get: () => high() } });
+  menu.getBoundingClientRect = () => ({ left: 100, right: 500, top: +at - high() - 4, bottom: +at - 4, width: 400, height: high() });
+  menu.getClientRects = () => [menu.getBoundingClientRect()];
+  p.q('.player-top').children.forEach((el) => {
+    const bottom = el.classList.contains('player-titles') ? 120 : null;
+    el.getBoundingClientRect = () => ({ top: 26, bottom: bottom || 0, left: 0, right: 100, width: 100, height: (bottom || 26) - 26 });
+    el.getClientRects = () => (bottom ? [el.getBoundingClientRect()] : []);
+  });
+  if (!deeper) {
+    press(p.q('[data-chapter-btn]'));
+    return { maxHeight: menu.style.maxHeight };
+  }
+  p.win.listeners.resize.forEach((fn) => fn());
+  const first = menu.style.maxHeight;
+  click(menu.querySelectorAll('.lp-more')[1]);
+  await settle();
+  return { first: first, deeper: menu.style.maxHeight, deep: menu.classList.contains('lp-deep') };
+}
+
 async function languagesOpen(p) {
   p.replies[0] = answer('best', TRACKS);
   p.held.tracks = { remembered: false, defaults: { audio_lang: 'en', subtitle_lang: null } };
@@ -4936,6 +4968,32 @@ const scenarios = {
     });
     press(p.q('[data-chapter-btn]'));
     return { marginRight: menu.style.marginRight, maxHeight: menu.style.maxHeight };
+  },
+
+  /* A menu opened near the right of a window with a notch on that side: moved in, clear of it. */
+  async menu_short_right(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    p.win.getComputedStyle = (el) => ({ position: 'absolute', getPropertyValue: (k) => (k === '--player-safe-right' && el === p.root ? '10px' : '') });
+    const menu = p.q('[data-chapter-menu]');
+    menu.getBoundingClientRect = () => {
+      const l = 700 - (parseFloat(menu.style.marginRight) || 0);
+      return { left: l, right: l + 400, top: 96, bottom: 296, width: 400, height: 200 };
+    };
+    press(p.q('[data-chapter-btn]'));
+    return { marginRight: menu.style.marginRight };
+  },
+
+  /* A menu in a window too short for it under the title, one with room, and Audio & subtitles
+     whose deeper view no longer has room. */
+  async languages_short_menu(p) {
+    const fresh = () => boot(fs.readFileSync(process.argv[2], 'utf8'), false, null, undefined);
+    return {
+      // Its foot at 146: 14 px would be left under the title.
+      short: await shortMenu(p, 150, 200, false),
+      roomy: await shortMenu(fresh(), 300, 146, false),
+      deeper: await shortMenu(fresh(), 300, 396, true),
+    };
   },
 
   /* Audio & subtitles open in the control of the bar, and the phone turns to where that control
