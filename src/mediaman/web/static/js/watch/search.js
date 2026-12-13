@@ -2125,7 +2125,13 @@
       }
 
       var rows = [];
-      if (lib.state === 'loading' && !lib.items) rows = rows.concat(headRow('lib', 'In your library'), skeletonRows('lib'));
+      // A typed search shows only skeletons until the library answers: no heading over nothing, and
+      // nothing below that would have to move up once the library has none. One the address
+      // opened has waited for the library already, and goes on to draw what TMDB found.
+      var libWaiting = lib.state === 'loading' && !lib.items;
+      var libFirst = libWaiting && !c.opened;
+      if (libFirst) rows = skeletonRows('lib');
+      else if (libWaiting) rows = rows.concat(headRow('lib', 'In your library'), skeletonRows('lib'));
       else if (lib.state === 'failed') {
         rows.push(headRow('lib', 'In your library'), failRow(c, 'lib', lib.text, function () { fetchLibrary(c); paint(c); }));
         rows = rows.concat(cardRows(all.lib));
@@ -2135,7 +2141,9 @@
         rows.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
       }
 
-      if (tmdb.state === 'loading' && !tmdb.items) {
+      if (libFirst) {
+        // The outside results wait for the library, which heads them.
+      } else if (tmdb.state === 'loading' && !tmdb.items) {
         rows.push(headRow('tmdb', outTitle));
         rows = rows.concat(c.before.length ? cardRows(c.before) : skeletonRows('tmdb'));
       } else if (tmdb.state === 'failed') {
