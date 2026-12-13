@@ -252,10 +252,12 @@ const scenarios = {
       const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
         '/api/watch/title/movie-120': home } });
       const proto = p.doc.createElement('p').constructor.prototype;
-      const olds = new Set();
       const frames = [];
+      // The cast stands lower once the page is drawn again.
+      let lead = null;
+      const landed = () => !!lead && p.q('.ttl__lead') !== lead;
       proto.getBoundingClientRect = function () {
-        const top = this.classList.contains('ttl__castsec') ? (olds.has(this) ? 100 : to) : 0;
+        const top = this.classList.contains('ttl__castsec') ? (landed() ? to : 100) : 0;
         return { top, bottom: top + 20, left: 0, right: 20, width: 20, height: 20 };
       };
       proto.animate = function (keyframes) {
@@ -268,7 +270,7 @@ const scenarios = {
       await settle();
       click(p.doc, p.q('[data-ttl-act="primary"]'));
       await settle();
-      p.ttl().querySelectorAll('.ttl__castsec').forEach((n) => olds.add(n));
+      lead = p.q('.ttl__lead');
       reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
       p.tick();
       await settle();
@@ -276,6 +278,34 @@ const scenarios = {
       result[name] = { from: kept[0] || null, faded: kept.some((k) => k[1] === 0), to: kept[kept.length - 1] || null };
     }
     return result;
+  },
+
+  // Drawn again as it lands: the same people keep the very items on show, pictures and all; other people take
+  // their place only once their pictures have come.
+  async castKeptAtReady() {
+    const out = {};
+    const person = (id, name) => ({ person_id: id, name, character: 'Self', profile_url: '/api/watch/person/' + id + '.jpg' });
+    for (const [name, later] of [['same', [person(1, 'Ada Moss')]], ['other', [person(2, 'Ben Tarn')]]]) {
+      const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120', cast: later,
+        play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+      let reply = Object.assign(film('evicted', null), { cast: [person(1, 'Ada Moss')] });
+      const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+        '/api/watch/title/movie-120': home } });
+      p.run();
+      p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+      await settle();
+      const shown = p.q('.ttl-cast__item img');
+      click(p.doc, p.q('[data-ttl-act="primary"]'));
+      await settle();
+      reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
+      p.tick();
+      await settle();
+      const atReady = { kept: p.q('.ttl-cast__item img') === shown, names: p.text('.ttl-cast') };
+      p.tick();
+      await settle();
+      out[name] = { atReady, after: p.text('.ttl-cast') };
+    }
+    return out;
   },
 
   // A show in the library with Seasons 2 and 3 evicted: ticked, and brought back from the picker.
