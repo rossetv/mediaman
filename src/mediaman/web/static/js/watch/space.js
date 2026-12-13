@@ -256,8 +256,8 @@
     var cs = getComputedStyle(node);
     node.style.overflow = 'hidden';
     after(node.animate([
-      { height: '0px', opacity: 0, marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px' },
-      { height: h + 'px', opacity: 1, marginBottom: cs.marginBottom, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom }
+      { height: '0px', minHeight: '0px', opacity: 0, marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px' },
+      { height: h + 'px', minHeight: cs.minHeight, opacity: 1, marginBottom: cs.marginBottom, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom }
     ], { duration: slow() + 80, easing: core.token('--ease-out', 'ease-out') }), function () { node.style.overflow = ''; });
   }
 
@@ -272,20 +272,6 @@
       function () { neu.style.overflow = ''; });
     var inner = neu.querySelector(':scope > div');
     anim(inner, [{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], dur(), { delay: 60, fill: 'backwards' });
-  }
-
-  /* A row goes: it is cut away from its foot up while the rows below slide over it. */
-  function rowGone(li, done) {
-    var list = li.parentNode;
-    li.inert = true;
-    if (reduce() || !li.animate) { li.remove(); if (done) done(); return; }
-    var rest = toArray(list.children).filter(function (x) { return x !== li && !x.classList.contains('is-gone'); });
-    var top = li.offsetTop;
-    var play = core.flip(rest);
-    li.style.top = top + 'px';
-    li.classList.add('is-gone');
-    play();
-    setTimeout(function () { li.remove(); if (done) done(); }, dur() + 120);
   }
 
   /* ── What the server knows ── */
@@ -532,6 +518,48 @@
     }
     refreshQuietly();
   }
+
+  /* A toast over the foot of the pane takes room there while it shows: the pane opens a space as
+     tall as the toast and rises by it, so what the toast would cover is above it, and falls back
+     as the toast goes. */
+  var toastBox = null;
+  var toastRoomNow = 0;
+
+  function toastRoom() {
+    var host = byId('ui-toast-host');
+    var pane = panes[tab];
+    var room = 0;
+    if (isOpen && host && host.children.length) {
+      var h = host.getBoundingClientRect();
+      var p = pane.getBoundingClientRect();
+      if (h.height && h.left < p.right && h.right > p.left && h.bottom > p.top) room = Math.max(0, Math.ceil(p.bottom - h.top + 8));
+    }
+    if (room === toastRoomNow) return;
+    var from = pane.scrollTop;
+    var by = room - toastRoomNow;
+    toastRoomNow = room;
+    pane.parentNode.style.setProperty('--space-toast', room + 'px');
+    if (by < 0) return;
+    var ms = reduce() ? 0 : dur();
+    var t0 = performance.now();
+    (function rise(now) {
+      var k = ms ? Math.min(1, (now - t0) / ms) : 1;
+      pane.scrollTop = from + by * (1 - Math.pow(1 - k, 3));
+      if (now - t0 <= ms + 50) requestAnimationFrame(rise);
+    })(t0);
+  }
+
+  function watchToasts() {
+    var host = byId('ui-toast-host');
+    if (!host || host === toastBox || !window.ResizeObserver) return;
+    toastBox = host;
+    var seen = new ResizeObserver(toastRoom);
+    seen.observe(host);
+    new MutationObserver(toastRoom).observe(host, { childList: true });
+  }
+
+  if (window.MutationObserver) new MutationObserver(watchToasts).observe(document.body, { childList: true });
+  watchToasts();
 
   /* What had the focus may have been drawn again since: the one now in its place has it. */
   function refocus() {
@@ -888,7 +916,11 @@
     if (watch.activity) watch.activity.shown(isOpen && tab === 'activity');
   }
 
+  var swapTimer = null;
+
   function setTab(name, focus) {
+    // A panel on its way out keeps the pane it is showing.
+    if (!isOpen) return;
     var ahead = TABS.indexOf(name) > TABS.indexOf(tab) ? 1 : -1;
     var moved = name !== tab;
     if (moved) stay();
@@ -899,6 +931,11 @@
       panes[k].style.setProperty('--dir', on ? ahead : -ahead);
     });
     void panes[name].offsetWidth; // the pane comes from its own side
+    // The old pane is gone before the new comes: the two never print over each other.
+    var box = panes[name].parentNode;
+    clearTimeout(swapTimer);
+    box.classList.toggle('is-swap', moved && !reduce());
+    swapTimer = setTimeout(function () { box.classList.remove('is-swap'); }, dur() * 2);
     TABS.forEach(function (k) {
       panes[k].classList.toggle('is-on', k === name);
       panes[k].inert = k !== name;
@@ -1891,16 +1928,15 @@
       return;
     }
     if (swap && st.v.__bytes !== undefined && st.v.__bytes !== bytes) {
-      // A new subject, not a new amount: swapped with a short fade, not counted.
-      st.v.textContent = size(bytes);
+      // A new subject, not a new amount: the old figure fades out as the new one comes, never blank.
+      st.v.__said = null;
       st.v.__bytes = bytes;
-      anim(st.v, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], 300);
+      say(st.v, size(bytes));
       return;
     }
     if (st.v.__bytes === undefined && st.v.textContent === '—') {
       st.v.__bytes = bytes;
-      st.v.textContent = size(bytes);
-      if (swap) anim(st.v, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], 300);
+      if (swap) { st.v.__said = null; say(st.v, size(bytes)); } else st.v.textContent = size(bytes);
       return;
     }
     countTo(st.v, bytes);
@@ -2052,8 +2088,8 @@
 
   function makingOn(key) { return stats.notices.some(function (n) { return n.kind === 'making_room' && n.disk === key; }); }
 
-  /* Bring one disk's line into line with the server: a row that went is cut away as the rows below
-     slide up, one that comes rises in at the foot; the front is marked Next, or Evicting now while
+  /* Bring one disk's line into line with the server: a row that went closes up where it stood, one
+     that comes opens out where it belongs, each clipped to its own box so no words cross another's; the front is marked Next, or Evicting now while
      room is made there. *first*: drawn now, nothing moves. */
   function syncLine(d, first) {
     var list = panes.reclaimable.querySelector('[data-line="' + CSS.escape(d.key) + '"]');
@@ -2064,20 +2100,23 @@
     rows.forEach(function (li) { have[li.getAttribute('data-id')] = li; });
     var want = {};
     items.forEach(function (it) { want[it.media_item_id] = true; });
-    rows.forEach(function (li) { if (!want[li.getAttribute('data-id')]) rowGone(li); });
+    rows.forEach(function (li) { if (!want[li.getAttribute('data-id')]) collapse(li); });
     var at = null;
+    var arrived = [];
     items.forEach(function (it) {
       var li = have[it.media_item_id];
       if (!li) {
         li = lineRow(it);
-        if (!first) li.classList.add('is-new');
+        arrived.push(li);
       }
       var next = at ? at.nextElementSibling : list.firstElementChild;
       while (next && next.inert) next = next.nextElementSibling;
       if (next !== li) list.insertBefore(li, next);
       at = li;
     });
-    markFront(list, makingOn(d.key), first);
+    if (!first) arrived.forEach(growIn);
+    var dk0 = diskOf(d.key);
+    markFront(list, makingOn(d.key), first, !!dk0 && (dk0.held_by === 'untrusted' || dk0.held_by === 'stopped'));
     var more = list.nextElementSibling;
     if (more && more.classList.contains('space-more-line')) {
       var shown = {};
@@ -2094,12 +2133,13 @@
     }
   }
 
-  function markFront(list, evicting, first) {
+  /* *stuck*: eviction cannot run on this disk, so nothing on it is next to go. */
+  function markFront(list, evicting, first, stuck) {
     var rows = toArray(list.children).filter(function (li) { return !li.inert; });
     rows.forEach(function (li, i) {
       var w = li.querySelector('.space-item__when > span');
       var tag = w.querySelector('.space-next');
-      var front = i === 0;
+      var front = i === 0 && !stuck;
       li.classList.toggle('is-leaving', front && evicting);
       if (front && evicting) {
         if (tag) tag.remove();

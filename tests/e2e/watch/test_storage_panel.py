@@ -5,6 +5,7 @@ under reduced motion nothing in it may move."""
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +178,141 @@ def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
         line = app.get_json("/api/dashboard/reclaimable?limit=1", who="amy")["disks"][0]["items"]
         assert line[0]["title"] == "Brass Sparrow"
         _moved(kept, reduced)
+    finally:
+        page.context.close()
+
+
+def _along(page: Any, action: Any, measure: str, to_ms: int = 450, every_ms: int = 10) -> list[Any]:
+    """Do *action*, then what the page script *measure* answers at each moment of the motion it
+    started, from its start to *to_ms*."""
+    page.evaluate("() => { window.__watchSeen = undefined; }")
+    action()
+    page.evaluate(capture._TWO_FRAMES)
+    seen = []
+    for t in range(0, to_ms + 1, every_ms):
+        page.evaluate(capture._SEEK, t)
+        seen.append(page.evaluate(measure))
+    page.evaluate(capture._RELEASE)
+    return seen
+
+
+# The line's rows, each one's box; a row that is closing or opening is clipped to its own box.
+_ROW_BOXES = """() => [...document.querySelectorAll("[data-line='/media/movies'] .space-item")]
+  .map(li => li.getBoundingClientRect()).filter(r => r.height > 0.5).map(r => [r.top, r.bottom])"""
+
+
+def _never_overlap(boxes: list[list[float]]) -> None:
+    ordered = sorted(boxes)
+    for above, below in itertools.pairwise(ordered):
+        assert below[0] >= above[1] - 0.5, (above, below)
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_keep_and_undo_never_set_one_row_over_another(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        went = _along(page, lambda: page.click("#watch-keep-menu [data-days='7']"), _ROW_BOXES)
+        page.wait_for_function("() => !document.querySelector('[data-space-keep=\"1000\"]')")
+        capture.settle(page)
+        page.wait_for_selector(".ui-toast__action")
+        back = _along(page, lambda: page.click(".ui-toast__action"), _ROW_BOXES)
+        # The rows closed up as one went and opened out as it came: some moment had both going.
+        assert len({len(m) for m in went}) > 1 or len({len(m) for m in back}) > 1
+        for boxes in went + back:
+            _never_overlap(boxes)
+        # The menu goes at once: none of its words are left to fade over the rows below.
+        assert (
+            page.evaluate(
+                "() => getComputedStyle(document.querySelector('#watch-keep-menu')).opacity"
+            )
+            == "0"
+        )
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        both = """() => [...document.querySelectorAll('.space-pane')]
+          .map(p => parseFloat(getComputedStyle(p).opacity))"""
+        seen = _along(page, lambda: page.click("#space-tab-reclaimable"), both, to_ms=400)
+        # Whichever one is going has all but gone before the other starts to show.
+        assert all(sorted(o)[-2] < 0.06 for o in seen), max(seen, key=lambda o: sorted(o)[-2])
+        assert seen[0][0] > 0.9 and seen[-1][1] > 0.99
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_drill_down_never_blanks_the_stays_and_reclaimable_figures(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        shown = """() => ['stays', 'room'].map(part => {
+          const v = document.querySelector(`.space-stat[data-part="${part}"] .space-count`);
+          return Math.max(...[...v.querySelectorAll('span')].map(n => parseFloat(getComputedStyle(n).opacity)),
+            v.querySelector('span') ? 0 : 1);
+        })"""
+        seen = _along(page, lambda: page.click(".space-cat[data-k='movie']"), shown, to_ms=400)
+        assert seen[0] == [1, 1]
+        assert all(min(o) > 0 for o in seen[:3]), seen[:3]
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
+def test_storage_on_a_phone_a_kind_and_its_count_never_break_for_the_long_figure(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _panel(page)
+        lines = page.evaluate(
+            """() => [...document.querySelectorAll('.space-cat:not(.space-c--free)')].map(c => {
+              const words = c.children[1];
+              return [words.querySelector('b').getClientRects().length,
+                Math.round(words.querySelector('b').getBoundingClientRect().height),
+                Math.round(words.querySelector('small').getBoundingClientRect().height)];
+            })"""
+        )
+        # One line each: a name of 20px or less, a count of 20px or less.
+        assert all(height <= 20 and small <= 20 for _, height, small in lines), lines
+    finally:
+        page.context.close()
+
+
+def test_storage_a_toast_leaves_what_it_would_cover_in_view_on_a_phone(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        page.click("#watch-keep-menu [data-days='7']")
+        page.wait_for_selector(".ui-toast__action")
+        capture.settle(page)
+        page.wait_for_timeout(400)
+        top = page.evaluate("() => document.querySelector('.ui-toast').getBoundingClientRect().top")
+        more = page.evaluate(
+            "() => document.querySelector('[data-line=\"/media/movies\"] + .space-more-line')"
+            ".getBoundingClientRect().bottom"
+        )
+        assert more <= top
     finally:
         page.context.close()
 

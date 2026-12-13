@@ -150,6 +150,15 @@ def test_the_front_of_the_line_is_next_or_evicting_now_where_room_is_made():
     assert out["more"] == "and 20 more"
 
 
+def test_nothing_is_next_to_go_on_a_disk_that_is_not_trusted_or_where_eviction_stopped():
+    out = _run("nextOnStuckDisks")
+    assert out["none"] == {"movies": 1, "tv": 1}
+    assert out["untrusted"] == {"movies": 1, "tv": 0}
+    assert out["stopped"] == {"movies": 1, "tv": 0}
+    # A day's limit only waits for tomorrow: the front is still the next to go then.
+    assert out["limit"] == {"movies": 1, "tv": 1}
+
+
 def test_making_room_moves_its_progress_rows_leave_and_the_evicted_count_rises():
     out = _run("line")
     assert out["mid"]["line"] == ["Dockside · Season 1"]
