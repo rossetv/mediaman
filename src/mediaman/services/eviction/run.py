@@ -585,9 +585,14 @@ class _Room:
 
 
 def _make_room(
-    run: _Pass, disk: LibraryDisk, line: list[Candidate], incoming: DiskIncoming | None
-) -> None:
-    """Evict from *disk* until it has what it needs, and tell the admin what holds it back.
+    run: _Pass,
+    disk: LibraryDisk,
+    line: list[Candidate],
+    incoming: DiskIncoming | None,
+    missed_before: Collection[str],
+) -> bool:
+    """Evict from *disk* until it has what it needs, and tell the admin what holds it back;
+    return whether its free space could not be read.
 
     Before each eviction made with a download in the need, the rest of the line must be known to
     cover it, asking for copies as it goes; the last download it cannot cover is let go.
@@ -595,11 +600,11 @@ def _make_room(
     conn, cfg, key = run.conn, run.cfg, disk.disk_key
     before = _notice(conn, key)
     if before is not None and before[0] == "stopped":
-        return
+        return False
     free = _free_now(key)
     if free is None:
-        _untrusted(conn, key, before, "the disk cannot be read")
-        return
+        _unread(conn, key, before, missed_before)
+        return True
     evictable = [c for c in line if c.evictable]
     room = _Room(run, evictable)
     keep_free = cfg.keep_free_gb * GB
@@ -620,7 +625,7 @@ def _make_room(
         if run.all_held(disk):
             logger.warning("eviction: the deletion pass would hold every title on %s now", key)
             _clear_notice(conn, key)
-            return
+            return False
         _set_notice(
             conn,
             key,
@@ -635,7 +640,7 @@ def _make_room(
         if plays is None:
             logger.warning("eviction: Plex's sessions could not be read; evicting nothing more")
             _clear_notice(conn, key)
-            return
+            return False
         if plays:
             room.stay(candidate)
             continue
@@ -659,14 +664,14 @@ def _make_room(
             if plays is None:
                 logger.warning("eviction: Plex's sessions could not be read; evicting nothing more")
                 _clear_notice(conn, key)
-                return
+                return False
             if plays:
                 room.stay(candidate)
                 continue
         start = _free_now(key)
         if start is None:
-            _untrusted(conn, key, before, "the disk cannot be read")
-            return
+            _unread(conn, key, before, missed_before)
+            return True
         since = run.clock()
         last_audit = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
         freed = run.evict(candidate, plan.detail)
@@ -716,7 +721,7 @@ def _make_room(
                 keep_free=keep_free,
                 evicted_title=evicted,
             )
-            return
+            return False
         free = after
     reclaimable = room.reclaimable()
     if free < plan.need:
@@ -779,6 +784,7 @@ def _make_room(
         _clear_notice(conn, key)
     if free >= plan.need:
         room_made_for(key, free, plan.landings)
+    return False
 
 
 def _untrusted(
@@ -786,6 +792,20 @@ def _untrusted(
 ) -> None:
     _set_notice(conn, key, "untrusted", reason)
     _audit_change(conn, key, before, "untrusted", reason, "eviction_stopped", "untrusted")
+
+
+def _unread(
+    conn: sqlite3.Connection,
+    key: str,
+    before: tuple[str, str | None] | None,
+    missed_before: Collection[str],
+) -> None:
+    """Tell the admin eviction stopped on the disk *key*, whose free space could not be read,
+    unless it missed only this pass; a disk already told of stays as it was told."""
+    if before is not None and before[0] == "untrusted":
+        _set_notice(conn, key, *before)
+    elif key in missed_before:
+        _untrusted(conn, key, before, "the disk cannot be read")
 
 
 def _hold(conn: sqlite3.Connection, disk: LibraryDisk, missed_before: Collection[str]) -> bool:
@@ -808,11 +828,16 @@ def _hold(conn: sqlite3.Connection, disk: LibraryDisk, missed_before: Collection
     return no_answer
 
 
-def _trusted_again(conn: sqlite3.Connection, disk: LibraryDisk) -> None:
-    """Say eviction goes on again where *disk*, or a folder of it, could not be trusted."""
+def _untrusted_keys(conn: sqlite3.Connection, disk: LibraryDisk) -> list[str]:
+    """*disk* and those of its folders the admin was told could not be trusted."""
     keys = {disk.disk_key, *disk.folders}
     rows = conn.execute("SELECT disk_key FROM eviction_notices WHERE kind = 'untrusted'")
-    for key in [r[0] for r in rows if r[0] in keys]:
+    return [r[0] for r in rows if r[0] in keys]
+
+
+def _trusted_again(conn: sqlite3.Connection, keys: Collection[str]) -> None:
+    """Say eviction goes on again on the disks and folders *keys*, told they could not be trusted."""
+    for key in keys:
         with conn:
             conn.execute(
                 "DELETE FROM eviction_notices WHERE disk_key = ? AND kind = 'untrusted'", (key,)
@@ -960,8 +985,12 @@ def _one_pass(
     missed = set()
     for disk in disks:
         if disk.trusted:
-            _trusted_again(conn, disk)
-            _make_room(run, disk, by_disk[disk.disk_key], report.by_disk.get(disk.disk_key))
+            told = _untrusted_keys(conn, disk)
+            incoming = report.by_disk.get(disk.disk_key)
+            if _make_room(run, disk, by_disk[disk.disk_key], incoming, _unanswered):
+                missed.add(disk.disk_key)
+            else:
+                _trusted_again(conn, told)
         elif _hold(conn, disk, _unanswered):
             missed.add(disk.disk_key)
     _unanswered.clear()
