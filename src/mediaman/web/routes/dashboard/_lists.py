@@ -162,12 +162,25 @@ def reclaimable_lines(
     }
 
 
-def heaviest(conn: sqlite3.Connection, st: Storage, kind: str, limit: int) -> dict[str, Any]:
+def heaviest(
+    conn: sqlite3.Connection, st: Storage, kind: str, limit: int, part: str | None = None
+) -> dict[str, Any]:
     """The titles of *kind* that take most room, each tagged kept, reclaimable, arrived_today
-    or not_reclaimable; a show is one title with all its seasons."""
+    or not_reclaimable; a show is one title with all its seasons. *part* "room" keeps only the
+    titles with some of them reclaimable, "stays" only those with some of them staying."""
     held = {d.disk.disk_key for d in st.disks if d.held_by}
     disk_of = {c.media_item_id: d.disk.disk_key for d in st.disks for c in d.line}
+
+    def room(members: list[Candidate]) -> int:
+        return sum(
+            c.size_bytes for c in members if c.evictable and disk_of[c.media_item_id] not in held
+        )
+
     of_kind = [t for t in titles_of(st) if t.kind == kind]
+    if part == "room":
+        of_kind = [t for t in of_kind if room(t.members) > 0]
+    elif part == "stays":
+        of_kind = [t for t in of_kind if room(t.members) < sum(c.size_bytes for c in t.members)]
     of_kind.sort(key=lambda t: (-sum(c.size_bytes for c in t.members), t.key))
     facts = fetch_title_facts(conn, [c.media_item_id for t in of_kind[:limit] for c in t.members])
     items = []
@@ -175,19 +188,19 @@ def heaviest(conn: sqlite3.Connection, st: Storage, kind: str, limit: int) -> di
         first = t.members[0]
         show = first.season_number is not None
         size = sum(c.size_bytes for c in t.members)
-        counted = [c for c in t.members if c.evictable and disk_of[c.media_item_id] not in held]
         mine = [facts[c.media_item_id] for c in t.members if c.media_item_id in facts]
         rating_key = first.show_rating_key if show else (mine[0].plex_rating_key if mine else None)
         items.append(
             {
                 "media_item_id": first.media_item_id,
+                "media_ids": [c.media_item_id for c in t.members],
                 "ref": _ref(first),
                 "title": (first.show_title or first.title) if show else first.title,
                 "kind": kind,
                 "seasons": len(t.members) if show else None,
                 "size_bytes": size,
                 "size": format_bytes(size),
-                "reclaimable_bytes": sum(c.size_bytes for c in counted),
+                "reclaimable_bytes": room(t.members),
                 "tag": t.tag,
                 # Reclaimable, but eviction is stopped on its disk, so it will not go.
                 "held": t.tag == "reclaimable"
