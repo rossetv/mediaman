@@ -34,6 +34,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
 import requests
+import urllib3
 
 from mediaman.core.audit import log_audit
 from mediaman.core.delete_root_state import read_delete_root_state, write_delete_root_state
@@ -77,6 +78,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     record_arr_delete_asked,
     record_removal_intent,
     record_removed_files,
+    take_back_arr_delete_asked,
     tracked_paths,
     was_audited_since,
     was_requested_since,
@@ -629,6 +631,22 @@ def _gave_no_answer(exc: Exception) -> bool:
         # 0 is a transport error; a proxy answers 502-504 for a service that is down.
         return exc.status_code in (0, 401, 403, 502, 503, 504)
     return isinstance(exc, (requests.ConnectionError, requests.Timeout))
+
+
+def _never_sent(exc: BaseException) -> bool:
+    """Return True when *exc* shows the request never reached the service: no connection was made."""
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, requests.ConnectTimeout):
+            return True
+        if isinstance(cause, requests.ConnectionError) and cause.args:
+            reason = getattr(cause.args[0], "reason", None)
+            if isinstance(reason, urllib3.exceptions.ConnectTimeoutError):
+                return True
+        cause = cause.__cause__ or cause.__context__
+    return False
 
 
 def _is_down(exc: Exception) -> bool:
@@ -2112,7 +2130,7 @@ class DeletionExecutor:
         row is not booked, and History says why. Each row records the files it asks to go
         before it asks; those still on disk after a delete that was answered, or may have
         reached the service, are returned with their marks, so a later pass books them once
-        they go.
+        they go; a delete refused, or never sent, takes its marks back.
         """
         # No write may be held through the requests below.
         self._conn.commit()
@@ -2136,9 +2154,8 @@ class DeletionExecutor:
         marks: dict[str, list[int]] = {}
         for target in dict.fromkeys(target_of.values()):
             client = self._radarr if target.service == "Radarr" else self._sonarr
-            for done in closing:
-                if plans.get(done.id) != target:
-                    continue
+            asking = [done for done in closing if plans.get(done.id) == target]
+            for done in asking:
                 own = {}
                 for path in tracked_paths(done) or []:
                     key = str(Path(path))
@@ -2168,8 +2185,14 @@ class DeletionExecutor:
                 )
                 if _gave_no_answer(exc):
                     self._turn.note_no_answer(target.service, exc, began)
-                else:
+                if not _gave_no_answer(exc) or _never_sent(exc):
                     refused.add(target)
+                    # Nothing this request does can take the files now, so no later pass may
+                    # book their going as its doing.
+                    for done in asking:
+                        own_paths = {str(Path(path)) for path in tracked_paths(done) or []}
+                        take_back_arr_delete_asked(self._conn, done.id, own_paths, done.arr_removal)
+                    self._conn.commit()
                 unfinished[target] = (
                     f"{target.service} did not finish the delete ({exc.__class__.__name__})"
                 )

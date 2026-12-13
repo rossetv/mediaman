@@ -241,6 +241,54 @@ def test_an_eviction_a_crash_left_part_done_is_finished_and_counted_against_toda
     assert tuple(day) == (str(disk.root), 6 * GB)
 
 
+def _left_asking_radarr(conn, path: str) -> None:
+    """Line up the film's eviction as a crash left it: Radarr asked to delete, the files all on disk."""
+    from mediaman.scanner.repository.scheduled_actions import schedule_eviction
+
+    action_id = schedule_eviction(conn, "film", "keep_free:x", NOW.isoformat())
+    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None, "arr": {path: [1, 2, 3, 10]}}
+    conn.execute(
+        "UPDATE scheduled_actions SET delete_status = 'pending', removed_files = ? WHERE id = ?",
+        (json.dumps(record), action_id),
+    )
+    conn.commit()
+
+
+def test_a_left_over_eviction_with_its_files_on_disk_is_dropped_once_no_room_is_needed(conn, disk):
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900)
+    _left_asking_radarr(conn, film)
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert _audits(conn, "evicted") == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+
+
+def test_a_left_over_eviction_with_its_files_on_disk_is_dropped_while_its_title_plays(conn, disk):
+    disk.base = 5 * GB
+    film = _movie(conn, disk, "film", days_untouched=900)
+    _left_asking_radarr(conn, film)
+
+    _pass(conn, sessions=lambda: [_playing("film")])
+
+    assert os.path.exists(film)
+    assert _audits(conn, "evicted") == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+
+
+def test_a_left_over_eviction_with_its_files_on_disk_is_finished_while_room_is_needed(conn, disk):
+    disk.base = 15 * GB
+    film = _movie(conn, disk, "film", days_untouched=900)
+    _left_asking_radarr(conn, film)
+
+    _pass(conn)
+
+    assert not os.path.exists(film)
+    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
+
+
 def _searches(monkeypatch) -> list[str]:
     checked = EvictionConfig("on", 20, 250, True, True)
     monkeypatch.setattr(run, "read_eviction_config", lambda conn: checked)
@@ -577,9 +625,17 @@ def test_each_allow_adds_one_more_daily_limit_to_today_only(conn, disk):
     assert [tuple(r) for r in rows] == [("2026-06-01", 20 * GB), ("2026-06-02", 10 * GB)]
 
 
-def test_an_evicted_title_is_counted_on_the_day_of_the_scan_time_zone(conn, disk, monkeypatch):
+@pytest.fixture
+def utc_process(monkeypatch):
+    """A process whose own zone is UTC, as in a slim container with no system zone data."""
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_an_evicted_title_is_counted_on_the_day_of_the_scan_time_zone(conn, disk, utc_process):
     insert_settings(conn, scan_timezone="America/New_York")
     _movie(conn, disk, "film", days_untouched=900)
 
@@ -592,8 +648,6 @@ def test_an_evicted_title_is_counted_on_the_day_of_the_scan_time_zone(conn, disk
         read_libraries=lambda: {"1": "movie"},
         sleep=lambda s: None,
     )
-    monkeypatch.undo()
-    time.tzset()
 
     assert [r[0] for r in conn.execute("SELECT day FROM eviction_days")] == ["2026-06-01"]
 
