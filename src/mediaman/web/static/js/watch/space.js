@@ -2143,10 +2143,6 @@
     c.__bytes = recl.summary.bytes;
     add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
     pane.append(add(head, add(words, t, small)));
-    var check = { all: 'Checked ahead: each of these can be downloaded again.',
-      some: 'Checked ahead: these can be downloaded again; the rest are checked before any goes.',
-      none: 'Each is checked for a copy to download again before it goes.' }[recl.copy_check];
-    if (check && stats.mode !== 'off') pane.append(add(el('p', 'space-sure'), MM.dom.icon(recl.copy_check === 'all' ? 'i-circle-check' : 'i-circle-info'), text(check)));
     recl.disks.forEach(function (d) {
       var sub = el('h3', 'space-sub', d.path);
       var dl = el('small', idle() ? 'is-idle' : '');
