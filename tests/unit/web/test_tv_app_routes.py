@@ -597,6 +597,33 @@ def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load_and_plex_backdrops_as
     assert shown["href"] == "/watch/movie/101"
 
 
+@pytest.mark.parametrize(
+    ("screen", "width"), [("1280", "1280"), ("1920", "1920"), ("3840", "1920"), ("wide", "1920")]
+)
+def test_a_backdrop_is_asked_for_at_the_width_the_tvs_screen_needs(
+    tv, home, library, screen, width
+):
+    headers = {"X-TV-Token": tv.token, "X-TV-Width": screen}
+    get = lambda path: tv.client.get(f"/api/tv/device/{path}", headers=headers).json()  # noqa: E731
+    cards = [c for row in get("app/home")["rows"] for c in row["items"] if c["backdrop"]]
+    assert cards
+    assert {parse_qs(urlsplit(c["backdrop"]).query)["w"][0] for c in cards} == {width}
+    title = get("app/title/movie-101")
+    assert parse_qs(urlsplit(title["backdrop_url"]).query)["w"] == [width]
+
+
+def test_plex_art_the_page_names_is_asked_for_at_the_screens_width(tv, home, app):
+    request = _Request(app)
+    request.headers = {"x-tv-width": "1280"}
+    shown = tv_app._pictures(
+        request,
+        _held(tv),
+        {"art_url": "/api/poster/101?kind=art&w=1920"},
+        scale=tv_app._scale(request),
+    )
+    assert parse_qs(urlsplit(shown["art_url"]).query)["w"] == ["1280"]
+
+
 def _plex_has_art(monkeypatch, tmp_path):
     monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
     monkeypatch.setattr(
