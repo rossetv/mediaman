@@ -12,6 +12,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.audit import log_audit
+from mediaman.core.deleted_media import record_deleted_media
 from mediaman.core.time import now_iso, now_utc
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.infra import SafeHTTPError, disk_cache
@@ -245,8 +247,9 @@ class TestLibraryFilm:
 
         assert _preview(viewer, "movie-100").status_code == 404
 
-    def test_a_viewer_may_keep_only_what_is_leaving(self, viewer, library, tmdb, plex):
-        assert _preview(viewer, "movie-100").json()["keep_allowed"] is False
+    def test_a_viewer_may_keep_nothing_and_nothing_is_said_to_leave(
+        self, viewer, library, tmdb, plex
+    ):
         insert_scheduled_action(
             library,
             media_item_id="100",
@@ -256,10 +259,10 @@ class TestLibraryFilm:
 
         body = _preview(viewer, "movie-100").json()
 
-        assert (body["keep_allowed"], body["leaving"]["keep_id"]) == (True, "100")
+        assert not {"keep_allowed", "leaving"} & body.keys()
 
     def test_an_admin_may_keep_anything(self, app, library, tmdb, plex):
-        assert _preview(_login(app, library, "admin"), "movie-100").json()["keep_allowed"] is True
+        assert "keep_allowed" not in _preview(_login(app, library, "admin"), "movie-100").json()
 
 
 class TestLibraryShow:
@@ -352,56 +355,47 @@ class TestLibraryShow:
 
         assert (body["year"], body["year_end"]) == (2021, 2024)
 
-    def test_what_leaves_first_is_what_it_says_is_leaving(self, viewer, library, tmdb, plex):
-        insert_media_item(
-            library,
-            id="502",
-            plex_rating_key="502",
-            title="Season 2",
-            show_title="Glass Coast",
-            media_type="tv_season",
-            season_number=2,
-            show_rating_key="500",
-        )
-        for item, days in (("501", 9), ("502", 3)):
-            insert_scheduled_action(
+    def test_it_says_which_of_its_own_seasons_were_evicted(self, viewer, library, tmdb, plex):
+        for key, tmdb_id, season in (("502", 77, 2), ("602", 88, 1)):
+            audit_id = log_audit(library, key, "evicted", "for:Quiet Engines")
+            record_deleted_media(
                 library,
-                media_item_id=item,
-                action="scheduled_deletion",
-                token=f"token-{item}",
-                execute_at=(now_utc() + timedelta(days=days)).isoformat(),
+                audit_id,
+                media_type="tv_season",
+                tmdb_id=tmdb_id,
+                tvdb_id=None,
+                season_number=season,
+                title="Glass Coast",
             )
+        library.commit()
 
         body = _preview(viewer, "show-500").json()
 
-        assert (body["leaving"]["keep_id"], body["keep_allowed"]) == ("502", True)
-        assert body["leaving_seasons"] == [
-            {"days": 3, "keep_id": "502", "season": 2},
-            {"days": 9, "keep_id": "501", "season": 1},
-        ]
+        assert [(s["season"], s["step"]) for s in body["evicted_seasons"]] == [(2, "evicted")]
+        assert "leaving_seasons" not in body
 
-    def test_another_shows_season_leaving_is_not_its_own(self, viewer, library, tmdb, plex):
-        insert_media_item(
+    @pytest.mark.parametrize(
+        ("role", "said"),
+        [("admin", "To keep 20 GB free on /media/tv"), ("viewer", "To make room")],
+    )
+    def test_the_disk_an_eviction_kept_free_is_named_to_an_admin_alone(
+        self, app, library, tmdb, plex, role, said
+    ):
+        audit_id = log_audit(library, "502", "evicted", "keep_free:/media/tv")
+        record_deleted_media(
             library,
-            id="601",
-            plex_rating_key="601",
-            title="Season 1",
-            show_title="Far Shore",
+            audit_id,
             media_type="tv_season",
-            season_number=1,
-            show_rating_key="600",
+            tmdb_id=77,
+            tvdb_id=None,
+            season_number=2,
+            title="Glass Coast",
         )
-        insert_scheduled_action(
-            library,
-            media_item_id="601",
-            action="scheduled_deletion",
-            execute_at=(now_utc() + timedelta(days=3)).isoformat(),
-        )
+        library.commit()
 
-        body = _preview(viewer, "show-500").json()
+        body = _preview(_login(app, library, role), "show-500").json()
 
-        assert (body["leaving"], body["keep_allowed"]) == (None, False)
-        assert body["leaving_seasons"] == []
+        assert body["evicted_seasons"][0]["for"] == said
 
     @pytest.mark.parametrize("through", ["sonarr", "library index"])
     def test_one_known_by_its_tvdb_id_has_tmdbs_words(

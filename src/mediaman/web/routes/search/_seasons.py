@@ -34,6 +34,7 @@ from mediaman.web.repository.season_requests import (
     record_season,
     record_started,
     season_refusals,
+    season_standing,
 )
 from mediaman.web.responses import respond_failure
 
@@ -105,7 +106,7 @@ class _Request:
         if season_on_disk(season):
             return "held"
         started = self.started(series, number)
-        refused = season_refusals(self.conn, self.show, {number} | started)
+        refused, evicted = season_standing(self.conn, self.show, {number} | started)
         refusal = refused.get(number)
         if refusal == "leaving":
             return "leaving"
@@ -114,6 +115,10 @@ class _Request:
             # scan may list it. Asked for by an admin, it is left monitored then.
             if not self.is_admin:
                 return "removed"
+        elif number in evicted:
+            # Evicted for room, and anyone may bring it back: Sonarr may still want it, and
+            # Plex's last scan may still list it.
+            pass
         elif is_asked(series, season):
             return "already_asked"
         elif not _season_stats(season).get("episodeFileCount") and (
@@ -295,8 +300,8 @@ _SAID: tuple[tuple[Result, str, str], ...] = (
     ),
     (
         "removed",
-        "was deleted here, so only an admin can bring it back",
-        "were deleted here, so only an admin can bring them back",
+        "was deleted by an admin, so only an admin can bring it back",
+        "were deleted by an admin, so only an admin can bring them back",
     ),
     (
         "show_unmonitored",

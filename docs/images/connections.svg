@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="560" viewBox="0 0 830 560" role="img" aria-labelledby="t d">
 <title id="t">What mediaman connects to</title>
-<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and Mailgun, TMDB, OMDb and OpenAI on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and deletes files on the media mount.</desc>
+<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and Mailgun, TMDB, OMDb and OpenAI on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and evicts files from the media mount when a disk needs room.</desc>
 <style>
   .bg { fill: #fbfbfd; }
   .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
@@ -39,7 +39,7 @@
 <text class="s" x="325" y="130" text-anchor="middle">web UI on port 8282</text>
 <rect class="card" x="425" y="88" width="160" height="56" rx="10"/>
 <text class="n" x="505" y="111" text-anchor="middle">Newsletter reader</text>
-<text class="s" x="505" y="130" text-anchor="middle">opens a Keep link</text>
+<text class="s" x="505" y="130" text-anchor="middle">opens Download again</text>
 <path class="line" d="M325 144 V180"/><path class="head" d="M320 174 L325 180 L330 174"/>
 <path class="line" d="M505 144 V180"/><path class="head" d="M500 174 L505 180 L510 174"/>
 
@@ -88,11 +88,11 @@
 <!-- storage -->
 <path class="line" d="M350 448 V484"/><path class="head" d="M345 478 L350 484 L355 478"/>
 <path class="line" d="M480 448 V484"/><path class="head" d="M475 478 L480 484 L485 478"/>
-<rect class="card" x="130" y="486" width="270" height="50" rx="10"/>
-<path class="icon" d="M146 499 h6 l2 2 h9 v12 h-17 z"/>
-<text class="mb" x="172" y="508" textLength="40" lengthAdjust="spacingAndGlyphs">/data</text>
-<text class="s" x="146" y="527">database and encrypted settings</text>
-<rect class="card" x="430" y="486" width="270" height="50" rx="10"/>
+<rect class="card" x="100" y="486" width="300" height="50" rx="10"/>
+<path class="icon" d="M116 499 h6 l2 2 h9 v12 h-17 z"/>
+<text class="mb" x="142" y="508" textLength="40" lengthAdjust="spacingAndGlyphs">/data</text>
+<text class="s" x="116" y="527">database and encrypted settings</text>
+<rect class="card" x="430" y="486" width="300" height="50" rx="10"/>
 <path class="icon" d="M446 499 h6 l2 2 h9 v12 h-17 z"/>
 <text class="mb" x="472" y="508" textLength="48" lengthAdjust="spacingAndGlyphs">/media</text>
 <text class="s" x="446" y="527">same path as in Plex, writable by uid 1000</text>

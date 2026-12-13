@@ -167,9 +167,11 @@ const scenarios = {
       item('Down', { percent: 71, minutes_left: 6 }), item('Hours', { minutes_left: 130 }), item('Unknown', { minutes_left: null }),
       item('Almost', { state: 'almost_ready' }), item('Queued', { state: 'queued' }), item('Looking', { state: 'searching' }),
       item('Stuck', { state: 'stuck', line: 'next attempt in ~4h' }), ready('Ready'), ready('Part', 60, { line: 'Some episodes ready' }),
+      item('Room', { state: 'almost_ready', percent: 100, space: 'waiting', line: 'Waiting for space', attention_hint: 'Needs 38 GB on /media/movies' }),
     ])]);
     await p.step(10);
     return {
+      fix: p.card('Room').querySelector('.dw__fix').textContent,
       lines: Object.fromEntries(p.cards().map((t) => [t, p.line(t)])),
       fill: p.card('Down').style.set['--p'],
       classes: Object.fromEntries(p.cards().map((t) => [t, p.card(t).className])),

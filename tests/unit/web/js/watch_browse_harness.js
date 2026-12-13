@@ -1353,23 +1353,6 @@ const scenarios = {
     });
   },
 
-  // Keep from Leaving soon: a toast with Undo, and focus moves to the next card's Keep.
-  async keepFromRow() {
-    const p = load({ routes: { 'POST /api/watch/keep': () => Promise.resolve({ ok: true }) } });
-    await settle();
-    const first = p.doc.querySelector('[data-watch-keep="1100"]');
-    first.focus();
-    click(p.doc, first);
-    click(p.doc, p.doc.querySelector('#watch-keep-menu [data-days]'));
-    await settle();
-    const toast = p.toasts[0];
-    return {
-      gone: !p.doc.body.contains(first.closest('.watch-card')),
-      focus: p.doc.activeElement.getAttribute('data-watch-keep'),
-      toast: toast.message,
-      undo: toast.opts.action.label,
-    };
-  },
 };
 
 const name = process.argv[2];

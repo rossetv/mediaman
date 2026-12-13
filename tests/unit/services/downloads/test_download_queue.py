@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import pytest
 import requests
 
 from mediaman.services.arr.fetcher import FetchResult
 from mediaman.services.downloads.download_queue import build_episode_dicts, nzb_matches_arr
+
+
+@pytest.fixture(autouse=True)
+def _no_space_notices(monkeypatch):
+    """These tests hand the builder a mock connection, which holds no eviction notices."""
+    monkeypatch.setattr(
+        "mediaman.services.downloads.download_format._space.mark_space", lambda *a: None
+    )
 
 
 class TestNzbMatchesArr:

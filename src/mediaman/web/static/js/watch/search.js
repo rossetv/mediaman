@@ -5,7 +5,7 @@
  * (watch/explore.js) stands in the results' place, on MMWatch.search.stage. Where there is an AI, the sheet opens
  * on Tonight and the person's own phrases, and a sentence can be asked (watch/ask.js,
  * watch/tonight.js); the search itself never waits for it.
- * Needs watch/core.js, watch/address.js and watch/keep.js; watch/explore.js when
+ * Needs watch/core.js and watch/address.js; watch/explore.js when
  * it starts.
  */
 (function () {
@@ -51,53 +51,10 @@
 
   var dur = window.MM.dom.minutes;
 
-  var leavingText = window.MM.dom.leavingText;
-  var leavingShortText = window.MM.dom.leavingShortText;
-
-  function leavingBadge(item) {
-    if (typeof item.leaving_days !== 'number') return null;
-    var badge = el('span', 'watch-badge watch-badge--leaving' + (item.leaving_days <= 1 ? ' watch-badge--leaving-now' : ''));
-    var days = item.leaving_days;
-    var words = leavingText(days);
-    var short = leavingShortText(days);
-    var tinyWords = days > 0 ? '' : days < 0 ? 'Any day' : 'Today';
-    var least = '';
-    // Of a show, the season that is leaving.
-    if (typeof item.leaving_season === 'number') {
-      var s = 'S' + item.leaving_season;
-      words = words.replace('Leaving', 'Season ' + item.leaving_season + ' leaves');
-      short = days > 0 ? s + ' · ' + short : short.replace('Leaving', s + ' leaves');
-      least = s + (days > 0 ? ' · ' + days + 'd' : days ? ' · Due' : ' Today');
-      tinyWords = s + ' · ' + (tinyWords || days + (days === 1 ? ' day' : ' days'));
-    }
-    badge.appendChild(el('span', 'watch-badge__long', words));
-    if (tinyWords) {
-      var tiny = el('span', 'watch-badge__tiny');
-      tiny.setAttribute('data-words', tinyWords);
-      tiny.setAttribute('aria-hidden', 'true');
-      if (least) {
-        tiny.appendChild(el('span', 'watch-badge__least'));
-        tiny.firstChild.setAttribute('data-words', least);
-      }
-      badge.appendChild(tiny);
-    }
-    badge.appendChild(el('span', 'watch-badge__short', short));
-    return badge;
-  }
-
-  /* Which of a show's seasons leave, and the one its badge is of. */
-  function setLeaving(card, item) {
-    card.setAttribute('data-leaving-id', item.leaving_id);
-    card.setAttribute('data-leaving-seasons', JSON.stringify(item.leaving_seasons || []));
-  }
-
   /* A library title's card; its link carries the ref: it is what takes focus
      back when the detail closes. */
   function libraryCard(item) {
     var card = el('article', 'watch-card');
-    if (item.leaving_id) setLeaving(card, item);
-    else card.setAttribute('data-keep-id', item.keep_id || '');
-
     var link = el('a', 'watch-card__link');
     var at = /^\/watch\/(movie|show)\/([0-9]+)(\?|$)/.exec(item.href || '');
     var ref = item.ref || (at ? at[1] + '-' + at[2] : '');
@@ -117,8 +74,6 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    var badge = leavingBadge(item);
-    if (badge) poster.appendChild(badge);
     if (item.progress_pct) {
       var bar = el('progress', 'watch-bar');
       bar.max = 100;
@@ -134,30 +89,8 @@
     }
     link.appendChild(core.caption(el('span', 'watch-card__sub'), sub));
     card.appendChild(link);
-    core.addMarks(card, poster, item);
-    return card;
-  }
-
-  /* A search result also has its Keep. */
-  function buildCard(item) { return addKeep(libraryCard(item), item); }
-
-  function addKeep(card, item) {
-    // Only a title that is leaving comes with a keep id, and the server checks it again.
-    if (item.keep_id) {
-      var btn = el('button', 'watch-keep');
-      btn.type = 'button';
-      btn.setAttribute('data-watch-keep', item.keep_id);
-      btn.setAttribute('aria-haspopup', 'menu');
-      btn.setAttribute('aria-expanded', 'false');
-      btn.setAttribute('aria-label', 'Keep ' + item.title);
-      btn.appendChild(el('span', '', 'Keep'));
-      btn.appendChild(MM.dom.icon('i-chevron-down', 'watch-keep__chev'));
-      if (window.MMWatch.keep.isBusy(item.keep_id)) {
-        btn.setAttribute('aria-disabled', 'true');
-        btn.setAttribute('aria-busy', 'true');
-      }
-      card.appendChild(btn);
-    }
+    if (item.evicted) core.evicted(card, item);
+    else core.addMarks(card, poster, item);
     return card;
   }
 
@@ -175,15 +108,12 @@
 
   /* One found by its category, in the library; *said*: among others that are not, it says so. */
   function buildHeldCard(item, said) {
-    return addKeep(buildTmdbCard(item, !said), item);
+    return buildTmdbCard(item, !said);
   }
 
   /* A title TMDB knows, in the library or not; *plain*: its heading says which. */
   function buildTmdbCard(item, plain) {
     var card = el('article', 'watch-card');
-    if (item.keep_id) card.setAttribute('data-keep-id', item.keep_id);
-    if (item.leaving_id) setLeaving(card, item);
-
     var link = el('a', 'watch-card__link');
     link.setAttribute('data-title-ref', item.ref || '');
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
@@ -203,13 +133,13 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    [leavingBadge(item), plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library)].forEach(function (badge) {
-      if (badge) poster.appendChild(badge);
-    });
+    var badge = plain || item.evicted ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library);
+    if (badge) poster.appendChild(badge);
     link.appendChild(poster);
     link.appendChild(el('span', 'watch-card__sub', kindLine(item)));
     card.appendChild(link);
-    core.addMarks(card, poster, item);
+    if (item.evicted) core.evicted(card, item);
+    else core.addMarks(card, poster, item);
     return card;
   }
 
@@ -218,6 +148,11 @@
 
   function kindLine(item) {
     return (item.kind === 'show' ? 'TV' : 'Movie') + (item.year ? ' · ' + item.year : '');
+  }
+
+  /* What a title is, under its name among the suggestions; an evicted one says so. */
+  function aboutLine(item) {
+    return (item.subtitle || kindLine(item)) + (item.evicted && item.evicted.step !== 'ready' ? ' · Evicted' : '');
   }
 
   /* ── Motion ── */
@@ -248,13 +183,13 @@
     ], { duration: 340, easing: spring() });
   }
 
-  var KNOWN_BY = ['id', 'data-title-ref', 'data-watch-keep', 'data-keep-id', 'data-mark', 'data-mark-toggle'];
+  var KNOWN_BY = ['id', 'data-title-ref', 'data-watch-again', 'data-mark', 'data-mark-toggle'];
 
   /* *node*, off the page or a copy of its own, set over *around* at *rect* to fade: a
      picture of what was there, in which nothing can be found or used. Its masks keep their ids,
      which the picture draws with. */
   function ghost(node, rect, around) {
-    [node].concat(core.toArray(node.querySelectorAll('[id]:not(mask), [data-title-ref], [data-watch-keep], [data-keep-id], [data-mark], [data-mark-toggle]')))
+    [node].concat(core.toArray(node.querySelectorAll('[id]:not(mask), [data-title-ref], [data-watch-again], [data-mark], [data-mark-toggle]')))
       .forEach(function (n) { KNOWN_BY.forEach(function (name) { n.removeAttribute(name); }); });
     (node.getAnimations ? node.getAnimations() : []).forEach(function (a) { a.cancel(); });
     node.inert = true;
@@ -1358,7 +1293,7 @@
       words.appendChild(el('b', '', t.title));
       // Of the library: the search's own titles, or one TMDB found that it holds.
       var own = isHeld(t) || /^(movie|show)-[0-9]+$/.test(t.ref);
-      words.appendChild(el('span', '', [t.subtitle || kindLine(t)].concat(own ? ['In your library'] : []).join(' · ')));
+      words.appendChild(el('span', '', [aboutLine(t)].concat(own ? ['In your library'] : []).join(' · ')));
       var go = link.appendChild(el('span', 'ask-top__go', own ? 'Play' : 'Open'));
       go.setAttribute('aria-hidden', 'true');
       if (own) playTop(key, link, go);
@@ -1714,7 +1649,7 @@
       titles(c).filter(function (t) { return t.ref && begins(t.title, typed); }).slice(0, 3).forEach(function (t) {
         list.push(suggestion('t-' + t.ref, 'title', {
           name: t.title, ref: t.ref, href: t.href, typed: typed,
-          sub: t.subtitle || kindLine(t),
+          sub: aboutLine(t),
           pic: function () { return small(t.poster_url, t); }
         }));
       });
@@ -2048,7 +1983,7 @@
        to; titles of a category that was named in full come after the matches. */
     function gather(c) {
       var held = c.tmdb.held || []; // what the library's own search did not find
-      var lib = (c.lib.items || []).concat(held).map(function (item) { return { item: item, key: item.ref || item.href || item.key, build: item.admin ? buildUnheldCard : buildCard }; });
+      var lib = (c.lib.items || []).concat(held).map(function (item) { return { item: item, key: item.ref || item.href || item.key, build: item.admin ? buildUnheldCard : libraryCard }; });
       var out = [];
       var total = (c.lib.total || 0) + held.length;
       var seen = new Set(lib.map(function (x) { return x.key; }));
@@ -2813,5 +2748,5 @@
     setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
-  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };
+  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, isHeld: isHeld, composing: composing };
 })();

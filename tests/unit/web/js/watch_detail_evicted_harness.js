@@ -1,0 +1,194 @@
+// The title overlay of a title evicted for room: its words, its picture and the way back.
+// It borrows the page builder of watch_detail_harness.js.
+// Usage: TZ=UTC node watch_detail_evicted_harness.js <scenario>
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { click, settle } = require('./fake_dom');
+
+const source = fs.readFileSync(path.join(__dirname, 'watch_detail_harness.js'), 'utf8')
+  .replace(/scenarios\[process\.argv\[2\]\][\s\S]*$/, 'module.exports = { load, primary, base, chipsOf };');
+const mod = { exports: {} };
+new Function('require', 'module', '__dirname', source)(require, mod, __dirname);
+const { load, primary, base, chipsOf } = mod.exports;
+
+const AGAIN = { url: '/api/media/redownload', body: { title: 'The Lantern Keepers', tmdb_id: 6001 } };
+
+/* As the server says it, the page's clock standing at noon on 24 Nov 2026. */
+function evicted(step, pct) {
+  return { season: null, at: '2026-11-23T03:10:00+00:00', size: '14.2 GB', for: 'To make room for Quiet Engines', step, pct, request: AGAIN };
+}
+
+function film(step, pct) {
+  return base({
+    ref: 'tmdb-movie-6001', title: 'The Lantern Keepers', evicted: evicted(step, pct), download_again: true,
+    download: { state: null, pct: null, answered: true, service: 'radarr', tmdb_id: 6001, request: AGAIN },
+  });
+}
+
+const BACK = base({ ref: 'tmdb-movie-6001', title: 'The Lantern Keepers', evicted: null,
+  download: { state: null, pct: null, answered: true, service: 'radarr', tmdb_id: 6001, request: { url: '/api/search/download' } } });
+
+function look(p) {
+  const hero = p.q('.ttl__hero');
+  return { kind: p.text('.ttl__kind'), primary: primary(p) && primary(p).text, under: p.text('[data-ttl-part="under"]'),
+    drained: hero.classList.contains('is-evicted'), got: hero.style['--ttl-got'] || null };
+}
+
+const scenarios = {
+  // Opened, pressed, followed until it is back: the reply of each poll is the title's own.
+  async filmWayBack() {
+    let reply = film('evicted', null);
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const opened = look(p);
+    reply = film('queued', null);
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    const queued = Object.assign(look(p), { posted: p.posts.map((x) => x.url), toasts: p.toasts.map((t) => t.message) });
+    reply = film('downloading', 40);
+    p.tick();
+    await settle();
+    const downloading = look(p);
+    reply = BACK;
+    p.tick();
+    await settle();
+    const ready = Object.assign(look(p), { toasts: p.toasts.map((t) => t.message), events: p.events.map((e) => e.download_state) });
+    return { opened, queued, downloading, ready };
+  },
+
+  // A library film evicted since it was listed: its library address answers with its TMDB title.
+  async evictedSince() {
+    const p = load({ routes: { '/api/watch/title/movie-120': { ok: true, library_ref: 'tmdb-movie-6001' },
+      '/api/watch/title/tmdb-movie-6001': film('evicted', null) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', { title: 'The Lantern Keepers' });
+    await settle();
+    return Object.assign(look(p), { events: p.events.map((e) => e.download_state), hash: p.loc.hash, admin: p.ttl().classList.contains('ttl--admin') });
+  },
+
+  // An admin sees what the eviction was, and from Ready that it is on disk again.
+  async adminFacts() {
+    let reply = film('evicted', null);
+    const facts = { size: '14.2 GB', size_bytes: 1, added: null, last_watched: '2026-11-03T20:00:00+00:00', deletion: null, deletions: [],
+      keep: null, cleanup: null, evicted: { at: '2026-11-23T03:10:00+00:00', for: 'To make room for Quiet Engines' },
+      actions: { keep_wrapper: null, delete: null } };
+    const p = load({ admin: true, adminApi: {}, clock: true, routes: {
+      '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+      '/api/watch/admin/title/tmdb-movie-6001': facts } });
+    const rows = () => p.ttl().querySelectorAll('.ttl-facts__list > *').map((n) => n.textContent);
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const gone = rows();
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    reply = film('ready', null);
+    reply.download.state = 'in_library';
+    p.tick();
+    await settle();
+    return { facts: gone, ready: rows(), gets: p.gets.filter((g) => g.indexOf('/admin/') >= 0) };
+  },
+
+  // A show of which every season was evicted, brought back with one press and followed until it is.
+  async showWayBack() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 17503, title: 'Cobblestone Kings' } };
+    const gone = (step, pct) => ({ season: 2, at: '2026-11-21T03:10:00+00:00', size: '29.3 GB', for: 'To make room for Brightwater', step, pct });
+    const show = (again, step, pct, status, dl) => base({ ref: 'tmdb-tv-17503', kind: 'show', title: 'Cobblestone Kings', download_again: again,
+      sonarr_tracked: true, seasons_request: ask, seasons_pending: false, more_seasons: [], evicted_seasons: step === 'ready' ? [] : [gone(step, pct)],
+      seasons: [{ number: 2, name: 'Season 2', episode_count: 8, in_library: status === 'held', selected: false, key: null, watched: false,
+        status, asked: status !== 'not_asked', askable: status === 'not_asked', refusal: null }],
+      download: Object.assign({ answered: true, service: 'sonarr', tmdb_id: 17503, request: ask }, dl) });
+    let reply = show(true, 'evicted', null, 'not_asked', { state: null, pct: null });
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-tv-17503': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-tv-17503', { title: 'Cobblestone Kings' });
+    await settle();
+    const opened = look(p);
+    reply = show(false, 'queued', null, 'queued', { state: 'queued', pct: 0 });
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    const queued = look(p);
+    reply = show(false, 'downloading', 55, 'downloading', { state: 'downloading', pct: 55 });
+    p.tick();
+    await settle();
+    const downloading = look(p);
+    reply = show(false, 'ready', null, 'held', { state: 'in_library', pct: null });
+    p.tick();
+    await settle();
+    const ready = Object.assign(look(p), { toasts: p.toasts.map((t) => t.message) });
+    return { opened, queued, downloading, ready };
+  },
+
+  // A library film's facts say what eviction does with it.
+  async libraryCleanup() {
+    const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',
+      play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+    const facts = { size: '14.2 GB', size_bytes: 1, added: '2023-12-04T10:00:00+00:00', last_watched: null, deletion: null, deletions: [],
+      keep: { state: 'none', label: 'Not kept' }, cleanup: { label: 'Reclaimable', sub: 'only if its disk needs room' }, evicted: null,
+      actions: { keep_wrapper: null, delete: null } };
+    const p = load({ admin: true, adminApi: {}, clock: true, routes: { '/api/watch/title/movie-120': home, '/api/watch/admin/title/movie-120': facts } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', { title: 'The Lantern Keepers' });
+    await settle();
+    return { facts: p.ttl().querySelectorAll('.ttl-facts__list > *').map((n) => n.textContent) };
+  },
+
+  // Somebody part-way through it when it was evicted: once it is back, their place is kept.
+  async placeKept() {
+    const away = film('evicted', null);
+    away.evicted.kept_place = 2460;
+    const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',
+      play: { label: 'Resume', href: '/watch/play/120', progress_pct: 37, minutes_left: 70 } });
+    let reply = away;
+    const p = load({ clock: true, playOn: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+      '/api/watch/title/movie-120': home } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
+    p.tick();
+    await settle();
+    p.tick();
+    await settle();
+    return { primary: primary(p) && primary(p).text, under: p.text('[data-ttl-part="under"]'), playOn: !!p.q('.ttl__play-on') };
+  },
+
+  // A show in the library with Seasons 2 and 3 evicted: ticked, and brought back from the picker.
+  async seasonsBack() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
+    const season = (number, over) => Object.assign({ number, name: 'Season ' + number, episode_count: 8, in_library: false, selected: false, key: null,
+      watched: false, status: 'not_asked', asked: false, askable: true, refusal: null }, over);
+    const gone = (n, step) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step, pct: null });
+    const show = base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
+      play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_request: ask, seasons_pending: false,
+      seasons: [season(1, { in_library: true, selected: true, key: '301', status: 'held', askable: false })],
+      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [] });
+    const queued = Object.assign({}, show, { more_seasons: [season(2, { status: 'queued', asked: true, askable: false }), season(3)],
+      evicted_seasons: [gone(2, 'queued'), gone(3, 'evicted')] });
+    const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(p.posts.length ? queued : show))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('show-300', { title: 'The Long Coast' });
+    await settle();
+    const go = () => p.q('.season-pick__go');
+    const opened = { kind: p.text('.ttl__kind'), chips: chipsOf(p), go: go().hidden };
+    click(p.doc, p.q('.season-chip[data-season="2"]'));
+    const picked = { go: go().textContent, white: go().classList.contains('watch-btn--play') };
+    click(p.doc, go());
+    const pressed = { go: go().textContent, queued: go().classList.contains('is-queued') };
+    await settle();
+    return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons),
+      toasts: p.toasts.map((t) => t.message) } };
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => {
+  process.stdout.write(JSON.stringify(out));
+}).catch((err) => {
+  process.stderr.write(String(err && err.stack || err));
+  process.exit(1);
+});

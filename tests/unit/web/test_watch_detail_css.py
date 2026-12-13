@@ -354,3 +354,23 @@ def test_a_download_s_fill_shows_in_high_contrast() -> None:
 
 def test_a_downloading_pill_keeps_its_outline_in_high_contrast() -> None:
     assert "1px solid CanvasText" in _of(".dl-state--downloading", "(forced-colors: active)")
+
+
+def test_an_evicted_title_s_picture_is_drained_and_its_colour_rises_from_the_foot() -> None:
+    assert "grayscale(1)" in _of(".ttl__hero.is-evicted > .ttl__art:not(.ttl__again)")
+    back = _of(".ttl__hero.is-back > .ttl__fill:not(.ttl__again)")
+    assert back and "grayscale" not in back
+    copy = _of(".ttl__hero > .ttl__again.ttl__art")
+    assert "var(--ttl-got)" in copy and "mask-composite: intersect" in copy
+
+
+def test_with_reduced_motion_the_colour_comes_back_at_once() -> None:
+    assert "--ttl-got" not in _of(".ttl__hero.is-evicted")
+    assert "--ttl-got" not in _of(".ttl__hero.is-evicted", "prefers-reduced-motion: reduce")
+    assert "--ttl-got" in _of(".ttl__hero.is-evicted", "prefers-reduced-motion: no-preference")
+
+
+def test_an_evicted_season_is_drained_until_it_is_ticked() -> None:
+    drained = _of('.season-chip.is-evicted:not([aria-checked="true"])')
+    assert "background: transparent" in drained
+    assert "border-color: var(--hair-strong)" in drained

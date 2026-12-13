@@ -1,29 +1,67 @@
-{# Cleanup Rules — age, inactivity, grace thresholds. #}
+{# Cleanup — when a title is evicted, and the figures it works from. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-cleanup", "Cleanup rules", "Thresholds that determine when media becomes eligible for deletion") %}
+{% set mode = (settings.get('eviction_mode') or 'on')|string|lower %}
+{% if mode not in ('on', 'trial', 'off') %}{% set mode = 'on' %}{% endif %}
+{% set has_arr = (settings.get('radarr_url') and settings.get('radarr_api_key'))
+                 or (settings.get('sonarr_url') and settings.get('sonarr_api_key')) %}
+{% set no = (False, 'false', 'False', 0, '0') %}
+{% set limit_on = settings.get('daily_limit_on', True) not in no %}
+{% set recoverable = has_arr and settings.get('evict_only_recoverable', True) not in no %}
+
+{# What the first and last rows say with and without Radarr or Sonarr; overview.js swaps them as those are entered. #}
+{% set mode_sub = {
+  'arr': "On: titles are evicted when a disk needs room. Trial run: shows what would be evicted, and evicts nothing. Off: nothing is evicted, and a download waits when its disk is full.",
+  'noarr': "Radarr and Sonarr are not set up, so an evicted title could not be downloaded again. You can still turn it on.",
+} %}
+{% set recoverable_sub = {
+  'arr': "Before a title is evicted, mediaman asks Radarr or Sonarr whether a copy can still be found. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers.",
+  'noarr': "Needs Radarr or Sonarr to ask whether a copy can still be found. With neither set up nothing can be checked, so turning eviction on here evicts titles that cannot be downloaded again.",
+} %}
+
+{% call c.setg_block("setg-cleanup", "Cleanup", "A title is evicted only when its disk needs the room, the longest untouched first. Kept titles are never evicted.") %}
+
+  {# The same figures as Overview's storage bar; painted by overview.js. #}
+  <div class="set-now is-loading" id="set-now">
+    <div class="set-now__bar" id="set-now-bar" aria-hidden="true"></div>
+    <p id="set-now-words">Reading the disks…</p>
+  </div>
 
   {% call c.setg_card() %}
-    {% call c.setg_row("Minimum age", "Media must have been added to Plex at least this many days ago to be eligible.") %}
+    {% call c.setg_row("Automatic eviction", mode_sub.arr if has_arr else mode_sub.noarr) %}
+      <select class="inp inp--sm" id="eviction_mode" aria-label="Automatic eviction"
+              data-sub-arr="{{ mode_sub.arr }}" data-sub-noarr="{{ mode_sub.noarr }}">
+        {% for value, name in (('on', 'On'), ('trial', 'Trial run'), ('off', 'Off')) %}
+        <option value="{{ value }}"{% if mode == value %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    {% endcall %}
+    {% call c.setg_row("Keep free on each disk", "Titles are evicted until this much is free again, on top of what is arriving. ZFS and btrfs pools want more: about a tenth of the pool.") %}
       <div class="thresh-field">
-        <input class="inp inp--num" type="number" id="min_age_days" aria-label="Minimum age in days"
-               value="{{ settings.get('min_age_days', 30) }}" min="1" max="365">
-        <span class="unit">days</span>
+        <input class="inp inp--num" type="number" id="keep_free_gb" aria-label="Space to keep free on each disk, in GB"
+               value="{{ settings.get('keep_free_gb', 20) }}" min="1" max="1000">
+        <span class="unit">GB</span>
       </div>
     {% endcall %}
-    {% call c.setg_row("Watch inactivity", "No plays by any user within this period triggers eligibility.") %}
+    {% call c.setg_row("Most to evict in a day", "The most one disk may evict in a day. A download that needs more than what is left of today’s limit waits. Allow more, in the storage panel, lets it through, and so does the next day’s allowance when it covers the need.") %}
       <div class="thresh-field">
-        <input class="inp inp--num" type="number" id="inactivity_days" aria-label="Watch inactivity in days"
-               value="{{ settings.get('inactivity_days', 30) }}" min="1" max="365">
-        <span class="unit">days</span>
+        <input class="inp inp--num" type="number" id="daily_limit_gb" aria-label="Most to evict from one disk in a day, in GB"
+               value="{{ settings.get('daily_limit_gb', 250) }}" min="10" max="10000"{% if not limit_on %} disabled{% endif %}>
+        <span class="unit">GB</span>
       </div>
     {% endcall %}
-    {% call c.setg_row("Grace period", "Days between scheduling and actual deletion — time for users to keep items.") %}
-      <div class="thresh-field">
-        <input class="inp inp--num" type="number" id="grace_days" aria-label="Grace period in days"
-               value="{{ settings.get('grace_days', 14) }}" min="1" max="90">
-        <span class="unit">days</span>
-      </div>
+    {% call c.setg_row("Limit what is evicted in a day", "Switch it off to evict as much as a disk needs, however much that is.") %}
+      <span class="tog {% if limit_on %}on{% endif %}" role="switch" tabindex="0" aria-label="Limit what is evicted in a day"
+            data-toggle data-target="daily_limit_on" data-enables="daily_limit_gb"
+            aria-checked="{{ 'true' if limit_on else 'false' }}"></span>
+      <input type="hidden" id="daily_limit_on" value="{{ 'true' if limit_on else 'false' }}">
+    {% endcall %}
+    {% call c.setg_row("Only evict what can be downloaded again", recoverable_sub.arr if has_arr else recoverable_sub.noarr) %}
+      <span class="tog {% if recoverable %}on{% endif %}" role="switch" tabindex="0" aria-label="Only evict what can be downloaded again"
+            data-toggle data-target="evict_only_recoverable"
+            data-sub-arr="{{ recoverable_sub.arr }}" data-sub-noarr="{{ recoverable_sub.noarr }}"
+            aria-checked="{{ 'true' if recoverable else 'false' }}"{% if not has_arr %} aria-disabled="true"{% endif %}></span>
+      <input type="hidden" id="evict_only_recoverable" value="{{ 'true' if recoverable else 'false' }}">
     {% endcall %}
   {% endcall %}
 

@@ -61,8 +61,8 @@ def _js_duration_fallbacks() -> dict[str, list[str]]:
 
 
 def test_template_duration_literals_are_valid_keep_durations() -> None:
+    # The old keep page's buttons were the last such literals; any that comes is checked.
     literals = _template_duration_literals()
-    assert literals != {}, "expected duration literals in the templates"
     for path, values in literals.items():
         for value in values:
             # The keep page's come from VALID_KEEP_DURATIONS itself.

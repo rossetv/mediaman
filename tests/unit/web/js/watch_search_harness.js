@@ -16,7 +16,7 @@ const realDownloading = (() => {
 const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
-const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 };
+const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 }; // what an older server sent, which no card shows
 const TM = { ref: 'tmdb-movie-9', kind: 'movie', title: 'Orchard Road', year: 2020, href: null, download_state: 'queued' };
 
 const GENRES = [
@@ -813,17 +813,6 @@ const scenarios = {
     return [p.url(), p.input.value, p.shown(), p.$('watch-search-token').hidden];
   },
 
-  // Of a show, the badge is of its season, and no Keep comes with it.
-  async leavingSeason() {
-    const p = load(ADMIN);
-    await p.search('orchard');
-    const of = (d) => ({ ...LIB, ref: 'show-1' + d, kind: 'show', leaving_days: d, leaving_season: 2, leaving_id: '9', keep_id: null });
-    await p.answer('/api/watch/search?', { items: [-1, 0, 1, 5].map(of) });
-    return p.doc.querySelectorAll('[data-leaving-id]').map((c) => [
-      ...c.querySelectorAll('.watch-badge--leaving span').map((n) => n.textContent || n.getAttribute('data-words')),
-      c.getAttribute('data-leaving-id'), c.getAttribute('data-keep-id'), c.querySelectorAll('[data-watch-keep]').length]);
-  },
-
   // Enter searches at once, and on a phone puts the keyboard away.
   async enter() {
     const out = {};
@@ -851,12 +840,262 @@ const scenarios = {
     return p.calls.length;
   },
 
-  // Only what leaves by tomorrow is urgent; past its date, any day.
-  async leaving() {
-    const p = load(ADMIN);
-    await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [-3, 0, 1, 2].map((d, i) => ({ ...LIB, ref: 'movie-1' + i, leaving_days: d })) });
-    return p.doc.querySelectorAll('.watch-badge--leaving').map((b) => [b.children.map((n) => n.textContent || n.getAttribute('data-words')), b.classList.contains('watch-badge--leaving-now')]);
+  // An evicted title found outside the library: drained and marked, and Download again takes it
+  // the whole way back on its own button.
+  async evicted() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    const found = { ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, href: null, poster_url: '/api/poster/5',
+      evicted: { seasons: null, step: 'evicted', pct: null, request } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [found] });
+    const card = () => p.doc.querySelector('.results-grid .watch-card') || p.doc.querySelector('.watch-card');
+    const button = () => card().querySelector('[data-watch-again]');
+    const art = () => card().querySelector('.watch-art');
+    const look = () => ({ words: button().querySelector('.watch-again__say').textContent, label: button().getAttribute('aria-label'),
+      disabled: button().getAttribute('aria-disabled'), got: art().style.getPropertyValue('--got'),
+      badge: card().querySelectorAll('.watch-badge--evicted').length, eye: card().querySelectorAll('.card-tool--eye').length });
+    const out = { suggested: p.suggested(), fills: card().querySelectorAll('img.watch-art__fill').length, start: look() };
+    button().click();
+    await settle();
+    const post = p.calls.filter((c) => c.method === 'POST');
+    out.queued = { ...look(), posts: post.map((c) => [c.url, c.body]), toasts: toasts.slice() };
+    // A second press while it is on its way asks for nothing more.
+    button().click();
+    await settle();
+    out.again = p.calls.filter((c) => c.method === 'POST').length;
+    post[0].resolve({ ok: true });
+    await settle();
+    const film = (step, pct = null) => ({ tmdb_id: 5, tvdb_id: null, season: null, step, pct });
+    const poll = (titles, queue = []) => { p.wait(); return settle().then(() => p.answer('/api/downloads', { hero: null, queue }))
+      .then(() => p.answer('/api/watch/again?', { titles })); };
+    // Where the server still says queued, the downloads say how far it has come.
+    await poll([film('queued')],
+      [{ title: 'Tallow Hill', title_ref: 'tmdb-movie-5', tmdb_id: null, state: 'downloading', progress: 22, media_type: 'movie' }]);
+    out.fromDownloads = look();
+    await poll([film('downloading', 40)]);
+    out.downloading = look();
+    await poll([film('downloading', 91)]);
+    out.later = look();
+    // Gone from the evicted titles: it is back.
+    await poll([]);
+    out.ready = { ...look(), back: art().classList.contains('is-back'), toasts: toasts.slice(1) };
+    p.wait();
+    await settle();
+    out.play = look();
+    out.asked = [...new Set(p.calls.filter((c) => c.url.includes('/api/watch/again')).map((c) => c.url))];
+    out.polls = p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
+    return out;
+  },
+
+  // A title on its way back is asked after often for five minutes from the press, then seldom,
+  // and not at all while the page is hidden; shown again, it is asked after at once.
+  async evictedPaced() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.UIFeedback = { toast: () => {}, error: () => {} };
+    let clock = Date.UTC(2026, 5, 1, 12);
+    p.ctx.Date = class extends Date { static now() { return clock; } };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019,
+      evicted: { seasons: null, step: 'evicted', pct: null, request } }] });
+    p.doc.querySelector('[data-watch-again]').click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const pending = () => p.timers.filter((t) => t.on).map((t) => t.ms);
+    const polls = () => p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
+    const poll = async () => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      await p.answer('/api/watch/again?', { titles: [{ tmdb_id: 5, tvdb_id: null, season: null, step: 'queued', pct: null }] });
+    };
+    const out = { soon: pending() };
+    await poll();
+    clock += 5 * 60 * 1000 + 1;
+    await poll();
+    out.later = pending();
+    p.doc.hidden = true;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    out.hidden = pending();
+    const before = polls();
+    p.wait();
+    await settle();
+    out.askedHidden = polls() - before;
+    p.doc.hidden = false;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    await settle();
+    out.askedShown = polls() - before;
+    return out;
+  },
+
+  // A title an admin deleted after it was asked for again goes back to Download again, unannounced.
+  async evictedGone(who = VIEWER) {
+    const p = load({ ...who, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019,
+      evicted: { seasons: null, step: 'evicted', pct: null, request } }] });
+    const button = () => p.doc.querySelector('[data-watch-again]');
+    button().click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    p.wait();
+    await settle();
+    await p.answer('/api/downloads', { hero: null, queue: [] });
+    await p.answer('/api/watch/again?', { titles: [{ tmdb_id: 5, tvdb_id: null, season: null, step: 'gone', pct: null }] });
+    p.wait();
+    await settle();
+    return {
+      words: button().querySelector('.watch-again__say').textContent,
+      disabled: button().getAttribute('aria-disabled'),
+      toasts: toasts.slice(1),
+      askedAfter: p.calls.filter((c) => c.url.includes('/api/watch/again') && !c.done).length,
+    };
+  },
+
+  // A file Radarr has that the library does not hold yet reads Almost ready, not Ready; Ready is the
+  // title no longer named. A show Sonarr's cache cannot name is not taken for back when nothing names it.
+  async evictedArriving() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/search/download', tvdb_id: 77, body: { media_type: 'tv', tmdb_id: 9, title: 'Dockside', monitored_seasons: [1], search_seasons: [1] } };
+    await p.search('dockside');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-tv-9', kind: 'tv', title: 'Dockside', year: 2014,
+      evicted: { seasons: [1], step: 'evicted', pct: null, request } }] });
+    const button = () => p.doc.querySelector('[data-watch-again]');
+    const words = () => button().querySelector('.watch-again__say').textContent;
+    button().click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const poll = async (answer) => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      const call = p.calls.filter((c) => c.url.includes('/api/watch/again') && !c.done)[0];
+      call.done = true;
+      call.resolve(answer);
+      await settle();
+      return call.url;
+    };
+    const out = {};
+    // Sonarr's cache names no show: the season is found by its TVDB id, with no TMDB id in the answer.
+    out.url = await poll({ titles: [{ tmdb_id: null, tvdb_id: 77, season: 1, step: 'arriving', pct: null }], unresolved: [9] });
+    out.arriving = { words: words(), toasts: toasts.slice(1) };
+    await poll({ titles: [], unresolved: [9] });
+    out.unresolved = { words: words(), toasts: toasts.slice(1) };
+    await poll({ titles: [], unresolved: [] });
+    out.ready = { words: words(), toasts: toasts.slice(1) };
+    return out;
+  },
+
+  async evictedGoneAdmin() { return scenarios.evictedGone(ADMIN); },
+
+  // After an hour with no change a title is no longer asked after; the page seen again, or touched, asks once.
+  async evictedStops() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.UIFeedback = { toast: () => {}, error: () => {} };
+    let clock = Date.UTC(2026, 5, 1, 12);
+    p.ctx.Date = class extends Date { static now() { return clock; } };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019,
+      evicted: { seasons: null, step: 'evicted', pct: null, request } }] });
+    p.doc.querySelector('[data-watch-again]').click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const pending = () => p.timers.filter((t) => t.on).map((t) => t.ms);
+    const polls = () => p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
+    const poll = async () => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      await p.answer('/api/watch/again?', { titles: [{ tmdb_id: 5, tvdb_id: null, season: null, step: 'queued', pct: null }] });
+    };
+    const out = { asking: pending() };
+    clock += 60 * 60 * 1000 + 1;
+    await poll();
+    out.stopped = pending();
+    const before = polls();
+    clock += 20000;
+    (p.doc.listeners.pointerdown || []).forEach((fn) => fn({}));
+    await settle();
+    out.touched = polls() - before;
+    return out;
+  },
+
+  // A show asked for again by three seasons is Ready only once all three are back, however far
+  // its other seasons are; a request that fails moves nothing.
+  async evictedShow() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 9, title: 'Dockside', monitored_seasons: [1, 2, 3], search_seasons: [1, 2, 3] } };
+    await p.search('dockside');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-tv-9', kind: 'tv', title: 'Dockside', year: 2014,
+      evicted: { seasons: [1, 2, 3, 4], step: 'evicted', pct: null, request } }] });
+    const button = () => p.doc.querySelector('[data-watch-again]');
+    const words = () => button().querySelector('.watch-again__say').textContent;
+    button().click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const season = (n, step, pct = null) => ({ tmdb_id: 9, tvdb_id: 77, season: n, step, pct });
+    const poll = async (titles, fail) => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      const call = p.calls.filter((c) => c.url.includes('/api/watch/again') && !c.done)[0];
+      call.done = true;
+      if (fail) call.reject(new Error('502')); else call.resolve({ titles });
+      await settle();
+      return call.url;
+    };
+    const out = {};
+    // Season 1 is back; 2 and 3 are still on their way, and 4 was not asked for.
+    out.url = await poll([season(2, 'queued'), season(3, 'queued'), season(4, 'evicted')]);
+    out.partly = words();
+    await poll([season(2, 'ready'), season(3, 'downloading', 30), season(4, 'evicted')]);
+    out.downloading = words();
+    await poll([], true);
+    out.failed = words();
+    await poll([season(4, 'evicted')]);
+    out.ready = words();
+    out.toasts = toasts.slice(1);
+    return out;
+  },
+
+  // A refused Download again puts the button back and says why.
+  async evictedRefused() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, evicted: { step: 'evicted', pct: null, request } }] });
+    const button = p.doc.querySelector('[data-watch-again]');
+    button.click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].reject({ status: 403 });
+    await settle();
+    const now = p.doc.querySelector('[data-watch-again]');
+    return [now.querySelector('.watch-again__say').textContent, now.getAttribute('aria-disabled'), toasts.pop()];
   },
 
   // A library result carries its mark and its eye; one outside the library neither.
@@ -1142,11 +1381,6 @@ const scenarios = {
       { ...TM, ref: 'tmdb-movie-4', title: 'Staying', in_library: true, library_ref: 'movie-4', keep_id: null, leaving_days: null },
       { ...TM, ref: 'tmdb-movie-3', title: 'Not held', download_state: null },
     ] });
-    out.keeps = p.doc.querySelectorAll('.watch-card').map((c) => [c.querySelector('[data-watch-keep]'), c.querySelector('.watch-badge--leaving')]
-      .map((n) => n && (n.getAttribute('data-watch-keep') || n.textContent)).concat(c.getAttribute('data-keep-id')));
-    // On the category's own page it has the badge, and the Keep of its preview.
-    const own = p.ctx.MMWatch.search.tmdbCard({ ...TM, in_library: true, keep_id: '8', leaving_days: 3 });
-    out.explore = [!!own.querySelector('[data-watch-keep]'), own.querySelector('.watch-badge__short').textContent, own.getAttribute('data-keep-id')];
     out.titles = p.titles('.watch-card');
     out.counts = p.doc.querySelectorAll('.results-group__count').map((c) => c.textContent);
     out.status = p.status.textContent;

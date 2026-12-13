@@ -13,12 +13,15 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Sequence, Set
-from dataclasses import dataclass, field
+from collections.abc import Collection, Sequence, Set
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 
-from mediaman.core.removed_files import FILES_GONE
+from mediaman.core.deleted_media import DeletedMedia, redownload_tokens
+from mediaman.core.format import normalise_media_type
+from mediaman.core.time import parse_iso_utc
+from mediaman.services.eviction.disks import disk_name, library_disks
 from mediaman.services.infra import get_setting
 from mediaman.services.watch_catalog import folder_year
 from mediaman.web.repository import seen_titles
@@ -26,6 +29,7 @@ from mediaman.web.repository.library_query import (
     ALL_SEASON_TYPES,
     ANIME_SEASON_TYPES,
     FORGIVEN,
+    NOT_EVICTED,
     TitleSearch,
     without_article,
 )
@@ -65,9 +69,9 @@ class LibraryTitle:
     ref: str | None = None
     size_bytes: int = 0
     watched_at: str | None = None  # by anyone
-    leaving_at: str | None = None
     kept: bool = False
-    stale_bytes: int | None = None  # what of it is stale; None: nothing is
+    # Its place in the eviction line, as when it was last touched; None: it is not in it.
+    untouched_at: str | None = None
 
 
 type Orderable = LibraryMovie | LibraryShow | LibraryTitle
@@ -76,8 +80,8 @@ type Orderable = LibraryMovie | LibraryShow | LibraryTitle
 # person has not seen before those they have.
 RowOrder = Literal["az", "added", "year", "unwatched"]
 # Those of All titles that go by what only an admin is shown: size either way, last watched by
-# anyone either way, and the soonest to leave.
-AdminOrder = Literal["size", "small", "seen", "stalest", "leaving"]
+# anyone either way, and the order titles would be evicted in.
+AdminOrder = Literal["size", "small", "seen", "stalest", "next"]
 TitleOrder = RowOrder | AdminOrder
 
 # Where a page of titles ended: what its last title is ordered by, its title folded for
@@ -128,13 +132,26 @@ class ShowSeen:
 
 
 @dataclass(frozen=True, slots=True)
-class PendingDeletion:
-    media_item_id: str
-    action_id: int
-    execute_at: str
+class Evicted:
+    """A film, or a season of a show, whose latest removal was an eviction and that is not back.
+
+    ``title`` is the film's or the show's; ``media_key`` the key it had in the library;
+    ``detail`` what the room was for ("for:<title>" or "keep_free:<disk>"); ``asked`` whether
+    somebody has asked for it again since; ``gone`` whether an admin has deleted it since.
+    """
+
+    audit_id: int
+    media_key: str
+    kind: Literal["movie", "tv", "anime"]
     title: str
-    season_number: int | None  # None for a movie
-    show_key: str | None
+    season_number: int | None
+    tmdb_id: int | None
+    tvdb_id: int | None
+    evicted_at: str
+    size_bytes: int | None
+    detail: str
+    asked: bool
+    gone: bool = False
 
 
 # (action, execute_at) of a keep in force.
@@ -181,7 +198,7 @@ def _movies(
     search: TitleSearch | None = None,
 ) -> list[LibraryMovie]:
     lib_sql, params = _in_libraries(libraries)
-    where = [lib_sql, "media_type = 'movie'"]
+    where = [lib_sql, "media_type = 'movie'", NOT_EVICTED]
     if key is not None:
         where.append("id = ?")
         params.append(key)
@@ -214,7 +231,12 @@ def _shows(
     lib_sql, params = _in_libraries(libraries)
     season_marks = ",".join("?" * len(ALL_SEASON_TYPES))
     anime_marks = ",".join("?" * len(ANIME_SEASON_TYPES))
-    where = [lib_sql, f"media_type IN ({season_marks})", "show_rating_key IS NOT NULL"]
+    where = [
+        lib_sql,
+        f"media_type IN ({season_marks})",
+        "show_rating_key IS NOT NULL",
+        NOT_EVICTED,
+    ]
     params.extend(ALL_SEASON_TYPES)
     if key is not None:
         where.append("show_rating_key = ?")
@@ -295,12 +317,12 @@ def _ref_of(item: Orderable) -> str | None:
 
 def _admin_first(item: LibraryTitle, order: AdminOrder) -> str:
     """What *item* is ordered by; those never watched are the longest unwatched, and what is not
-    leaving goes last."""
+    in the eviction line goes last."""
     if order in ("size", "small"):
         return f"{item.size_bytes:020d}"
     if order in ("seen", "stalest"):
         return item.watched_at or ""
-    return f"0{item.leaving_at}" if item.leaving_at else "1"
+    return f"0{item.untouched_at}" if item.untouched_at else "1"
 
 
 def cursor_text(cursor: RowCursor) -> str:
@@ -511,61 +533,281 @@ def season_item_id(
     return row["id"] if row else None
 
 
-def pending_deletions(
+def _removal_of(row: sqlite3.Row) -> tuple[object, ...]:
+    """What a removal was of: a film by its TMDB id, a season by its show's id and its number,
+    by the title where no id was stored."""
+    if row["media_type"] == "movie":
+        return ("movie", row["tmdb_id"] or row["title"].casefold())
+    show = row["tvdb_id"] or (
+        f"tmdb:{row['tmdb_id']}" if row["tmdb_id"] else row["title"].casefold()
+    )
+    return ("season", show, row["season_number"])
+
+
+def _held_again(
+    conn: sqlite3.Connection, libraries: list[str], rows: list[sqlite3.Row]
+) -> set[int]:
+    """The audit ids of the evicted *rows* whose title the library holds again: under another
+    key than it had, or added after the eviction. Its own row may outlive the eviction until the
+    next scan."""
+    films = {r["tmdb_id"] for r in rows if r["media_type"] == "movie" and r["tmdb_id"]}
+    seasons = [r for r in rows if r["media_type"] != "movie"]
+    tvdb_ids = {r["tvdb_id"] for r in seasons if r["tvdb_id"] is not None}
+    tmdb_ids = {r["tmdb_id"] for r in seasons if r["tmdb_id"] is not None}
+    if not libraries or not (films or tvdb_ids or tmdb_ids):
+        return set()
+    lib_sql, params = _in_libraries(libraries)
+    # rationale: only fixed fragments and "?" placeholders are joined; every value is bound
+    # Read through the indexes on the ids an item has or last had; which matches is told below.
+    held = conn.execute(  # nosec B608
+        "SELECT id, added_at, media_type, tmdb_id, tvdb_id, season_number FROM media_items"
+        f" WHERE {lib_sql} AND unlisted = 0 AND ("
+        "COALESCE(tmdb_id, last_tmdb_id) IN (SELECT value FROM json_each(?))"
+        " OR COALESCE(tvdb_id, last_tvdb_id) IN (SELECT value FROM json_each(?)))",
+        (*params, json.dumps(sorted(films | tmdb_ids)), json.dumps(sorted(tvdb_ids))),
+    ).fetchall()
+    by_title: dict[tuple[object, ...], list[sqlite3.Row]] = {}
+    for h in held:
+        if h["media_type"] == "movie" and h["tmdb_id"]:
+            by_title.setdefault(("movie", h["tmdb_id"]), []).append(h)
+        if h["season_number"] is not None:
+            for column in ("tvdb_id", "tmdb_id"):
+                if h[column] is not None:
+                    by_title.setdefault((column, h[column], h["season_number"]), []).append(h)
+    back = set()
+    for row in rows:
+        if row["media_type"] == "movie":
+            if not row["tmdb_id"]:
+                continue
+            found = by_title.get(("movie", row["tmdb_id"]), [])
+        else:
+            if not (row["tvdb_id"] or row["tmdb_id"]):
+                continue
+            found = by_title.get(("tvdb_id", row["tvdb_id"], row["season_number"]), [])
+            found = found + by_title.get(("tmdb_id", row["tmdb_id"], row["season_number"]), [])
+        evicted_at = parse_iso_utc(row["created_at"])
+        for h in found:
+            added = parse_iso_utc(h["added_at"])
+            if h["id"] != row["media_item_id"] or (added and evicted_at and added > evicted_at):
+                back.add(row["audit_id"])
+                break
+    return back
+
+
+def _ask_keys(row: sqlite3.Row) -> list[str]:
+    """What a download of the evicted title is recorded under: its ids, or, for a film asked for
+    from search, its title."""
+    stored = DeletedMedia(
+        row["audit_id"],
+        row["media_type"],
+        row["tmdb_id"],
+        row["tvdb_id"],
+        row["season_number"],
+        row["title"],
+    )
+    keys = redownload_tokens(stored)
+    if row["media_type"] == "movie":
+        keys.append(row["title"])
+    return keys
+
+
+_TMDB_TAG = re.compile(r"\[tmdb:(\d+)\]$")
+
+
+def _asked_since(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> set[int]:
+    """The audit ids of the evicted *rows* whose title a download was asked for after."""
+    keys = {k for r in rows for k in _ask_keys(r)}
+    if not keys:
+        return set()
+    movies = [r for r in rows if r["media_type"] == "movie"]
+    titles = {r["title"].casefold() for r in movies}
+    latest: dict[str, int] = {}
+    # A download asked for before the oldest eviction here is of no row's, so none is read. "+action"
+    # keeps SQLite on the index by item, not on every download ever logged.
+    for ask in conn.execute(
+        "SELECT media_item_id, MAX(id) AS id FROM audit_log"
+        " WHERE media_item_id IN (SELECT value FROM json_each(?)) AND id > ?"
+        " AND +action IN ('downloaded', 're_downloaded') GROUP BY media_item_id",
+        (json.dumps(sorted(keys - {r["title"] for r in movies})), min(r["audit_id"] for r in rows)),
+    ):
+        latest[ask["media_item_id"].casefold()] = ask["id"]
+    if titles:
+        # A film asked for from search is logged under its title, with its TMDB id at the end of the
+        # text: it counts for that id alone. An older row has no id, so it counts by title, whose
+        # case can differ from the library's; SQLite's lower() folds ASCII alone, so it is compared here.
+        for ask in conn.execute(
+            "SELECT media_item_id, id, detail FROM audit_log WHERE id > ?"
+            " AND action IN ('downloaded', 're_downloaded')",
+            (min(r["audit_id"] for r in movies),),
+        ):
+            name = ask["media_item_id"].casefold()
+            tagged = _TMDB_TAG.search(ask["detail"] or "")
+            if tagged:
+                name = f"tmdb:{tagged.group(1)}"
+            if tagged or name in titles:
+                latest[name] = max(latest.get(name, 0), ask["id"])
+    return {
+        r["audit_id"]
+        for r in rows
+        if any(latest.get(k.casefold(), 0) > r["audit_id"] for k in _ask_keys(r))
+    }
+
+
+def evicted_titles(
     conn: sqlite3.Connection,
     libraries: list[str],
     *,
-    media_item_id: str | None = None,
-) -> list[PendingDeletion]:
-    """Movies and seasons scheduled for deletion that are neither kept, begun by the deletion
-    pass nor already removed, soonest first. One whose date has passed is leaving until the pass claims it."""
-    lib_sql, params = _in_libraries(libraries, "mi.plex_library_id")
-    where = [
-        lib_sql,
-        "sa.action = 'scheduled_deletion'",
-        "sa.token_used = 0",
-        "(sa.delete_status IS NULL OR sa.delete_status = 'pending')",
-        "sa.execute_at IS NOT NULL",
-        f"NOT {FILES_GONE}",
-    ]
-    if media_item_id is not None:
-        where.append("sa.media_item_id = ?")
-        params.append(media_item_id)
-    # rationale: only fixed fragments and "?" placeholders are joined; every value is bound
-    rows = conn.execute(  # nosec B608
-        "SELECT sa.id AS action_id, sa.media_item_id, sa.execute_at, mi.title, mi.media_type,"
-        " mi.show_title, mi.season_number, mi.show_rating_key"
-        " FROM scheduled_actions sa JOIN media_items mi ON mi.id = sa.media_item_id"
-        f" WHERE {' AND '.join(where)} ORDER BY sa.execute_at, sa.id",
-        params,
-    ).fetchall()
-    result: list[PendingDeletion] = []
-    for r in rows:
-        is_movie = r["media_type"] == "movie"
-        result.append(
-            PendingDeletion(
-                media_item_id=r["media_item_id"],
-                action_id=r["action_id"],
-                execute_at=r["execute_at"],
-                title=r["title"] if is_movie else (r["show_title"] or r["title"]),
-                season_number=None if is_movie else r["season_number"],
-                show_key=None if is_movie else r["show_rating_key"],
-            )
+    tmdb_ids: Collection[int] | None = None,
+    tvdb_ids: Collection[int] | None = None,
+    gone: bool = False,
+) -> list[Evicted]:
+    """The films and seasons mediaman evicted for room that the library does not hold again,
+    newest first. One removed since by an admin's deletion is not among them unless *gone*,
+    when it is, marked gone.
+
+    Given *tmdb_ids* or *tvdb_ids*, only the titles of those ids are read.
+    """
+    where = "a.action IN ('evicted', 'deleted')"
+    params: list[object] = []
+    if tmdb_ids is not None or tvdb_ids is not None:
+        tmdb_json, tvdb_json = (
+            json.dumps(sorted(tmdb_ids or ())),
+            json.dumps(sorted(tvdb_ids or ())),
         )
-    return result
+        # A season is removed under its show's TVDB id; a later removal may not hold the TMDB one.
+        where += (
+            " AND (d.tmdb_id IN (SELECT value FROM json_each(?))"
+            " OR d.tvdb_id IN (SELECT value FROM json_each(?))"
+            " OR d.tvdb_id IN (SELECT o.tvdb_id FROM deleted_media o"
+            "  WHERE o.tmdb_id IN (SELECT value FROM json_each(?))))"
+        )
+        params += [tmdb_json, tvdb_json, tmdb_json]
+    latest: dict[tuple[object, ...], sqlite3.Row] = {}
+    ever_evicted: set[tuple[object, ...]] = set()
+    # rationale: only fixed fragments and "?" placeholders are joined; every value is bound
+    for row in conn.execute(  # nosec B608
+        "SELECT d.audit_id, d.media_type, d.title, d.season_number, d.tmdb_id, d.tvdb_id,"
+        " a.action, a.media_item_id, a.created_at, a.space_reclaimed_bytes, a.detail"
+        f" FROM deleted_media d JOIN audit_log a ON a.id = d.audit_id WHERE {where}"
+        " ORDER BY d.audit_id",
+        params,
+    ):
+        if row["media_type"] == "movie" or row["season_number"] is not None:
+            latest[_removal_of(row)] = row
+            if row["action"] == "evicted":
+                ever_evicted.add(_removal_of(row))
+    rows = [
+        row
+        for of, row in latest.items()
+        if row["action"] == "evicted" or (gone and of in ever_evicted)
+    ]
+    back = _held_again(conn, libraries, rows)
+    asked = _asked_since(conn, [row for row in rows if row["action"] == "evicted"])
+    found = [
+        Evicted(
+            audit_id=row["audit_id"],
+            media_key=row["media_item_id"],
+            kind=cast(Literal["movie", "tv", "anime"], normalise_media_type(row["media_type"])),
+            title=row["title"],
+            season_number=None if row["media_type"] == "movie" else row["season_number"],
+            tmdb_id=row["tmdb_id"],
+            tvdb_id=row["tvdb_id"],
+            evicted_at=row["created_at"],
+            size_bytes=row["space_reclaimed_bytes"],
+            detail=row["detail"] or "",
+            asked=row["audit_id"] in asked,
+            gone=row["action"] == "deleted",
+        )
+        for row in rows
+        if row["audit_id"] not in back
+    ]
+    found.sort(key=lambda e: (e.evicted_at, e.audit_id), reverse=True)
+    if any(e.detail.startswith("keep_free:") for e in found):
+        disks = library_disks(conn)
+        found = [
+            replace(e, detail="keep_free:" + disk_name(e.detail[len("keep_free:") :], disks))
+            if e.detail.startswith("keep_free:")
+            else e
+            for e in found
+        ]
+    return found
 
 
-def pending_deletion(
-    conn: sqlite3.Connection, libraries: list[str], media_item_id: str
-) -> PendingDeletion | None:
-    found = pending_deletions(conn, libraries, media_item_id=media_item_id)
-    return found[0] if found else None
+def evicted_film(conn: sqlite3.Connection, key: str) -> tuple[str, str] | None:
+    """The TMDB ref and title of the film the library key *key* had, where its latest removal
+    was an eviction: its page as an evicted title stands in for its library page."""
+    row = conn.execute(
+        "SELECT a.action, d.media_type, d.tmdb_id, d.title FROM audit_log a"
+        " LEFT JOIN deleted_media d ON d.audit_id = a.id"
+        " WHERE a.media_item_id = ? AND a.action IN ('evicted', 'deleted')"
+        " ORDER BY a.id DESC LIMIT 1",
+        (key,),
+    ).fetchone()
+    if row is None or row["action"] != "evicted" or row["media_type"] != "movie":
+        return None
+    return (f"tmdb-movie-{row['tmdb_id']}", row["title"]) if row["tmdb_id"] else None
+
+
+def film_tmdb_id(conn: sqlite3.Connection, key: str) -> int | None:
+    """The TMDB id of the library film *key*, or None where it has none."""
+    row = conn.execute(
+        "SELECT tmdb_id FROM media_items WHERE id = ? AND media_type = 'movie'", (key,)
+    ).fetchone()
+    return row["tmdb_id"] if row and row["tmdb_id"] else None
+
+
+def was_evicted_film(conn: sqlite3.Connection, tmdb_id: int) -> bool:
+    """Whether the film *tmdb_id* has ever been evicted."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM deleted_media d JOIN audit_log a ON a.id = d.audit_id"
+            " WHERE d.tmdb_id = ? AND d.media_type = 'movie' AND a.action = 'evicted' LIMIT 1",
+            (tmdb_id,),
+        ).fetchone()
+        is not None
+    )
+
+
+def last_watched_of(conn: sqlite3.Connection, media_item_id: str) -> str | None:
+    """When anybody last watched the item *media_item_id*, set-aside places included: its
+    library row may be gone."""
+    row = conn.execute(
+        "SELECT MAX(updated_at) AS at FROM (SELECT updated_at FROM watch_progress"
+        " WHERE media_item_id = ? AND (position_s > 0 OR watched = 1)"
+        " UNION ALL SELECT updated_at FROM pruned_progress"
+        " WHERE media_item_id = ? AND (position_s > 0 OR watched = 1))",
+        (media_item_id, media_item_id),
+    ).fetchone()
+    return row["at"] if row else None
+
+
+def item_added_at(conn: sqlite3.Connection, media_item_id: str) -> str | None:
+    """When the item *media_item_id* came into the library, while its row is still there."""
+    row = conn.execute("SELECT added_at FROM media_items WHERE id = ?", (media_item_id,)).fetchone()
+    return row["added_at"] if row else None
 
 
 def _stronger(a: Keep, b: Keep) -> Keep:
     if a[0] == "protected_forever" or b[0] == "protected_forever":
         return a if a[0] == "protected_forever" else b
     return a if (a[1] or "") >= (b[1] or "") else b
+
+
+def last_copy_check(conn: sqlite3.Connection, item_ids: Sequence[str]) -> sqlite3.Row | None:
+    """The copy check kept for the last of *item_ids* to be evicted, the latest season of a show
+    (every earlier season stays while it does), as ``checked_at``, ``found`` and ``reason``;
+    None where it has none."""
+    return cast(
+        "sqlite3.Row | None",
+        conn.execute(
+            "SELECT c.checked_at, c.found, c.reason FROM media_items mi"
+            " JOIN copy_checks c ON c.media_item_id = mi.id"
+            " WHERE mi.id = (SELECT id FROM media_items"
+            "  WHERE id IN (SELECT value FROM json_each(?))"
+            "  ORDER BY COALESCE(season_number, 0) DESC LIMIT 1)",
+            (json.dumps(list(item_ids)),),
+        ).fetchone(),
+    )
 
 
 def title_facts(
@@ -627,7 +869,8 @@ def is_poster_key_allowed(conn: sqlite3.Connection, libraries: list[str], key: s
 
     True for the key of a movie or season in the scanned libraries, or of
     the show such a season belongs to, and for an item the audit log records
-    as deleted (the storage panel still shows those, from the poster cache).
+    as deleted or evicted (the storage panel and the evicted titles still show those, from the
+    poster cache).
     """
     lib_sql, params = _in_libraries(libraries)
     # rationale: only the fixed library filter and "?" placeholders are interpolated
@@ -641,7 +884,8 @@ def is_poster_key_allowed(conn: sqlite3.Connection, libraries: list[str], key: s
     # The audit row keeps the rating key only inside its detail text, so look at the newest
     # deleted rows (the window the storage panel shows) rather than every audit row.
     row = conn.execute(
-        "SELECT 1 FROM audit_log WHERE action = 'deleted' AND media_item_id = ? LIMIT 1",
+        "SELECT 1 FROM audit_log WHERE action IN ('deleted', 'evicted') AND media_item_id = ?"
+        " LIMIT 1",
         (key,),
     ).fetchone()
     if row is not None:
@@ -656,10 +900,10 @@ def is_poster_key_allowed(conn: sqlite3.Connection, libraries: list[str], key: s
 
 __all__ = [
     "AdminOrder",
+    "Evicted",
     "LibraryMovie",
     "LibraryShow",
     "LibraryTitle",
-    "PendingDeletion",
     "RowCursor",
     "RowOrder",
     "SeasonSeen",
@@ -667,17 +911,20 @@ __all__ = [
     "TitleFacts",
     "TitleOrder",
     "cursor_text",
+    "evicted_film",
+    "evicted_titles",
+    "film_tmdb_id",
     "find_movie",
     "find_show",
     "in_order",
     "is_poster_key_allowed",
+    "item_added_at",
+    "last_watched_of",
     "library_movies",
     "library_shows",
     "mark_fields",
     "newest_first",
     "parse_cursor",
-    "pending_deletion",
-    "pending_deletions",
     "row_cursor",
     "row_page",
     "scanned_library_ids",
@@ -687,4 +934,5 @@ __all__ = [
     "seen_refs",
     "show_seen",
     "title_facts",
+    "was_evicted_film",
 ]

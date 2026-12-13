@@ -45,7 +45,8 @@ from mediaman.scanner.repository.scheduled_actions import (
 )
 from mediaman.scanner.repository.settings import read_setting
 
-# How long the progress of a title Plex stopped listing waits for it to come back.
+# How long the progress of a title Plex stopped listing waits for it to come back. That of a
+# title evicted for room waits for as long as it stays evicted.
 _PROGRESS_KEPT_FOR = timedelta(days=90)
 
 _PROGRESS_COLUMNS = (
@@ -1390,22 +1391,34 @@ def _move_progress(
     )
 
 
+def _latest_removal_is_eviction(media_id_column: str) -> str:
+    """SQL condition: the latest eviction or deletion audited for a media id is an eviction."""
+    return (
+        "(SELECT a.action FROM audit_log a "
+        f"WHERE a.media_item_id = {media_id_column} AND a.action IN ('evicted', 'deleted') "
+        "ORDER BY a.created_at DESC, a.id DESC LIMIT 1) = 'evicted'"
+    )
+
+
 def save_pruned_progress(conn: sqlite3.Connection, media_ids: Collection[str]) -> None:
     """Set aside the progress of titles about to be removed, for restore_progress.
 
-    It waits for a while only. That of a title mediaman has deleted since, with
-    nothing else at its path, is not set aside.
+    It waits for a while only, unless the title was evicted for room: that waits
+    for as long as the title stays evicted. That of a title an admin deleted since,
+    with nothing else at its path, is not set aside.
     """
     now = now_utc()
     conn.execute(
-        "DELETE FROM pruned_progress WHERE pruned_at < ?",
+        "DELETE FROM pruned_progress WHERE pruned_at < ? AND NOT COALESCE("
+        f"{_latest_removal_is_eviction('pruned_progress.media_item_id')}, 0)",
         ((now - _PROGRESS_KEPT_FOR).isoformat(),),
     )
     for media_id in media_ids:
         rows = conn.execute(
             "SELECT wp.*, EXISTS (SELECT 1 FROM audit_log a "
             "  WHERE a.media_item_id = wp.media_item_id AND a.action = 'deleted' "
-            "    AND a.created_at >= MAX(wp.updated_at, COALESCE(wp.seen_at, ''))) AS deleted "
+            "    AND a.created_at >= MAX(wp.updated_at, COALESCE(wp.seen_at, ''))) "
+            f"  AND NOT COALESCE({_latest_removal_is_eviction('wp.media_item_id')}, 0) AS deleted "
             "FROM watch_progress wp WHERE wp.media_item_id = ?",
             (media_id,),
         ).fetchall()

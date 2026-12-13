@@ -1,4 +1,4 @@
-"""Tests for the execute_deletions method of the scan engine."""
+"""Tests for the deletion executor's pass over the due deletions."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from mediaman.db import init_db
-from mediaman.scanner.engine import ScanEngine
+from mediaman.scanner.deletions import DeletionExecutor
 from mediaman.services.infra import TrackedFilesResult
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
@@ -33,18 +33,8 @@ def _removed(size=0):
     return TrackedFilesResult(removed=[], bytes_freed=size, not_found=[])
 
 
-@pytest.fixture
-def mock_plex():
-    client = MagicMock()
-    client.get_movie_items.return_value = []
-    client.get_show_seasons.return_value = []
-    client.get_watch_history.return_value = []
-    client.get_season_watch_history.return_value = []
-    return client
-
-
-class TestExecuteDeletions:
-    """Tests for the execute_deletions method."""
+class TestExecute:
+    """Tests for DeletionExecutor.execute."""
 
     def _insert_item(self, conn, item_id, title, file_path="/tmp/fake", file_size=1_000_000):
         insert_media_item(
@@ -67,7 +57,7 @@ class TestExecuteDeletions:
             token_used=False,
         )
 
-    def test_dry_run_does_not_delete_files(self, conn, mock_plex, freezer):
+    def test_dry_run_does_not_delete_files(self, conn, freezer):
         """dry_run=True logs dry_run_skip but does not delete or remove the action row."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
@@ -76,15 +66,8 @@ class TestExecuteDeletions:
         self._insert_scheduled_deletion(conn, "700", past)
 
         with patch("mediaman.services.infra.storage.delete_path") as mock_delete:
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-                dry_run=True,
-            )
-            result = engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False)
+            result = executor.execute()
 
         mock_delete.assert_not_called()
         assert result["deleted"] == 0
@@ -96,7 +79,7 @@ class TestExecuteDeletions:
         assert log is not None
         assert log["action"] == "dry_run_skip"
 
-    def test_execute_deletes_past_due_items(self, conn, mock_plex, monkeypatch, freezer):
+    def test_execute_deletes_past_due_items(self, conn, monkeypatch, freezer):
         """Items whose execute_at has passed are deleted and the action row removed."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
@@ -108,14 +91,8 @@ class TestExecuteDeletions:
         with patch(
             "mediaman.scanner.deletions.delete_tracked_files", return_value=_removed(2_000_000)
         ) as mock_delete:
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-            )
-            result = engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn)
+            result = executor.execute()
 
         mock_delete.assert_called_once_with(
             [{"path": "/tmp/fake", "size": 2_000_000}],
@@ -134,7 +111,7 @@ class TestExecuteDeletions:
         assert log["action"] == "deleted"
         assert log["space_reclaimed_bytes"] == 2_000_000
 
-    def test_future_deletions_not_executed(self, conn, mock_plex, freezer):
+    def test_future_deletions_not_executed(self, conn, freezer):
         """Items whose execute_at is in the future are not touched."""
         now = datetime.now(UTC)
         future = (now + timedelta(days=7)).isoformat()
@@ -143,20 +120,14 @@ class TestExecuteDeletions:
         self._insert_scheduled_deletion(conn, "900", future)
 
         with patch("mediaman.scanner.deletions.delete_tracked_files") as mock_delete:
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-            )
-            result = engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn)
+            result = executor.execute()
 
         mock_delete.assert_not_called()
         assert result["deleted"] == 0
 
-    def test_radarr_unmonitor_called(self, conn, mock_plex, monkeypatch, freezer):
-        """execute_deletions calls radarr.unmonitor_movie when radarr_id is set."""
+    def test_radarr_unmonitor_called(self, conn, monkeypatch, freezer):
+        """The executor calls radarr.unmonitor_movie when radarr_id is set."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
 
@@ -177,21 +148,12 @@ class TestExecuteDeletions:
         mock_radarr.get_movie_by_id.return_value = {"id": 42, "tmdbId": 555, "path": "/x/tmp"}
 
         with patch("mediaman.scanner.deletions.delete_tracked_files", return_value=_removed()):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-                radarr_client=mock_radarr,
-            )
-            engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn, radarr_client=mock_radarr)
+            executor.execute()
 
         mock_radarr.unmonitor_movie.assert_called_once_with(42)
 
-    def test_radarr_entry_for_another_movie_is_not_unmonitored(
-        self, conn, mock_plex, monkeypatch, freezer
-    ):
+    def test_radarr_entry_for_another_movie_is_not_unmonitored(self, conn, monkeypatch, freezer):
         past = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
         insert_media_item(
@@ -210,20 +172,13 @@ class TestExecuteDeletions:
         mock_radarr.get_movie_by_id.return_value = {"id": 42, "tmdbId": 999, "path": "/x/tmp"}
 
         with patch("mediaman.scanner.deletions.delete_tracked_files", return_value=_removed()):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-                radarr_client=mock_radarr,
-            )
-            engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn, radarr_client=mock_radarr)
+            executor.execute()
 
         mock_radarr.unmonitor_movie.assert_not_called()
 
-    def test_sonarr_unmonitor_called(self, conn, mock_plex, monkeypatch, freezer):
-        """execute_deletions calls sonarr.unmonitor_season when sonarr_id + season_number set."""
+    def test_sonarr_unmonitor_called(self, conn, monkeypatch, freezer):
+        """The executor calls sonarr.unmonitor_season when sonarr_id + season_number set."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
 
@@ -251,19 +206,12 @@ class TestExecuteDeletions:
         }
 
         with patch("mediaman.scanner.deletions.delete_tracked_files", return_value=_removed()):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-                sonarr_client=mock_sonarr,
-            )
-            engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn, sonarr_client=mock_sonarr)
+            executor.execute()
 
         mock_sonarr.unmonitor_season.assert_called_once_with(99, 1)
 
-    def test_arr_failure_does_not_abort_deletion(self, conn, mock_plex, monkeypatch, freezer):
+    def test_arr_failure_does_not_abort_deletion(self, conn, monkeypatch, freezer):
         """A crash in radarr.unmonitor_movie does not prevent the item being deleted."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
@@ -285,22 +233,14 @@ class TestExecuteDeletions:
         mock_radarr.unmonitor_movie.side_effect = requests.ConnectionError("radarr down")
 
         with patch("mediaman.scanner.deletions.delete_tracked_files", return_value=_removed()):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-                radarr_client=mock_radarr,
-            )
-            result = engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn, radarr_client=mock_radarr)
+            result = executor.execute()
 
         assert result["deleted"] == 1
 
     def test_scanner_skips_deletion_when_no_allowed_roots_configured(
         self,
         conn,
-        mock_plex,
         monkeypatch,
         caplog,
         freezer,
@@ -315,15 +255,9 @@ class TestExecuteDeletions:
         self._insert_scheduled_deletion(conn, "880", past)
 
         with patch("mediaman.scanner.deletions.delete_tracked_files") as mock_delete:
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-            )
+            executor = DeletionExecutor(conn=conn)
             with caplog.at_level("ERROR", logger="mediaman"):
-                result = engine.execute_deletions()
+                result = executor.execute()
 
         mock_delete.assert_not_called()
         assert result["deleted"] == 0
@@ -338,7 +272,6 @@ class TestExecuteDeletions:
     def test_scanner_continues_after_skip_when_one_item_has_bad_root(
         self,
         conn,
-        mock_plex,
         monkeypatch,
         freezer,
     ):
@@ -359,18 +292,12 @@ class TestExecuteDeletions:
             return _removed()
 
         with patch("mediaman.scanner.deletions.delete_tracked_files", side_effect=fake_delete):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="test-key",
-            )
-            result = engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn)
+            result = executor.execute()
 
         assert result["deleted"] == 1
 
-    def test_expired_snoozes_are_cleaned_up(self, conn, mock_plex, freezer):
+    def test_expired_snoozes_are_cleaned_up(self, conn, freezer):
         """Snoozed rows with a past execute_at are deleted so items re-enter the pipeline."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
@@ -380,19 +307,13 @@ class TestExecuteDeletions:
             conn, media_item_id="940", action="snoozed", execute_at=past, token="tok-snooze-940"
         )
 
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=[],
-            library_types={},
-            secret_key="test-key",
-        )
-        engine.execute_deletions()
+        executor = DeletionExecutor(conn=conn)
+        executor.execute()
 
         row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='940'").fetchone()
         assert row is None
 
-    def test_future_snoozes_are_preserved(self, conn, mock_plex, freezer):
+    def test_future_snoozes_are_preserved(self, conn, freezer):
         """Active snoozes (execute_at in the future) are not cleaned up."""
         now = datetime.now(UTC)
         future = (now + timedelta(days=7)).isoformat()
@@ -402,14 +323,8 @@ class TestExecuteDeletions:
             conn, media_item_id="950", action="snoozed", execute_at=future, token="tok-snooze-950"
         )
 
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=[],
-            library_types={},
-            secret_key="test-key",
-        )
-        engine.execute_deletions()
+        executor = DeletionExecutor(conn=conn)
+        executor.execute()
 
         row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='950'").fetchone()
         assert row is not None

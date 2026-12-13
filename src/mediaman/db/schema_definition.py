@@ -940,6 +940,55 @@ CREATE TABLE IF NOT EXISTS activity_samples (
     PRIMARY KEY (tier, at)
 ) WITHOUT ROWID;
 
+-- Bytes evicted from a disk on a day, against what that day allowed.
+CREATE TABLE IF NOT EXISTS eviction_days (
+    disk_key TEXT NOT NULL,
+    day TEXT NOT NULL,
+    evicted_bytes INTEGER NOT NULL DEFAULT 0,
+    allowed_bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (disk_key, day)
+);
+
+-- Why a disk is not being cleared right now; kind is waiting, untrusted, limit, stopped or cannot_tell.
+-- reclaimable_bytes is what the disk's line could still free; held lists, as JSON objects of
+-- title, kind (waiting or limit) and need, the other downloads the disk leaves waiting.
+CREATE TABLE IF NOT EXISTS eviction_notices (
+    disk_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    need_bytes INTEGER,
+    for_title TEXT,
+    updated_at TEXT,
+    reclaimable_bytes INTEGER,
+    held TEXT
+);
+
+-- What an eviction event knew, by its audit entry: the disk, how much room was short when it
+-- began, free space before and after the title went, the download the room was for, and the
+-- keep-free amount then.
+CREATE TABLE IF NOT EXISTS eviction_facts (
+    audit_id INTEGER PRIMARY KEY,
+    disk_key TEXT,
+    need_bytes INTEGER,
+    free_before_bytes INTEGER,
+    free_after_bytes INTEGER,
+    for_title TEXT,
+    keep_free_bytes INTEGER
+);
+
+-- Whether a title could be downloaded again; reason is none_found, hand_picked, not_in_arr or error.
+CREATE TABLE IF NOT EXISTS copy_checks (
+    media_item_id TEXT PRIMARY KEY,
+    checked_at TEXT,
+    found INTEGER NOT NULL DEFAULT 0,
+    reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eviction_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_media ON scheduled_actions(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_execute ON scheduled_actions(execute_at);
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_token ON scheduled_actions(token);

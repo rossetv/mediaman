@@ -369,6 +369,19 @@ def seen_movies(conn: sqlite3.Connection, username: str) -> set[str]:
     return {row["rating_key"] for row in rows}
 
 
+def kept_place(conn: sqlite3.Connection, username: str, media_item_id: str) -> float | None:
+    """Where *username* left the film *media_item_id*, in seconds, in the library or set aside
+    while it is away; None where they had not begun it, or had watched it."""
+    row = conn.execute(
+        "SELECT position_s FROM (SELECT position_s, watched, updated_at FROM watch_progress"
+        " WHERE username = ? AND media_item_id = ? UNION ALL SELECT position_s, watched, updated_at"
+        " FROM pruned_progress WHERE username = ? AND media_item_id = ?)"
+        " WHERE watched = 0 AND position_s > 0 ORDER BY updated_at DESC LIMIT 1",
+        (username, media_item_id, username, media_item_id),
+    ).fetchone()
+    return None if row is None else float(row["position_s"])
+
+
 def get_progress(
     conn: sqlite3.Connection, username: str, rating_keys: Sequence[str]
 ) -> dict[str, WatchProgress]:

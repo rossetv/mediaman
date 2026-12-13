@@ -1,0 +1,409 @@
+"""The storage meter and its panel in a real browser, Chromium and WebKit: opening it, a kind's
+heaviest titles and back, Keep and Undo, Download again's steps, room being made, Allow and
+Check the disk again, and the way to it from Settings. Each transition is filmed frame by frame;
+under reduced motion nothing in it may move."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = pytest.mark.e2e
+
+PANEL = ".space.is-open .space__panel"
+
+
+def _open(browser: Any, app: WatchApp, viewport: str = "1280", reduced: bool = False) -> Any:
+    context = capture.new_context(
+        browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
+    )
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{app.url}/")
+    capture.settle(page)
+    page.errors = errors  # type: ignore[attr-defined]
+    return page
+
+
+def _panel(page: Any) -> None:
+    page.click(".space-meter")
+    page.wait_for_selector(".space-fig__one.is-on .space-count")
+    page.wait_for_function(
+        "() => !!document.querySelector('.space-cat .space-count')"
+        " && document.querySelector('.space-cat .space-count').textContent !== ''"
+    )
+    capture.settle(page)
+
+
+def _tab(page: Any, name: str) -> None:
+    page.click(f"#space-tab-{name}")
+    capture.settle(page)
+
+
+def _text(page: Any, selector: str) -> str:
+    return " ".join(page.inner_text(selector).replace(" ", " ").split())
+
+
+def _moved(taken: capture.Frames, reduced: bool) -> None:
+    pictures = {p.read_bytes() for p in taken.paths}
+    if reduced:
+        assert taken.properties & capture.MOVING == set(), taken.properties
+    else:
+        assert taken.properties & capture.MOVING and len(pictures) > 1, taken.properties
+
+
+@pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_the_meter_opens_the_panel_on_what_is_available(
+    browser: Any, watch_state: WatchApp, frames: Path, viewport: str, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, viewport, reduced)
+    try:
+        assert page.get_attribute(".space-meter", "aria-label") == (
+            "Storage: 1.17 TB available of 1.6 TB: 45 GB free and 1.16 TB reclaimable"
+        )
+        taken = capture.step_frames(
+            page,
+            lambda: page.click(".space-meter"),
+            frames,
+            name="storage-open",
+            state="usual",
+            viewport=viewport,
+            reduced=reduced,
+        )
+        page.wait_for_selector(PANEL)
+        assert _text(page, ".space-fig__one.is-on .space-fig__n") == "1.17 TB available of 1.6 TB"
+        assert _text(page, "#space-rule") == "Evicts only when a disk needs room"
+        assert page.locator(".space-tab").all_inner_texts() == [
+            "Storage",
+            "Reclaimable",
+            "Evicted",
+            "Activity",
+        ]
+        _moved(taken, reduced)
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_a_kind_opens_its_heaviest_titles_and_escape_comes_back(
+    browser: Any, watch_state: WatchApp, frames: Path, viewport: str, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, viewport, reduced)
+    try:
+        _panel(page)
+        page.wait_for_selector(".space-cat[data-k='movie'] .space-peek .space-mini")
+        into = capture.step_frames(
+            page,
+            lambda: page.click(".space-cat[data-k='movie']"),
+            frames,
+            name="storage-drill",
+            state="usual",
+            viewport=viewport,
+            reduced=reduced,
+        )
+        page.wait_for_selector(".space-layer[data-layer='movie'] .space-heavy__row")
+        assert _text(page, ".space-fig__one.is-on .space-fig__n") == "604 GB Movies"
+        tags = page.locator(".space-layer[data-layer='movie'] .space-tag").all_inner_texts()
+        assert set(tags) <= {"Kept", "Reclaimable", "Arrived today", "Not reclaimable"}
+        assert len(tags) == 8
+        back = capture.step_frames(
+            page,
+            lambda: page.keyboard.press("Escape"),
+            frames,
+            name="storage-drill-back",
+            state="usual",
+            viewport=viewport,
+            reduced=reduced,
+        )
+        page.wait_for_selector(".space-layer[data-layer='all'] .space-cats")
+        assert page.is_visible(PANEL)
+        page.click(".space-seg--other")
+        page.wait_for_selector(".space-other")
+        assert "mediaman never evicts these" in _text(page, ".space-other")
+        page.click(".space-layer:not(.is-off) .space-back")
+        page.wait_for_selector(".space-layer[data-layer='all']:not(.is-off)")
+        _moved(into, reduced)
+        _moved(back, reduced)
+    finally:
+        page.context.close()
+
+
+def _line(page: Any) -> list[str]:
+    rows = page.locator("[data-line='/media/movies'] .space-item:not([inert]) .space-item__title")
+    return [t.replace(" ", " ") for t in rows.all_inner_texts()]
+
+
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
+    browser: Any, watch_state: WatchApp, frames: Path, reduced: bool
+) -> None:
+    app = watch_state
+    page = _open(browser, app, "1280", reduced)
+    try:
+        _panel(page)
+        _tab(page, "reclaimable")
+        before = _line(page)
+        assert before[0] == "Brass Sparrow"
+        assert "Next" in _text(page, "[data-line='/media/movies'] .space-item .space-item__when")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        kept = capture.step_frames(
+            page,
+            lambda: page.click("#watch-keep-menu [data-days='7']"),
+            frames,
+            name="storage-keep",
+            state="usual",
+            viewport="1280",
+            reduced=reduced,
+        )
+        page.wait_for_function("() => !document.querySelector('[data-space-keep=\"1000\"]')")
+        assert _line(page)[0] == "Fourteen Summers"
+        line = app.get_json("/api/dashboard/reclaimable?limit=1", who="amy")["disks"][0]["items"]
+        assert line[0]["title"] == "Fourteen Summers"
+        page.click(".ui-toast__action")
+        page.wait_for_function("() => !!document.querySelector('[data-space-keep=\"1000\"]')")
+        page.wait_for_selector("text=Keep undone for Brass Sparrow.")
+        capture.settle(page)
+        assert _line(page) == before
+        line = app.get_json("/api/dashboard/reclaimable?limit=1", who="amy")["disks"][0]["items"]
+        assert line[0]["title"] == "Brass Sparrow"
+        _moved(kept, reduced)
+    finally:
+        page.context.close()
+
+
+def _button(page: Any) -> str:
+    return _text(page, "#space-evicted .space-item[data-id] .space-go")
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_download_again_runs_the_way_back_and_the_row_leaves(
+    browser: Any, watch_state: WatchApp, frames: Path, viewport: str
+) -> None:
+    app = watch_state
+    page = _open(browser, app, viewport)
+    try:
+        _panel(page)
+        _tab(page, "evicted")
+        first = page.locator("#space-evicted .space-item").first
+        assert "Windward" in first.inner_text()
+        first.locator(".space-go").click()
+        # Queued at once on the press, the old words fading where they stood.
+        page.wait_for_function(
+            "() => document.querySelector('#space-evicted .space-go').textContent.trim() === 'Queued'",
+            timeout=1000,
+        )
+        page.wait_for_selector("text=Windward is queued to download again.")
+        app.download("Windward", "downloading", 40)
+        page.wait_for_function(
+            "() => document.querySelector('#space-evicted .space-go').textContent"
+            ".includes('Downloading 40%')",
+            timeout=10000,
+        )
+        app.download("Windward", "ready")
+        page.wait_for_selector("text=Windward is ready to watch.", timeout=10000)
+        page.wait_for_selector("#space-evicted .space-go.is-play", timeout=5000)
+        assert page.get_attribute("#space-evicted .space-go.is-play", "aria-label") == (
+            "Play Windward"
+        )
+        # A beat on Play, then the row leaves and the rows below slide up.
+        taken = capture.timed_frames(
+            page,
+            lambda: None,
+            frames,
+            name="storage-again-leaves",
+            state="usual",
+            viewport=viewport,
+            every_ms=200,
+            frames=12,
+        )
+        page.wait_for_function(
+            "() => ![...document.querySelectorAll('#space-evicted .space-item:not([inert])"
+            " .space-item__title')].some(t => t.textContent === 'Windward')",
+            timeout=8000,
+        )
+        assert len(taken.paths) == 13
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["making_room"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_making_room_evicts_the_front_of_the_line_one_by_one(
+    browser: Any, watch_state: WatchApp, frames: Path, viewport: str
+) -> None:
+    app = watch_state
+    page = _open(browser, app, viewport)
+    tv = "[data-line='/media/tv'] .space-item:not([inert]) .space-item__title"
+    try:
+        _panel(page)
+        assert "Making room for Brightwater · Season 2." in _text(page, "#space-storage")
+        _tab(page, "reclaimable")
+        assert _text(page, "[data-line='/media/tv'] .space-item .space-item__when") == (
+            "Evicting now"
+        )
+        seen = []
+        for n in range(1, 5):
+            front = page.locator(tv).first.inner_text().replace(" ", " ")
+            app.step()
+            taken = capture.timed_frames(
+                page,
+                lambda f=front: page.wait_for_function(
+                    "f => ![...document.querySelectorAll("
+                    "\"[data-line='/media/tv'] .space-item:not([inert]) .space-item__title\")]"
+                    ".some(t => t.textContent.replace(/\\u00a0/g, ' ') === f)",
+                    arg=f,
+                    timeout=10000,
+                ),
+                frames,
+                name=f"storage-making-{n}",
+                state="making_room",
+                viewport=viewport,
+                every_ms=120,
+                frames=6,
+            )
+            assert taken.paths
+            seen.append(front)
+            page.wait_for_function(
+                "n => document.querySelector('#space-tab-evicted .space-tab__count')"
+                ".textContent === String(n)",
+                arg=n,
+                timeout=5000,
+            )
+        assert seen == [
+            "Dockside · Season 2",
+            "Dockside · Season 1",
+            "Iron Petal Academy · Season 1",
+            "The Long Coast · Season 3",
+        ]
+        app.step()
+        page.wait_for_selector(".space-notice--ok", timeout=10000)
+        assert "Evicted 4 titles" in _text(page, "#space-reclaimable .space-notice--ok")
+        _tab(page, "evicted")
+        assert page.inner_text("#space-tab-evicted .space-tab__count") == ""
+        assert "Just now" in _text(page, "#space-evicted .space-group")
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
+def test_storage_allow_lets_the_held_download_go_on(
+    browser: Any, watch_state: WatchApp, frames: Path
+) -> None:
+    app = watch_state
+    page = _open(browser, app)
+    try:
+        _panel(page)
+        assert page.get_attribute(".space-meter", "class") == "space-meter space-meter--warn"
+        assert "does not count while eviction is held there by today’s limit." in _text(
+            page, ".space-fig__one.is-on .space-fig__line"
+        )
+        taken = capture.step_frames(
+            page,
+            lambda: page.click("[data-act='allow']"),
+            frames,
+            name="storage-allow",
+            state="limit",
+            viewport="1280",
+            span_ms=600,
+        )
+        page.wait_for_selector(".space-notice--ok")
+        assert _text(page, ".space-notice--ok").startswith(
+            "Allowed 250 GB more today on /media/tv."
+        )
+        page.wait_for_function(
+            "() => document.querySelector('#space-rule').textContent.includes('Evicts only')",
+            timeout=20000,
+        )
+        assert taken.paths
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["stopped"], indirect=True)
+def test_storage_check_the_disk_again_starts_eviction_there_again(
+    browser: Any, watch_state: WatchApp, frames: Path
+) -> None:
+    app = watch_state
+    page = _open(browser, app)
+    try:
+        _panel(page)
+        assert _text(page, "#space-rule") == "Eviction stopped on /media/tv"
+        assert "Eviction has stopped on /media/tv." in _text(page, "#space-storage .space-notice")
+        page.click("[data-act='check']")
+        page.wait_for_selector(".space-notice--ok")
+        assert (
+            _text(page, ".space-notice--ok")
+            == "/media/tv is fine again. Eviction carries on there."
+        )
+        disks = app.get_json("/api/dashboard/stats", who="amy")["storage"]["disks"]
+        assert disks[1]["state"] != "stopped"
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
+def test_storage_a_trial_run_shows_only_what_is_free_and_what_would_have_gone(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        _panel(page)
+        assert _text(page, ".space-fig__one.is-on .space-fig__n") == "45 GB available of 1.6 TB"
+        assert "Trial run is on." in _text(page, "#space-storage .space-notice")
+        _tab(page, "evicted")
+        assert _text(page, "#space-evicted .space-list-head__title") == "Would have been evicted"
+        assert page.locator("#space-evicted .space-go").count() == 0
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["upgrade"], indirect=True)
+def test_storage_the_upgrade_notice_is_shown_once(browser: Any, watch_state: WatchApp) -> None:
+    app = watch_state
+    page = _open(browser, app)
+    try:
+        _panel(page)
+        assert "Cleanup works differently now." in _text(page, "#space-storage .space-notice")
+        page.click("[data-act='seen']")
+        page.wait_for_selector("#space-storage .space-notice", state="detached")
+        notices = app.get_json("/api/dashboard/stats", who="amy")["notices"]
+        assert [n["kind"] for n in notices] == []
+    finally:
+        page.context.close()
+
+
+def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
+    browser: Any, watch_state: WatchApp, frames: Path
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        page.goto(f"{watch_state.url}/settings")
+        capture.settle(page)
+        page.click("text=Evict only when a disk needs room")
+        page.wait_for_selector("#you .set-now__link")
+        capture.settle(page)
+        page.click("#you .set-now__link")
+        page.wait_for_selector(PANEL)
+        capture.settle(page)
+        box = page.locator(".space__panel").bounding_box()
+        top = page.evaluate(
+            "([x, y]) => !!document.elementFromPoint(x, y).closest('.space__panel')",
+            [box["x"] + box["width"] / 2, box["y"] + 40],
+        )
+        assert top
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('.space.is-open')")
+        assert page.is_visible("#you.is-open")
+    finally:
+        page.context.close()

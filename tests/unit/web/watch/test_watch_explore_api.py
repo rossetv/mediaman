@@ -111,7 +111,7 @@ class TestExplore:
             (None, False, "queued"),
         ]
 
-    def test_a_held_film_that_is_leaving_says_when_and_what_a_keep_of_it_keeps(
+    def test_a_held_film_with_a_deletion_on_its_row_says_nothing_of_leaving(
         self, viewer, conn, tmdb
     ):
         tmdb["/discover/movie"] = _movies(11, 12)
@@ -121,11 +121,12 @@ class TestExplore:
 
         held, other = viewer.get(EXPLORE, params={"genre": "horror"}).json()["items"]
 
-        assert [(c["keep_id"], c["leaving_days"]) for c in before] == [(None, None)] * 2
-        assert (held["keep_id"], held["leaving_days"]) == ("100", 3)
-        assert (other["keep_id"], other["leaving_days"]) == (None, None)
+        assert not any({"keep_id", "leaving_days"} & c.keys() for c in before)
+        assert held["library_ref"] == "movie-100"
+        assert not {"keep_id", "leaving_days"} & held.keys()
+        assert not {"keep_id", "leaving_days"} & other.keys()
 
-    def test_a_held_show_with_a_season_leaving_offers_no_keep_as_in_a_search(
+    def test_a_held_show_with_a_deletion_on_a_season_says_nothing_of_leaving(
         self, viewer, conn, tmdb
     ):
         insert_media_item(
@@ -149,10 +150,10 @@ class TestExplore:
 
         [show] = viewer.get(EXPLORE, params={"genre": "news", "type": "tv"}).json()["items"]
 
-        assert (show["library_ref"], show["keep_id"]) == ("show-500", None)
+        assert show["library_ref"] == "show-500"
 
-        said = ("leaving_days", "leaving_season", "leaving_id")
-        assert [show[k] for k in said] == [3, 1, "501"]
+        assert not {"keep_id", "leaving_days"} & show.keys()
+        assert "leaving_season" not in show and "leaving_id" not in show
 
     def test_it_says_what_is_shown_and_how_to_go_on(self, viewer, tmdb):
         tmdb["/discover/movie"] = _movies(12, pages=2)

@@ -31,7 +31,8 @@ def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_plac
     assert early["libraryRefs"] == ["movie-1"]
     assert early["skeleton"] is True
     assert early["shown"] is True
-    assert early["keepButtons"] == 1
+    # Keep is an admin's, and never on a search card, whatever the title carries.
+    assert early["keepButtons"] == 0
     late = out["afterTmdb"]
     assert late["heads"] == ["In your library", "Available to download"]
     assert late["counts"] == ["1 title", "1 title"]
@@ -115,8 +116,8 @@ def test_nothing_found_shows_only_when_both_groups_are_empty() -> None:
 
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
-    assert out["admin"]["keep"] == 1
-    assert out["viewer"]["keep"] == 1
+    assert out["admin"]["keep"] == 0
+    assert out["viewer"]["keep"] == 0
     assert out["admin"]["calls"] == 1
     assert out["admin"]["href"] == "/settings#setg-integrations"
     assert "Connect TMDB" in out["admin"]["text"]
@@ -174,16 +175,6 @@ def test_a_search_typed_while_the_last_is_still_leaving_is_not_lost() -> None:
 
 def test_what_was_typed_over_an_emptied_search_outlives_the_step_back_to_a_category() -> None:
     assert _run("emptiedAndTypedOnCategory") == ["/search?q=lantern", "lantern", "results", True]
-
-
-def test_a_shows_leaving_badge_in_a_search_is_worded_for_its_season_and_has_no_keep() -> None:
-    rest = ["9", None, 0]
-    assert _run("leavingSeason") == [
-        ["Season 2 leaves any day", "S2 · Any day", "S2 · Due", "S2 leaves any day", *rest],
-        ["Season 2 leaves today", "S2 · Today", "S2 Today", "S2 leaves today", *rest],
-        ["Season 2 leaves in 1 day", "S2 · 1 day", "S2 · 1d", "S2 · 1 day left", *rest],
-        ["Season 2 leaves in 5 days", "S2 · 5 days", "S2 · 5d", "S2 · 5 days left", *rest],
-    ]
 
 
 def test_search_cards_put_the_title_ref_on_the_link_so_focus_can_return_to_it() -> None:
@@ -368,7 +359,7 @@ def test_a_held_title_that_only_tmdb_found_stands_in_the_library_group() -> None
     assert out["heads"] == ["In your library", "Available to download"]
     assert out["titles"] == ["Orchard Keepers", "Le Verger", "Orchard Road"]
     assert out["counts"] == ["2 titles", "1 title"]
-    assert out["keeps"] == ["7", "2"]
+    assert out["keeps"] == []
     assert out["status"].startswith("2 in your library, 1 available to download")
     assert out["alone"] == [["In your library"], None, "/watch/movie/2", ["Amélie | Movie"]]
     assert out["again"] == ["Amélie"]
@@ -414,18 +405,6 @@ def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
     assert out["counts"] == ["3 titles", "1 title"]
     assert out["status"].startswith("3 in your library, 1 available to download")
     assert out["failed"] == [1, None]
-
-
-def test_a_held_title_of_a_category_phrase_has_its_keep_as_a_match_by_name_has() -> None:
-    out = _run("phraseResults")
-    leaving = "Leaving in 3 days3 days left"
-    assert out["keeps"] == [
-        ["7", leaving, "7"],
-        ["8", leaving, "8"],
-        [None, None, None],
-        [None, None, None],
-    ]
-    assert out["explore"] == [False, "3 days left", "8"]
 
 
 def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_it() -> None:
@@ -733,16 +712,106 @@ def test_an_enter_held_down_or_ending_a_composition_searches_nothing() -> None:
     assert _run("enterNotAsked") == 0
 
 
-def test_a_library_result_carries_its_mark_and_eye_beside_its_keep() -> None:
-    assert _run("marks") == [["movie/1", True, 1, 1], [None, False, 0, 0]]
+def test_a_library_result_carries_its_mark_and_eye_and_no_keep() -> None:
+    assert _run("marks") == [["movie/1", True, 1, 0], [None, False, 0, 0]]
 
 
-def test_a_result_says_when_it_leaves_and_only_by_tomorrow_is_urgent() -> None:
-    assert _run("leaving") == [
-        [["Leaving any day", "Any day", "Leaving any day"], True],
-        [["Leaving today", "Today", "Leaving today"], True],
-        [["Leaving in 1 day", "1 day left"], True],
-        [["Leaving in 2 days", "2 days left"], False],
+def test_an_evicted_title_found_is_drained_marked_and_its_suggestion_says_evicted() -> None:
+    out = _run("evicted")
+    assert out["suggested"] == ["Tallow Hill | Movie · 2019 · Evicted"]
+    assert out["fills"] == 1
+    assert out["start"] == {
+        "words": "Download again",
+        "label": "Download Tallow Hill again",
+        "disabled": None,
+        "got": "",
+        "badge": 1,
+        "eye": 0,
+    }
+
+
+def test_download_again_is_queued_at_once_and_its_button_says_each_step_to_play() -> None:
+    out = _run("evicted")
+    assert out["queued"]["posts"] == [
+        ["/api/media/redownload", {"title": "Tallow Hill", "tmdb_id": 5}]
+    ]
+    assert (out["queued"]["words"], out["queued"]["disabled"]) == ("Queued", "true")
+    assert out["queued"]["toasts"] == [
+        "Tallow Hill is queued to download again. You’ll get an email when it’s ready."
+    ]
+    assert out["again"] == 1
+    assert (out["fromDownloads"]["words"], out["fromDownloads"]["got"]) == ("Downloading 22%", 0.22)
+    assert (out["downloading"]["words"], out["downloading"]["got"]) == ("Downloading 40%", 0.4)
+    assert out["later"]["words"] == "Downloading 91%"
+    # The Evicted mark stays until Ready, and goes with it; the picture is whole.
+    assert [out[s]["badge"] for s in ("downloading", "ready")] == [1, 0]
+    assert (out["ready"]["words"], out["ready"]["back"]) == ("Ready", True)
+    assert out["ready"]["toasts"] == ["Tallow Hill is ready to watch."]
+    assert (out["play"]["words"], out["play"]["label"], out["play"]["disabled"]) == (
+        "Play",
+        "Play Tallow Hill",
+        None,
+    )
+    # One request asks after the title by its own id; back, nothing is asked after any more.
+    assert out["asked"] == ["/api/watch/again?movie=5"]
+    assert out["polls"] == 4
+
+
+def test_a_show_asked_again_by_seasons_is_ready_only_once_each_of_them_is_back() -> None:
+    out = _run("evictedShow")
+    assert out["url"] == "/api/watch/again?show=9"
+    assert out["partly"] == "Queued"
+    assert out["downloading"] == "Downloading 30%"
+    assert out["failed"] == "Downloading 30%"
+    assert out["ready"] == "Ready"
+    assert out["toasts"] == ["Dockside is ready to watch."]
+
+
+def test_a_title_on_its_way_back_is_asked_after_often_for_five_minutes_then_every_15_s() -> None:
+    out = _run("evictedPaced")
+    assert out["soon"] == [3000]
+    assert out["later"] == [15000]
+
+
+def test_a_title_on_its_way_back_is_not_asked_after_while_the_page_is_hidden() -> None:
+    out = _run("evictedPaced")
+    assert (out["hidden"], out["askedHidden"], out["askedShown"]) == ([], 0, 1)
+
+
+def test_a_title_an_admin_deleted_since_the_press_goes_back_to_download_again_for_an_admin() -> (
+    None
+):
+    assert _run("evictedGoneAdmin") == {
+        "words": "Download again",
+        "disabled": None,
+        "toasts": [],
+        "askedAfter": 0,
+    }
+
+
+def test_a_title_an_admin_deleted_since_the_press_is_unavailable_to_a_viewer_not_asked_again() -> (
+    None
+):
+    assert _run("evictedGone") == {
+        "words": "Unavailable",
+        "disabled": "true",
+        "toasts": [],
+        "askedAfter": 0,
+    }
+
+
+def test_a_title_unchanged_for_an_hour_is_no_longer_asked_after_until_the_page_is_touched() -> None:
+    out = _run("evictedStops")
+    assert out["asking"] == [3000]
+    assert out["stopped"] == []
+    assert out["touched"] == 1
+
+
+def test_a_refused_download_again_puts_the_button_back_and_says_why() -> None:
+    assert _run("evictedRefused") == [
+        "Download again",
+        None,
+        "error: Couldn’t download Tallow Hill again. Try again.",
     ]
 
 
@@ -2129,3 +2198,13 @@ def test_a_found_poster_s_title_breaks_only_between_its_words() -> None:
 def test_the_field_is_shown_once_its_room_is_measured() -> None:
     # Hidden till then (_watch_search.css), so it is never seen to move into its room.
     assert _run("barFit") is True
+
+
+def test_a_file_the_library_does_not_hold_yet_reads_almost_ready_and_only_the_title_no_longer_named_is_ready() -> (
+    None
+):
+    out = _run("evictedArriving")
+    assert out["url"] == "/api/watch/again?show=9&tvdb=77"
+    assert out["arriving"] == {"words": "Almost ready", "toasts": []}
+    assert out["unresolved"] == {"words": "Almost ready", "toasts": []}
+    assert out["ready"] == {"words": "Ready", "toasts": ["Dockside is ready to watch."]}

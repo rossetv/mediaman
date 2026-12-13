@@ -29,11 +29,19 @@
     }
   }
 
+  // A switch with `data-enables` leaves the field it names usable only while it is on.
+  function enable(node, on) {
+    var field = document.getElementById(node.getAttribute('data-enables'));
+    if (field) field.disabled = !on;
+  }
+
   function wireToggleSwitches() {
     function toggle(node) {
+      if (node.getAttribute('aria-disabled') === 'true') return;
       var on = !node.classList.contains('on');
       node.classList.toggle('on', on);
       node.setAttribute('aria-checked', on ? 'true' : 'false');
+      enable(node, on);
       var target = node.getAttribute('data-target');
       if (target) {
         var input = document.getElementById(target);
@@ -72,6 +80,7 @@
       var on = input.value === (node.getAttribute('data-on-value') || 'true');
       node.classList.toggle('on', on);
       node.setAttribute('aria-checked', on ? 'true' : 'false');
+      enable(node, on);
     });
   }
 

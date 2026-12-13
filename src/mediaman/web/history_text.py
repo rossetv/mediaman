@@ -50,6 +50,21 @@ _DELETE_PREFIX = "delete_"
 DELETE_ROOT_PREFIX = "_delete_root:"
 #: Events of a Plex library, not of a title, which they name in their own words.
 LIBRARY_ACTIONS = ("library_left_out", "library_disk_unread")
+#: Where an event of a disk, not of a title, keeps the disk; the upgrade's one event has its own.
+DISK_PREFIX = "_disk:"
+UPGRADE_ID = "_upgrade"
+#: The events of a disk's eviction, whose stored text says what the room was for ("for:<title>")
+#: or that it was to keep space free ("keep_free:<disk>"); a download that waits names its title.
+EVICTION_DISK_ACTIONS = (
+    "eviction_stopped",
+    "eviction_waiting",
+    "eviction_limit",
+    "eviction_allowed",
+    "eviction_resumed",
+)
+_WAITING_ACTIONS = ("eviction_waiting", "eviction_limit")
+#: A title that was evicted, or in a trial run would have been, and what the room was for.
+EVICTED_ACTIONS = ("evicted", "evicted_trial")
 
 
 # The ids a file removed for another copy, and the copy asked for, keep at the end of their text,
@@ -57,12 +72,14 @@ LIBRARY_ACTIONS = ("library_left_out", "library_disk_unread")
 _REPLACED_IDS_RE = re.compile(
     r"\s*\[rk:\d+\] \[(?:dv-copy(?: g:[0-9a-f,]*)?(?: t:[a-z]+:\d+:[\d,]+)?|(?:radarr|sonarr):[\d:,]+(?: f:\d+)? h:\d*)\]$"
 )
+# The TMDB id a film's download from search ends its text with, to tell it from another of its title.
+_TMDB_ID_RE = re.compile(r"\s*\[tmdb:\d+\]$")
 
 
 def shown_detail(action: str, detail: str | None) -> str | None:
     """An event's stored text as History shows it."""
     if detail and action in ("delete_replaced", "downloaded"):
-        return _REPLACED_IDS_RE.sub("", detail)
+        return _TMDB_ID_RE.sub("", _REPLACED_IDS_RE.sub("", detail))
     return detail
 
 
@@ -72,8 +89,14 @@ def event_title(action: str, media_item_id: str, detail: str | None) -> str:
         not detail
         or action.startswith("sec:")
         or action in LIBRARY_ACTIONS
+        or action in EVICTED_ACTIONS
         or media_item_id.startswith(DELETE_ROOT_PREFIX)
     ):
+        return ""
+    if media_item_id.startswith(DISK_PREFIX) or media_item_id == UPGRADE_ID:
+        kind, _, name = detail.partition(":")
+        if action in _WAITING_ACTIONS and kind == "for":
+            return hide_emails(redact_text(scrub_control(name))).strip()
         return ""
     title = title_from_audit_detail(detail, strict=True)
     if title != "Unknown":

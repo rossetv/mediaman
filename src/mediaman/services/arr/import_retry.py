@@ -30,7 +30,7 @@ import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -48,6 +48,9 @@ from mediaman.services.downloads.download_format import (
     map_arr_status,
     map_queue_state,
 )
+from mediaman.services.eviction.config import read_eviction_config
+from mediaman.services.eviction.disks import LibraryDisk, library_disks
+from mediaman.services.eviction.incoming import room_is_made_on
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError, get_bool_setting
 
 logger = logging.getLogger(__name__)
@@ -169,23 +172,24 @@ def _int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def _mode(entry: Mapping[str, object]) -> str:
+def _mode(entry: Mapping[str, object], room_made: bool) -> str:
     return stuck_modes.classify(
         str(entry.get("status") or ""),
         str(entry.get("tracked_state") or ""),
         str(entry.get("tracked_status") or ""),
         str(entry.get("attention") or ""),
+        room_made=room_made,
     )
 
 
-def _held(entry: Mapping[str, object]) -> bool:
+def _held(entry: Mapping[str, object], room_made: bool) -> bool:
     """Whether *entry* needs attention, or is a download that stalled."""
     state = map_arr_status(
         str(entry.get("status") or ""),
         str(entry.get("tracked_state") or ""),
         str(entry.get("tracked_status") or ""),
     )
-    return state == "needs_attention" or _mode(entry) == stuck_modes.STALLED
+    return state == "needs_attention" or _mode(entry, room_made) == stuck_modes.STALLED
 
 
 def _unit_mode(modes: set[str]) -> str:
@@ -196,13 +200,17 @@ def _unit_mode(modes: set[str]) -> str:
 
 
 def _unit(
-    key: str, entries: Sequence[Mapping[str, object]], label: str, search: dict[str, Any]
+    key: str,
+    entries: Sequence[Mapping[str, object]],
+    label: str,
+    search: dict[str, Any],
+    room_made: bool,
 ) -> _Unit:
-    held = [e for e in entries if _held(e)]
+    held = [e for e in entries if _held(e, room_made)]
     reasons = [str(e.get("attention") or "") for e in held]
-    modes = {_mode(e) for e in held}
+    modes = {_mode(e, room_made) for e in held}
     # One still coming in as it should holds the rest back, as another copy may be on its way.
-    coming = any(not _held(e) and map_queue_state([e]) == "downloading" for e in entries)
+    coming = any(not _held(e, room_made) and map_queue_state([e]) == "downloading" for e in entries)
     places: dict[str, tuple[str, str]] = {}
     episodes: dict[str, set[int]] = {}
     for e in held:
@@ -228,7 +236,7 @@ def _unit(
     )
 
 
-def _season_units(card: Mapping[str, object]) -> list[_Unit]:
+def _season_units(card: Mapping[str, object], room_made: bool) -> list[_Unit]:
     series_id = _int(card.get("series_id"))
     episodes = card.get("episodes")
     if not series_id or not isinstance(episodes, list):
@@ -239,7 +247,7 @@ def _season_units(card: Mapping[str, object]) -> list[_Unit]:
             seasons.setdefault(_int(ep.get("season_number")), []).append(ep)
     units = []
     for season, entries in sorted(seasons.items()):
-        held = [e for e in entries if _held(e)]
+        held = [e for e in entries if _held(e, room_made)]
         downloads = {str(e.get("download_id") or "") for e in held}
         search: dict[str, Any]
         if len(held) > 1 and len(downloads) == 1 and "" not in downloads:
@@ -250,7 +258,11 @@ def _season_units(card: Mapping[str, object]) -> list[_Unit]:
             search = {"name": "EpisodeSearch", "episodeIds": ids}
         units.append(
             _unit(
-                f"sonarr:{series_id}:{season}", entries, format_episode_label(season, None), search
+                f"sonarr:{series_id}:{season}",
+                entries,
+                format_episode_label(season, None),
+                search,
+                room_made,
             )
         )
     return units
@@ -261,20 +273,47 @@ def _release_of(card: Mapping[str, object]) -> str:
     return str(names[0]) if isinstance(names, list) and names else ""
 
 
-def _units(cards: Sequence[Mapping[str, object]]) -> list[tuple[Mapping[str, object], _Unit]]:
+def _room_made(conn: sqlite3.Connection) -> Callable[[Mapping[str, object]], bool]:
+    """Whether the evictor makes room for what lands in a card's title folder: eviction is on
+    and the folder is on a library disk it can trust, as self-care judges it. No service is
+    asked: a folder whose path does not tell its disk is not one."""
+    if read_eviction_config(conn).mode != "on":
+        return lambda card: False
+    disks: list[LibraryDisk] | None = None
+
+    def made(card: Mapping[str, object]) -> bool:
+        nonlocal disks
+        folder = card.get("title_folder")
+        if not isinstance(folder, str) or not folder:
+            return False
+        if disks is None:
+            disks = library_disks(conn)
+        return room_is_made_on(folder, list, disks)
+
+    return made
+
+
+def _units(
+    cards: Sequence[Mapping[str, object]],
+    *,
+    room_made: Callable[[Mapping[str, object]], bool] = lambda card: False,
+) -> list[tuple[Mapping[str, object], _Unit]]:
     """Each film's or season's unit of *cards*, with a card of its title; Radarr gives a card
-    for each queue record, so a film's are one unit."""
+    for each queue record, so a film's are one unit. *room_made* tells of a card whether room
+    is made for its title, as ``stuck_modes.classify`` takes it."""
     films: dict[int, list[Mapping[str, object]]] = {}
     units: list[tuple[Mapping[str, object], _Unit]] = []
     for card in cards:
         if card.get("kind") != "movie":
-            units.extend((card, unit) for unit in _season_units(card))
+            units.extend((card, unit) for unit in _season_units(card, room_made(card)))
         elif (movie_id := _int(card.get("movie_id"))) and _int(card.get("queue_id")):
             films.setdefault(movie_id, []).append(card)
     for movie_id, records in films.items():
         search = {"name": "MoviesSearch", "movieIds": [movie_id]}
         named = [{**r, "release": _release_of(r)} for r in records]
-        units.append((records[0], _unit(f"radarr:{movie_id}", named, "", search)))
+        units.append(
+            (records[0], _unit(f"radarr:{movie_id}", named, "", search, room_made(records[0])))
+        )
     return units
 
 
@@ -418,7 +457,7 @@ def note_stuck_imports(
             " search=NULL, shown=NULL WHERE key=?"
         )
         planner = _Planner(conn)
-        for _card, unit in _units(cards):
+        for _card, unit in _units(cards, room_made=_room_made(conn)):
             row = rows.get(unit.key)
             if row is not None and row[2] and unit.queue_ids <= _ids(row[3]):
                 # The records just removed, which the queue may list a moment longer.
@@ -1142,7 +1181,7 @@ def retry_stuck_imports(
         return
     now = now_utc()
     replaced: dict[str, int] = {}
-    for card, unit in _oldest_first(conn, _units(cards)):
+    for card, unit in _oldest_first(conn, _units(cards, room_made=_room_made(conn))):
         service = unit.key.partition(":")[0]
         # One held by the service's own setup, or by a hold that passes, is not acted on.
         if not unit.stuck or unit.mode not in stuck_modes.ACTIONABLE or service in down:

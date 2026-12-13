@@ -20,16 +20,21 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import requests
 
 from mediaman.core.format import format_bytes
 from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.services.arr._room import available_on
 from mediaman.services.arr._transport import ArrError
 from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.stuck_modes import HEALTHY, SETUP, WAITING, classify
+from mediaman.services.arr.stuck_modes import HEALTHY, SETUP, WAITING, classify, held_for_space
 from mediaman.services.downloads.download_format import attention_reason
+from mediaman.services.eviction.config import read_eviction_config
+from mediaman.services.eviction.disks import LibraryDisk, library_disks
+from mediaman.services.eviction.incoming import room_is_made_on
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 
 if TYPE_CHECKING:
@@ -43,8 +48,10 @@ HEALTH_AFTER = timedelta(minutes=20)
 FAULT_AFTER = timedelta(hours=1)
 # Passes start a little apart from one run to the next: one a hair short of a wait still counts.
 _EARLY = timedelta(minutes=1)
-# A folder is low under 10 GB free, or under 5 percent of its disk while under 50 GB free:
-# a share alone would call 400 GB on a 10 TB disk low and hold every search.
+# A folder is low under 10 GB available, or under 5 percent of its disk while under 50 GB: a
+# share alone would call 400 GB on a 10 TB disk low and hold every search. What is available is
+# the free space on a library disk with what would be made of the titles that may go; a disk kept
+# full on purpose is not low.
 LOW_BYTES = 10 * 2**30
 LOW_SHARE = 0.05
 LOW_SHARE_BYTES = 50 * 2**30
@@ -82,6 +89,8 @@ class _Service:
     folder: str
     now: datetime
     rows: dict[str, sqlite3.Row]
+    conn: sqlite3.Connection
+    secret_key: str
     budget: int = COMMANDS_PER_PASS
 
     def send(self, command: Mapping[str, Any], why: str) -> bool:
@@ -193,6 +202,10 @@ def _on(path: str, mount: str) -> bool:
 def _disk(svc: _Service) -> list[Finding]:
     roots = svc.client._get_list("/api/v3/rootfolder")
     disks = svc.client._get_list("/api/v3/diskspace")
+    try:
+        queue: list[Any] | None = svc.client.get_queue()
+    except _READ_ERRORS:
+        queue = None  # what it downloads is not known, so nothing is counted as room to make
     out = []
     for root in roots:
         path = str(root.get("path") or "")
@@ -206,6 +219,10 @@ def _disk(svc: _Service) -> list[Finding]:
         total = disk.get("totalSpace")
         if not isinstance(free, int | float) or isinstance(free, bool):
             continue
+        reading = (total, int(free)) if isinstance(total, int) else None
+        room = available_on(svc.conn, svc.secret_key, [path], reading=reading, queue=queue)
+        if room is not None:
+            free = room
         share = free / total if isinstance(total, int | float) and total > 0 else 1.0
         if free >= LOW_BYTES and (share >= LOW_SHARE or free >= LOW_SHARE_BYTES):
             continue
@@ -254,10 +271,34 @@ def _fault_words(reason: str, said: str) -> str:
     return reason.rstrip(". ")
 
 
+def _title_folder(record: Mapping[str, Any]) -> str:
+    owner = record.get("series") or record.get("movie")
+    folder = owner.get("path") if isinstance(owner, Mapping) else None
+    return folder if isinstance(folder, str) else ""
+
+
 def _queue(svc: _Service) -> list[Finding]:
     out: list[Finding] = []
     client_down = False
     scan = "DownloadedEpisodesScan" if svc.id == "sonarr" else "DownloadedMoviesScan"
+    eviction_on = read_eviction_config(svc.conn).mode == "on"
+
+    @cache
+    def disks() -> tuple[LibraryDisk, ...]:
+        return tuple(library_disks(svc.conn))
+
+    @cache
+    def space() -> list[Any]:
+        try:
+            return list(svc.client._get_list("/api/v3/diskspace"))
+        except _READ_ERRORS:
+            return []
+
+    def room_made_for(record: Mapping[str, Any]) -> bool:
+        # A library with no folder set is on no library disk, so nothing makes room there.
+        folder = _title_folder(record)
+        return bool(folder) and room_is_made_on(folder, space, disks())
+
     for record in svc.client.get_queue():
         rec: Mapping[str, Any] = record
         status = str(rec.get("status") or "")
@@ -268,14 +309,19 @@ def _queue(svc: _Service) -> list[Finding]:
         if not download_id:
             continue
         reason = attention_reason(rec)
+        room_made = eviction_on and held_for_space(reason) and room_made_for(rec)
         mode = classify(
             status,
             str(rec.get("trackedDownloadState") or ""),
             str(rec.get("trackedDownloadStatus") or ""),
             reason,
+            room_made=room_made,
         )
         key = f"{svc.id}:queue:setup:{download_id}"
         title = _title_of(rec)
+        if room_made and held_for_space(reason):
+            # It waits for room, which is made for it: nothing is told of it, nor asked again.
+            continue
         if mode == SETUP:
             line = f"{svc.name} can’t move {title} into your library: {_fault_words(reason, _said(rec))}."
             out.append(Finding(key, line, needs_you=True, after=FAULT_AFTER))
@@ -506,7 +552,9 @@ def look_after_arrs(
             conn.execute("DELETE FROM arr_care WHERE key >= ? AND key < ?", (sid + ":", sid + ":￿"))
             conn.commit()
             continue
-        _care_for(conn, _Service(client, sid, name, items, folder, at, {}), library)
+        _care_for(
+            conn, _Service(client, sid, name, items, folder, at, {}, conn, secret_key), library
+        )
 
 
 def care_lines(conn: sqlite3.Connection) -> list[dict[str, object]]:

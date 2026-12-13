@@ -125,7 +125,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.player-keep-btn { color: var(--danger-text); }
 
 /* Bottom bar: seek row over the control row. */
 .player-bottom {

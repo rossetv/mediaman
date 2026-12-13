@@ -21,11 +21,11 @@
 {% endblock %}
 
 {% macro row_section(row) -%}
-<section class="watch-row" data-row-id="{{ row.id }}" data-row-total="{{ row.total }}"{% if row.title == "Leaving soon" %} data-watch-leaving-row{% endif %}>
+<section class="watch-row" data-row-id="{{ row.id }}" data-row-total="{{ row.total }}">
   {{ g.row_head(row) }}
   <div class="watch-row__viewport"{% if row.next %} data-row-kind="{{ row.kind }}" data-row-next="{{ row.next }}"{% endif %}>
     <div class="watch-row__scroll" tabindex="0" role="region" aria-label="{{ row.title }}">
-      {% for item in (row['items'][:row.page_size] if row.next else row['items']) %}{{ w.card(item, keep=(row.title == "Leaving soon"), cuts=cuts) }}{% endfor %}
+      {% for item in (row['items'][:row.page_size] if row.next else row['items']) %}{{ w.card(item, cuts=cuts) }}{% endfor %}
     </div>
   </div>
 </section>
@@ -190,7 +190,7 @@
 
   <div id="watch-detail">{% include "_watch_detail.html" %}</div>
 
-  {{ w.keep_menu() }}
+  {% if is_admin %}{{ w.keep_menu() }}{% endif %}
   {# Read out on the way into a row: watch-rows.js. #}
   <p id="watch-row-keys" hidden>Left and right arrow keys move along the row, Home and End go to its ends. Down arrow goes to a title’s own buttons, left and right arrows go between them. Tab leaves the row.</p>
   <div class="page-bottom-spacer"></div>

@@ -127,6 +127,30 @@ def test_a_viewer_sees_only_their_own_and_never_what_radarr_says_or_who_asked() 
     assert "MB/s" not in "".join(_heads(groups))
 
 
+def test_a_download_waiting_for_room_is_amber_with_no_bar_and_names_the_disk_to_an_admin_alone() -> (
+    None
+):
+    out = _run("space")
+    admin = out["admin"]["rows"]
+    assert [(r["top"], r["line"]) for r in admin] == [
+        ("T1", "Waiting for space"),
+        ("T2Season 2", "Making room"),
+        ("T3", "Moving into your library"),
+    ]
+    assert out["admin"]["bars"] == out["viewer"]["bars"] == [False, False, True]
+    assert all("is-looking" in r["tone"] and "is-alert" not in r["tone"] for r in admin[:2])
+    assert [r["hint"] for r in admin[:2]] == [
+        "Needs 38 GB on /media/movies. Nothing there is reclaimable.",
+        "Evicting older titles from /media/tv, 51 GB",
+    ]
+    viewer = out["viewer"]["rows"]
+    assert [r["hint"] for r in viewer[:2]] == [
+        "It carries on by itself once there is room. An admin has been told.",
+        "A moment: older titles are being evicted",
+    ]
+    assert "/media/" not in "".join(r["hint"] or "" for r in viewer)
+
+
 def test_coming_up_is_split_into_this_week_and_later_by_the_day() -> None:
     coming = _run("admin")["groups"][-1]
     assert coming["when"] == ["This week", "Later"]

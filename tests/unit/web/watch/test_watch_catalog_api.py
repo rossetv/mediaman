@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.audit import log_audit
+from mediaman.core.deleted_media import record_deleted_media
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
@@ -238,6 +240,20 @@ def plex(monkeypatch):
     return fake
 
 
+def _evict(conn, key, title, *, tmdb_id=None, tvdb_id=None, season=None) -> None:
+    audit_id = log_audit(conn, key, "evicted", "for:Quiet Engines", space_bytes=14 << 30)
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="movie" if season is None else "tv_season",
+        tmdb_id=tmdb_id,
+        tvdb_id=tvdb_id,
+        season_number=season,
+        title=title,
+    )
+    conn.commit()
+
+
 def _mark(conn, *keys: str, item: str, show: str | None = "500", user: str = "viewer") -> None:
     mark_watched(conn, user, [MarkTarget(k, item, show, 0) for k in keys], now_utc())
 
@@ -295,6 +311,29 @@ class TestSearchTmdb:
             "held": [],
             "people": [],
         }
+
+    def test_an_evicted_title_found_is_marked_with_what_brings_it_back(
+        self, viewer, library, tmdb, arr
+    ):
+        _evict(library, "120", "Glass Onion", tmdb_id=12)
+
+        (item,) = viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["items"]
+
+        assert item["evicted"]["step"] == "evicted"
+        assert item["evicted"]["request"]["url"] == "/api/media/redownload"
+
+    def test_a_show_evicted_under_its_tvdb_id_alone_is_marked_with_its_way_back(
+        self, viewer, library, tmdb, arr
+    ):
+        tmdb.search_results = [{"id": 88, "media_type": "tv", "name": "Far Shore"}]
+        arr.series = [{"id": 4, "title": "Far Shore", "tmdbId": 88, "tvdbId": 8800, "seasons": []}]
+        _evict(library, "130", "Far Shore", tvdb_id=8800, season=2)
+
+        (item,) = viewer.get("/api/watch/search/tmdb", params={"q": "far"}).json()["items"]
+
+        assert item["evicted"]["seasons"] == [2]
+        assert item["evicted"]["request"]["body"]["tmdb_id"] == 88
+        assert item["evicted"]["request"]["body"]["search_seasons"] == [2]
 
     def test_titles_the_library_holds_are_left_out(self, viewer, tmdb, arr):
         items = viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["items"]
@@ -584,6 +623,30 @@ class TestTitleRefs:
     def test_a_library_title_outside_the_scanned_libraries_is_404(self, viewer, tmdb, arr, plex):
         assert viewer.get("/api/watch/title/movie-900").status_code == 404
 
+    @pytest.mark.parametrize("dropped", [False, True])
+    def test_a_film_evicted_since_points_to_its_tmdb_title(
+        self, viewer, no_tmdb, arr, plex, conn, dropped
+    ):
+        _evict(conn, "100", "The Glasshouse", tmdb_id=4242)
+        if dropped:
+            conn.execute("DELETE FROM media_items WHERE id = '100'")
+            conn.commit()
+
+        resp = viewer.get("/api/watch/title/movie-100")
+
+        assert resp.status_code == 200
+        assert resp.json()["library_ref"] == "tmdb-movie-4242"
+
+    def test_a_film_gone_and_deleted_after_its_eviction_is_404(
+        self, viewer, no_tmdb, arr, plex, conn
+    ):
+        _evict(conn, "100", "The Glasshouse", tmdb_id=4242)
+        log_audit(conn, "100", "deleted", "Deleted")
+        conn.execute("DELETE FROM media_items WHERE id = '100'")
+        conn.commit()
+
+        assert viewer.get("/api/watch/title/movie-100").status_code == 404
+
     @pytest.mark.parametrize("ref", ["movie-100", "show-500"])
     def test_a_title_plex_places_outside_the_scanned_libraries_is_404(
         self, viewer, no_tmdb, arr, plex, ref
@@ -675,44 +738,36 @@ class TestLibraryTitle:
     ):
         body = viewer.get("/api/watch/title/movie-100").json()
 
-        assert not ADMIN_KEYS & body.keys()
-        assert body["keep_allowed"] is False
+        assert not (ADMIN_KEYS | {"keep_allowed"}) & body.keys()
 
-    def test_a_show_says_which_of_its_seasons_leave_and_when(
+    def test_a_show_says_which_of_its_seasons_were_evicted_and_none_leaves(
         self, viewer, library, no_tmdb, arr, plex
     ):
-        for item, days in (("501", 9), ("502", 3)):
-            insert_scheduled_action(
-                library,
-                media_item_id=item,
-                action="scheduled_deletion",
-                token=f"token-{item}",
-                execute_at=(now_utc() + timedelta(days=days)).isoformat(),
-            )
+        insert_scheduled_action(library, media_item_id="502", token="token-502")
+        _evict(library, "503", "Glass Coast", tvdb_id=5500, season=3)
 
         body = viewer.get("/api/watch/title/show-500").json()
 
-        assert [(s["season"], s["keep_id"]) for s in body["leaving_seasons"]] == [
-            (2, "502"),
-            (1, "501"),
+        assert "leaving" not in body and "leaving_seasons" not in body
+        assert [(s["season"], s["step"], s["for"]) for s in body["evicted_seasons"]] == [
+            (3, "evicted", "To make room for Quiet Engines")
         ]
-        assert body["leaving"]["season"] == 2
 
-    def test_a_viewer_may_keep_a_title_that_is_leaving(self, viewer, library, tmdb, arr, plex):
+    def test_a_viewer_may_keep_nothing_though_a_deletion_is_on_its_row(
+        self, viewer, library, tmdb, arr, plex
+    ):
         insert_scheduled_action(library, media_item_id="100")
 
         body = viewer.get("/api/watch/title/movie-100").json()
 
-        assert body["leaving"]["keep_id"] == "100"
-        assert body["keep_allowed"] is True
+        assert not {"leaving", "keep_allowed"} & body.keys()
 
     def test_an_admin_may_keep_any_library_title_and_gets_no_admin_facts_here(
         self, admin, tmdb, arr, plex
     ):
         body = admin.get("/api/watch/title/show-500").json()
 
-        assert body["keep_allowed"] is True
-        assert not ADMIN_KEYS & body.keys()
+        assert not (ADMIN_KEYS | {"keep_allowed"}) & body.keys()
 
     def test_a_movie_says_it_was_seen_even_with_plex_down(
         self, viewer, library, no_tmdb, arr, plex
@@ -1101,6 +1156,29 @@ class TestSeasonDescriptions:
 
 
 class TestTmdbTitle:
+    def test_an_evicted_film_reads_evicted_and_anyone_s_press_downloads_it_again(
+        self, viewer, library, tmdb, arr
+    ):
+        _evict(library, "120", "Glass Onion", tmdb_id=12)
+
+        body = viewer.get("/api/watch/title/tmdb-movie-12").json()
+
+        assert (body["evicted"]["step"], body["evicted"]["size"]) == ("evicted", "14.0 GB")
+        assert body["download_again"] is True
+        assert body["download"]["request"] == {
+            "url": "/api/media/redownload",
+            "body": {"title": "Glass Onion", "tmdb_id": 12},
+        }
+
+    def test_an_evicted_film_asked_for_again_is_queued(self, viewer, library, tmdb, arr):
+        _evict(library, "120", "Glass Onion", tmdb_id=12)
+        log_audit(library, "tmdb:12", "re_downloaded", "Re-downloaded 'Glass Onion'")
+        library.commit()
+
+        body = viewer.get("/api/watch/title/tmdb-movie-12").json()
+
+        assert body["evicted"]["step"] == "queued"
+
     def test_the_genres_and_cast_name_what_they_lead_to(self, viewer, tmdb, arr):
         tmdb.detail[12]["genres"] = [{"id": 27, "name": "Horror"}]
         tmdb.detail[12]["credits"] = {"cast": [{"id": 4, "name": "Glass Marlowe"}]}
@@ -2060,3 +2138,39 @@ class TestDownloadForgetsHeldArrState:
         assert resp.status_code == 409
 
         assert admin.get("/api/watch/title/tmdb-tv-77").json()["download"]["state"] == "queued"
+
+
+class TestEvictedTitleWithoutTmdb:
+    @pytest.fixture(params=["not_set_up", "down"])
+    def no_answer(self, request):
+        if request.param == "not_set_up":
+            request.getfixturevalue("no_tmdb")
+        else:
+            request.getfixturevalue("tmdb").failing = True
+
+    def test_an_evicted_film_opens_from_what_mediaman_holds(self, viewer, no_answer, arr, conn):
+        insert_media_item(conn, id="901", plex_rating_key="901", title="Lantern", year=2019)
+        _evict(conn, "901", "Lantern", tmdb_id=4242)
+        conn.commit()
+
+        resp = viewer.get("/api/watch/title/tmdb-movie-4242")
+
+        body = resp.json()
+        assert resp.status_code == 200
+        assert (body["title"], body["kind"], body["in_library"]) == ("Lantern", "movie", False)
+        assert (body["evicted"]["step"], body["download_again"]) == ("evicted", True)
+        assert body["poster_url"] == "/api/poster/901"
+
+    def test_an_evicted_season_opens_its_show_from_what_mediaman_holds(
+        self, viewer, no_answer, arr, conn
+    ):
+        _evict(conn, "950", "Far Shore", tmdb_id=88, tvdb_id=5500, season=3)
+
+        body = viewer.get("/api/watch/title/tmdb-tv-88").json()
+
+        assert (body["title"], body["kind"]) == ("Far Shore", "show")
+        assert [s["season"] for s in body["evicted_seasons"]] == [3]
+        assert [s["number"] for s in body["seasons"]] == [3]
+
+    def test_a_title_never_evicted_is_still_503_without_tmdb(self, viewer, no_tmdb, arr):
+        assert viewer.get("/api/watch/title/tmdb-movie-4242").status_code == 503

@@ -21,16 +21,15 @@ def _reset_scan_trigger_limiter():
     """Reset the per-admin scan-adjacent limiters so suite ordering does
     not cause the second / third test in a class to hit the daily cap.
 
-    Each admin action now owns a dedicated bucket, so all three must be
-    reset between tests.
+    Each admin action owns a dedicated bucket, so both must be reset between tests.
     """
     from mediaman.services.rate_limit.instances import SCAN_TRIGGER_LIMITER
-    from mediaman.web.routes.scan import _CLEAR_SCHEDULED_LIMITER, _LIBRARY_SYNC_LIMITER
+    from mediaman.web.routes.scan import _LIBRARY_SYNC_LIMITER
 
-    for limiter in (SCAN_TRIGGER_LIMITER, _CLEAR_SCHEDULED_LIMITER, _LIBRARY_SYNC_LIMITER):
+    for limiter in (SCAN_TRIGGER_LIMITER, _LIBRARY_SYNC_LIMITER):
         limiter.reset()
     yield
-    for limiter in (SCAN_TRIGGER_LIMITER, _CLEAR_SCHEDULED_LIMITER, _LIBRARY_SYNC_LIMITER):
+    for limiter in (SCAN_TRIGGER_LIMITER, _LIBRARY_SYNC_LIMITER):
         limiter.reset()
 
 
@@ -52,7 +51,9 @@ class TestScanTrigger:
         with patch("mediaman.scanner.runner.run_scan_from_db"):
             resp = client.post("/api/scan/trigger")
         assert resp.status_code == 200
-        assert resp.json() == {"status": "started"}
+        assert resp.json()["status"] == "started"
+        # Said so that nobody waits for a cleanup the scan no longer does.
+        assert "on demand" in resp.json()["message"]
 
     def test_trigger_spawns_heartbeat_thread(self, app_factory, authed_client, conn, db_path):
         """The manual scan must start a heartbeat thread
@@ -177,7 +178,7 @@ class TestScanWorkerFailure:
         row = conn.execute("SELECT status, finished_at FROM scan_runs ORDER BY id DESC").fetchone()
         assert row["status"] == "error"
         assert row["finished_at"] is not None
-        assert client.post("/api/scan/trigger").json() == {"status": "started"}
+        assert client.post("/api/scan/trigger").json()["status"] == "started"
 
 
 class TestScanPlexFailure:
@@ -304,16 +305,9 @@ class TestScanErrorStatus:
                 {"failed_reason": "no library could be read from Plex"},
                 {"status": "error", "reason": "no library could be read from Plex"},
             ),
-            (
-                {"failed_reason": "no library was scanned: check the disk limits in Settings"},
-                {
-                    "status": "error",
-                    "reason": "no library was scanned: check the disk limits in Settings",
-                },
-            ),
             ({}, {}),
         ],
-        ids=["some left out", "none read", "no disk limit read", "all read"],
+        ids=["some left out", "none read", "all read"],
     )
     def test_status_says_what_the_scan_left_out(
         self, app_factory, authed_client, conn, db_path, summary, expected
@@ -388,84 +382,40 @@ class TestScanStatus:
 
 
 class TestClearScheduled:
-    def _insert_scheduled(
-        self, conn, media_item_id: str, action: str = "scheduled_deletion"
-    ) -> None:
-        from datetime import datetime, timedelta
+    def test_clear_scheduled_requires_auth(self, app_factory, conn, db_path):
+        client = TestClient(_app(app_factory, conn, db_path), raise_server_exceptions=True)
+        assert client.post("/api/scan/clear-scheduled").status_code == 401
 
-        insert_scheduled_action(
-            conn,
-            media_item_id=media_item_id,
-            action=action,
-            scheduled_at=datetime.now(UTC).isoformat(),
-            execute_at=(datetime.now(UTC) + timedelta(days=7)).isoformat(),
-            token=f"tok-{media_item_id}-{action}",
-        )
+    def test_it_still_answers_and_says_cleanup_now_runs_on_demand(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        client = authed_client(_app(app_factory, conn, db_path), conn)
 
-    def _insert_media_item(self, conn, media_id: str) -> None:
+        resp = client.post("/api/scan/clear-scheduled")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body["ok"], body["cleared"], body["already_deleting"]) == (True, 0, 0)
+        assert "on demand" in body["message"]
+
+    def test_it_leaves_alone_a_removal_the_evictor_has_lined_up(
+        self, app_factory, authed_client, conn, db_path
+    ):
         insert_media_item(
             conn,
-            id=media_id,
-            title=f"Item {media_id}",
+            id="m1",
+            title="Item",
             media_type="movie",
             plex_rating_key="rk1",
             file_path="/f",
             file_size_bytes=0,
         )
+        insert_scheduled_action(conn, media_item_id="m1", action="scheduled_deletion", token="t1")
+        client = authed_client(_app(app_factory, conn, db_path), conn)
 
-    def test_clear_scheduled_requires_auth(self, app_factory, conn, db_path):
-        app = _app(app_factory, conn, db_path)
-        client = TestClient(app, raise_server_exceptions=True)
-        resp = client.post("/api/scan/clear-scheduled")
-        assert resp.status_code == 401
+        client.post("/api/scan/clear-scheduled")
 
-    def test_clear_scheduled_deletes_pending_rows(self, app_factory, authed_client, conn, db_path):
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-        self._insert_media_item(conn, "m1")
-        self._insert_media_item(conn, "m2")
-        self._insert_media_item(conn, "m3")
-        self._insert_scheduled(conn, "m1", "scheduled_deletion")
-        self._insert_scheduled(conn, "m2", "scheduled_deletion")
-        self._insert_scheduled(conn, "m3", "snoozed")
-
-        resp = client.post("/api/scan/clear-scheduled")
-        assert resp.status_code == 200
-        assert resp.json()["ok"] is True
-        assert resp.json()["cleared"] == 2
-
-        remaining = conn.execute(
-            "SELECT COUNT(*) FROM scheduled_actions WHERE action='scheduled_deletion' AND token_used=0"
-        ).fetchone()[0]
-        assert remaining == 0
-        snoozed = conn.execute(
-            "SELECT COUNT(*) FROM scheduled_actions WHERE action='snoozed'"
-        ).fetchone()[0]
-        assert snoozed == 1
-
-    def test_clear_scheduled_with_no_rows(self, app_factory, authed_client, conn, db_path):
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-        resp = client.post("/api/scan/clear-scheduled")
-        assert resp.json() == {"ok": True, "cleared": 0, "already_deleting": 0}
-
-    def test_clear_counts_a_deletion_already_running_apart(
-        self, app_factory, authed_client, conn, db_path
-    ):
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-        for media_id in ("m1", "m2", "m3"):
-            self._insert_media_item(conn, media_id)
-            self._insert_scheduled(conn, media_id)
-        conn.execute(
-            "UPDATE scheduled_actions SET delete_status='deleting' WHERE media_item_id='m3'"
-        )
-        conn.commit()
-
-        resp = client.post("/api/scan/clear-scheduled")
-
-        assert resp.json() == {"ok": True, "cleared": 2, "already_deleting": 1}
-        assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
 
 
 class TestLibrarySync:
@@ -528,6 +478,19 @@ class TestLibrarySync:
         assert message.startswith("Plex refused the token")
         assert "bad token" not in message
 
+    def test_a_sync_pressed_while_a_disk_is_being_made_room_on_answers_busy_at_once(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        from mediaman.services.eviction.run import PASS_LOCK
+
+        app = _app(app_factory, conn, db_path)
+        client = authed_client(app, conn)
+        with PASS_LOCK:
+            resp = client.post("/api/library/sync")
+        assert resp.status_code == 409
+        assert resp.json()["error"] == "busy"
+        assert not PASS_LOCK.locked()
+
     def test_library_sync_without_plex_is_not_reported_as_success(
         self, app_factory, authed_client, conn, db_path
     ):
@@ -579,22 +542,8 @@ class TestScanTriggerRateLimit:
             assert client.post("/api/library/sync").status_code != 429
 
 
-class TestClearAndSyncRateLimitWords:
+class TestSyncRateLimitWords:
     """The refusal names what was refused and when to try again, with a full stop."""
-
-    def test_fourth_clear_in_a_minute_names_clears_and_when_to_try_again(
-        self, app_factory, authed_client, conn, db_path
-    ):
-        client = authed_client(_app(app_factory, conn, db_path), conn)
-        for _ in range(3):
-            client.post("/api/scan/clear-scheduled")
-        resp = client.post("/api/scan/clear-scheduled")
-        assert resp.status_code == 429
-        message = resp.json()["message"]
-        assert "scan" not in message.lower()
-        assert "clear" in message.lower()
-        assert "Try again in" in message and message.endswith(".")
-        assert int(resp.headers["Retry-After"]) >= 1
 
     def test_fourth_sync_in_a_minute_names_syncs_and_when_to_try_again(
         self, app_factory, authed_client, conn, db_path
@@ -625,71 +574,6 @@ class TestScanTriggerAuditLog:
             "SELECT detail FROM audit_log WHERE action = 'sec:scan.triggered'"
         ).fetchall()
         assert rows, "audit row missing for sec:scan.triggered"
-
-
-class TestClearScheduledAuditLog:
-    """The destructive clear-scheduled action must be wrapped in a
-    transaction with an audit row that lands atomically with the
-    delete — and roll back the delete if the audit insert fails."""
-
-    def test_clear_writes_security_event(self, app_factory, authed_client, conn, db_path):
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-
-        resp = client.post("/api/scan/clear-scheduled")
-        assert resp.status_code == 200
-
-        rows = conn.execute(
-            "SELECT detail FROM audit_log WHERE action = 'sec:scan.cleared'"
-        ).fetchall()
-        assert rows, "audit row missing for sec:scan.cleared"
-        assert '"count":' in rows[0]["detail"]
-
-    def test_audit_failure_rolls_back_delete(
-        self, app_factory, authed_client, conn, db_path, monkeypatch
-    ):
-        from datetime import datetime, timedelta
-
-        app = _app(app_factory, conn, db_path)
-        client = authed_client(app, conn)
-
-        # Insert a media item + scheduled deletion row.
-        insert_media_item(
-            conn,
-            id="mx",
-            title="Item mx",
-            media_type="movie",
-            plex_rating_key="rk-mx",
-            file_path="/f",
-            file_size_bytes=0,
-        )
-        insert_scheduled_action(
-            conn,
-            media_item_id="mx",
-            action="scheduled_deletion",
-            scheduled_at=datetime.now(UTC).isoformat(),
-            execute_at=(datetime.now(UTC) + timedelta(days=7)).isoformat(),
-            token="tok-mx",
-        )
-
-        import sqlite3 as _sqlite3
-
-        from mediaman.core import audit as audit_module
-
-        def boom(*_a, **_k):
-            raise _sqlite3.OperationalError("simulated audit failure")
-
-        # Audit is called via lazy ``from mediaman.core.audit import
-        # security_event_or_raise`` inside clear_pending_deletions —
-        # patch the source so the patched function intercepts the call.
-        monkeypatch.setattr(audit_module, "security_event_or_raise", boom)
-
-        resp = client.post("/api/scan/clear-scheduled")
-        assert resp.status_code == 500
-        # The scheduled row must still be present — the transaction
-        # rolled back when the audit insert blew up.
-        row = conn.execute("SELECT id FROM scheduled_actions WHERE media_item_id = 'mx'").fetchone()
-        assert row is not None
 
 
 class TestLibrarySyncAuditLog:

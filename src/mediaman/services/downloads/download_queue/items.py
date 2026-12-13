@@ -127,6 +127,7 @@ def build_matched_item(
             arr_id=arr.get("arr_id") or 0,
             kind="series",
             retry_key=_retry_key(arr),
+            title_folder=arr.get("title_folder", ""),
         )
     return build_item(
         dl_id=arr.get("dl_id", nzb_dl_id),
@@ -142,6 +143,7 @@ def build_matched_item(
         arr_id=arr.get("arr_id") or 0,
         kind="movie",
         retry_key=_retry_key(arr),
+        title_folder=arr.get("title_folder", ""),
         label=arr.get("label", ""),
     )
 
@@ -200,6 +202,7 @@ def _build_unmatched_series_item(
         kind="series",
         attention=queue_attention(raw_episodes),
         retry_key=_retry_key(arr),
+        title_folder=arr.get("title_folder", ""),
         attention_reasons=queue_attentions(raw_episodes),
     )
 
@@ -253,6 +256,7 @@ def _build_unmatched_movie_item(
         label=arr.get("label", ""),
         attention=arr.get("attention", ""),
         retry_key=_retry_key(arr),
+        title_folder=arr.get("title_folder", ""),
     )
 
 

@@ -39,6 +39,7 @@ from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes import downloads_strip
 from mediaman.web.routes._ids import RowId
 from mediaman.web.routes.downloads_strip import api_downloads_strip
+from mediaman.web.routes.library_api.redownload import _RedownloadRequest, api_media_redownload
 from mediaman.web.routes.search import assist
 from mediaman.web.routes.search.download import _DownloadRequest, api_download
 from mediaman.web.routes.watch import pages
@@ -407,7 +408,7 @@ def _row_page(
             items,
             body.get("cursor") if items else None,
         )
-    answer = api_watch_library_row(kind, after=after, username=username)
+    answer = api_watch_library_row(request, kind, after=after, username=username)
     if answer.status_code != 200:
         return answer, [], None
     body = _body(answer)
@@ -641,41 +642,21 @@ def app_person(request: Request, person_id: str, viewer: _ReadsViewer) -> Respon
     return _relay(request, viewer, answer)
 
 
-def _title_of(media_item_id: str) -> str | None:
-    row = (
-        get_db()
-        .execute(
-            "SELECT COALESCE(show_title, title) FROM media_items WHERE id = ?", (media_item_id,)
-        )
-        .fetchone()
-    )
-    return str(row[0]) if row and row[0] else None
-
-
 @router.post("/api/tv/device/app/keep")
 def app_keep(
     request: Request, viewer: _KeepsViewer, body: Annotated[_Keep, Depends(_read(_Keep))]
 ) -> Response:
-    """Keep a movie or season that is leaving, as the person may on Watch."""
+    """Refuse a Keep in words, as Watch does: nothing leaves on a date, so nothing is kept."""
     if isinstance(viewer, Response):
         return viewer
-    # The TV offers only the timed keeps, whoever is chosen on it.
-    if isinstance(body.days, bool) or not isinstance(body.days, int):
-        return _relay(request, viewer, respond_err("invalid_request", status=400))
-    answer = api_watch_keep(body, username=viewer.username)
-    if answer.status_code == 200:
-        item = str(body.media_item_id)
-        tv_viewer.audit(
-            request, viewer, "keep", media_item=item, days=body.days, title=_title_of(item)
-        )
-    return _relay(request, viewer, answer)
+    return _relay(request, viewer, api_watch_keep(body, username=viewer.username))
 
 
 @router.post("/api/tv/device/app/unkeep")
 def app_unkeep(
     request: Request, viewer: _KeepsViewer, body: Annotated[_Unkeep, Depends(_read(_Unkeep))]
 ) -> Response:
-    """Undo the person's keep of the last few minutes."""
+    """Refuse the Undo of a Keep in words, as Watch does."""
     if isinstance(viewer, Response):
         return viewer
     return _relay(request, viewer, api_watch_unkeep(body, username=viewer.username))
@@ -725,6 +706,21 @@ def app_request(
             media_type=body.media_type,
         )
     return _relay(request, viewer, answer, outcome=outcome)
+
+
+@router.post("/api/tv/device/app/redownload")
+def app_redownload(
+    request: Request,
+    viewer: _RequestsViewer,
+    body: Annotated[_RedownloadRequest, Depends(_read(_RedownloadRequest))],
+) -> Response:
+    """Download again a film evicted for room, as anyone may on Watch; an admin, anything deleted."""
+    if isinstance(viewer, Response):
+        return viewer
+    answer = api_media_redownload(request, body, username=viewer.username)
+    if answer.status_code == 200 and _body(answer).get("ok") is not False:
+        tv_viewer.audit(request, viewer, "redownload", title=body.title, tmdb_id=body.tmdb_id)
+    return _relay(request, viewer, answer)
 
 
 @router.post("/api/tv/device/app/another-copy/{rating_key}")

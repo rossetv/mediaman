@@ -19,6 +19,8 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman
+from mediaman.core.audit import log_audit
+from mediaman.core.deleted_media import record_deleted_media
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.downloads import requested, strip
 from mediaman.services.media_meta.plex_watch import (
@@ -42,6 +44,7 @@ from mediaman.web.repository.watch_progress import (
     mark_watched,
     save_progress,
 )
+from mediaman.web.routes.dashboard import _data
 from mediaman.web.routes.watch import catalog_api, list_page, pages
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import (
@@ -167,6 +170,8 @@ def plex(monkeypatch):
     fake.add_show("600", "Spirit Lanes", {1: ("601", ["611"])})
     fake.add_show("700", "Hidden Show", {1: ("701", ["711"])}, section="9")
     monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: fake)
+    # An admin's page carries the storage meter, which asks Plex what is playing.
+    monkeypatch.setattr(_data, "_sessions", lambda conn, key: lambda: [])
     monkeypatch.setattr(pages, "_next_episode_cache", {})
     monkeypatch.setattr(pages, "_reachable_until", [0.0])
     return fake
@@ -300,7 +305,6 @@ class TestWatchRows:
 
         assert [r["title"] for r in ctx["rows"]] == [
             "Continue watching",
-            "Leaving soon",
             "Recently added",
             "Movies",
             "TV",
@@ -324,35 +328,18 @@ class TestWatchRows:
         )
         assert rows["TV"][0]["poster_url"] == "/api/poster/500"
 
-    def test_scheduled_season_leaves_with_its_show_poster_and_season_keep_id(self, get, conn):
+    def test_nothing_scheduled_for_deletion_is_said_to_be_leaving(self, get, conn):
         _schedule(conn, "502", 2)
         _schedule(conn, "100", 5)
 
-        leaving = _rows(get("/").json())["Leaving soon"]
+        ctx = get("/").json()
 
-        season, movie = leaving
-        assert season["title"] == "The Long Coast"
-        assert season["subtitle"] == "Season 2"
-        assert (season["href"], season["ref"]) == ("/show/the-long-coast-500/season-2", "show-500")
-        assert (movie["href"], movie["ref"]) == ("/movie/brightwater-2024-100", "movie-100")
-        assert season["keep_id"] == "502"
-        assert season["poster_url"] == "/api/poster/500"
-        assert season["leaving_days"] == 2
-        assert movie["keep_id"] == "100"
-
-    def test_a_show_says_its_first_leaving_season_and_offers_no_keep(self, get, conn):
-        _schedule(conn, "502", 2)
-        _schedule(conn, "501", 6)
-
-        rows = _rows(get("/").json())
-
-        [show] = rows["TV"]
-        said = [show[k] for k in ("leaving_days", "leaving_season", "leaving_id", "keep_id")]
-        assert said == [2, 2, "502", None]
-        assert show["leaving_seasons"] == [
-            {"season": 2, "days": 2, "id": "502"},
-            {"season": 1, "days": 6, "id": "501"},
-        ]
+        assert "Leaving soon" not in _rows(ctx)
+        cards = [i for row in ctx["rows"] for i in row["items"]]
+        assert cards
+        for card in cards:
+            assert not {"leaving_days", "keep_id"} & card.keys()
+            assert "leaving_season" not in card and "leaving_seasons" not in card
 
     def test_items_outside_scanned_libraries_appear_nowhere(self, get, conn):
         _schedule(conn, "900", 1)
@@ -405,8 +392,6 @@ class TestWatchRows:
                 "together": None,
                 "tmdb_ref": None,
                 "level": None,
-                "leaving_days": None,
-                "keep_id": None,
             }
         ]
 
@@ -1013,11 +998,10 @@ class TestLibraryRowOrder:
         _add_movie(conn, "104", "Bare", NOW, file_path="/films/Bare.mkv")
         conn.execute("UPDATE media_items SET year = 1983 WHERE id = '103'")
         conn.commit()
-        _schedule(conn, "103", 3)
 
         rows = _rows(get("/").json())
 
-        for row in ("Movies", "Recently added", "Leaving soon"):
+        for row in ("Movies", "Recently added"):
             captions = {c["title"]: c["subtitle"] for c in rows[row]}
             assert captions["Zephyr"] == "Movie · 1983"
             assert captions.get("Bare", "Movie") == "Movie"
@@ -1056,21 +1040,6 @@ class TestMarks:
         [show] = _rows(get("/").json())["TV"]
 
         assert (show["watched"], show["subtitle"]) == (False, "TV · 2 seasons")
-
-    def test_leaving_cards_carry_their_own_marks(self, get, conn):
-        _mark(conn, "521", "522", season="502")
-        _count_episodes(conn, s502=2)
-        _schedule(conn, "502", 2)
-        _schedule(conn, "501", 3)
-
-        second, first = _rows(get("/").json())["Leaving soon"]
-
-        assert (second["mark_kind"], second["mark_key"], second["watched"]) == (
-            "season",
-            "502",
-            True,
-        )
-        assert first["watched"] is False
 
     def test_the_banner_and_its_card_can_be_dismissed(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
@@ -1186,6 +1155,24 @@ class TestOldTitleAddresses:
 
     def test_a_season_no_show_has_is_left_off(self, old):
         assert old("/watch/show/500?season=99999").headers["location"] == "/show/the-long-coast-500"
+
+    def test_a_film_evicted_since_opens_its_page_as_evicted(self, old, conn):
+        audit_id = log_audit(conn, "100", "evicted", "for:Quiet Engines")
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="movie",
+            tmdb_id=4242,
+            tvdb_id=None,
+            season_number=None,
+            title="Brightwater",
+        )
+        conn.commit()
+
+        resp = old("/watch/movie/100")
+
+        assert resp.status_code == 301
+        assert resp.headers["location"] == "/movie/brightwater-tmdb4242"
 
 
 class TestShowTitle:
@@ -1371,12 +1358,13 @@ class TestShowTitle:
         assert [e["number"] for e in season["episodes"]] == [1, 2]
         assert season["episodes"][0]["href"] == f"/watch/play/521?{_PLAY_FROM_TITLE}%2Fseason-2"
 
-    def test_scheduled_season_shows_leaving(self, title, conn):
+    def test_a_season_scheduled_for_deletion_is_not_said_to_leave(self, title, conn):
         _schedule(conn, "502", 3)
 
         body = title("/api/watch/title/show-500").json()
 
-        assert body["leaving_seasons"] == [{"days": 3, "keep_id": "502", "season": 2}]
+        assert "leaving" not in body and "leaving_seasons" not in body
+        assert body["evicted_seasons"] == []
 
     @pytest.mark.parametrize("key", ["700", "999"])
     def test_show_outside_scanned_libraries_is_refused(self, title, key):
@@ -1425,8 +1413,13 @@ class TestOpenRow:
         assert [i["title"] for i in sorted_grid["items"]] == ["Brightwater", "Glasshouse"]
 
     def test_a_row_with_nothing_in_it_opens_empty(self, get):
-        grid = get("/?all=leaving").json()["grid"]
-        assert (grid["title"], grid["items"], grid["total"]) == ("Leaving soon", [], 0)
+        grid = get("/?all=continue").json()["grid"]
+        assert (grid["title"], grid["items"], grid["total"]) == ("Continue watching", [], 0)
+
+    def test_there_is_no_leaving_soon_row_to_open(self, get, conn):
+        _schedule(conn, "100", 2)
+
+        assert get("/?all=leaving").json()["grid"] is None
 
     def test_a_row_that_loads_later_is_opened_only_where_there_is_one(self, get, conn):
         later = get("/?all=recommended").json()
@@ -1579,7 +1572,7 @@ class TestPlayerPage:
 
         assert get("/watch/play/100?resume=1", user="cian").json()["start_s"] == 0
 
-    def test_episode_has_next_show_link_and_its_season_leaving(self, get, conn):
+    def test_episode_has_next_show_link_and_no_season_leaving(self, get, conn):
         _schedule(conn, "501", 4)
 
         ctx = get("/watch/play/512").json()
@@ -1594,7 +1587,7 @@ class TestPlayerPage:
         assert ctx["show_href"] == "/show/the-long-coast-500/season-1"
         assert ctx["item"]["show_key"] == "500"
         assert ctx["back_href"] == "/show/the-long-coast-500/season-1"
-        assert ctx["leaving"] == {"days": 4, "keep_id": "501", "season": 1}
+        assert "leaving" not in ctx
 
     def test_next_episode_in_another_season_carries_that_season_as_the_origin(self, get):
         origin = quote("/watch/show/500?season=1", safe="")
@@ -1695,13 +1688,14 @@ def test_pages_render_with_the_real_templates(app_factory, conn, library, plex, 
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     for path, text in [
-        ("/", "Leaving in 2 days"),
+        ("/", 'data-row-id="continue"'),
         ("/watch/play/512?resume=1", 'data-start-s="1200'),
     ]:
         resp = client.get(path)
         assert resp.status_code == 200, path
         assert text in resp.text, path
         assert "plex.invalid" not in resp.text
+        assert "Leaving in" not in resp.text, path
 
 
 def _page(app_factory, conn, monkeypatch, url: str, user: str, *, guard: bool = True):
@@ -1826,7 +1820,7 @@ def test_what_a_person_asked_for_comes_after_continue_watching_and_before_the_re
             'aria-label="Continue watching"',
             'id="watch-asked"',
             'class="asked-skel"',
-            'aria-label="Leaving soon"',
+            'aria-label="Movies"',
         )
     ]
     assert places == sorted(places)
@@ -2026,7 +2020,8 @@ def test_an_admin_s_all_titles_is_drawn_in_place_of_the_rows(
     assert re.search(r'class="fpill on"[^>]*data-grid-filter="movies" aria-current="true"', listed)
     assert "data-admin=" in listed
     assert "on disk" in listed
-    assert 'data-grid-filter="stale"' in listed
+    assert 'data-grid-filter="kept"' in listed and 'data-grid-filter="evicted"' in listed
+    assert 'data-grid-filter="stale"' not in listed
 
 
 def test_a_viewer_s_all_titles_has_no_admin_wording_even_when_asked_for_the_list(
@@ -2036,7 +2031,7 @@ def test_a_viewer_s_all_titles_has_no_admin_wording_even_when_asked_for_the_list
 
     html = _page(app_factory, conn, monkeypatch, "/?all=library&type=kept&sort=size", "aoife").text
 
-    assert 'data-grid-filter="movies"' in html
+    assert 'data-grid-filter="movies"' in html and 'data-grid-filter="evicted"' in html
     for leak in ("data-admin", "watch/admin.js", "on disk", 'data-grid-filter="kept"'):
         assert leak not in html
     for word in ("Delete", "Size", "Deletion", "/settings"):

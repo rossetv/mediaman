@@ -428,3 +428,20 @@ def test_a_payload_asked_for_without_saying_who_names_no_service():
 
     assert said["outage"] == VIEWER_OUTAGE
     assert strip.payload(strip.Answer(told, 0.0), admin=True)["outage"] == told.outage
+
+
+def _waiting(**over: object) -> dict[str, object]:
+    return _raw(state="almost_ready", state_label="Waiting for space", space="waiting", **over)
+
+
+def test_a_download_waiting_for_space_says_so_on_its_line():
+    item = _one(_waiting(attention_hint="40 GB on /media"))
+    assert (item.space, item.line) == ("waiting", "Waiting for space")
+
+
+def test_only_an_admin_is_told_the_disk_a_download_waits_for():
+    answer = Answer(Strip((_one(_waiting(attention_hint="40 GB on /media")),)), 0.0)
+    admin = payload(answer, admin=True)["items"][0]
+    viewer = payload(answer, admin=False)["items"][0]
+    assert (admin["space"], admin["attention_hint"]) == ("waiting", "40 GB on /media")
+    assert (viewer["space"], viewer["attention_hint"]) == ("waiting", "")

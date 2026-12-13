@@ -33,16 +33,16 @@
     <div class="watch-all__tools"></div>
   </div>
   <div class="watch-all__bar">{% if grid.counts and grid.counts[""] %}{{ filters(grid, types) }}{% endif %}</div>
-  <div class="watch-all__body watch-grid-host"{% if grid.id == "leaving" %} data-watch-leaving-row{% endif %}>
+  <div class="watch-all__body watch-grid-host">
     <div class="watch-grid"{% if grid.loads_later %} aria-busy="true"{% endif %}>
-      {% for item in grid["items"] %}{{ w.card(item, keep=(grid.id == "leaving"), cuts=cuts) }}{% endfor %}
+      {% for item in grid["items"] %}{{ w.card(item, cuts=cuts) }}{% endfor %}
       {% if grid.loads_later %}{% for _ in range(14) %}<div class="watch-card--skel" aria-hidden="true"><span class="skel skel--poster"></span><span class="skel skel--line"></span></div>{% endfor %}{% endif %}
     </div>
     <div class="grid-tail">
       {% if not grid["items"] and grid.empty %}
       <div class="grid-empty">{{ icon("i-film") }}<p class="grid-empty__title">{{ grid.empty.title }}</p>{% if grid.empty.text %}<p class="grid-empty__text">{{ grid.empty.text }}</p>{% endif %}<a class="grid-empty__link" href="{{ grid.empty.href }}">{{ grid.empty.link }}</a></div>
       {% elif not grid["items"] and not grid.loads_later %}
-      <div class="grid-empty">{{ icon("i-film") }}<p class="grid-empty__title">{% if grid.id == "leaving" %}Nothing is leaving soon{% else %}Nothing in {{ grid.title }}{% if grid.id != "continue" %} yet{% endif %}{% endif %}</p><a class="grid-empty__link" href="/">Back to all rows</a></div>
+      <div class="grid-empty">{{ icon("i-film") }}<p class="grid-empty__title">Nothing in {{ grid.title }}{% if grid.id != "continue" %} yet{% endif %}</p><a class="grid-empty__link" href="/">Back to all rows</a></div>
       {% endif %}
     </div>
   </div>

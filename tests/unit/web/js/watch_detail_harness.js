@@ -3134,16 +3134,13 @@ const scenarios = {
   // What stands for a title while it loads: for an admin the facts card, and how far it was watched as its card says.
   async loadingPlaces() {
     const pending = () => new Promise(() => {});
-    const onTrending = (admin, inLibrary, leaving) => {
+    const onTrending = (admin, inLibrary) => {
       const p = load({ admin, adminApi: {}, routes: { '/api/watch/title/tmdb-movie-77': pending } });
       const link = p.doc.querySelector('[data-title-ref="tmdb-movie-77"]');
-      const card = link.closest('.watch-card');
       if (inLibrary) link.setAttribute('data-in-library', '');
-      if (leaving) card.appendChild(build(p.doc, ['span', { class: 'watch-badge--leaving' }]));
       p.run();
       click(p.doc, link);
-      return [p.ttl().querySelectorAll('.ttl-facts__skel').length, p.q('.ttl__actions').children.length,
-        p.ttl().querySelectorAll('.ttl__keep-skel').length, p.ttl().querySelectorAll('.ttl__leaving').length];
+      return [p.ttl().querySelectorAll('.ttl-facts__skel').length, p.q('.ttl__actions').children.length];
     };
     const run = (ref, admin, begun) => {
       const p = load({ admin, adminApi: {}, routes: { ['/api/watch/title/' + ref]: pending } });
@@ -3153,17 +3150,8 @@ const scenarios = {
       p.ctx.MMWatch.detail.open(ref, { title: 'X', origin: card });
       return [p.ttl().querySelectorAll('.ttl-facts .ttl-facts__skel').length, p.q('.ttl__lead').querySelectorAll('.ttl__progress').length];
     };
-    const leavingOf = (ref) => {
-      const p = load({ routes: { ['/api/watch/title/' + ref]: pending } });
-      const card = p.doc.querySelector('.watch-card');
-      card.appendChild(build(p.doc, ['span', { class: 'watch-badge--leaving' }]));
-      p.run();
-      p.ctx.MMWatch.detail.open(ref, { title: 'X', origin: card });
-      const pills = p.q('.ttl__actions').children;
-      return [p.text('.ttl__leaving-skel').split(' in ')[0], p.ttl().querySelectorAll('.ttl__keep-skel--show').length, pills[pills.length - 2].style.width];
-    };
-    return { leaving: { film: leavingOf('movie-120'), show: leavingOf('show-300') }, admin: run('movie-120', true, true), viewer: run('movie-120', false, false), elsewhere: run('tmdb-movie-77', true, true),
-      trending: [onTrending(true, true), onTrending(true, false), onTrending(false, true, true), onTrending(true, true, true)] };
+    return { admin: run('movie-120', true, true), viewer: run('movie-120', false, false), elsewhere: run('tmdb-movie-77', true, true),
+      trending: [onTrending(true, true), onTrending(true, false), onTrending(false, true)] };
   },
 
   // The title is loaded again after a Keep while another season than the server's own is on
@@ -3228,28 +3216,6 @@ const scenarios = {
     };
   },
 
-  // On a phone an admin's line of when a title leaves takes them to the Keep below; elsewhere it only says so.
-  async leavingToKeep() {
-    const run = async (opts) => {
-      const p = load({ adminApi: { keep: () => {} }, ...opts,
-        routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': opts.facts || FACTS } });
-      p.run();
-      p.ctx.MMWatch.detail.open('movie-120', {});
-      await settle();
-      const line = p.q('.ttl__leaving');
-      const to = line.querySelector('button');
-      if (to) click(p.doc, to);
-      return { words: line.textContent, link: to ? to.textContent : null, focus: p.doc.activeElement.getAttribute('data-ttl-act') };
-    };
-    return {
-      phone: await run({ admin: true, narrow: true }),
-      sideways: await run({ admin: true, short: true }),
-      wide: await run({ admin: true }),
-      viewer: await run({ narrow: true }),
-      waiting: await run({ admin: true, narrow: true, facts: () => new Promise(() => {}) }),
-    };
-  },
-
   // Undo pressed in a toast, which goes with the focus it had.
   async undoInToast() {
     const p = load({ admin: true, adminApi: { keep: () => {} }, routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } });
@@ -3264,35 +3230,6 @@ const scenarios = {
     p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-admin', { detail: { phase: 'done', action: 'unkeep', id: '120', showRk: '' } }));
     await settle();
     return { pressed, reloaded: p.doc.activeElement.getAttribute('data-ttl-act') };
-  },
-
-  // Undo of a viewer's Keep, pressed in its toast: the page behind puts its own Keep back and focuses
-  // it, which the overlay pulls back, before the title is loaded again with its Keep. Then the same
-  // where the person has moved on meanwhile.
-  async undoKeepFocus() {
-    const run = async (movedOn) => {
-      let leaving = null;
-      const p = load({ routes: { '/api/watch/title/movie-120': () => Promise.resolve(Object.assign({}, LIB_MOVIE, { leaving, trailer_key: 'abcdefghijk' })) } });
-      p.run();
-      p.ctx.MMWatch.detail.open('movie-120', {});
-      await settle();
-      const toast = build(p.doc, ['div', { class: 'ui-toast' }, ['button', { class: 'ui-toast__action' }, 'Undo']]);
-      p.doc.body.appendChild(toast);
-      toast.children[0].listeners.click = [() => {
-        toast.remove();
-        p.doc.activeElement = p.doc.querySelector('.watch-card .watch-keep');
-        p.doc.listeners.focusin.forEach((fn) => fn({ target: p.doc.activeElement }));
-      }];
-      click(p.doc, toast.children[0]);
-      const focused = () => { const n = p.doc.activeElement.closest('[data-ttl-act]'); return n && n.getAttribute('data-ttl-act'); };
-      const pressed = focused();
-      if (movedOn) p.q('[data-ttl-act="trailer"]').focus();
-      leaving = LIB_MOVIE.leaving;
-      p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-kept', { detail: { id: '120' } }));
-      await settle();
-      return [pressed, focused()];
-    };
-    return { waits: await run(false), movedOn: await run(true) };
   },
 
   // A season with fewer episodes, picked when the overlay is scrolled so far that the shorter
@@ -3317,46 +3254,6 @@ const scenarios = {
       await settle();
       out[n] = { scroll: p.ttl().scrollTop, room: body.style.marginBottom || '' };
       short = false;
-    }
-    return out;
-  },
-
-  // The line of a season that leaves goes and comes back above the pills, pressed with the overlay
-  // scrolled less far than the line is tall, then further: how far the pressed pill moved, how far
-  // it is scrolled, and whether a title loaded again moves it.
-  async leavingLineGoes() {
-    const out = {};
-    for (const at of [0, 25, 300]) {
-      const eps = { ok: true, episodes: [] };
-      let keepable = true;
-      const leaving = { days: 3, keep_id: '3020', season: 2 };
-      const show = () => Object.assign({}, LIB_SHOW, { leaving, leaving_seasons: [leaving], keep_allowed: keepable });
-      const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(show()),
-        '/api/watch/title/show-300/season/1': eps, '/api/watch/title/show-300/season/2': eps } });
-      p.run();
-      await openCard(p, 'show-300');
-      const root = p.ttl();
-      let scroll = at;
-      Object.defineProperty(root, 'scrollTop', { get: () => scroll, set: (v) => { scroll = Math.max(0, v); } });
-      const gap = () => parseFloat(p.q('.ttl__seasonsec').style.marginTop) || 0;
-      const top = () => 400 + (p.q('.ttl__leaving') ? 40 : 0) + gap() - scroll;
-      Node.prototype.getBoundingClientRect = function () {
-        return { top: this.classList.contains('watch-pill') ? top() : 0, bottom: 20, left: 0, right: 20, width: 20, height: 20 };
-      };
-      const pick = async (n) => {
-        const was = top();
-        click(p.doc, p.q('.watch-pill[data-season="' + n + '"]'));
-        await settle();
-        return { moved: top() - was, line: !!p.q('.ttl__leaving'), scroll };
-      };
-      out[at] = { gone: await pick(1) };
-      keepable = false;
-      const was = top();
-      p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
-      await settle();
-      out[at].loaded = top() - was;
-      out[at].back = await pick(2);
-      out[at].room = gap();
     }
     return out;
   },
@@ -4058,8 +3955,7 @@ const scenarios = {
       pressed: await open(none, (p) => click(p.doc, p.q('.ttl__overview') || p.q('.ttl__body'))),
       reading: await open(none, (p) => p.q('.watch-ep').focus()), facts: await open(none, (p) => p.q('.ttl__season-about').focus()),
       failed: await open(both, null, 'failed'), admin: await open({}, null, null, admin),
-      adminMenu: await open({}, (p) => click(p.doc, p.q('[data-ttl-act="admin-keep"]')), null, admin),
-      keepMenu: await open(own, (p) => click(p.doc, p.q('.watch-btn--keep'))) };
+      adminMenu: await open({}, (p) => click(p.doc, p.q('[data-ttl-act="admin-keep"]')), null, admin) };
   },
 
   // Opened by a link to its episodes: where it is scrolled and what has the focus once it has come;
@@ -4151,64 +4047,6 @@ const scenarios = {
     return out;
   },
 
-  // Two seasons of a show leave: what Details offers to keep, opened from each one's card, from
-  // neither, from a card of one that no longer leaves, and once a season is picked.
-  async leavingSeasons() {
-    const leaving = [{ days: 2, keep_id: '3030', season: 3 }, { days: 9, keep_id: '3020', season: 2 }];
-    const seasons = (own) => [1, 2, 3].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 2, in_library: true, selected: n === own }));
-    const show = (own) => Object.assign({}, LIB_SHOW, { leaving: leaving[0], leaving_seasons: leaving, seasons: seasons(own) });
-    const eps = (n) => ({ ok: true, episodes: [{ number: 1, title: 'E' + n, minutes: 45, thumb_url: null, state: 'none', href: '/watch/play/1' + n }] });
-    const open = async (keepId, own = 1) => {
-      const p = load({ routes: { '/api/watch/title/show-300': show(own), '/api/watch/title/show-300/season/2': eps(2), '/api/watch/title/show-300/season/1': eps(1) } });
-      p.run();
-      p.doc.querySelectorAll('.watch-card')[1].setAttribute('data-keep-id', keepId);
-      await openCard(p, 'show-300');
-      return p;
-    };
-    const look = (p) => {
-      const b = p.q('.watch-btn--keep');
-      return [b && b.getAttribute('data-watch-keep'), b && b.getAttribute('aria-label'), p.text('.ttl__leaving')];
-    };
-    const out = { second: look(await open('3020')), third: look(await open('3030')), plain: look(await open('')), plainOnLeaving: look(await open('', 2)), gone: look(await open('3010')) };
-    const p = await open('3030');
-    const pick = async (n) => {
-      p.q('.watch-pill[data-season="' + n + '"]').focus();
-      click(p.doc, p.q('.watch-pill[data-season="' + n + '"]'));
-      await settle();
-    };
-    await pick(2);
-    out.picked = look(p);
-    out.focus = p.doc.activeElement.getAttribute('data-ttl-act');
-    await pick(1);
-    out.pickedOther = look(p);
-    const film = load({ routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
-    film.run();
-    film.ctx.MMWatch.detail.open('movie-120', {});
-    await settle();
-    out.film = look(film);
-    const past = load({ routes: { '/api/watch/title/movie-120': { ...LIB_MOVIE, leaving: { ...LIB_MOVIE.leaving, days: -3 } } } });
-    past.run();
-    past.ctx.MMWatch.detail.open('movie-120', {});
-    await settle();
-    out.past = look(past)[2];
-    return out;
-  },
-
-  // The admin facts of a film, and of a show's season, past the date.
-  async factsPastTheDate() {
-    const of = async (ref, title, over) => {
-      const deletion = { keep_id: title.leaving.keep_id, execute_at: '2026-11-20T10:00:00+00:00', days: -3, season: null, ...over };
-      const p = load({ admin: true, routes: { ['/api/watch/title/' + ref]: { ...title, leaving: { ...title.leaving, days: -3 } },
-        ['/api/watch/admin/title/' + ref]: { ...FACTS, deletion, deletions: [deletion] } } });
-      p.run();
-      p.ctx.MMWatch.detail.open(ref, {});
-      await settle();
-      const rows = p.ttl().querySelectorAll('.ttl-facts__list dt, .ttl-facts__list dd').map((n) => n.textContent);
-      return rows[rows.indexOf('Deletion') + 1];
-    };
-    return { film: await of('movie-120', LIB_MOVIE, {}), season: await of('show-300', LIB_SHOW, { season: 1 }) };
-  },
-
   // What an admin sees and keeps of a show whose Seasons 3 and 2 leave, opened from a card.
   async leavingSeasonsAdmin() {
     const leaving = [{ days: 2, keep_id: '3020', season: 2 }, { days: 9, keep_id: '3030', season: 3 }];
@@ -4254,61 +4092,6 @@ const scenarios = {
     const kept = await open('3030', { state: 'kept', label: 'Kept forever' });
     choose(kept, 4);
     out.removed = calls;
-    return out;
-  },
-
-  // The Keep menu open on one season while another, asked for before, comes in.
-  async keepMenuAcrossSeasons() {
-    const leaving = [{ days: 2, keep_id: '3030', season: 3 }, { days: 9, keep_id: '3020', season: 2 }];
-    const seasons = [1, 2, 3].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 2, in_library: true, selected: n === 3 }));
-    const show = Object.assign({}, LIB_SHOW, { leaving: leaving[0], leaving_seasons: leaving, seasons });
-    const out = {};
-    for (const n of [2, 1]) {
-      let answer = null;
-      const p = load({ routes: { '/api/watch/title/show-300': show,
-        ['/api/watch/title/show-300/season/' + n]: () => new Promise((resolve) => { answer = () => resolve({ ok: true, episodes: [] }); }) } });
-      p.run();
-      await openCard(p, 'show-300');
-      click(p.doc, p.q('.watch-pill[data-season="' + n + '"]'));
-      click(p.doc, p.q('.watch-btn--keep'));
-      const menu = p.doc.getElementById('watch-keep-menu');
-      const before = menu.classList.contains('is-open');
-      answer();
-      await settle();
-      click(p.doc, menu.children[0]);
-      await settle();
-      out[n] = { before, after: menu.classList.contains('is-open'), focus: p.doc.activeElement.getAttribute('data-ttl-act'), live: p.ttl().contains(p.doc.activeElement),
-        label: p.doc.activeElement.getAttribute('aria-label'), posts: p.posts };
-    }
-    return out;
-  },
-
-  // A season's Keep undone from a toast raised before the title was opened, and one of another title's.
-  async keptElsewhere() {
-    const leaving = { days: 3, keep_id: '3010', season: 2 }; // the season it opens on
-    const LEAVING = Object.assign({}, LIB_SHOW, { leaving, leaving_seasons: [leaving] });
-    let show = LEAVING;
-    const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
-    p.run();
-    show = Object.assign({}, LIB_SHOW, { leaving: null, leaving_seasons: [] });
-    await openCard(p, 'show-300');
-    const look = () => [p.q('.watch-btn--keep') && p.q('.watch-btn--keep').getAttribute('data-watch-keep'), p.text('.ttl__leaving') !== null];
-    const tell = async (id) => {
-      p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-kept', { detail: { id } }));
-      await settle();
-      return look();
-    };
-    const out = { before: look() };
-    show = LEAVING;
-    out.undone = await tell('3010');
-    const body = p.q('.ttl__lead');
-    out.other = await tell('999');
-    out.drawnAgain = p.q('.ttl__lead') !== body;
-    click(p.doc, p.q('.ttl__close'));
-    p.tick();
-    const gets = p.gets.length;
-    await tell('3010');
-    out.askedWhenClosed = p.gets.length - gets;
     return out;
   },
 

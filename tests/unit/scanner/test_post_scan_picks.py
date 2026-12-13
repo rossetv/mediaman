@@ -19,7 +19,7 @@ def scan(db_path, monkeypatch):
     conn = init_db(str(db_path))
     called: list[str] = []
 
-    def run(dry_run=False, **errors):
+    def run(**errors):
         for name in _ALL:
             monkeypatch.setattr(
                 engine_mod,
@@ -37,9 +37,6 @@ def scan(db_path, monkeypatch):
             library_ids=[],
             library_types={},
             secret_key="k",
-            min_age_days=30,
-            inactivity_days=30,
-            dry_run=dry_run,
         )
         engine._run_post_scan_followups()
         return called
@@ -104,10 +101,6 @@ def test_old_picks_that_cannot_be_removed_do_not_cost_the_scan(scan, monkeypatch
     failing = MagicMock(side_effect=sqlite3.OperationalError("locked"))
     monkeypatch.setattr(engine_mod, "_prune_old_picks", failing)
     assert scan() == _ALL
-
-
-def test_a_dry_run_makes_no_picks_but_still_reads_the_plays(scan):
-    assert scan(dry_run=True) == ["_read_plays"]
 
 
 def test_with_recommendations_off_no_one_has_picks_made_but_the_plays_are_read(scan):

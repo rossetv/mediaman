@@ -1,0 +1,577 @@
+"""The order titles leave a disk in, what holds each back, and the Available figure."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mediaman.services.eviction.config import EvictionConfig
+from mediaman.services.eviction.disks import LibraryDisk
+from mediaman.services.eviction.line import GB, available, line_for
+from mediaman.services.eviction.playing import PlayingNow
+from tests.helpers.factories import insert_admin_user, insert_media_item
+
+NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+NOBODY = PlayingNow(frozenset(), frozenset(), True)
+ON = EvictionConfig("on", 20, 250, True, False)
+CHECKED = EvictionConfig("on", 20, 250, True, True)
+
+
+def _ago(days: float) -> str:
+    return (NOW - timedelta(days=days)).isoformat()
+
+
+#: The library's folder, where the titles' files are: the test's root.
+FOLDER = "/media"
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    monkeypatch.setitem(globals(), "FOLDER", str(tmp_path))
+    return tmp_path
+
+
+def _disk(free: int = 100 * GB, total: int = 1000 * GB, trusted: bool = True) -> LibraryDisk:
+    return LibraryDisk("/media", ("1",), (FOLDER,), total, free, trusted)
+
+
+def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
+    insert_media_item(
+        conn,
+        id=key,
+        plex_rating_key=key,
+        title=key,
+        added_at=_ago(added),
+        last_watched_at=_ago(watched) if watched is not None else None,
+        file_path=f"{root}/{key}",
+        file_size_bytes=size,
+        **extra,
+    )
+
+
+def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, **extra):
+    key = f"{show}-s{number}"
+    insert_media_item(
+        conn,
+        id=key,
+        plex_rating_key=key,
+        title=f"Season {number}",
+        media_type="tv_season",
+        show_title=show,
+        show_rating_key=show,
+        season_number=number,
+        added_at=_ago(added),
+        last_watched_at=_ago(watched) if watched is not None else None,
+        file_path=f"{root}/{show}/Season {number}",
+        file_size_bytes=size,
+        **extra,
+    )
+
+
+def _line(conn, *, playing=NOBODY, queue=(), cfg=ON):
+    return line_for(conn, _disk(), playing=playing, queue=queue, cfg=cfg, now=NOW)
+
+
+def _status(conn, **kw) -> dict[str, tuple[str, str | None]]:
+    return {c.media_item_id: (c.status, c.reason) for c in _line(conn, **kw)}
+
+
+def test_longest_untouched_leaves_first_and_a_show_leaves_last_season_first(conn, root):
+    _movie(conn, root, "watched-long-ago", added=400, watched=300)
+    _movie(conn, root, "never-watched", added=200)
+    # Its first season was watched recently: the whole show waits behind both films.
+    _season(conn, root, "show", 1, added=500, watched=30)
+    _season(conn, root, "show", 2, added=450)
+    _movie(conn, root, "watched-lately", added=400, watched=5)
+
+    order = [c.media_item_id for c in _line(conn)]
+
+    assert order == ["watched-long-ago", "never-watched", "show-s2", "show-s1", "watched-lately"]
+
+
+def test_a_never_watched_show_is_placed_by_its_newest_season(conn, root):
+    _season(conn, root, "show", 1, added=500)
+    _season(conn, root, "show", 2, added=50)
+    _movie(conn, root, "film", added=100)
+
+    assert [c.media_item_id for c in _line(conn)] == ["film", "show-s2", "show-s1"]
+
+
+def test_a_title_that_arrived_again_after_its_last_watch_goes_to_the_back(conn, root):
+    _movie(conn, root, "back-again", added=10, watched=600)
+    _movie(conn, root, "old", added=300)
+
+    assert [c.media_item_id for c in _line(conn)] == ["old", "back-again"]
+
+
+def test_a_play_in_mediaman_counts_as_a_watch(conn, root):
+    _movie(conn, root, "played-here", added=400)
+    _movie(conn, root, "other", added=300)
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('a', 'x', 'x')"
+    )
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, credited_at, updated_at)"
+        " VALUES ('a', 'played-here', 'played-here', ?, ?)",
+        (_ago(2), _ago(2)),
+    )
+
+    assert [c.media_item_id for c in _line(conn)] == ["other", "played-here"]
+
+
+def test_kept_titles_and_kept_shows_stay_in_the_line_but_are_never_evictable(conn, root):
+    _movie(conn, root, "kept-film")
+    _movie(conn, root, "snooze-over")
+    _season(conn, root, "kept-show", 1)
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at)"
+        " VALUES ('kept-film', 'protected_forever', 'x')"
+    )
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at)"
+        " VALUES ('snooze-over', 'snoozed', 'x', ?)",
+        (_ago(1),),
+    )
+    conn.execute(
+        "INSERT INTO kept_shows (show_rating_key, show_title, action, execute_at, created_at)"
+        " VALUES ('kept-show', 'Kept Show', 'snoozed', ?, 'x')",
+        ((NOW + timedelta(days=3)).isoformat(),),
+    )
+
+    status = _status(conn)
+
+    assert status["kept-film"][0] == "kept"
+    assert status["kept-show-s1"][0] == "kept"
+    assert status["snooze-over"][0] == "reclaimable"
+
+
+def test_a_season_being_watched_holds_its_whole_show(conn, root):
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    _movie(conn, root, "film")
+    playing = PlayingNow(frozenset({"show-s1"}), frozenset({"show"}), True)
+
+    status = _status(conn, playing=playing)
+
+    assert status["show-s1"][0] == status["show-s2"][0] == "playing"
+    assert status["film"][0] == "reclaimable"
+
+
+def test_when_plex_sessions_cannot_be_read_titles_are_still_counted_reclaimable(conn, root):
+    _movie(conn, root, "film")
+    playing = PlayingNow(frozenset(), frozenset(), False)
+
+    assert _status(conn, playing=playing)["film"] == ("reclaimable", None)
+
+
+def test_when_plex_sessions_cannot_be_read_titles_known_to_play_stay_protected(conn, root):
+    _movie(conn, root, "film")
+    playing = PlayingNow(frozenset({"film"}), frozenset(), False)
+
+    assert _status(conn, playing=playing)["film"] == ("playing", None)
+
+
+def test_titles_downloading_or_being_replaced_are_held(conn, root):
+    _movie(conn, root, "upgrading", radarr_id=7)
+    _movie(conn, root, "swapping")
+    _movie(conn, root, "idle", radarr_id=8)
+    _season(conn, root, "show", 1, sonarr_id=3)
+    _season(conn, root, "show", 2, sonarr_id=3)
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " pressed_at, updated_at) VALUES ('swapping', 'a', 'n', 'swapping', 'radarr', 9,"
+        " 'downloading', 'x', 'x')"
+    )
+    queue = [
+        {"movieId": 7, "trackedDownloadState": "downloading"},
+        {"movieId": 8, "trackedDownloadState": "imported"},
+        {"seriesId": 3, "episode": {"seasonNumber": 1}, "trackedDownloadState": "downloading"},
+    ]
+
+    status = _status(conn, queue=queue)
+
+    assert status["upgrading"][0] == status["swapping"][0] == status["show-s1"][0] == "downloading"
+    assert status["idle"][0] == status["show-s2"][0] == "reclaimable"
+
+
+def test_an_unread_queue_holds_every_title(conn, root):
+    _movie(conn, root, "film")
+
+    assert _status(conn, queue=None)["film"] == ("downloading", "queue_unreadable")
+
+
+def test_a_title_that_arrived_in_the_last_day_is_held(conn, root):
+    _movie(conn, root, "new", added=0.9)
+    _movie(conn, root, "yesterday", added=1.1)
+
+    status = _status(conn)
+
+    assert status["new"][0] == "arrived_today"
+    assert status["yesterday"][0] == "reclaimable"
+
+
+def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
+    _movie(conn, root, "bad-watch")
+    _movie(conn, root, "held-by-scan")
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'show-s2'")
+    conn.execute("UPDATE media_items SET last_watched_at = 'not a date' WHERE id = 'bad-watch'")
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('arr_held', ?, 'x')",
+        (json.dumps({"Radarr": ["held-by-scan"], "Sonarr": []}),),
+    )
+    _movie(conn, root, "fine")
+
+    line = _line(conn)
+    status = {c.media_item_id: c.status for c in line}
+
+    assert {k for k, v in status.items() if v == "unreadable"} == {
+        "bad-watch",
+        "held-by-scan",
+        "show-s1",
+        "show-s2",
+    }
+    assert line[0].media_item_id == "fine"
+
+
+def test_a_title_outside_the_delete_folders_is_held(conn, root, tmp_path_factory, monkeypatch):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    # The library holds both folders on one disk; only the root may be deleted from.
+    monkeypatch.setitem(globals(), "FOLDER", str(elsewhere.parent))
+    _movie(conn, elsewhere, "outside")
+    _movie(conn, root, "inside")
+    insert_media_item(
+        conn,
+        id="one-file-out",
+        plex_rating_key="one-file-out",
+        added_at=_ago(100),
+        file_path=f"{root}/one-file-out",
+    )
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'one-file-out'",
+        (json.dumps([{"path": f"{elsewhere}/x.mkv"}]),),
+    )
+
+    status = _status(conn)
+
+    assert status["outside"][0] == status["one-file-out"][0] == "outside_folders"
+    assert status["inside"][0] == "reclaimable"
+
+
+def test_with_no_delete_folders_nothing_is_evictable(conn, root, monkeypatch):
+    _movie(conn, root, "film")
+    monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
+
+    assert _status(conn)["film"][0] == "outside_folders"
+
+
+def test_only_titles_with_a_fresh_found_copy_check_are_reclaimable_when_asked(conn, root):
+    for n, key in enumerate(("found", "none", "hand", "stale", "week-old", "unchecked")):
+        _movie(conn, root, key, radarr_id=n + 1)
+    for key, at, found, reason in (
+        ("found", _ago(1), 1, None),
+        ("none", _ago(1), 0, "none_found"),
+        ("hand", _ago(6), 0, "hand_picked"),
+        ("stale", _ago(8), 0, "none_found"),
+        ("week-old", _ago(7), 1, None),
+    ):
+        conn.execute(
+            "INSERT INTO copy_checks (media_item_id, checked_at, found, reason)"
+            " VALUES (?, ?, ?, ?)",
+            (key, at, found, reason),
+        )
+
+    assert _status(conn, cfg=CHECKED) == {
+        "found": ("reclaimable", None),
+        "none": ("not_reclaimable", "none_found"),
+        "hand": ("not_reclaimable", "hand_picked"),
+        "stale": ("not_reclaimable", "none_found"),
+        "week-old": ("unchecked", None),
+        "unchecked": ("unchecked", None),
+    }
+    assert _status(conn, cfg=ON)["none"] == ("reclaimable", None)
+
+
+def _storage(conn, *, cfg=ON, disk=None):
+    return available(conn, playing=NOBODY, disks=[disk or _disk()], cfg=cfg, now=NOW)
+
+
+@pytest.fixture
+def mixed(conn, root):
+    """On a 1000 GB disk with 100 GB free: a 10 GB film, a 30 GB show and a kept 5 GB anime."""
+    _movie(conn, root, "film", size=10 * GB)
+    _season(conn, root, "show", 1, size=30 * GB)
+    insert_media_item(
+        conn,
+        id="anime",
+        plex_rating_key="anime",
+        media_type="anime_season",
+        show_rating_key="anime-show",
+        season_number=1,
+        added_at=_ago(100),
+        file_path=f"{root}/anime",
+        file_size_bytes=5 * GB,
+    )
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at)"
+        " VALUES ('anime', 'protected_forever', 'x')"
+    )
+    return conn
+
+
+def test_available_is_free_above_keep_free_plus_reclaimable(mixed):
+    storage = _storage(mixed)
+    disk = storage.disks[0]
+
+    assert disk.reclaimable_bytes == 40 * GB
+    assert storage.available_bytes == (100 - 20 + 40) * GB
+    assert disk.stays_bytes == (900 - 40) * GB
+    assert disk.other_bytes == (900 - 45) * GB
+    assert disk.by_kind["anime"].size_bytes == 5 * GB
+    assert disk.by_kind["anime"].reclaimable_bytes == 0
+    assert disk.by_kind["tv"].reclaimable_bytes == 30 * GB
+    assert disk.by_kind["other"].reclaimable_bytes == 0
+    assert storage.would_be is False
+
+
+def test_free_below_keep_free_counts_only_what_eviction_would_leave_above_it(mixed):
+    storage = _storage(mixed, disk=_disk(free=5 * GB))
+
+    assert storage.available_bytes == (5 + 40 - 20) * GB
+
+
+def test_available_is_zero_when_free_space_is_below_keep_free_and_nothing_can_be_evicted(mixed):
+    storage = _storage(mixed, disk=_disk(free=5 * GB, trusted=False))
+
+    assert storage.available_bytes == 0
+
+
+@pytest.mark.parametrize("mode", ["trial", "off"])
+def test_in_trial_run_and_off_available_is_the_whole_free_space(mixed, mode):
+    storage = _storage(mixed, cfg=EvictionConfig(mode, 20, 250, True, False))
+
+    assert storage.available_bytes == 100 * GB
+    assert storage.reclaimable_bytes == 40 * GB
+    assert storage.would_be is True
+
+
+def test_an_untrusted_disk_has_nothing_reclaimable(mixed):
+    disk = _storage(mixed, disk=_disk(free=0, total=0, trusted=False)).disks[0]
+
+    assert (disk.reclaimable_bytes, disk.available_bytes, disk.held_by) == (0, 0, "untrusted")
+
+
+def _evicted_today(conn, evicted_gb, allowed_gb=0):
+    conn.execute(
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes, allowed_bytes)"
+        " VALUES ('/media', ?, ?, ?)",
+        (NOW.date().isoformat(), evicted_gb * GB, allowed_gb * GB),
+    )
+
+
+def test_a_disk_that_reached_todays_limit_has_nothing_reclaimable(mixed):
+    _evicted_today(mixed, 250)
+
+    disk = _storage(mixed).disks[0]
+
+    assert (disk.reclaimable_bytes, disk.held_by) == (0, "limit")
+    assert disk.available_bytes == 80 * GB
+
+
+def test_allowing_more_today_or_switching_the_limit_off_lets_reclaimable_count(mixed):
+    _evicted_today(mixed, 250, allowed_gb=250)
+    assert _storage(mixed).disks[0].reclaimable_bytes == 40 * GB
+
+    mixed.execute("UPDATE eviction_days SET allowed_bytes = 0")
+    assert _storage(mixed, cfg=EvictionConfig("on", 20, 250, False, False)).reclaimable_bytes == (
+        40 * GB
+    )
+
+
+def test_a_download_held_by_todays_limit_stops_reclaimable(mixed):
+    mixed.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES ('/media', 'limit')")
+
+    assert _storage(mixed).disks[0].held_by == "limit"
+
+
+def test_a_disk_where_eviction_stopped_has_nothing_reclaimable(mixed):
+    mixed.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES ('/media', 'stopped')")
+
+    disk = _storage(mixed).disks[0]
+
+    assert (disk.reclaimable_bytes, disk.held_by) == (0, "stopped")
+    assert disk.available_bytes == 80 * GB
+
+
+def test_earlier_seasons_stay_while_a_later_one_cannot_go(conn, root):
+    for number in (1, 2, 3, 4):
+        _season(conn, root, "show", number)
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at)"
+        " VALUES ('show-s3', 'protected_forever', 'x')"
+    )
+
+    status = _status(conn)
+
+    assert status["show-s4"] == ("reclaimable", None)
+    assert status["show-s3"][0] == "kept"
+    assert status["show-s2"] == status["show-s1"] == ("not_reclaimable", "later_season_stays")
+    assert _storage(conn).reclaimable_bytes == 10 * GB
+
+
+def test_a_title_kept_under_its_earlier_key_is_not_reclaimable(conn, root):
+    _movie(conn, root, "old-key")
+    insert_media_item(
+        conn,
+        id="new-key",
+        plex_rating_key="new-key",
+        title="old-key",
+        added_at=_ago(100),
+        file_path=f"{root}/old-key",
+        file_size_bytes=10 * GB,
+    )
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at)"
+        " VALUES ('old-key', 'protected_forever', 'x')"
+    )
+
+    assert _status(conn)["new-key"][0] == "kept"
+
+
+def test_a_title_the_library_no_longer_lists_is_not_in_the_line(conn, root):
+    _movie(conn, root, "listed")
+    _movie(conn, root, "gone")
+    conn.execute("UPDATE media_items SET unlisted = 1 WHERE id = 'gone'")
+
+    assert set(_status(conn)) == {"listed"}
+
+
+def test_a_title_already_evicted_but_still_listed_is_neither_in_the_line_nor_reclaimable(
+    conn, root
+):
+    _movie(conn, root, "kept-on-disk", size=10 * GB)
+    _movie(conn, root, "evicted", size=30 * GB)
+    conn.execute(
+        "INSERT INTO audit_log (media_item_id, action, detail, created_at)"
+        " VALUES ('evicted', 'evicted', '', ?)",
+        (_ago(1),),
+    )
+
+    assert set(_status(conn)) == {"kept-on-disk"}
+    assert _storage(conn).disks[0].reclaimable_bytes == 10 * GB
+
+
+def test_a_queue_row_with_no_season_holds_every_season_of_its_show(conn, root):
+    _season(conn, root, "show", 1, sonarr_id=3)
+    _season(conn, root, "show", 2, sonarr_id=3)
+    _season(conn, root, "other", 1, sonarr_id=4)
+
+    status = _status(conn, queue=[{"seriesId": 3, "trackedDownloadState": "downloading"}])
+
+    assert status["show-s1"][0] == status["show-s2"][0] == "downloading"
+    assert status["other-s1"][0] == "reclaimable"
+
+
+def test_a_hand_picked_copy_or_a_title_unknown_to_radarr_is_not_reclaimable_unchecked(conn, root):
+    _movie(conn, root, "swapped", radarr_id=1)
+    _movie(conn, root, "language", radarr_id=2)
+    _movie(conn, root, "no-radarr-id")
+    _season(conn, root, "show", 1)
+    _movie(conn, root, "plain", radarr_id=3)
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " done_count, pressed_at, updated_at) VALUES ('swapped', 'a', 'n', 'swapped', 'radarr',"
+        " 9, 'done', 1, 'x', 'x')"
+    )
+    conn.commit()
+    insert_admin_user(conn, username="a")
+    conn.execute(
+        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
+        " release_languages, quality, asked_at, state)"
+        " VALUES ('a', 'language', 'movie', 'fr', 'radarr', 2, '[]', 'HD', 'x', 'ready')"
+    )
+
+    status = _status(conn, cfg=CHECKED)
+
+    assert status["swapped"] == status["language"] == ("not_reclaimable", "hand_picked")
+    assert status["no-radarr-id"] == status["show-s1"] == ("not_reclaimable", "not_in_arr")
+    assert status["plain"] == ("unchecked", None)
+    assert _storage(conn, cfg=CHECKED).reclaimable_bytes == 10 * GB
+
+
+def test_a_title_stored_on_another_disk_than_its_librarys_folder_is_not_in_its_line(
+    conn, root, tmp_path_factory
+):
+    other_disk = tmp_path_factory.mktemp("other-disk")
+    _movie(conn, root, "here")
+    _movie(conn, other_disk, "there")
+
+    assert [c.media_item_id for c in _line(conn)] == ["here"]
+    assert _storage(conn).reclaimable_bytes == 10 * GB
+
+
+def test_a_title_stored_at_the_library_folder_itself_is_on_its_disk_but_a_sibling_name_is_not(
+    conn, root
+):
+    for key, path in (("itself", str(root)), ("sibling", f"{root}2/x"), ("inside", f"{root}/x")):
+        insert_media_item(
+            conn, id=key, plex_rating_key=key, title=key, file_path=path, file_size_bytes=GB
+        )
+
+    assert sorted(c.media_item_id for c in _line(conn)) == ["inside", "itself"]
+
+
+def test_a_title_whose_files_are_hardlinked_elsewhere_is_not_reclaimable(conn, root):
+    (root / "linked").mkdir()
+    (root / "linked" / "a.mkv").write_bytes(b"x")
+    os.link(root / "linked" / "a.mkv", root / "seeding.mkv")
+    (root / "single").mkdir()
+    (root / "single" / "a.mkv").write_bytes(b"x")
+    for key in ("linked", "single"):
+        _movie(conn, root, key)
+        conn.execute(
+            "UPDATE media_items SET tracked_files = ? WHERE id = ?",
+            (json.dumps([{"path": f"{root}/{key}/a.mkv"}]), key),
+        )
+
+    status = _status(conn)
+
+    assert status["linked"] == ("not_reclaimable", "hardlinked")
+    assert status["single"] == ("reclaimable", None)
+
+
+def test_reclaimable_is_not_capped_by_what_todays_limit_still_lets_go(conn, root):
+    for n, key in enumerate(("first", "second", "third")):
+        _movie(conn, root, key, added=300 - n, size=30 * GB)
+    _evicted_today(conn, 200)
+
+    disk = _storage(conn).disks[0]
+
+    # Only 50 GB is left of today's 250, yet all 90 GB could be made room for.
+    assert disk.reclaimable_bytes == 90 * GB
+    assert disk.by_kind["movie"].reclaimable_bytes == 90 * GB
+    assert disk.available_bytes == 100 * GB + 90 * GB - 20 * GB
+
+
+def test_a_title_whose_links_are_not_read_in_time_is_unreadable_never_reclaimable(
+    conn, root, monkeypatch
+):
+    from mediaman.services.eviction import line
+
+    _movie(conn, root, "slow")
+    monkeypatch.setattr(line, "linked_titles", lambda key, titles: dict.fromkeys(titles))
+
+    assert _status(conn)["slow"] == ("unreadable", None)
+
+
+def test_an_untrusted_disk_adds_no_keep_free_to_the_total(conn, root):
+    storage = available(
+        conn, playing=NOBODY, disks=[_disk(), _disk(0, 0, trusted=False)], cfg=ON, now=NOW
+    )
+
+    assert storage.keep_free_bytes == 20 * GB

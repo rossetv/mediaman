@@ -55,6 +55,7 @@ _OPEN = {
     ("POST", "/api/tv/device/app/keep"),
     ("POST", "/api/tv/device/app/unkeep"),
     ("POST", "/api/tv/device/app/request"),
+    ("POST", "/api/tv/device/app/redownload"),
     ("POST", "/api/tv/device/app/another-copy/{rating_key}"),
     ("GET", "/api/tv/device/app/another-copy/{rating_key}"),
     ("GET", "/api/cast/{ticket}/index.m3u8"),

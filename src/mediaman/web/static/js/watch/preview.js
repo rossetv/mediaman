@@ -70,7 +70,6 @@
   var trail = [];
   var flight = null;   // the one request on its way: { ref, ctrl, promise }
   var kept = new Map();   // replies by ref: { data, at }
-  var keptBy = new Map(); // the title each keep id met in a reply is of
   var failedAt = new Map();
   var refusedAt = 0;   // the server asked for a pause
   var badTrailers = new Map();
@@ -144,9 +143,7 @@
       plays: !link.hasAttribute('data-title-ref'), // Continue watching: the card is a play link
       sub: sub,
       season: season ? Number(season[1] || season[2]) : null,
-      keepId: cardOf(link).getAttribute('data-keep-id') || '',
       pct: bar ? bar.value : 0,
-      leaving: textOf(poster, '.watch-badge__long'),
       poster: img && !img.hasAttribute('data-broken') ? img.getAttribute('src') : '',
       pick: pickOf(link),
       why: link.getAttribute('data-ai-why') || link.getAttribute('data-why') || '', // what the AI said of it, where a search's AI picked it
@@ -173,7 +170,6 @@
     f.promise = MM.api.get('/api/watch/preview/' + encodeURIComponent(ref), { signal: f.ctrl.signal }).then(function (data) {
       if (flight !== f) return drop();
       flight = null;
-      (data.leaving_seasons || []).concat(data.leaving || []).forEach(function (l) { hold(keptBy, String(l.keep_id), data.library_ref); });
       if (f.stale) return ask(ref);
       hold(kept, ref, { data: data, at: Date.now() });
       return data;
@@ -215,17 +211,13 @@
     return null;
   }
 
-  /* A Keep or an Undo has finished: it offers none until it is known again what leaves. */
-  function keptOrUndone(id) {
-    var ref = keptBy.get(String(id));
-    var p = outOfDate(ref && [ref]);
+  /* What was said of every title may be from before: the open one is said again. */
+  function allOutOfDate() {
+    var p = outOfDate(null);
     if (!p) return;
-    sayAgain(p, Object.assign({}, p.data, { leaving: null, leaving_seasons: [] }));
     ask(askedOf(p.link)).then(function (data) {
       if (live === p) sayAgain(p, data);
-    }, function () {
-      // It stays without a Keep.
-    });
+    }, function () {});
   }
 
   /* Marked as watched or not, or that undone. */
@@ -243,7 +235,6 @@
     closeMenus(p);
     p.data = data;
     p.card = readCard(p.link);
-    p.keep = null;
     p.body.querySelectorAll('.pv__meta')[1].replaceWith(where(p, data));
     actions(p);
     progress(p);
@@ -376,7 +367,7 @@
     if (watch.marks && watch.marks.canRate(p.card.ref, link)) rating(p);
     n.addEventListener('mousedown', function (e) { e.preventDefault(); }); // the focus stays where it was
     n.addEventListener('focusin', function (e) {
-      if (!e.target.hasAttribute('data-watch-keep')) focusCard(p);
+      focusCard(p);
     });
     shell.addEventListener('click', function (e) { pressed(p, e); });
     return p;
@@ -651,11 +642,9 @@
     return line;
   }
 
-  /* When it leaves, what is left of it to watch, its genres. */
+  /* What is left of it to watch, its genres. */
   function where(p, d) {
     var line = el('div', 'pv__meta');
-    var leaving = leavingOf(p);
-    addPart(line, 'pv__leaving', leaving ? leaving.text : '');
     var left = '';
     if (p.card.plays) left = p.card.sub.replace(/^(Movie|TV) · /, '').replace(/ · ([^·]* left)$/, ', $1');
     else if (d.play && d.play.minutes_left) left = dur(d.play.minutes_left) + ' left';
@@ -807,10 +796,6 @@
     // Kept through every redraw: its menu may be open.
     p.more = p.more || moreButton();
     p.actions.appendChild(p.more);
-    if (keepIdOf(p)) {
-      p.keep = p.keep || keepTrigger(p);
-      p.actions.appendChild(p.keep);
-    }
   }
 
   /* ── Rate and mark ──
@@ -910,18 +895,6 @@
     b.setAttribute('data-preview-more', '');
     b.setAttribute('aria-haspopup', 'menu');
     b.setAttribute('aria-expanded', 'false');
-    return b;
-  }
-
-  /* The Keep menu opens from here once Keep is chosen, under the More button. */
-  function keepTrigger(p) {
-    var b = el('button', 'pv__keep');
-    b.type = 'button';
-    b.setAttribute('tabindex', '-1');
-    b.setAttribute('data-watch-keep', keepIdOf(p));
-    b.setAttribute('aria-expanded', 'false');
-    var season = leavingOf(p).season;
-    b.setAttribute('aria-label', 'Keep ' + p.card.title + (season === null ? '' : ', Season ' + season));
     return b;
   }
 
@@ -1141,28 +1114,6 @@
 
   function setTrailers(on) { remember(TRAILERS_OFF, on ? null : 'off'); }
 
-  /* What a Keep here keeps and when it leaves. A card that is leaving says it itself, and the
-     reply, its show's, is for every season: one shown on the card is kept, or none. */
-  function leavingOf(p) {
-    var d = p.data;
-    var c = p.card;
-    if (!d) return null;
-    if (c.keepId) return c.leaving ? { id: c.keepId, season: c.season, text: whenText(c.season, c.leaving) } : null;
-    var found = d.kind === 'movie' ? d.leaving : (d.leaving_seasons || []).filter(function (s) {
-      return c.season === null || s.season === c.season;
-    })[0];
-    if (!found) return null;
-    var season = d.kind === 'movie' ? null : found.season;
-    return { id: d.keep_allowed && found.keep_id ? String(found.keep_id) : '', season: season, text: whenText(season, window.MM.dom.leavingText(found.days)) };
-  }
-
-  function whenText(season, text) { return season === null ? text : text.replace('Leaving', 'Season ' + season + ' leaves'); }
-
-  function keepIdOf(p) {
-    var leaving = leavingOf(p);
-    return leaving ? leaving.id : '';
-  }
-
   var menuNode = null;
   var menu = null;
 
@@ -1187,7 +1138,6 @@
     menuNode.setAttribute('aria-label', 'More for ' + live.card.title);
     if (watch.marks && watch.marks.likeRef(live.card.ref, live.link)) item('like', 'i-sparkles', 'Find more like this');
     if (card && card.hasAttribute('data-dismiss-ref')) item('dismiss', 'i-xmark', 'Dismiss');
-    if (keepIdOf(live)) item('keep', 'i-clock', 'Keep' + (leavingOf(live).season === null ? '' : ' Season ' + leavingOf(live).season));
     item('details', 'i-circle-info', 'Details');
     menuNode.appendChild(el('hr', 'pv-menu__line'));
     var trailers = item('trailers', 'i-check', 'Play trailers on hover');
@@ -1224,8 +1174,6 @@
       watch.search.like(watch.marks.likeRef(p.card.ref, p.link), p.card.title, p.card.poster);
     } else if (act === 'details') {
       openDetail(p);
-    } else if (act === 'keep') {
-      p.keep.click();
     }
   }
 
@@ -1239,7 +1187,6 @@
 
   function closeMenus(p) {
     if (menu && menu.trigger() === p.more) menu.close(false);
-    if (p.keep && p.keep.getAttribute('aria-expanded') === 'true') watch.keep.closeMenu(false);
   }
 
   function makeMenu() {
@@ -1971,14 +1918,6 @@
     setTimeout(go, 1000); // a step the browser never makes
   });
 
-  /* A day count chosen in the Keep menu takes the card away: not under its preview. */
-  document.addEventListener('click', function (e) {
-    var days = e.target.closest && e.target.closest('#watch-keep-menu [data-days]');
-    if (!days || !live || !live.keep || document.activeElement !== live.keep) return;
-    live.keep.blur(); // keep.js moves a focus that is nowhere on from the card that goes
-    close(live);
-  });
-
   document.addEventListener('mm:title-changed', function (e) {
     var d = e.detail || {};
     unkeep(d.ref);
@@ -2000,14 +1939,8 @@
     faceRate(p);
   });
 
-  document.addEventListener('mm:watch-kept', function (e) { keptOrUndone(e.detail.id); });
-
-  document.addEventListener('mm:watch-admin', function (e) {
-    if (e.detail.phase === 'done') keptOrUndone(e.detail.id);
-  });
-
-  /* A scan, or deletions cleared: no title is named. */
-  document.addEventListener('mm:watch-scheduled', function () { keptOrUndone(''); });
+  /* An admin's Keep or Delete. */
+  document.addEventListener('mm:watch-admin', function (e) { if (e.detail.phase === 'done') allOutOfDate(); });
 
   document.addEventListener('mm:watch-marked', function (e) { marked(e.detail.refs); });
 

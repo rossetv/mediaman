@@ -552,3 +552,59 @@ def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -
         "chip": [mine + "&s=96"],
         "menu": [mine + "&s=96", "/a/2"],
     }
+
+
+def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
+    rows = _run("evictionLines")
+    assert [(r["line"], r["sub"], r["mark"], r["narrow"]) for r in rows] == [
+        (
+            "mediaman evicted Dockside · Season 2",
+            "To make room for Brightwater · 11 GB freed",
+            "evict",
+            True,
+        ),
+        (
+            "mediaman would have evicted Windward",
+            "To keep 20 GB free on /media/movies · 20 GB would be freed",
+            "evict",
+            True,
+        ),
+        (
+            "mediaman stopped evicting from /media/tv",
+            "Free space did not rise after a title was evicted",
+            "del",
+            False,
+        ),
+        (
+            "Paper Lanterns is waiting for space",
+            "Not enough can be evicted on /media/tv to make room for it",
+            "wait",
+            True,
+        ),
+        (
+            "mediaman is waiting for space on /media/tv",
+            "Not enough can be evicted there to keep 20 GB free",
+            "wait",
+            False,
+        ),
+        (
+            "mediaman reached today’s limit on /media/tv",
+            "Making room for Paper Lanterns waits until tomorrow, or until an admin allows more",
+            "wait",
+            False,
+        ),
+        ("ana allowed 250 GB more to be evicted today on /media/tv", "", "keep", False),
+        (
+            "ana asked mediaman to check /media/tv again",
+            "Eviction goes on there from the next pass",
+            "keep",
+            False,
+        ),
+        (
+            "mediaman called off 15 scheduled deletions",
+            "Titles are now evicted only when a disk needs the room",
+            "keep",
+            False,
+        ),
+        ("ana downloaded Copper Lane again", "It was evicted on 9 December", "download", True),
+    ]

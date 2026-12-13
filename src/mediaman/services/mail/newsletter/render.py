@@ -1,4 +1,4 @@
-"""Jinja2 environment and subject-line rendering for the newsletter."""
+"""Jinja2 environment, size fitting and subject-line rendering for the newsletter."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._types import DeletedNewsletterItem, NewsletterRecItem, ScheduledNewsletterItem
+from ._types import ComingItem, EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
 
 if TYPE_CHECKING:
     from jinja2 import Template
@@ -77,27 +77,24 @@ def _fits(html: str) -> bool:
 def render_to_fit(
     template: Template,
     *,
-    scheduled_items: list[ScheduledNewsletterItem],
-    deleted_items: list[DeletedNewsletterItem],
+    new_items: list[NewTitleItem],
+    evicted_items: list[EvictedNewsletterItem],
     this_week_items: list[NewsletterRecItem],
+    coming_items: list[ComingItem],
     **context: object,
-) -> tuple[str, list[ScheduledNewsletterItem]]:
-    """Render the mail small enough that no client cuts it short. Returns the HTML and the
-    leaving titles it names.
+) -> str:
+    """Render the mail small enough that no client cuts it short.
 
-    A long list of leaving titles shows the soonest as they are and the rest as short rows,
-    then gives up picks and deleted titles, so that each keeps its Keep link. Only when even
-    short rows do not fit are the latest left out, with a link to mediaman. A title too long to
-    read is cut, so that it takes no other's place.
+    When it is too long the picks go first, then the coming titles, then the evicted ones from
+    the oldest, each given up as a count with a link on to mediaman. A title too long to read
+    is cut, so that it takes no other's place.
     """
-    scheduled_items = [{**i, "title": _shown_title(i["title"])} for i in scheduled_items]
-    deleted_items = [{**i, "title": _shown_title(i["title"])} for i in deleted_items]
+    new_items = [{**i, "title": _shown_title(i["title"])} for i in new_items]
+    evicted_items = [{**i, "title": _shown_title(i["title"])} for i in evicted_items]
     this_week_items = [{**i, "title": _shown_title(i["title"])} for i in this_week_items]
-    count = len(scheduled_items)
-    soonest = sorted(scheduled_items, key=lambda item: item["days_left"])
+    coming_items = [{**i, "title": _shown_title(i["title"])} for i in coming_items]
 
-    def render(pictured: int, listed: int, picks: int, gone: int) -> str:
-        items = scheduled_items if pictured >= count else soonest
+    def render(picks: int, coming: int, gone: int) -> str:
         by_category: dict[str, int] = {}
         shown_picks = []
         for pick in this_week_items:
@@ -105,50 +102,38 @@ def render_to_fit(
             if by_category[pick["category"]] <= picks:
                 shown_picks.append(pick)
         return template.render(
-            scheduled_items=items[:pictured],
-            short_items=items[pictured:listed],
-            unlisted_leaving=count - listed,
-            deleted_items=deleted_items[:gone],
-            unlisted_gone=len(deleted_items[gone:]),
-            unlisted_picks=len(this_week_items) - len(shown_picks),
+            new_items=new_items,
             this_week_items=shown_picks,
+            unlisted_picks=len(this_week_items) - len(shown_picks),
+            coming_items=coming_items[:coming],
+            evicted_items=evicted_items[:gone],
+            unlisted_evicted=len(evicted_items[gone:]),
             **context,
         )
 
-    every = max(len(this_week_items), len(deleted_items))
-    for pictured, others in ((count, every), (12, every), (6, every), (6, 3), (6, 0)):
-        html = render(min(pictured, count), count, others, others)
+    every = max(len(this_week_items), len(evicted_items), len(coming_items))
+    html = ""
+    for picks, coming, gone in (
+        (every, every, every),
+        (3, every, every),
+        (0, every, every),
+        (0, 0, every),
+        (0, 0, 12),
+        (0, 0, 6),
+        (0, 0, 3),
+        (0, 0, 0),
+    ):
+        html = render(picks, coming, gone)
         if _fits(html):
-            return html, scheduled_items
-    low, high = 0, count
-    while low < high:
-        middle = (low + high + 1) // 2
-        if _fits(render(0, middle, 0, 0)):
-            low = middle
-        else:
-            high = middle - 1
-    return render(0, low, 0, 0), soonest[:low]
+            break
+    return html
 
 
-def _build_subject(scheduled_items: list[ScheduledNewsletterItem], dry_run: bool) -> str:
-    if not scheduled_items:
-        return "[DRY RUN] Mediaman Weekly Report" if dry_run else "Mediaman Weekly Report"
-    total_size_bytes = sum(i["file_size_bytes"] for i in scheduled_items)
-    # Each unit hands over to the next once its rounded value would read 1024.
-    if total_size_bytes <= 0:
-        size_str = ""
-    elif round(total_size_bytes / 1024) < 1024:
-        size_str = f"{max(1, round(total_size_bytes / 1024))} KB"
-    elif round(total_size_bytes / (1 << 20)) < 1024:
-        size_str = f"{total_size_bytes / (1 << 20):.0f} MB"
-    elif float(f"{total_size_bytes / (1 << 30):.1f}") < 1024:
-        size_str = f"{total_size_bytes / (1 << 30):.1f} GB"
+def _build_subject(new_items: list[NewTitleItem], more_new: int, trial: bool) -> str:
+    """Names what is new: the first title, then how many more; the plain name when nothing is."""
+    if not new_items:
+        subject = "This week on mediaman"
     else:
-        size_str = f"{total_size_bytes / (1 << 40):.1f} TB"
-    subject = (
-        f"Mediaman Weekly Report — {len(scheduled_items)} item"
-        f"{'s' if len(scheduled_items) != 1 else ''} scheduled"
-    )
-    if size_str:
-        subject += f" · {size_str} to reclaim"
-    return f"[DRY RUN] {subject}" if dry_run else subject
+        rest = len(new_items) + more_new - 1
+        subject = f"New this week: {new_items[0]['title']}" + (f" and {rest} more" if rest else "")
+    return f"[Trial run] {subject}" if trial else subject

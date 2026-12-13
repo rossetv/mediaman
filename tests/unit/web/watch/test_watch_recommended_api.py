@@ -328,7 +328,7 @@ class TestCards:
             "Elsewhere": (False, None),
         }
 
-    def test_a_pick_the_library_holds_says_when_it_leaves(self, viewer, conn):
+    def test_a_pick_the_library_holds_says_nothing_of_leaving(self, viewer, conn):
         for key in ("42", "43"):
             insert_media_item(conn, id=key, plex_rating_key=key, title=f"Film {key}")
             conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (int(key), key))
@@ -338,10 +338,8 @@ class TestCards:
 
         items = {i["title"]: i for i in _get(viewer)["items"]}
 
-        assert {t: (i["leaving_days"], i["keep_id"]) for t, i in items.items()} == {
-            "Film 42": (3, "42"),
-            "Film 43": (None, None),
-        }
+        assert set(items) == {"Film 42", "Film 43"}
+        assert not any({"leaving_days", "keep_id"} & i.keys() for i in items.values())
 
     def test_a_remake_pick_is_not_the_older_library_title_it_shares_a_name_with(
         self, viewer, conn, arr

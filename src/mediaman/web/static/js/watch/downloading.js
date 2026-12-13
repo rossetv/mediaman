@@ -25,6 +25,8 @@
     finding_copy: ['is-looking'],
     ready: ['is-ready']
   };
+  // Waiting for room, or having it made, is told in amber with no bar, as a stuck one is.
+  var SPACE = ['is-looking', 'is-stuck'];
   var FLY_MS = 520;
   var AT_START_PX = 2;
   var REST_MS = 600; // a swipe goes on after the finger has gone
@@ -88,8 +90,10 @@
   }
 
   /* What comes of a download that needs attention: that mediaman mends it, said on its line, else
-     where an admin fixes it; a viewer is told only that it waits for one. */
+     where an admin fixes it; a viewer is told only that it waits for one. One that waits for
+     room tells an admin how much, on which disk. */
   function hintOf(item) {
+    if (item.space) return item.attention_hint || '';
     if (item.state !== 'needs_attention' || item.fixing) return '';
     return item.retrying ? 'mediaman will look for another copy' : item.attention_hint || 'Won’t finish until an admin sorts it out';
   }
@@ -166,7 +170,7 @@
   function paint(node, item, lost) {
     var link = node.querySelector('.dw__link');
     toArray(link.querySelectorAll('img')).forEach(function (img) { setPicture(img, item); });
-    var on = item.state === 'ready' && !playable(item) ? [] : STATES[item.state] || [];
+    var on = item.space ? SPACE : item.state === 'ready' && !playable(item) ? [] : STATES[item.state] || [];
     ['is-queued', 'is-looking', 'is-stuck', 'is-ready'].forEach(function (name) {
       node.classList.toggle(name, on.indexOf(name) >= 0);
     });

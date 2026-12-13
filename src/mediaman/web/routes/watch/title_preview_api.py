@@ -16,7 +16,6 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc
 from mediaman.core.title_path import title_path
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
@@ -52,11 +51,10 @@ from mediaman.web.routes.watch.catalog_api import (
     _payload,
     _title_of_fields,
     _tmdb_client,
-    fill_show_leaving,
+    fill_evicted,
 )
 from mediaman.web.routes.watch.pages import (
     _primary_episode,
-    leaving_info,
     open_plex,
     play_href,
     progress_fields,
@@ -86,9 +84,9 @@ _FIELDS = (
     "reason",
     "why",
     "play",
-    "leaving",
-    "leaving_seasons",
-    "keep_allowed",
+    "evicted",
+    "evicted_seasons",
+    "download_again",
     "seasons",
     "download",
 )
@@ -158,7 +156,16 @@ def _library_title(
     out.update(in_library=True, library_ref=ref, title=listed.title)
     if show:
         out["season_count"] = show.season_count or None
-    _leaving(out, conn, libraries, kind, key, is_admin)
+        fill_evicted(
+            out,
+            conn,
+            libraries,
+            None,
+            kind="tv",
+            tmdb_id=show.tmdb_id,
+            tvdb_id=show.tvdb_id,
+            admin=is_admin,
+        )
 
     known = False
     tmdb_id = _tmdb_id(request, conn, client, libraries, ref, listed) if client else None
@@ -175,23 +182,6 @@ def _library_title(
     elif not _show_resume(out, conn, username, key) or not known:
         _show_from_plex(out, request, conn, username, libraries, key, ask)
     return out
-
-
-def _leaving(
-    out: dict[str, Any],
-    conn: sqlite3.Connection,
-    libraries: list[str],
-    kind: str,
-    key: str,
-    is_admin: bool,
-) -> None:
-    if kind == "show":
-        fill_show_leaving(out, conn, libraries, key, is_admin)
-        return
-    now = now_utc()
-    pending = lib.pending_deletion(conn, libraries, key)
-    out["leaving"] = leaving_info(pending, now)
-    out["keep_allowed"] = is_admin or pending is not None
 
 
 def _tmdb_id(

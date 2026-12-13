@@ -1,46 +1,20 @@
 """Tests for mediaman.scanner._eligibility.
 
-Covers: is_old_enough and is_inactive.
+Covers: is_inactive.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-# rationale: is_old_enough and is_inactive are internal scanner helpers not
-# re-exported via scanner/__init__.py; they encapsulate deletion-eligibility
-# logic (time-based and watch-history thresholds) that is critical enough to
-# test directly rather than only through the full scan pipeline.
-from mediaman.scanner._eligibility import is_inactive, is_old_enough
+# rationale: is_inactive is an internal scanner helper not re-exported via
+# scanner/__init__.py; the watch-history threshold it applies is critical
+# enough to test directly rather than only through its callers.
+from mediaman.scanner._eligibility import is_inactive
 
 
 def _now():
     return datetime.now(UTC)
-
-
-class TestCheckAge:
-    def test_old_enough_returns_true(self):
-        added = _now() - timedelta(days=31)
-        assert is_old_enough(added, min_age_days=30) is True
-
-    def test_exactly_at_threshold_returns_true(self):
-        # days >= min_age_days — boundary is inclusive.
-        added = _now() - timedelta(days=30, hours=1)
-        assert is_old_enough(added, min_age_days=30) is True
-
-    def test_too_new_returns_false(self):
-        added = _now() - timedelta(days=5)
-        assert is_old_enough(added, min_age_days=30) is False
-
-    def test_naive_datetime_treated_as_utc(self):
-        # Naive datetimes must not raise; treated as UTC.
-        added = datetime.now().replace(tzinfo=None) - timedelta(days=60)
-        assert added.tzinfo is None
-        assert is_old_enough(added, min_age_days=30) is True
-
-    def test_zero_min_age_always_eligible(self):
-        added = _now()  # Just added this instant.
-        assert is_old_enough(added, min_age_days=0) is True
 
 
 class TestCheckInactivity:
@@ -81,8 +55,7 @@ class TestCheckInactivity:
         """A watch_history list whose every entry has
         ``viewed_at=None`` used to crash with ``ValueError`` from
         ``max([])``. The function must instead return False (treat as
-        recently watched / fail safe) so we never schedule deletion off
-        an unusable history.
+        recently watched / fail safe).
         """
         history = [{"viewed_at": None}, {"viewed_at": None}]
         # Must not raise.

@@ -138,11 +138,13 @@
   /* What a viewer is told when the server could not add a title: never which service it was, and a
      try again only where one could work. Null for an admin, who is told the reason, and for any answer
      that is not the server's failing. */
-  function viewerRefusal(err) {
+  function isAdmin() {
     var node = document.getElementById('watch-page-data');
-    var admin = false;
-    try { admin = !!(node && JSON.parse(node.textContent).is_admin); } catch (e) { admin = false; }
-    if (admin || !err || !(err.status >= 500)) return null;
+    try { return !!(node && JSON.parse(node.textContent).is_admin); } catch (e) { return false; }
+  }
+
+  function viewerRefusal(err) {
+    if (isAdmin() || !err || !(err.status >= 500)) return null;
     return err.data && err.data.retry === false ? 'It can’t be added right now.' : 'Try again later.';
   }
 
@@ -749,8 +751,317 @@
     return (list.length === 1 || (runs.length === 1 && runs[0][0] === runs[0][1]) ? 'Season ' : 'Seasons ') + said;
   }
 
+  /* ── Evicted, and the way back ──
+     The markup of _watch_card.html's again_button. One set of words on every card: Download again,
+     Queued (at once, on the press), Downloading N% (the button filling), Ready, then Play. The
+     picture's colour rises from the foot as it downloads (--got); its Evicted mark stays until Ready.
+     Where each title has got is kept here, by its request, so a card drawn again takes it up. */
+
+  var FOLLOW_MS = 3000; // how often the titles on their way back are asked after
+  var FOLLOW_IDLE_MS = 15000; // and once the last was asked for longer ago than FOLLOW_FAST_MS
+  var FOLLOW_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
+  var PLAY_MS = 1300; // Ready stands this long before the button becomes Play
+  var FOLLOW_STOP_MS = 60 * 60 * 1000; // a title unchanged this long is no longer asked after, until the page is seen or touched
+  // arriving: Radarr or Sonarr has the file and the library is yet to hold it.
+  var STEPS = ['evicted', 'queued', 'downloading', 'arriving', 'ready', 'play'];
+  var READY = STEPS.indexOf('ready');
+  var ways = Object.create(null); // where each title asked for again has got, by againKey()
+  var following = null;
+  var askedAt = 0;
+
+  function againKey(req) {
+    var b = (req && req.body) || {};
+    return (b.media_type === 'tv' ? 'tv:' : 'movie:') + b.tmdb_id + (b.monitored_seasons ? ':' + b.monitored_seasons.join(',') : '');
+  }
+
+  function requestOf(button) {
+    try { return JSON.parse(button.getAttribute('data-watch-again')); } catch (e) { return null; }
+  }
+
+  function againButtons(key) {
+    return toArray(document.querySelectorAll('[data-watch-again]')).filter(function (b) { return againKey(requestOf(b)) === key; });
+  }
+
+  /* The button's words, as its step says them. */
+  function againWords(step, pct) {
+    var say = el('span', 'watch-again__say');
+    var look = { evicted: 'i-download', queued: 'i-clock', arriving: 'i-clock', ready: 'i-check', play: 'i-play' }[step];
+    if (look) say.appendChild(window.MM.dom.icon(look));
+    if (step === 'downloading') {
+      say.appendChild(document.createTextNode('Downloading '));
+      say.appendChild(el('span', 'watch-again__pct', pct + '%'));
+    } else {
+      say.appendChild(el('span', '', { evicted: 'Download again', queued: 'Queued', arriving: 'Almost ready', ready: 'Ready', play: 'Play', gone: 'Unavailable' }[step]));
+    }
+    return say;
+  }
+
+  /* The old words fade up and out where they stood while the new ones rise in. */
+  function sayAgain(button, step, pct, now) {
+    var old = button.querySelector('.watch-again__say:not(.is-ghost)');
+    if (old && step === 'downloading' && button.getAttribute('data-again-step') === 'downloading') {
+      var figure = old.querySelector('.watch-again__pct');
+      if (figure) { figure.textContent = pct + '%'; return; }
+    }
+    var fresh = againWords(step, pct);
+    if (!old) { button.appendChild(fresh); return; }
+    old.replaceWith(fresh);
+    if (now || reduceMotion() || !fresh.animate) return;
+    var ms = tokenMs('--dur', 200);
+    var ease = token('--ease-out', 'ease-out');
+    old.classList.add('is-ghost');
+    old.setAttribute('aria-hidden', 'true');
+    button.appendChild(old);
+    fresh.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: ms, delay: ms * 0.3, easing: ease, fill: 'backwards' });
+    old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], { duration: ms * 0.8, easing: ease, fill: 'forwards' })
+      .onfinish = function () { old.remove(); };
+  }
+
+  /* Draw *button*, and the card it is on, at *step*; *now*: at once, as a card is drawn. */
+  function paintAgain(button, step, pct, now) {
+    var name = button.getAttribute('data-again-title') || '';
+    var was = button.getAttribute('data-again-step');
+    if (was === step && (step !== 'downloading' || button.getAttribute('data-again-pct') === String(pct)) && !now) return;
+    sayAgain(button, step, pct, now || was === null);
+    STEPS.forEach(function (s) { button.classList.toggle('is-' + s, s === step && s !== 'evicted'); });
+    // Almost ready looks as a download that is whole.
+    if (step === 'arriving') button.classList.add('is-downloading');
+    button.setAttribute('data-again-step', step);
+    if (step === 'downloading') {
+      button.setAttribute('data-again-pct', String(pct));
+      button.style.setProperty('--got', pct / 100);
+    } else if (step === 'arriving') {
+      button.removeAttribute('data-again-pct');
+      button.style.setProperty('--got', 1);
+    } else {
+      button.removeAttribute('data-again-pct');
+      button.style.removeProperty('--got');
+    }
+    if (step === 'evicted' || step === 'play') button.removeAttribute('aria-disabled');
+    else button.setAttribute('aria-disabled', 'true');
+    button.setAttribute('aria-label', step === 'evicted' ? 'Download ' + name + ' again' : step === 'play' ? 'Play ' + name
+      : name + ': ' + (step === 'downloading' ? 'Downloading ' + pct + '%' : step === 'queued' ? 'Queued' : step === 'arriving' ? 'Almost ready' : step === 'gone' ? 'Unavailable' : 'Ready'));
+    var card = button.closest('.watch-card');
+    if (!card) return;
+    var art = card.querySelector('.watch-art');
+    var got = step === 'downloading' ? pct / 100 : step === 'arriving' ? 0.99 : STEPS.indexOf(step) >= READY ? 1 : 0;
+    if (art) {
+      art.classList.toggle('is-settling', step === 'ready' && !now);
+      art.classList.toggle('is-back', got >= 1);
+      art.style.setProperty('--got', got);
+    }
+    if (got < 1) return;
+    toArray(card.querySelectorAll('.watch-badge--evicted')).forEach(function (badge) {
+      if (now || reduceMotion() || !badge.animate) { badge.remove(); return; }
+      badge.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px) scale(.94)' }],
+        { duration: tokenMs('--dur', 200) + 60, easing: token('--ease-out', 'ease-out'), fill: 'forwards' }).onfinish = function () { badge.remove(); };
+    });
+    var sub = card.querySelector('.watch-card__sub');
+    if (sub && card.closest('.watch-all') && sub.textContent !== 'Arrived just now') sub.textContent = 'Arrived just now';
+  }
+
+  function paintWay(key, now) {
+    var way = ways[key];
+    againButtons(key).forEach(function (b) { paintAgain(b, way ? way.step : 'evicted', way ? way.pct : null, now); });
+  }
+
+  /* Move a title on to *step*, never back. */
+  function stepTo(key, step, pct) {
+    var way = ways[key];
+    if (!way || STEPS.indexOf(step) < STEPS.indexOf(way.step) || (step === way.step && pct === way.pct)) return;
+    way.step = step;
+    way.changed = Date.now();
+    way.pct = step === 'downloading' ? Math.max(1, Math.min(100, pct || 1)) : null;
+    paintWay(key, false);
+    if (step !== 'ready') return;
+    toast(way.title + ' is ready to watch.', { variant: 'success' });
+    setTimeout(function () { stepTo(key, 'play'); }, PLAY_MS);
+  }
+
+  /* Of the downloads, the one of the title asked for by *req*: a film by its TMDB id, a show by its name. */
+  function downloadOf(downloads, req) {
+    var b = req.body || {};
+    return downloads.filter(function (d) {
+      if (b.media_type !== 'tv') return d.tmdb_id === b.tmdb_id || d.title_ref === 'tmdb-movie-' + b.tmdb_id;
+      return d.title_ref === 'tmdb-tv-' + b.tmdb_id || ((d.media_type === 'series' || d.media_type === 'tv') && d.title === b.title);
+    })[0];
+  }
+
+  /* The address that asks the server after the titles of *reqs* at once, by their TMDB ids. */
+  function againUrl(reqs) {
+    var ids = { movie: [], show: [], tvdb: [] };
+    reqs.forEach(function (req) {
+      var b = req.body || {};
+      var list = ids[b.media_type === 'tv' ? 'show' : 'movie'];
+      if (b.tmdb_id && list.indexOf(b.tmdb_id) < 0) list.push(b.tmdb_id);
+      // A season is evicted under the show's TVDB id where Sonarr's cache cannot name it from the TMDB one.
+      if (b.media_type === 'tv' && req.tvdb_id && ids.tvdb.indexOf(req.tvdb_id) < 0) ids.tvdb.push(req.tvdb_id);
+    });
+    return '/api/watch/again?' + Object.keys(ids).filter(function (k) { return ids[k].length; })
+      .map(function (k) { return k + '=' + ids[k].join(','); }).join('&');
+  }
+
+  /* Of the evicted films and seasons the server named, those of the title asked for by *req*:
+     a film by its TMDB id, a show's seasons by its TMDB id and the seasons asked for. */
+  function stillEvicted(titles, req) {
+    var b = req.body || {};
+    var tv = b.media_type === 'tv';
+    return titles.filter(function (t) {
+      var ofShow = t.tmdb_id === b.tmdb_id || (tv && req.tvdb_id && t.tvdb_id === req.tvdb_id);
+      if (!ofShow || (t.season === null || t.season === undefined) === tv) return false;
+      return !tv || !b.monitored_seasons || b.monitored_seasons.indexOf(t.season) >= 0;
+    });
+  }
+
+  function followed() {
+    return Object.keys(ways).filter(function (k) { return ways[k].asked && STEPS.indexOf(ways[k].step) < READY; });
+  }
+
+  /* Ask where each title asked for has got: the server names those still evicted with each one's
+     step, so one it no longer names is back, and one an admin has deleted since as gone; the
+     downloads say how far one has come where the step does not. Of a show, the season least far
+     on speaks for it. */
+  function follow() {
+    following = null;
+    var keys = followed();
+    if (!keys.length) return;
+    askedAt = Date.now();
+    var downloads = window.MM.api.get('/api/downloads').then(function (d) { return [d.hero].concat(d.queue || []).filter(Boolean); }, function () { return []; });
+    var asked = window.MM.api.get(againUrl(keys.map(function (k) { return ways[k].request; })));
+    Promise.all([asked, downloads]).then(function (got) {
+      keys.forEach(function (k) {
+        var req = ways[k].request;
+        var named = stillEvicted(got[0].titles || [], req);
+        var left = named.filter(function (t) { return t.step !== 'gone'; });
+        // Deleted since, it is not coming back: an admin may press again; anyone else is told it is gone.
+        if (!left.length && named.length) {
+          if (isAdmin()) delete ways[k];
+          else ways[k] = { step: 'gone', pct: null, title: ways[k].title, asked: false, request: req, since: ways[k].since, changed: Date.now() };
+          paintWay(k, false);
+          return;
+        }
+        // A show Sonarr's cache could not name is not known to be back, only not named.
+        if (!left.length && (got[0].unresolved || []).indexOf((req.body || {}).tmdb_id) >= 0 && (req.body || {}).media_type === 'tv') return;
+        if (!left.length) { stepTo(k, 'ready'); return; }
+        var slowest = left.reduce(function (a, t) {
+          var by = STEPS.indexOf(t.step) - STEPS.indexOf(a.step);
+          return by < 0 || (by === 0 && (t.pct || 0) < (a.pct || 0)) ? t : a;
+        });
+        var d = downloadOf(got[1], req);
+        if (slowest.step === 'downloading' || slowest.step === 'arriving') stepTo(k, slowest.step, slowest.pct);
+        else if (d && d.state === 'downloading' && d.progress >= 1) stepTo(k, 'downloading', Math.round(d.progress));
+      });
+    }, function () {}).then(followLater);
+  }
+
+  function followLater() {
+    if (following || document.hidden) return;
+    var now = Date.now();
+    // Nothing has changed for an hour: not asked after again until the page is seen or touched.
+    if (!followed().some(function (k) { return now - ways[k].changed < FOLLOW_STOP_MS; })) return;
+    var fast = followed().some(function (k) { return now - ways[k].since < FOLLOW_FAST_MS; });
+    following = setTimeout(follow, fast ? FOLLOW_MS : FOLLOW_IDLE_MS);
+  }
+
+  // Not asked after while the page is hidden; shown again, asked after at once.
+  document.addEventListener('visibilitychange', function () {
+    clearTimeout(following);
+    following = null;
+    if (!document.hidden) follow();
+  });
+
+  function touched() {
+    if (!following && Date.now() - askedAt > FOLLOW_IDLE_MS) follow();
+  }
+  document.addEventListener('pointerdown', touched, { passive: true });
+  document.addEventListener('keydown', touched, { passive: true });
+
+  function askAgain(button) {
+    var req = requestOf(button);
+    var key = againKey(req);
+    var way = ways[key];
+    if (way && way.step === 'play') {
+      var link = button.closest('.watch-card').querySelector('.watch-card__link');
+      if (link) link.click();
+      return;
+    }
+    if (way || !req || !safePath(req.url)) return;
+    var name = button.getAttribute('data-again-title') || '';
+    ways[key] = { step: 'queued', pct: null, title: name, asked: false, request: req, since: Date.now(), changed: Date.now() };
+    paintWay(key, false);
+    toast(name + ' is queued to download again. You’ll get an email when it’s ready.', { variant: 'success' });
+    window.MM.api.post(req.url, req.body).then(function () {
+      ways[key].asked = true;
+      followLater();
+    }, function (err) {
+      delete ways[key];
+      paintWay(key, false);
+      if (window.UIFeedback) window.UIFeedback.error(window.MM.api.messageOf(err, 'Couldn’t download ' + name + ' again. Try again.'));
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var button = e.target.closest && e.target.closest('[data-watch-again]');
+    if (!button) return;
+    e.preventDefault();
+    askAgain(button);
+  });
+
+  /* Take up where a card the server drew says its title has got. */
+  function adoptAgain(button) {
+    var key = againKey(requestOf(button));
+    var step = button.getAttribute('data-again-step');
+    if (!ways[key] && STEPS.indexOf(step) > 0) {
+      ways[key] = { step: step, pct: Number(button.getAttribute('data-again-pct')) || null, title: button.getAttribute('data-again-title') || '', asked: true, request: requestOf(button), since: Date.now(), changed: Date.now() };
+      if (step === 'ready') setTimeout(function () { stepTo(key, 'play'); }, PLAY_MS);
+      else followLater();
+    }
+    if (ways[key]) paintAgain(button, ways[key].step, ways[key].pct, true);
+  }
+
+  /* Mark *card*, built for the evicted title *item*: its picture drained, the Evicted mark, and
+     Download again where it can be asked for. */
+  function evicted(card, item) {
+    var e = item.evicted;
+    var poster = card.querySelector('.watch-card__poster');
+    card.classList.add('watch-card--evicted');
+    poster.classList.add('watch-art');
+    poster.style.setProperty('--got', 0);
+    var img = poster.querySelector('img');
+    if (img) {
+      var fill = img.cloneNode(false);
+      fill.classList.add('watch-art__fill');
+      fill.setAttribute('aria-hidden', 'true');
+      img.after(fill);
+    }
+    var badge = el('span', 'watch-badge watch-badge--state watch-badge--evicted');
+    badge.appendChild(window.MM.dom.icon('i-eject'));
+    badge.appendChild(document.createTextNode('Evicted'));
+    poster.appendChild(badge);
+    if (!e.request) return card;
+    var button = el('button', 'watch-again');
+    button.type = 'button';
+    button.setAttribute('data-watch-again', JSON.stringify(e.request));
+    button.setAttribute('data-again-title', item.title || '');
+    if (e.step !== 'evicted') button.setAttribute('data-again-step', e.step);
+    if (e.pct) button.setAttribute('data-again-pct', String(e.pct));
+    var filler = el('i', 'watch-again__fill');
+    filler.setAttribute('aria-hidden', 'true');
+    button.appendChild(filler);
+    card.appendChild(button);
+    var key = againKey(e.request);
+    if (!ways[key] && e.step !== 'evicted') adoptAgain(button);
+    else paintAgain(button, ways[key] ? ways[key].step : 'evicted', ways[key] ? ways[key].pct : null, true);
+    return card;
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { toArray(document.querySelectorAll('[data-watch-again]')).forEach(adoptAgain); });
+  } else toArray(document.querySelectorAll('[data-watch-again]')).forEach(adoptAgain);
+
   window.MMWatch = window.MMWatch || {};
   window.MMWatch.core = {
+    evicted: evicted,
     seasonsText: seasonsText,
     sheetPull: sheetPull,
     markOf: markOf,

@@ -600,3 +600,9 @@ class TestSeasonNumberOnEntries:
         episodes = cards[0].get("episodes") or []
         assert len(episodes) == 1
         assert episodes[0]["season_number"] == 0
+
+
+def test_the_shows_folder_in_sonarr_is_on_its_card():
+    series = {**_series_payload(), "path": "/media/tv/Breaking Bad"}
+    card = fetch_sonarr_queue(_client(queue=[_queue_ep(series=series)]))[0]
+    assert card["title_folder"] == "/media/tv/Breaking Bad"

@@ -388,6 +388,106 @@ def test_a_big_disk_with_a_small_share_but_plenty_of_room_is_not_low(conn, arrs)
     assert self_care.searches_paused(conn) == set()
 
 
+def test_a_folder_is_low_by_what_is_available_not_by_what_is_free(conn, arrs, monkeypatch):
+    sonarr, radarr = arrs
+    sonarr.roots = [{"path": "/tv", "freeSpace": 400 * GB}]
+    sonarr.disks = [{"path": "/", "freeSpace": 400 * GB, "totalSpace": 1000 * GB}]
+    radarr.roots = [{"path": "/films", "freeSpace": 2 * GB}]
+    radarr.disks = [{"path": "/", "freeSpace": 2 * GB, "totalSpace": 1000 * GB}]
+    available = {"/tv": 3 * GB, "/films": 300 * GB}
+    monkeypatch.setattr(self_care, "available_on", lambda _c, _k, paths, **kw: available[paths[0]])
+
+    said = run(conn, NOON)
+
+    assert "Your TV folder has 3.0 GB left; new episodes will stop importing soon." in said
+    assert not any("film folder" in line for line in said)
+    assert self_care.searches_paused(conn) == {"sonarr"}
+
+
+def test_a_folder_on_no_library_disk_is_judged_by_the_free_space_the_service_reports(
+    conn, arrs, monkeypatch
+):
+    sonarr, _ = arrs
+    sonarr.roots = [{"path": "/tv", "freeSpace": 2 * GB}]
+    monkeypatch.setattr(self_care, "available_on", lambda *a, **k: None)
+
+    assert run(conn, NOON) == [
+        "Your TV folder has 2.0 GB left; new episodes will stop importing soon.",
+        "mediaman holds its own searches in Sonarr until there is more room.",
+    ]
+
+
+def _evicting_onto(conn, monkeypatch, *disks):
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('eviction_mode', '\"on\"', 'x')"
+    )
+    monkeypatch.setattr(self_care, "library_disks", lambda _conn: list(disks))
+
+
+def _tv_disk(*, trusted=True):
+    from mediaman.services.eviction.disks import LibraryDisk
+
+    return LibraryDisk("/media/tv", ("2",), ("/media/tv",), 4000 * GB, 0, trusted)
+
+
+def _held_for_space() -> dict:
+    record = _blocked(message="Not enough free space")
+    record["series"]["path"] = "/tv/Show"
+    return record
+
+
+def test_an_import_held_for_lack_of_space_is_not_told_nor_scanned_again(conn, arrs, monkeypatch):
+    _evicting_onto(conn, monkeypatch, _tv_disk())
+    sonarr, _ = arrs
+    sonarr.queue = [_held_for_space()]
+    assert run(conn, NOON) == []
+    assert run(conn, NOON + timedelta(hours=2)) == []
+    sonarr.queue = [_cleared()]
+    run(conn, NOON + timedelta(hours=3))
+    assert sonarr.sent == []
+
+
+def test_an_import_held_for_lack_of_space_on_a_disk_eviction_does_not_manage_is_told(
+    conn, arrs, monkeypatch
+):
+    # A library with no folder set is never evicted, so nothing makes room on its disk.
+    from mediaman.services.eviction.disks import LibraryDisk
+
+    films = LibraryDisk("/media/films", ("1",), ("/media/films",), 9000 * GB, 0, True)
+    _evicting_onto(conn, monkeypatch, films)
+    sonarr, _ = arrs
+    sonarr.queue = [_held_for_space()]
+    sonarr.disks = [{"path": "/tv", "freeSpace": 0, "totalSpace": 4000 * GB}]
+    assert run(conn, NOON) == []
+    assert run(conn, NOON + timedelta(hours=1)) == [
+        "Sonarr can’t move Show into your library: the disk is full."
+    ]
+
+
+def test_an_import_held_on_an_untrusted_library_disk_is_told(conn, arrs, monkeypatch):
+    _evicting_onto(conn, monkeypatch, _tv_disk(trusted=False))
+    sonarr, _ = arrs
+    sonarr.queue = [_held_for_space()]
+    run(conn, NOON)
+    assert run(conn, NOON + timedelta(hours=1)) == [
+        "Sonarr can’t move Show into your library: the disk is full."
+    ]
+
+
+@pytest.mark.parametrize("mode", ["trial", "off"])
+def test_an_import_held_for_lack_of_space_is_told_where_nothing_makes_room(conn, arrs, mode):
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('eviction_mode', ?, 'x')",
+        (f'"{mode}"',),
+    )
+    sonarr, _ = arrs
+    sonarr.queue = [_blocked(message="Not enough free space")]
+    assert run(conn, NOON) == []
+    assert run(conn, NOON + timedelta(hours=1)) == [
+        "Sonarr can’t move Show into your library: the disk is full."
+    ]
+
+
 def test_a_folder_is_not_measured_against_a_disk_whose_path_only_starts_the_same(conn, arrs):
     sonarr, _ = arrs
     sonarr.roots = [{"path": "/data2/tv", "freeSpace": 20 * GB}]

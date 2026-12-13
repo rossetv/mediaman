@@ -349,12 +349,6 @@ def test_a_dialog_over_the_search_sheet_takes_the_preview_and_its_menu_out_of_re
     assert _run("menuUnderSheet")["underDialog"] == [True, True]
 
 
-def test_the_keep_menu_from_a_preview_over_the_search_sheet_is_marked_to_stand_over_it() -> None:
-    out = _run("keepMenuOverSearch")
-    assert out["over"] == [True, True]
-    assert out["page"] == [True, False]
-
-
 def test_a_previews_menu_opens_scrolled_to_its_first_item() -> None:
     assert _run("menuOpensAtTop") == [True, 0, True]
 
@@ -398,10 +392,6 @@ def test_focus_left_in_a_preview_or_its_menu_goes_to_the_card_as_it_closes() -> 
 
 def test_a_preview_that_closes_leaves_a_focus_that_was_elsewhere() -> None:
     assert _run("focusElsewhere") == "watch-search"
-
-
-def test_a_title_kept_from_its_preview_leaves_the_focus_for_keep_to_place() -> None:
-    assert _run("keptFromMenu") == [None, True]
 
 
 def test_a_preview_whose_card_goes_fades_where_it_stands_with_its_trailer() -> None:
@@ -485,65 +475,10 @@ def test_a_card_a_view_puts_under_a_mouse_at_rest_opens_nothing_until_it_moves()
     }
 
 
-def test_a_title_past_its_date_leaves_any_day() -> None:
-    assert _run("pastDate") == ["Leaving any day", "Season 3 leaves any day"]
-
-
-def test_keep_acts_on_the_season_its_card_shows_and_names_it() -> None:
-    out = _run("seasonsLeaving")
-    season_2 = [
-        "202",
-        "Keep The Long Coast, Season 2",
-        "Keep Season 2",
-        "Season 2 leaves in 9 days",
-    ]
-    season_3 = [
-        "203",
-        "Keep The Long Coast, Season 3",
-        "Keep Season 3",
-        "Season 3 leaves in 3 days",
-    ]
-    assert out["season2"] == season_2
-    assert out["season3"] == season_3
-    # An episode's card shows its season; a whole show's, what leaves first.
-    assert out["going"] == season_2
-    assert out["wholeShow"] == season_3
-    assert out["gets"] == ["show-2"]
-
-
 def test_a_card_of_a_season_that_is_not_leaving_offers_no_keep_of_another() -> None:
     out = _run("seasonsLeaving")
     assert out["onAnother"] == [None, None, None, None]
     assert out["keptSeason"] == [None, None, None, None]
-
-
-def test_a_season_on_a_card_as_leaving_can_be_kept_whatever_an_older_reply_says() -> None:
-    assert _run("leavingSince") == "202"
-
-
-def test_keeping_one_season_from_its_preview_keeps_that_one_and_says_which() -> None:
-    assert _run("keptSeasonToast") == {
-        "posts": [["/api/watch/keep", {"media_item_id": "202", "days": 30}]],
-        "toasts": ["Kept The Long Coast, Season 2 for 30 days."],
-        "cards": [False, True],
-        "asked": 2,
-    }
-
-
-def test_a_keep_or_undo_made_anywhere_is_in_the_next_preview_and_the_open_one() -> None:
-    title = "The Long Coast"
-    first = [title, "Season 3 leaves in 3 days", "203"]
-    second = [title, "Season 2 leaves in 9 days", "202"]
-    nothing = [title, None, None]
-    assert _run("keptElsewhere") == {
-        "kept": second,
-        "undone": first,
-        "openAtOnce": nothing,
-        "openThen": [*second, 1],
-        "onItsWay": second,
-        "other": ["Fieldwork", 2, "true"],
-        "admin": nothing,
-    }
 
 
 def test_a_preview_stays_under_the_header_of_an_open_grid() -> None:
@@ -571,22 +506,8 @@ def test_a_card_pressed_still_hands_its_preview_over_when_the_page_is_told_first
     assert _run("pressedThenTold") is True
 
 
-def test_what_the_storage_panel_schedules_or_clears_is_in_the_next_preview_and_the_open_one() -> (
-    None
-):
-    leaving = ["Season 3 leaves in 3 days", True]
-    assert _run("scheduled") == {"before": leaving, "cleared": [None, False], "open": leaving}
-
-
 def test_an_admin_action_asks_the_open_previews_title_again_only_once_done() -> None:
     assert _run("adminNotDone") == [1, 2]
-
-
-def test_a_keep_leaves_the_one_request_to_the_card_the_mouse_has_moved_on_to() -> None:
-    assert _run("keptWhileArmed") == {
-        "open": [None, ["movie-1"]],
-        "then": ["Orbit", ["movie-1", "movie-2"]],
-    }
 
 
 def test_a_mark_is_in_the_open_preview_and_in_a_reply_on_its_way() -> None:

@@ -233,6 +233,8 @@ class ArrCard(BaseArrCard, total=False):
     download_id: str
     # The folder a film's download is in, as Radarr sees it.
     output_path: str
+    # The film's or show's own folder in Radarr or Sonarr, where its imports land.
+    title_folder: str
     # Of a film's queue entry: whether the film has a file already, which the download would replace.
     has_file: bool
     is_upcoming: bool

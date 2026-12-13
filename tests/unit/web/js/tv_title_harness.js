@@ -83,66 +83,6 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
-  // A show whose second season, on screen, and first are leaving: Keep and its note are of the one
-  // on screen; a second press while the first is asked sends nothing more. The third leaves not.
-  async keepSeason() {
-    const shown = SHOW({
-      keep_allowed: true, seasons: [SEASON(1, false), SEASON(2, true), SEASON(3, false)],
-      leaving_seasons: [{ season: 1, days: 5, keep_id: 'k1' }, { season: 2, days: 2, keep_id: 'k2' }],
-    });
-    const t = await titled('show-5', {
-      'app/title/show-5': shown,
-      'app/title/show-5/season/1': { ok: true, episodes: [EPISODE(1)] },
-      'app/title/show-5/season/3': { ok: true, episodes: [EPISODE(1)] },
-      'app/keep': [200, { ok: true, undo: true }, null, 3000],
-      'app/unkeep': [200, { ok: true }, null, 3000],
-    });
-    const out = { before: { note: t.note(), buttons: t.labels() } };
-    for (let i = 0; i < 2; i++) {
-      t.hit('Keep season 2');
-      await t.step(400);
-      t.hit('30 days', '.tvx-btn');
-      await t.step(400);
-    }
-    await t.step(3000);
-    out.kept = { note: t.note(), buttons: t.labels(), said: t.toast(), focus: t.focus() };
-    t.hit('Season 3', '.tvt-tab');
-    await t.step(50);
-    out.third = { note: t.note(), buttons: t.labels() };
-    t.hit('Season 1', '.tvt-tab');
-    await t.step(50);
-    out.other = { note: t.note(), buttons: t.labels() };
-    t.hit('Undo keep');
-    t.hit('Undo keep');
-    await t.step(3500);
-    out.undone = { said: t.toast(), buttons: t.labels(), focus: t.focus() };
-    out.keeps = t.paths('app/keep').map((c) => c.body);
-    out.unkeeps = t.paths('app/unkeep').length;
-    out.errors = t.errors;
-    return out;
-  },
-  // Keep pressed and its days chosen, the person moves to Play before the save answers: the
-  // answer leaves the focus on Play. Left on the pressed Keep, it goes to Undo.
-  async keepMoved(how) {
-    const t = await titled('show-5', {
-      'app/title/show-5': SHOW({ keep_allowed: true, leaving_seasons: [{ season: 1, days: 5, keep_id: 'k1' }] }),
-      'app/keep': [200, { ok: true, undo: true }, null, 1500],
-    });
-    t.hit('Keep season 1');
-    await t.step(400);
-    t.hit('30 days', '.tvx-btn');
-    await t.step(400);
-    if (how === 'moved') {
-      t.key(LEFT);
-      await t.step(50);
-    }
-    const out = { before: t.focus() };
-    await t.step(2000);
-    out.after = t.focus();
-    out.buttons = t.labels();
-    out.errors = t.errors;
-    return out;
-  },
   // The focus resting on a season's tab asks for the seasons beside it ahead; passing over a tab
   // asks for nothing, and one asked ahead is drawn without being asked again.
   async seasonAhead() {

@@ -573,15 +573,13 @@ def test_a_library_left_out_is_named_with_what_to_check(
 def test_a_library_whose_disk_could_not_be_read_says_it_was_scanned_anyway(
     app_factory, authed_client, conn, tmp_path
 ):
-    from mediaman.scanner.runner import _filter_libraries_by_disk
-
     gone = tmp_path / "gone"
-    conn.execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES ('disk_thresholds', ?, '2026')",
-        (json.dumps({"1": {"path": str(gone), "threshold": 80}}),),
+    insert_audit_log(
+        conn,
+        media_item_id="_library:1",
+        action="library_disk_unread",
+        detail=f"Plex library 'Movies' was scanned anyway: couldn’t read the disk at {gone}",
     )
-    _filter_libraries_by_disk(conn, ["1"], {"1": "Movies"})
-    conn.commit()
     client = authed_client(app_factory(history_router, conn=conn), conn)
 
     [item] = client.get("/api/history").json()["items"]

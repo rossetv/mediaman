@@ -1,6 +1,8 @@
 """Redownload route (POST /api/media/redownload), its request schema and rate-limiter
 singleton.
 
+An admin brings back anything deleted; anyone signed in, a film evicted for room.
+
 The flow is split across ._redownload_match (audit-ID picker), ._redownload_radarr
 (movies) and ._redownload_sonarr (seasons).
 """
@@ -8,6 +10,7 @@ The flow is split across ._redownload_match (audit-ID picker), ._redownload_rada
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 import requests
 from fastapi import APIRouter, Depends, Request
@@ -19,8 +22,10 @@ from mediaman.services.arr.base import ArrError, SeasonsNotListed
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.auth.middleware import get_current_user
+from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.middleware.rate_limit import refusal
+from mediaman.web.repository import watch_library as lib
 from mediaman.web.responses import respond_err
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
 from mediaman.web.routes.download import drop_arr_cache
@@ -32,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Per-admin cap on redownload triggers.  Each call makes an Arr lookup +
+# Per-person cap on redownload triggers.  Each call makes an Arr lookup +
 # remonitor/add round-trip, so a tighter burst cap than the search
 # path: 20 per minute / 200 per day per actor.
 _REDOWNLOAD_LIMITER = RateLimiter(
@@ -59,6 +64,14 @@ class _RedownloadRequest(BaseModel):
     tmdb_id: int | None = Field(default=None, ge=1, le=TMDB_ID_MAX)
     tvdb_id: int | None = Field(default=None, ge=1, le=ID_MAX)
     season_number: int | None = Field(default=None, ge=0, le=10000)
+
+
+def _is_evicted_film(conn: sqlite3.Connection, tmdb_id: int | None) -> bool:
+    """Whether the film *tmdb_id* was evicted for room and is not back."""
+    return tmdb_id is not None and any(
+        e.season_number is None and e.tmdb_id == tmdb_id
+        for e in lib.evicted_titles(conn, lib.scanned_library_ids(conn), tmdb_ids=[tmdb_id])
+    )
 
 
 def _bad_request(error: str) -> JSONResponse:
@@ -108,7 +121,7 @@ def _arr_failure(exc: Exception, service: str, title: str) -> JSONResponse:
 def api_media_redownload(
     request: Request,
     body: _RedownloadRequest,
-    username: str = Depends(get_current_admin),
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
     # Late import: the barrel re-exports build_radarr_from_db /
     # build_sonarr_from_db, and tests patch those names at the barrel
@@ -128,6 +141,9 @@ def api_media_redownload(
     tmdb_id, tvdb_id, season_number = body.tmdb_id, body.tvdb_id, body.season_number
     conn = get_db()
     secret_key = request.app.state.config.secret_key
+    if get_user_role(conn, username) != "admin" and not _is_evicted_film(conn, tmdb_id):
+        text = "Only an admin can bring this back."
+        return respond_err("admins_only", status=403, message=text)
 
     if tmdb_id is not None and tvdb_id is None:
         radarr = build_radarr_from_db(conn, secret_key)

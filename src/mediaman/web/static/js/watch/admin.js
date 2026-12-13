@@ -9,8 +9,8 @@
  * the title (a card, the detail) updates itself in place.
  *
  * A wrapper is the title's `actions.keep_wrapper` object ({id, is_tv, show_rk, has_rk,
- * show_title, keep, seasons}) with `season_id`, the season the Keep dialog opens for ('' for
- * none; without one it opens for the season that leaves first).
+ * show_title, keep, seasons}) with `season_id`, the season the Keep dialog opens for ('' or
+ * none for none).
  */
 (function () {
   'use strict';
@@ -20,17 +20,13 @@
   var toArray = core.toArray;
 
   var KEEP_DAYS = { '7 days': 7, '30 days': 30, '90 days': 90 };
-
-  /* The days the Watch keep takes for a keep length: forever is an admin's. */
-  function watchDays(duration) { return duration === 'forever' ? 'forever' : KEEP_DAYS[duration]; }
   var REMOVE_ALL_LABEL = 'Remove all keeps';
 
   /* The item ids with a keep, remove keep or delete in flight; a second
      press on the same item sends nothing. */
   var _busy = {};
 
-  /* picked: the ids of the seasons to open with ticked beside the kept ones,
-     or null for the one that leaves first. */
+  /* picked: the ids of the seasons to open with ticked beside the kept ones, or null for none. */
   var _keepDialogState = { showRk: '', hasRk: false, showKept: null, seasons: [], picked: null, showTitle: '', seasonId: '', duration: '30 days', expected: 2 };
   var _keepDialogModal = null;
   var _seasonDeleteModal = null;
@@ -59,7 +55,6 @@
       showTitle: w.show_title || '',
       title: w.title || w.show_title || '',
       kept: !!w.kept,
-      deletion: !!w.deletion,
       keep: w.keep || null,
       hasKeeps: !!w.has_keeps,
       seasons: typeof w.seasons === 'number' ? w.seasons : 2,
@@ -112,14 +107,8 @@
 
   function changedMeanwhile(err) { return !!err && err.error === 'keep_changed'; }
 
-  /* A Watch keep past the date it replaced cannot be undone, and its reply says so. */
-  function undoable(data) { return !data || data.undo !== false; }
-
   /* The keep an Undo is of is not there to undo. */
   function notToUndo(err) { return changedMeanwhile(err) || (!!err && err.error === 'too_late'); }
-
-  /* The Watch keep refuses what no longer leaves as read. */
-  function leavesNoMore(err) { return !!err && (err.status === 404 || err.status === 409); }
 
   /* A request that was refused or failed. Where the keep is another than the one
      read, nothing was saved but what shows the title has to be read again. */
@@ -165,10 +154,8 @@
 
   /* ── Keep ── */
 
-  /* A movie (or a lone season) is kept at once. An item that was neither kept
-     nor scheduled can be put back by removing the keep; one that was
-     scheduled is kept through the Watch keep, whose undo brings its deletion
-     date back. Changing an existing keep has no undo. */
+  /* A movie (or a lone season) is kept at once. An item that was not kept can be put back by
+     removing the keep; changing an existing keep has no undo. */
   function keep(wrapper, duration) {
     var w = info(wrapper);
     if (w.isTv) {
@@ -189,11 +176,7 @@
     retireToast(id);
     var detail = { action: 'keep', id: id, showRk: '' };
     emit('busy', detail);
-    var viaWatch = !w.kept && w.deletion && !!watchDays(duration);
-    var request = viaWatch
-      ? MM.api.post('/api/watch/keep', { media_item_id: id, days: watchDays(duration) })
-      : keepAsRead(id, duration, w.keep);
-    return request.then(function (data) {
+    return keepAsRead(id, duration, w.keep).then(function (data) {
       delete _busy[id];
       saved(detail, data && data.keep);
       if (data && data.deletion_running && data.message) {
@@ -201,18 +184,13 @@
         tellKeep([id], data.message, { duration: 8000 });
         return true;
       }
-      var undo = null;
-      if (viaWatch) {
-        if (undoable(data)) undo = function () { return MM.api.post('/api/watch/unkeep', { media_item_id: id }); };
-      } else if (!w.kept && !w.deletion && data && data.keep) {
-        undo = function () { return unprotect(id, data.keep); };
-      }
+      var undo = !w.kept && data && data.keep ? function () { return unprotect(id, data.keep); } : null;
       if (undo) offerUndo([id], keptMessage(w.title, duration), function () { undoKeep(id, undo, w.title); });
       else tellKeep([id], keptMessage(w.title, duration), { variant: 'success' });
       return true;
     }, function (err) {
       delete _busy[id];
-      var changed = changedMeanwhile(err) || (viaWatch && leavesNoMore(err));
+      var changed = changedMeanwhile(err);
       notSaved(detail, changed);
       window.UIFeedback.error(failedWords("Couldn’t save keep. ", err, changed ? KEEP_CHANGED : MM.api.messageOf(err, 'Try again.')));
       return false;
@@ -568,7 +546,6 @@
     var parts = [];
     if (s.file_size) parts.push(s.file_size);
     parts.push(s.last_watched ? 'watched ' + s.last_watched : 'never watched');
-    if (s.leaving) parts.push(window.MM.dom.leavingText(s.leaving.days).replace('Leaving', 'leaves'));
     return el('span', 'keep-season-details', parts.join(' · '));
   }
 
@@ -591,11 +568,8 @@
   }
 
   /* The seasons the dialog opens for. */
-  function pickedSeasons(seasons) {
-    if (_keepDialogState.picked) return _keepDialogState.picked;
-    var first = seasons.filter(function (s) { return s.leaving; })
-      .sort(function (a, b) { return Date.parse(a.leaving.execute_at) - Date.parse(b.leaving.execute_at); })[0];
-    return first ? [first.id] : [];
+  function pickedSeasons() {
+    return _keepDialogState.picked || [];
   }
 
   /* A keep there is changes only by this button, so that a tick alone never
@@ -623,7 +597,7 @@
     var list = byId('keep-season-list');
     seasonsIn(list);
     list.style.minHeight = '';
-    var picked = pickedSeasons(seasons);
+    var picked = pickedSeasons();
 
     /* A tick that goes takes the change to its keep with it. */
     function row(className, cb, labelText, set) {
@@ -773,23 +747,16 @@
     return 'Removed the keep on ' + title + (dropped.length ? ', ' + listNames(dropped) : ' for new seasons') + '.';
   }
 
-  function viaWatch(s, duration) { return !!s.leaving && !s.kept && !!watchDays(duration); }
-
-  /* A season that leaves is kept through the Watch keep, whose undo brings its
-     date back; see keep(). */
-  function keepSeason(s, duration) {
-    if (viaWatch(s, duration)) return MM.api.post('/api/watch/keep', { media_item_id: s.id, days: watchDays(duration) });
-    return keepAsRead(s.id, duration, s.keep);
-  }
+  function keepSeason(s, duration) { return keepAsRead(s.id, duration, s.keep); }
 
   /* Undo for seasons that had no keep before; null when one cannot be put
      back. made: the keeps this save wrote, by season. */
   function seasonsUndo(c, duration, state, chainKey, made) {
     if (!c.fresh) return null;
-    if (!c.keeps.every(function (s) { return viaWatch(s, duration) || (!s.leaving && made[s.id]); })) return null;
+    if (!c.keeps.every(function (s) { return made[s.id]; })) return null;
     var detail = { action: 'unkeep', id: state.seasonId, ids: state.ids, showRk: state.showRk };
     function undoOne(s) {
-      return s.leaving ? MM.api.post('/api/watch/unkeep', { media_item_id: s.id }) : unprotect(s.id, made[s.id]);
+      return unprotect(s.id, made[s.id]);
     }
     /* One at a time with every other change to this show. */
     function run() {
@@ -922,16 +889,14 @@
     var made = {};
     var saved = 0;
     var running = null;
-    var canUndo = true;
     c.keeps.forEach(function (s) {
       keepChain = keepChain.then(function () {
         return keepSeason(s, dur).then(function (data) {
           saved++;
           made[s.id] = data && data.keep;
           if (data && data.deletion_running) running = data;
-          if (!undoable(data)) canUndo = false;
         }).catch(function (err) {
-          if (changedMeanwhile(err) || (viaWatch(s, dur) && leavesNoMore(err))) {
+          if (changedMeanwhile(err)) {
             changed.push(seasonName(s));
             return;
           }
@@ -951,7 +916,7 @@
     });
     var chain = keepChain.then(function () {
       if (!failed.length && !changed.length) {
-        done(running, canUndo ? seasonsUndo(c, dur, state, chainKey, made) : null);
+        done(running, seasonsUndo(c, dur, state, chainKey, made));
         return;
       }
       var said = failed.length ? ['Keep failed for: ' + failed.join(', ') + '.'] : [];
@@ -976,7 +941,7 @@
     removeBtn.disabled = true;
     window.UIFeedback.confirm({
       title: 'Remove all keeps for this show?',
-      body: 'Seasons may be scheduled for deletion on the next scan.',
+      body: 'Its seasons can then be evicted when their disk needs the room.',
       confirmLabel: 'Remove all',
       confirmVariant: 'danger'
     }).then(function (ok) {

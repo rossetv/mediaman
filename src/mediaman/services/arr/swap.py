@@ -40,6 +40,7 @@ from plexapi.exceptions import NotFound
 from mediaman.core.audit import log_audit
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.db import get_db, write_transaction
+from mediaman.services.arr._room import available_on
 from mediaman.services.arr._transport import ArrError
 from mediaman.services.arr.base import ArrClient
 from mediaman.services.arr.build import (
@@ -691,7 +692,11 @@ def _look(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key: s
             return stopped
         chosen = _choose(client, swap, file)
         title_folder = _title_folder(client, swap) if chosen is not None else None
-        free = _room(client, swap, file, title_folder) if chosen is not None else None
+        free = (
+            _room(conn, secret_key, client, swap, file, title_folder)
+            if chosen is not None
+            else None
+        )
     except SafeHTTPError as exc:
         if exc.status_code == 404:
             return _ended(conn, client, swap, "not_in_arr", not_in_arr_reason(swap.service))
@@ -930,13 +935,25 @@ def _free_at(client: ArrClient, folder: str, mine: str | None) -> int | None:
 
 
 def _room(
-    client: ArrClient, swap: Swap, file: _File | None, title_folder: str | None
+    conn: sqlite3.Connection,
+    secret_key: str,
+    client: ArrClient,
+    swap: Swap,
+    file: _File | None,
+    title_folder: str | None,
 ) -> int | None:
-    """Bytes free on the library's disk where the copy goes: the old file's folder, else the
-    title's."""
+    """Bytes available on the library's disk where the copy goes: the old file's folder, else
+    the title's. Where that is no library disk, or room is not made on demand, what is free."""
     folder = posixpath.dirname(file.path) if file and file.path else title_folder
+    if not folder:
+        return None
     mine = os.path.dirname(swap.old_path) if file and swap.old_path else None
-    return _free_at(client, folder, mine) if folder else None
+    try:
+        queue: list[Any] | None = client.get_queue()
+    except _ARR_FAILURES:
+        queue = None
+    room = available_on(conn, secret_key, [p for p in (mine, folder) if p], queue=queue)
+    return room if room is not None else _free_at(client, folder, mine)
 
 
 def _delete_roots(conn: sqlite3.Connection) -> list[str]:
@@ -1195,7 +1212,7 @@ def _replace(conn: sqlite3.Connection, client: ArrClient, swap: Swap, secret_key
         return _gone(conn, client, swap, _NOT_TAKEN.format(service=service))
     size = sum(int(f.pop("size")) for f in files)
     try:
-        free = _room(client, swap, file, title_folder)
+        free = _room(conn, secret_key, client, swap, file, title_folder)
     except _ARR_FAILURES:
         free = None
     if free is None or free < size + SPACE_MARGIN:

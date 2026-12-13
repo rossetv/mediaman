@@ -1,0 +1,1021 @@
+"""The states the stand-in app can be put in, each one call: the made-up library (library.py),
+written through the app's own write paths, then what the state adds.
+
+Runs inside the stand-in server (server.py). Every state starts again from nothing: the
+library's rows, settings, notices and the fakes' answers are all rewritten, so states can be
+switched in any order on one running app.
+"""
+
+from __future__ import annotations
+
+import secrets
+import sqlite3
+import threading
+import zlib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from tests.e2e.watch import library as lib
+from tests.e2e.watch.library import GB
+
+PLEX = "http://plex.test:32400"
+RADARR = "http://radarr.test:7878"
+SONARR = "http://sonarr.test:8989"
+
+STATES = (
+    "usual",
+    "making_room",
+    "stopped",
+    "waiting",
+    "limit",
+    "limit_allowed",
+    "untrusted",
+    "trial",
+    "off",
+    "no_arr",
+    "upgrade",
+)
+DOWNLOAD_STEPS = ("queued", "downloading", "ready")
+# Seconds after the state is applied that each making-room step lands, when played by itself.
+MAKING_ROOM_EVERY = 2.0
+# Episodes in every season.
+EPISODES = 8
+# Radarr's and Sonarr's ids of evicted titles the library no longer has start here.
+_EVICTED_ARR_ID = 300
+
+# The rows a state owns; wiped before each state. Children before the rows they point at.
+_TABLES = (
+    "pending_unmonitors",
+    "scheduled_actions",
+    "kept_shows",
+    "copy_checks",
+    "watch_progress",
+    "deleted_media",
+    "eviction_facts",
+    "audit_log",
+    "eviction_days",
+    "eviction_notices",
+    "eviction_meta",
+    "download_notifications",
+    "user_download_requests",
+    "media_items",
+)
+
+
+def _at(text: str) -> datetime:
+    at = datetime.fromisoformat(text if "T" in text else f"{text}T12:00:00")
+    return at.replace(tzinfo=UTC) if at.tzinfo is None else at
+
+
+@dataclass
+class World:
+    """What the stand-in's fakes answer and its clock reads; the server keeps one.
+
+    ``disks`` is each library folder's ``(total, free)`` in bytes, or why it cannot be
+    trusted. ``arr`` is what Radarr and Sonarr answer, None for a service not set up.
+    """
+
+    disks: dict[str, tuple[int, int] | str] = field(default_factory=dict)
+    arr: dict[str, dict[str, list[dict[str, Any]]] | None] = field(default_factory=dict)
+    steps: list[Callable[[sqlite3.Connection], str]] = field(default_factory=list)
+    #: (title, person) of each Plex session playing now
+    playing: list[tuple[str, str]] = field(default_factory=list)
+    state: str = ""
+    _base: datetime = field(default_factory=lambda: _at(lib.NOW))
+    _started: datetime = field(default_factory=lambda: datetime.now(UTC))
+    _pinned: threading.local = field(default_factory=threading.local)
+
+    def now(self) -> datetime:
+        """The app's clock: pinned while a past event is written, else running on from the
+        state's start."""
+        pinned = getattr(self._pinned, "at", None)
+        return pinned or self._base + (datetime.now(UTC) - self._started)
+
+    def free_more(self, disk: str, delta: int) -> None:
+        reading = self.disks[disk]
+        if isinstance(reading, str):
+            raise ValueError(f"{disk} cannot be read in state {self.state}")
+        self.disks[disk] = (reading[0], reading[1] + delta)
+
+    def start_clock(self, at: str) -> None:
+        self._base, self._started = _at(at), datetime.now(UTC)
+
+    @contextmanager
+    def at(self, when: str | datetime) -> Iterator[None]:
+        self._pinned.at = _at(when) if isinstance(when, str) else when
+        try:
+            yield
+        finally:
+            self._pinned.at = None
+
+
+# --- ids: stable, so a test can name a title's page -------------------------------------------
+
+
+def movie_key(i: int) -> str:
+    return str(1000 + i)
+
+
+def show_key(j: int) -> str:
+    return str(3000 + j)
+
+
+def season_key(j: int, n: int) -> str:
+    return str(4000 + j * 10 + n)
+
+
+def _season_title(n: int) -> str:
+    return f"Season {n}"
+
+
+def keys() -> dict[str, str]:
+    """Each title's Plex rating key by name: a movie's, a show's, and ``<show> · Season N``."""
+    out = {m.title: movie_key(i) for i, m in enumerate(lib.MOVIES)}
+    for j, s in enumerate(lib.SHOWS):
+        out[s.title] = show_key(j)
+        for n in s.seasons:
+            out[f"{s.title} · {_season_title(n)}"] = season_key(j, n)
+    return out
+
+
+# --- the library ------------------------------------------------------------------------------
+
+
+def _insert_movie(conn: sqlite3.Connection, i: int, m: lib.Movie, added: str | None = None) -> None:
+    key = movie_key(i)
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+        " radarr_id, added_at, file_path, file_size_bytes, last_watched_at, tmdb_id, year,"
+        " first_listed_at) VALUES (?, ?, 'movie', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            key,
+            m.title,
+            key,
+            100 + i,
+            _at(added or m.added).isoformat(),
+            f"{lib.MOVIES_DISK}/{m.title} ({m.year})/{m.title} ({m.year}).mkv",
+            int(m.gb * GB),
+            _at(m.watched).isoformat() if m.watched else None,
+            5000 + i,
+            m.year,
+            _at(added or m.added).isoformat(),
+        ),
+    )
+
+
+def _insert_season(
+    conn: sqlite3.Connection,
+    j: int,
+    s: lib.Show,
+    n: int,
+    added: str | None = None,
+    gb: float | None = None,
+) -> None:
+    """A season's row, under its show's title as the scan writes it."""
+    key = season_key(j, n)
+    lib_id = 3 if s.anime else 2
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, show_title, season_number,"
+        " plex_library_id, plex_rating_key, show_rating_key, sonarr_id, added_at, file_path,"
+        " file_size_bytes, last_watched_at, tvdb_id, year, episode_count, first_listed_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 8, ?)",
+        (
+            key,
+            s.title,
+            "anime_season" if s.anime else "tv_season",
+            s.title,
+            n,
+            lib_id,
+            key,
+            show_key(j),
+            200 + j,
+            _at(added or s.added).isoformat(),
+            f"{lib.TV_DISK}/{s.title}/Season {n:02d}",
+            int((gb or s.seasons[n]) * GB),
+            _at(s.watched).isoformat() if s.watched else None,
+            7000 + j,
+            s.year,
+            _at(added or s.added).isoformat(),
+        ),
+    )
+
+
+def _keep(conn: sqlite3.Connection, world: World, media_id: str) -> None:
+    # It opens its own transaction.
+    conn.commit()
+    kept_at = "2026-10-01T09:00:00+00:00"
+    with world.at(kept_at):
+        _apply_keep(conn, media_id, kept_at)
+
+
+def _apply_keep(conn: sqlite3.Connection, media_id: str, kept_at: str) -> None:
+    from mediaman.web.repository.library_api import apply_keep_in_tx
+
+    apply_keep_in_tx(
+        conn,
+        media_id=media_id,
+        action="protected_forever",
+        execute_at=None,
+        now_iso=kept_at,
+        snooze_label="forever",
+        new_token=secrets.token_urlsafe(16),
+        audit_detail="Kept forever",
+        actor="amy",
+    )
+
+
+def _copy_check(conn: sqlite3.Connection, media_id: str, reason: str | None) -> None:
+    from mediaman.services.eviction.copies import CopyResult, _save
+
+    # Checked this morning, so fresh for the week a check lasts.
+    _save(conn, media_id, CopyResult(reason is None, reason), _at(f"{lib.TODAY}T06:00:00"))  # type: ignore[arg-type]
+
+
+def evicted_ids(e: lib.Eviction) -> tuple[int | None, int | None]:
+    """The TMDB id of an evicted film, or the TVDB id of an evicted season's show: the library's
+    where it still has the title, so a download of it again is matched to the eviction."""
+    if e.show is None:
+        i = next((i for i, m in enumerate(lib.MOVIES) if m.title == e.title), None)
+        if i is not None:
+            return 5000 + i, None
+        return 6000 + next(k for k, x in enumerate(lib.EVICTIONS) if x.title == e.title), None
+    j = next((j for j, s in enumerate(lib.SHOWS) if s.title == e.show), None)
+    if j is not None:
+        return None, 7000 + j
+    return None, 7500 + next(k for k, x in enumerate(lib.EVICTIONS) if x.show == e.show)
+
+
+def title_ids(title: str) -> tuple[int | None, int | None]:
+    """The TMDB id of a film, or the TVDB id of ``<show> · Season N``'s show, by name: the
+    library's, an evicted title's, or one made up for a title it has never had."""
+    evicted = next(
+        (
+            e
+            for e in lib.EVICTIONS
+            if (e.title if e.show is None else f"{e.show} · {e.title}") == title
+        ),
+        None,
+    )
+    if evicted:
+        return evicted_ids(evicted)
+    show, _, season = title.partition(" · Season ")
+    made_up = zlib.crc32(show.encode()) % 900
+    if season:
+        j = next((j for j, s in enumerate(lib.SHOWS) if s.title == show), None)
+        return None, 7000 + j if j is not None else 8000 + made_up
+    i = next((i for i, m in enumerate(lib.MOVIES) if m.title == title), None)
+    return (5000 + i if i is not None else 9000 + made_up), None
+
+
+def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: str) -> None:
+    """Book an eviction the way the deletion pass books one the evictor lined up."""
+    from mediaman.core.audit import log_audit
+    from mediaman.core.deleted_media import record_deleted_media
+
+    tmdb, tvdb = evicted_ids(e)
+    with world.at(e.at):
+        audit_id = log_audit(conn, media_id, "evicted", e.detail, space_bytes=int(e.gb * GB))
+    if e.detail.startswith("keep_free:") and e.keep_free_recorded:
+        from mediaman.services.eviction import run
+
+        disk = e.detail.partition(":")[2]
+        run._record_facts(conn, audit_id, disk, None, None, lib.KEEP_FREE_GB * GB)
+    # The deletion pass keeps the library row's title: a season's is its show's.
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="movie" if e.show is None else "tv_season",
+        tmdb_id=tmdb,
+        tvdb_id=tvdb,
+        season_number=e.season,
+        title=e.show or e.title,
+    )
+
+
+def _seed_library(conn: sqlite3.Connection, world: World) -> None:
+    from mediaman.core.audit import log_audit
+    from mediaman.core.deleted_media import record_deleted_media
+    from mediaman.web.repository.library_api import record_redownload
+
+    for i, m in enumerate(lib.MOVIES):
+        _insert_movie(conn, i, m)
+        if m.status == "kept":
+            _keep(conn, world, movie_key(i))
+        elif m.status in ("none_found", "hand_picked", "not_in_arr"):
+            _copy_check(conn, movie_key(i), m.status)
+        else:
+            _copy_check(conn, movie_key(i), None)
+    for j, s in enumerate(lib.SHOWS):
+        for n in s.seasons:
+            _insert_season(conn, j, s, n)
+            if s.status == "kept":
+                _keep(conn, world, season_key(j, n))
+            else:
+                _copy_check(conn, season_key(j, n), s.stuck.get(n))
+    for k, e in enumerate(lib.EVICTIONS):
+        _evict(conn, world, e, f"evicted-{k}")
+    for title, at in lib.CAME_BACK.items():
+        i = next(i for i, m in enumerate(lib.MOVIES) if m.title == title)
+        with world.at(at):
+            record_redownload(
+                conn,
+                audit_id=f"tmdb:{5000 + i}",
+                audit_detail=f"Re-downloaded '{title}' by amy",
+                actor="amy",
+                email=None,
+                title=title,
+                media_type="movie",
+                service="radarr",
+                tmdb_id=5000 + i,
+            )
+    for k, (title, gb, at) in enumerate(lib.DELETIONS):
+        with world.at(at):
+            audit_id = log_audit(
+                conn,
+                f"deleted-{k}",
+                "deleted",
+                f"Deleted '{title}' by amy [rk:{8000 + k}]",
+                space_bytes=int(gb * GB),
+                actor="amy",
+            )
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="movie",
+            tmdb_id=9500 + k,
+            tvdb_id=None,
+            season_number=None,
+            title=title,
+        )
+    with world.at(lib.UPGRADE_AT):
+        log_audit(conn, "_upgrade", "deletions_called_off", str(lib.UPGRADE_CALLED_OFF))
+    at, position, duration = lib.LANTERN_KEEPERS_PLACE
+    lantern = next(k for k, e in enumerate(lib.EVICTIONS) if e.title == "The Lantern Keepers")
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " updated_at, seen_at) VALUES ('amy', '1999', ?, ?, ?, ?, ?)",
+        (f"evicted-{lantern}", position, duration, _at(at).isoformat(), _at(at).isoformat()),
+    )
+    conn.executemany(
+        "INSERT INTO eviction_meta (key, value) VALUES (?, ?)",
+        [("upgrade_done", "1"), ("upgrade_notice", "seen")],
+    )
+
+
+def _set(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, encrypted = 0",
+        (key, value, lib.NOW),
+    )
+
+
+def _set_secret(conn: sqlite3.Connection, key: str, value: str, secret_key: str) -> None:
+    from mediaman.crypto import encrypt_value
+
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 1, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, encrypted = 1",
+        (key, encrypt_value(value, secret_key, conn=conn, aad=key.encode()), lib.NOW),
+    )
+
+
+def _settings(conn: sqlite3.Connection, secret_key: str, *, arr: bool) -> None:
+    import json
+
+    _set(conn, "plex_url", PLEX)
+    _set(conn, "plex_libraries", json.dumps(list(lib.LIBRARIES)))
+    _set(
+        conn,
+        "disk_thresholds",
+        json.dumps({k: {"path": folder} for k, (_, _, folder) in lib.LIBRARIES.items()}),
+    )
+    _set(conn, "eviction_mode", "on")
+    _set(conn, "keep_free_gb", str(lib.KEEP_FREE_GB))
+    _set(conn, "daily_limit_gb", str(lib.DAILY_LIMIT_GB))
+    _set(conn, "daily_limit_on", "true")
+    _set(conn, "evict_only_recoverable", "true")
+    _set_secret(conn, "plex_token", "plex-e2e", secret_key)
+    _set_secret(conn, "tmdb_read_token", "tmdb-e2e", secret_key)
+    conn.execute(
+        "DELETE FROM settings WHERE key IN"
+        " ('radarr_url', 'radarr_api_key', 'sonarr_url', 'sonarr_api_key')"
+    )
+    if arr:
+        _set(conn, "radarr_url", RADARR)
+        _set(conn, "sonarr_url", SONARR)
+        _set_secret(conn, "radarr_api_key", "radarr-e2e", secret_key)
+        _set_secret(conn, "sonarr_api_key", "sonarr-e2e", secret_key)
+
+
+def _season_row(n: int, *, held: bool) -> dict[str, Any]:
+    """A Sonarr season: all its episodes on disk, or, *held* False, left unmonitored with none
+    as the deletion pass leaves an evicted one."""
+    have = EPISODES if held else 0
+    return {
+        "seasonNumber": n,
+        "monitored": held,
+        "statistics": {
+            "episodeFileCount": have,
+            "episodeCount": have,
+            "totalEpisodeCount": EPISODES,
+        },
+    }
+
+
+def _arr_lists() -> dict[str, dict[str, list[dict[str, Any]]] | None]:
+    """What Radarr and Sonarr hold: the library, and each evicted film and season, its files
+    gone and unmonitored, as the deletion pass leaves it."""
+    movies = [
+        {
+            "id": 100 + i,
+            "title": m.title,
+            "year": m.year,
+            "tmdbId": 5000 + i,
+            "hasFile": True,
+            "monitored": True,
+            "titleSlug": f"movie-{i}",
+            "added": _at(m.added).isoformat(),
+        }
+        for i, m in enumerate(lib.MOVIES)
+    ]
+    series = [
+        {
+            "id": 200 + j,
+            "title": s.title,
+            "year": s.year,
+            "tvdbId": 7000 + j,
+            "tmdbId": show_tmdb(7000 + j),
+            "monitored": True,
+            "titleSlug": f"show-{j}",
+            "seasons": [_season_row(n, held=True) for n in s.seasons],
+            "statistics": {
+                "episodeFileCount": EPISODES * len(s.seasons),
+                "episodeCount": EPISODES * len(s.seasons),
+            },
+        }
+        for j, s in enumerate(lib.SHOWS)
+    ]
+    by_tvdb = {row["tvdbId"]: row for row in series}
+    for k, e in enumerate(lib.EVICTIONS):
+        tmdb, tvdb = evicted_ids(e)
+        if e.show is None:
+            if tmdb is not None and not any(m["tmdbId"] == tmdb for m in movies):
+                movies.append(
+                    {
+                        "id": _EVICTED_ARR_ID + k,
+                        "title": e.title,
+                        "year": 2019,
+                        "tmdbId": tmdb,
+                        "hasFile": False,
+                        "monitored": False,
+                        "titleSlug": f"evicted-{k}",
+                        "added": "2020-01-01T00:00:00+00:00",
+                    }
+                )
+            continue
+        assert tvdb is not None and e.season is not None
+        row = by_tvdb.get(tvdb)
+        if row is None:
+            row = by_tvdb[tvdb] = {
+                "id": _EVICTED_ARR_ID + k,
+                "title": e.show,
+                "year": 2018,
+                "tvdbId": tvdb,
+                "tmdbId": show_tmdb(tvdb),
+                "monitored": True,
+                "titleSlug": f"evicted-{k}",
+                "seasons": [],
+                "statistics": {"episodeFileCount": 0, "episodeCount": 0},
+            }
+            series.append(row)
+        if not any(x["seasonNumber"] == e.season for x in row["seasons"]):
+            row["seasons"].append(_season_row(e.season, held=False))
+            row["seasons"].sort(key=lambda x: x["seasonNumber"])
+    profiles = [{"id": 1, "name": "Any"}]
+    return {
+        "radarr": {
+            "queue": [],
+            "movie": movies,
+            "rootfolder": [{"id": 1, "path": lib.MOVIES_DISK}],
+            "qualityprofile": profiles,
+        },
+        "sonarr": {
+            "queue": [],
+            "series": series,
+            "rootfolder": [{"id": 1, "path": lib.TV_DISK}],
+            "qualityprofile": profiles,
+        },
+    }
+
+
+# --- queue rows -------------------------------------------------------------------------------
+
+
+def _queue_row(title: str, size_gb: float, done: float, *, qid: int) -> dict[str, Any]:
+    """A Radarr queue row for a film, or a Sonarr one for ``<show> · Season N``."""
+    size = int(size_gb * GB)
+    row: dict[str, Any] = {
+        "id": qid,
+        "title": f"{title}.2160p.WEB-DL",
+        "size": size,
+        "sizeleft": int(size * (1 - done)),
+        "timeleft": "00:00:00" if done >= 1 else "00:12:00",
+        "status": "downloading" if done > 0 else "queued",
+        "trackedDownloadState": "downloading",
+        "trackedDownloadStatus": "ok",
+        "downloadId": f"e2e-{qid}",
+    }
+    show, _, season = title.partition(" · Season ")
+    tmdb, tvdb = title_ids(title)
+    if season:
+        sid = _arr_id(show, series=True) or 290 + qid
+        row.update(
+            seriesId=sid,
+            seasonNumber=int(season),
+            series={"id": sid, "title": show, "tvdbId": tvdb, "tmdbId": show_tmdb(tvdb)},
+            episode={"seasonNumber": int(season), "episodeNumber": 1, "title": "Episode 1"},
+        )
+    else:
+        mid = _arr_id(title, series=False) or 190 + qid
+        row.update(
+            movieId=mid,
+            movie={"id": mid, "title": title, "tmdbId": tmdb, "hasFile": False},
+        )
+    return row
+
+
+def _arr_id(title: str, *, series: bool) -> int | None:
+    """Radarr's id of the film *title*, or Sonarr's of the show; None for one neither holds."""
+    if series:
+        j = next((j for j, s in enumerate(lib.SHOWS) if s.title == title), None)
+        if j is not None:
+            return 200 + j
+        k = next((k for k, e in enumerate(lib.EVICTIONS) if e.show == title), None)
+    else:
+        i = next((i for i, m in enumerate(lib.MOVIES) if m.title == title), None)
+        if i is not None:
+            return 100 + i
+        k = next(
+            (k for k, e in enumerate(lib.EVICTIONS) if e.show is None and e.title == title), None
+        )
+    return None if k is None else _EVICTED_ARR_ID + k
+
+
+def show_tmdb(tvdb_id: int) -> int:
+    """The TMDB id of the show whose TVDB id is *tvdb_id*."""
+    return 10000 + tvdb_id
+
+
+def _asked_by_viewer(conn: sqlite3.Connection, world: World, row: dict[str, Any]) -> None:
+    """Note bob, the viewer, as having asked for the download *row* is of."""
+    from mediaman.services.downloads import requested
+
+    if "series" in row:
+        requested.record(conn, "bob", "tv", row["series"]["tmdbId"], world.now())
+    else:
+        requested.record(conn, "bob", "movie", row["movie"]["tmdbId"], world.now())
+
+
+def _service(title: str) -> str:
+    return "sonarr" if " · Season " in title else "radarr"
+
+
+def _put_queue(world: World, title: str, row: dict[str, Any] | None) -> None:
+    arr = world.arr.get(_service(title))
+    if arr is None:
+        raise ValueError(f"{_service(title)} is not set up in state {world.state}")
+    arr["queue"] = [r for r in arr["queue"] if not r["title"].startswith(f"{title}.")]
+    if row is not None:
+        arr["queue"].append(row)
+
+
+# --- the states -------------------------------------------------------------------------------
+
+
+def _notice(
+    conn: sqlite3.Connection,
+    world: World,
+    disk: str,
+    kind: str,
+    detail: str | None,
+    *,
+    at: str,
+    need_gb: float | None = None,
+    for_title: str | None = None,
+    action: str | None = None,
+) -> None:
+    """Write a disk's notice, and its History line, as the evictor does."""
+    from mediaman.services.eviction import run
+
+    with world.at(at):
+        before = run._notice(conn, disk)
+        run._set_notice(
+            conn,
+            disk,
+            kind,
+            detail,
+            need=None if need_gb is None else int(need_gb * GB),
+            for_title=for_title,
+        )
+        if action:
+            # A disk not trusted keeps its reason in the notice; its line says only "untrusted".
+            audit_detail = kind if kind == "untrusted" else detail or kind
+            run._audit_change(conn, disk, before, kind, detail, action, audit_detail)
+
+
+def _room_for() -> tuple[str, int, int, str]:
+    show, season, gb = lib.MAKING_ROOM_FOR
+    landing = f"{show} · Season {season}"
+    return show, season, gb, landing
+
+
+def _evict_season(
+    conn: sqlite3.Connection, world: World, k: int, *, rises: bool = True
+) -> tuple[int, int]:
+    """Evict the *k*-th season of today's making-room run, as the evictor does; with *rises*
+    False the disk's free space stays as it was. The eviction's audit id, and its bytes."""
+    from mediaman.services.eviction import run
+
+    _, _, gb, landing = _room_for()
+    title, n = lib.MAKING_ROOM[k]
+    j = next(j for j, s in enumerate(lib.SHOWS) if s.title == title)
+    size = int(lib.SHOWS[j].seasons[n] * GB)
+    at = _at(lib.MAKING_ROOM_AT) + timedelta(seconds=20 * (k + 1))
+    e = lib.Eviction(_season_title(n), size / GB, at.isoformat(), f"for:{landing}", title, n)
+    conn.execute("DELETE FROM copy_checks WHERE media_item_id = ?", (season_key(j, n),))
+    conn.execute("DELETE FROM media_items WHERE id = ?", (season_key(j, n),))
+    _evict(conn, world, e, season_key(j, n))
+    audit_id = int(conn.execute("SELECT MAX(id) FROM audit_log").fetchone()[0])
+    with world.at(at):
+        run._count_evicted(conn, lib.TV_DISK, size, at)
+    conn.commit()
+    if rises:
+        world.free_more(lib.TV_DISK, size)
+    return audit_id, size
+
+
+def _room_steps(world: World, first: int) -> list[Callable[[sqlite3.Connection], str]]:
+    """The making-room run's steps from its *first* eviction on: each eviction, then the
+    landing."""
+    from mediaman.services.eviction import run
+
+    show, season, gb, landing = _room_for()
+    start = _at(lib.MAKING_ROOM_AT)
+
+    def evict(k: int) -> Callable[[sqlite3.Connection], str]:
+        def go(conn: sqlite3.Connection) -> str:
+            _evict_season(conn, world, k)
+            freed = sum(
+                lib.SHOWS[next(x for x, s in enumerate(lib.SHOWS) if s.title == t)].seasons[m]
+                for t, m in lib.MAKING_ROOM[: k + 1]
+            )
+            with world.at(start + timedelta(seconds=20 * (k + 1))):
+                run._set_notice(
+                    conn,
+                    lib.TV_DISK,
+                    "making_room",
+                    f"for:{landing}",
+                    need=max(int((gb - freed) * GB), 0),
+                    for_title=landing,
+                )
+            title, n = lib.MAKING_ROOM[k]
+            return f"evicted {title} · Season {n}"
+
+        return go
+
+    def landed(conn: sqlite3.Connection) -> str:
+        j = next(j for j, s in enumerate(lib.SHOWS) if s.title == show)
+        at = start + timedelta(seconds=20 * (len(lib.MAKING_ROOM) + 1))
+        with world.at(at):
+            run._clear_notice(conn, lib.TV_DISK)
+        _insert_season(conn, j, lib.SHOWS[j], season, added=at.isoformat(), gb=gb)
+        _copy_check(conn, season_key(j, season), None)
+        conn.commit()
+        _put_queue(world, landing, None)
+        world.free_more(lib.TV_DISK, -int(gb * GB))
+        return f"{landing} landed"
+
+    return [evict(k) for k in range(first, len(lib.MAKING_ROOM))] + [landed]
+
+
+def _making_room(conn: sqlite3.Connection, world: World) -> None:
+    _, _, gb, landing = _room_for()
+    world.start_clock(lib.MAKING_ROOM_AT)
+    row = _queue_row(landing, gb, 0.6, qid=50)
+    _put_queue(world, landing, row)
+    _asked_by_viewer(conn, world, row)
+    _notice(
+        conn,
+        world,
+        lib.TV_DISK,
+        "making_room",
+        f"for:{landing}",
+        at=lib.MAKING_ROOM_AT,
+        need_gb=gb,
+        for_title=landing,
+    )
+    world.steps = _room_steps(world, 0)
+
+
+def _stopped(conn: sqlite3.Connection, world: World) -> None:
+    """Today's run evicted Dockside · Season 2, but /media/tv's free space did not rise, so
+    eviction stopped there; Brightwater · Season 2 waits. Once an admin presses Check the disk
+    again, the next step finds the space freed and the run goes on."""
+    from mediaman.services.eviction import run
+
+    _, _, gb, landing = _room_for()
+    world.start_clock(lib.MAKING_ROOM_AT)
+    _put_queue(world, landing, _queue_row(landing, gb, 0.6, qid=50))
+    free = world.disks[lib.TV_DISK]
+    assert not isinstance(free, str)
+    audit_id, size = _evict_season(conn, world, 0, rises=False)
+    run._record_facts(
+        conn, audit_id, lib.TV_DISK, int(gb * GB), landing, lib.KEEP_FREE_GB * GB, free[1], free[1]
+    )
+    conn.commit()
+    title, n = lib.MAKING_ROOM[0]
+    stopped_at = _at(lib.MAKING_ROOM_AT) + timedelta(seconds=25)
+    # The evictor names a season as the rest of the app does: "Show · Season N".
+    _notice(
+        conn,
+        world,
+        lib.TV_DISK,
+        "stopped",
+        "no_rise",
+        at=stopped_at.isoformat(),
+        for_title=f"{title} · {_season_title(n)}",
+        action="eviction_stopped",
+    )
+    rest = _room_steps(world, 1)
+
+    def checked(conn: sqlite3.Connection) -> str:
+        if run._notice(conn, lib.TV_DISK) is not None:
+            world.steps.insert(0, checked)
+            return f"stopped on {lib.TV_DISK} until the disk is checked again"
+        world.free_more(lib.TV_DISK, size)
+        with world.at(stopped_at + timedelta(minutes=5)):
+            run._set_notice(
+                conn,
+                lib.TV_DISK,
+                "making_room",
+                f"for:{landing}",
+                need=int(gb * GB) - size,
+                for_title=landing,
+            )
+        return f"{title} · Season {n} freed its space; making room again"
+
+    world.steps = [checked, *rest]
+
+
+def _waiting(conn: sqlite3.Connection, world: World) -> None:
+    title, gb = lib.WAITING
+    row = _queue_row(title, gb, 1.0, qid=60)
+    _put_queue(world, title, row)
+    _asked_by_viewer(conn, world, row)
+    free = lib.DISKS[lib.MOVIES_DISK][1]
+    _notice(
+        conn,
+        world,
+        lib.MOVIES_DISK,
+        "waiting",
+        f"for:{title}",
+        at=f"{lib.TODAY}T09:30:00",
+        need_gb=lib.KEEP_FREE_GB + gb - free,
+        for_title=title,
+        action="eviction_waiting",
+    )
+
+
+def _limit(conn: sqlite3.Connection, world: World) -> None:
+    title, gb = lib.LIMIT
+    landing = f"{title} · Season 1"
+    _put_queue(world, landing, _queue_row(landing, gb, 0.3, qid=70))
+    free = lib.DISKS[lib.TV_DISK][1]
+    _notice(
+        conn,
+        world,
+        lib.TV_DISK,
+        "limit",
+        f"for:{landing}",
+        at=f"{lib.TODAY}T10:05:00",
+        need_gb=lib.KEEP_FREE_GB + gb - free,
+        for_title=landing,
+        action="eviction_limit",
+    )
+
+
+def _limit_allowed(conn: sqlite3.Connection, world: World) -> None:
+    from mediaman.services.eviction.run import allow_more_today
+
+    _limit(conn, world)
+    with world.at(f"{lib.TODAY}T11:58:00"):
+        allow_more_today(conn, lib.TV_DISK, world.now(), actor="amy")
+
+
+def _untrusted(conn: sqlite3.Connection, world: World) -> None:
+    reason = "the folder is empty"
+    world.disks[lib.TV_DISK] = reason
+    _notice(
+        conn,
+        world,
+        lib.TV_DISK,
+        "untrusted",
+        reason,
+        at=f"{lib.TODAY}T07:20:00",
+        action="eviction_stopped",
+    )
+
+
+def _trial(conn: sqlite3.Connection, world: World) -> None:
+    from mediaman.core.audit import log_audit
+
+    _set(conn, "eviction_mode", "trial")
+    show, season, gb = lib.MAKING_ROOM_FOR
+    for k, (title, n) in enumerate(lib.MAKING_ROOM):
+        j = next(j for j, s in enumerate(lib.SHOWS) if s.title == title)
+        with world.at(_at(lib.MAKING_ROOM_AT) + timedelta(seconds=k)):
+            log_audit(
+                conn,
+                season_key(j, n),
+                "evicted_trial",
+                f"for:{show} · Season {season}",
+                space_bytes=int(lib.SHOWS[j].seasons[n] * GB),
+            )
+
+
+def _off(conn: sqlite3.Connection, world: World) -> None:
+    _set(conn, "eviction_mode", "off")
+
+
+def _no_arr(conn: sqlite3.Connection, world: World) -> None:
+    world.arr = {"radarr": None, "sonarr": None}
+    _set(conn, "eviction_mode", "off")
+
+
+def _upgrade(conn: sqlite3.Connection, world: World) -> None:
+    conn.execute("UPDATE eviction_meta SET value = 'pending' WHERE key = 'upgrade_notice'")
+
+
+_ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
+    "usual": lambda conn, world: None,
+    "making_room": _making_room,
+    "stopped": _stopped,
+    "waiting": _waiting,
+    "limit": _limit,
+    "limit_allowed": _limit_allowed,
+    "untrusted": _untrusted,
+    "trial": _trial,
+    "off": _off,
+    "no_arr": _no_arr,
+    "upgrade": _upgrade,
+}
+
+
+def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
+    """Put the app in state *name*, from nothing."""
+    if name not in _ADDS:
+        raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")
+    world.start_clock(lib.NOW)
+    world.state, world.steps, world.playing = name, [], []
+    world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
+    world.arr = _arr_lists()
+    conn.commit()
+    # Rows the app made while the last state was looked at may point at the library's.
+    conn.execute("PRAGMA foreign_keys=OFF")
+    # The audit log refuses deletes; a state's History starts again, so the guard is lifted
+    # for the wipe and put back as it was.
+    guard = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'audit_log_no_delete'"
+    ).fetchone()[0]
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DROP TRIGGER audit_log_no_delete")
+        for table in _TABLES:
+            conn.execute(f"DELETE FROM {table}")  # nosec B608 - names are this module's
+        conn.execute(guard)
+        conn.commit()
+    finally:
+        conn.rollback()
+        conn.execute("PRAGMA foreign_keys=ON")
+    _settings(conn, secret_key, arr=name != "no_arr")
+    _seed_library(conn, world)
+    _ADDS[name](conn, world)
+    conn.commit()
+
+
+def step(conn: sqlite3.Connection, world: World) -> str | None:
+    """Take the state's next timed step; what it did, or None once none is left."""
+    if not world.steps:
+        return None
+    return world.steps.pop(0)(conn)
+
+
+def download(
+    conn: sqlite3.Connection, world: World, title: str, stage: str, percent: int = 0
+) -> None:
+    """Move a download of *title* (a film, or ``<show> · Season N``) to *stage*.
+
+    queued: Download again was pressed (its History line is written) and the service queued
+    it. downloading: *percent* of it is fetched. ready: it is in the library again and the
+    queue row is gone. An evicted title is matched to its eviction; any other is a new one.
+    """
+    from mediaman.web.repository.library_api import record_redownload
+
+    if stage not in DOWNLOAD_STEPS:
+        raise ValueError(f"no download step {stage!r}; there are {', '.join(DOWNLOAD_STEPS)}")
+    evicted = next(
+        (
+            e
+            for e in lib.EVICTIONS
+            if (e.title if e.show is None else f"{e.show} · {e.title}") == title
+        ),
+        None,
+    )
+    size = evicted.gb if evicted else 20.0
+    show, _, season = title.partition(" · Season ")
+    tmdb, tvdb = title_ids(title)
+    qid = 100 + zlib.crc32(title.encode()) % 900
+    _wanted(world, title, on_disk=stage == "ready")
+    if stage == "queued":
+        record_redownload(
+            conn,
+            audit_id=f"tvdb:{tvdb}:s{season}" if season else f"tmdb:{tmdb}",
+            audit_detail=f"Re-downloaded '{title}' by amy",
+            actor="amy",
+            email=None,
+            title=title,
+            media_type="tv" if season else "movie",
+            service=_service(title),
+            tmdb_id=None if season else tmdb,
+            tvdb_id=tvdb if season else None,
+            season_number=int(season) if season else None,
+        )
+        _put_queue(world, title, _queue_row(title, size, 0, qid=qid))
+        return
+    if stage == "downloading":
+        _put_queue(world, title, _queue_row(title, size, max(percent, 1) / 100, qid=qid))
+        return
+    _put_queue(world, title, None)
+    j = next((j for j, s in enumerate(lib.SHOWS) if s.title == show), None)
+    key = f"back-{qid}"
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO media_items (id, title, media_type, show_title, season_number,"
+            " plex_library_id, plex_rating_key, show_rating_key, added_at, file_path,"
+            " file_size_bytes, tmdb_id, tvdb_id, year) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                key,
+                show if season else title,
+                "tv_season" if season else "movie",
+                show if season else None,
+                int(season) if season else None,
+                2 if season else 1,
+                key,
+                show_key(j) if season and j is not None else None,
+                world.now().isoformat(),
+                f"{lib.TV_DISK}/{show}/Season {season}" if season else f"{lib.MOVIES_DISK}/{title}",
+                int(size * GB),
+                None if season else tmdb,
+                tvdb if season else None,
+                2020,
+            ),
+        )
+
+
+def _wanted(world: World, title: str, *, on_disk: bool) -> None:
+    """Have Radarr or Sonarr monitor *title* again, as Download again asks, and with *on_disk*
+    hold its files."""
+    show, _, season = title.partition(" · Season ")
+    arr = world.arr.get(_service(title))
+    if arr is None:
+        return
+    if not season:
+        movie = next((m for m in arr["movie"] if m["title"] == title), None)
+        if movie is not None:
+            movie["monitored"] = True
+            movie["hasFile"] = movie["hasFile"] or on_disk
+        return
+    row = next((r for r in arr["series"] if r["title"] == show), None)
+    held = next(
+        (x for x in (row or {}).get("seasons", []) if x["seasonNumber"] == int(season)), None
+    )
+    if held is not None:
+        held["monitored"] = True
+        held["statistics"]["episodeCount"] = EPISODES
+        if on_disk:
+            held["statistics"]["episodeFileCount"] = EPISODES
+
+
+def play(world: World, title: str, person: str) -> None:
+    """Have Plex report *person* playing *title* (a film, or ``<show> · Season N``); an empty
+    *title* stops everything playing."""
+    if not title:
+        world.playing = []
+        return
+    if title not in keys():
+        raise ValueError(f"the library has no {title!r}")
+    world.playing.append((title, person))

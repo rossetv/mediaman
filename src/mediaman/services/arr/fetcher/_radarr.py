@@ -72,6 +72,7 @@ def _queue_card(q: Any) -> ArrCard:
     card["movie_id"] = q.get("movieId") or movie.get("id") or 0
     card["download_id"] = q.get("downloadId") or ""
     card["output_path"] = q.get("outputPath") or ""
+    card["title_folder"] = movie.get("path") or ""
     card["has_file"] = movie.get("hasFile") is True
     _identify(card, movie.get("tmdbId"))
     return card

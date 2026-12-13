@@ -116,8 +116,14 @@ class DownloadItem(TypedDict):
     # How the retry bookkeeping keys it, where it is one of Radarr's or Sonarr's, for the server
     # alone: the season's number is left off a show's.
     retry_key: NotRequired[str]
+    # The title's own folder in Radarr or Sonarr, where its imports land, for the server alone:
+    # whether room is made for one held for space is told by it.
+    title_folder: NotRequired[str]
     # Of a show that needs attention, what each of its stuck episodes says is wrong, for the
     # server alone.
     attention_reasons: NotRequired[list[str]]
+    # Of one that waits for room on its disk, or has room made for it: "waiting" or "making_room".
+    # It is told as importing, and an admin's attention_hint says how much room, and where.
+    space: NotRequired[str]
     # Of a show Sonarr has as not monitored, which it will not download by itself.
     unmonitored: NotRequired[bool]

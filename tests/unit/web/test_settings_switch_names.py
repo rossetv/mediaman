@@ -23,6 +23,16 @@ def test_every_settings_switch_has_an_accessible_name(app_factory, authed_client
         assert re.search(r"aria-label(ledby)?=\"[^\"]+\"", tag), tag
 
 
+def test_the_cleanup_selector_has_an_accessible_name(app_factory, authed_client, conn):
+    app = app_factory(
+        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+    )
+    html = authed_client(app, conn).get("/settings?pane=1").text
+
+    tag = re.search(r"<select\b[^>]*\bid=\"eviction_mode\"[^>]*>", html)
+    assert tag and re.search(r"aria-label=\"[^\"]+\"", tag.group(0))
+
+
 def test_settings_number_and_time_inputs_have_an_accessible_name(app_factory, authed_client, conn):
     app = app_factory(
         router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
@@ -30,9 +40,8 @@ def test_settings_number_and_time_inputs_have_an_accessible_name(app_factory, au
     html = authed_client(app, conn).get("/settings?pane=1").text
 
     for input_id in (
-        "min_age_days",
-        "inactivity_days",
-        "grace_days",
+        "keep_free_gb",
+        "daily_limit_gb",
         "scan_time",
         "ai_questions_per_day",
         "ai_everyone_per_day",
@@ -90,3 +99,25 @@ def test_every_settings_control_has_an_accessible_name(app_factory, authed_clien
 
     assert len(parser.controls) > 20
     assert parser.unnamed() == []
+
+
+def test_the_side_list_and_the_weekly_email_speak_of_eviction_and_the_weekly_email(
+    app_factory, authed_client, conn
+):
+    app = app_factory(
+        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+    )
+    html = authed_client(app, conn).get("/settings?pane=1").text
+
+    names = re.findall(r'class="stx-link__name">([^<]*)<', html)
+    assert "Cleanup" in names and "Cleanup rules" not in names
+    for said in (
+        "Storage, weekly email, services",
+        "Base URL, weekly email, AI",
+        "Libraries, folders<",
+    ):
+        assert said in html, said
+    for gone in ("next scan", "scan schedule", "When a title can leave", "folders, limits"):
+        assert gone not in html, gone
+    assert "whenever there is something to tell" in html
+    assert "when a scan finds items" not in html

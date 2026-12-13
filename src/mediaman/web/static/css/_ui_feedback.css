@@ -296,9 +296,6 @@ html.has-player .ui-toast-host {
 }
 @media (max-width: 600px) and (orientation: portrait) {
   html.has-player .ui-toast-host { --toast-top: calc(max(12px, env(safe-area-inset-top)) + 104px); }
-  html.has-player-keep-open .ui-toast-host {
-    --toast-top: calc(max(12px, env(safe-area-inset-top)) + 268px);
-  }
 }
 /* A phone on its side: beside the next-episode card. */
 @media (max-height: 420px) {

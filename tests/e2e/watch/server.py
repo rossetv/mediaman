@@ -1,0 +1,473 @@
+"""The real mediaman app on 127.0.0.1 with the made-up library, Plex, Radarr, Sonarr and TMDB
+answered by fakes in-process (TMDB's in ``tmdb.py``), its disks and clock set by the state it is in.
+
+Run as ``python -m tests.e2e.watch.server <data dir> <port> [state]``. Before it serves it writes
+``people.json`` (amy, an admin, and bob, a viewer: each one's password and session token) to the
+data dir. Any attempt to reach a host other than this machine is refused and written to
+``escaped.log`` there.
+
+Seams, all in this process and none in the app:
+
+- clock: ``mediaman.core.time.now_utc`` is replaced before the app is imported, so every
+  module reads the state's time (Sat 12 Dec 2026, running on). Code that calls
+  ``datetime.now`` or SQLite's ``now`` itself still reads the machine's clock.
+- Plex: plexapi's session, as well as mediaman's own HTTP client, is answered by the fake
+  Plex, so Settings' check of it and its list of libraries stay on this machine.
+- disks: ``services.eviction.disks._read`` answers each library folder's total and free bytes
+  from the state, so /media/movies and /media/tv need not exist; and as nothing is ever
+  removed, a title's path is checked against the delete folders by name alone.
+- control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
+  ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
+  download along; each answers what it did as JSON.
+"""
+
+from __future__ import annotations
+
+import colorsys
+import io
+import json
+import os
+import secrets
+import sqlite3
+import sys
+import threading
+import zlib
+from collections.abc import Callable
+from functools import cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
+
+import requests
+
+from tests.e2e import server as base
+from tests.e2e.watch import library as lib
+from tests.e2e.watch import states, tmdb
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+PASSWORDS = {"amy": "Quiet-Engines-at-dawn-2026", "bob": "Lantern-Keepers-on-the-coast"}
+ROLES = {"amy": "admin", "bob": "viewer"}
+
+world = states.World()
+_control = threading.Lock()
+
+
+def _install_clock() -> None:
+    import mediaman.core.time as clock
+
+    clock.now_utc = world.now
+
+
+def _install_disks() -> None:
+    from mediaman.services.eviction import disks, line
+
+    devices: dict[str, int] = {}
+
+    def read(folder: str) -> disks._Reading | str:
+        found = world.disks.get(folder, "the folder is missing")
+        if isinstance(found, str):
+            return found
+        # A device each, so stand-in disks that read alike stay apart.
+        return disks._Reading(*found, devices.setdefault(folder, len(devices) + 1), folder)
+
+    def within(path: str, roots: list[str]) -> bool:
+        return any(path.startswith(root.rstrip("/") + "/") for root in roots)
+
+    disks._read = read
+    line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
+
+
+def _plex_node(key: str) -> str | None:
+    pics = f'thumb="/library/metadata/{key}/thumb/1" art="/library/metadata/{key}/art/1"'
+    for i, m in enumerate(lib.MOVIES):
+        if states.movie_key(i) == key:
+            return (
+                f'<MediaContainer librarySectionID="1"><Video type="movie" ratingKey="{key}"'
+                f' title="{_xml(m.title)}" year="{m.year}" duration="6000000" summary="A film."'
+                f' {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
+                '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part>'
+                "</Media></Video></MediaContainer>"
+            )
+    for j, s in enumerate(lib.SHOWS):
+        section = 3 if s.anime else 2
+        if states.show_key(j) == key:
+            return (
+                f'<MediaContainer librarySectionID="{section}"><Directory type="show"'
+                f' ratingKey="{key}" title="{_xml(s.title)}" year="{s.year}" summary="A show."'
+                f" {pics}/></MediaContainer>"
+            )
+        for n in s.seasons:
+            if states.season_key(j, n) == key:
+                return (
+                    f'<MediaContainer librarySectionID="{section}"><Directory type="season"'
+                    f' ratingKey="{key}" parentRatingKey="{states.show_key(j)}" index="{n}"'
+                    f' title="Season {n}" parentTitle="{_xml(s.title)}" leafCount="{states.EPISODES}"'
+                    f" {pics}/></MediaContainer>"
+                )
+    return None
+
+
+def _episodes(season: str) -> str | None:
+    """Plex's episodes of the season whose key is *season*, or None for no season's key."""
+    for j, s in enumerate(lib.SHOWS):
+        for n in s.seasons:
+            if states.season_key(j, n) != season:
+                continue
+            year = s.year + n - 1
+            nodes = "".join(
+                f'<Video type="episode" ratingKey="{season}{e:02d}" parentRatingKey="{season}"'
+                f' grandparentRatingKey="{states.show_key(j)}" index="{e}" parentIndex="{n}"'
+                f' title="Episode {e}" summary="Episode {e} of {_xml(s.title)}." duration="2700000"'
+                f' originallyAvailableAt="{year}-03-{e * 3:02d}"'
+                f' thumb="/library/metadata/{season}{e:02d}/thumb/1"/>'
+                for e in range(1, states.EPISODES + 1)
+            )
+            return f'<MediaContainer parentIndex="{n}">{nodes}</MediaContainer>'
+    return None
+
+
+@cache
+def _picture(source: str, width: int, height: int) -> bytes:
+    """A calm two-tone gradient, its hue fixed by the title's key, so each title has a picture
+    of its own that reads on screen as a poster does."""
+    from PIL import Image, ImageOps
+
+    key = next((p for p in source.split("/") if p.isdigit()), source)
+    hue = zlib.crc32(key.encode()) % 360
+    dark = tuple(int(c * 255) for c in colorsys.hls_to_rgb(hue / 360, 0.16, 0.45))
+    light = tuple(int(c * 255) for c in colorsys.hls_to_rgb(((hue + 40) % 360) / 360, 0.55, 0.5))
+    ramp = Image.linear_gradient("L").resize((width, height))
+    out = io.BytesIO()
+    ImageOps.colorize(ramp, dark, light).save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+def _sessions() -> str:
+    """Plex's sessions: each title the state has playing, on a living-room TV."""
+    keys = states.keys()
+    nodes = []
+    for n, (title, person) in enumerate(world.playing):
+        key = keys[title]
+        show, _, season = title.partition(" · Season ")
+        about = (
+            f'type="episode" ratingKey="9{key}" parentRatingKey="{key}"'
+            f' grandparentRatingKey="{keys[show]}" grandparentTitle="{_xml(show)}"'
+            f' parentIndex="{season}" index="1" title="Episode 1"'
+            if season
+            else f'type="movie" ratingKey="{key}" title="{_xml(title)}"'
+        )
+        nodes.append(
+            f'<Video {about}><User title="{_xml(person)}"/>'
+            f'<Player title="Living Room TV" product="Plex for LG" local="1"/>'
+            f'<Session id="s{n}" bandwidth="20000" location="lan"/></Video>'
+        )
+    return f'<MediaContainer size="{len(nodes)}">{"".join(nodes)}</MediaContainer>'
+
+
+def _xml(text: str) -> str:
+    return text.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+
+
+def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
+    xml = "application/xml"
+    if path == "/identity":
+        return base._answer(200, '<MediaContainer machineIdentifier="e2e"/>', xml)
+    if path == "/":
+        server = 'friendlyName="Plex" machineIdentifier="e2e" version="1.41.0.0"'
+        return base._answer(200, f"<MediaContainer {server}/>", xml)
+    if path == "/library/sections":
+        sections = "".join(
+            f'<Directory key="{key}" type="{kind}" title="{title}"/>'
+            for key, kind, title in ((1, "movie", "Films"), (2, "show", "TV"), (3, "show", "Anime"))
+        )
+        return base._answer(200, f"<MediaContainer>{sections}</MediaContainer>", xml)
+    if path == "/status/sessions":
+        return base._answer(200, _sessions(), xml)
+    if path == "/statistics/resources":
+        figures = (
+            'at="1" hostCpuUtilization="12" hostMemoryUtilization="40"'
+            ' processCpuUtilization="4" processMemoryUtilization="6"'
+        )
+        return base._answer(
+            200, f"<MediaContainer><StatisticsResources {figures}/></MediaContainer>", xml
+        )
+    if path == "/photo/:/transcode":
+        source = query["url"][0]
+        width = int(query["width"][0])
+        height = width * 9 // 16 if "/art/" in source else int(query["height"][0])
+        return base._answer(200, _picture(source, width, height), "image/jpeg")
+    parts = path.strip("/").split("/")
+    if parts[:2] != ["library", "metadata"] or len(parts) < 3:
+        return base._answer(404, "", xml)
+    key = parts[2]
+    if len(parts) > 3 and parts[3] in ("thumb", "art"):
+        size = base.ORIGINAL_ART if parts[3] == "art" else base.ORIGINAL_POSTER
+        return base._answer(200, _picture(path, *size), "image/jpeg")
+    if parts[3:] == ["children"]:
+        j = next((j for j, _ in enumerate(lib.SHOWS) if states.show_key(j) == key), None)
+        if j is None:
+            episodes = _episodes(key)
+            return base._answer(200, episodes, xml) if episodes else base._answer(404, "", xml)
+        seasons = "".join(
+            (_plex_node(states.season_key(j, n)) or "")
+            .removeprefix("<MediaContainer")
+            .split(">", 1)[1]
+            .removesuffix("</MediaContainer>")
+            for n in lib.SHOWS[j].seasons
+        )
+        return base._answer(200, f"<MediaContainer>{seasons}</MediaContainer>", xml)
+    node = _plex_node(key)
+    return base._answer(200, node, xml) if node else base._answer(404, "", xml)
+
+
+def _arr(
+    service: str, method: str, path: str, query: dict[str, list[str]], body: object
+) -> requests.Response:
+    """Answer as Radarr or Sonarr do: a list for ``/movie`` (narrowed by ``?tmdbId=``, as
+    ``/series`` is by ``?tvdbId=``), one object for ``/movie/<id>``, what they hold of a
+    ``/lookup?term=tmdb:<id>``, and what was sent, given an id, for a write."""
+    answers = world.arr.get(service)
+    if answers is None:
+        return base._answer(503, "", "application/json")
+    if method != "GET":
+        echoed = {**body, "id": 1} if isinstance(body, dict) else {"id": 1}
+        return base._answer(201, json.dumps(echoed), "application/json")
+    if path == "/api/v3/system/status":
+        return base._answer(200, '{"version": "5.14.0"}', "application/json")
+    name, _, one = path.removeprefix("/api/v3/").partition("/")
+    rows = answers.get(name, [])
+    if name == "queue":
+        page = {"page": 1, "totalRecords": len(rows), "records": rows}
+        return base._answer(200, json.dumps(page), "application/json")
+    if one == "lookup":
+        term = query.get("term", [""])[0]
+        found = [r for r in rows if f"tmdb:{r.get('tmdbId')}" == term]
+        return base._answer(200, json.dumps(found), "application/json")
+    if one:
+        row = next((r for r in rows if str(r.get("id")) == one), None)
+        return base._answer(200 if row else 404, json.dumps(row or {}), "application/json")
+    for key in ("tmdbId", "tvdbId"):
+        if key in query:
+            rows = [r for r in rows if str(r.get(key)) == query[key][0]]
+    return base._answer(200, json.dumps(rows), "application/json")
+
+
+def _install_fakes(log: Path) -> None:
+    from mediaman.services.infra.http.client import _core
+    from mediaman.services.media_meta import _plex_session, plex_stream
+
+    services = {"radarr.test:7878": "radarr", "sonarr.test:8989": "sonarr"}
+
+    def dispatch(
+        _caller: object,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: object = None,
+        **_kwargs: object,
+    ) -> requests.Response:
+        parts = urlsplit(url)
+        query = parse_qs(parts.query)
+        for key, value in (params or {}).items():
+            query[key] = [str(value)]
+        if parts.netloc == "plex.test:32400" and method == "GET":
+            if parts.path == "/transcode/sessions":
+                body = '{"MediaContainer": {"size": 0}}'
+                return base._answer(200, body, "application/json")
+            return _plex(parts.path, query)
+        if parts.netloc in services:
+            return _arr(services[parts.netloc], method, parts.path, query, json)
+        if parts.hostname == "image.tmdb.org":
+            return base._answer(200, base._jpeg(342, 513), "image/jpeg")
+        if parts.hostname == "api.themoviedb.org":
+            return base._answer(*tmdb.answer(parts.path, query), "application/json")
+        with base._escaped_lock, log.open("a") as out:
+            out.write(f"{method} {url}\n")
+        raise requests.ConnectionError(f"e2e: no fake answers {url}")
+
+    class StreamSession:
+        def request(
+            self, method: str, url: str, *, params: dict[str, Any] | None = None, **_kwargs: object
+        ) -> requests.Response:
+            return dispatch(None, method, url, params=params)
+
+        def close(self) -> None:
+            pass
+
+    make_manager = plex_stream.init_stream_manager
+
+    def init_stream_manager(credentials: Any, **kwargs: Any) -> Any:
+        manager = make_manager(credentials, **kwargs)
+        manager._session = StreamSession()  # type: ignore[assignment]
+        return manager
+
+    def plex_request(_session: object, method: str, url: str, **kwargs: Any) -> requests.Response:
+        return dispatch(None, method, url, params=kwargs.get("params"))
+
+    _core._dispatch = dispatch  # type: ignore[attr-defined,assignment]
+    plex_stream.init_stream_manager = init_stream_manager
+    # plexapi, behind Settings' Plex check and its list of libraries, has a session of its own.
+    _plex_session._SafePlexSession.request = plex_request  # type: ignore[method-assign,assignment]
+
+
+def _people(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
+    from mediaman.web.auth.password_hash import create_user
+    from mediaman.web.auth.session_store import create_session
+
+    people = {}
+    for name, role in ROLES.items():
+        create_user(conn, name, PASSWORDS[name], role=role)
+        people[name] = {
+            "role": role,
+            "password": PASSWORDS[name],
+            "token": create_session(conn, name),
+        }
+    conn.commit()
+    return people
+
+
+def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
+    from fastapi import HTTPException
+    from fastapi.responses import JSONResponse
+
+    from mediaman.db import open_thread_connection
+    from mediaman.web.routes import downloads_strip
+
+    def run(do: Callable[[sqlite3.Connection], dict[str, Any]]) -> JSONResponse:
+        with _control:
+            conn = open_thread_connection(db_path)
+            try:
+                did = do(conn)
+                _forget(app)
+                # Made now, so the first page after a switch does not wait while it is made.
+                downloads_strip.current(conn, secret_key)
+                return JSONResponse({"state": world.state, **did})
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            finally:
+                conn.close()
+
+    def state(name: str, play: bool = False) -> JSONResponse:
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            states.apply(conn, world, name, secret_key)
+            return {}
+
+        answer = run(go)
+        if play:
+            threading.Thread(target=_play, args=(app, db_path), daemon=True).start()
+        return answer
+
+    def step() -> JSONResponse:
+        return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
+
+    def download(title: str, stage: str, percent: int = 0) -> JSONResponse:
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            states.download(conn, world, title, stage, percent)
+            return {}
+
+        return run(go)
+
+    app.add_api_route("/_watch/state/{name}", state, methods=["GET"])
+    app.add_api_route("/_watch/step", step, methods=["GET"])
+
+    def play(title: str = "", user: str = "bob") -> JSONResponse:
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            states.play(world, title, user)
+            return {"playing": world.playing}
+
+        return run(go)
+
+    app.add_api_route("/_watch/download", download, methods=["GET"])
+    app.add_api_route("/_watch/play", play, methods=["GET"])
+
+
+def _forget(app: FastAPI) -> None:
+    """Drop what the app holds of Radarr's and Sonarr's answers, so the next page reads the
+    state as it now is."""
+    from mediaman.services import watch_catalog
+    from mediaman.services.activity.sampler import SAMPLER
+    from mediaman.services.downloads import strip
+    from mediaman.web.routes.download import drop_arr_cache
+    from mediaman.web.routes.download.status import _reset_status_cache_for_tests
+
+    drop_arr_cache()
+    watch_catalog.invalidate()
+    _reset_status_cache_for_tests()
+    strip.shared.clear()
+    # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
+    SAMPLER._last = None
+    app.state.downloads_built = None
+    app.state.downloads_built_generation = getattr(app.state, "downloads_built_generation", 0) + 1
+
+
+def _play(app: FastAPI, db_path: str) -> None:
+    """Take the state's timed steps one after another, as the real pass would."""
+    import time
+
+    from mediaman.db import open_thread_connection
+
+    playing = world.state
+    while True:
+        time.sleep(states.MAKING_ROOM_EVERY)
+        with _control:
+            if world.state != playing or not world.steps:
+                return
+            conn = open_thread_connection(db_path)
+            try:
+                states.step(conn, world)
+            finally:
+                conn.close()
+            _forget(app)
+
+
+def main() -> None:
+    data_dir, port = Path(sys.argv[1]), int(sys.argv[2])
+    first = sys.argv[3] if len(sys.argv) > 3 else "usual"
+    _install_clock()
+    secret_key = secrets.token_hex(32)
+    os.environ.update(
+        {
+            "MEDIAMAN_SECRET_KEY": secret_key,
+            "MEDIAMAN_DATA_DIR": str(data_dir),
+            "MEDIAMAN_PORT": str(port),
+            "MEDIAMAN_BIND_HOST": "127.0.0.1",
+            "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1,localhost",
+            "MEDIAMAN_DELETE_ROOTS": f"{lib.MOVIES_DISK}:{lib.TV_DISK}",
+            # Plain http: WebKit keeps no Secure cookie from it.
+            "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
+        }
+    )
+    escaped = data_dir / "escaped.log"
+    escaped.touch()
+    base.FAKE_HOSTS["sonarr.test"] = "10.0.0.4"
+    base._guard_sockets(escaped)
+    _install_fakes(escaped)
+    _install_disks()
+
+    from mediaman.crypto import is_canary_valid
+    from mediaman.db import init_db
+
+    db_path = str(data_dir / "mediaman.db")
+    conn = init_db(db_path)
+    assert is_canary_valid(conn, secret_key)
+    people = _people(conn)
+    states.apply(conn, world, first, secret_key)
+    conn.close()
+    (data_dir / "people.json").write_text(json.dumps(people))
+
+    import uvicorn
+
+    from mediaman import app_factory
+
+    # No scans or jobs: the state is the library, and a scan would rewrite it.
+    app_factory.bootstrap_scheduling = lambda _app, _config: False  # type: ignore[attr-defined,assignment]
+    app = app_factory.create_app()
+    _routes(app, db_path, secret_key)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,7 +4,8 @@ Each record is given one mode, which says how mediaman resolves it: renamed in p
 files want an extension, imported by hand where the service matched it by id alone, removed with
 its release blocklisted and searched for again otherwise. One held by the service's own setup, or
 by a hold that passes by itself, or by a download client the service cannot reach, is waited for,
-as is one paused, which a person most often paused on purpose.
+as is one paused, which a person most often paused on purpose. One held for lack of space
+waits too where the evictor makes room for it; elsewhere it is the setup's to mend.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from mediaman.services.downloads.download_format._classify import (
+    SETUP_PROBLEMS,
     is_passing_hold,
     not_the_release,
 )
@@ -62,10 +64,22 @@ def wait_for(tries: int, mode: str = "") -> timedelta:
     return max(wait, UNFINISHED_FOR) if mode == STALLED else wait
 
 
-def reason_mode(reason: str) -> str:
-    """The mode of a record held back for *reason*, as ``attention_reason`` gives it."""
+_NO_SPACE = "not enough free space"
+
+
+def held_for_space(reason: str) -> bool:
+    """Whether *reason* says the import waits for room and nothing else of the setup is wrong."""
+    lower = reason.lower()
+    return _NO_SPACE in lower and not any(p in lower for p in SETUP_PROBLEMS if p != _NO_SPACE)
+
+
+def reason_mode(reason: str, *, room_made: bool = False) -> str:
+    """The mode of a record held back for *reason*, as ``attention_reason`` gives it.
+
+    With *room_made*, eviction is on, so one held for space alone waits for the room it makes.
+    """
     lower = " ".join(reason.lower().split())
-    if is_passing_hold(reason):
+    if is_passing_hold(reason) or (room_made and held_for_space(reason)):
         return WAITING
     if "contains all episodes" in lower:
         return MULTI_SEASON
@@ -83,15 +97,17 @@ def reason_mode(reason: str) -> str:
     return OTHER
 
 
-def classify(status: str, tracked_state: str, tracked_status: str, reason: str) -> str:
+def classify(
+    status: str, tracked_state: str, tracked_status: str, reason: str, *, room_made: bool = False
+) -> str:
     """The mode of a queue record by its status, its trackedDownloadState and
-    trackedDownloadStatus, and the *reason* the service gives."""
+    trackedDownloadStatus, and the *reason* the service gives; *room_made* as reason_mode."""
     lower, tracked = status.lower(), tracked_state.lower()
     warned = tracked_status.lower() in ("warning", "error")
     if lower == "downloadclientunavailable":
         return WAITING
     if warned and tracked in _HELD_BACK:
-        mode = reason_mode(reason)
+        mode = reason_mode(reason, room_made=room_made)
         if tracked in ("failed", "failedpending") and mode in (OTHER, NO_FILES):
             return FAILED
         return mode

@@ -84,3 +84,14 @@ def test_a_missed_answer_filled_by_the_last_starts_no_search(conn, services, mon
     assert data["unreachable"] == []
     assert any(dl_id.startswith("radarr:") for dl_id in asked)
     assert searched[len(asked) :] == [d for d in asked if not d.startswith("radarr:")]
+
+
+def test_a_download_the_evictor_holds_for_room_is_told_so_on_the_page(conn, services):
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, detail, need_bytes, for_title, updated_at) "
+        "VALUES ('/media/movies', 'waiting', 'for:Dune', 1073741824, 'Dune', '2026-12-12T09:00:00')"
+    )
+    conn.commit()
+    data = build_downloads_response(conn, "k" * 64)
+    held = [i for i in [data["hero"], *data["queue"]] if i and i["title"] == "Dune"]
+    assert [(i["space"], i["state_label"]) for i in held] == [("waiting", "Waiting for space")]

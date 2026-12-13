@@ -107,7 +107,7 @@ def test_an_admin_s_page_comes_with_its_storage_meter_drawn_and_a_viewer_s_with_
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
     meter = re.search(r'<button type="button" class="space-meter[^>]*>', client.get("/").text)
     # Its figure and marks are there from the first frame, not filled in after the page loads.
-    assert meter and "aria-busy" not in meter[0] and "deletions are off" in meter[0]
+    assert meter and "aria-busy" not in meter[0] and 'aria-label="Storage"' in meter[0]
 
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
     assert "space-meter" not in client.get("/").text

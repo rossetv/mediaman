@@ -19,7 +19,6 @@ MADE = {
     "execute_at": "2026-12-24T12:00:00+00:00",
     "kept_at": "2026-11-24T12:00:00+00:00",
 }
-WATCH_KEEP = "/api/watch/keep"
 OPEN_CHANGED = "changed while this was open"
 
 
@@ -44,22 +43,6 @@ def test_a_title_read_again_says_on_its_eye_whether_it_is_watched() -> None:
 
 def test_a_season_s_undone_keep_names_the_show_and_season() -> None:
     assert _run("seasonUndone")[-1] == "Keep undone for Night Shift, Season 2."
-
-
-def test_keeping_a_scheduled_movie_shows_it_in_place_and_undo_brings_the_date_back() -> None:
-    out = _run("keepScheduled")
-    assert out["call"] == ["post", "/api/watch/keep", {"media_item_id": "m1", "days": 30}]
-    assert (out["toast"], out["undo"]) == ("Kept Copperline for 30 days.", True)
-    assert (out["kept"], out["fact"]) == (True, "after")
-    assert out["undoCall"] == ["post", "/api/watch/unkeep", {"media_item_id": "m1"}]
-    assert out["afterUndo"] == "Keep undone for Copperline."
-
-
-def test_a_keep_the_server_says_cannot_be_undone_offers_no_undo() -> None:
-    assert _run("keepNotToUndo") == [
-        {"told": "Kept Copperline for 30 days.", "undo": False},
-        {"told": "Kept Night Shift, Season 3 for 30 days.", "undo": False},
-    ]
 
 
 def test_keeping_an_unscheduled_movie_is_undone_by_removing_the_keep() -> None:
@@ -205,12 +188,6 @@ def test_a_title_page_sends_back_the_keep_it_was_given() -> None:
     ]
 
 
-def test_keeping_a_scheduled_movie_forever_goes_by_the_watch_keep_and_offers_its_undo() -> None:
-    out = _run("keepForeverScheduled")
-    assert out["call"] == ["post", WATCH_KEEP, {"media_item_id": "m1", "days": "forever"}]
-    assert (out["toast"], out["undo"]) == ("Kept Copperline forever.", True)
-
-
 def test_remove_all_keeps_says_removing_on_its_own_button_with_no_note() -> None:
     out = _run("removeAllLabel")
     assert out["busy"] == {
@@ -228,31 +205,21 @@ def test_removing_a_keep_takes_away_the_undo_of_the_keep_it_removes() -> None:
     assert (out["before"], out["after"]) == (False, True)
     assert out["messages"] == ["Kept Copperline for 30 days.", "Removed the keep on Copperline."]
     # The retired Undo ran nothing: no unkeep request followed.
-    assert out["calls"] == ["/api/watch/keep", "/api/media/m1/unprotect"]
+    assert out["calls"] == ["/api/media/m1/keep", "/api/media/m1/unprotect"]
 
 
-def test_the_keep_dialog_opens_with_the_season_that_leaves_and_keeps_only_that_one() -> None:
+def test_the_keep_dialog_opens_with_the_season_its_page_names_and_keeps_only_that_one() -> None:
     out = _run("keepLeavingSeason")
     assert out["ticked"] == ["s1", "s3"]
-    assert out["sent"] == [[WATCH_KEEP, 30, "s3"]]
+    assert out["sent"] == [["/api/media/s3/keep", "30 days", ""]]
     assert out["told"] == ["Kept Night Shift, Season 3 for 30 days."]
-    assert out["undone"] == [["/api/watch/unkeep", "", "s3"]]
+    assert out["undone"] == [["/api/media/s3/unprotect", "", ""]]
 
 
 def test_a_season_nobody_picked_is_never_ticked_or_sent() -> None:
     out = _run("keepNothingPicked")
     assert out["other"] == {"ticked": [], "sent": [], "errors": 1, "busy": False}
     assert out["kept"] == {"ticked": ["s1"], "sent": [], "errors": 1, "busy": False}
-
-
-def test_the_keep_dialog_of_a_card_picks_the_season_whose_date_the_card_shows() -> None:
-    out = _run("keepFromList")
-    assert out["ticked"] == ["s1", "s2"]
-    assert out["leavingOnes"] == [None, "3", "5"]
-    assert out["nothingLeaves"] == []
-    assert out["soonest"] == ["s3"]
-    assert out["past"].endswith("leaves any day")
-    assert out["tomorrow"].endswith("leaves in 1 day")
 
 
 def test_the_keep_dialog_holds_the_room_of_keeps_only_for_a_show_that_has_one() -> None:
@@ -271,12 +238,15 @@ def test_a_keep_changes_only_by_the_button_of_its_own_season() -> None:
     assert out["told"] == ["Kept Night Shift, Season 1 for 90 days."]
     assert out["undo"] is False
     # Unticking takes the change back with it; ticking again keeps the keep there was.
-    assert out["afterUntick"] == [[WATCH_KEEP, 30, "s3"]]
+    assert out["afterUntick"] == [["/api/media/s3/keep", "30 days", ""]]
 
 
 def test_an_unticked_season_loses_its_keep_and_the_toast_names_it() -> None:
     out = _run("keepRemoved")
-    assert out["sent"] == [[WATCH_KEEP, 30, "s3"], ["/api/media/s1/unprotect", "", ""]]
+    assert out["sent"] == [
+        ["/api/media/s3/keep", "30 days", ""],
+        ["/api/media/s1/unprotect", "", ""],
+    ]
     assert out["told"] == ["Kept Night Shift, Season 3 for 30 days. Removed the keep on Season 1."]
     assert out["undo"] is False
     assert out["only"] == [
@@ -316,14 +286,17 @@ def test_after_a_failure_the_dialog_offers_only_what_was_not_saved() -> None:
     assert "Season 3" not in out["errors"][0]
     assert out["ticked"] == ["s1", "s2", "s3"]
     assert (out["open"], out["focus"]) == (True, "keep-dialog-confirm")
-    assert out["again"] == [[WATCH_KEEP, 30, "s2"]]
+    assert out["again"] == [["/api/media/s2/keep", "30 days", ""]]
 
 
 def test_a_season_keep_is_undone_by_what_made_it_and_not_once_it_was_removed() -> None:
     out = _run("keepUndoRetired")
     assert out["dismissed"] is True
-    assert out["sent"] == [[WATCH_KEEP, 30, "s3"], ["/api/media/s3/unprotect", "", ""]]
-    assert out["forever"] == [[[WATCH_KEEP, "forever", "s3"]], True]
+    assert out["sent"] == [
+        ["/api/media/s3/keep", "30 days", ""],
+        ["/api/media/s3/unprotect", "", ""],
+    ]
+    assert out["forever"] == [[["/api/media/s3/keep", "forever", ""]], True]
     assert out["unscheduled"] == [
         ["/api/media/s2/keep", "forever", ""],
         ["/api/media/s2/unprotect", "", ""],
@@ -378,10 +351,6 @@ def test_the_keep_dialog_shows_a_keep_that_changed_while_it_was_open_and_sends_n
         assert (case["phases"], case["told"]) == (["busy", "done"], []), name
     assert [out[n]["sent"] for n in ("season", "all", "end", "drop")] == [1, 1, 1, 1]
     assert out["all"]["focus"] == "keep-dialog-confirm"
-    for status in ("watch404", "watch409"):
-        assert OPEN_CHANGED in out[status]["errors"][0]
-        assert out[status]["phases"] == ["busy", "done"]
-        assert out[status]["ticked"] == ["s1"]
 
 
 def test_a_film_whose_keep_changed_meanwhile_is_read_again_and_its_undo_names_its_own_keep() -> (
@@ -416,7 +385,7 @@ def test_an_undo_that_came_too_late_reads_its_title_again() -> None:
 
 def test_a_card_whose_keep_changed_meanwhile_is_left_alone_read_again_and_said_so() -> None:
     out = _run("staleRow")
-    for name in ("keep", "remove", "scheduled"):
+    for name in ("keep", "remove"):
         case = out[name]
         assert [phase for phase, _ in case["phases"]] == ["busy", "done"], name
         assert (case["toasts"], case["busy"], case["kept"]) == (0, False, True), name
@@ -616,22 +585,6 @@ def test_a_first_page_read_before_a_change_has_the_title_read_again() -> None:
     }
 
 
-def test_a_schedule_read_before_a_change_leaves_the_changed_title_as_it_is() -> None:
-    assert _run("scheduledBeforeAChange") == [True, True]
-
-
-def test_what_was_read_before_a_schedule_is_read_again_once_and_shows_it() -> None:
-    walk, only = "?limit=60", "?limit=60&only=id%3Am2"
-    assert _run("readBeforeASchedule") == {
-        "sorted": {"reads": [walk], "kept": True},
-        "gone": {"reads": [walk, only], "kept": None},
-        "page": {"reads": [walk], "kept": True},
-        "opened": {"reads": [walk], "kept": True},
-        "alone": {"reads": [only, walk, only], "kept": True, "busy": False},
-        "twice": {"reads": 2, "kept": True, "fact": "new"},
-    }
-
-
 def test_an_older_read_of_a_title_that_lands_after_a_newer_one_says_nothing() -> None:
     assert _run("readsOutOfOrder") == [[True, "second"], [True, "second"]]
 
@@ -656,12 +609,6 @@ def test_an_undo_takes_the_focus_to_its_card_and_from_nothing_that_has_it() -> N
         "dialog": "Undo",
         "far": "card",
     }
-
-
-def test_a_change_of_what_is_scheduled_brings_the_cards_up_to_date_where_they_are() -> None:
-    out = _run("scheduledChanged")
-    assert out["subs"] == ["now m1", "now m2", "now s1", "now m3"]
-    assert (out["same"], out["focus"], out["fact"], out["closed"]) == (True, True, "fresh", 0)
 
 
 def test_the_menu_offers_an_admin_what_there_is_to_do_of_each_title() -> None:
@@ -739,17 +686,13 @@ def test_a_card_s_panel_offers_no_menu_while_it_is_changed() -> None:
     assert _run("workingPanel") == "true"
 
 
-def test_how_many_titles_there_are_follows_what_is_deleted_and_scanned_wherever_it_is_said() -> (
-    None
-):
+def test_how_many_titles_there_are_follows_what_is_deleted_wherever_it_is_said() -> None:
     out = _run("totals")
     assert out["open"] == ["All 3 titles", False]
     assert out["opens"] == [3, None]
     assert out["one"] == ["All 1 title", False]
     assert out["none"][1] is True
-    assert out["scanned"] == ["All 4 titles", False]
-    assert out["late"] == ["All 2 titles", False]
-    assert out["heard"] == [1, 0, 4]
+    assert out["heard"] == [1, 0]
 
 
 def test_a_keep_refused_for_too_many_says_the_server_s_words_alone() -> None:

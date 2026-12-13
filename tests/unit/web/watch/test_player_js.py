@@ -49,7 +49,6 @@ EPISODE = {
     "back_href": "/watch/show/77",
     "next": {"href": "/watch/play/502", "label": "S2 · E5 · High Tide", "show_key": "77"},
     "show_href": "/show/the-long-coast-77/season-2",
-    "leaving": None,
     "qualities": quality_rows(
         PlexItem("episode", "501", "Low Water", "", None, 3000, "2", None, False)
     ),
@@ -1286,7 +1285,7 @@ def test_a_click_on_the_picture_under_an_error_does_not_try_again(markup):
     assert out["wantsToPlay"]["busy"] == "true"
 
 
-def _episode(n: int, **changes: Any) -> dict[str, Any]:
+def _episode(n: int) -> dict[str, Any]:
     return {
         **EPISODE,
         "item": {
@@ -1299,18 +1298,13 @@ def _episode(n: int, **changes: Any) -> dict[str, Any]:
         "next": {"href": f"/watch/play/{501 + n}", "label": f"S2 · E{n + 1}", "show_key": "77"},
         "back_href": f"/watch/show/77?season={n}",
         "show_href": "/show/the-long-coast-77/season-2",
-        **changes,
     }
 
 
 @pytest.fixture(scope="module")
 def season(tmp_path_factory) -> dict[str, Path]:
     """The pages of the episodes that follow the one open, by address."""
-    changes = {3: {"leaving": {"days": 2, "keep_id": "88", "season": 2}}}
-    return {
-        f"/watch/play/{500 + n}": _markup(tmp_path_factory, _episode(n, **changes.get(n, {})))
-        for n in range(2, 24)
-    }
+    return {f"/watch/play/{500 + n}": _markup(tmp_path_factory, _episode(n)) for n in range(2, 24)}
 
 
 @pytest.fixture(scope="module")
@@ -1361,7 +1355,7 @@ def test_the_page_shows_what_the_next_episode_s_own_page_says(in_place):
 
 def test_nothing_of_the_old_episode_is_left(in_place):
     assert in_place["before"] == {"chapters": True, "marks": 0, "menus": 0}
-    assert (in_place["card"], in_place["keep"]) == (True, False)
+    assert in_place["card"] is True
 
 
 def test_the_last_frame_stays_until_the_next_episode_plays(in_place):
@@ -1385,39 +1379,6 @@ def test_the_next_link_and_the_card_go_on_in_place_once_each(markup, season):
         "urls": ["/watch/play/502"],
     }
     assert out["urls"] == ["/watch/play/502", "/watch/play/503"]
-
-
-def test_the_next_episode_s_own_keep_works(markup, season):
-    out = run(markup, "next_by_hand", pages=season)
-    assert out["kept"] == [{"media_item_id": "88", "days": 30}]
-
-
-@pytest.mark.parametrize(("where", "focus"), [("here", "keep"), ("next", "play")])
-def test_undoing_a_keep_puts_the_focus_where_it_can_be(markup, season, where, focus):
-    pages = {**season, "/plain": season["/watch/play/504"]}
-    out = run(markup, "keep_undone", plays=where, pages=pages)
-    assert (out["focus"], out["undone"]) == (focus, ["88"])
-    assert out["toasts"][-1] == "Keep undone for The Long Coast, Season 2."
-
-
-@pytest.mark.parametrize(
-    ("reply", "undo"), [({"undo": True}, True), ({}, True), ({"undo": False}, False)]
-)
-def test_a_keep_offers_undo_unless_the_server_says_there_is_none(season, reply, undo):
-    out = run(season["/watch/play/503"], "keep_offers", plays=json.dumps(reply))
-    assert out == {"pill": "Kept for 7 days", "said": "Kept until", "undo": undo}
-
-
-def test_the_page_says_while_keeps_menu_is_open_and_only_then(season):
-    out = run(season["/watch/play/503"], "keep_menu_marks_page", plays="{}")
-    assert out == {"open": True, "otherMenu": False, "reopened": True, "closed": False}
-
-
-def test_a_keep_says_for_how_long_on_its_pill_and_until_when_in_the_toast(markup, season):
-    pages = {**season, "/plain": season["/watch/play/504"]}
-    pill, toast = run(markup, "keep_undone", plays="here", pages=pages)["said"]
-    assert pill == "Kept for 7 days"
-    assert re.fullmatch(r"Kept until [78] Jan 1970", toast)
 
 
 @pytest.mark.parametrize("answer", ["redirect", "other"])

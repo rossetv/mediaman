@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,7 +12,6 @@ from mediaman.db import init_db
 from mediaman.services.mail.newsletter import NewsletterConfigError, send_newsletter
 from tests.helpers.factories import (
     insert_media_item,
-    insert_scheduled_action,
     insert_subscriber,
     insert_suggestion,
 )
@@ -42,8 +41,8 @@ def _add_subscriber(conn, email: str) -> None:
     insert_subscriber(conn, email=email)
 
 
-def _add_scheduled_item(conn) -> None:
-    """Insert a media_item + scheduled_deletion action so the newsletter has content."""
+def _add_new_title(conn) -> None:
+    """A title that arrived this week, so the newsletter has content."""
     insert_media_item(
         conn,
         id="mi1",
@@ -51,14 +50,7 @@ def _add_scheduled_item(conn) -> None:
         plex_rating_key="rk1",
         file_path="/media/test.mkv",
         file_size_bytes=5000000000,
-    )
-    insert_scheduled_action(
-        conn,
-        media_item_id="mi1",
-        action="scheduled_deletion",
-        token="tok1",
-        token_used=False,
-        notified=False,
+        added_at=datetime.now(UTC).isoformat(),
     )
 
 
@@ -97,7 +89,7 @@ class TestSendNewsletterNoMailgunConfig:
         # from_address deliberately omitted
         _insert_setting(conn, "base_url", "http://mediaman.local")
         _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
         with (
@@ -118,7 +110,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "mailgun_from_address", "media@example.com")
         # base_url deliberately omitted
         _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
         with (
@@ -154,7 +146,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "mailgun_from_address", "media@example.com")
         _insert_setting(conn, "base_url", bad_url)
         _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
         with (
@@ -175,7 +167,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "base_url", "http://mediaman.local")
         # mailgun_domain deliberately omitted
         _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
         with (
@@ -202,7 +194,7 @@ class TestSendNewsletterNoSubscribers:
         """When there are no active subscribers, no email is sent even if Mailgun is configured."""
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
         with patch(_PATCH_MAILGUN, mock_mailgun_cls):
@@ -211,7 +203,7 @@ class TestSendNewsletterNoSubscribers:
         mock_mailgun_cls.assert_not_called()
 
 
-class TestSendNewsletterWithScheduledItems:
+class TestSendNewsletterWithNewTitles:
     @pytest.fixture(autouse=True)
     def _patch_boundaries(self):
         with (
@@ -221,11 +213,11 @@ class TestSendNewsletterWithScheduledItems:
         ):
             yield
 
-    def test_scheduled_items_trigger_email_send(self, db_path):
+    def test_a_new_title_triggers_the_email(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
         with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
@@ -235,190 +227,36 @@ class TestSendNewsletterWithScheduledItems:
         call_kwargs = mock_mailgun_instance.send.call_args
         assert call_kwargs.kwargs["to"] == "alice@example.com"
         assert "Test Movie" in call_kwargs.kwargs["html"]
-
-    def test_scheduled_items_marked_notified_after_send(self, db_path):
-        conn = init_db(str(db_path))
-        _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
-
-        mock_mailgun_instance = MagicMock()
-        with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
-            send_newsletter(conn, _SECRET_KEY)
-
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        assert sa is not None
-        assert sa["notified"] == 1
+        assert "Test Movie" in call_kwargs.kwargs["subject"]
 
     def test_email_send_failure_does_not_crash(self, db_path):
-        """When Mailgun raises, send_newsletter logs and continues without propagating."""
+        """When Mailgun raises, send_newsletter logs and goes on without propagating."""
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         _add_subscriber(conn, "alice@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
         mock_mailgun_instance.send.side_effect = requests.ConnectionError("Mailgun is down")
 
-        # Should not raise
         with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
-            send_newsletter(conn, _SECRET_KEY)
+            result = send_newsletter(conn, _SECRET_KEY)
 
-        # Send was attempted but failed — items must NOT be marked notified
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        assert sa["notified"] == 0
+        assert (result.sent, result.attempted) == (0, 1)
 
     def test_multiple_subscribers_each_get_an_email(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         _add_subscriber(conn, "alice@example.com")
         _add_subscriber(conn, "bob@example.com")
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
         with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
             send_newsletter(conn, _SECRET_KEY)
 
-        assert mock_mailgun_instance.send.call_count == 2
         sent_to = {call.kwargs["to"] for call in mock_mailgun_instance.send.call_args_list}
-        assert "alice@example.com" in sent_to
-        assert "bob@example.com" in sent_to
-
-
-class TestPartialDeliveryFailure:
-    """A partial failure must not lose notifications for the
-    recipients that didn't receive the email.
-
-    The fix records one row per (scheduled_action, recipient) in the new
-    ``newsletter_deliveries`` table and only marks the scheduled action
-    as ``notified=1`` once every active recipient has been delivered.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _patch_boundaries(self):
-        with (
-            patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
-        ):
-            yield
-
-    def test_partial_failure_leaves_notified_zero(self, db_path):
-        """Mailgun fails for one of two recipients — the row stays
-        unnotified so the next tick can retry the missed recipient."""
-        conn = init_db(str(db_path))
-        _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
-        _add_scheduled_item(conn)
-
-        sent_to: list[str] = []
-        bad_targets = {"bob@example.com"}
-
-        def fake_send(*, to, subject, html, unsubscribe_url=None):
-            if to in bad_targets:
-                raise requests.ConnectionError("Mailgun rejected this recipient")
-            sent_to.append(to)
-
-        mock_mailgun_instance = MagicMock()
-        mock_mailgun_instance.send.side_effect = fake_send
-
-        with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
-            send_newsletter(conn, _SECRET_KEY)
-
-        # Alice got through, Bob didn't.
-        assert sent_to == ["alice@example.com"]
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        # The classic implementation marked notified=1 here. With
-        # per-recipient bookkeeping the row must stay unnotified.
-        assert sa["notified"] == 0
-
-    def test_full_success_marks_notified(self, db_path):
-        """When every recipient succeeds, the row flips to notified=1."""
-        conn = init_db(str(db_path))
-        _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
-        _add_scheduled_item(conn)
-
-        mock_mailgun_instance = MagicMock()
-        with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
-            send_newsletter(conn, _SECRET_KEY)
-
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        assert sa["notified"] == 1
-
-    def test_per_recipient_rows_recorded(self, db_path):
-        """A delivery row should exist for every (scheduled_action, recipient)."""
-        conn = init_db(str(db_path))
-        _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
-        _add_scheduled_item(conn)
-
-        mock_mailgun_instance = MagicMock()
-        with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
-            send_newsletter(conn, _SECRET_KEY)
-
-        rows = conn.execute("SELECT recipient, sent_at FROM newsletter_deliveries").fetchall()
-        recipients = {r["recipient"] for r in rows}
-        assert recipients == {"alice@example.com", "bob@example.com"}
-        for row in rows:
-            assert row["sent_at"] is not None  # success means non-null sent_at
-
-    def test_retry_only_resends_to_missed_recipient(self, db_path):
-        """A second send should only be attempted for the missed recipient.
-
-        The send loop still iterates every active subscriber — that's
-        the existing behaviour and is fine. What matters is that the
-        scheduled item only flips to ``notified=1`` once every recipient
-        has at least one successful row in newsletter_deliveries.
-        """
-        conn = init_db(str(db_path))
-        _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
-        _add_scheduled_item(conn)
-
-        # First pass: Bob fails.
-        first_pass_sent: list[str] = []
-
-        def first_send(*, to, subject, html, unsubscribe_url=None):
-            if to == "bob@example.com":
-                raise requests.ConnectionError("transient")
-            first_pass_sent.append(to)
-
-        mock_first = MagicMock()
-        mock_first.send.side_effect = first_send
-
-        with patch(_PATCH_MAILGUN, return_value=mock_first):
-            send_newsletter(conn, _SECRET_KEY)
-
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        assert sa["notified"] == 0
-
-        # Second pass: Bob succeeds. After this, the row should be marked.
-        second_pass_sent: list[str] = []
-        mock_second = MagicMock()
-        mock_second.send.side_effect = lambda **kw: second_pass_sent.append(kw["to"])
-
-        with patch(_PATCH_MAILGUN, return_value=mock_second):
-            send_newsletter(conn, _SECRET_KEY)
-
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        assert sa["notified"] == 1
+        assert sent_to == {"alice@example.com", "bob@example.com"}
 
 
 class TestSendNewsletterRecipientOverride:
@@ -435,7 +273,7 @@ class TestSendNewsletterRecipientOverride:
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         # No subscribers in the DB
-        _add_scheduled_item(conn)
+        _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
         with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
@@ -443,30 +281,10 @@ class TestSendNewsletterRecipientOverride:
                 conn,
                 _SECRET_KEY,
                 recipients=["override@example.com"],
-                mark_notified=False,
             )
 
         mock_mailgun_instance.send.assert_called_once()
         assert mock_mailgun_instance.send.call_args.kwargs["to"] == "override@example.com"
-
-    def test_mark_notified_false_leaves_rows_unnotified(self, db_path):
-        conn = init_db(str(db_path))
-        _configure_mailgun(conn)
-        _add_scheduled_item(conn)
-
-        mock_mailgun_instance = MagicMock()
-        with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
-            send_newsletter(
-                conn,
-                _SECRET_KEY,
-                recipients=["admin@example.com"],
-                mark_notified=False,
-            )
-
-        sa = conn.execute(
-            "SELECT notified FROM scheduled_actions WHERE media_item_id='mi1'"
-        ).fetchone()
-        assert sa["notified"] == 0
 
 
 class TestNewsletterSuggestionContext:
@@ -553,3 +371,127 @@ class TestNewsletterSuggestionContext:
         }
         extra_keys = set(item.keys()) - allowed_keys
         assert not extra_keys, f"Unexpected keys leaked into template context: {extra_keys}"
+
+
+class TestEmptyRecipientsNotFallthrough:
+    """Passing recipients=[] must send to nobody, not to all subscribers."""
+
+    @pytest.fixture(autouse=True)
+    def _patch_boundaries(self):
+        with patch(_PATCH_RADARR, return_value=None), patch(_PATCH_SONARR, return_value=None):
+            yield
+
+    def test_empty_recipients_list_sends_to_nobody(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "should-not-receive@example.com")
+        _add_new_title(conn)
+
+        mock_mailgun_instance = MagicMock()
+        with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
+            send_newsletter(conn, _SECRET_KEY, recipients=[])
+
+        mock_mailgun_instance.send.assert_not_called()
+
+
+class TestTheWeeklyMailGoesOncePerWeek:
+    """The weekly mail is due on Mondays at 09:00 UTC, the default; its scan ends when it ends."""
+
+    _MONDAY = datetime(2026, 5, 11, 9, 0, tzinfo=UTC)
+
+    @pytest.fixture(autouse=True)
+    def _patch_boundaries(self):
+        with (
+            patch(_PATCH_STORAGE, return_value=_fake_disk()),
+            patch(_PATCH_RADARR, return_value=None),
+            patch(_PATCH_SONARR, return_value=None),
+        ):
+            yield
+
+    def _arrived(self, conn, title: str, at: datetime) -> None:
+        insert_media_item(
+            conn,
+            id=title,
+            title=title,
+            plex_rating_key=f"rk-{title}",
+            file_path=f"/media/{title}.mkv",
+            file_size_bytes=1,
+            added_at=at.isoformat(),
+        )
+
+    def _send(self, conn, at: datetime) -> dict[str, str]:
+        """Each address mailed at *at*, with its mail."""
+        mailgun = MagicMock()
+        with (
+            patch(_PATCH_MAILGUN, return_value=mailgun),
+            patch("mediaman.services.mail.newsletter.now_utc", return_value=at),
+        ):
+            send_newsletter(conn, _SECRET_KEY)
+        return {c.kwargs["to"]: c.kwargs["html"] for c in mailgun.send.call_args_list}
+
+    def test_a_scan_later_in_the_week_mails_only_who_had_none(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "alice@example.com")
+        self._arrived(conn, "Heat", self._MONDAY - timedelta(days=1))
+
+        monday = self._send(conn, self._MONDAY + timedelta(minutes=30))
+        _add_subscriber(conn, "bob@example.com")
+        wednesday = self._send(conn, self._MONDAY + timedelta(days=2))
+        self._arrived(conn, "Ronin", self._MONDAY + timedelta(days=3))
+        next_week = self._send(conn, self._MONDAY + timedelta(days=7, minutes=30))
+
+        assert set(monday) == {"alice@example.com"}
+        assert set(wednesday) == {"bob@example.com"} and "Heat" in wednesday["bob@example.com"]
+        assert set(next_week) == {"alice@example.com", "bob@example.com"}
+
+    def test_each_title_is_in_one_mail_however_long_the_scan_took(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "alice@example.com")
+        self._arrived(conn, "Heat", self._MONDAY + timedelta(minutes=20))
+
+        first = self._send(conn, self._MONDAY + timedelta(minutes=30))
+        self._arrived(conn, "Ronin", self._MONDAY + timedelta(minutes=45))
+        # A week on, the scan ends sooner than it did.
+        second = self._send(conn, self._MONDAY + timedelta(days=7, minutes=5))
+
+        assert "Heat" in first["alice@example.com"]
+        assert "Heat" not in second["alice@example.com"]
+        assert "Ronin" in second["alice@example.com"]
+
+
+@pytest.mark.parametrize("mode", ["trial", "off"])
+def test_last_week_s_evictions_are_mailed_whatever_the_mode_is_now(db_path, mode):
+    from tests.helpers.factories import insert_audit_log
+
+    conn = init_db(str(db_path))
+    _configure_mailgun(conn)
+    _add_subscriber(conn, "alice@example.com")
+    _insert_setting(conn, "eviction_mode", mode)
+    insert_media_item(
+        conn,
+        id="mi9",
+        title="Ronin",
+        plex_rating_key="rk9",
+        file_path="/m/r.mkv",
+        file_size_bytes=1,
+    )
+    insert_audit_log(
+        conn,
+        media_item_id="mi9",
+        action="evicted",
+        detail="keep_free:/media/movies",
+        created_at=datetime.now(UTC).isoformat(),
+    )
+
+    mailgun = MagicMock()
+    with (
+        patch(_PATCH_MAILGUN, return_value=mailgun),
+        patch(_PATCH_STORAGE, return_value=_fake_disk()),
+        patch(_PATCH_RADARR, return_value=None),
+        patch(_PATCH_SONARR, return_value=None),
+    ):
+        send_newsletter(conn, _SECRET_KEY)
+
+    assert "Evicted this week" in mailgun.send.call_args.kwargs["html"]
