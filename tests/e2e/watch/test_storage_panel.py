@@ -1097,3 +1097,148 @@ def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
         assert page.is_visible("#you.is-open")
     finally:
         page.context.close()
+
+
+_MOVIES = ".space-layer[data-layer='movie']"
+
+
+def _movies(page: Any) -> None:
+    _panel(page)
+    page.click(".space-cat[data-k='movie']")
+    page.wait_for_selector(f"{_MOVIES} .space-heavy__row")
+    capture.settle(page)
+
+
+def _shown_tags(page: Any) -> list[str]:
+    capture.settle(page)
+    return page.locator(
+        f"{_MOVIES} .space-heavy__slot:not(.is-moving) .space-tag"
+    ).all_inner_texts()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_in_a_kind_stays_and_reclaimable_cut_its_titles_and_a_second_press_undoes_it(
+    browser: Any, watch_state: WatchApp, viewport: str, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, viewport, reduced)
+    try:
+        _movies(page)
+        room = ".space-stat[data-part='room']"
+        stays = ".space-stat[data-part='stays']"
+        page.click(room)
+        page.wait_for_function(
+            f'() => document.querySelector("{_MOVIES} .space-back-line > span").textContent'
+            " === 'Reclaimable, heaviest first'"
+        )
+        assert set(_shown_tags(page)) == {"Reclaimable"}
+        assert page.get_attribute(room, "aria-pressed") == "true"
+        page.click(stays)
+        page.wait_for_function(
+            f'() => document.querySelector("{_MOVIES} .space-back-line > span").textContent'
+            " === 'Staying, heaviest first'"
+        )
+        tags = _shown_tags(page)
+        assert tags and "Reclaimable" not in tags
+        assert page.get_attribute(room, "aria-pressed") == "false"
+        page.click(stays)
+        page.wait_for_function(
+            f'() => document.querySelector("{_MOVIES} .space-back-line > span").textContent'
+            " === 'Heaviest first'"
+        )
+        assert len(_shown_tags(page)) == 8
+        # Out of a kind, Reclaimable still opens its tab.
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".space-layer[data-layer='all']:not(.is-off)")
+        page.click(room)
+        page.wait_for_selector(".space-tab[aria-selected='true']:has-text('Reclaimable')")
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        page.context.close()
+
+
+def _gone_on_delete(page: Any) -> set[str]:
+    """Deletes are answered yes, and the heaviest titles leave out what was deleted, as the
+    server's would: the harness's titles have no files to delete."""
+    gone: set[str] = set()
+
+    def delete(route: Any) -> None:
+        gone.add(route.request.url.split("/api/media/")[1].split("/")[0])
+        route.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+
+    def heaviest(route: Any) -> None:
+        got = route.fetch()
+        body = got.json()
+        body["items"] = [i for i in body["items"] if str(i["media_item_id"]) not in gone]
+        route.fulfill(response=got, json=body)
+
+    page.route("**/api/media/*/delete", delete)
+    page.route("**/api/dashboard/heaviest*", heaviest)
+    return gone
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
+    browser: Any, watch_state: WatchApp, viewport: str, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, viewport, reduced)
+    try:
+        gone = _gone_on_delete(page)
+        _movies(page)
+        rows = f"{_MOVIES} .space-heavy__slot:not(.is-moving)"
+        # A kept title cannot be deleted, so it has no Delete.
+        for slot in page.locator(rows).all():
+            kept = slot.locator(".space-tag").inner_text() == "Kept"
+            assert slot.locator(".space-heavy__del").count() == (0 if kept else 1)
+        slot = page.locator(rows).filter(has=page.locator(".space-heavy__del")).first
+        title = slot.locator(".space-heavy__row b").inner_text()
+        slot.hover()
+        slot.locator(".space-heavy__del").click()
+        page.wait_for_selector(".ui-confirm-card")
+        assert _text(page, ".ui-confirm-title") == f"Delete {title}?"
+        assert "It can’t be undone." in _text(page, ".ui-confirm-body")
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--ghost")
+        page.wait_for_selector(".ui-confirm-overlay", state="detached")
+        assert gone == set()
+        slot.hover()
+        slot.locator(".space-heavy__del").click()
+        page.wait_for_selector(".ui-confirm-card")
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--danger")
+        page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
+        page.wait_for_function(
+            't => ![...document.querySelectorAll("' + rows + ' .space-heavy__row b")]'
+            ".some(b => b.textContent === t)",
+            arg=title,
+        )
+        assert len(gone) == 1
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        page.context.close()
+
+
+def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        _movies(page)
+        slot = (
+            page.locator(f"{_MOVIES} .space-heavy__slot")
+            .filter(has=page.locator(".space-heavy__del"))
+            .first
+        )
+        title = slot.locator(".space-heavy__row b").inner_text()
+        slot.hover()
+        slot.locator(".space-heavy__del").click()
+        page.wait_for_selector(".ui-confirm-card")
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--danger")
+        page.wait_for_selector(f".ui-toast:has-text('Couldn’t delete {title}.')")
+        capture.settle(page)
+        assert title in page.locator(f"{_MOVIES} .space-heavy__row b").all_inner_texts()
+        assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
+    finally:
+        page.context.close()

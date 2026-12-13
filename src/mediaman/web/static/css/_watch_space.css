@@ -370,16 +370,31 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 /* Stays, Reclaimable, Free: the bar's key and its three figures in one. Pointing at one lights its
    part of every bar. */
 .space-stats { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 2px 0 4px; border-radius: var(--r-lg); background: var(--s2); }
-.space-stat { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 10px 12px 11px; text-align: left; border-radius: var(--r-lg); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.space-stat { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 10px 12px 11px; text-align: left; border-radius: var(--r-lg); cursor: pointer; transition: opacity var(--dur) var(--ease-out); }
 .space-stat + .space-stat::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 1px; background: var(--hair); }
 .space-stat__k { display: flex; align-items: center; gap: 7px; font-size: 12px; line-height: 1.5; color: var(--t2); white-space: nowrap; }
 .space-stat b { font-size: 17px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .space-stat small { display: block; overflow: hidden; font-size: 11.5px; line-height: 1.35; color: var(--t3); white-space: nowrap; text-overflow: ellipsis; }
-.space-stat > .ico { position: absolute; top: calc(50% - 5px); right: 11px; font-size: 10px; color: var(--t4); transition: transform var(--dur) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.space-stat > .ico { position: absolute; top: calc(50% - 5px); right: 11px; font-size: 10px; color: var(--t4); transition: transform var(--dur) var(--ease-out), color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+/* In a kind, Stays and Reclaimable cut its list: the chosen one stays lit, with a cross to undo it. */
+.space-stat > .space-stat__clear { opacity: 0; transform: scale(.6) rotate(-45deg); }
+.space-stat.is-cut > .ico:not(.space-stat__clear) { opacity: 0; transform: translateX(-4px); }
+.space-stat.is-cut[aria-pressed="true"] > .space-stat__clear { opacity: 1; transform: none; color: var(--t2); }
+.space-stat[aria-pressed="true"]::after { opacity: 1; box-shadow: inset 0 0 0 1px var(--hair); }
+.space-stat[aria-pressed="true"]::before,
+.space-stat[aria-pressed="true"] + .space-stat::before { opacity: 0; }
 button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+/* The lit cell is a soft pill set inside the box, never a tile pressed against its edges, and
+   the hairlines either side of it fade so no line runs into it. */
+.space-stat { isolation: isolate; }
+.space-stat::after { content: ""; position: absolute; inset: 4px; z-index: -1; border-radius: calc(var(--r-lg) - 4px); background: var(--s3); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.space-stat + .space-stat::before { transition: opacity var(--dur-fast) var(--ease-out); }
 @media (hover: hover) {
-  button.space-stat:hover { background: var(--s3); }
-  button.space-stat:hover > .ico { color: var(--t2); transform: translateX(2px); }
+  button.space-stat:hover::after { opacity: 1; }
+  button.space-stat:hover::before,
+  button.space-stat:hover + .space-stat::before { opacity: 0; }
+  button.space-stat:not(.is-cut):hover > .ico { color: var(--t2); transform: translateX(2px); }
+  button.space-stat.is-cut[aria-pressed="true"]:hover > .space-stat__clear { color: var(--t1); transform: scale(1.15); }
 }
 @media (max-width: 479.98px) {
   .space-stat { padding-inline: 10px; }
@@ -512,7 +527,8 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-all > .ico { font-size: 9px; }
 
 .space-heavy { list-style: none; margin: 0 -10px; }
-.space-heavy__slot { display: grid; min-height: 64px; }
+.space-heavy__slot { position: relative; display: grid; min-height: 64px; }
+.space-heavy__slot.is-moving { min-height: 0; overflow: hidden; }
 .space-heavy__slot > * { grid-area: 1 / 1; min-width: 0; }
 .space-heavy__row {
   display: grid;
@@ -521,11 +537,46 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   gap: 2px 13px;
   padding: 5px 10px;
   border-radius: var(--r-lg);
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), padding var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
 }
 @media (hover: hover) {
-  a.space-heavy__row:hover { background: var(--s2); }
+  .space-heavy__slot:hover > a.space-heavy__row { background: var(--s2); }
 }
+/* An admin's Delete waits at the end of the row and comes forward as the row is pointed at or
+   reached by the keyboard; the size steps aside to make room for it. */
+.space-heavy__del {
+  position: absolute; top: calc(50% - 16px); right: 8px;
+  display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: 50%; color: var(--t3); font-size: 14px;
+  opacity: 0; transform: translateX(6px) scale(.85); pointer-events: none;
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.space-heavy__del > .ico { transition: transform var(--dur) var(--ease-out); }
+.space-heavy__slot.can-delete:has(:focus-visible) > .space-heavy__row { padding-right: 48px; }
+.space-heavy__slot:has(:focus-visible) > .space-heavy__del { opacity: 1; transform: none; pointer-events: auto; }
+.space-heavy__del:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 0; }
+@media (hover: hover) {
+  .space-heavy__slot.can-delete:hover > .space-heavy__row { padding-right: 48px; }
+  .space-heavy__slot:hover > .space-heavy__del { opacity: 1; transform: none; pointer-events: auto; }
+  .space-heavy__del:hover { background: var(--rgba-danger-bg); color: var(--danger-text); }
+  .space-heavy__del:hover > .ico { transform: rotate(-8deg); }
+}
+@media (hover: none) {
+  .space-heavy__slot.can-delete > .space-heavy__row { padding-right: 48px; }
+  .space-heavy__del { opacity: 1; transform: none; pointer-events: auto; }
+}
+.space-heavy__del:active { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
+/* While it goes, its row waits dimmed and its Delete turns. */
+.space-heavy__slot.is-deleting > .space-heavy__row { opacity: .45; pointer-events: none; }
+.space-heavy__slot.is-deleting > .space-heavy__del { opacity: 1; transform: none; pointer-events: none; color: var(--danger-text); }
+.space-heavy__slot.is-deleting > .space-heavy__del > .ico { opacity: 0; }
+.space-heavy__slot.is-deleting > .space-heavy__del::after {
+  content: ""; position: absolute; inset: 8px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
+}
+.space-heavy { transition: opacity var(--dur) var(--ease-out); }
+.space-heavy.is-waiting { opacity: .5; }
+.space-heavy__none { margin: 6px 0 2px; padding: 18px 0; text-align: center; font-size: 13px; color: var(--t3); }
 .space-heavy__row:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-lg); }
 .space-heavy__row.is-old { pointer-events: none; }
 .space-heavy__text { min-width: 0; }
@@ -816,7 +867,8 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-pane.is-on { transform: none; transition: none; }
   .space-meter__held, .space-meter__fill, .space-disk__part, .space-seg, .space-seg::before, .space-seg > .space-seg__room,
   .space-prog > i, .space-line__fill, .space-art.is-settling, .space-art > img:not(.space-art__fill), .space-item .space-mini > img,
-  .space-go, .space-go > .space-go__fill, .space-stat, .space-stat > .ico, .space-cat, .space__rule-dot, .space-pane::after { transition: none; }
+  .space-go, .space-go > .space-go__fill, .space-stat, .space-stat > .ico, .space-cat, .space__rule-dot, .space-pane::after,
+  .space-heavy__row, .space-heavy__del, .space-heavy__del > .ico, .space-heavy { transition: none; }
   .space-item.is-new, .space-group.is-new, .space-tab__count.is-pop, .space-heavy.is-in .space-heavy__slot,
   .space-notice > .ico.is-turning { animation: none; }
   /* What still changes only fades where it stands. */
