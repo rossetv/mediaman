@@ -575,3 +575,78 @@ def test_an_episode_on_mediamans_player_is_named_by_its_show(conn, secret_key, s
     r = _own_player(own, {"ep42"}).read(conn, secret_key, now=1000.0)
 
     assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == ["Quiet Harbour"]
+
+
+def test_a_stream_plex_also_lists_is_still_taken_out_of_mediamans_own_traffic(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    sampler = _own_player(own, {"900"})  # Plex lists 900 too
+    sampler.read(conn, secret_key, now=1000.0)
+    own.rx += 6_000_000
+    own.tx += 4_000_000
+    r = sampler.read(conn, secret_key, now=1002.0)
+
+    assert r.point["mm"] == pytest.approx(1_000_000)
+    # The viewer is in Plex's own list: what mediaman sends on is not counted again.
+    assert r.point["watch"] == pytest.approx(2_000_000)
+
+
+def test_every_key_on_mediamans_player_is_a_title_even_when_some_are_unknown(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    r = _own_player(own, {"own1", "gone1", "gone2"}).read(conn, secret_key, now=1000.0)
+
+    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == [
+        "Heron Lake",
+        "A title",
+        "A title",
+    ]
+
+
+def test_the_names_of_what_plays_are_looked_up_only_when_the_set_changes(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    playing = {"own1"}
+    sampler = Sampler(
+        read_own=own, cores=lambda: 10, budget=5.0, playing=lambda: frozenset(playing)
+    )
+    scans: list[str] = []
+    conn.set_trace_callback(lambda sql: scans.append(sql) if "json_each" in sql else None)
+
+    sampler.read(conn, secret_key, now=1000.0)
+    sampler.read(conn, secret_key, now=1002.0)
+    sampler.read(conn, secret_key, now=1004.0)
+    assert len(scans) == 1
+    playing.add("own2")
+    sampler.read(conn, secret_key, now=1006.0)
+    assert len(scans) > 1
+
+
+def test_the_default_player_source_is_what_the_tvs_and_the_web_player_play(
+    conn, secret_key, stack, own, monkeypatch
+):
+    from mediaman.services.eviction import playing as eviction_playing
+
+    class _Keys:
+        def __init__(self, *keys: str) -> None:
+            self._keys = frozenset(keys)
+
+        def playing_keys(self) -> frozenset[str]:
+            return self._keys
+
+    def no_manager():
+        raise RuntimeError("nothing has played yet")
+
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    monkeypatch.setattr(eviction_playing, "get_players", lambda: _Keys("tv1"))
+    monkeypatch.setattr(eviction_playing, "get_stream_manager", no_manager)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    assert len(sampler.read(conn, secret_key, now=1000.0).own) == 1
+
+    monkeypatch.setattr(eviction_playing, "get_stream_manager", lambda: _Keys("web1"))
+    assert len(sampler.read(conn, secret_key, now=1002.0).own) == 2
