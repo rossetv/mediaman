@@ -931,7 +931,7 @@ const scenarios = {
     await settle();
     p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
     await settle();
-    const pending = () => p.timers.filter((t) => t.on).map((t) => t.ms);
+    const pending = () => p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms);
     const polls = () => p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
     const poll = async () => {
       p.wait();
@@ -1042,7 +1042,7 @@ const scenarios = {
     await settle();
     p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
     await settle();
-    const pending = () => p.timers.filter((t) => t.on).map((t) => t.ms);
+    const pending = () => p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms);
     const polls = () => p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
     const poll = async () => {
       p.wait();
@@ -1444,6 +1444,55 @@ const scenarios = {
         delete Node.prototype.animate;
       }
     }
+    return out;
+  },
+
+  // A typed search where both sections have titles: the library's heads them and TMDB's stands below,
+  // each arriving once, whichever answers first.
+  async typedSearchBothSections() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    const out = {};
+    for (const first of ['tmdb', 'lib']) {
+      var p = load(ADMIN, '', null, undefined, { width: 390 });
+      const finish = withMotion(p);
+      try {
+        p.type('mara');
+        p.wait(200);
+        await settle();
+        finish();
+        const answer = {
+          tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] }),
+          lib: () => p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] }),
+        };
+        await answer[first]();
+        finish();
+        const seen = [[p.heads(), skeletons() > 0]];
+        await answer[first === 'tmdb' ? 'lib' : 'tmdb']();
+        finish();
+        seen.push([p.heads(), skeletons() > 0, p.doc.querySelectorAll('.watch-card--skel').length]);
+        out[first] = seen;
+      } finally {
+        delete Node.prototype.animate;
+      }
+    }
+    return out;
+  },
+
+  // A library that never answers does not hold the outside results back: after a second they are drawn
+  // in place, and the library's section, when it comes, arrives above them.
+  async typedLibraryHangs() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    var p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(200);
+    await settle();
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+    const out = { held: [p.heads(), skeletons() > 0] };
+    p.wait(1000);
+    await settle();
+    out.capped = [p.heads(), skeletons() > 0];
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.late = [p.heads(), skeletons() > 0];
     return out;
   },
 

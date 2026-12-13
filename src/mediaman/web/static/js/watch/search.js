@@ -313,7 +313,7 @@
     if (Math.abs(dx) + Math.abs(dy) < 1 && opacity > 0.98) return;
     if (!near(from) && !near(to)) return;
     // A long trip would cross other posters: it leaves where it was and arrives in place.
-    if (Math.abs(dx) > to.width * 2.1 || (Math.abs(dy) > 40 && Math.abs(dx) > to.width * 0.6) || Math.abs(dy) > 900) {
+    if (Math.abs(dx) > to.width * 2.1 || (Math.abs(dy) > 40 && Math.abs(dx) > to.width * 0.6) || Math.abs(dy) > 160) {
       var left = ghosts.appendChild(ghost(core.copy(held.node), from, around));
       fadeAway(left, opacity, 160, false);
       opacity = 0;
@@ -2098,6 +2098,7 @@
       // typed search shows its skeleton at once; under reduced motion nothing may flash or snap,
       // so it waits the same way.
       var libLate = lib.state === 'loading' && !lib.items;
+      if (libLate && !c.opened && !c.lateTimer) c.lateTimer = setTimeout(function () { c.late = true; paint(c); }, LIB_WAIT_MS);
       var firstDraw = (c.opened && !(live && live.kind === 'results')) || (core.reduceMotion() && !(live && live.drawn));
       if (firstDraw && !c.waited && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
         var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
@@ -2129,8 +2130,11 @@
       // nothing below that would have to move up once the library has none. One the address
       // opened has waited for the library already, and goes on to draw what TMDB found.
       var libWaiting = lib.state === 'loading' && !lib.items;
-      var libFirst = libWaiting && !c.opened;
+      var libFirst = libWaiting && !c.opened && !(c.late && (all.out.length || tmdb.state === 'failed'));
       if (libFirst) rows = skeletonRows('lib');
+      // Past the wait, with something from TMDB to show, the library's own section is left out: what
+      // TMDB found stands in place and the library's, if it has any, arrives above it.
+      else if (libWaiting && !c.opened) rows = [];
       else if (libWaiting) rows = rows.concat(headRow('lib', 'In your library'), skeletonRows('lib'));
       else if (lib.state === 'failed') {
         rows.push(headRow('lib', 'In your library'), failRow(c, 'lib', lib.text, function () { fetchLibrary(c); paint(c); }));
