@@ -616,6 +616,30 @@ const scenarios = {
     out.errors = t.errors;
     return out;
   },
+  // Plex lists the film again before the scan gives the person's place back: its Play has no resume.
+  async placeKept() {
+    const kept = (step, pct) => film(step, pct, { evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
+    const t = await titled('tmdb-movie-77', kept('evicted', null));
+    t.answers['app/redownload'] = { ok: true };
+    t.key(OK);
+    await t.step(50);
+    t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
+    await t.step(AGAIN_MS + 50);
+    t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = { ...back, play: { label: 'Play', href: '/watch/play/201' } };
+    await t.step(AGAIN_MS + 50);
+    const out = { back: t.look() };
+    for (const at of [0, 100, 400, 2500]) { await t.step(at ? 100 : 0); out['toast' + at] = t.look().toast; }
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Resume');
+    await t.step(20);
+    await t.step(9000);
+    t.hit('Start over');
+    await t.step(20);
+    out.plays = t.bodies('play');
+    out.errors = t.errors;
+    return out;
+  },
   async castUnderAButton() {
     const faces = [{ person_id: 7, name: 'Petra Lund', character: 'Juniper' }, { person_id: 8, name: 'Ansel Reed', character: 'The Stranger' }];
     const t = await titled('tmdb-movie-77', film('evicted', null, { cast: faces }));
@@ -785,7 +809,7 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
     ready = out["ready"]
     assert ready["tabs"][1:] == ["Season 2", "Season 3 · Evicted"]
     assert ready["buttons"] == ["Play S1 E1", "Download again"]
-    assert ready["kick"] == "Show · 1 season evicted"
+    assert ready["kick"] == "Show · 1 season evicted" and ready["toast"] == ""
     assert ready["note"] == "Season 2 is ready. Season 3 is still evicted."
     assert out["errors"] == []
 
@@ -818,6 +842,23 @@ def test_a_film_on_its_way_back_waits_on_its_cast_and_says_the_place_is_kept(evi
     assert "Petra Lund" in out["downloading"]["focused"]
     assert out["downloading"]["note"].startswith("Your place is kept.")
     assert out["back"]["focused"].startswith("Resume")
+    assert out["errors"] == []
+
+
+def test_a_film_back_before_its_place_is_restored_still_resumes_where_it_was_left(
+    evicted,
+) -> None:
+    out = evicted("placeKept")
+    came = out["back"]
+    assert came["note"] == "Ready. You were 41 minutes in."
+    assert came["buttons"][0].startswith("Resume") and "1 h 3 min left" in came["buttons"][0]
+    assert came["buttons"][1] == "Start over"
+    # The screen says it is ready: no toast says it again.
+    assert [out[f"toast{at}"] for at in (0, 100, 400, 2500)] == [""] * 4
+    assert out["plays"] == [
+        {"rating_key": "201", "position_s": 2460, "confirm": False},
+        {"rating_key": "201", "position_s": 0, "confirm": False},
+    ]
     assert out["errors"] == []
 
 
