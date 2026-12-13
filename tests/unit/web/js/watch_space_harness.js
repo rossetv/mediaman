@@ -137,6 +137,7 @@ class Server {
     if (kept) this.keepOn(kept[1], kept[2] === 'keep');
     if (kept && kept[2] === 'keep') return Promise.resolve({ ok: true, keep: KEPT });
     if (url === '/api/eviction/allow') return Promise.resolve({ ok: true, disk: body.disk_key, allowed_bytes: 250 * GB, allowed_gb: 250 });
+    if (url === '/api/eviction/check-again') return Promise.resolve({ ok: true, disk: body.disk_key, rise_bytes: this.rise });
     return Promise.resolve({ ok: true });
   }
 }
@@ -251,6 +252,35 @@ const shape = (n) => (n.nodeType === 3 ? n.textContent : [n.tagName.toLowerCase(
   n.getAttribute('aria-label') || n.getAttribute('href') || '', ['--held', '--used'].filter((k) => n.style[k] !== undefined).map((k) => k + ':' + n.style[k]).join(' '),
   ...n.childNodes.map(shape)]);
 
+async function stoppedDisk(rise) {
+  const p = await page((s) => {
+    const tv = s.stats.storage.disks[1];
+    Object.assign(tv, { state: 'stopped', held_by: 'stopped', reclaimable_bytes: 0 });
+    Object.assign(s.stats.storage, { reclaimable_bytes: 488 * GB, available_bytes: 493 * GB });
+    s.stats.storage.kinds.tv.reclaimable_bytes = 0;
+    s.stats.storage.kinds.anime.reclaimable_bytes = 0;
+    s.stats.notices = [{ kind: 'stopped', tabs: ['storage'], disk: '/media/tv', title: 'Dockside · Season 2', reason: 'no_rise', waiting: ['Brightwater · Season 2'] }];
+    s.stats.foot = { state: 'stopped', disk: '/media/tv' };
+  });
+  p.server.rise = rise;
+  await p.open();
+  const before = p.notices('storage');
+  p.server.fail['/api/eviction/check-again'] = { status: 409, error: 'not_stopped' };
+  await p.click(p.one('[data-act="check"]'));
+  const refused = p.last().message;
+  delete p.server.fail['/api/eviction/check-again'];
+  await p.click(p.one('[data-act="check"]'));
+  return {
+    line: p.text('.space-fig__one.is-on .space-fig__line'),
+    room: p.text('.space-stat[data-part="room"]'),
+    tv: p.text('.space-cat[data-k="tv"] .space-cat__size'),
+    disk: p.text('[data-disk="/media/tv"] .space-disk__free'),
+    before, refused,
+    posted: p.posts().map((c) => [c[1], c[2]]),
+    after: p.notices('storage'),
+  };
+}
+
 const scenarios = {
   async meterDrawn() {
     const given = JSON.parse(process.argv[3]);
@@ -331,34 +361,21 @@ const scenarios = {
     };
   },
 
-  async held() {
-    const p = await page((s) => {
-      const tv = s.stats.storage.disks[1];
-      Object.assign(tv, { state: 'stopped', held_by: 'stopped', reclaimable_bytes: 0 });
-      Object.assign(s.stats.storage, { reclaimable_bytes: 488 * GB, available_bytes: 493 * GB });
-      s.stats.storage.kinds.tv.reclaimable_bytes = 0;
-      s.stats.storage.kinds.anime.reclaimable_bytes = 0;
-      s.stats.notices = [{ kind: 'stopped', tabs: ['storage'], disk: '/media/tv', title: 'Dockside · Season 2', reason: 'no_rise' }];
-      s.stats.foot = { state: 'stopped', disk: '/media/tv' };
-    });
-    await p.open();
-    const before = p.notices('storage');
-    p.server.fail['/api/eviction/check-again'] = { status: 409, error: 'not_stopped' };
-    await p.click(p.one('[data-act="check"]'));
-    const refused = p.last().message;
-    delete p.server.fail['/api/eviction/check-again'];
-    await p.click(p.one('[data-act="check"]'));
-    return {
-      line: p.text('.space-fig__one.is-on .space-fig__line'),
-      room: p.text('.space-stat[data-part="room"]'),
-      tv: p.text('.space-cat[data-k="tv"] .space-cat__size'),
-      disk: p.text('[data-disk="/media/tv"] .space-disk__free'),
-      before, refused,
-      posted: p.posts().map((c) => [c[1], c[2]]),
-      after: p.notices('storage'),
-    };
-  },
+  async held() { return stoppedDisk(null); },
 
+  async heldThenRose() { return stoppedDisk(11 * GB); },
+
+  async heldWaiting() {
+    const waiting = async (titles) => {
+      const p = await page((s) => {
+        s.stats.notices = [{ kind: 'stopped', tabs: ['storage'], disk: '/media/tv', title: 'Dockside · Season 2', reason: 'no_rise', waiting: titles }];
+      });
+      await p.open();
+      return p.notices('storage')[0];
+    };
+    return { none: await waiting([]), one: await waiting(['Brightwater · Season 2']),
+      many: await waiting(['A', 'B', 'C', 'D']) };
+  },
   async allow() {
     const p = await page((s) => {
       s.stats.notices = [{ kind: 'limit', tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive', need_bytes: 262 * GB, allow_bytes: 250 * GB, allow_gb: 250 }];

@@ -66,12 +66,13 @@ def api_eviction_check_again(
     conn = get_db()
     if body.disk_key not in {d.disk_key for d in library_disks(conn)}:
         return respond_err("unknown_disk", status=404, message="No library disk has that path.")
-    if not check_again(conn, body.disk_key, actor=admin):
+    checked = check_again(conn, body.disk_key, actor=admin)
+    if checked is None:
         return respond_err(
             "not_stopped", status=409, message="Eviction has not stopped on that disk."
         )
     logger.info("eviction.check_again user=%s", _sanitise_log_field(admin))
-    return respond_ok({"disk": body.disk_key})
+    return respond_ok({"disk": body.disk_key, "rise_bytes": checked.rise_bytes})
 
 
 @router.post("/api/eviction/upgrade-notice/seen")

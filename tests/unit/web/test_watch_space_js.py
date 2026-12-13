@@ -82,6 +82,23 @@ def test_a_stopped_disk_does_not_count_and_is_named():
     assert out["tv"] == "716 GBeviction stopped"
     assert out["disk"] == "20 GB free · eviction stopped"
     assert "did not rise after Dockside · Season 2 was evicted" in out["before"][0]
+    assert out["before"][0].endswith("Brightwater · Season 2 is waiting.Check the disk again")
+
+
+def test_a_stopped_disk_names_only_the_downloads_known_to_wait():
+    out = _run("heldWaiting")
+    assert "waiting" not in out["none"]
+    assert "Brightwater · Season 2 is waiting." in out["one"]
+    assert "A, B and 2 more are waiting." in out["many"]
+
+
+def test_checking_again_says_how_far_free_space_rose_only_when_it_is_known():
+    rose = _run("heldThenRose")["after"]
+    unknown = _run("held")["after"]
+    assert rose == [
+        "/media/tv is fine again. Its free space rose by the 11 GB, so eviction carries on there."
+    ]
+    assert unknown == ["/media/tv is fine again. Eviction carries on there."]
 
 
 def test_check_the_disk_again_posts_the_disk_and_says_what_came_of_it():

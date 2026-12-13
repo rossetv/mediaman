@@ -951,7 +951,9 @@ CREATE TABLE IF NOT EXISTS eviction_days (
 
 -- Why a disk is not being cleared right now; kind is waiting, untrusted, limit, stopped or cannot_tell.
 -- reclaimable_bytes is what the disk's line could still free; held lists, as JSON objects of
--- title, kind (waiting or limit) and need, the other downloads the disk leaves waiting.
+-- title, kind (waiting or limit) and need, the other downloads the disk leaves waiting; on a
+-- stopped notice, every download waiting on the disk. free_bytes is the free space read when
+-- eviction stopped.
 CREATE TABLE IF NOT EXISTS eviction_notices (
     disk_key TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -960,12 +962,13 @@ CREATE TABLE IF NOT EXISTS eviction_notices (
     for_title TEXT,
     updated_at TEXT,
     reclaimable_bytes INTEGER,
-    held TEXT
+    held TEXT,
+    free_bytes INTEGER
 );
 
 -- What an eviction event knew, by its audit entry: the disk, how much room was short when it
 -- began, free space before and after the title went, the download the room was for, and the
--- keep-free amount then.
+-- keep-free amount then; on a stop, the title whose eviction freed no space.
 CREATE TABLE IF NOT EXISTS eviction_facts (
     audit_id INTEGER PRIMARY KEY,
     disk_key TEXT,
@@ -973,7 +976,8 @@ CREATE TABLE IF NOT EXISTS eviction_facts (
     free_before_bytes INTEGER,
     free_after_bytes INTEGER,
     for_title TEXT,
-    keep_free_bytes INTEGER
+    keep_free_bytes INTEGER,
+    evicted_title TEXT
 );
 
 -- Whether a title could be downloaded again; reason is none_found, hand_picked, not_in_arr or error.

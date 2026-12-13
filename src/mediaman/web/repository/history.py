@@ -1081,13 +1081,15 @@ class RecordedFacts:
     for_title: str | None = None
     #: The room kept free on the disk at that moment.
     keep_free_bytes: int | None = None
+    #: On a stop, the title whose eviction freed no space.
+    evicted_title: str | None = None
 
 
 def recorded_facts(conn: sqlite3.Connection, audit_ids: Sequence[int]) -> dict[int, RecordedFacts]:
     """The facts the evictor recorded with each event of *audit_ids* that has them."""
     rows = conn.execute(
         "SELECT audit_id, disk_key, need_bytes, free_before_bytes, free_after_bytes, for_title,"
-        " keep_free_bytes FROM eviction_facts WHERE audit_id IN (SELECT value FROM json_each(?))",
+        " keep_free_bytes, evicted_title FROM eviction_facts WHERE audit_id IN (SELECT value FROM json_each(?))",
         (json.dumps(list(audit_ids)),),
     )
     return {
@@ -1098,6 +1100,7 @@ def recorded_facts(conn: sqlite3.Connection, audit_ids: Sequence[int]) -> dict[i
             r["free_after_bytes"],
             r["for_title"],
             r["keep_free_bytes"],
+            r["evicted_title"],
         )
         for r in rows
     }

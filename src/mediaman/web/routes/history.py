@@ -492,7 +492,9 @@ def _eviction_facts(
     rows = [e for e in entries if not isinstance(e, repo.Play)]
     out: dict[int, EvictionFacts] = {}
     evicted = [e for e in rows if e.action in EVICTED_ACTIONS]
-    waited = [e for e in rows if e.action in ("eviction_waiting", "eviction_limit")]
+    waited = [
+        e for e in rows if e.action in ("eviction_waiting", "eviction_limit", "eviction_stopped")
+    ]
     recorded = {
         audit_id: replace(r, disk_key=disk_name(r.disk_key, disks)) if r.disk_key else r
         for audit_id, r in repo.recorded_facts(conn, [e.id for e in evicted + waited]).items()

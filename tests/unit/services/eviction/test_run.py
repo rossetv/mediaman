@@ -857,7 +857,7 @@ def test_checking_a_stopped_disk_again_lets_the_next_pass_evict_there(conn, disk
     second = _movie(conn, disk, "second", days_untouched=200)
     _pass(conn)
 
-    assert run.check_again(conn, str(disk.root), actor="admin") is True
+    assert run.check_again(conn, str(disk.root), actor="admin") is not None
     disk.rises = True
     _pass(conn)
 
@@ -874,9 +874,62 @@ def test_a_disk_that_has_not_stopped_is_not_checked_again(conn, disk):
     )
     conn.commit()
 
-    assert run.check_again(conn, str(disk.root), actor="admin") is False
+    assert run.check_again(conn, str(disk.root), actor="admin") is None
     assert _notice(conn, str(disk.root))["kind"] == "waiting"
     assert _audits(conn, "eviction_resumed") == []
+
+
+def _stopped_with_download_waiting(conn, disk, monkeypatch):
+    disk.base = 0
+    disk.rises = False
+    _incoming(monkeypatch, str(disk.root), Landing("Brightwater \u00b7 Season 2", 15 * GB))
+    _movie(
+        conn,
+        disk,
+        "first",
+        days_untouched=300,
+        media_type="season",
+        show_title="Dockside",
+        season_number=2,
+    )
+    _pass(conn)
+
+
+def test_a_stopped_disk_records_the_downloads_waiting_on_it(conn, disk, monkeypatch):
+    _stopped_with_download_waiting(conn, disk, monkeypatch)
+
+    notice = _notice(conn, str(disk.root))
+    assert notice["kind"] == "stopped"
+    assert [h["title"] for h in json.loads(notice["held"])] == ["Brightwater \u00b7 Season 2"]
+
+
+def test_the_stop_is_audited_with_the_title_whose_eviction_freed_nothing(conn, disk, monkeypatch):
+    _stopped_with_download_waiting(conn, disk, monkeypatch)
+
+    row = conn.execute(
+        "SELECT f.evicted_title FROM eviction_facts f JOIN audit_log a ON a.id = f.audit_id"
+        " WHERE a.action = 'eviction_stopped'"
+    ).fetchone()
+    assert row["evicted_title"] == "Dockside \u00b7 Season 2"
+
+
+def test_checking_again_measures_how_far_free_space_rose_since_the_stop(conn, disk, monkeypatch):
+    _stopped_with_download_waiting(conn, disk, monkeypatch)
+    disk.base = 11 * GB
+
+    checked = run.check_again(conn, str(disk.root))
+
+    assert checked is not None and checked.rise_bytes == 11 * GB
+
+
+@pytest.mark.parametrize("now", [0, None])
+def test_checking_again_claims_no_rise_it_did_not_see(conn, disk, monkeypatch, now):
+    _stopped_with_download_waiting(conn, disk, monkeypatch)
+    disk.readable = now is not None
+
+    checked = run.check_again(conn, str(disk.root))
+
+    assert checked is not None and checked.rise_bytes is None
 
 
 def _checked(monkeypatch, missing=(), on_check=lambda media_item_id: None) -> list[str]:

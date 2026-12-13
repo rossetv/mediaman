@@ -1085,6 +1085,16 @@
     return plural(libs.length, 'library', 'libraries') + ' have no folder set' + (list ? ': ' + list : '') + '.';
   }
 
+  /* The downloads a stopped disk leaves waiting, as "A is waiting." or "A, B and 2 more are waiting." */
+  function waitingWords(titles) {
+    if (!titles.length) return '';
+    var names = titles.slice(0, 2).map(nbTitle);
+    var rest = titles.length - names.length;
+    var who = rest > 0 ? names.join(', ') + ' and ' + rest + ' more'
+      : names.length === 2 ? names[0] + ' and ' + names[1] : names[0];
+    return who + (titles.length === 1 ? ' is' : ' are') + ' waiting.';
+  }
+
   /* A notice as words: { look, icon, head, rest, more, act, turning }. */
   function noticeOf(n, where) {
     var title = n.title ? nbTitle(n.title) : '';
@@ -1119,7 +1129,8 @@
           rest: n.reason === 'no_rise' || !n.reason
             ? ' Its free space did not rise after ' + (title || 'a title') + ' was evicted, so mediaman stopped there.'
             : ' Something went wrong evicting ' + (title || 'a title') + ', so mediaman stopped there.',
-          more: 'A recycle bin or a snapshot may be holding the files.', act: ['check', 'Check the disk again'] };
+          more: 'A recycle bin or a snapshot may be holding the files.', also: waitingWords(n.waiting || []),
+          act: ['check', 'Check the disk again'] };
       case 'no_folder':
         var lone = (n.libraries || []).length === 1;
         return { look: 'warn', icon: 'i-triangle-exclamation', head: noFolderWords(n.libraries || []),
@@ -1162,6 +1173,7 @@
     add(first, el('b', '', w.head), w.rest ? text(w.rest) : null);
     body.append(first);
     if (w.more) body.append(el('p', '', w.more));
+    if (w.also) body.append(el('p', '', w.also));
     if (w.progress) {
       var sayLine = el('p', 'space-notice__say', progressWords(w.progress));
       sayLine.__said = sayLine.textContent;
@@ -1186,7 +1198,7 @@
     return add(box, MM.dom.icon(w.icon, w.turning ? 'is-turning' : ''), body);
   }
 
-  function sigOf(w) { return [w.look, w.head, w.rest, w.more, w.act && w.act[1], w.link && w.link[0]].join('|'); }
+  function sigOf(w) { return [w.look, w.head, w.rest, w.more, w.also, w.act && w.act[1], w.link && w.link[0]].join('|'); }
 
   /* The notices a tab shows, the panel's own in the place of the server's they answer. */
   function noticesFor(where) {
@@ -1284,7 +1296,8 @@
       told[key] = what === 'allow'
         ? { look: 'ok', icon: 'i-circle-check', head: 'Allowed ' + nb(data.allowed_gb + ' GB') + ' more today on ' + (n.name || n.disk) + '.',
           rest: n.title ? ' ' + nbTitle(n.title) + ' carries on, and room is made for it as it arrives.' : '' }
-        : { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is fine again.', rest: ' Eviction carries on there.' };
+        : { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is fine again.',
+          rest: data.rise_bytes > 0 ? ' Its free space rose by the ' + nb(size(data.rise_bytes)) + ', so eviction carries on there.' : ' Eviction carries on there.' };
       live.textContent = told[key].head;
       renderNotices();
       refreshQuietly();

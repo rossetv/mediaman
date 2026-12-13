@@ -77,6 +77,8 @@ class EvictionFacts:
     free: str = ""
     #: The room kept free on the disk then, in GB; None where it was not recorded.
     keep_free_gb: int | None = None
+    #: On a stop, the title whose eviction freed no space.
+    evicted_title: str = ""
 
 
 def _day(moment: str, with_year: bool = True) -> str:
@@ -134,6 +136,7 @@ def eviction_facts(
         keep_free_gb=(
             recorded.keep_free_bytes // GB if recorded.keep_free_bytes is not None else None
         ),
+        evicted_title=_clean_text(recorded.evicted_title) if recorded.evicted_title else "",
     )
 
 
@@ -289,6 +292,7 @@ def _eviction_summary(
     keep_free_gb: int | None,
     disk: str = "",
     need: str = "",
+    evicted_title: str = "",
 ) -> str:
     """The line under an eviction's own: what the room was for, or why a disk stopped or waits."""
     why, _ = _room_for(detail, keep_free_gb)
@@ -304,7 +308,7 @@ def _eviction_summary(
         return "Eviction goes on there from the next pass"
     if action == "eviction_stopped":
         return {
-            "no_rise": "Free space did not rise after a title was evicted",
+            "no_rise": f"Free space did not rise after {evicted_title or 'a title'} was evicted",
             "untrusted": "The disk could not be trusted, so nothing more is evicted from it",
         }.get(detail, "")
     waits = "waits until tomorrow, or until an admin allows more"
@@ -375,7 +379,18 @@ def _eviction_fields(
             fields.append(_field("copy", "Can be downloaded again", facts.copy))
     elif action == "eviction_stopped":
         fields.append(
-            _field("why", "Why", _eviction_summary(action, media_item_id, detail, "", None))
+            _field(
+                "why",
+                "Why",
+                _eviction_summary(
+                    action,
+                    media_item_id,
+                    detail,
+                    "",
+                    None,
+                    evicted_title=facts.evicted_title if facts else "",
+                ),
+            )
         )
         if detail == "no_rise":
             fields.append(_field("until", "Until", "An admin checks the disk again"))
@@ -404,7 +419,14 @@ def _media_summary(
     if action in EVICTION_ACTIONS:
         disk, need = (facts.disk, facts.need) if facts else ("", "")
         return _eviction_summary(
-            action, media_item_id, detail, space_impact, keep_free_gb, disk, need
+            action,
+            media_item_id,
+            detail,
+            space_impact,
+            keep_free_gb,
+            disk,
+            need,
+            facts.evicted_title if facts else "",
         )
     if action == "re_downloaded" and facts and facts.evicted_at:
         return f"It was evicted on {_day(facts.evicted_at, False)}"

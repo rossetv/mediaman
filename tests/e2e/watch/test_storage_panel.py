@@ -340,11 +340,12 @@ def test_storage_check_the_disk_again_starts_eviction_there_again(
         _panel(page)
         assert _text(page, "#space-rule") == "Eviction stopped on /media/tv"
         assert "Eviction has stopped on /media/tv." in _text(page, "#space-storage .space-notice")
+        assert "Brightwater · Season 2 is waiting." in _text(page, "#space-storage .space-notice")
         page.click("[data-act='check']")
         page.wait_for_selector(".space-notice--ok")
         assert (
             _text(page, ".space-notice--ok")
-            == "/media/tv is fine again. Eviction carries on there."
+            == "/media/tv is fine again. Its free space rose by the 11 GB, so eviction carries on there."
         )
         disks = app.get_json("/api/dashboard/stats", who="amy")["storage"]["disks"]
         assert disks[1]["state"] != "stopped"
