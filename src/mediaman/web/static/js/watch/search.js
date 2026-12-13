@@ -29,6 +29,7 @@
   var SKELETONS = 6;
   var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
   var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
+  var TOGETHER_MS = 300; // the longest the library's answer, over results on the page, waits for TMDB's
   var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
@@ -201,8 +202,10 @@
   }
 
   function fadeAway(node, opacity, ms, shrink) {
-    play(node, [{ opacity: opacity, transform: 'none' }, { opacity: 0, transform: shrink ? 'scale(.95)' : 'none' }], ms,
-      { fill: 'forwards' }).onfinish = function () { node.remove(); };
+    var a = play(node, [{ opacity: opacity, transform: 'none' }, { opacity: 0, transform: shrink ? 'scale(.95)' : 'none' }], ms,
+      { fill: 'forwards' });
+    a.onfinish = function () { node.remove(); };
+    return a;
   }
 
   var glides = new WeakMap();
@@ -215,7 +218,7 @@
   function glide(root, list, first, step) {
     var g = glides.get(root);
     if (!g) {
-      g = { nodes: new Map(), ghosts: el('div', 'results-ghosts') };
+      g = { nodes: new Map(), leaving: new Map(), ghosts: el('div', 'results-ghosts') };
       g.ghosts.setAttribute('aria-hidden', 'true');
       g.ghosts.inert = true;
       root.parentNode.insertBefore(g.ghosts, root);
@@ -232,19 +235,22 @@
     if (go) {
       g.nodes.forEach(function (held) {
         held.rect = held.node.getBoundingClientRect();
-        held.opacity = held.rising && held.rising.playState === 'running'
+        held.opacity = [held.rising, held.moving].some(function (a) { return a && a.playState === 'running'; })
           ? parseFloat(getComputedStyle(held.node).opacity) : 1;
       });
     }
     if (first) first();
     var around = g.ghosts.getBoundingClientRect();
+    var gone = []; // where leaving copies that show fade
+    g.leaving.forEach(function (copy, key) { if (!copy.node.parentNode) g.leaving.delete(key); });
     g.nodes.forEach(function (held, key) {
       if (keep.has(key)) return;
       g.nodes.delete(key);
       held.node.remove();
       if (held.rect && go && near(held.rect)) {
         g.ghosts.appendChild(ghost(held.node, held.rect, around));
-        fadeAway(held.node, held.opacity * 0.9, 130, true);
+        g.leaving.set(key, { node: held.node, rect: held.rect, fade: fadeAway(held.node, held.opacity * 0.9, 130, true) });
+        if (held.opacity > 0.1) gone.push(held.rect);
       }
     });
 
@@ -254,7 +260,17 @@
       if (!held) {
         held = { node: x.make() };
         g.nodes.set(x.key, held);
-        fresh.push(held);
+        var back = go && g.leaving.get(x.key);
+        if (back) {
+          // Gone a moment ago and back already, as when two answers land together: it stays, from
+          // where its copy is and as faded as that is, rather than blink out and rise again.
+          held.rect = back.rect;
+          held.opacity = parseFloat(getComputedStyle(back.node).opacity) || 0;
+          back.node.remove();
+          g.leaving.delete(x.key);
+        } else {
+          fresh.push(held);
+        }
       } else if (held.sig !== x.sig) {
         stopMoving(held);
         var node = x.make();
@@ -287,16 +303,41 @@
     });
     still.forEach(function (held) { held.to = held.node.getBoundingClientRect(); });
     fresh.forEach(function (held) { held.to = held.node.getBoundingClientRect(); });
-    still.forEach(function (held) { slide(held, g.ghosts, around); });
+    still.forEach(function (held) { held.leaves = false; });
+    still.forEach(function (held) {
+      held.far = longTrip(held);
+      held.leaves = held.far || still.some(function (other) { return other !== held && crosses(held, other); });
+      if (held.leaves) gone.push(held.rect);
+    });
+    still.forEach(function (held) { slide(held, g.ghosts, around, gone); });
+    // A copy fading where one slides over it is gone the faster, before their words meet.
+    g.leaving.forEach(function (copy) {
+      var under = { rect: copy.rect, to: copy.rect };
+      if (still.some(function (held) { return !held.leaves && crosses(held, under); })) copy.fade.playbackRate = 2.5;
+    });
+    // What only now arrives waits, too, for one sliding away from its place.
+    var vacated = gone.concat(still.filter(function (held) { return !held.leaves; }).map(function (held) { return held.rect; }));
     var n = 0;
     fresh.forEach(function (held) {
       if (!near(held.to)) return;
       held.rising = play(held.node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
-        { delay: Math.min(n++, 10) * (step || 22), fill: 'backwards' });
+        { delay: clearOf(held.to, vacated) + Math.min(n++, 10) * (step || 22), fill: 'backwards' });
     });
   }
 
+  var CLEAR_MS = 100; // by then a leaving copy, fading out over 130 to 160 ms, is all but gone
+
   function near(rect) { return rect.bottom > -200 && rect.top < window.innerHeight + 200; }
+
+  /* Whether boxes *a* and *b* share more than a sliver. */
+  function meets(a, b) {
+    return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 6 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 6;
+  }
+
+  /* What arrives at *rect* waits for what fades there, so two never show in the same place. */
+  function clearOf(rect, gone) {
+    return gone.some(function (r) { return meets(r, rect); }) ? CLEAR_MS : 0;
+  }
 
   function stopMoving(held) {
     if (held.moving) held.moving.cancel();
@@ -304,26 +345,51 @@
     held.moving = held.rising = null;
   }
 
-  function slide(held, ghosts, around) {
+  /* A trip long enough to cross other posters. */
+  function longTrip(held) {
+    var dx = Math.abs(held.rect.left - held.to.left);
+    var dy = Math.abs(held.rect.top - held.to.top);
+    return dx > held.to.width * 2.1 || (dy > 40 && dx > held.to.width * 0.6) || dy > 160;
+  }
+
+  /* Where *held* is a share *t* of the way along its slide; one that only now arrives is in place. */
+  function along(held, t) {
+    var from = held.rect && !held.leaves ? held.rect : held.to;
+    var to = held.to;
+    var x = from.left + (to.left - from.left) * t;
+    var y = from.top + (to.top - from.top) * t;
+    return { left: x, top: y, right: x + to.width, bottom: y + to.height };
+  }
+
+  /* Whether *a*, sliding, passes through *b* on the way: two neighbours swapping places do. */
+  function crosses(a, b) {
+    if (Math.abs(a.rect.left - a.to.left) + Math.abs(a.rect.top - a.to.top) < 1) return false;
+    return [0.25, 0.5, 0.75].some(function (t) { return meets(along(a, t), along(b, t)); });
+  }
+
+  function slide(held, ghosts, around, gone) {
     var from = held.rect;
     var to = held.to;
     var opacity = held.opacity;
     var dx = from.left - to.left;
     var dy = from.top - to.top;
+    var delay = 0;
     if (Math.abs(dx) + Math.abs(dy) < 1 && opacity > 0.98) return;
     if (!near(from) && !near(to)) return;
-    // A long trip would cross other posters: it leaves where it was and arrives in place.
-    if (Math.abs(dx) > to.width * 2.1 || (Math.abs(dy) > 40 && Math.abs(dx) > to.width * 0.6) || Math.abs(dy) > 160) {
+    // It would cross other posters: it leaves where it was and arrives in place.
+    if (held.leaves) {
       var left = ghosts.appendChild(ghost(core.copy(held.node), from, around));
       fadeAway(left, opacity, 160, false);
       opacity = 0;
-      dx = Math.max(-20, Math.min(20, dx));
-      dy = Math.max(-14, Math.min(14, dy));
+      // A nudge from the way it came; not from a neighbour's place, where it would print over it.
+      dx = held.far ? Math.max(-20, Math.min(20, dx)) : 0;
+      dy = held.far ? Math.max(-14, Math.min(14, dy)) : 0;
+      delay = clearOf(to, gone);
     }
     held.moving = held.node.animate([
       { transform: 'translate(' + dx + 'px, ' + dy + 'px)', opacity: opacity },
       { transform: 'none', opacity: 1 }
-    ], { duration: 300, easing: spring() });
+    ], { duration: 300, easing: spring(), delay: delay, fill: 'backwards' });
   }
 
   /* ── Pieces of the results ── */
@@ -1146,19 +1212,22 @@
       if (window.scrollY) window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
     }
 
-    /* What the results hold fades out behind what replaces it. */
+    var LEAVE_MS = 140;
+
+    /* What the results hold fades out behind what replaces it. Answers whether it does. */
     function leave() {
-      if (!live) return;
+      if (!live) return false;
       unplaceAsk();
       var node = live.node;
       live = null;
       sayList();
-      if (!moves(node) || !node.getClientRects().length) { node.remove(); return; }
+      if (!moves(node) || !node.getClientRects().length) { node.remove(); return false; }
       var at = node.getBoundingClientRect();
       node.remove();
       node.classList.add('is-leaving');
       page.appendChild(ghost(node, at, page.getBoundingClientRect()));
-      fadeAway(node, 1, 140, false);
+      fadeAway(node, 1, LEAVE_MS, false);
+      return true;
     }
 
     function hold(kind, name, node) {
@@ -1928,25 +1997,40 @@
         TRIES_EMPTY.forEach(function (text) { row.appendChild(tryButton(text)); });
         box.appendChild(row);
       }
-      box.look = function () {
+      box.look = function (wait) {
         if (!moves(lens)) return;
         lens.animate([
           { transform: 'none' },
           { transform: 'translateX(-7px) rotate(-12deg)', offset: 0.3 },
           { transform: 'translateX(6px) rotate(9deg)', offset: 0.65 },
           { transform: 'none' }
-        ], { duration: 350, delay: 60, easing: 'ease-in-out' });
+        ], { duration: 350, delay: 60 + (wait || 0), easing: 'ease-in-out' });
       };
       return box;
+    }
+
+    /* The results' place for one whole line of *said*: drawn once, after what it replaces has
+       faded, so the two never show over each other. Answers how long that waits, or null where
+       the same is on the page already. */
+    function holdLine(kind, said) {
+      if (live && live.kind === kind && live.said === said) return null;
+      var wait = leave() ? LEAVE_MS : 0;
+      hold(kind, 'Search results');
+      live.said = said;
+      return wait;
     }
 
     /* With TMDB not set up, the line below says why nothing outside the library
        was searched. */
     function showNothing(c, notSetUp) {
-      leave();
-      hold('none', 'Search results');
       var asked = askShown();
-      if (asked || unasked()) {
+      var plainly = asked || unasked();
+      var wait = holdLine('none', JSON.stringify([c.q, !!notSetUp, plainly, asked, canExplore(), core.coarsePointer()]));
+      if (wait === null) {
+        quietWhileAsked();
+        return;
+      }
+      if (plainly) {
         live.node.appendChild(el('p', 'results-none', 'No title has these words in its name.'));
         if (!asked) {
           var how = el('p', 'results-none results-none--ai');
@@ -1956,7 +2040,7 @@
         }
         if (notSetUp) live.node.appendChild(hint(data));
         quietWhileAsked();
-        rise(live.node);
+        rise(live.node, wait);
         // While the AI looks or has answered, its own line is the one read out.
         if (!(asked && /^(thinking|answer)$/.test(asking.item.state))) status.textContent = ['No matches for “' + c.q + '”', askHint()].filter(Boolean).join('. ');
         return;
@@ -1964,20 +2048,20 @@
       var block = nothing(c.q, true);
       live.node.appendChild(block);
       if (notSetUp) live.node.appendChild(hint(data));
-      rise(live.node);
-      block.look();
+      rise(live.node, wait);
+      block.look(wait);
       status.textContent = 'No matches for “' + c.q + '”';
     }
 
     /* The whole search failed: one line, one way on that runs all of it again. */
     function showFailed(text) {
-      leave();
-      hold('failed', 'Search results');
+      var wait = holdLine('failed', text);
+      if (wait === null) return;
       live.node.appendChild(failure(text, function () {
         input.focus({ preventScroll: true });
         run();
       }));
-      rise(live.node);
+      rise(live.node, wait);
       status.textContent = text;
     }
 
@@ -2098,7 +2182,13 @@
       // typed search shows its skeleton at once; under reduced motion nothing may flash or snap,
       // so it waits the same way.
       var libLate = lib.state === 'loading' && !lib.items;
-      if (libLate && !c.opened && !c.lateTimer) c.lateTimer = setTimeout(function () { c.late = true; paint(c); }, LIB_WAIT_MS);
+      if (libLate && !c.opened && !c.lateTimer) {
+        c.lateTimer = setTimeout(function () {
+          c.late = true;
+          // Once the library has answered, its answer is drawn already.
+          if (c.lib.state === 'loading' && !c.lib.items) paint(c);
+        }, LIB_WAIT_MS);
+      }
       var firstDraw = (c.opened && !(live && live.kind === 'results')) || (core.reduceMotion() && !(live && live.drawn));
       if (firstDraw && !c.waited && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
         var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
@@ -2114,6 +2204,18 @@
       holdResults();
       // Old results stay, dimmed, until the library answers.
       if (lib.state === 'loading' && live.drawn && !lib.items) {
+        draw(c.q, c, live.rows, false);
+        return;
+      }
+      // And, a moment at most, until TMDB's answer is in too, so that the two are drawn in one step:
+      // drawn alone, the library's would take away what TMDB found, to bring it back a moment later.
+      if (live.drawn && tmdb.state === 'loading' && !tmdb.items && !c.refocus && !c.together) {
+        if (!c.togetherTimer) {
+          c.togetherTimer = setTimeout(function () {
+            c.together = true;
+            if (c.tmdb.state === 'loading') paint(c);
+          }, TOGETHER_MS);
+        }
         draw(c.q, c, live.rows, false);
         return;
       }
@@ -2198,17 +2300,27 @@
       if (target) target.focus({ preventScroll: true });
     }
 
+    /* Answers that land in the same frame, as the library's and TMDB's often do, are drawn in one step. */
+    function paintSoon(c) {
+      if (c.soon) return;
+      c.soon = true;
+      window.requestAnimationFrame(function () {
+        c.soon = false;
+        paint(c);
+      });
+    }
+
     /* Ask for one part of search *c*; what an earlier answer gave stays until this one is in. */
     function ask(c, part, url, read, failed) {
       c[part] = Object.assign({}, c[part], { state: 'loading' });
       (typeof url === 'function' ? url() : MM.api.get(url, { signal: c.ctrl.signal })).then(function (reply) {
         if (current !== c) return;
         c[part] = read(reply || {});
-        paint(c);
+        paintSoon(c);
       }).catch(function (err) {
         if ((err && err.name === 'AbortError') || current !== c) return;
         c[part] = failed(err);
-        paint(c);
+        paintSoon(c);
       });
     }
 
