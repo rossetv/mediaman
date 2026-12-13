@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -28,12 +30,16 @@ from mediaman.core.time import now_iso, now_utc
 from mediaman.scanner.arr_dates import ArrDateCache
 from mediaman.scanner.deletions import DeletionExecutor, DeletionResult
 from mediaman.scanner.repository.scheduled_actions import (
+    DeletionRow,
     cleanup_expired_snoozes,
+    drop_eviction,
     drop_unstarted_eviction,
+    fetch_deletion,
     fetch_eviction_ids,
     fetch_gone_library_ids,
     forget_finished_evictions,
     schedule_eviction,
+    tracked_paths,
 )
 from mediaman.services.activity.sources import PlexActivity, PlexSession
 from mediaman.services.arr.build import (
@@ -56,6 +62,7 @@ from mediaman.services.eviction.incoming import (
     ArrView,
     CannotTell,
     DiskIncoming,
+    IncomingReport,
     Landing,
     _read,
     foresee,
@@ -450,42 +457,66 @@ class _Pass:
         held = set(guards.unread_libraries)
         return all(lib in held for lib in disk.library_ids)
 
-    def finish_left_over(self, disks: Sequence[LibraryDisk]) -> None:
+    def finish_left_over(self, disks: Sequence[LibraryDisk], report: IncomingReport) -> None:
         """Drop the evictions a crash left lined up but never begun, and finish those that
         removed part of their title, counting what they free against today's limit.
 
         One never begun is dropped, not carried out: whether its title may go is asked again
-        of the disk, the line and what plays now.
+        of the disk, the line and what plays now. So is one whose files are all still on disk
+        though Radarr/Sonarr was asked to delete them, when its title plays now or its disk no
+        longer needs the room.
         """
         conn = self.conn
         for action_id in fetch_eviction_ids(conn):
             drop_unstarted_eviction(conn, action_id)
         conn.commit()
+        playing: PlayingNow | None = None
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
-                "SELECT mi.file_path FROM scheduled_actions sa "
+                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
+                "FROM scheduled_actions sa "
                 "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
                 (action_id,),
             ).fetchone()
             if row is None:
                 continue
+            disk = disk_of_path(row[0] or "", list(disks))
+            deletion = fetch_deletion(conn, action_id)
+            if deletion is not None and _untouched(deletion):
+                if playing is None:
+                    playing = playing_now(conn, self.read_sessions)
+                if _plays(playing, row[1], row[2]) is not False or not self._needs_room(
+                    disk, report
+                ):
+                    drop_eviction(conn, action_id)
+                    conn.commit()
+                    continue
             result = self.execute({action_id})
             if result is None:
                 return
-            disk = disk_of_path(row[0] or "", list(disks))
             if result["reclaimed_bytes"] and disk is not None:
                 _count_evicted(conn, disk.disk_key, result["reclaimed_bytes"], self.now)
                 conn.commit()
 
+    def _needs_room(self, disk: LibraryDisk | None, report: IncomingReport) -> bool:
+        """Whether *disk* can be told to have less free than it needs, were every download
+        about to land on it covered."""
+        if disk is None or not disk.trusted:
+            return False
+        notice = _notice(self.conn, disk.disk_key)
+        if notice is not None and notice[0] == "stopped":
+            return False
+        free = _free_now(disk.disk_key)
+        if free is None:
+            return False
+        plan = _plan(disk, free, self.cfg, report.by_disk.get(disk.disk_key), sys.maxsize, None)
+        return free < plan.need
+
     def plays(self, candidate: Candidate) -> bool | None:
         """Whether something plays the title now; None when that cannot be told."""
         playing: PlayingNow = playing_now(self.conn, self.read_sessions)
-        if not playing.readable:
-            return None
-        return candidate.media_item_id in playing.media_ids or (
-            candidate.show_rating_key in playing.show_keys
-        )
+        return _plays(playing, candidate.media_item_id, candidate.show_rating_key)
 
     def evict(self, candidate: Candidate, detail: str) -> int | None:
         """Remove the title through the deletion pass; bytes freed, or None if it stayed."""
@@ -500,6 +531,20 @@ class _Pass:
         if result is None or (not result["deleted"] and not result["reclaimed_bytes"]):
             return None
         return result["reclaimed_bytes"]
+
+
+def _plays(playing: PlayingNow, media_item_id: str, show_key: str | None) -> bool | None:
+    """Whether *playing* holds the title; None when what plays cannot be told."""
+    if not playing.readable:
+        return None
+    return media_item_id in playing.media_ids or show_key in playing.show_keys
+
+
+def _untouched(row: DeletionRow) -> bool:
+    """Whether the deletion has removed none of its title's files: none recorded, all on disk."""
+    if row.removed_paths or row.removed_bytes:
+        return False
+    return all(os.path.lexists(path) for path in tracked_paths(row) or [row.file_path or ""])
 
 
 def _named(candidate: Candidate) -> str:
@@ -960,7 +1005,7 @@ def _one_pass(
         clock,
     )
     if cfg.mode == "on":
-        run.finish_left_over(disks)
+        run.finish_left_over(disks, report)
 
     def lines() -> dict[str, list[Candidate]]:
         return {

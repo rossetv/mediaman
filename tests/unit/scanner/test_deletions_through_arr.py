@@ -8,10 +8,13 @@ from unittest.mock import MagicMock
 
 import pytest
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from mediaman.db import init_db
 from mediaman.scanner import deletions
 from mediaman.scanner.deletions import DeletionExecutor
+from mediaman.services.arr.base import ArrError
+from mediaman.services.infra import SafeHTTPError
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
 
@@ -378,7 +381,73 @@ def _radarr_finishing_late(film):
     return radarr
 
 
+def _transport_error(cause: Exception) -> SafeHTTPError:
+    """The error the HTTP client raises for a request that failed with *cause*."""
+    error = SafeHTTPError(0, f"transport error: {type(cause).__name__}", "radarr/api/v3/movie/42")
+    error.__cause__ = cause
+    return error
+
+
+def _refused_connection() -> requests.ConnectionError:
+    reason = NewConnectionError(None, "Failed to establish a new connection: refused")
+    return requests.ConnectionError(MaxRetryError(None, "/api/v3/movie/42", reason))
+
+
+def _arr_marks(conn, media_id):
+    row = conn.execute(
+        "SELECT removed_files FROM scheduled_actions WHERE media_item_id = ?", (media_id,)
+    ).fetchone()
+    return json.loads(row["removed_files"] or "{}").get("arr", {})
+
+
 class TestDeleteFinishingLater:
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            ArrError("Radarr said 500"),
+            _transport_error(_refused_connection()),
+            _transport_error(requests.ConnectTimeout("connect timed out")),
+        ],
+        ids=["refused", "connection-refused", "connect-timeout"],
+    )
+    def test_a_delete_refused_or_never_sent_leaves_no_mark_to_book_a_later_removal(
+        self, conn, tmp_path, film, failure
+    ):
+        radarr = _radarr(film)
+        radarr.delete_movie.side_effect = failure
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        assert _pending(conn, "m1")
+        assert _arr_marks(conn, "m1") == {}
+
+        # Someone moves the folder away by hand; nothing deleted it.
+        shutil.move(film.parent, tmp_path / "moved")
+        deletions.recover_stuck_deletions(conn)
+        radarr.delete_movie.side_effect = None
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+        assert not _deleted_bytes(conn, "m1")
+
+    def test_a_delete_that_timed_out_after_it_was_sent_keeps_its_mark(self, conn, film):
+        radarr = _radarr(film, removes=False)
+        radarr.delete_movie.side_effect = _transport_error(requests.ReadTimeout("slow"))
+
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+        assert list(_arr_marks(conn, "m1")) == [str(film)]
+
+    def test_a_refused_delete_leaves_the_mark_of_an_earlier_one_that_may_still_act(
+        self, conn, film
+    ):
+        radarr = _radarr(film, removes=False)
+        radarr.delete_movie.side_effect = _transport_error(requests.ReadTimeout("slow"))
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        earlier = _arr_marks(conn, "m1")
+
+        radarr.delete_movie.side_effect = ArrError("Radarr said 500")
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+        assert _arr_marks(conn, "m1") == earlier
+
     def test_a_radarr_delete_finishing_after_the_wait_is_booked_once_its_files_go(self, conn, film):
         radarr = _radarr_finishing_late(film)
         DeletionExecutor(conn=conn, radarr_client=radarr).execute()

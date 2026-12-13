@@ -72,6 +72,7 @@ __all__ = [
     "delete_actions_for_media_items",
     "delete_scheduled_action",
     "delete_show_scheduled_deletions",
+    "drop_eviction",
     "drop_unstarted_eviction",
     "fetch_arr_removals",
     "fetch_deletion",
@@ -107,6 +108,7 @@ __all__ = [
     "restore_keeps",
     "save_pruned_keeps",
     "schedule_eviction",
+    "take_back_arr_delete_asked",
     "take_pruned_keeps",
     "tracked_paths",
     "was_audited_since",
@@ -340,6 +342,39 @@ def record_arr_delete_asked(
                 record.left,
                 record.intent,
                 {**record.arr, **marks},
+            ),
+            action_id,
+        ),
+    )
+
+
+def take_back_arr_delete_asked(
+    conn: sqlite3.Connection,
+    action_id: int,
+    paths: Collection[str],
+    earlier: Mapping[str, list[int]],
+) -> None:
+    """Take back the marks record_arr_delete_asked added for *paths*, for a delete that was
+    refused or never sent: each path gets back its mark in *earlier*, or loses its mark.
+    """
+    found = conn.execute(
+        "SELECT removed_files FROM scheduled_actions WHERE id = ?", (action_id,)
+    ).fetchone()
+    if found is None:
+        return
+    record = _parse_removed_files(found["removed_files"])
+    arr = {path: mark for path, mark in record.arr.items() if path not in paths}
+    arr.update({path: earlier[path] for path in paths if path in earlier})
+    conn.execute(
+        "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
+        (
+            _removed_json(
+                record.paths,
+                record.removed_bytes,
+                record.sizes,
+                record.left,
+                record.intent,
+                arr,
             ),
             action_id,
         ),
@@ -840,6 +875,18 @@ def drop_unstarted_eviction(conn: sqlite3.Connection, action_id: int) -> None:
     conn.execute(
         "DELETE FROM scheduled_actions WHERE id = ? AND action = ? "
         "AND delete_status = 'pending' AND removed_files IS NULL",
+        (action_id, DELETION_ACTION),
+    )
+
+
+def drop_eviction(conn: sqlite3.Connection, action_id: int) -> None:
+    """Drop the eviction row while no removal of it runs, whatever its record holds.
+
+    Does not commit.
+    """
+    conn.execute(
+        "DELETE FROM scheduled_actions WHERE id = ? AND action = ? "
+        "AND (delete_status IS NULL OR delete_status = 'pending')",
         (action_id, DELETION_ACTION),
     )
 
