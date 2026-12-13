@@ -504,7 +504,9 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
 
 
 def _own_player(own, playing):
-    return Sampler(read_own=own, cores=lambda: 10, budget=5.0, playing=lambda: frozenset(playing))
+    """*playing*: rating keys, each watched by one person, or (user, key) pairs."""
+    plays = frozenset(p if isinstance(p, tuple) else (f"u-{p}", p) for p in playing)
+    return Sampler(read_own=own, cores=lambda: 10, budget=5.0, playing=lambda: plays)
 
 
 def test_a_title_on_mediamans_own_player_is_watched_and_its_bytes_are_not_mediamans(
@@ -606,6 +608,20 @@ def test_every_key_on_mediamans_player_is_a_title_even_when_some_are_unknown(
     ]
 
 
+def test_two_people_on_one_title_are_two_watching_and_one_person_on_a_show_is_one(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    insert_media_item(conn, id="own2", title="Heron Lake", plex_rating_key="own2")
+    sampler = _own_player(own, {("amy", "own1"), ("bob", "own1"), ("cat", "own1"), ("cat", "own2")})
+    titles = [
+        s["title"]
+        for s in live_payload(conn, sampler.read(conn, secret_key, now=1000.0), [])["sessions"]
+    ]
+    assert titles == ["Heron Lake"] * 3
+
+
 def test_the_names_of_what_plays_are_looked_up_only_when_the_set_changes(
     conn, secret_key, stack, own
 ):
@@ -613,7 +629,10 @@ def test_the_names_of_what_plays_are_looked_up_only_when_the_set_changes(
     insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
     playing = {"own1"}
     sampler = Sampler(
-        read_own=own, cores=lambda: 10, budget=5.0, playing=lambda: frozenset(playing)
+        read_own=own,
+        cores=lambda: 10,
+        budget=5.0,
+        playing=lambda: frozenset((f"u-{k}", k) for k in playing),
     )
     scans: list[str] = []
     conn.set_trace_callback(lambda sql: scans.append(sql) if "json_each" in sql else None)
@@ -636,8 +655,8 @@ def test_the_default_player_source_is_what_the_tvs_and_the_web_player_play(
         def __init__(self, *keys: str) -> None:
             self._keys = frozenset(keys)
 
-        def playing_keys(self) -> frozenset[str]:
-            return self._keys
+        def playing_items(self) -> frozenset[tuple[str, str]]:
+            return frozenset(("u", k) for k in self._keys)
 
     def no_manager():
         raise RuntimeError("nothing has played yet")
