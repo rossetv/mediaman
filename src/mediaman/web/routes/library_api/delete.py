@@ -29,6 +29,7 @@ from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.match import verify_movie, verify_season
 from mediaman.services.eviction.playing import playing_now
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.infra.storage.deletion import still_on_disk, unavailable_folder
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
@@ -549,12 +550,19 @@ def _finalise_delete(
     logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username))
 
 
-def _needs_password(conn: sqlite3.Connection, session_token: str | None, username: str) -> bool:
-    """True once this session has made its deletes for the day without a recent password."""
+def _reserve_delete(
+    conn: sqlite3.Connection, session_token: str | None, username: str
+) -> tuple[str, float] | bool:
+    """Count this request against the deletes a session makes without a recent password.
+
+    True when a password entered lately lets it delete uncounted; False once the day's deletes
+    are made; else what to hand `_DELETES_WITHOUT_PASSWORD.release` should it delete nothing.
+    """
     if has_recent_reauth(conn, session_token, username):
-        return False
+        return True
     key = hash_token(session_token) if session_token else username
-    return not _DELETES_WITHOUT_PASSWORD.check(key)
+    reserved_at = _DELETES_WITHOUT_PASSWORD.reserve(key)
+    return False if reserved_at is None else (key, reserved_at)
 
 
 def _snapshots(
@@ -592,10 +600,13 @@ def _snapshots(
 
 def _playing(
     conn: sqlite3.Connection, secret_key: str, found: list[tuple[str, MediaDeleteSnapshot]]
-) -> MediaDeleteSnapshot | None:
-    """The first of *found* that plays now, on mediaman or on Plex."""
-    playing = playing_now(conn, lambda: plex_sessions(conn, secret_key))
-    return next(
+) -> str | None:
+    """Why *found* waits for a second yes: the first of it plays now, on mediaman or on Plex,
+    or Plex could not say what plays there; None when nothing of it plays. Nothing plays on a
+    Plex that is not set up."""
+    configured = plex_is_configured(conn)
+    playing = playing_now(conn, lambda: plex_sessions(conn, secret_key) if configured else [])
+    plays = next(
         (
             snap
             for each, snap in found
@@ -604,6 +615,14 @@ def _playing(
         ),
         None,
     )
+    if plays is not None:
+        return f"{plays.title} is playing now. Delete it anyway?"
+    if not playing.readable:
+        return (
+            f"mediaman couldn’t check whether {found[0][1].title} is playing on Plex. "
+            "Delete it anyway?"
+        )
+    return None
 
 
 def _with_deleted(response: JSONResponse, deleted: list[str]) -> JSONResponse:
@@ -625,8 +644,9 @@ def api_media_delete(
 ) -> JSONResponse:
     """Delete a media item via Radarr/Sonarr; with ``seasons``, other seasons of its show too.
 
-    The request counts once against the limits however many seasons it deletes, and a title
-    playing now is deleted only with ``even_if_playing``. Each item goes through the same
+    The request counts once against the limits however many seasons it deletes, and against
+    the deletes made without a recent password only when it deletes something. A title playing
+    now, or any while Plex cannot say what plays, is deleted only with ``even_if_playing``. Each item goes through the same
     two-phase, three-transaction layout, deliberately split:
 
     1. Snapshot transaction: read the media row and capture identifiers, then release the
@@ -645,7 +665,8 @@ def api_media_delete(
     """
     body = body or _DeleteBody()
     conn = get_db()
-    if _needs_password(conn, session_token, username):
+    reserved = _reserve_delete(conn, session_token, username)
+    if reserved is False:
         logger.info("media.delete_needs_password user=%s", _sanitise_log_field(username))
         return respond_err(
             "reauth_required",
@@ -653,6 +674,26 @@ def api_media_delete(
             message="Enter your password again to go on deleting.",
             reauth_required=True,
         )
+    sent: list[str] = []
+    try:
+        return _delete_all(media_id, body, request, conn, username, sent)
+    finally:
+        if not sent and isinstance(reserved, tuple):
+            _DELETES_WITHOUT_PASSWORD.release(*reserved)
+
+
+def _delete_all(
+    media_id: str,
+    body: _DeleteBody,
+    request: Request,
+    conn: sqlite3.Connection,
+    username: str,
+    sent: list[str],
+) -> JSONResponse:
+    """Delete *media_id* and the seasons *body* names with it; the answer to the request.
+
+    Each item Radarr/Sonarr is asked to delete is added to *sent*, whatever came of it.
+    """
     if not _DELETE_LIMITER.check(username):
         logger.warning("media.delete_throttled user=%s", _sanitise_log_field(username))
         return respond_err(
@@ -663,13 +704,8 @@ def api_media_delete(
     if isinstance(found, JSONResponse):
         return found
     secret_key = request.app.state.config.secret_key
-    if not body.even_if_playing and (plays := _playing(conn, secret_key, found)) is not None:
-        return respond_err(
-            "playing",
-            status=409,
-            message=f"{plays.title} is playing now. Delete it anyway?",
-            playing=True,
-        )
+    if not body.even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
+        return respond_err("playing", status=409, message=why, playing=True)
 
     deleted: list[str] = []
     outcome: str | JSONResponse = ""
@@ -681,6 +717,7 @@ def api_media_delete(
         except _Refused as refused:
             logger.info("media.delete_refused id=%s reason=%s", each, refused.message)
             return _with_deleted(refused.response(), deleted)
+        sent.append(each)
         if isinstance(outcome, JSONResponse):
             return _with_deleted(outcome, deleted)
         _confirm_delete_intent(conn, intent_id)

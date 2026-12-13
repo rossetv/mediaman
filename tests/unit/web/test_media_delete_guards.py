@@ -13,6 +13,7 @@ from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.library_api import _DELETE_LIMITER
 from mediaman.web.routes.library_api import delete as delete_route
+from tests.helpers.factories import insert_scheduled_action
 from tests.unit.web.test_library_mutations import (
     RADARR,
     SONARR,
@@ -131,6 +132,28 @@ class TestPlayingNow:
 
         assert resp.json()["error"] == "playing"
         sonarr.delete_episode_files.assert_not_called()
+
+    def test_a_title_is_not_deleted_without_a_yes_while_plex_cannot_say_what_plays(
+        self, app_factory, authed_client, conn
+    ):
+        _insert_movie(conn)
+        client = authed_client(_app(app_factory, conn), conn)
+        radarr = _radarr()
+        unread = PlayingNow(frozenset(), frozenset(), False)
+
+        with (
+            patch(RADARR, return_value=radarr),
+            patch.object(delete_route, "playing_now", return_value=unread),
+        ):
+            first = client.post("/api/media/m1/delete")
+            radarr.delete_movie.assert_not_called()
+            again = client.post("/api/media/m1/delete", json={"even_if_playing": True})
+
+        assert first.status_code == 409
+        assert first.json()["error"] == "playing"
+        assert "couldn’t check" in first.json()["message"]
+        assert again.status_code == 200
+        assert not _row_exists(conn, "m1")
 
     def test_a_yes_deletes_a_title_playing_now(self, app_factory, authed_client, conn):
         _insert_movie(conn)
@@ -252,3 +275,53 @@ class TestPasswordAgain:
             second = TestClient(app)
             second.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
             assert second.post("/api/media/m4/delete").status_code == 200
+
+    @pytest.mark.parametrize("asks", ["unknown", "kept", "refused", "throttled", "playing"])
+    def test_a_request_that_deletes_nothing_does_not_count_towards_the_password(
+        self, app_factory, authed_client, conn, asks
+    ):
+        radarr = _films(conn, 4)
+        insert_scheduled_action(
+            conn, media_item_id="m4", action="protected_forever", token="tok-m4"
+        )
+        conn.execute("UPDATE media_items SET tmdb_id = NULL WHERE id = 'm3'")
+        conn.commit()
+        client = authed_client(_app(app_factory, conn), conn)
+        target = {"unknown": "nope", "kept": "m4", "refused": "m3"}.get(asks, "m1")
+
+        with (
+            patch(RADARR, return_value=radarr),
+            patch.object(delete_route, "playing_now", return_value=_playing("m1")),
+        ):
+            for _ in range(3):
+                if asks == "throttled":
+                    while _DELETE_LIMITER.check("admin"):
+                        pass
+                refused = client.post(f"/api/media/{target}/delete")
+                assert refused.status_code != 200
+                _DELETE_LIMITER.reset()
+            answers = [
+                client.post(f"/api/media/m{n}/delete", json={"even_if_playing": True})
+                for n in (1, 2)
+            ]
+
+        assert [a.status_code for a in answers] == [200, 200]
+
+    def test_a_title_playing_now_costs_one_delete_for_its_two_requests(
+        self, app_factory, authed_client, conn
+    ):
+        radarr = _films(conn, 4)
+        client = authed_client(_app(app_factory, conn), conn)
+        plays = _playing("m1", "m2", "m3", "m4")
+
+        with (
+            patch(RADARR, return_value=radarr),
+            patch.object(delete_route, "playing_now", return_value=plays),
+        ):
+            for n in (1, 2, 3):
+                assert client.post(f"/api/media/m{n}/delete").json()["error"] == "playing"
+                again = client.post(f"/api/media/m{n}/delete", json={"even_if_playing": True})
+                assert again.status_code == 200
+            fourth = client.post("/api/media/m4/delete")
+
+        assert fourth.json()["reauth_required"] is True
