@@ -99,8 +99,11 @@ _TRACK_ID_RE = re.compile(r"[0-9]{1,18}")
 _LANGUAGE_RE = re.compile(r"[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
 _UNQUOTABLE_RE = re.compile(r'["\x00-\x1f\x7f]')
 
-# Keyed by stream: a segment every few seconds, and a seek's burst.
+# Keyed by stream, for what is not a segment: a TV that asks again and again for a segment that
+# stalled must not use up the budget its playlist is read from, so the segments have their own,
+# with room for those asks. Both are reached only with a ticket that is held.
 _STREAM_LIMITER = RateLimiter(max_attempts=240, window_seconds=60)
+_SEGMENT_LIMITER = RateLimiter(max_attempts=1200, window_seconds=60)
 # Keyed by address, which the TVs behind a proxy share, so only failures count.
 _FAILURE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60)
 
@@ -618,16 +621,18 @@ def _start_again(request: Request, user: str, recipe: Recipe) -> str | None:
         )
 
 
-def _read_ticket(request: Request, token: str) -> Ticket | Response:
+def _read_ticket(
+    request: Request, token: str, limiter: RateLimiter = _STREAM_LIMITER
+) -> Ticket | Response:
     """The one way a ticket is read; the answer to give, where it may not be."""
     try:
-        return _checked_ticket(request, token)
+        return _checked_ticket(request, token, limiter)
     except sqlite3.Error as exc:
         logger.warning("cast: a TV's ticket could not be checked (%s)", type(exc).__name__)
         return _busy(_RETRY_SECONDS)
 
 
-def _checked_ticket(request: Request, token: str) -> Ticket | Response:
+def _checked_ticket(request: Request, token: str, limiter: RateLimiter) -> Ticket | Response:
     store = get_ticket_store()
     ticket = store.read(token) or _revived(request, token)
     if isinstance(ticket, Response):
@@ -644,8 +649,8 @@ def _checked_ticket(request: Request, token: str) -> Ticket | Response:
         ticket = None
     if ticket is None:
         return _refused(request)
-    if not _STREAM_LIMITER.check(ticket.stream_id):
-        return _too_many(_STREAM_LIMITER.retry_after(ticket.stream_id))
+    if not limiter.check(ticket.stream_id):
+        return _too_many(limiter.retry_after(ticket.stream_id))
     return ticket
 
 
@@ -866,7 +871,7 @@ class _SegmentRoute(_StreamRoute):
 
 
 async def cast_segment(request: Request, ticket: str, name: str) -> Response:
-    held = await run_in_threadpool(_read_ticket, request, ticket)
+    held = await run_in_threadpool(_read_ticket, request, ticket, _SEGMENT_LIMITER)
     if isinstance(held, Response):
         return held
     try:
