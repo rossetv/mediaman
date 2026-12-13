@@ -37,7 +37,6 @@
   var TITLES = { profile: 'Profile', history: 'History', settings: 'Settings' };
   var FAILED = 'That did not load. Try again.';
   var HIDE_MS = 260; // the panel's slide (--dur-slow) and a frame
-  var CALM_MS = 160; // its fade (--dur-fast) and a frame
   var STEP_MS = 250; // a step between views (--dur-slow)
   var FADE_MS = 150; // a view's fade over the wait for it (--dur-fast)
   var WAIT_MS = 150; // a group not yet in that comes within this is stepped to as one that was
@@ -619,7 +618,7 @@
         v.classList.remove('is-on');
         v.inert = true;
       });
-    }, calm.matches ? CALM_MS : HIDE_MS);
+    }, calm.matches ? 0 : HIDE_MS);
   }
 
   /* ── Ways in and out ── */
