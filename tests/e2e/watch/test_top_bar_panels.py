@@ -91,6 +91,25 @@ def test_top_bar_the_pane_and_the_downloads_panel_end_where_the_bar_ends(
         page.context.close()
 
 
+@pytest.mark.parametrize("viewport", ["768", "1280", "1920"])
+def test_top_bar_the_storage_panel_ends_where_the_bar_ends(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        bar = page.evaluate(_RECT, ".nav-end")["right"]
+        page.click(".space-meter")
+        page.wait_for_selector(".space.is-open .space-cat")
+        capture.settle(page)
+        panel = page.evaluate(_RECT, ".space__panel")
+        assert abs(panel["right"] - bar) < 0.5
+        # Never wider than the window leaves room for beside it.
+        assert panel["left"] >= 12
+        assert page.evaluate(_STYLE, [".space__panel", "borderTopLeftRadius"]) == "20px"
+    finally:
+        page.context.close()
+
+
 @pytest.mark.parametrize("viewport", ["390", "402", "440"])
 def test_top_bar_the_phone_sheets_fill_the_width_and_sit_on_the_foot(
     browser: Any, watch_state: WatchApp, viewport: str
