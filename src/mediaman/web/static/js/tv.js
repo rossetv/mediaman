@@ -1320,6 +1320,8 @@
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = mending = false;
     overAt = null;
+    aim = null;
+    clearTimeout(aimTimer);
     if (hls) { hls.destroy(); hls = null; }
     if (video.getAttribute('src')) {
       try { video.pause(); } catch (e) { /* Nothing played. */ }
@@ -1481,6 +1483,8 @@
   var TIP_HALF = 100;        // half the bubble's width, where the browser cannot say
   var tipping = false, tipTimer = null, run = 0, tipHalf = TIP_HALF;
   function seekAsked(to, stepped) {
+    clearTimeout(aimTimer);
+    aim = null;
     var from = position() || 0;
     var list = (play && play.markers) || [], last = null, past = false;
     for (var i = 0; i < list.length; i++) {
@@ -1500,7 +1504,11 @@
       upCard = { play: play.play_id, until: 0, sought: last };
     }
     if (stepped) strides.sum -= to - place;
-    run = Math.round(stepped ? strides.sum : (past ? to : place) - from);
+    tip(Math.round(stepped ? strides.sum : (past ? to : place) - from));
+  }
+  /* The bubble over the bar, saying where the film goes and how far: `by`, in seconds. */
+  function tip(by) {
+    run = by;
     tipping = true;
     clearTimeout(tipTimer);
     tipTimer = setTimeout(function () { tipping = false; hush(); }, TIP_MS);
@@ -2027,7 +2035,7 @@
   function bar() {
     var fill = document.getElementById('pr');
     if (!fill || !play) return;
-    var total = play.duration_s || video.duration || 0, at = position() || 0;
+    var total = play.duration_s || video.duration || 0, at = (aim !== null ? aim : position()) || 0;
     var f = total ? Math.max(0, Math.min(1, at / total)) : 0, x = BAR_W * f;
     move(fill, 'scaleX(' + f.toFixed(4) + ')');
     move(document.getElementById('bf'), 'scaleX(' + (total ? Math.min(1, loadedTo() / total) : 0).toFixed(4) + ')');
@@ -3001,7 +3009,7 @@
     // With the film moving again under the long wait's page, its Stop shows the film rather than stop it.
     else if (what === 'x') { if (cutAt && ready && !stalled) { holdOver = true; show(); } else if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what, flat), true);
+    else if (what === 'b' || what === 'f') step(what, flat);
     else if (what === 't') openTracks();
     else if (what === 'g') { if (copyOffered()) copyPress(); }
     show();
@@ -3013,6 +3021,25 @@
   var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
   var ARROW_STEP_MS = 250;
   var arrowedAt = -Infinity; // of the last step an arrow took
+  /* A run's first step seeks at once. The steps after it move only the place shown, and the run
+     seeks there once, AIM_MS after its last step: a key held down fetches the film once, not at each repeat. */
+  var AIM_MS = 500;
+  var aim = null, aimTimer = null;   // the place a run of steps goes to, till it seeks there
+  function step(what, flat) {
+    var by = (what === 'b' ? -1 : 1) * stride(what, flat);
+    if (strides.n === 1 && aim === null) { seekAsked(position() + by, true); return; }
+    var from = aim !== null ? aim : position();
+    var end = video.duration || (play && play.duration_s) || 0;
+    var to = Math.max(0, end ? Math.min(from + by, end - 1) : from + by);
+    strides.sum -= from + by - to;
+    aim = to;
+    clearTimeout(aimTimer);
+    aimTimer = setTimeout(function () {
+      var at = aim;
+      if (at !== null) seekAsked(at, true);
+    }, AIM_MS);
+    tip(Math.round(strides.sum));
+  }
   function stride(what, flat) {
     var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
     var step = flat ? 10 : n >= 8 ? 60 : n >= 4 ? 30 : 10;
