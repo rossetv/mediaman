@@ -311,3 +311,39 @@ def test_smoke_a_seeded_eviction_says_the_room_it_kept_free(watch_app: WatchApp)
     watch_app.state("usual")
     items = _api(watch_app, "/api/history?q=Windward")["items"]
     assert items[0]["summary"].startswith("To keep 20 GB free on /media/movies")
+
+
+def test_smoke_a_returned_film_still_offers_the_place_its_viewer_left(watch_app: WatchApp) -> None:
+    watch_app.state("usual")
+    watch_app.download("The Lantern Keepers", "ready")
+    page = _api(watch_app, "/api/watch/title/tmdb-movie-6001")
+    library_ref = page["library_ref"]
+    assert library_ref and library_ref.startswith("movie-")
+    assert _api(watch_app, f"/api/watch/title/{library_ref}")["kept_place"] == 41 * 60
+
+
+def test_smoke_a_returned_season_of_a_show_in_the_library_lists_with_its_kept_place(
+    watch_app: WatchApp,
+) -> None:
+    watch_app.state("usual")
+    assert [s["number"] for s in _api(watch_app, "/api/watch/title/show-3002")["seasons"]] == [1, 3]
+    watch_app.download("The Long Coast", "ready")
+    show = _api(watch_app, "/api/watch/title/show-3002")
+    assert [s["number"] for s in show["seasons"]] == [1, 2, 3]
+    assert "placeholder" not in show["overview"] and len(show["overview"]) > 20
+    season = next(s for s in show["seasons"] if s["number"] == 2)
+    episodes = _api(watch_app, f"/api/watch/title/show-3002/season/{season['number']}")["episodes"]
+    assert {e["number"]: e.get("kept_place") for e in episodes if e.get("kept_place")} == {
+        3: 32 * 60
+    }
+
+
+def test_smoke_an_evicted_title_has_a_poster_and_two_different_genres(watch_app: WatchApp) -> None:
+    watch_app.state("usual")
+    row = _api(watch_app, "/api/watch/library/library/row?type=evicted&limit=60")["items"]
+    assert row
+    for card in row:
+        status, body = watch_app.get(card["poster_url"], who="amy")
+        assert status == 200 and body, card["title"]
+    genres = _api(watch_app, "/api/watch/title/tmdb-movie-6001")["genres"]
+    assert len(set(genres)) == len(genres) == 2

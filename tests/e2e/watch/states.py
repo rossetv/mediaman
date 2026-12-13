@@ -86,6 +86,8 @@ class World:
     steps: list[Callable[[sqlite3.Connection], str]] = field(default_factory=list)
     #: (title, person) of each Plex session playing now
     playing: list[tuple[str, str]] = field(default_factory=list)
+    #: the Plex key of each evicted title that has come back since the state began
+    returned: set[str] = field(default_factory=set)
     state: str = ""
     _base: datetime = field(default_factory=lambda: _at(lib.NOW))
     _started: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -134,6 +136,11 @@ def back_show_key(show: str) -> str:
         return show_key(j)
     gone = sorted({e.show for e in lib.EVICTIONS if e.show} - {s.title for s in lib.SHOWS})
     return str(3500 + gone.index(show))
+
+
+def evicted_key(k: int) -> str:
+    """The id the library had for the *k*-th eviction's title: a number, as Plex's keys are."""
+    return str(60000 + k)
 
 
 def season_key(j: int, n: int) -> str:
@@ -356,7 +363,7 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
             else:
                 _copy_check(conn, season_key(j, n), s.stuck.get(n))
     for k, e in enumerate(lib.EVICTIONS):
-        _evict(conn, world, e, f"evicted-{k}")
+        _evict(conn, world, e, evicted_key(k))
     for title, at in lib.CAME_BACK.items():
         i = next(i for i, m in enumerate(lib.MOVIES) if m.title == title)
         with world.at(at):
@@ -375,7 +382,7 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
         with world.at(at):
             audit_id = log_audit(
                 conn,
-                f"deleted-{k}",
+                str(61000 + k),
                 "deleted",
                 f"Deleted '{title}' by amy [rk:{8000 + k}]",
                 space_bytes=int(gb * GB),
@@ -396,16 +403,37 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
     lantern = next(k for k, e in enumerate(lib.EVICTIONS) if e.title == "The Lantern Keepers")
     conn.execute(
         "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
-        " watched, updated_at, seen_at, file_path, pruned_at) VALUES"
-        " ('amy', '1999', ?, ?, ?, 0, ?, ?, ?, ?)",
+        " watched, updated_at, seen_at, file_path, pruned_at, tmdb_id, tvdb_id) VALUES"
+        " ('amy', '1999', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
         (
-            f"evicted-{lantern}",
+            evicted_key(lantern),
             position,
             duration,
             _at(at).isoformat(),
             _at(at).isoformat(),
             f"{lib.MOVIES_DISK}/The Lantern Keepers/The Lantern Keepers.mkv",
             _at(lib.EVICTIONS[lantern].at).isoformat(),
+            *evicted_ids(lib.EVICTIONS[lantern]),
+        ),
+    )
+    at, episode, position, duration = lib.LONG_COAST_PLACE
+    coast = next(k for k, e in enumerate(lib.EVICTIONS) if e.show == "The Long Coast")
+    season = f"{lib.TV_DISK}/The Long Coast/Season 02"
+    conn.execute(
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, seen_at, file_path, season_number, episode_path, episode_number,"
+        " pruned_at, tmdb_id, tvdb_id) VALUES ('amy', '1998', ?, ?, ?, 0, ?, ?, ?, 2, ?, ?, ?, ?, ?)",
+        (
+            evicted_key(coast),
+            position,
+            duration,
+            _at(at).isoformat(),
+            _at(at).isoformat(),
+            season,
+            f"{season}/Episode {episode:02d}.mkv",
+            episode,
+            _at(lib.EVICTIONS[coast].at).isoformat(),
+            *evicted_ids(lib.EVICTIONS[coast]),
         ),
     )
     conn.executemany(
@@ -964,7 +992,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     if name not in _ADDS:
         raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")
     world.start_clock(lib.NOW)
-    world.state, world.steps, world.playing = name, [], []
+    world.state, world.steps, world.playing, world.returned = name, [], [], set()
     world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
     world.arr = _arr_lists()
     conn.commit()
@@ -1030,6 +1058,9 @@ def download(
     tmdb, tvdb = title_ids(title)
     qid = 100 + zlib.crc32(title.encode()) % 900
     _wanted(world, title, on_disk=stage == "ready")
+    key = str(90000 + qid)
+    if stage != "ready":
+        world.returned.discard(key)
     if stage == "queued":
         record_redownload(
             conn,
@@ -1051,7 +1082,7 @@ def download(
         return
     _put_queue(world, title, None)
     # The number the Plex stub serves a returned title under.
-    key = str(90000 + qid)
+    world.returned.add(key)
     with conn:
         conn.execute(
             "INSERT OR REPLACE INTO media_items (id, title, media_type, show_title, season_number,"

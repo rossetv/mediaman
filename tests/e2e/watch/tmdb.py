@@ -62,6 +62,13 @@ def _titles() -> dict[tuple[str, int], _Title]:
     return out
 
 
+def overview(title: str) -> str:
+    """What the fake TMDB says a film or show is about, by name."""
+    return next(
+        (str(_details(k, t)["overview"]) for (k, _), t in _titles().items() if t.title == title), ""
+    )
+
+
 def _pick(seed: int, options: tuple, n: int) -> list:
     return [options[(seed + k * 5) % len(options)] for k in range(n)]
 
@@ -87,7 +94,10 @@ def _credits(t: _Title) -> dict[str, object]:
 
 
 def _details(kind: str, t: _Title) -> dict[str, object]:
-    genres = [{"id": g, "name": n} for g, n in _pick(t.tmdb_id, _GENRES, 2)]
+    first = t.tmdb_id % len(_GENRES)
+    genres = [
+        {"id": g, "name": n} for g, n in (_GENRES[first], _GENRES[(first + 1) % len(_GENRES)])
+    ]
     common: dict[str, object] = {
         "id": t.tmdb_id,
         "overview": f"{t.title} follows a few people through one long, quiet season of change.",
