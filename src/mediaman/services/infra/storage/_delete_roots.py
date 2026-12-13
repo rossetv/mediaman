@@ -38,7 +38,7 @@ class PathSafetyError(Exception):
 
 
 class DeletionRefused(PathSafetyError):
-    """Raised by ``delete_path`` (and helpers) when a deletion is refused.
+    """Raised by the deletion helpers when a deletion is refused.
 
     Used uniformly for every safety check during the deletion path:
     invalid allowlist, target not under any allowed root, target is a

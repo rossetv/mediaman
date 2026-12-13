@@ -945,7 +945,10 @@ class TestMediaDeleteLocalFiles:
 
         with (
             patch(RADARR, return_value=_radarr()),
-            patch.object(delete_route.time, "sleep", side_effect=lambda _s: movie.unlink()),
+            patch(
+                "mediaman.services.infra.storage.deletion.time.sleep",
+                side_effect=lambda _s: movie.unlink(),
+            ),
         ):
             resp = client.post("/api/media/m1/delete")
 

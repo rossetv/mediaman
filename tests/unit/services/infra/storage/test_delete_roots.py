@@ -6,13 +6,18 @@ import os
 
 import pytest
 
-from mediaman.services.infra import DeletionRefused, delete_path
+from mediaman.services.infra import DeletionRefused, delete_tracked_files
+
+
+def _remove(path, allowed_roots):
+    """Remove *path* as the deletion pass removes a tracked file."""
+    return delete_tracked_files([{"path": str(path), "size": 0}], allowed_roots=allowed_roots)
 
 
 @pytest.mark.parametrize("root", ["/Users", "/Volumes", "/System", "/System/Volumes/Data"])
 def test_mac_home_and_drive_folders_are_refused_as_roots(root):
     with pytest.raises(DeletionRefused, match="system / mount-root"):
-        delete_path(f"{root}/somefile", allowed_roots=[root])
+        _remove(f"{root}/somefile", [root])
 
 
 @pytest.mark.parametrize("root", ["/usr", "/bin", "/private/tmp"])
@@ -25,14 +30,14 @@ def test_another_case_of_a_denied_folder_is_refused(root):
     if not same_folder:
         pytest.skip(f"{other_case} is not {root} on this filesystem")
     with pytest.raises(DeletionRefused, match="system / mount-root"):
-        delete_path(f"{other_case}/somefile", allowed_roots=[other_case])
+        _remove(f"{other_case}/somefile", [other_case])
 
 
 def test_a_folder_under_a_denied_folder_is_accepted(tmp_path):
     target = tmp_path / "movie.mkv"
     target.write_text("x")
 
-    delete_path(str(target), allowed_roots=[str(tmp_path)])
+    _remove(str(target), [str(tmp_path)])
 
     assert not target.exists()
 
@@ -57,7 +62,7 @@ def test_denied_folders_are_not_restatted_on_each_validation(tmp_path, monkeypat
 @pytest.mark.parametrize("bad", ["", "media/movies", "/"])
 def test_a_refused_root_names_the_variable_that_sets_the_roots(bad):
     with pytest.raises(DeletionRefused) as refused:
-        delete_path("/media/movies/film", allowed_roots=[bad])
+        _remove("/media/movies/film", [bad])
     assert "MEDIAMAN_DELETE_ROOTS" in str(refused.value)
     assert "setting" not in str(refused.value)
 
@@ -66,6 +71,6 @@ def test_a_symlinked_root_names_the_variable_that_sets_the_roots(tmp_path):
     (tmp_path / "real").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "real")
     with pytest.raises(DeletionRefused) as refused:
-        delete_path(str(tmp_path / "link" / "film"), allowed_roots=[str(tmp_path / "link")])
+        _remove(str(tmp_path / "link" / "film"), [str(tmp_path / "link")])
     assert "MEDIAMAN_DELETE_ROOTS" in str(refused.value)
     assert "setting" not in str(refused.value)
