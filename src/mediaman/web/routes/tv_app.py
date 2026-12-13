@@ -85,6 +85,8 @@ _MAKING_LOCK = threading.Lock()
 # Per TV token: keeps and their undo are writes, held to fewer than the reads.
 _KEEPS = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
+# A width a TV or a page says: a few ASCII digits, never a digit int() refuses or a number past use.
+_WIDTH = re.compile(r"[0-9]{1,5}")
 _PLEX_PICTURE = re.compile(r"/api/(?:poster|watch/thumb)/([0-9]{1,18})(?:\?(.*))?")
 _TMDB_PICTURE = re.compile(
     r"(?:https://image\.tmdb\.org/t/p|/api/watch/img/tmdb|/api/img/tmdb)"
@@ -174,7 +176,7 @@ def _tmdb_kind(size: str) -> str:
 def _scale(request: Request) -> float:
     """The share of the app's stage the TV's screen is, by the width its page says it has."""
     width = request.headers.get("x-tv-width", "")
-    if not width.isdigit():
+    if not _WIDTH.fullmatch(width):
         return 1.0
     return min(1.0, max(_LEAST_SCALE, int(width) / _STAGE_WIDTH))
 
@@ -209,7 +211,7 @@ def _picture(
         asked = query.get("w", [""])[0]
         least = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
         # The web page's narrower width would blur on the TV's wider cards.
-        width = max(int(asked), least) if asked.isdigit() else least
+        width = max(int(asked), least) if _WIDTH.fullmatch(asked) else least
         return f"{address}&w={math.ceil(width * scale)}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
         return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
