@@ -18,7 +18,8 @@
   {# Each bundle is files of static/ joined at startup in the order they ran as tags apart
      (mediaman/web/bundles.py): the cascade and the scripts' order are as they were. Signed out,
      a page has no remote or Play on, so it loads neither, nor the player's styles they borrow. #}
-  {% set in_session = request is defined and request.state and request.state.username is defined %}
+  {# A page that sets signed_out_page is drawn as for nobody, whoever opens it. #}
+  {% set in_session = not signed_out_page|default(false) and request is defined and request.state and request.state.username is defined %}
   {% if in_session %}
   <link rel="stylesheet" href="/static/bundle/app.css?v={{ static_v }}">
   {% block app_js %}<script src="/static/bundle/{{ 'app-cast' if request.state.google_cast else 'app' }}.js?v={{ static_v }}" defer></script>{% endblock %}

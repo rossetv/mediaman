@@ -21,6 +21,7 @@ from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMid
 from mediaman.web.middleware.obscure_405 import Obscure405Middleware
 from mediaman.web.middleware.request_timing import RequestTimingMiddleware
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
+from mediaman.web.middleware.strict_session_cookie import StrictSessionCookieMiddleware
 from mediaman.web.middleware.tv_browser import TvBrowserMiddleware
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 
@@ -84,9 +85,12 @@ def register_security_middleware(app: FastAPI) -> None:
     #   TvBrowser: sends a TV's browser from the front door to /tv, before
     #     ForcePasswordChange could send it to a form made for a keyboard.
     #   ForcePasswordChange: funnels flagged admins to the change page.
+    #   StrictSessionCookie: sets a Strict session cookie again as Lax on the
+    #     pages ViewerGuard found a session for.
     #   ViewerGuard: keeps non-admins to the viewer allowlist; inside
     #     ForcePasswordChange so a flagged viewer is funnelled first.
     app.add_middleware(ViewerGuardMiddleware)
+    app.add_middleware(StrictSessionCookieMiddleware)
     app.add_middleware(ForcePasswordChangeMiddleware)
     app.add_middleware(TvBrowserMiddleware)
     app.add_middleware(CSRFOriginMiddleware)
@@ -99,6 +103,7 @@ def register_security_middleware(app: FastAPI) -> None:
     #     → BodySizeLimit
     #     → Obscure405 → CSRF → TvBrowser
     #     → ForcePasswordChange
+    #     → StrictSessionCookie
     #     → ViewerGuard
     # SecurityHeaders wraps the send of everything inside it, so 413 responses
     # (emitted directly by BodySizeLimit's raw ASGI send) have the security

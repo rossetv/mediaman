@@ -7,7 +7,7 @@
   try { window.sessionStorage.removeItem('mm.watch.ask'); } catch (e) { /* storage blocked */ }
   try {
     /* Opened by somebody who is signed in, it is the way to nobody else yet. */
-    if (window.document.getElementById('tv-remote')) return;
+    if (window.document.querySelector('.login-page[data-signed-in]')) return;
     if (!/^\??(.*&)?out=1(&|$)/.test(window.location.search)) return;
     window.localStorage.removeItem('mediaman.watch.cast');
     window.localStorage.removeItem('mediaman.watch.cast.kept');

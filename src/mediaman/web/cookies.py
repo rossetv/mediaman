@@ -107,6 +107,11 @@ def set_session_cookie(
     end, so the cookie needs no renewing while it is used.  ``Path=/`` and no ``Domain`` are
     what the ``__Host-`` name requires; they are spelled out so a change of Starlette's
     defaults cannot make browsers drop the cookie.
+
+    ``SameSite=Lax``, not ``Strict``: a browser leaves a ``Strict`` cookie out of a page it
+    opens from a link in a message, another app or another site, so the person signed in
+    would be shown the sign-in page.  ``Lax`` still goes with no write another site starts,
+    and `mediaman.web.middleware.csrf` refuses those by their Origin besides.
     """
     max_age = SESSION_COOKIE_MAX_AGE
     if ends_at is not None:
@@ -117,7 +122,7 @@ def set_session_cookie(
         path="/",
         domain=None,
         httponly=True,
-        samesite="strict",
+        samesite="lax",
         max_age=max_age,
         secure=secure,
     )

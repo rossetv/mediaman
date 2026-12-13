@@ -172,8 +172,8 @@ class PlexTv:
         return Pin(id=pin_id, code=code, expires_in_s=min(expires, _MAX_EXPIRES_S))
 
     def approval_url(self, pin: Pin) -> str:
-        """Where the person signs in. No forwardUrl: our session cookie is SameSite=Strict, so a
-        return from Plex would look signed out."""
+        """Where the person signs in. No forwardUrl: the page that asked stays open and learns
+        the answer by asking for it."""
         return _AUTH_PAGE + urlencode(
             {
                 "clientID": self._client_id,

@@ -159,8 +159,8 @@ def create_session(
         conn.execute(
             "INSERT INTO admin_sessions "
             "(token, token_hash, username, created_at, expires_at, last_used_at, "
-            " fingerprint, issued_ip, device_label, public_id, remembered) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " fingerprint, issued_ip, device_label, public_id, remembered, lax_cookie) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
             (
                 token_hash,
                 token_hash,
@@ -385,6 +385,25 @@ def remembered_until(conn: sqlite3.Connection, token: str | None) -> datetime | 
         (_hash_token(token),),
     ).fetchone()
     if row is None or not row["remembered"] or keep_signed_in(conn) == "off":
+        return None
+    ends = parse_iso_strict_utc(row["expires_at"])
+    return ends if ends is not None and ends > now_utc() else None
+
+
+def strict_cookie_ends(conn: sqlite3.Connection, token: str | None) -> datetime | None:
+    """When the session of *token* ends, if its browser still holds the ``SameSite=Strict``
+    cookie it was issued; None for any other session.
+
+    The browser keeps that attribute until the cookie is set again, however the server would
+    set it now.
+    """
+    if not token:
+        return None
+    row = conn.execute(
+        "SELECT expires_at FROM admin_sessions WHERE token_hash = ? AND NOT lax_cookie",
+        (_hash_token(token),),
+    ).fetchone()
+    if row is None:
         return None
     ends = parse_iso_strict_utc(row["expires_at"])
     return ends if ends is not None and ends > now_utc() else None
