@@ -2561,6 +2561,19 @@ def test_the_thumbs_stay_and_rate_by_tmdb_ref_once_listed_under_a_library_ref() 
     }
 
 
+def test_at_ready_the_same_cast_keeps_its_pictures_and_another_waits_for_its_own() -> None:
+    assert _evicted("castKeptAtReady") == {
+        "same": {
+            "atReady": {"kept": True, "names": "AMAda MossSelf"},
+            "after": "AMAda MossSelf",
+        },
+        "other": {
+            "atReady": {"kept": True, "names": "AMAda MossSelf"},
+            "after": "BTBen TarnSelf",
+        },
+    }
+
+
 def test_a_part_moving_over_half_the_screen_fades_out_and_in_where_a_short_move_glides() -> None:
     assert _evicted("longMovesLeaveAndArrive") == {
         "short": {"from": ["translate(0px, -200px)", None], "faded": False, "to": ["none", None]},

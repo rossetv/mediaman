@@ -1852,6 +1852,9 @@
     var facts = view && cur.facts ? body.querySelector('.ttl-facts') : null;
     var factsWere = view ? body.querySelector('.ttl-facts') : null;
     var factsEased = factsWere && easedFor(factsWere);
+    var castWas = view ? body.querySelector('.ttl__castsec') : null;
+    // Kept for the page drawn again: it glides on from where it is seen, not by a slide begun before.
+    if (castWas && castWas.getAnimations) castWas.getAnimations().forEach(function (a) { a.cancel(); });
     emptyBody();
     var lead = el('div', 'ttl__lead');
     var main = el('div', 'ttl__main');
@@ -1898,7 +1901,7 @@
       slot.setAttribute('data-ttl-part', 'films');
       slot.hidden = !films;
     } else if (window.MMWatch.collection) window.MMWatch.collection.into(body, cur.ref, d.kind, d.in_collection);
-    if (d.cast && d.cast.length) body.appendChild(cast.section(d.cast));
+    if (d.cast && d.cast.length) body.appendChild(castSection(d.cast, castWas));
     if (facts) {
       body.querySelector('.ttl__lead').appendChild(facts);
       easeOn(facts, factsEased);
@@ -1927,6 +1930,36 @@
     if (view) settleView(view);
   }
 
+  var castShown = null; // the cast section drawn last, and of whom
+
+  /* The cast section of *list*, where *was* stood on a page drawn again in place: kept, pictures and all, while
+     it shows the same people; one of others takes its place once their pictures have come. */
+  function castSection(list, was) {
+    var key = JSON.stringify(list);
+    if (was) {
+      // On the page already: it does not ease in again.
+      was.classList.remove('is-swapping-in', 'fade-in');
+      was.style.animationDelay = '';
+    }
+    if (was && castShown && castShown.node === was && castShown.key === key) return was;
+    var sec = cast.section(list);
+    castShown = { node: sec, key: key };
+    if (!was) return sec;
+    var timer = setTimeout(swap, PICTURE_WAIT_MS);
+    function swap() {
+      clearTimeout(timer);
+      if (castShown.node === sec && body.contains(was)) was.replaceWith(sec);
+    }
+    Promise.all(toArray(sec.querySelectorAll('img')).map(function (img) {
+      return new Promise(function (done) {
+        var ahead = el('img');
+        ahead.onload = ahead.onerror = done;
+        ahead.setAttribute('src', img.getAttribute('src'));
+      });
+    })).then(swap);
+    return was;
+  }
+
   /* The parts of the title that stand in its body and in its lead's main, but for the buttons and the lines under them. */
   function glideParts() {
     var main = body.querySelector('.ttl__main');
@@ -1952,7 +1985,8 @@
   /* How far *n* stands off its place by a glide of its own; one that leaves and arrives is off till it has left. */
   function glidePart(n) {
     var g = glides.get(n);
-    if (!g || !g.anim.effect || g.anim.playState === 'finished') return { x: 0, y: 0 };
+    var over = !g || !g.anim.effect || g.anim.playState === 'finished' || g.anim.playState === 'idle';
+    if (over) return { x: 0, y: 0 };
     var p = g.anim.effect.getComputedTiming().progress || 0;
     var off = g.leave ? (p < g.leave ? 1 : 0) : 1 - p;
     return { x: g.dx * off, y: g.dy * off };

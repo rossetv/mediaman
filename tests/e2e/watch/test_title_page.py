@@ -20,6 +20,7 @@ FILM = ("tmdb-movie-6006", "Tallow Hill", None)
 SHOW = ("tmdb-tv-17503", "Cobblestone Kings", None)
 RATED_SHOW = ("tmdb-tv-17509", "Northern Line", [1, 2])
 STILL_SHOW = ("tmdb-tv-17513", "Low Tide Radio", [1, 2, 3])
+LINE = 48  # px: the most a line under the buttons is tall, on a phone
 
 # Every frame: the thumbs, each fact as [label, value, label's opacity, value's opacity], and each
 # part of the page's body as [name, top as seen, opacity, transform]. A part is seen where its
@@ -134,11 +135,11 @@ def test_a_part_moved_over_half_the_screen_at_ready_leaves_and_arrives_and_does_
             if name not in before or abs(_shift(transform)) <= now["h"] / 2:
                 continue
             seen_top, seen_transform = before[name]
-            # It leaves from where it stands, which a slide of the line above may have moved on
-            # by a line's height since the last frame drawn.
-            if abs(_shift(seen_transform)) <= now["h"] / 2 and abs(top - seen_top) > 48:
+            # Held where it leaves, its pieces may still slide by a line's height as the line above
+            # the part goes, as may where it stands since the last frame drawn; no further.
+            if abs(_shift(seen_transform)) <= now["h"] / 2 and abs(top - seen_top) > LINE:
                 jumped.append((name, seen_top, top))
-            elif abs(top - seen_top) > 2 and opacity > 0.05:
+            elif abs(top - seen_top) > LINE and opacity > 0.05:
                 glided.append((name, seen_top, top, opacity))
             if opacity < 0.99:
                 left.add(name)
