@@ -236,7 +236,7 @@
 }
 .watch-banner__title--long { --title-lines: 7; font-size: 36px; line-height: 1.1; text-wrap: balance; }
 .watch-banner__title--longest { --title-lines: 8; font-size: 26px; line-height: 1.15; letter-spacing: -.01em; text-wrap: balance; }
-.watch-banner__line { font-size: 15px; color: var(--t2); }
+.watch-banner__line { font-size: 15px; color: var(--t2); text-wrap: pretty; } /* no word left alone on its last line */
 .watch-banner__line--short { display: none; }
 @media (max-width: 599.98px) {
   .watch-banner__line--long { display: none; }
