@@ -4868,7 +4868,7 @@ const scenarios = {
     p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
     await streamPlays(p, 30);
     let left = -10;
-    p.win.getComputedStyle = () => ({ position: 'absolute' });
+    p.win.getComputedStyle = () => ({ position: 'absolute', getPropertyValue: () => '' });
     const proto = Object.getPrototypeOf(p.root);
     const rect = proto.getBoundingClientRect;
     proto.getBoundingClientRect = function () {
@@ -4912,6 +4912,30 @@ const scenarios = {
     turned.chooser = box(p).style.marginRight;
     out.turned = turned;
     return out;
+  },
+
+  /* A phone on its side: its notch on the left, and the chapters opening up from the row to over
+     the title. */
+  async menu_clear(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    p.win.getComputedStyle = (el) => ({ position: 'absolute', getPropertyValue: (k) => (k === '--player-safe-left' && el === p.root ? '47px' : '') });
+    const menu = p.q('[data-chapter-menu]');
+    // Its place in the layout: 204 px over the top of its control's box, which is at 300.
+    const wrap = { getBoundingClientRect: () => ({ top: 300, bottom: 344, left: 0, right: 100 }) };
+    Object.defineProperties(menu, { offsetParent: { get: () => wrap }, offsetTop: { get: () => -204 }, offsetHeight: { get: () => 200 } });
+    menu.getBoundingClientRect = () => {
+      const l = 20 - (parseFloat(menu.style.marginRight) || 0);
+      return { left: l, right: l + 400, top: 96, bottom: 296, width: 400, height: 200 };
+    };
+    // The back button, and the title under it reaching lower; what is hidden there has no box.
+    p.q('.player-top').children.forEach((el) => {
+      const bottom = el.classList.contains('player-titles') ? 120 : el.hasAttribute('data-back') ? 70 : null;
+      el.getBoundingClientRect = () => ({ top: 26, bottom: bottom || 0, left: 0, right: 100, width: 100, height: (bottom || 26) - 26 });
+      el.getClientRects = () => (bottom ? [el.getBoundingClientRect()] : []);
+    });
+    press(p.q('[data-chapter-btn]'));
+    return { marginRight: menu.style.marginRight, maxHeight: menu.style.maxHeight };
   },
 
   /* Audio & subtitles open in the control of the bar, and the phone turns to where that control

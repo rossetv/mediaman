@@ -17,6 +17,8 @@
   --player-t2: color-mix(in srgb, var(--t1) 90%, transparent);
   --player-top: max(26px, env(safe-area-inset-top));
   --player-foot: max(14px, env(safe-area-inset-bottom));
+  /* Read by player.js, which keeps an open menu clear of a notch. */
+  --player-safe-left: env(safe-area-inset-left, 0px);
   position: fixed;
   inset: 0;
   z-index: var(--z-nav);
