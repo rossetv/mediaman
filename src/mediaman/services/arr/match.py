@@ -38,10 +38,11 @@ class SeriesRef(NamedTuple):
 
 
 class ArrIndex(NamedTuple):
-    """Radarr movies by TMDB id and Sonarr series by TVDB id."""
+    """Radarr movies by TMDB id and Sonarr series by TVDB id; Radarr movies by folder name too."""
 
     movies: dict[int, MovieRef]
     series: dict[int, SeriesRef]
+    movie_folders: dict[str, MovieRef] = {}
 
 
 class MatchResult(NamedTuple):
@@ -132,7 +133,10 @@ def build_arr_index(movies: Iterable[RadarrMovie], series: Iterable[SonarrSeries
         if sonarr_id is not None and tvdb_id is not None:
             ref = SeriesRef(sonarr_id, _name(show.get("path")), _season_numbers(show))
             series_pairs.append((tvdb_id, ref))
-    return ArrIndex(_drop_duplicates(movie_pairs), _drop_duplicates(series_pairs))
+    folders = [(ref.folder, ref) for _, ref in movie_pairs if ref.folder]
+    return ArrIndex(
+        _drop_duplicates(movie_pairs), _drop_duplicates(series_pairs), _drop_duplicates(folders)
+    )
 
 
 def _series_folder_matches(series_folder: str, plex_folder: str) -> bool:
@@ -168,6 +172,14 @@ def index_match_movie(index: ArrIndex, *, tmdb_id: int | None, plex_file_path: s
     if ref is None or not ref.folder or ref.folder != _parent_name(plex_file_path):
         return None
     return ref.radarr_id
+
+
+def index_match_movie_folder(index: ArrIndex, *, plex_file_path: str) -> int | None:
+    """Return the Radarr id of the one movie whose folder is named as the one holding
+    *plex_file_path*, or ``None``; for a film whose TMDB id Plex does not give, or gives
+    another than Radarr's."""
+    ref = index.movie_folders.get(_parent_name(plex_file_path))
+    return ref.radarr_id if ref is not None else None
 
 
 def index_match_season(

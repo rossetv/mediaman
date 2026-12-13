@@ -311,7 +311,7 @@ def test_smoke_a_paired_tv_shows_the_library_at_tv_size(
 def test_smoke_a_seeded_eviction_says_the_room_it_kept_free(watch_app: WatchApp) -> None:
     watch_app.state("usual")
     items = _api(watch_app, "/api/history?q=Windward")["items"]
-    assert items[0]["summary"].startswith("To keep 20 GB free on /media/movies")
+    assert items[0]["summary"].startswith("To keep 20 GB free on Films")
 
 
 def test_smoke_a_returned_film_still_offers_the_place_its_viewer_left(watch_app: WatchApp) -> None:

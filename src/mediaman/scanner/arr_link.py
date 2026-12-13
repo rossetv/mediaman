@@ -15,6 +15,8 @@ copy the entry manages.
 from __future__ import annotations
 
 import logging
+import os
+import re
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -25,6 +27,7 @@ from mediaman.services.arr.match import (
     ArrIndex,
     build_arr_index,
     index_match_movie,
+    index_match_movie_folder,
     index_match_season,
 )
 from mediaman.services.infra import SafeHTTPError
@@ -42,13 +45,34 @@ def movie_link(
 ) -> int | None:
     """The Radarr id the film row *row_id* links to, or ``None``."""
     found = index_match_movie(index, tmdb_id=tmdb_id, plex_file_path=file_path)
-    if found is not None or tmdb_id is None or (ref := index.movies.get(tmdb_id)) is None:
+    if found is not None:
         return found
+    if tmdb_id is None or (ref := index.movies.get(tmdb_id)) is None:
+        return _folder_link(conn, index, row_id=row_id, file_path=file_path)
     other = conn.execute(
         "SELECT 1 FROM media_items WHERE media_type = 'movie' AND tmdb_id = ? AND id != ? LIMIT 1",
         (tmdb_id, row_id),
     ).fetchone()
     return None if other else ref.radarr_id
+
+
+def _folder_link(
+    conn: sqlite3.Connection, index: ArrIndex, *, row_id: str, file_path: str
+) -> int | None:
+    """The Radarr id of the one movie in a folder named as this film's, where no other film row
+    sits in a folder of that name: a second copy shares the name, and only one is Radarr's."""
+    found = index_match_movie_folder(index, plex_file_path=file_path)
+    if found is None:
+        return None
+    folder = os.path.basename(os.path.dirname(file_path or ""))
+    others = conn.execute(
+        "SELECT file_path FROM media_items WHERE media_type = 'movie' AND id != ? "
+        "AND file_path LIKE ? ESCAPE '\\'",
+        (row_id, "%/" + re.sub(r"([\\%_])", r"\\\1", folder) + "/%"),
+    ).fetchall()
+    if any(os.path.basename(os.path.dirname(r[0] or "")) == folder for r in others):
+        return None
+    return found
 
 
 def season_link(
@@ -117,7 +141,9 @@ def link_arr_ids(
                 file_path=row["file_path"],
             )
             column, current = "radarr_id", row["radarr_id"]
-            listed = row["tmdb_id"] is not None and row["tmdb_id"] in index.movies
+            listed = (row["tmdb_id"] is not None and row["tmdb_id"] in index.movies) or (
+                index_match_movie_folder(index, plex_file_path=row["file_path"]) is not None
+            )
         else:
             if series is None or row["season_number"] is None:
                 continue
