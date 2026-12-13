@@ -340,6 +340,130 @@ def test_a_left_over_eviction_with_its_files_on_disk_is_finished_while_room_is_n
     assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
 
 
+class _Radarr:
+    """Radarr as the left-over check asks it: the film's entry, gone, or no answer."""
+
+    def __init__(self, entry=None, *, down: bool = False) -> None:
+        self.entry = entry
+        self.down = down
+        self.deleted: list[int] = []
+
+    def get_queue(self):
+        return []
+
+    def get_movies(self):
+        return []
+
+    def get_movie_by_id(self, movie_id):
+        if self.down:
+            import requests
+
+            raise requests.ConnectionError("Radarr is down")
+        return self.entry
+
+    def get_movie_by_tmdb(self, tmdb_id):
+        return self.get_movie_by_id(None)
+
+    def delete_movie(self, movie_id):
+        self.deleted.append(movie_id)
+
+
+def _with_radarr(monkeypatch, radarr: _Radarr) -> _Radarr:
+    monkeypatch.setattr(run, "build_radarr_from_db", lambda conn, key: radarr)
+    return radarr
+
+
+def _asked_radarr_with_real_marks(conn, path: str) -> None:
+    """Line up the film's eviction as Radarr accepted it: asked to delete, the files not yet gone."""
+    from mediaman.scanner.repository.scheduled_actions import schedule_eviction
+
+    action_id = schedule_eviction(conn, "film", "keep_free:x", NOW.isoformat())
+    stat, folder = os.stat(path), os.stat(os.path.dirname(path))
+    mark = [stat.st_ino, 0, folder.st_ino, stat.st_size]
+    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None, "arr": {path: mark}}
+    conn.execute(
+        "UPDATE scheduled_actions SET delete_status = 'pending', removed_files = ? WHERE id = ?",
+        (json.dumps(record), action_id),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("base_gb", "sessions"),
+    [(900, lambda: []), (5, lambda: [_playing("film")])],
+    ids=["no-room-needed", "title-plays"],
+)
+def test_a_left_over_eviction_radarr_took_is_kept_and_booked_once_its_files_go(
+    conn, disk, monkeypatch, base_gb, sessions
+):
+    radarr = _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = base_gb * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film)
+
+    _pass(conn, sessions=sessions)
+
+    assert os.path.exists(film)
+    assert radarr.deleted == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+
+    os.unlink(film)
+    _pass(conn)
+
+    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
+    day = conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days").fetchone()
+    assert tuple(day) == (str(disk.root), 10 * GB)
+    assert radarr.deleted == []
+
+
+def test_a_left_over_eviction_radarr_still_holds_is_dropped_with_its_mark(conn, disk, monkeypatch):
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    entry = {"id": 7, "movieFile": {"relativePath": "film.mkv"}, "path": os.path.dirname(film)}
+    radarr = _with_radarr(monkeypatch, _Radarr(entry))
+    _asked_radarr_with_real_marks(conn, film)
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert radarr.deleted == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+    assert _audits(conn, "evicted") == []
+
+
+@pytest.mark.parametrize(
+    ("base_gb", "sessions"),
+    [(900, lambda: []), (5, lambda: [_playing("film")])],
+    ids=["no-room-needed", "title-plays"],
+)
+def test_a_left_over_eviction_is_kept_while_radarr_cannot_be_asked(
+    conn, disk, monkeypatch, base_gb, sessions
+):
+    radarr = _with_radarr(monkeypatch, _Radarr(down=True))
+    disk.base = base_gb * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film)
+
+    _pass(conn, sessions=sessions)
+
+    assert os.path.exists(film)
+    assert radarr.deleted == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+
+
+def test_a_left_over_eviction_is_kept_while_radarrs_key_cannot_be_read(conn, disk, monkeypatch):
+    monkeypatch.setattr(run, "build_radarr_from_db", lambda conn, key: None)
+    monkeypatch.setattr(run, "arr_key_unreadable", lambda conn, name, key: name == "radarr")
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film)
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+
+
 def _searches(monkeypatch) -> list[str]:
     checked = EvictionConfig("on", 20, 250, True, True)
     monkeypatch.setattr(run, "read_eviction_config", lambda conn: checked)
