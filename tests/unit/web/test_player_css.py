@@ -36,13 +36,6 @@ def test_toasts_on_the_player_leave_its_bottom_controls_alone() -> None:
     assert re.search(r"(?<![\w-])top:\s*var\(--toast-top\)", player)
 
 
-def test_toasts_on_a_phone_leave_the_open_keep_menu_alone() -> None:
-    css = _text("_ui_feedback.css")
-    host = _rule(css, "html.has-player-keep-open .ui-toast-host")
-    # Back row 44, Keep row 44, the menu's three 44 px choices and the gaps between them.
-    assert int(re.search(r"\+ (\d+)px", host).group(1)) >= 44 + 8 + 44 + 4 + 3 * 44 + 12
-
-
 # The classes the script puts on html while a menu that opens up or the shortcuts, or the chooser, stand over the controls.
 _OPEN = ".player-menu-open, .player-av-open"
 

@@ -58,6 +58,19 @@ class TestSensitiveKeySetMembership:
         for key in ("grace_days", "min_age_days", "inactivity_days", "dry_run"):
             assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
 
+    def test_eviction_settings_are_sensitive(self):
+        from mediaman.web.routes.settings.secrets import ALL_KEYS
+
+        for key in (
+            "eviction_mode",
+            "keep_free_gb",
+            "daily_limit_gb",
+            "daily_limit_on",
+            "evict_only_recoverable",
+        ):
+            assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
+            assert key in ALL_KEYS
+
     def test_scan_scope_settings_need_reauth(self):
         from mediaman.web.routes.settings.secrets import has_sensitive_key_changes
 
@@ -243,3 +256,32 @@ class TestSettingsAuditInTransaction:
         # transaction rolled back with the failed audit insert.
         row = conn.execute("SELECT value FROM settings WHERE key = 'plex_url'").fetchone()
         assert row is None
+
+
+class TestEvictionSettingsValidation:
+    def test_values_outside_their_range_are_refused(self):
+        import pydantic
+
+        from mediaman.web.models.settings import SettingsUpdate
+
+        for bad in (
+            {"keep_free_gb": 0},
+            {"keep_free_gb": 1001},
+            {"daily_limit_gb": 9},
+            {"daily_limit_gb": 10001},
+            {"eviction_mode": "maybe"},
+        ):
+            with pytest.raises(pydantic.ValidationError):
+                SettingsUpdate(**bad)
+
+    def test_values_in_range_are_accepted(self):
+        from mediaman.web.models.settings import SettingsUpdate
+
+        m = SettingsUpdate(
+            eviction_mode="trial",
+            keep_free_gb=20,
+            daily_limit_gb=250,
+            daily_limit_on=False,
+            evict_only_recoverable=True,
+        )
+        assert m.eviction_mode == "trial"

@@ -1284,7 +1284,7 @@
       list.push({ key: 'search', icon: 'i-magnifying-glass', name: 'Searching for ' + plural(found, 'title'),
         sub: searching.map(function (k) { return k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wk.searching[k]; }).join(' · '), state: 'Searching', stateCls: 'is-busy' });
     }
-    if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Looking for titles to clear', state: 'Scanning', stateCls: 'is-busy' });
+    if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
     if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads, fixes and searches show here as they start' });
     if (wk.ai) {
       list.push({ key: 'ai', icon: 'i-sparkles', name: 'AI search', sub: wk.ai.running ? 'Answering a search now' : wk.ai.at ? 'Last asked ' + ago(wk.ai.at, d.at) : 'Not asked yet',

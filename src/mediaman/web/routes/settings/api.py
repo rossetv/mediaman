@@ -35,7 +35,6 @@ from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_
 from mediaman.core.audit import security_event
 from mediaman.core.time import now_iso
 from mediaman.db import get_db
-from mediaman.scanner.runner import read_disk_threshold
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.build import build_plex_from_db
 from mediaman.services.infra import (
@@ -79,6 +78,9 @@ from mediaman.web.routes.settings.secrets import (
     ALL_KEYS as _ALL_KEYS,
 )
 from mediaman.web.routes.settings.secrets import (
+    SECRET_CLEAR_SENTINEL,
+    SECRET_FIELDS,
+    SECRET_PLACEHOLDER,
     SENSITIVE_KEYS,
 )
 from mediaman.web.routes.settings.secrets import (
@@ -264,7 +266,7 @@ def _merge_libraries(conn: sqlite3.Connection, sent: list[str], base: list[str])
     """Return the stored selection with what *sent* adds to and takes from *base* done to it.
 
     A page opened before another one's save still shows the old selection; sent whole, it
-    would select again, and so scan, a library someone has since taken out.
+    would select again a library someone has since taken out.
     """
     stored = get_setting(conn, "plex_libraries", default=[])
     current = [str(v) for v in stored] if isinstance(stored, list) else []
@@ -277,8 +279,8 @@ def _merge_disk_thresholds(
 ) -> dict[str, object] | None:
     """Return the stored thresholds with *sent* laid over them, or None when nothing was sent.
 
-    A library without a threshold is always scanned, so one that was not sent keeps its
-    own; only an entry sent with neither a path nor a threshold removes it.
+    A library that was not sent keeps its entry; only one sent with neither a path nor a
+    threshold removes it. The threshold is kept as it was stored: nothing reads it.
     """
     if not sent:
         return None
@@ -289,46 +291,24 @@ def _merge_disk_thresholds(
             merged[library] = cfg
         else:
             merged.pop(library, None)
-    # A setting the scanner cannot read keeps every library from being scanned; clearing nothing must not mend it.
+    # Stored as something that is no object, no folder is read; clearing nothing must not mend it.
     return merged if merged or isinstance(stored, dict) else None
 
 
-def _leaves_a_library_unlimited(
-    conn: sqlite3.Connection, sent: dict[str, object], selected: object
-) -> bool:
-    """Return whether saving *sent* mends unreadable thresholds and leaves a selected library with no limit.
-
-    While they cannot be read no library is scanned; once they can, one with no limit always is.
-    """
-    stored = get_setting(conn, "disk_thresholds", default={})
-    if not stored or isinstance(stored, dict):
-        return False
-    entries = {library: cfg for library, cfg in sent.items() if isinstance(cfg, dict)}
-    if not any(cfg.get("path") or cfg.get("threshold") for cfg in entries.values()):
-        return False
-    limited = {
-        library
-        for library, cfg in entries.items()
-        if str(cfg.get("path") or "").strip() and int(cfg.get("threshold") or 0) > 0
-    }
-    return isinstance(selected, list) and not limited.issuperset(str(v) for v in selected)
-
-
 def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
-    """Return a refusal of each limit in *sent* whose disk this server finds it cannot read.
+    """Return a refusal of each folder in *sent* that this server finds it cannot read.
 
-    A path this page may not read is let through: the scanner may still read it.
+    The folder decides which disk eviction works on, so a mistyped one is refused at the save.
+    A path this page may not read is let through: eviction may still read it.
     """
     refused: list[dict[str, object]] = []
     for library, cfg in sent.items():
-        try:
-            limit = read_disk_threshold(cfg)
-        except ValueError:
+        path = cfg.get("path") if isinstance(cfg, dict) else None
+        if not isinstance(path, str) or not path.strip() or "\0" in path:
             continue
-        if limit is None:
-            continue
+        path = path.strip()
         try:
-            unread = _read_safe_disk_usage(limit.path) is _MISSING
+            unread = _read_safe_disk_usage(path) is _MISSING
         except OSError:
             unread = True
         if unread:
@@ -336,10 +316,38 @@ def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
                 {
                     "loc": ["body", f"dt-path-{library}"],
                     "msg": "disk could not be read",
-                    "text": f"Couldn’t read the disk at {limit.path}. Check the path.",
+                    "text": f"Couldn’t read the disk at {path}. Check the path.",
                 }
             )
     return refused
+
+
+#: Each service's URL setting and key setting: one pair set is enough to download a title again.
+_ARR_KEYS = (("radarr_url", "radarr_api_key"), ("sonarr_url", "sonarr_api_key"))
+
+
+def _arr_set_after(conn: sqlite3.Connection, body_dict: dict[str, object]) -> bool:
+    """Whether Radarr or Sonarr would have a URL and a key once *body_dict* is saved.
+
+    A secret sent as the mask or empty keeps what is stored, and one sent as the clear
+    sentinel is deleted; a URL sent empty is cleared.
+    """
+
+    def stored(key: str) -> bool:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return bool(row and row["value"])
+
+    def after(key: str) -> bool:
+        if key not in body_dict:
+            return stored(key)
+        value = str(body_dict[key]).strip()
+        if key in SECRET_FIELDS:
+            if value in (SECRET_PLACEHOLDER, ""):
+                return stored(key)
+            return value != SECRET_CLEAR_SENTINEL
+        return bool(value)
+
+    return any(after(url) and after(key) for url, key in _ARR_KEYS)
 
 
 @router.put("/api/settings")
@@ -375,6 +383,22 @@ def api_update_settings(
     if url_err is not None:
         return url_err
 
+    if body_dict.get("evict_only_recoverable") is True and not _arr_set_after(conn, body_dict):
+        return respond_err(
+            "arr_not_configured",
+            status=422,
+            message="Only evict what can be downloaded again needs Radarr or Sonarr. "
+            "Set one up first.",
+            detail=[
+                {
+                    "loc": ["body", "evict_only_recoverable"],
+                    "msg": "Radarr or Sonarr is not set up",
+                    "text": "Only evict what can be downloaded again needs Radarr or Sonarr. "
+                    "Set one up first.",
+                }
+            ],
+        )
+
     config = request.app.state.config
     with _LIBRARY_MERGE_LOCK:
         if body.plex_libraries is not None and body.plex_libraries_base is not None:
@@ -382,16 +406,6 @@ def api_update_settings(
                 conn, body.plex_libraries, body.plex_libraries_base
             )
         if body.disk_thresholds is not None:
-            selected = body_dict.get("plex_libraries")
-            if selected is None:
-                selected = get_setting(conn, "plex_libraries", default=[])
-            if _leaves_a_library_unlimited(conn, body.disk_thresholds, selected):
-                return respond_err(
-                    "disk_thresholds_unreadable",
-                    status=409,
-                    message="The stored disk thresholds can’t be read, so scheduled scans skip every library. "
-                    "Give every selected library a path and a Scan above limit, then save.",
-                )
             refused = _unreadable_paths(body.disk_thresholds)
             if refused:
                 return respond_err(

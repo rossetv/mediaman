@@ -61,9 +61,6 @@ class TestScanToQueueFlow:
                 library_ids=["1"],
                 library_types={"1": "movie"},
                 secret_key=secret_key,
-                min_age_days=0,
-                inactivity_days=0,
-                grace_days=14,
             )
             engine.run_scan()
 
@@ -109,9 +106,6 @@ class TestScanToQueueFlow:
                 library_ids=["2"],
                 library_types={"2": "movie"},
                 secret_key=secret_key,
-                min_age_days=9999,  # nothing eligible
-                inactivity_days=9999,
-                grace_days=14,
             )
             engine.run_scan()
             engine.run_scan()  # second pass — item must survive

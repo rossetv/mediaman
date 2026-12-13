@@ -173,6 +173,8 @@ _ADDED_COLUMNS = (
     ("tvs", "viewer_gone", "INTEGER NOT NULL DEFAULT 0"),
     ("tvs", "hdr_surround", "INTEGER NOT NULL DEFAULT 1"),
     ("tv_people", "quality", "TEXT"),
+    ("eviction_notices", "free_bytes", "INTEGER"),
+    ("eviction_facts", "evicted_title", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

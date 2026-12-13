@@ -318,17 +318,8 @@
 .watch-row__title { font-size: 19px; font-weight: 600; padding: 0 var(--pad); margin-bottom: 12px; }
 /* 44px to tap: over the room above the posters, and clear of the buttons under the row above. */
 @media (max-width: 599.98px), (pointer: coarse) {
-  .watch-row__title > .row-open[href],
-  .watch-row__head > .space-row-link { z-index: 1; }
-  .watch-row__title > .row-open[href]::after,
-  .watch-row__head > .space-row-link::after { inset: -9px -10px -17px; }
-}
-/* Here Leaving soon's link is a line of its own under the heading. */
-@media (max-width: 359.98px) {
-  .watch-row__head:has(> .space-row-link) { margin-bottom: 16px; }
-  .watch-row + .watch-row > .watch-row__head:has(> .space-row-link) { margin-top: 12px; }
-  .watch-row__head:has(> .space-row-link) > .watch-row__title > .row-open[href]::after { inset: -26px -10px 0; }
-  .watch-row__head > .space-row-link::after { inset: -2px -10px -24px; }
+  .watch-row__title > .row-open[href] { z-index: 1; }
+  .watch-row__title > .row-open[href]::after { inset: -9px -10px -17px; }
 }
 .watch-row__viewport { position: relative; }
 .watch-row__scroll {
@@ -354,7 +345,6 @@
 .has-next > .watch-row__scroll { --watch-fade-r: var(--pad); }
 .watch-row__scroll > .watch-card { flex: 0 0 var(--watch-card-w); scroll-snap-align: start; }
 /* Cards in a row share its height, so Keep buttons line up along the bottom. */
-.watch-row__scroll > .watch-card > .watch-keep { margin-top: auto; }
 
 .watch-row__arrow { display: none; }
 @media (hover: hover) and (pointer: fine) {
@@ -518,35 +508,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.watch-badge__long { display: none; }
-/* Dark enough that white text holds 4.5:1 over any poster; leaving today or tomorrow, an opaque red.
-   The badge is a window one line high over its words, each a pill: where the short words do not fit
-   beside the tiny ones, which take no width, they wrap below the window. Where they do, they make
-   that line two high, and the tiny ones stand at its foot. */
-.watch-badge--leaving {
-  --badge-pad: 3px 8px;
-  --badge-h: calc(1lh + 6px);
-  --badge-bg: color-mix(in srgb, var(--scrim) 72%, transparent);
-  left: 8px;
-  right: 8px;
-  max-width: none;
-  padding: 0;
-  font-weight: 600;
-}
-.watch-badge--leaving-now { --badge-bg: color-mix(in srgb, var(--danger) 78%, var(--scrim)); }
-.watch-badge--leaving,
-.watch-badge__tiny { display: flex; flex-wrap: wrap; align-content: flex-start; height: var(--badge-h); overflow: hidden; }
-.watch-badge__tiny { flex: 0 0 100%; margin-right: -100%; align-self: flex-end; }
-.watch-badge__least { width: 0; align-self: flex-end; }
-.watch-badge__short,
-.watch-badge__tiny::after,
-.watch-badge__least::after { flex: none; padding: var(--badge-pad); border-radius: var(--badge-r, var(--r-pill)); background: var(--badge-bg); }
-.watch-badge__short,
-.watch-badge__tiny::after { margin-bottom: var(--badge-h); }
-.watch-badge__tiny::after,
-.watch-badge__least::after { content: attr(data-words); }
-.watch-badge__least::after { display: inline-block; }
-.watch-badge__long + .watch-badge__short { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* Already watched: an eye and the word, never the tick that says Ready to watch. Under another badge, which can be as wide as the poster. */
 .watch-badge--watched,
 .watch-badge--unwatched {
@@ -560,9 +521,9 @@
 }
 :is(.watch-badge--watched, .watch-badge--unwatched) > .ico { flex: none; font-size: 13px; }
 .watch-badge__word { overflow: hidden; text-overflow: ellipsis; }
-/* Leaving is the first of them and Watched the last: watch/card-tools.js puts one that comes later in its place. */
-.watch-card__poster > :is(.watch-badge--leaving, .watch-badge--state, .watch-badge--new) ~ .watch-badge--watched { top: 36px; }
-/* Whom the person watches it with, on its Continue watching poster: a face and a name, on glass. Under a Leaving badge, which is as wide as the poster. */
+/* Watched is the last of them: watch/card-tools.js puts one that comes later in its place. */
+.watch-card__poster > :is(.watch-badge--state, .watch-badge--new) ~ .watch-badge--watched { top: 36px; }
+/* Whom the person watches it with, on its Continue watching poster: a face and a name, on glass. */
 .watch-card__with {
   position: absolute;
   z-index: 2;
@@ -591,7 +552,6 @@
 .watch-card__with-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* How many more, which a long name does not cut. */
 .watch-card__with-more { flex: none; margin-left: -1px; }
-.watch-card__poster > .watch-badge--leaving ~ .watch-card__with { top: 36px; }
 /* A caption of two parts is one line. Where both do not fit, the lines are laid out from the foot up
    and the one that shows is the tail; the lead is clipped and still read out. So it is inside a tail of two. */
 .watch-card__sub:has(> .watch-card__lead),
@@ -627,7 +587,6 @@
   .watch-card__title { font-size: 12px; }
   .watch-card__poster { --card-pad: 8px; }
   .watch-badge { font-size: 10px; line-height: 1.2; padding: 3px 7px; border-radius: var(--r-md); max-width: calc(100% - 12px); }
-  .watch-badge--leaving { --badge-pad: 3px 7px; --badge-r: var(--r-md); left: 6px; right: 6px; max-width: none; padding: 0; }
   .watch-badge--watched { right: 6px; gap: 4px; }
   .watch-card__with { top: 6px; left: 6px; max-width: calc(100% - 12px); height: 22px; padding-right: 7px; font-size: 10px; }
   .watch-card__with > .avatar { width: 16px; height: 16px; }
@@ -985,10 +944,8 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-pill.on { background: Highlight; }
   .watch-keep::before { border: 1px solid ButtonText; }
   .ai-label { border: 1px solid CanvasText; }
-  .watch-badge__short,
-  .watch-badge__tiny::after,
-  .watch-badge__least::after { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
-  .watch-badge--watched { background: Canvas; border-color: CanvasText; }
+  .watch-badge--watched,
+  .watch-badge--evicted { background: Canvas; border-color: CanvasText; }
   .mk-title[aria-pressed="true"],
   .mk-ep[aria-pressed="true"] .mk-ep__ring { forced-color-adjust: none; color: HighlightText; background: Highlight; }
   .mk-season[aria-pressed="true"] .mk-check { color: Highlight; }

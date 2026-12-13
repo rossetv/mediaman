@@ -64,7 +64,7 @@ def test_the_panel_s_tabs_and_panes_name_each_other_and_its_figures_come_later(
     # the pane over Watch comes after the panel and is a modal of its own
     panel = _page(authed_client(app, conn), "/watch").split('id="space"')[1].split('id="you"')[0]
 
-    for name in ("storage", "scheduled", "deleted"):
+    for name in ("storage", "reclaimable", "evicted", "activity"):
         assert f'id="space-tab-{name}"' in panel
         assert f'aria-controls="space-{name}"' in panel
         assert f'aria-labelledby="space-tab-{name}"' in panel
@@ -85,15 +85,14 @@ def test_a_viewer_s_page_has_no_meter_panel_script_or_size(app, viewer_client, c
     ("method", "path"),
     [
         ("GET", "/api/dashboard/stats"),
-        ("GET", "/api/dashboard/scheduled"),
-        ("GET", "/api/dashboard/deleted"),
-        ("GET", "/api/dashboard/reclaimed-chart"),
-        ("GET", "/api/library?type=movie&sort=size_desc&per_page=8"),
-        ("GET", "/api/scan/status"),
-        ("POST", "/api/scan/trigger"),
-        ("POST", "/api/scan/clear-scheduled"),
+        ("GET", "/api/dashboard/reclaimable?limit=6"),
+        ("GET", "/api/dashboard/heaviest?kind=movie&limit=8"),
+        ("GET", "/api/dashboard/evicted"),
+        ("POST", "/api/eviction/allow"),
+        ("POST", "/api/eviction/check-again"),
+        ("POST", "/api/eviction/upgrade-notice/seen"),
         ("POST", "/api/media/100/keep"),
-        ("POST", "/api/media/redownload"),
+        ("POST", "/api/media/100/unprotect"),
     ],
 )
 def test_what_the_panel_reads_and_does_is_refused_to_a_viewer(
@@ -105,6 +104,19 @@ def test_what_the_panel_reads_and_does_is_refused_to_a_viewer(
 
     assert resp.status_code == 403
     assert "Leaving Film" not in resp.text
+
+
+def test_a_viewer_s_re_download_of_what_was_not_evicted_is_refused_in_words(
+    app, viewer_client, conn
+):
+    resp = viewer_client(app, conn).post(
+        "/api/media/redownload",
+        json={"title": "Leaving Film", "tmdb_id": 5},
+        headers={"Origin": "http://testserver"},
+    )
+
+    assert resp.status_code == 403
+    assert "admin" in resp.json()["message"]
 
 
 def _rules(selector: str) -> str:
@@ -129,12 +141,11 @@ def _hidden() -> set[str]:
     return {" ".join(rule.split()) for rule in hiding if "space-meter" in rule}
 
 
-def test_the_meter_s_bar_drive_and_marks_stay_at_every_width_and_only_whole_words_go():
+def test_the_meter_gives_up_its_bar_before_its_figure_and_never_the_word_beside_the_figure():
     assert _hidden() == {
-        ".space-meter__leaving",
-        # watch/search.js: the word beside the figure, then the figure, as they have no room.
-        ".wbar.is-snug .space-meter__word",
-        ".wbar.is-tight .space-meter > :is(.space-meter__free, .space-meter__leaving)",
+        # watch/search.js: the bar first, as they have no room, and only then the figure.
+        ".wbar.is-snug .space-meter .space-meter__bar",
+        ".wbar.is-tight .space-meter > .space-meter__free",
     }
 
 
@@ -142,7 +153,7 @@ def test_a_figure_too_long_for_a_phone_wraps():
     assert "flex-wrap: wrap" in _rules(".space-fig__n")
 
 
-def test_a_scheduled_title_s_tap_area_is_its_whole_text_on_a_phone():
+def test_a_listed_title_s_tap_area_is_its_whole_text_on_a_phone():
     assert "inset: -6px 0" in _rules("a.space-item__title::after")
     assert "position: relative" in _rules(".space-item__text:has(> a)")
 
@@ -161,3 +172,10 @@ def test_on_the_narrowest_phone_the_bar_narrows_before_the_words_do_and_never_to
     assert int(narrow) >= least
     # A mark, or the drive, is never squeezed.
     assert "flex: none" in _rules(".space-meter > .ico")
+
+
+def test_every_reason_the_server_gives_for_not_reclaimable_has_words_in_the_panel():
+    js = (_CSS.parents[1] / "js/watch/space.js").read_text(encoding="utf-8")
+    words = re.search(r"var WHY = \{(.*?)\};", js, flags=re.S).group(1)
+
+    assert "hardlinked: 'Hardlinked: removing it frees no space'" in words

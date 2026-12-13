@@ -9,6 +9,7 @@
  *     `close`, `isOpen`), or open and into view (`openInView`)
  *   - Bring a form's status into view (`reveal`), for a late answer only
  *     where the reader still is (`stillAt`)
+ *   - Say a size in bytes as the server does (`bytes`)
  *   - Make a list's or a field's line of words, an error or not, with a
  *     Try again button where a load failed (`note`)
  *
@@ -28,6 +29,7 @@
  *   MM.settings.rows.reveal(status)
  *   MM.settings.rows.stillAt(status, scope)
  *   MM.settings.rows.note(text, tone, retry)
+ *   MM.settings.rows.bytes(n)  — "1.2 TB": one decimal below 100, none above
  */
 (function () {
   'use strict';
@@ -209,9 +211,16 @@
     return el;
   }
 
+  function bytes(n) {
+    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (n < 100 && i ? n.toFixed(1) : Math.round(n)) + ' ' + units[i];
+  }
+
   MM.settings.rows = {
     enter: enter, leave: leave, open: open, openInView: openInView, close: close, isOpen: isOpen,
     holdFocus: holdFocus, inView: inView, bringIntoView: bringIntoView, reveal: reveal, stillAt: stillAt,
-    note: note,
+    note: note, bytes: bytes,
   };
 })();

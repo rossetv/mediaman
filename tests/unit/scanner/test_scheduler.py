@@ -551,3 +551,82 @@ def test_swaps_are_looked_at_again_daily_from_an_hour_after_a_start(mock_cls, mo
     assert job.kwargs["max_instances"] == 1 and job.kwargs["coalesce"] is True
     job.args[0]()
     assert looks == [(job_conn, "the-key")]
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_the_evictor_runs_every_minute_one_pass_at_a_time(mock_cls):
+    from datetime import timedelta
+
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    evict = MagicMock()
+
+    start_scheduler(scan_fn=lambda: None, secret_key="test", evict_fn=evict)
+
+    (job,) = [c for c in mock_instance.add_job.call_args_list if c.kwargs.get("id") == "eviction"]
+    assert job.args[0] is evict
+    assert job.kwargs["trigger"].interval == timedelta(minutes=1)
+    assert job.kwargs["max_instances"] == 1 and job.kwargs["coalesce"] is True
+    assert job.kwargs["misfire_grace_time"] <= 60
+
+
+def _with_upgrade(monkeypatch, run_upgrade):
+    import sys
+    import types
+
+    module = types.ModuleType("mediaman.services.eviction.upgrade")
+    module.run_upgrade = run_upgrade  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mediaman.services.eviction.upgrade", module)
+
+
+def test_eviction_starts_once_the_setup_is_carried_over_and_stopped_disks_stay_stopped(
+    conn, monkeypatch
+):
+    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
+
+    upgraded = []
+    _with_upgrade(monkeypatch, upgraded.append)
+    conn.execute("INSERT INTO eviction_notices (disk_key, kind) VALUES ('/m', 'stopped')")
+    conn.commit()
+
+    assert _prepare_eviction_at_boot(conn) is True
+    assert upgraded == [conn]
+    assert [r[0] for r in conn.execute("SELECT kind FROM eviction_notices")] == ["stopped"]
+
+
+def test_no_eviction_runs_when_the_setup_could_not_be_carried_over(conn, monkeypatch):
+    from mediaman.bootstrap.scan_jobs import _prepare_eviction_at_boot
+
+    def fails(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    _with_upgrade(monkeypatch, fails)
+
+    assert _prepare_eviction_at_boot(conn) is False
+
+
+def test_the_library_sync_is_brought_forward_once_a_couple_of_minutes(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mediaman.scanner import scheduler
+
+    job = MagicMock()
+    running = MagicMock()
+    running.get_job.return_value = job
+    monkeypatch.setattr(scheduler, "_scheduler", running)
+    monkeypatch.setattr(scheduler, "_synced_ahead_at", None)
+
+    assert scheduler.bring_library_sync_forward() is True
+    assert scheduler.bring_library_sync_forward() is False
+
+    running.get_job.assert_called_with("library_sync")
+    job.modify.assert_called_once()
+
+
+def test_nothing_is_brought_forward_where_no_sync_is_scheduled(monkeypatch):
+    from mediaman.scanner import scheduler
+
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    monkeypatch.setattr(scheduler, "_synced_ahead_at", None)
+
+    assert scheduler.bring_library_sync_forward() is False

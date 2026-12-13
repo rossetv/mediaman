@@ -3332,3 +3332,10 @@ def test_an_original_whose_sound_is_levelled_stays_stereo_where_dolby_sound_play
     params = plex.calls_to("decision")[-1]["params"]
     assert (params["directStreamAudio"], params["audioChannelCount"]) == ("0", "2")
     assert "audioCodec=aac&" in params["X-Plex-Client-Profile-Extra"]
+
+
+def test_the_keys_of_every_users_streams_are_playing_keys(manager, plex):
+    _start(manager, "alice", rating_key="123")
+    _start(manager, "bob", rating_key="456")
+
+    assert manager.playing_keys() == {"123", "456"}

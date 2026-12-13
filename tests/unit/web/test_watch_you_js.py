@@ -118,11 +118,11 @@ def test_each_group_and_each_asset_loads_once_styles_then_scripts_in_order() -> 
     ]
 
 
-def test_with_reduced_motion_the_pane_is_put_away_after_its_fast_fade() -> None:
+def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     out = _run("hideTimer")
     assert 260 in out["full"]
-    assert 160 in out["calm"]
-    assert 260 not in out["calm"]
+    # a zero wait is not a timer worth listing; neither fade length is left
+    assert 260 not in out["calm"] and 160 not in out["calm"]
 
 
 def test_history_s_filters_go_in_h_with_only_its_own_keys() -> None:
@@ -251,12 +251,16 @@ def test_stepping_back_to_a_view_that_is_in_ends_the_wait_for_the_group_left_beh
 
 def test_the_first_open_fades_the_view_in_over_the_skeleton_and_drops_it_when_done() -> None:
     out = _run("firstOpenFades")
-    for how in ("full", "calm"):
-        assert out[how]["before"] is True
-        assert out[how]["fade"] == [[[0, 1], 150]], how
-        assert out[how]["goes"] == [[[1, 0], 150]], how
-        assert out[how]["during"] == [True, "profile", True], how
-        assert out[how]["after"] == [False, None], how
+    full, calm = out["full"], out["calm"]
+    assert full["before"] is True
+    assert full["fade"] == [[[0, 1], 150]]
+    assert full["goes"] == [[[1, 0], 150]]
+    assert full["during"] == [True, "profile", True]
+    assert full["after"] == [False, None]
+    # with reduced motion nothing fades: the wait ends at once
+    assert calm["before"] is True
+    assert calm["fade"] == [] and calm["goes"] == []
+    assert calm["after"] == [False, None]
 
 
 def test_a_pull_down_on_the_content_at_its_top_closes_the_sheet_and_a_scroll_does_not() -> None:
@@ -297,9 +301,8 @@ def test_a_step_moves_the_old_title_out_and_the_new_in_and_with_reduced_motion_o
     assert gone == [[[1, "none"], [0, "translateX(12px)"]]]
     assert came == [[[0, "translateX(-12px)"], [1, "none"]]]
     calm = out["calm"]["step"]
-    assert calm["out"] == [[[1, "none"], [0, "none"]]]
-    assert calm["in"] == [[[0, "none"], [1, "none"]]]
-    assert calm["timing"]["in"][0][0] >= calm["timing"]["out"][0][1] - 30
+    assert calm["title"] == "Email"
+    assert calm["out"] is None and calm["in"] == []
 
 
 def test_the_old_title_is_gone_before_the_new_one_is_legible_and_the_new_moves_with_the_view() -> (
@@ -362,13 +365,9 @@ def test_settings_opens_wider_than_history_and_the_edge_moves_all_the_way_from_t
     assert back["edge"] == [["translateX(0px)", "translateX(660px)"]]
     assert back["hub"] == [["translateX(-660px)", "translateX(0px)"]]
     assert into["after"] == back["after"] == [False, 0]
-    # with reduced motion the wide frame only fades over the narrow, nothing moves
+    # with reduced motion nothing moves or fades: no frame is drawn
     calm = out["calm"]["into"]
-    assert (
-        calm["fade"] == [[], [[0, 1]]]
-        and all(a == b for a, b in calm["edge"])
-        and calm["hub"] == []
-    )
+    assert not calm["held"] and calm["edge"] == [] and calm["hub"] == []
 
 
 def test_a_group_that_comes_in_a_moment_is_pushed_over_the_view_on_show_not_after_a_wait() -> None:
@@ -378,32 +377,23 @@ def test_a_group_that_comes_in_a_moment_is_pushed_over_the_view_on_show_not_afte
     assert first["edge"] == [["translateX(660px)", "translateX(220px)"]]
 
 
-def test_with_reduced_motion_the_wide_frame_fades_over_the_narrow_and_nothing_slides() -> None:
+def test_with_reduced_motion_the_panel_takes_its_new_width_with_no_frame_and_no_fade() -> None:
     calm = _run("widthSteps")["calm"]
-    for way, fade in (("back", [1, 0]), ("into", [0, 1])):
+    for way in ("back", "into"):
         step = calm[way]
-        assert step["held"] and step["frames"] == 2, way
-        # the narrow frame stands, the wide one over it fades
-        assert step["fade"] == [[], [fade]], way
-        assert all(a == b for a, b in step["edge"]), way
-        assert step["hub"] == [], way
-        assert step["after"] == [False, 0], way
+        assert (step["held"], step["frames"], step["fade"], step["edge"], step["hub"]) == (
+            False,
+            0,
+            [],
+            [],
+            [],
+        ), way
 
 
 def test_on_a_phone_the_sheet_keeps_its_width_and_no_frame_is_drawn() -> None:
     phone = _run("widthSteps")["phone"]
     for way in ("back", "into"):
         assert (phone[way]["held"], phone[way]["frames"], phone[way]["hub"]) == (False, 0, []), way
-
-
-def test_with_reduced_motion_a_back_that_fades_out_stays_at_its_start_and_one_that_fades_in_at_its_end() -> (
-    None
-):
-    calm = _run("widthSteps")["calm"]
-    # back to the hub, which has no Back: it fades where it was, not in the middle of the bar
-    assert calm["back"]["up"] == [["220px", "220px"]]
-    # into the wide view Back comes in at its end position
-    assert calm["into"]["up"] == [["220px", "220px"]]
 
 
 def test_a_profile_view_a_step_below_another_goes_back_to_that_one() -> None:
@@ -416,6 +406,10 @@ def test_a_profile_view_a_step_below_another_goes_back_to_that_one() -> None:
 
 def test_the_page_is_marked_while_a_view_with_a_saving_foot_shows_and_not_after() -> None:
     assert _run("formFoot") == {"hub": False, "form": True, "back": False, "closed": False}
+
+
+def test_the_page_is_marked_while_the_pane_is_open_and_only_then() -> None:
+    assert _run("openMark") == {"before": False, "shown": True, "closed": False}
 
 
 def test_the_page_is_not_marked_while_another_group_loads_or_after_it_fails() -> None:

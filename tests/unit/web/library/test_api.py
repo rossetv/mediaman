@@ -133,7 +133,6 @@ class TestApiLibraryListDeletion:
         assert [i["id"] for i in body["items"]] == ["m2", "m1"]
         assert body["items"][0]["deletion_days"] in (2, 3)
         assert body["items"][1]["deletion_at"] is None
-        assert body["stats"]["due_soon"] == 1
         assert "movies_size" in body["stats"]
 
 

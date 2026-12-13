@@ -714,6 +714,7 @@
     dom.menu.hidden = true;
     dom.sortMenu = watch.keep.menu(dom.menu, {
       trigger: '#watch-all-sort',
+      canOpen: function () { return !fixedSort(); },
       fill: fillMenu,
       choose: function (trigger, item) { choose(item.getAttribute('data-value')); },
       spare: function () { return dom.title; }
@@ -786,6 +787,7 @@
 
   function drawHead() {
     var o = now.opts;
+    dom.all.setAttribute('data-sort', now.value || '');
     dom.title.textContent = o.title;
     setTotal(o.total);
     drawBar();
@@ -895,11 +897,21 @@
     drawHead();
   }
 
+  /* The order a filter always comes in, whatever is chosen (sort.fixed, by filter), or none. */
+  function fixedSort() {
+    var fixed = now && now.opts.sort && now.opts.sort.fixed;
+    return (fixed && fixed[now.filter]) || '';
+  }
+
   function labelSort() {
     var button = dom.tools.querySelector('#watch-all-sort');
+    dom.all.setAttribute('data-sort', now.value || '');
     if (!button) return;
-    button.querySelector('.watch-all__value').textContent = optionNow().short || optionNow().label;
-    button.setAttribute('aria-label', now.opts.sort.label + ': ' + optionNow().label);
+    var fixed = fixedSort();
+    button.querySelector('.watch-all__value').textContent = fixed || optionNow().short || optionNow().label;
+    button.setAttribute('aria-label', now.opts.sort.label + ': ' + (fixed || optionNow().label));
+    if (fixed) button.setAttribute('aria-disabled', 'true');
+    else button.removeAttribute('aria-disabled');
     fitSort();
   }
 

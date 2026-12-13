@@ -8,8 +8,8 @@
  *
  * The heavy lifting lives in:
  *   - settings/savebar.js          — dirty tracking, save submit, reauth retry
- *   - settings/disk_thresholds.js  — Plex pills + per-library disk cards
- *   - settings/overview.js         — schedule summary + storage bar
+ *   - settings/disk_thresholds.js  — Plex pills + per-library folder cards
+ *   - settings/overview.js         — weekly email summary + storage figures
  *   - settings/toggles.js          — toggle switches, collapse, reveal
  *
  * Cross-module dependencies:
@@ -80,9 +80,11 @@
       scan_time:             v('scan_time'),
       scan_timezone:         v('scan_timezone'),
       library_sync_interval: v('library_sync_interval'),
-      min_age_days:          n('min_age_days'),
-      inactivity_days:       n('inactivity_days'),
-      grace_days:            n('grace_days'),
+      eviction_mode:         v('eviction_mode'),
+      keep_free_gb:          n('keep_free_gb'),
+      daily_limit_gb:        n('daily_limit_gb'),
+      daily_limit_on:        v('daily_limit_on'),
+      evict_only_recoverable: v('evict_only_recoverable'),
       suggestions_enabled:   v('suggestions_enabled'),
       auto_abandon_enabled:  v('auto_abandon_enabled'),
       import_retry_enabled:  v('import_retry_enabled'),
@@ -105,10 +107,7 @@
 
     // Order matters: overview reads boot, savebar reads collectSettings, the
     // toggles/disk_thresholds modules call into savebar.markDirty.
-    if (MM.settings.overview)        MM.settings.overview.init({
-      boot: BOOT,
-      diskThresholds: BOOT.disk_thresholds || {},
-    });
+    if (MM.settings.overview)        MM.settings.overview.init({ boot: BOOT });
     if (MM.settings.diskThresholds)  MM.settings.diskThresholds.init({
       selectedLibs: BOOT.selected_libraries || [],
       diskThresholds: BOOT.disk_thresholds || {},

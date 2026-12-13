@@ -126,7 +126,7 @@
 .dw__line strong { font-weight: 600; color: var(--t1); }
 /* Two lines of it on the narrowest phones, or it would lose when it is tried again. */
 .dw.is-stuck .dw__line { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.dw.is-looking .dw__line { color: var(--warning); }
+.dw.is-looking .dw__line { color: var(--g-warning-text); }
 .dw.is-ready .dw__line { color: color-mix(in srgb, var(--success) 50%, var(--t1)); }
 .dw__fix { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.35; color: var(--t2); }
 /* What comes of it is said whole: on the narrowest phones in two lines, the card the taller. */

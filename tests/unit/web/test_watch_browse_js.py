@@ -53,8 +53,8 @@ def test_a_row_the_server_has_more_of_opens_as_a_grid_that_loads_the_rest() -> N
     assert out == {"recent": [9, "z"]}
 
 
-def test_a_card_of_a_held_title_that_is_leaving_says_when() -> None:
-    assert _run("leavingCards") == [[["11", "2 days left", 1], [None, None, 0]]] * 2
+def test_no_card_says_when_its_title_leaves_or_offers_a_keep() -> None:
+    assert _run("leavingCards") == [[[None, None, 0], [None, None, 0]]] * 2
 
 
 def test_a_title_change_updates_the_badge_on_its_cards() -> None:
@@ -422,14 +422,6 @@ def test_the_narrowest_phones_keep_the_icon_of_the_ai_mark() -> None:
     narrow = "".join(re.findall(r"@media \(max-width: 359\.98px\) \{((?:[^{}]*\{[^{}]*\})*)", css))
     assert ".rec-line > .ai-label" in narrow
     assert ".ico" not in narrow
-
-
-def test_keep_from_leaving_soon_offers_undo_and_moves_focus_to_the_next_keep() -> None:
-    out = _run("keepFromRow")
-    assert out["gone"] is True
-    assert out["focus"] == "1101"
-    assert out["toast"] == "Kept Leaving Film for 30 days."
-    assert out["undo"] == "Undo"
 
 
 def test_landing_from_recommended_scrolls_its_row_into_view_and_cleans_the_address() -> None:

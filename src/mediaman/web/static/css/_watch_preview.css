@@ -120,7 +120,6 @@
 .pv__meta > .pv__cert { padding: 0 5px; border: 1px solid color-mix(in srgb, var(--t1) 40%, transparent); border-radius: var(--r-xxs); font-size: 11px; line-height: 16px; font-weight: 600; }
 .pv__meta b { color: var(--t1); font-weight: 600; }
 .pv__grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pv__meta > .pv__leaving { color: var(--danger-text); }
 .pv__text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* The AI's one sentence of why, whole. */
 .pv__reason > p { overflow-wrap: anywhere; }
@@ -148,7 +147,6 @@
 .pv__gap { flex: 1; }
 .pv__actions > .pv__waiting { height: 40px; color: transparent; opacity: 1; cursor: inherit; }
 .pv__actions > .pv__state { padding-inline: 12px; opacity: .8; cursor: default; }
-.pv__keep { position: absolute; right: 0; top: 0; width: 40px; height: 40px; opacity: 0; pointer-events: none; }
 
 /* Rating. What it opens lies over the buttons, and its line has its place from the start. */
 .pv__round > .rate-th { width: 22px; height: 20px; }
@@ -240,10 +238,8 @@
 .pv--finger .pv__actions { gap: 5px; min-height: 44px; }
 .pv--finger .pv__actions > .btn { min-height: 44px; }
 .pv--finger .pv__actions > .pv__first { padding-inline: 14px; gap: 6px; font-size: 14px; }
-.pv--finger .pv__actions > .pv__round,
-.pv--finger .pv__keep { width: 44px; }
-.pv--finger .pv__actions > .pv__waiting,
-.pv--finger .pv__keep { height: 44px; }
+.pv--finger .pv__actions > .pv__round { width: 44px; }
+.pv--finger .pv__actions > .pv__waiting { height: 44px; }
 .pv--finger .pv__gap { margin-inline-start: -5px; } /* one gap, not one each side of it */
 /* A phone on its side: the picture beside the words, whose column holds the buttons in one row. */
 .pv--side > .pv__shell { display: flex; }

@@ -5,37 +5,37 @@ from __future__ import annotations
 from typing import NotRequired, TypedDict
 
 
-class ScheduledNewsletterItem(TypedDict):
-    """A scheduled-deletion card. _action_id is an internal handle for marking rows
-    notified=1 and must not reach the email HTML.
-    """
+class EvictedNewsletterItem(TypedDict):
+    """A title evicted in the last week; tmdb_id is None when the eviction recorded none."""
 
     title: str
-    media_type: str
-    type_label: str
+    kind: str
     poster_url: str
-    file_size_bytes: int
-    added_days_ago: int | None
-    days_left: int
-    last_watched_info: str | None
-    keep_url: str
-    is_reentry: bool
-    _action_id: int
-
-
-class DeletedNewsletterItem(TypedDict):
-    """A recently-deleted card; tmdb_id is None when the deletion recorded none."""
-
-    title: str
-    poster_url: str
-    deleted_date: str
-    file_size_bytes: int
+    evicted_on: str
     media_type: str
     tmdb_id: int | None
-    audit_id: NotRequired[int]
-    season_number: NotRequired[int | None]
+    audit_id: int
+    season_number: int | None
     # Added by the per-recipient render loop
     redownload_url: NotRequired[str]
+
+
+class NewTitleItem(TypedDict):
+    """A title that arrived in the library this week."""
+
+    title: str
+    media_type: str
+    poster_url: str
+    watch_url: str
+
+
+class ComingItem(TypedDict):
+    """A title not out yet that Radarr or Sonarr will download when it is."""
+
+    title: str
+    line: str
+    when: str
+    poster_url: str
 
 
 class NewsletterRecItem(TypedDict):
@@ -59,8 +59,12 @@ class NewsletterRecItem(TypedDict):
     download_url: NotRequired[str]
 
 
-class StorageStats(TypedDict):
-    total_bytes: int
-    used_bytes: int
-    free_bytes: int
-    by_type: dict[str, int]
+class StorageLine(TypedDict):
+    """The mail's one storage line and its bar: sizes as words, parts as (name, percent, colour, class)."""
+
+    free: str
+    reclaimable: str
+    total: str
+    rword: str
+    note: list[str]
+    parts: list[tuple[str, float, str, str]]

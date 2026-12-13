@@ -16,7 +16,7 @@ const realDownloading = (() => {
 const { importing, label, left } = realDownloading;
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
-const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 };
+const LIB = { ref: 'movie-1', title: 'Orchard Keepers', href: '/watch/movie/1', subtitle: 'Movie', keep_id: '7', leaving_days: 3 }; // what an older server sent, which no card shows
 const TM = { ref: 'tmdb-movie-9', kind: 'movie', title: 'Orchard Road', year: 2020, href: null, download_state: 'queued' };
 
 const GENRES = [
@@ -608,12 +608,15 @@ const scenarios = {
       out.after = state();
       p.type('');
       await settle();
+      out.leaving = state();
+      p.timers.filter((t) => t.on && t.ms === 140).forEach((t) => { t.on = false; t.fn(); });
       out.back = state();
       // Cleared before the rows are gone: nothing hides them later.
       p.type('orchard');
       p.type('');
       p.wait();
       await settle();
+      p.wait();
       out.quick = state();
       finish();
       await settle();
@@ -813,17 +816,6 @@ const scenarios = {
     return [p.url(), p.input.value, p.shown(), p.$('watch-search-token').hidden];
   },
 
-  // Of a show, the badge is of its season, and no Keep comes with it.
-  async leavingSeason() {
-    const p = load(ADMIN);
-    await p.search('orchard');
-    const of = (d) => ({ ...LIB, ref: 'show-1' + d, kind: 'show', leaving_days: d, leaving_season: 2, leaving_id: '9', keep_id: null });
-    await p.answer('/api/watch/search?', { items: [-1, 0, 1, 5].map(of) });
-    return p.doc.querySelectorAll('[data-leaving-id]').map((c) => [
-      ...c.querySelectorAll('.watch-badge--leaving span').map((n) => n.textContent || n.getAttribute('data-words')),
-      c.getAttribute('data-leaving-id'), c.getAttribute('data-keep-id'), c.querySelectorAll('[data-watch-keep]').length]);
-  },
-
   // Enter searches at once, and on a phone puts the keyboard away.
   async enter() {
     const out = {};
@@ -851,12 +843,286 @@ const scenarios = {
     return p.calls.length;
   },
 
-  // Only what leaves by tomorrow is urgent; past its date, any day.
-  async leaving() {
-    const p = load(ADMIN);
-    await p.search('orchard');
-    await p.answer('/api/watch/search?', { items: [-3, 0, 1, 2].map((d, i) => ({ ...LIB, ref: 'movie-1' + i, leaving_days: d })) });
-    return p.doc.querySelectorAll('.watch-badge--leaving').map((b) => [b.children.map((n) => n.textContent || n.getAttribute('data-words')), b.classList.contains('watch-badge--leaving-now')]);
+  // An evicted title found outside the library: drained and marked, and Download again takes it
+  // the whole way back on its own button.
+  async evicted() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    const found = { ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, href: null, poster_url: '/api/poster/5',
+      evicted: { seasons: null, step: 'evicted', pct: null, request } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [found] });
+    const card = () => p.doc.querySelector('.results-grid .watch-card') || p.doc.querySelector('.watch-card');
+    const button = () => card().querySelector('[data-watch-again]');
+    const art = () => card().querySelector('.watch-art');
+    const look = () => ({ words: button().querySelector('.watch-again__say').textContent, label: button().getAttribute('aria-label'),
+      disabled: button().getAttribute('aria-disabled'), got: art().style.getPropertyValue('--got'),
+      badge: card().querySelectorAll('.watch-badge--evicted').length, eye: card().querySelectorAll('.card-tool--eye').length });
+    const out = { suggested: p.suggested(), fills: card().querySelectorAll('img.watch-art__fill').length, start: look() };
+    button().click();
+    await settle();
+    const post = p.calls.filter((c) => c.method === 'POST');
+    out.queued = { ...look(), posts: post.map((c) => [c.url, c.body]), toasts: toasts.slice() };
+    // A second press while it is on its way asks for nothing more.
+    button().click();
+    await settle();
+    out.again = p.calls.filter((c) => c.method === 'POST').length;
+    post[0].resolve({ ok: true });
+    await settle();
+    const film = (step, pct = null) => ({ tmdb_id: 5, tvdb_id: null, season: null, step, pct });
+    const poll = (titles, queue = []) => { p.wait(); return settle().then(() => p.answer('/api/downloads', { hero: null, queue }))
+      .then(() => p.answer('/api/watch/again?', { titles })); };
+    // Where the server still says queued, the downloads say how far it has come.
+    await poll([film('queued')],
+      [{ title: 'Tallow Hill', title_ref: 'tmdb-movie-5', tmdb_id: null, state: 'downloading', progress: 22, media_type: 'movie' }]);
+    out.fromDownloads = look();
+    await poll([film('downloading', 40)]);
+    out.downloading = look();
+    await poll([film('downloading', 91)]);
+    out.later = look();
+    // Gone from the evicted titles: it is back.
+    await poll([]);
+    out.ready = { ...look(), back: art().classList.contains('is-back'), toasts: toasts.slice(1) };
+    p.wait();
+    await settle();
+    out.play = look();
+    out.asked = [...new Set(p.calls.filter((c) => c.url.includes('/api/watch/again')).map((c) => c.url))];
+    out.polls = p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
+    return out;
+  },
+
+  // A card's words change step by the old ones leaving before the new ones come: they are never both on show.
+  async stepWordsDoNotOverlap() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.UIFeedback = { toast: () => {}, error: () => {} };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    const found = { ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, href: null, poster_url: '/api/poster/5',
+      evicted: { seasons: null, step: 'evicted', pct: null, request } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [found] });
+    const runs = [];
+    withMotion(p);
+    Node.prototype.animate = function (frames, opts) { runs.push({ from: frames[0].opacity, delay: opts.delay || 0, duration: opts.duration }); return { playState: 'running', cancel() {} }; };
+    try {
+      p.doc.querySelector('[data-watch-again]').click();
+      await settle();
+    } finally {
+      delete Node.prototype.animate;
+    }
+    const leaving = runs.filter((r) => r.from === 1)[0];
+    const coming = runs.filter((r) => r.from === 0)[0];
+    return { both: !!leaving && !!coming, apart: !!leaving && !!coming && coming.delay >= leaving.delay + leaving.duration };
+  },
+
+  // A title on its way back is asked after often for five minutes from the press, then seldom,
+  // and not at all while the page is hidden; shown again, it is asked after at once.
+  async evictedPaced() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.UIFeedback = { toast: () => {}, error: () => {} };
+    let clock = Date.UTC(2026, 5, 1, 12);
+    p.ctx.Date = class extends Date { static now() { return clock; } };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019,
+      evicted: { seasons: null, step: 'evicted', pct: null, request } }] });
+    p.doc.querySelector('[data-watch-again]').click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const pending = () => p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms);
+    const polls = () => p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
+    const poll = async () => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      await p.answer('/api/watch/again?', { titles: [{ tmdb_id: 5, tvdb_id: null, season: null, step: 'queued', pct: null }] });
+    };
+    const out = { soon: pending() };
+    await poll();
+    clock += 5 * 60 * 1000 + 1;
+    await poll();
+    out.later = pending();
+    p.doc.hidden = true;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    out.hidden = pending();
+    const before = polls();
+    p.wait();
+    await settle();
+    out.askedHidden = polls() - before;
+    p.doc.hidden = false;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    await settle();
+    out.askedShown = polls() - before;
+    return out;
+  },
+
+  // A title an admin deleted after it was asked for again goes back to Download again, unannounced.
+  async evictedGone(who = VIEWER) {
+    const p = load({ ...who, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019,
+      evicted: { seasons: null, step: 'evicted', pct: null, request } }] });
+    const button = () => p.doc.querySelector('[data-watch-again]');
+    button().click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    p.wait();
+    await settle();
+    await p.answer('/api/downloads', { hero: null, queue: [] });
+    await p.answer('/api/watch/again?', { titles: [{ tmdb_id: 5, tvdb_id: null, season: null, step: 'gone', pct: null }] });
+    p.wait();
+    await settle();
+    return {
+      words: button().querySelector('.watch-again__say').textContent,
+      disabled: button().getAttribute('aria-disabled'),
+      toasts: toasts.slice(1),
+      askedAfter: p.calls.filter((c) => c.url.includes('/api/watch/again') && !c.done).length,
+    };
+  },
+
+  // A file Radarr has that the library does not hold yet reads Almost ready, not Ready; Ready is the
+  // title no longer named. A show Sonarr's cache cannot name is not taken for back when nothing names it.
+  async evictedArriving() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/search/download', tvdb_id: 77, body: { media_type: 'tv', tmdb_id: 9, title: 'Dockside', monitored_seasons: [1], search_seasons: [1] } };
+    await p.search('dockside');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-tv-9', kind: 'tv', title: 'Dockside', year: 2014,
+      evicted: { seasons: [1], step: 'evicted', pct: null, request } }] });
+    const button = () => p.doc.querySelector('[data-watch-again]');
+    const words = () => button().querySelector('.watch-again__say').textContent;
+    button().click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const poll = async (answer) => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      const call = p.calls.filter((c) => c.url.includes('/api/watch/again') && !c.done)[0];
+      call.done = true;
+      call.resolve(answer);
+      await settle();
+      return call.url;
+    };
+    const out = {};
+    // Sonarr's cache names no show: the season is found by its TVDB id, with no TMDB id in the answer.
+    out.url = await poll({ titles: [{ tmdb_id: null, tvdb_id: 77, season: 1, step: 'arriving', pct: null }], unresolved: [9] });
+    out.arriving = { words: words(), toasts: toasts.slice(1) };
+    await poll({ titles: [], unresolved: [9] });
+    out.unresolved = { words: words(), toasts: toasts.slice(1) };
+    await poll({ titles: [], unresolved: [] });
+    out.ready = { words: words(), toasts: toasts.slice(1) };
+    return out;
+  },
+
+  async evictedGoneAdmin() { return scenarios.evictedGone(ADMIN); },
+
+  // After an hour with no change a title is no longer asked after; the page seen again, or touched, asks once.
+  async evictedStops() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.UIFeedback = { toast: () => {}, error: () => {} };
+    let clock = Date.UTC(2026, 5, 1, 12);
+    p.ctx.Date = class extends Date { static now() { return clock; } };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019,
+      evicted: { seasons: null, step: 'evicted', pct: null, request } }] });
+    p.doc.querySelector('[data-watch-again]').click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const pending = () => p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms);
+    const polls = () => p.calls.filter((c) => c.url.includes('/api/watch/again')).length;
+    const poll = async () => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      await p.answer('/api/watch/again?', { titles: [{ tmdb_id: 5, tvdb_id: null, season: null, step: 'queued', pct: null }] });
+    };
+    const out = { asking: pending() };
+    clock += 60 * 60 * 1000 + 1;
+    await poll();
+    out.stopped = pending();
+    const before = polls();
+    clock += 20000;
+    (p.doc.listeners.pointerdown || []).forEach((fn) => fn({}));
+    await settle();
+    out.touched = polls() - before;
+    return out;
+  },
+
+  // A show asked for again by three seasons is Ready only once all three are back, however far
+  // its other seasons are; a request that fails moves nothing.
+  async evictedShow() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 9, title: 'Dockside', monitored_seasons: [1, 2, 3], search_seasons: [1, 2, 3] } };
+    await p.search('dockside');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-tv-9', kind: 'tv', title: 'Dockside', year: 2014,
+      evicted: { seasons: [1, 2, 3, 4], step: 'evicted', pct: null, request } }] });
+    const button = () => p.doc.querySelector('[data-watch-again]');
+    const words = () => button().querySelector('.watch-again__say').textContent;
+    button().click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].resolve({ ok: true });
+    await settle();
+    const season = (n, step, pct = null) => ({ tmdb_id: 9, tvdb_id: 77, season: n, step, pct });
+    const poll = async (titles, fail) => {
+      p.wait();
+      await settle();
+      await p.answer('/api/downloads', { hero: null, queue: [] });
+      const call = p.calls.filter((c) => c.url.includes('/api/watch/again') && !c.done)[0];
+      call.done = true;
+      if (fail) call.reject(new Error('502')); else call.resolve({ titles });
+      await settle();
+      return call.url;
+    };
+    const out = {};
+    // Season 1 is back; 2 and 3 are still on their way, and 4 was not asked for.
+    out.url = await poll([season(2, 'queued'), season(3, 'queued'), season(4, 'evicted')]);
+    out.partly = words();
+    await poll([season(2, 'ready'), season(3, 'downloading', 30), season(4, 'evicted')]);
+    out.downloading = words();
+    await poll([], true);
+    out.failed = words();
+    await poll([season(4, 'evicted')]);
+    out.ready = words();
+    out.toasts = toasts.slice(1);
+    return out;
+  },
+
+  // A refused Download again puts the button back and says why.
+  async evictedRefused() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push('error: ' + m) };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, evicted: { step: 'evicted', pct: null, request } }] });
+    const button = p.doc.querySelector('[data-watch-again]');
+    button.click();
+    await settle();
+    p.calls.filter((c) => c.method === 'POST')[0].reject({ status: 403 });
+    await settle();
+    const now = p.doc.querySelector('[data-watch-again]');
+    return [now.querySelector('.watch-again__say').textContent, now.getAttribute('aria-disabled'), toasts.pop()];
   },
 
   // A library result carries its mark and its eye; one outside the library neither.
@@ -946,6 +1212,10 @@ const scenarios = {
     await p.search('orchard r');
     const out = { waiting: card('movie-1') === before[0], dimmed: p.doc.querySelector('.results-grid').getAttribute('aria-busy') };
     await p.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-4', title: 'Orchard Rise' }, LIB] });
+    // A moment for TMDB to answer too, the results there were stay as they were.
+    out.held = p.titles('.watch-card');
+    p.wait(300);
+    await settle();
     // TMDB has not answered: what it said before and still fits stays.
     out.early = [p.titles('.watch-card'), card('tmdb-movie-9') === before[1]];
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, download_state: 'downloading', download_pct: 4 }] });
@@ -1067,11 +1337,36 @@ const scenarios = {
     out.titled = [page() !== null, p.suggested().length];
     // A search typed shows its skeleton at once, with no wait.
     p = load(ADMIN, '', null, undefined, { width: 390 });
+    const finish = withMotion(p);
+    try {
+      p.type('mara');
+      p.wait(200);
+      await settle();
+      await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+      finish();
+      await settle();
+      out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
+    } finally {
+      delete Node.prototype.animate;
+    }
+    // Without motion nothing flashes: the first results wait for the library, then stand in place.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
     p.type('mara');
-    p.wait(p.timers[0].ms);
+    p.wait(200);
     await settle();
+    out.still = [p.doc.querySelectorAll('.watch-card--skel').length, p.heads()];
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-    out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
+    p.wait(300);
+    await settle();
+    out.stillAnswered = [p.heads(), p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent)];
+    // A library too slow to wait for gives way to its skeleton.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(200);
+    await settle();
+    p.wait(1000);
+    await settle();
+    out.stillSlow = p.doc.querySelectorAll('.watch-card--skel').length > 0;
     return out;
   },
 
@@ -1102,11 +1397,10 @@ const scenarios = {
   },
 
   // The library's answer replaces its skeleton under the TMDB heading, which then stands higher and
-  // glides there, on a search typed or one the address opened whose library was too late to wait for.
+  // glides there, on a search the address opened whose library was too late to wait for.
   async libraryLandingGlidesHeading() {
     const slid = (opened) => async () => {
-      const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
-      if (!opened) await p.search('mara');
+      const p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
       p.wait(1000);
       await settle();
       const head = p.doc.querySelector('[data-results-head="tmdb"]');
@@ -1122,7 +1416,328 @@ const scenarios = {
       return slides.includes(head);
     };
     try {
-      return { opened: await slid(true)(), typed: await slid(false)() };
+      return { opened: await slid(true)() };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // A typed search for a title the library has not: until the library answers only skeletons stand,
+  // never a heading over nothing, and what TMDB found arrives under its own heading.
+  async typedSearchOutsideTheLibrary() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    const out = {};
+    for (const first of ['tmdb', 'lib']) {
+      var p = load(ADMIN, '', null, undefined, { width: 390 });
+      const finish = withMotion(p);
+      try {
+        p.type('tallow');
+        p.wait(200);
+        await settle();
+        finish();
+        const seen = [[p.heads(), skeletons() > 0]];
+        const answer = {
+          tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] }),
+          lib: () => p.answer('/api/watch/search?', { items: [] }),
+        };
+        await answer[first]();
+        finish();
+        seen.push([p.heads(), skeletons() > 0]);
+        await answer[first === 'tmdb' ? 'lib' : 'tmdb']();
+        finish();
+        seen.push([p.heads(), skeletons() > 0]);
+        out[first] = seen;
+      } finally {
+        delete Node.prototype.animate;
+      }
+    }
+    return out;
+  },
+
+  // A typed search where both sections have titles: the library's heads them and TMDB's stands below,
+  // each arriving once, whichever answers first.
+  async typedSearchBothSections() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    const out = {};
+    for (const first of ['tmdb', 'lib']) {
+      var p = load(ADMIN, '', null, undefined, { width: 390 });
+      const finish = withMotion(p);
+      try {
+        p.type('mara');
+        p.wait(200);
+        await settle();
+        finish();
+        const answer = {
+          tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] }),
+          lib: () => p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] }),
+        };
+        await answer[first]();
+        finish();
+        const seen = [[p.heads(), skeletons() > 0]];
+        await answer[first === 'tmdb' ? 'lib' : 'tmdb']();
+        finish();
+        seen.push([p.heads(), skeletons() > 0, p.doc.querySelectorAll('.watch-card--skel').length]);
+        out[first] = seen;
+      } finally {
+        delete Node.prototype.animate;
+      }
+    }
+    return out;
+  },
+
+  // A library that never answers does not hold the outside results back: after a second they are drawn
+  // in place, and the library's section, when it comes, arrives above them.
+  async typedLibraryHangs() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    var p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(200);
+    await settle();
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+    const out = { held: [p.heads(), skeletons() > 0] };
+    p.wait(1000);
+    await settle();
+    out.capped = [p.heads(), skeletons() > 0];
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    out.late = [p.heads(), skeletons() > 0];
+    return out;
+  },
+
+  // A typed search that finds nothing says so once: the second the library had to answer in, passing
+  // after it has, draws nothing again.
+  async nothingSaidOnce() {
+    const p = await ready(ADMIN);
+    p.type('quizzical');
+    p.wait(200);
+    await settle();
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    const said = p.doc.querySelector('.results-empty');
+    p.wait();
+    await settle();
+    return { said: !!said, kept: p.doc.querySelector('.results-empty') === said, count: p.doc.querySelectorAll('.results-empty').length };
+  },
+
+  // "No matches" comes in once the results it replaces have faded, never over them.
+  async nothingAfterTheResultsGo() {
+    const p = await ready(ADMIN);
+    await p.search('orchard');
+    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+    withMotion(p);
+    const seen = [];
+    Node.prototype.animate = function (frames, opts) {
+      const a = { playState: 'running', cancel() {} };
+      seen.push({ node: this, opts: opts || {}, a });
+      return a;
+    };
+    try {
+      p.type('quizzical');
+      p.wait(200);
+      await settle();
+      await p.answer('/api/watch/search?', { items: [] });
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+      const fade = seen.filter((s) => s.node.classList.contains('is-leaving')).map((s) => s.opts.duration);
+      const rise = seen.filter((s) => s.node.classList.contains('results-page--none')).map((s) => [s.opts.delay || 0, s.opts.fill]);
+      return { fade, rise };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // Cards that glide to new places: neighbours that swap would pass through each other, so they leave
+  // and arrive in place; a row that moves along together slides.
+  async glideSwapAndShift() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const out = {};
+    for (const [name, before, after, moved] of [
+      ['swap', ['a', 'b', 'c'], ['a', 'c', 'b'], { b: 2, c: 1 }],
+      ['shift', ['a', 'b', 'c'], ['x', 'a', 'b', 'c'], { x: 0, a: 1, b: 2, c: 3 }],
+    ]) {
+      delete Node.prototype.animate;
+      p.ctx.matchMedia = () => ({ matches: true });
+      const host = p.doc.body.appendChild(p.doc.createElement('div'));
+      const root = host.appendChild(p.doc.createElement('div'));
+      const col = {};
+      before.forEach((k, i) => { col[k] = i; });
+      const row = (key) => ({
+        key, sig: key,
+        make: () => {
+          const n = p.doc.createElement('article');
+          n.className = 'watch-card';
+          n.textContent = key;
+          n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+          return n;
+        },
+      });
+      glide(root, before.map(row));
+      withMotion(p);
+      const seen = [];
+      Node.prototype.animate = function (frames, opts) {
+        seen.push({ key: this.textContent, frames, opts: opts || {}, ghost: !!this.closest('.results-ghosts') });
+        return { playState: 'running', cancel() {} };
+      };
+      glide(root, after.map(row), () => Object.assign(col, moved));
+      const dx = (s) => Math.abs(parseFloat((/translate\((-?[\d.]+)px/.exec(s.frames[0].transform || '') || [0, 0])[1]));
+      out[name] = {
+        slid: seen.filter((s) => !s.ghost && dx(s) > 100).map((s) => s.key).sort(),
+        left: host.querySelector('.results-ghosts').children.map((g) => g.textContent).sort(),
+        // An arrival waits for the copy fading where it lands.
+        waits: seen.filter((s) => !s.ghost && s.frames[0].opacity === 0).map((s) => [s.key, s.opts.delay > 0]).sort(),
+      };
+    }
+    delete Node.prototype.animate;
+    return out;
+  },
+
+  // A card that slides into the place of one that goes: the copy fading there goes the faster, before
+  // their words meet; one nothing passes over fades at its own pace.
+  async glideOverAFadingCopy() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const col = { a: 0, b: 1, c: 2, z: 4 };
+    const row = (key) => ({
+      key, sig: key,
+      make: () => {
+        const n = p.doc.createElement('article');
+        n.className = 'watch-card';
+        n.textContent = key;
+        n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+        return n;
+      },
+    });
+    glide(root, ['a', 'b', 'c', 'z'].map(row));
+    withMotion(p);
+    const fades = {};
+    Node.prototype.animate = function (frames) {
+      const a = { playState: 'running', playbackRate: 1, cancel() {} };
+      if (frames[1] && frames[1].opacity === 0) fades[this.textContent] = a;
+      return a;
+    };
+    try {
+      glide(root, [row('b'), row('c')], () => Object.assign(col, { b: 0, c: 1 }));
+      return { a: fades.a.playbackRate > 1, z: fades.z.playbackRate > 1 };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // Results dimmed while they wait: a card taken out of them fades from as dim as it shows, never
+  // brighter; what arrives comes as one set, in order, waiting as a whole where any of it must.
+  async glideDimmedAndOneSet() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const col = { a: 0, b: 1 };
+    const row = (key) => ({
+      key, sig: key,
+      make: () => {
+        const n = p.doc.createElement('article');
+        n.className = 'watch-card';
+        n.textContent = key;
+        n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+        return n;
+      },
+    });
+    glide(root, [row('a'), row('b')]);
+    withMotion(p);
+    const look = p.ctx.getComputedStyle;
+    p.ctx.getComputedStyle = (n) => (n === root ? { ...look(n), opacity: '0.5' } : look(n));
+    const seen = [];
+    Node.prototype.animate = function (frames, opts) {
+      seen.push({ key: this.textContent, frames, opts: opts || {} });
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      // b goes from its place; c lands there, d and e where nothing was.
+      Object.assign(col, { c: 1, d: 2, e: 3 });
+      glide(root, [row('a'), row('c'), row('d'), row('e')]);
+      const fade = seen.find((s) => s.key === 'b');
+      const rise = seen.filter((s) => s.frames[0].opacity === 0).map((s) => [s.key, s.opts.delay]);
+      return { from: fade.frames[0].opacity, rise };
+    } finally {
+      delete Node.prototype.animate;
+      p.ctx.getComputedStyle = look;
+    }
+  },
+
+  // A skeleton rises only once the answer it stands for is late, and drawn again before then, as
+  // when the other answer comes, it still waits.
+  async glideLateStaysLate() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const row = { key: 's', make: () => { const n = p.doc.createElement('div'); n.className = 'watch-card watch-card--skel'; return n; }, late: true };
+    withMotion(p);
+    const seen = [];
+    Node.prototype.animate = function (frames, opts) {
+      seen.push({ frames, opts: opts || {} });
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      glide(root, [row]);
+      const first = seen.map((s) => s.opts.delay || 0);
+      glide(root, [row]);
+      return { first, again: seen.length - first.length };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // A card gone and back in the next step, as when two answers land together, stays where it was:
+  // it does not fade out and rise again.
+  async glideGoneAndBack() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const col = { a: 0, g: 1 };
+    const row = (key) => ({
+      key, sig: key,
+      make: () => {
+        const n = p.doc.createElement('article');
+        n.className = 'watch-card';
+        n.textContent = key;
+        n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+        return n;
+      },
+    });
+    glide(root, [row('a'), row('g')]);
+    withMotion(p);
+    const rose = [];
+    Node.prototype.animate = function (frames) {
+      if (/translateY/.test(frames[0].transform || '')) rose.push(this.textContent);
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      glide(root, [row('a')]);
+      glide(root, [row('a'), row('g')]);
+      return { rose, left: root.parentNode.querySelector('.results-ghosts').children.length, shown: root.children.map((n) => n.textContent) };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // A heading whose card arrives with TMDB's answer stands where it is: it does not glide while the card appears in place.
+  async headingStaysWithItsArrivingCard() {
+    const p = await ready(ADMIN, '', null, undefined, { width: 390 });
+    await p.search('mara');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    p.wait(300);
+    await settle();
+    const head = p.doc.querySelector('[data-results-head="tmdb"]');
+    let measured = 0;
+    head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 438, bottom: 458, left: 0, right: 200, width: 200, height: 20 });
+    const slides = [];
+    withMotion(p);
+    Node.prototype.animate = function (frames) {
+      if (/translate\(/.test(frames[0].transform || '')) slides.push(this);
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [] });
+      return { measured: measured > 0, slid: slides.includes(head) };
     } finally {
       delete Node.prototype.animate;
     }
@@ -1142,11 +1757,6 @@ const scenarios = {
       { ...TM, ref: 'tmdb-movie-4', title: 'Staying', in_library: true, library_ref: 'movie-4', keep_id: null, leaving_days: null },
       { ...TM, ref: 'tmdb-movie-3', title: 'Not held', download_state: null },
     ] });
-    out.keeps = p.doc.querySelectorAll('.watch-card').map((c) => [c.querySelector('[data-watch-keep]'), c.querySelector('.watch-badge--leaving')]
-      .map((n) => n && (n.getAttribute('data-watch-keep') || n.textContent)).concat(c.getAttribute('data-keep-id')));
-    // On the category's own page it has the badge, and the Keep of its preview.
-    const own = p.ctx.MMWatch.search.tmdbCard({ ...TM, in_library: true, keep_id: '8', leaving_days: 3 });
-    out.explore = [!!own.querySelector('[data-watch-keep]'), own.querySelector('.watch-badge__short').textContent, own.getAttribute('data-keep-id')];
     out.titles = p.titles('.watch-card');
     out.counts = p.doc.querySelectorAll('.results-group__count').map((c) => c.textContent);
     out.status = p.status.textContent;
@@ -1539,11 +2149,15 @@ const scenarios = {
     out.still = look(p);
     await p.search('mara el');
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara Elm' }] });
+    p.wait(300);
+    await settle();
     out.title = look(p);
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [], people: [] });
     await find(p, 'mara', [MARA], []);
     await p.search('zz');
     await p.answer('/api/watch/search?', { items: [] });
+    p.wait(300);
+    await settle();
     out.nobody = look(p);
     return out;
   },
@@ -2315,7 +2929,7 @@ const scenarios = {
   // Letters on their way to a word are waited for; the word itself is searched for as any other.
   async composition() {
     const step = (p, value, isComposing) => { p.input.value = value; p.input.listeners.input.forEach((fn) => fn({ isComposing })); };
-    const waits = (p) => p.timers.filter((t) => t.on).map((t) => t.ms);
+    const waits = (p) => p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms);
     const p = await ready(ADMIN);
     step(p, 'n', true);
     step(p, '日', true);
@@ -3604,7 +4218,7 @@ scenarios.autoAsk = async () => {
   const asks = () => p.sent('/ask').map((c) => c[2]);
   p.type('feel good pixar'); p.wait(200); await settle();
   p.type('feel good pixar movies'); p.wait(200); await settle();
-  const out = { typing: asks().length, pause: p.timers.filter((t) => t.on).map((t) => t.ms).sort((a, b) => a - b) };
+  const out = { typing: asks().length, pause: p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms).sort((a, b) => a - b) };
   p.wait(700); await settle();
   out.beforeSearch = asks().length;
   await SEARCHED(p);

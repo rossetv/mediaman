@@ -22,13 +22,11 @@ from mediaman.core.format import format_bytes as _format_bytes
 from mediaman.core.time import now_iso, now_utc, parse_iso_strict_utc
 from mediaman.db import get_db
 from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.scheduled_actions import format_expiry, parse_execute_at
-from mediaman.services.scheduled_actions.days_left import days_left
+from mediaman.services.scheduled_actions import format_expiry
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin, resolve_admin_page_session
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER
-from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import (
     KeepRow,
     delete_protections,
@@ -192,14 +190,8 @@ def api_show_seasons(
         show_title = fetch_show_title(conn, show_rating_key) or show_rating_key
 
     now = now_utc()
-    leaving = {
-        p.media_item_id: p
-        for p in reversed(lib.pending_deletions(conn, lib.scanned_library_ids(conn)))
-    }
     seasons = []
     for r in season_rows:
-        pending = leaving.get(r.id)
-        leaves_at = parse_execute_at(pending.execute_at, default=now) if pending else None
         lw = r.last_watched_at
         last_watched = days_ago(lw) or None
 
@@ -210,9 +202,8 @@ def api_show_seasons(
                 "title": r.title,
                 "kept": r.kept,
                 "keep": _keep_reply(r.keep, now),
-                "leaving": {"execute_at": leaves_at.isoformat(), "days": days_left(leaves_at, now)}
-                if leaves_at
-                else None,
+                # Nothing leaves on a date any more.
+                "leaving": None,
                 "file_size": _format_bytes(r.file_size_bytes),
                 "file_size_bytes": r.file_size_bytes,
                 "last_watched": last_watched,

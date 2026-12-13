@@ -3,22 +3,19 @@
 For each configured library the engine:
 
 1. Fetches all items from Plex (via scanner.fetch).
-2. Upserts each item into ``media_items`` (via phases.upsert).
-3. Skips items that are protected (forever or active snooze).
-4. Skips items already awaiting deletion.
-5. Evaluates eligibility via phases.evaluate.
-6. Schedules eligible items: inserts into ``scheduled_actions`` with an
-   HMAC token and marks re-entries where a prior snooze has expired.
-7. Writes an ``audit_log`` entry for every scheduled action.
-8. Sends a newsletter to all active subscribers via Mailgun.
+2. Upserts each item into ``media_items`` (via phases.upsert) and advances
+   its last-watched date.
+3. Lets every key of a kept title have what its keep means.
+4. Notes which titles Radarr/Sonarr gave no date for.
+5. Prunes rows Plex no longer lists, reads people's plays, refreshes the
+   picks and sends the newsletter.
 
-The SQL, Plex I/O, Arr-date caching, and deletion execution each live
-in their own module; this module is orchestration only.
+The scan never schedules or removes a title: that is done by eviction,
+when a disk needs room. The SQL, Plex I/O and Arr-date caching each live in
+their own module; this module is orchestration only.
 
-Import-cycle rule: repository imports nothing from
-fetch / deletions; deletions may import
-repository; fetch may import repository; this
-module orchestrates all three.
+Import-cycle rule: repository imports nothing from fetch; fetch may import
+repository; this module orchestrates both.
 """
 
 # rationale: scan orchestrator — owns the per-library commit boundary so a
@@ -32,8 +29,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable
-from datetime import datetime, timedelta
+from collections.abc import Collection, Iterable
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
@@ -45,22 +42,19 @@ if TYPE_CHECKING:
     from mediaman.services.arr.base import ArrClient
     from mediaman.services.media_meta.plex import PlexClient
 
-from mediaman.core.format import ensure_tz as _ensure_tz
 from mediaman.core.time import now_iso, now_utc
 from mediaman.core.time import parse_iso_utc as _parse_iso_utc
 from mediaman.scanner import repository
 from mediaman.scanner._scan_library import (
     begin_write,
     item_savepoint,
+    note_unread,
     scan_movie_library,
     scan_tv_library,
+    settle_watches,
     with_mediaman_play,
 )
 from mediaman.scanner.arr_dates import ArrDateCache, write_held, write_unreachable
-from mediaman.scanner.deletions import (
-    DeletionExecutor,
-    DeletionResult,
-)
 from mediaman.scanner.fetch import FetchedLibrary, PlexFetcher, PlexItemFetch
 from mediaman.scanner.phases.delete import remove_orphans
 from mediaman.scanner.phases.upsert import upsert_item as _phase_upsert_item
@@ -138,20 +132,7 @@ class ScanEngine:
             lists, scanned or not. A library it lacks is gone from Plex, unless
             it is empty.
         library_titles: Mapping of library_id -> library title (e.g. ``"Anime"``).
-        secret_key: HMAC secret used to sign keep tokens.
-        min_age_days: Minimum days since added before eligibility is assessed.
-        inactivity_days: Days without a watch event before deletion is triggered.
-        grace_days: Days from *now* until the scheduled deletion executes.
-        dry_run: When True, the scan continues to upsert media-item rows so
-            the library catalogue stays current, but **no deletion-state
-            changes are written**: ``schedule_deletion`` is skipped, orphan
-            removal is skipped, the newsletter is not sent, recommendations
-            are not refreshed, and the on-disk rm + ``cleanup_expired_snoozes``
-            in the deletion executor are also skipped. Use this for
-            "what would happen" previews. Defaults to False.
-        unreadable_limits: The ids of the libraries whose disk limit cannot be read.
-            Nothing is scheduled or deleted of them, even where *library_ids* has them
-            read, nor deleted that may be theirs.
+        secret_key: Application secret, for decrypting what the follow-ups read.
     """
 
     def __init__(
@@ -163,14 +144,9 @@ class ScanEngine:
         library_types: dict[str, str],
         library_titles: dict[str, str] | None = None,
         secret_key: str,
-        min_age_days: int = 30,
-        inactivity_days: int = 30,
-        grace_days: int = 14,
-        dry_run: bool = False,
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
         unusable_arrs: Collection[str] = (),
-        unreadable_limits: Collection[str] = (),
     ) -> None:
         self._conn = conn
         self._plex = plex_client
@@ -180,23 +156,16 @@ class ScanEngine:
             lib_id: title.lower() for lib_id, title in (library_titles or {}).items()
         }
         self._secret_key = secret_key
-        self._min_age_days = min_age_days
-        self._inactivity_days = inactivity_days
-        self._grace_days = grace_days
-        self._dry_run = dry_run
-        self._sonarr = sonarr_client
-        self._radarr = radarr_client
-        self._unreadable_limits = unreadable_limits
         # When the current run began, before it listed anything in Plex.
         self._started_at: str | None = None
         # The keys Plex lists in the current run, as far as it has been read.
         self._listed_keys: set[str] = set()
-        # The path and season of each key whose history the current scan could not fetch.
-        self._skipped_places: set[tuple[object, object]] = set()
         # Why each library the current scan could not read from Plex was left out of it.
         self._left_out: dict[str, str] = {}
         # The title of each key held for want of its own date, by Radarr or Sonarr.
         self._held: dict[str, dict[str, str]] = {"Radarr": {}, "Sonarr": {}}
+        # The path and season of each title whose watch history the current run could not read.
+        self._unread_places: set[tuple[object, object]] = set()
 
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
@@ -208,22 +177,13 @@ class ScanEngine:
             sonarr_client=sonarr_client,
             unusable=unusable_arrs,
         )
-        self._deletions = DeletionExecutor(
-            conn=conn,
-            dry_run=dry_run,
-            cleanup_snoozes=not dry_run,
-            inactivity_days=inactivity_days,
-            sonarr_client=sonarr_client,
-            radarr_client=radarr_client,
-            unusable_arrs=unusable_arrs,
-        )
 
     def sync_library(self) -> dict[str, int]:
-        """Sync media items from Plex without evaluating for deletion.
+        """Sync media items from Plex without the weekly scan's follow-ups.
 
         A lightweight alternative to run_scan that only fetches
         current library state from Plex and updates the ``media_items``
-        table. No eligibility checks, no deletions, no newsletter.
+        table. No newsletter, no picks.
 
         Also removes orphaned entries whose ``plex_rating_key`` no longer
         exists in Plex (e.g. after a delete-and-redownload cycle where
@@ -241,11 +201,13 @@ class ScanEngine:
         """
         self._started_at = now_iso()
         self._listed_keys = set()
+        self._unread_places = set()
         summary = {"synced": 0, "errors": 0, "removed": 0}
         try:
             per_lib_fetches = self._sync_phase_fetch(summary)
             self._arr_cache.ensure_loaded()
             self._sync_phase_write(per_lib_fetches, summary)
+            self._record_unread_history()
         except BaseException:
             self._roll_back_failed_run()
             raise
@@ -295,13 +257,18 @@ class ScanEngine:
         for lib_id in self._library_ids:
             if self._unreadable(lib_id) is not None:
                 summary["errors"] += 1
+                self._unread_library(lib_id)
                 continue
             try:
-                per_lib_fetches[lib_id] = self._fetcher.fetch_library_items(lib_id)
+                fetched = self._fetcher.fetch_library_items(lib_id)
             except (*_FETCH_ERRORS, sqlite3.Error):
                 # skip-one-bad-library — a fetch failure must not abort other libraries
                 logger.exception("Library sync failed for library %s", lib_id)
                 summary["errors"] += 1
+                self._unread_library(lib_id)
+                continue
+            per_lib_fetches[lib_id] = fetched
+            note_unread(self, fetched)
         return per_lib_fetches
 
     def _sync_phase_write(
@@ -359,15 +326,13 @@ class ScanEngine:
             self._conn.commit()
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
-        # A sync's engine is always a dry run, so the person's own setting decides.
-        self._settle_keeps(dry_run=repository.read_setting(self._conn, "dry_run") == "true")
+        self._settle_keeps()
 
-    def _settle_keeps(self, *, dry_run: bool) -> None:
+    def _settle_keeps(self) -> None:
         """Let every key of a kept title have what its keep means, now that all are stored."""
         begin_write(self._conn)
         repository.carry_film_keeps(self._conn)
-        if not dry_run:
-            repository.cancel_deletions_kept_under_another_key(self._conn)
+        repository.cancel_deletions_kept_under_another_key(self._conn)
         self._conn.commit()
 
     def _upsert_item_isolated(self, f: PlexItemFetch) -> bool:
@@ -395,53 +360,43 @@ class ScanEngine:
             Dict with the following integer keys:
 
             - ``scanned``: total items examined across all libraries.
-            - ``scheduled``: items newly scheduled for deletion this run.
-            - ``skipped``: items skipped (protected, already scheduled, or ineligible).
             - ``errors``: items that raised an unexpected exception during processing,
               and libraries Plex failed to answer for.
             - ``removed``: orphaned DB rows whose Plex rating key no longer exists.
-            - ``deleted``: items whose grace period elapsed and were deleted from disk.
-            - ``reclaimed_bytes``: total bytes freed by deletions this run.
             - ``left_out``: why each library Plex was not read for was left out, by its id.
         """
         self._started_at = now_iso()
         self._listed_keys = set()
-        self._skipped_places = set()
         self._left_out = {}
         self._held = {"Radarr": {}, "Sonarr": {}}
-        for lib_id in self._unreadable_limits:
-            self._skip_places(lib_id)
+        self._unread_places = set()
         summary = {
             "scanned": 0,
-            "scheduled": 0,
-            "skipped": 0,
             "errors": 0,
             "removed": 0,
         }
+        from mediaman.services.eviction.run import PASS_LOCK
+
+        # The scan stores and prunes titles: it waits for an eviction pass, and none begins
+        # until it is done; the follow-ups after it leave the library alone.
         try:
-            try:
-                # Radarr/Sonarr reads happen here, never inside a write transaction.
-                self._arr_cache.ensure_loaded()
-                seen_by_lib = self._scan_all_libraries(summary)
-                self._cleanup_orphans_per_library(seen_by_lib, summary)
-            except BaseException:
-                self._roll_back_failed_run()
-                raise
-            # Not rolled back: a deletion may have removed files whose record is
-            # still open, and recovery books it from that record.
-            self._record_deletion_outcome(summary)
+            with PASS_LOCK:
+                try:
+                    # Radarr/Sonarr reads happen here, never inside a write transaction.
+                    self._arr_cache.ensure_loaded()
+                    seen_by_lib = self._scan_all_libraries(summary)
+                    self._cleanup_orphans_per_library(seen_by_lib, summary)
+                except BaseException:
+                    self._roll_back_failed_run()
+                    raise
         finally:
             # Libraries committed before a failure are already in the DB.
             watch_catalog.clear_library_index()
         self._run_post_scan_followups()
         return {
             "scanned": summary["scanned"],
-            "scheduled": summary["scheduled"],
-            "skipped": summary["skipped"],
             "errors": summary["errors"],
             "removed": summary["removed"],
-            "deleted": summary["deleted"],
-            "reclaimed_bytes": summary["reclaimed_bytes"],
             "left_out": self._left_out,
         }
 
@@ -451,11 +406,10 @@ class ScanEngine:
         Each library commits separately (per-library commit boundary) so
         a SIGKILL mid-scan can only roll back the in-flight library, not
         every successful upsert from earlier libraries. All are stored
-        before any is evaluated, so an item is judged by the watches of
-        its title in every library. One Plex does not list, that is of
-        a type the scanner does not support, or that Plex fails to answer
-        for is left out: nothing of it is pruned, scheduled or deleted in
-        this run, nor anything scheduled that shares a place with it.
+        before the last watch of each is settled, so an item has the
+        watches of its title in every library. One Plex does not list, that
+        is of a type the scanner does not support, or that Plex fails to
+        answer for is left out: nothing of it is pruned in this run.
         """
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
@@ -467,7 +421,7 @@ class ScanEngine:
         )
         self._conn.commit()
         seen_by_lib: dict[str, set[str]] = {}
-        evaluations: list[Callable[[], None]] = []
+        stored: list[PlexItemFetch] = []
         for lib_id in self._library_ids:
             if (reason := self._unreadable(lib_id)) is not None:
                 self._leave_out(lib_id, reason, summary)
@@ -477,7 +431,7 @@ class ScanEngine:
             seen: set[str] = set()
             scan_library = scan_tv_library if lib_type == "show" else scan_movie_library
             try:
-                evaluate = scan_library(self, lib_id, summary, seen)
+                stored_here = scan_library(self, lib_id, summary, seen)
             except _FETCH_ERRORS:
                 # skip-one-bad-library — a fetch failure must not abort other libraries
                 logger.exception("Scan left out library %s: Plex failed to answer for it", lib_id)
@@ -485,28 +439,39 @@ class ScanEngine:
                 self._leave_out(lib_id, "Plex failed to answer for it", summary)
                 continue
             seen_by_lib[lib_id] = seen
-            if lib_id not in self._unreadable_limits:
-                evaluations.append(evaluate)
+            stored += stored_here
             self._conn.commit()
-        self._settle_keeps(dry_run=self._dry_run)
-        for evaluate in evaluations:
-            evaluate()
-            self._conn.commit()
+        self._settle_keeps()
+        settle_watches(self, stored, summary)
+        self._conn.commit()
         self._record_held()
+        self._record_unread_history()
         return seen_by_lib
 
     def _record_held(self) -> None:
-        """Log the films held for want of a dated file, and record every held key."""
+        """Log the films held from eviction for want of a dated file, and record every held key."""
         films = self._held["Radarr"]
         if films:
             logger.info(
-                "%d film(s) held from deletion, Radarr lists no dated file for them: %s",
+                "%d film(s) held from eviction, Radarr lists no dated file for them: %s",
                 len(films),
                 ", ".join(sorted(films.values())),
             )
         begin_write(self._conn)
         write_held(self._conn, {service: list(keys) for service, keys in self._held.items()})
         self._conn.commit()
+
+    def _record_unread_history(self) -> None:
+        """Record where the titles are whose last watch this run could not read; eviction waits."""
+        begin_write(self._conn)
+        repository.write_history_unread(self._conn, self._unread_places)
+        self._conn.commit()
+
+    def _unread_library(self, lib_id: str) -> None:
+        """Note every stored title of library *lib_id* as one whose last watch is not known."""
+        if lib_id.isdecimal():
+            ids = repository.fetch_ids_in_libraries(self._conn, [int(lib_id)])
+            self._unread_places.update(repository.fetch_places(self._conn, ids))
 
     def _unreadable(self, lib_id: str) -> str | None:
         """Return why library *lib_id* cannot be read whatever Plex answers, or None."""
@@ -532,12 +497,7 @@ class ScanEngine:
         """Note that nobody knows what library *lib_id* holds now, nor who watched it."""
         summary["errors"] += 1
         self._left_out[lib_id] = reason
-        self._skip_places(lib_id)
-
-    def _skip_places(self, lib_id: str) -> None:
-        if lib_id.isdecimal():
-            ids = repository.fetch_ids_in_libraries(self._conn, [int(lib_id)])
-            self._skipped_places.update(repository.fetch_places(self._conn, ids))
+        self._unread_library(lib_id)
 
     def _cleanup_orphans_per_library(
         self, seen_by_lib: dict[str, set[str]], summary: dict[str, int]
@@ -545,12 +505,8 @@ class ScanEngine:
         """Remove orphan ``media_items`` rows for each library independently.
 
         Each library is evaluated alone so a single library's empty
-        result cannot wipe items belonging to another library. Skipped
-        entirely in dry-run mode.
+        result cannot wipe items belonging to another library.
         """
-        if self._dry_run:
-            logger.info("engine.run_scan.dry_run skipping orphan removal")
-            return
         for lib_id, seen in seen_by_lib.items():
             try:
                 lib_set = _coerce_lib_ids([lib_id])
@@ -568,11 +524,6 @@ class ScanEngine:
         repository.restore_progress(self._conn)
         self._conn.commit()
 
-    def _record_deletion_outcome(self, summary: dict[str, int]) -> None:
-        deletion_result = self.execute_deletions()
-        summary["deleted"] = deletion_result["deleted"]
-        summary["reclaimed_bytes"] = deletion_result["reclaimed_bytes"]
-
     def _run_post_scan_followups(self) -> None:
         """Read people's Plex plays, refresh AI recommendations and send the newsletter.
 
@@ -582,16 +533,12 @@ class ScanEngine:
         tables that _refresh_recommendations and _refresh_people, which
         needs the plays _read_plays brings, rewrite. A failure of any step
         is logged and the next one still runs: none may abort a successful
-        scan. Dry-run mode only reads the plays: that also drops those of
-        libraries no longer read, whatever else is switched off.
+        scan.
         """
         try:
             _read_plays(self._conn, self._secret_key)
         except Exception:  # rationale: what Plex holds for a person must not cost a scan
             logger.exception("Reading Plex plays failed — scan results unaffected")
-        if self._dry_run:
-            logger.info("engine.run_scan.dry_run skipping newsletter + recommendations refresh")
-            return
         try:
             _prune_old_picks(self._conn)
         except sqlite3.Error:
@@ -608,11 +555,7 @@ class ScanEngine:
             except Exception:  # rationale: what a model answers must never cost a scan
                 logger.exception("Own picks failed — scan results unaffected")
         try:
-            _send_newsletter(
-                conn=self._conn,
-                secret_key=self._secret_key,
-                dry_run=self._dry_run,
-            )
+            _send_newsletter(conn=self._conn, secret_key=self._secret_key)
         except (
             PlexApiException,
             requests.RequestException,
@@ -622,52 +565,8 @@ class ScanEngine:
             ValueError,
         ):
             # A half-configured Mailgun raises NewsletterConfigError or ValueError;
-            # neither may fail a scan whose deletions already ran.
+            # neither may fail a scan whose library is already stored.
             logger.exception("Newsletter sending failed — scan results unaffected")
-
-    def execute_deletions(self) -> DeletionResult:
-        """Execute pending deletions where the grace period has passed.
-
-        Delegates to DeletionExecutor. The items of a library this run could not
-        read wait: one of them may no longer be what Plex lists. So does one that
-        may be one of a library Plex does not list or whose disk limit cannot be read, or that has a file a keep or a
-        late watch of a title removed from the library holds. And one whose Radarr/Sonarr
-        date this scan could not read.
-        """
-        gone = (
-            fetch_gone_library_ids(self._conn, self._library_types) if self._library_types else ()
-        )
-        return self._deletions.execute(
-            unread_libraries=self._left_out,
-            gone_libraries=gone,
-            unreadable_limits=self._unreadable_limits,
-            arr_dates=self._arr_cache,
-        )
-
-    def _resolve_added_at(self, item: dict[str, object]) -> datetime:
-        """Return the best available 'added' datetime for a media item.
-
-        Takes the Arr download date (looked up by file path) when it is
-        later than Plex's ``added_at``: an upgraded or re-imported file
-        landed after Plex first listed it. Never an earlier one, which
-        would bring a deletion forward. Falls back to Plex's
-        ``added_at`` when no Arr record exists, and to now when Plex
-        gives none either. Plex's ``updated_at`` is never used: it tracks
-        the last metadata refresh, which every subtitle or poster fetch
-        resets.
-        """
-        file_path = item.get("file_path") or ""
-        if not isinstance(file_path, str):
-            file_path = ""
-        plex_added = item.get("added_at")
-        if plex_added is not None and not isinstance(plex_added, datetime):
-            plex_added = None
-        # The cache keeps only dates that parse, so a date it gives is never dropped here.
-        arr_added = _parse_iso_utc(self._arr_cache.get(file_path, plain=plex_added is None))
-        if arr_added is not None:
-            return arr_added if plex_added is None else max(arr_added, _ensure_tz(plex_added))
-        # As upsert_media_item stores it: a missing ``added_at`` is now, and ages in.
-        return _ensure_tz(plex_added)
 
     def _remove_items_of_gone_libraries(self) -> int:
         """Record when each library Plex does not list was first found gone, and prune those.

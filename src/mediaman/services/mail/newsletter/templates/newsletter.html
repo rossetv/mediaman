@@ -1,40 +1,38 @@
 {%- import "_mail_base.html" as m -%}
-{#- A unit hands over to the next once its rounded value would read 1024
-    (1023.96 GB is "1.0 TB", not "1024.0 GB"). -#}
-{%- macro by(b) -%}
-  {%- if not b -%}0 B
-  {%- elif b >= 1073741824 * 1023.95 -%}{{ "%.1f"|format(b / 1099511627776) }} TB
-  {%- elif b >= 1048576 * 1023.5 -%}{{ "%.1f"|format(b / 1073741824) }} GB
-  {%- elif b >= 1024 * 1023.5 -%}{{ "%.0f"|format(b / 1048576) }} MB
-  {%- elif b >= 1024 -%}{{ "%.0f"|format(b / 1024) }} KB
-  {%- else -%}{{ b }} B
-  {%- endif -%}
-{%- endmacro -%}
-{%- macro added(n) -%}{% if n <= 0 %}added today{% else %}added {{ n }} day{{ "s" if n != 1 else "" }} ago{% endif %}{%- endmacro -%}
-{%- macro left(n) -%}{% if n<0 %}Leaving any day{% elif n==0 %}Leaving today{% elif n==1 %}Leaving tomorrow{% else %}Leaving in {{ n }} days{% endif %}{%- endmacro -%}
-{#- Each section after the first opens under a line. -#}
+{#- The weekly email, rethought. The macros below are mediaman's own, from newsletter.html: the
+    section head, a pick's card and grid, a row with its action, the "more" line. What is new is
+    which sections there are, their order and their words. -#}
+{#- Rules the base does not have yet, written as it writes its own, so that they would move into
+    _mail_base.html as they are: a row with a small poster keeps the gap the big cards have on a
+    phone, and the storage bar's two blues dim in a dark mail rather than glow. -#}
+{%- set own -%}
+<style>
+@media (max-width:520px){
+.pa{display:none !important}.pm{display:block !important;max-height:none !important;overflow:visible !important;padding-top:12px !important}.pc{padding-bottom:28px !important}
+.sm .lead{width:48px !important}.sm .txt,.sm .act{padding-left:64px !important}.sm .when{padding:0 !important}.cu .txt{padding-bottom:4px !important}
+}
+</style>
+<style>
+@media (prefers-color-scheme:dark){
+.sty{background:#2997ff !important}.rec{background-color:#1f5288 !important}.fre{background:transparent !important;border-color:#636366 !important}
+}
+</style>
+{%- endset -%}
+{%- set endhead -%}</head>{%- endset -%}
 {%- set ns = namespace(opened=false) -%}
 {%- macro sec(title,sub="") -%}
 <tr><td class="pad" style="padding:{{ '4px' if ns.opened else '32px' }} 32px 20px;{{ m.ff }}"><div class="hair" style="{% if ns.opened %}border-top:1px solid #e3e3e8;padding-top:32px{% endif %}"><div class="t1" style="font-size:22px;font-weight:700;letter-spacing:-.4px;line-height:28px;color:#1d1d1f">{{ title }}</div>{% if sub %}<div class="t2" style="margin-top:4px;font-size:15px;line-height:21px;color:#5f5f66">{{ sub }}</div>{% endif %}</div></td></tr>
 {%- set ns.opened = true -%}
 {%- endmacro -%}
-{#- Where a pick stands, when it is no longer one to download: a dot of its colour and its name. -#}
 {%- macro state(label,dot) -%}<table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="t2" style="padding:12px 0;color:#5f5f66;font-size:13px;font-weight:600;line-height:20px;white-space:nowrap;{{ m.ff }}"><span aria-hidden="true" style="display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:4px;background:{{ dot }};vertical-align:1px"></span>{{ label }}</td></tr></table>{%- endmacro -%}
-{#- Where a pick stands, or its button. -#}
-{%- macro action(i) -%}{% if i.download_state=="in_library" %}{{ state("In the library","#30d158") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","#2997ff") }}{% elif i.download_state=="queued" %}{{ state("On its way","#ff9f0a") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","#ff453a") }}{% elif i.download_url %}{{ m.pill(i.download_url,"Download",i.title) }}{% endif %}{%- endmacro -%}
-{#- A section of one pick: the card spans the row, its poster beside its words and button. -#}
+{%- macro action(i) -%}{% if i.watch_url %}{{ m.pill(i.watch_url,"Watch",i.title) }}{% elif i.download_state=="in_library" %}{{ state("In the library","#30d158") }}{% elif i.download_state=="downloading" %}{{ state("Downloading","#2997ff") }}{% elif i.download_state=="queued" %}{{ state("Queued","#ff9f0a") }}{% elif i.download_state=="needs_attention" %}{{ state("Needs attention","#ff453a") }}{% elif i.download_url %}{{ m.pill(i.download_url,"Download",i.title) }}{% endif %}{%- endmacro -%}
 {%- macro lone_pick(i) -%}
 <tr><td class="pk" style="padding:0 24px 4px"><table role="presentation" class="picks" width="100%" cellpadding="0" cellspacing="0"><tbody class="pb"><tr class="row"><td class="cell pc" style="padding:0 8px 32px;font-size:13px;{{ m.wrap }}{{ m.ff }}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr valign="top"><td class="lp" width="168" style="width:168px">{{ m.pic(i.poster_url,i.title,168,252,8,true) }}</td><td class="lt" style="padding-left:20px"><div class="t1" style="font-size:17px;font-weight:600;line-height:22px;color:#1d1d1f">{{ i.title }}</div>
-<div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★ {{ i.rating }}{% endif %}</div>
+<div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★&nbsp;{{ i.rating }}{% endif %}</div>
 {% if i.reason %}<div class="t2" style="margin-top:6px;line-height:18px;color:#5f5f66">{{ i.reason }}</div>{% endif %}
 <div style="padding-top:12px">{{ action(i) }}</div></td></tr></table></td></tr></tbody></table></td></tr>
 {%- endmacro -%}
-{#- Three cards to a row over a row of their buttons, so that every button of the row sits on one
-    line however long a card's words; a short last row keeps to the left, as the app's rows do.
-    "order" places each cell on a phone, each card above its button, and is nothing in a table. -#}
-{%- macro picks(title,sub,items) -%}
-{{ sec(title,sub) }}
-{%- if items|length == 1 %}{{ lone_pick(items[0]) }}{% else %}
+{%- macro grid(items) -%}
 <tr><td class="pk" style="padding:0 24px 4px"><table role="presentation" class="picks" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><colgroup>{% for _ in range(3) %}<col width="33.33%">{% endfor %}</colgroup><tbody class="pb">
 {%- for row in items|batch(3) %}{% set first = loop.index0 * 3 %}{% set side = 3 - row|length %}
 {%- for part in ("card","act") %}<tr class="row"{% if part == "card" %} valign="top"{% endif %}>
@@ -42,101 +40,89 @@
 {%- if part == "card" %}padding:0 8px;font-size:13px;{{ m.wrap }}{{ m.ff }}">
 <div class="pp">{{ m.pic(i.poster_url,i.title,168,252,8,true) }}</div>
 <div class="pt" style="padding-top:12px"><div class="t1" style="font-size:15px;font-weight:600;line-height:20px;color:#1d1d1f">{{ i.title }}</div>
-<div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★ {{ i.rating }}{% endif %}</div>
-{% if i.reason %}<div class="t2" style="margin-top:6px;line-height:18px;color:#5f5f66">{{ i.reason }}</div>{% endif %}</div>
+<div class="t2" style="margin-top:2px;line-height:18px;color:#5f5f66">{{ "Movie" if i.media_type=="movie" else "TV" }}{% if i.rating %} · ★&nbsp;{{ i.rating }}{% endif %}</div>
+{% if i.reason %}<div class="t2" style="margin-top:6px;line-height:18px;color:#5f5f66">{{ i.reason }}</div>{% endif %}
+{#- On a phone the action sits under the words, beside the poster: this copy shows there, the
+    cell below on a wider screen. -#}
+<div class="pm" style="display:none;max-height:0;overflow:hidden;mso-hide:all">{{ action(i) }}</div></div>
 {%- else %}padding:10px 8px 32px">
 {{ action(i) }}{% endif %}</td>
 {%- endfor %}{% if side %}<td class="gap" colspan="{{ side }}"></td>{% endif %}</tr>{% endfor %}{% endfor %}
 </tbody></table></td></tr>
-{%- endif %}
 {%- endmacro -%}
-{%- macro rowitem(poster,title,lines,act,pw=64,ph=96) -%}
-<tr><td class="pad" style="padding:0 32px"><table role="presentation" class="item" width="100%" cellpadding="0" cellspacing="0"><tbody class="ib"><tr class="r" valign="top">
-<td class="lead" width="{{ pw }}" style="padding:0 0 20px">{{ m.pic(poster,title,pw,ph,6) }}</td>
+{#- A title in a list: its poster, its name over its line, its action at the right (on a phone,
+    under its words). A small poster (48 wide) keeps a 16px gap on a phone too. -#}
+{%- macro rowitem(poster,title,lines,act,pw=64,ph=96,cls="") -%}
+<tr><td class="pad" style="padding:0 32px"><table role="presentation" class="item{% if pw < 64 %} sm{% endif %}{% if cls %} {{ cls }}{% endif %}" width="100%" cellpadding="0" cellspacing="0"><tbody class="ib"><tr class="r" valign="top">
+<td class="lead" width="{{ pw }}" style="padding:0 0 20px">{% if cls == "ev" %}{{ m.pic(poster,title,pw,ph,6)|replace('display:block;width:100%', 'display:block;filter:grayscale(1);opacity:.6;width:100%') }}{% else %}{{ m.pic(poster,title,pw,ph,6) }}{% endif %}</td>
 <td class="txt{% if not act %} lone{% endif %}" style="padding:{{ '2px' if ph > 80 else '0' }} 16px 20px;font-size:13px;line-height:18px;{{ m.ff }}"><div class="t1" style="font-size:16px;font-weight:600;line-height:22px;color:#1d1d1f;{{ m.wrap }}">{{ title }}</div>{{ lines }}</td>
 {%- if act %}<td class="act" align="right" valign="middle" style="padding:0 0 20px">{{ act }}</td>{% endif %}
 </tr></tbody></table></td></tr>
 {%- endmacro -%}
-{#- With no site address, the line with no link: a path alone leads nowhere. -#}
 {%- macro more(line,path="") -%}
 <tr><td class="pad" style="padding:0 32px 24px;font-size:15px;line-height:20px;{{ m.ff }}">{% if path and dashboard_url %}<a class="link" href="{{ dashboard_url }}{{ path }}" style="display:inline-block;padding:12px 0;color:#0060c7;font-weight:600;text-decoration:none">{{ line }}</a>{% else %}<span class="t2" style="color:#5f5f66">{{ line }}</span>{% endif %}</td></tr>
 {%- endmacro -%}
-{{ m.head("Mediaman weekly report") }}
+{#- One part of the storage bar, and its swatch in the key: the same colour and class. -#}
+{#- As on every bar in the app: solid stays, hatched is reclaimable (a client that cannot draw
+    the stripes shows its pale blue), and free is only an outline. -#}
+{%- macro part_style(cls) -%}{% if cls == "rec" %}background-image:repeating-linear-gradient(-45deg,#0071e3 0,#0071e3 1.5px,transparent 1.5px,transparent 4px);{% elif cls == "fre" %}box-sizing:border-box;border:1.5px solid #aeaeb2;{% endif %}{%- endmacro -%}
+{%- macro swatch(name,colour,cls) -%}<td style="padding:0 14px 0 0;white-space:nowrap;{{ m.ff }}"><span class="{{ cls }}" aria-hidden="true" style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:{{ colour }};{{ part_style(cls) }}vertical-align:0"></span>{{ name }}</td>{%- endmacro -%}
+{{ m.head("This week on mediaman")|replace(endhead, own ~ endhead) }}
 <body class="bg" style="margin:0;padding:0;background:#f2f2f4">
-{%- set short=short_items|default([]) %}{%- set unlisted=unlisted_leaving|default(0) %}{%- set unlisted_deleted=unlisted_gone|default(0) %}
-{%- set n=scheduled_items|length + short|length + unlisted %}
-{{ m.pre((n ~ (" title is" if n==1 else " titles are") ~ " leaving. Keep what you want to stay." if n else "New picks for the week.")) }}
+{{ m.pre(preheader) }}
 <table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
 {{ m.brand(report_date,base_url) }}
-{%- if dry_run %}<tr><td class="pad" style="padding:0 0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="warn" align="center" bgcolor="#fff2d6" style="background:#fff2d6;border-radius:12px;padding:12px 20px;color:#7a4b00;font-size:14px;font-weight:600;line-height:20px;{{ m.ff }}">A trial run: nothing will really be deleted.</td></tr></table></td></tr>{% endif %}
+{%- if trial %}<tr><td class="pad" style="padding:0 0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="warn" align="center" bgcolor="#fff2d6" style="background:#fff2d6;border-radius:12px;padding:12px 20px;color:#7a4b00;font-size:14px;font-weight:600;line-height:20px;{{ m.ff }}">{% if evicted_items %}A trial run now: nothing more is evicted while it lasts.{% else %}A trial run: nothing was really evicted this week.{% endif %}</td></tr></table></td></tr>{% endif %}
 <tr><td class="card" bgcolor="#ffffff" style="background:#ffffff;border-radius:18px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed">
-{%- if n %}
-{{ sec("Leaving soon","Press Keep on anything you want to stay. The rest is deleted when its time is up.") }}
-{%- for i in scheduled_items %}
-{%- set lines %}<div class="bad" style="margin-top:2px;font-size:14px;font-weight:600;line-height:20px;color:#b3261e">{{ left(i.days_left) }}</div><div class="t2" style="margin-top:4px;color:#5f5f66">{{ i.type_label }} · {{ by(i.file_size_bytes) }}<br>{% if i.last_watched_info %}{{ i.last_watched_info }}{% else %}Never&nbsp;watched{% endif %}{% if i.added_days_ago is not none %} · <span style="white-space:nowrap">{{ added(i.added_days_ago) }}</span>{% endif %}</div>{% if i.is_reentry %}<div class="t2" style="margin-top:6px;color:#5f5f66">It was kept before, and that time is up.</div>{% endif %}{% endset %}
-{%- set act %}{% if i.keep_url %}{{ m.pill(i.keep_url,"Keep") }}{% endif %}{% endset %}
-{{ rowitem(i.poster_url,i.title,lines,act) }}
+{%- set tr=this_week_items|selectattr("category","equalto","trending")|list %}{%- set picked=this_week_items|selectattr("category","equalto","personal")|list %}
+{%- if new_items %}
+{{ sec("New this week","Ready to watch now.") }}
+{{ grid(new_items) }}
+{%- if more_new %}{{ more("and " ~ more_new ~ " more new titles in mediaman", "/all/recent") }}{% endif %}
+{%- endif %}
+{%- if picked %}{{ sec("Picked for you","AI picks, from what you watched.") }}{{ grid(picked) }}{% endif %}
+{%- if tr %}{{ sec("Worth a look this week","AI picks, the same for everyone.") }}{{ grid(tr) }}{% endif %}
+{%- if unlisted_picks %}{{ more("and " ~ unlisted_picks ~ " more pick" ~ ("" if unlisted_picks == 1 else "s") ~ " in mediaman", "/all/recommended") }}{% endif %}
+{%- if coming_items %}
+{{ sec("Coming up","Each one downloads by itself when it is out.") }}
+{%- for i in coming_items %}
+{%- set lines %}<div class="t2" style="margin-top:4px;color:#5f5f66">{{ i.line }}</div>{% endset %}
+{%- set act %}<table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="t1 when" style="padding:12px 0;color:#1d1d1f;font-size:14px;font-weight:600;line-height:20px;white-space:nowrap;{{ m.ff }}">{{ i.when }}</td></tr></table>{% endset %}
+{{ rowitem(i.poster_url,i.title,lines,act,48,72,"cu") }}
 {%- endfor %}
-{%- if short %}
-<tr><td class="pad t1" style="padding:0 32px 24px;font-size:15px;line-height:20px;color:#1d1d1f;{{ m.wrap }}{{ m.ff }}">
-{%- for i in short %}<div style="margin-top:14px">{{ i.title }}{% if " · " in i.type_label %} · {{ i.type_label.split(" · ")[1] }}{% endif %}{% if i.is_reentry %} · kept before, that time is up{% endif %}<br><span class="bad" style="color:#b3261e">{{ left(i.days_left) }}</span>{% if i.keep_url %} · <a class="link" href="{{ i.keep_url }}" style="display:inline-block;padding:12px 8px;margin:-12px 0;color:#0060c7;font-weight:600;text-decoration:none">Keep</a>{% endif %}</div>{% endfor -%}
-</td></tr>
 {%- endif %}
-{%- if unlisted %}
-{{ more("and " ~ unlisted ~ " more in mediaman", "/all/leaving") }}
-{%- endif %}
-{%- endif %}
-{%- set tr=this_week_items|selectattr("category","equalto","trending")|list %}{%- set pe=this_week_items|selectattr("category","equalto","personal")|list %}
-{%- if pe %}{{ picks("Picked for you","AI picks, from what you watched.",pe) }}{% endif %}
-{%- if tr %}{{ picks("Worth a look this week","AI picks, the same for everyone.",tr) }}{% endif %}
-{%- if unlisted_picks %}
-{%- set s = "" if unlisted_picks == 1 else "s" %}
-{{ more("and " ~ unlisted_picks ~ " more pick" ~ s ~ " in mediaman" if this_week_items else unlisted_picks ~ " pick" ~ s ~ " for the week, in mediaman", "/all/recommended") }}
-{%- endif %}
-{%- if deleted_items or unlisted_deleted %}
-{{ sec("Gone since the last mail") }}
-{%- for i in deleted_items %}
-{%- set lines %}<div class="t2" style="margin-top:4px;color:#5f5f66">{% if i.season_number is number %}{{ "Specials" if i.season_number==0 else "Season " ~ i.season_number }} · {% endif %}{% if i.deleted_date %}deleted {{ i.deleted_date }} · {% endif %}{{ by(i.file_size_bytes) }}</div>{% endset %}
-{%- set act %}{% if i.redownload_url %}{{ m.pill(i.redownload_url,"Download again") }}{% endif %}{% endset %}
-{{ rowitem(i.poster_url,i.title,lines,act,48,72) }}
+{#- Only what mediaman itself evicted to make room. A title an admin deleted by hand is not
+    evicted and is not listed. -#}
+{%- if evicted_items %}
+{%- set evsub %}These were evicted to make room.<br>One press downloads any of them again.{% endset %}
+{{ sec("Evicted this week",evsub) }}
+{%- for i in evicted_items %}
+{#- A grey dot, as a pick's state has its coloured one ("In the library" is green): this one is
+    not on the server now. -#}
+{%- set lines %}<div class="t2" style="margin-top:4px;color:#5f5f66"><span aria-hidden="true" style="display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:4px;background:#8e8e93;vertical-align:0"></span>{{ i.kind }} · <span style="white-space:nowrap">evicted {{ i.evicted_on }}</span></div>{% endset %}
+{%- set act %}{% if i.redownload_url %}{{ m.pill(i.redownload_url,"Download again",i.title) }}{% endif %}{% endset %}
+{#- Evicted is drained, as in the app: its poster without colour. -#}
+{{ rowitem(i.poster_url,i.title,lines,act,48,72,"ev") }}
 {%- endfor %}
-{%- if unlisted_deleted %}
-{#- With no link: a viewer is not shown deleted titles. #}
-{{ more(("and " ~ unlisted_deleted ~ " more " if deleted_items else unlisted_deleted ~ (" title " if unlisted_deleted == 1 else " titles ")) ~ ("was" if unlisted_deleted == 1 else "were") ~ " deleted.") }}
+{%- if unlisted_evicted %}{{ more("and " ~ unlisted_evicted ~ " more evicted title" ~ ("" if unlisted_evicted == 1 else "s") ~ " in mediaman", "/all/library?type=evicted") }}{% endif %}
 {%- endif %}
-{%- endif %}
-{#- The app's storage bar: a part for each library in its colour, then what else is used, then
-    what is free, each named below with its size. With the disk unreadable there is nothing but
-    the titles' own sizes. A part too thin to see is drawn at the least width, taken from the widest. -#}
-{%- set sizes = [storage.by_type.movie or 0, storage.by_type.show or 0, storage.by_type.anime or 0] %}
-{%- set readable = storage.free_bytes or sizes|sum != storage.total_bytes %}
-{#- Titles can add up to more than the disk says is used: their parts share what is. -#}
-{%- set scale = [storage.used_bytes / sizes|sum, 1]|min if readable and sizes|sum else 1 %}
-{%- set parts = [("Movies", sizes[0], "#ff9f0a", "seg"), ("TV Shows", sizes[1], "#2997ff", "seg"), ("Anime", sizes[2], "#bf5af2", "seg")] %}
-{%- if readable %}{% set parts = parts + [("Other", [storage.used_bytes - sizes|sum, 0]|max, "#8e8e93", "seg"), ("Free", storage.free_bytes, "#e3e3e8", "seg track")] %}{% endif %}
-{%- set parts = parts|selectattr(1)|list %}
-{%- set bar = namespace(drawn=[], lent=0) %}
-{%- for name, size, colour, cls in parts %}{% set bar.drawn = bar.drawn + [size * (1 if name in ("Other", "Free") else scale)] %}{% endfor %}
-{%- set whole = bar.drawn|sum or 1 %}{% set least = 1.5 %}
-{%- set bar.widths = [] %}{% for d in bar.drawn %}{% set bar.lent = bar.lent + [least - d / whole * 100, 0]|max %}{% set bar.widths = bar.widths + [[d / whole * 100, least]|max] %}{% endfor %}
-{%- set widest = bar.drawn.index(bar.drawn|max) if parts else 0 %}
-<tr><td class="pad" style="padding:{{ '4px' if ns.opened else '32px' }} 32px 32px;{{ m.ff }}"><div class="hair" style="{% if ns.opened %}border-top:1px solid #e3e3e8;padding-top:32px{% endif %}">
-<div class="t1" style="font-size:34px;font-weight:700;letter-spacing:-.8px;line-height:40px;color:#1d1d1f">{% if readable %}{{ by(storage.free_bytes) }} <span class="t2" style="font-size:17px;font-weight:500;letter-spacing:-.2px;color:#5f5f66">free of {{ by(storage.total_bytes) }}</span>{% else %}{{ by(sizes|sum) }} <span class="t2" style="font-size:17px;font-weight:500;letter-spacing:-.2px;color:#5f5f66">in the libraries</span>{% endif %}</div>
-{%- if readable and storage.total_bytes %}<div class="t2" style="margin-top:4px;font-size:14px;line-height:20px;color:#5f5f66">{{ by(storage.used_bytes) }} used, {{ "%.0f"|format(storage.used_bytes / storage.total_bytes * 100) }}% full</div>{% endif %}
-{%- if parts %}
-<table role="presentation" class="bar" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 12px"><tr>
-{%- for name, size, colour, cls in parts %}{% set w = bar.widths[loop.index0] - (bar.lent if loop.index0 == widest else 0) %}{% set l, r = (10 if loop.first else 2), (10 if loop.last else 2) %}
+{#- Storage, last and small: one line, a thin bar of what stays, what is reclaimable and what is
+    free, and its key. Plain cells and colours, which every mail app draws. -#}
+{%- if storage %}
+<tr><td class="pad" style="padding:4px 32px 32px;{{ m.ff }}"><div class="hair" style="border-top:1px solid #e3e3e8;padding-top:24px">
+{#- In phrases that each hold together, so a narrow mail breaks the line only between them. -#}
+<div class="t2" style="font-size:14px;line-height:20px;color:#5f5f66"><span style="white-space:nowrap"><span class="t1" style="font-weight:600;color:#1d1d1f">Storage:</span> {{ storage.free }} free</span> <span style="white-space:nowrap">and {{ storage.reclaimable }} {{ storage.rword or "reclaimable" }},</span> <span style="white-space:nowrap">of {{ storage.total }}.</span>{% for p in storage.note %} <span style="white-space:nowrap">{{ p }}</span>{% endfor %}</div>
+<table role="presentation" class="bar" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0 0"><tr>
+{%- for name, w, colour, cls in storage.parts %}{% set l, r = (4 if loop.first else 1), (4 if loop.last else 1) %}
 {%- if not loop.first %}<td width="3" style="width:3px;font-size:0;line-height:0">&nbsp;</td>{% endif -%}
-<td class="{{ cls }}" width="{{ '%.1f'|format(w) }}%" height="20" bgcolor="{{ colour }}" style="width:{{ '%.1f'|format(w) }}%;height:20px;background:{{ colour }};border-radius:{{ l }}px {{ r }}px {{ r }}px {{ l }}px;font-size:0;line-height:0">&nbsp;</td>
+<td class="{{ cls }}" width="{{ w }}%" height="8" bgcolor="{{ colour }}" style="width:{{ w }}%;height:8px;background:{{ colour }};{{ part_style(cls) }}border-radius:{{ l }}px {{ r }}px {{ r }}px {{ l }}px;font-size:0;line-height:0">&nbsp;</td>
 {%- endfor %}</tr></table>
-<table role="presentation" class="t1" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;line-height:20px;color:#1d1d1f;{{ m.ff }}">
-{%- for name, size, colour, cls in parts %}<tr><td width="24" style="padding:8px 0"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="{{ cls|replace('seg', 'key') }}" width="10" height="10" bgcolor="{{ colour }}" style="{% if name == 'Free' %}box-sizing:border-box;border:1.5px solid #8e8e93;{% endif %}border-radius:5px;font-size:0"></td></tr></table></td><td style="padding:8px 0">{{ name }}</td><td align="right" style="padding:8px 0;font-weight:600;white-space:nowrap">{{ by(size) }}</td></tr>{% endfor %}
-</table>
-{%- endif %}
-<div class="t2 hair" style="margin-top:{{ 12 if parts else 20 }}px;padding-top:16px;border-top:1px solid #e3e3e8;font-size:14px;line-height:21px;color:#5f5f66"><span class="t1" style="font-weight:600;color:#1d1d1f">Made free:</span> {{ by(reclaimed_week) }} this week, {{ by(reclaimed_month) }} this month, {{ by(reclaimed_total) }} in&nbsp;all.</div>
+<table role="presentation" class="t2" cellpadding="0" cellspacing="0" style="margin-top:10px;font-size:12px;line-height:16px;color:#5f5f66"><tr>
+{%- for name, w, colour, cls in storage.parts %}{{ swatch(name,colour,cls) }}{% endfor %}</tr></table>
 </div></td></tr>
+{%- endif %}
 </table></td></tr>
 {%- if dashboard_url %}
 <tr><td align="center" style="padding:32px 24px 4px"><table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr><td>{{ m.btn(dashboard_url,"Open mediaman") }}</td></tr></table></td></tr>

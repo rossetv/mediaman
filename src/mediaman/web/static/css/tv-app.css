@@ -264,6 +264,8 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
   .tva-glide .tva-gl-ring, .tva-glide .tva-gl-gap, .tva-glide .tva-gl-fill { -webkit-transition: none; transition: none; }
   .tva-glide { -webkit-transition-duration: .15s; transition-duration: .15s; }
   .tvx-dim, .tvx-dim.is-out { -webkit-transition-duration: .15s; transition-duration: .15s; }
+  /* Whole from its first frame; it still fades as it goes. */
+  .tvx-dim.is-in { opacity: 1; }
   .tvx-dim.is-in .tvx-dlg { -webkit-transform: none; transform: none; }
   .tva.on { -webkit-animation-duration: .15s; animation-duration: .15s; }
   html.is-app #s, html.is-app #o { -webkit-transition-delay: 0s, .15s; transition-delay: 0s, .15s; }

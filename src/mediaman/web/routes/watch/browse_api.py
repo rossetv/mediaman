@@ -1,7 +1,7 @@
-"""Watch JSON endpoints: title search, Keep for a set number of days or, for an admin,
-forever (and its Undo), episode thumbnails.
+"""Watch JSON endpoints: title search, episode thumbnails, and the old Keep and its Undo,
+which now refuse in words since nothing leaves on a date.
 
-Search and Keep read only items in the scanned libraries; a thumbnail is served
+Search reads only items in the scanned libraries; a thumbnail is served
 only for a Plex item in one of them. Plex addresses and tokens never reach the
 response.
 """
@@ -15,8 +15,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -24,8 +22,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.responses import Response
 
-from mediaman.core.audit import log_audit
-from mediaman.core.scheduled_action_kinds import ACTION_PROTECTED_FOREVER, ACTION_SNOOZED
 from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.services.infra import disk_cache
@@ -39,21 +35,11 @@ from mediaman.services.media_meta.plex_watch import (
     sized_image_path,
 )
 from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.scheduled_actions import (
-    apply_keep_forever,
-    apply_keep_snooze,
-    parse_execute_at,
-    revert_keep_snooze,
-)
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
-from mediaman.web.middleware.rate_limit import refusal
-from mediaman.web.models import VALID_KEEP_DURATIONS
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import TitleSearch
-from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.responses import respond_err
 from mediaman.web.routes.poster import is_not_modified
 from mediaman.web.routes.poster.fetch import (
     ART_WIDTHS,
@@ -93,42 +79,13 @@ _plex_lock = threading.Lock()
 _plex_waiting = 0
 _plex_moved = 0.0
 
-# The timed keeps, under the same labels the newsletter keep uses; forever is an admin's.
-_FOREVER = "forever"
-_KEEP_LABELS: dict[int, str] = {
-    days: label for label, days in VALID_KEEP_DURATIONS.items() if days is not None
-}
-
-# Per-person cap on keeps; cheap DB writes, so the same burst the Library keep allows.
-_KEEP_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, max_per_day=500, key="actor")
-
 # Per-person cap on thumbnails fetched from Plex (a cached one is not counted), each of
 # which costs two Plex calls; sized for a page that shows a season of them at once.
 _THUMB_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
 
-# How long after a Keep its Undo still works. The keep overwrites the deletion date, so the
-# old one is held here, in memory, for that long; after a restart the keep simply stays.
-UNDO_WINDOW = timedelta(minutes=5)
-
-
-@dataclass(frozen=True, slots=True)
-class _Undo:
-    action_id: int
-    kept_action: str
-    kept_until: str  # the execute_at the keep wrote
-    kept_at: str  # and its snoozed_at
-    execute_at: str
-    snoozed_at: str | None
-    snooze_duration: str | None
-    expires: datetime
-
-
-_UNDO: dict[tuple[str, str], _Undo] = {}
-_UNDO_LOCK = threading.Lock()
-
 
 class _KeepBody(BaseModel):
-    # Loosely typed on purpose: the handler checks both and answers a bad value with 400.
+    # Loosely typed: the body is read only to be refused, whatever it holds.
     media_item_id: Any = None
     days: Any = None
 
@@ -174,112 +131,26 @@ def library_items(
     ]
 
 
+def _nothing_to_keep(username: str) -> JSONResponse:
+    """The answer to a Keep or its Undo from Watch, which keep nothing now that nothing leaves
+    on a date: a viewer is told only an admin keeps, an admin that there is nothing to keep."""
+    if get_user_role(get_db(), username) != "admin":
+        return respond_err("admins_only", status=403, message="Only an admin can keep a title.")
+    return respond_err(
+        "keep_retired",
+        status=410,
+        message="Nothing leaves on a date any more, so there is nothing here to keep.",
+    )
+
+
 @router.post("/api/watch/keep")
 def api_watch_keep(
     body: _KeepBody,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """Keep a scheduled movie or season for 7, 30 or 90 days, as the newsletter keep does,
-    or, for an admin, forever (``days`` is ``"forever"``).
-
-    An admin, who may change it, is told the keep; a viewer only that it was made. ``undo``
-    is whether the keep can be undone: not past the old date, which would then be due.
-    """
-    if not _KEEP_LIMITER.check(username):
-        return respond_err(
-            "too_many_requests", status=429, message=refusal(_KEEP_LIMITER, username)
-        )
-    media_item_id = body.media_item_id
-    days = body.days
-    forever = days == _FOREVER
-    if (
-        not isinstance(media_item_id, str)
-        or not is_valid_key(media_item_id)
-        or not (
-            forever
-            or (not isinstance(days, bool) and isinstance(days, int) and days in _KEEP_LABELS)
-        )
-    ):
-        return respond_err("invalid_request", status=400)
-
-    conn = get_db()
-    admin = get_user_role(conn, username) == "admin"
-    if forever and not admin:
-        return respond_err("invalid_request", status=400)
-    now = now_utc()
-    pending = lib.pending_deletion(conn, lib.scanned_library_ids(conn), media_item_id)
-    if pending is None:
-        return respond_err("not_found", status=404)
-
-    duration = _FOREVER if forever else _KEEP_LABELS[days]
-    reply: dict[str, object] = {}
-    with conn:
-        before = conn.execute(
-            "SELECT execute_at, snoozed_at, snooze_duration FROM scheduled_actions WHERE id = ?",
-            (pending.action_id,),
-        ).fetchone()
-        if before is None:
-            applied = 0
-        elif forever:
-            applied = apply_keep_forever(
-                conn, pending.action_id, now, expected_execute_at=before["execute_at"]
-            )
-        else:
-            applied = apply_keep_snooze(
-                conn,
-                action_id=pending.action_id,
-                duration=duration,
-                days=days,
-                now=now,
-                expected_execute_at=before["execute_at"],
-            )
-        if applied:
-            undo = parse_execute_at(before["execute_at"], default=now) > now
-            reply["undo"] = undo
-            if undo:
-                _remember_undo(
-                    username,
-                    media_item_id,
-                    _Undo(
-                        action_id=pending.action_id,
-                        kept_action=ACTION_PROTECTED_FOREVER if forever else ACTION_SNOOZED,
-                        kept_until=before["execute_at"]
-                        if forever
-                        else (now + timedelta(days=days)).isoformat(),
-                        kept_at=now.isoformat(),
-                        execute_at=before["execute_at"],
-                        snoozed_at=before["snoozed_at"],
-                        snooze_duration=before["snooze_duration"],
-                        expires=now + UNDO_WINDOW,
-                    ),
-                    now,
-                )
-            log_audit(
-                conn,
-                media_item_id,
-                "kept" if forever else "snoozed",
-                f"Kept {'forever' if forever else 'for ' + duration} by {username}",
-                actor=username,
-            )
-            if admin:
-                keep = fetch_keeps(conn, [media_item_id], now.isoformat()).get(media_item_id)
-                reply["keep"] = asdict(keep) if keep else None
-    if not applied:
-        return respond_err("already_processed", status=409)
-    logger.info(
-        "watch.keep media_item=%s duration=%s user=%s",
-        media_item_id,
-        duration,
-        _sanitise_log_field(username),
-    )
-    return respond_ok(reply)
-
-
-def _remember_undo(username: str, media_item_id: str, undo: _Undo, now: datetime) -> None:
-    with _UNDO_LOCK:
-        for key in [k for k, v in _UNDO.items() if v.expires <= now]:
-            del _UNDO[key]
-        _UNDO[(username, media_item_id)] = undo
+    """Refuse a Keep in words: nothing is scheduled to leave, so nothing can be kept here."""
+    del body
+    return _nothing_to_keep(username)
 
 
 @router.post("/api/watch/unkeep")
@@ -287,47 +158,9 @@ def api_watch_unkeep(
     body: _UnkeepBody,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
-    """Undo this person's Keep from the last few minutes: the deletion date it replaced
-    comes back, and so does the emailed keep link."""
-    if not _KEEP_LIMITER.check(username):
-        return respond_err(
-            "too_many_requests", status=429, message=refusal(_KEEP_LIMITER, username)
-        )
-    media_item_id = body.media_item_id
-    if not isinstance(media_item_id, str) or not is_valid_key(media_item_id):
-        return respond_err("invalid_request", status=400)
-
-    now = now_utc()
-    with _UNDO_LOCK:
-        undo = _UNDO.pop((username, media_item_id), None)
-    if undo is None or undo.expires <= now:
-        return respond_err("too_late", status=409, message="This can no longer be undone.")
-
-    conn = get_db()
-    with conn:
-        restored = revert_keep_snooze(
-            conn,
-            undo.action_id,
-            kept_until=undo.kept_until,
-            kept_at=undo.kept_at,
-            execute_at=undo.execute_at,
-            snoozed_at=undo.snoozed_at,
-            snooze_duration=undo.snooze_duration,
-            now=now,
-            kept_action=undo.kept_action,
-        )
-        if restored:
-            log_audit(
-                conn,
-                media_item_id,
-                "unprotected",
-                f"Keep undone by {username}",
-                actor=username,
-            )
-    if not restored:
-        return respond_err("too_late", status=409, message="This can no longer be undone.")
-    logger.info("watch.unkeep media_item=%s user=%s", media_item_id, _sanitise_log_field(username))
-    return respond_ok()
+    """Refuse the Undo of a Keep in words, as a Keep is refused."""
+    del body
+    return _nothing_to_keep(username)
 
 
 @router.get("/api/watch/thumb/{rating_key}")

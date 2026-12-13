@@ -922,27 +922,6 @@ const scenarios = {
     out.dialogGone = [inert(menu), inert(more)];
     return out;
   },
-  /* The Keep menu opened from a preview over the search sheet is marked to stand over it; opened
-     from a preview on the page, it is not. */
-  async keepMenuOverSearch() {
-    const h = load({ api: { 'movie-1': { ...FILM, keep_allowed: true, leaving: { keep_id: 5 } } } });
-    const keepMenu = h.doc.querySelector('#watch-keep-menu');
-    const opened = async () => {
-      await h.rest('film');
-      h.pv().querySelector('[data-preview-more]').click();
-      h.doc.querySelector('.pv-menu [data-act="keep"]').click();
-      const seen = [!keepMenu.hidden, keepMenu.classList.contains('pv-menu--over')];
-      h.key('Escape', h.doc.activeElement);
-      h.away();
-      await h.pass(1000);
-      return seen;
-    };
-    const grid = h.doc.querySelector('#watch-browse');
-    grid.classList.add('watch-sheet');
-    const over = await opened();
-    grid.classList.remove('watch-sheet');
-    return { over, page: await opened() };
-  },
   /* The menu opened again after it was left scrolled down, as the ticked trailers item had it:
      it starts at its top, where its first item is. */
   async menuOpensAtTop() {
@@ -1106,7 +1085,7 @@ const scenarios = {
     for (const how of ['escape', 'scroll', 'hidden', 'menuOpen']) {
       const h = load({ api: { 'movie-1': { ...FILM, keep_allowed: true, leaving: { keep_id: 5 } } } });
       await h.rest('film');
-      h.pv().querySelector('.pv__keep').focus();
+      h.pv().querySelector('[data-preview-more]').focus();
       if (how === 'menuOpen') h.pv().querySelector('[data-preview-more]').click();
       if (how === 'escape') h.key('Escape', h.doc.body);
       if (how === 'scroll' || how === 'menuOpen') h.fire(h.doc, 'scroll', { target: h.doc });
@@ -1121,14 +1100,6 @@ const scenarios = {
     await h.rest('film');
     h.key('Escape', h.doc.body);
     return h.doc.activeElement.id;
-  },
-  async keptFromMenu() {
-    const h = load({ api: { 'movie-1': { ...FILM, keep_allowed: true, leaving: { keep_id: 5 } } } });
-    const days = h.doc.querySelector('#watch-keep-menu [data-days]');
-    await h.rest('film');
-    h.pv().querySelector('.pv__keep').focus();
-    days.click();
-    return [h.title(), h.doc.activeElement === h.doc.body];
   },
   /* Its card goes: taken out, or hidden with the view it is in. */
   async cardGone() {
@@ -1340,90 +1311,6 @@ const scenarios = {
     }
     return { ...out, gets: h.gets };
   },
-  /* A film, and a season of a show, past the date they were to leave on. */
-  async pastDate() {
-    const gone = { days: -3, keep_id: '203', season: 3 };
-    const h = load({ api: { 'movie-1': { ...FILM, keep_allowed: true, leaving: { days: -3, keep_id: '5' } },
-      'show-2': { ...FILM, ref: 'show-2', kind: 'show', library_ref: 'show-2', keep_allowed: true, leaving: gone, leaving_seasons: [gone] } } });
-    await h.rest('film', 900);
-    const film = h.text('.pv__leaving');
-    h.away();
-    await h.pass(1000);
-    await h.rest('wholeShow', 900);
-    return [film, h.text('.pv__leaving')];
-  },
-  /* A reply from when nothing was leaving: the card is newer. */
-  async leavingSince() {
-    const h = load({ api: { 'show-2': { ...FILM, kind: 'show', library_ref: 'show-2', keep_allowed: false, leaving_seasons: [] } } });
-    await h.rest('season2', 900);
-    return h.pv().querySelector('.pv__keep').getAttribute('data-watch-keep');
-  },
-  async keptSeasonToast() {
-    const h = load({ api: { 'show-2': { ...FILM, kind: 'show', library_ref: 'show-2', keep_allowed: true, leaving: { days: 3, keep_id: '203', season: 3 }, leaving_seasons: [{ days: 3, keep_id: '203', season: 3 }, { days: 9, keep_id: '202', season: 2 }] } } });
-    await h.rest('season2', 900);
-    h.pv().querySelector('[data-preview-more]').click();
-    h.doc.querySelector('.pv-menu [data-act="keep"]').click();
-    h.doc.querySelector('#watch-keep-menu [data-days]').click();
-    await h.pass(1000);
-    const cards = ['season2', 'season3'].map((id) => !!h.doc.querySelector('#' + id + ' .watch-badge--leaving'));
-    await h.rest('season3', 900);
-    return { posts: h.posts, toasts: h.toasts, cards, asked: h.gets.length };
-  },
-  /* A Keep and an Undo made anywhere: what a whole show's card says after each, its reply held before it. */
-  async keptElsewhere() {
-    const three = { days: 3, keep_id: '203', season: 3 };
-    const two = { days: 9, keep_id: '202', season: 2 };
-    const reply = (seasons) => ({ ...FILM, ref: 'show-2', kind: 'show', library_ref: 'show-2', title: 'The Long Coast', keep_allowed: true, leaving: seasons[0] || null, leaving_seasons: seasons });
-    const told = (h, id) => h.doc.dispatchEvent(new h.ctx.CustomEvent('mm:watch-kept', { detail: { id } }));
-    const says = (h) => [h.title(), h.text('.pv__leaving'), h.pv() && h.pv().querySelector('.pv__keep') ? h.pv().querySelector('.pv__keep').getAttribute('data-watch-keep') : null];
-    const out = {};
-    // Held, with no preview open.
-    let h = load({ api: { 'show-2': reply([three, two]), 'movie-1': FILM } });
-    await h.rest('wholeShow', 900);
-    h.away();
-    await h.pass(1000);
-    h.answers['show-2'] = reply([two]);
-    told(h, '203');
-    await h.rest('wholeShow', 900);
-    out.kept = says(h);
-    h.away();
-    await h.pass(1000);
-    h.answers['show-2'] = reply([three, two]);
-    told(h, '203');
-    await h.rest('wholeShow', 900);
-    out.undone = says(h);
-    // Open: what it offered goes at once, what is so now comes with the reply.
-    delete h.answers['show-2'];
-    told(h, '203');
-    out.openAtOnce = says(h);
-    h.waiting['show-2'](reply([two]));
-    await h.pass(50);
-    out.openThen = [...says(h), h.pv().querySelectorAll('.pv__art').length];
-    // On its way: the answer is from before.
-    h = load({ api: { 'show-2': undefined } });
-    await h.rest('wholeShow', 450);
-    const before = h.waiting['show-2'];
-    h.answers['show-2'] = reply([two]);
-    told(h, '203');
-    before(reply([three, two]));
-    await h.pass(1000);
-    out.onItsWay = says(h);
-    // A preview of another title is left alone, its menu open.
-    h = load({ api: { 'show-2': reply([three, two]) } });
-    await h.rest('wholeShow', 900);
-    await h.rest('film', 900);
-    h.pv().querySelector('[data-preview-more]').click();
-    told(h, '203');
-    out.other = [h.title(), h.gets.length, h.pv().querySelector('[data-preview-more]').getAttribute('aria-expanded')];
-    // An admin's Keep, which names no season.
-    h = load({ api: { 'show-2': reply([three, two]) } });
-    await h.rest('wholeShow', 900);
-    h.answers['show-2'] = reply([]);
-    h.doc.dispatchEvent(new h.ctx.CustomEvent('mm:watch-admin', { detail: { phase: 'done', id: '', showRk: '2' } }));
-    await h.pass(50);
-    out.admin = says(h);
-    return out;
-  },
   /* Over a grid, whose header stands under the nav: cards clear of it, half under it, and over the rows again. */
   async underGridHead() {
     const at = (top) => ({ left: 400, top, width: 150, height: 225, right: 550, bottom: top + 225 });
@@ -1480,27 +1367,6 @@ const scenarios = {
     h.link('film').click();
     return h.doc.querySelector('.pv').classList.contains('is-handed');
   },
-  /* Deletions scheduled or cleared in the storage panel: the next preview and the open one. */
-  async scheduled() {
-    const three = { days: 3, keep_id: '203', season: 3 };
-    const reply = (seasons) => ({ ...FILM, ref: 'show-2', kind: 'show', library_ref: 'show-2', title: 'The Long Coast', keep_allowed: true, leaving_seasons: seasons });
-    const says = (h) => [h.text('.pv__leaving'), !!h.pv().querySelector('.pv__keep')];
-    const h = load({ api: { 'show-2': reply([three]) } });
-    const told = () => h.doc.dispatchEvent(new h.ctx.CustomEvent('mm:watch-scheduled', {}));
-    await h.rest('wholeShow', 900);
-    const out = { before: says(h) };
-    h.away();
-    await h.pass(1000);
-    h.answers['show-2'] = reply([]);
-    told();
-    await h.rest('wholeShow', 900);
-    out.cleared = says(h);
-    h.answers['show-2'] = reply([three]);
-    told();
-    await h.pass(50);
-    out.open = says(h);
-    return out;
-  },
   /* An admin action that has started or failed has changed nothing. */
   async adminNotDone() {
     const h = load();
@@ -1511,18 +1377,6 @@ const scenarios = {
     h.doc.dispatchEvent(new h.ctx.CustomEvent('mm:watch-admin', { detail: { phase: 'done', id: '', showRk: '1' } }));
     await h.pass(50);
     return [asked, h.gets.length];
-  },
-  /* A Keep, with a preview open and the mouse already resting on the next card. */
-  async keptWhileArmed() {
-    const h = load();
-    await h.rest('film');
-    h.over(h.link('other'));
-    h.over(h.link('other'), { clientX: h.x - 6 });
-    await h.pass(50);
-    h.doc.dispatchEvent(new h.ctx.CustomEvent('mm:watch-kept', { detail: { id: '9' } }));
-    const open = [h.title(), h.gets.slice()];
-    await h.pass(1000);
-    return { open, then: [h.title(), h.gets] };
   },
   /* A mark while its title's preview is open, while its reply is on the way, and one that cannot be asked about. */
   async marked() {

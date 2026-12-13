@@ -45,10 +45,12 @@
   /* ── The titles a row holds ── */
 
   /* What a card is known by: its title's ref, but each season of a show (Leaving
-     soon) is a card of its own. Null: it has neither. */
+     soon) is a card of its own, and an evicted title is not the held one of the same ref. Null: it has neither. */
   function keyOf(card) {
     var link = card.querySelector('[data-title-ref]');
     var mark = card.getAttribute('data-mark');
+    var own = card.getAttribute('data-key');
+    if (own && /^evicted:/.test(own)) return own;
     return /^season\//.test(mark) ? mark : link ? link.getAttribute('data-title-ref') : null;
   }
 

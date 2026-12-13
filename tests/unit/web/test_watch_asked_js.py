@@ -41,8 +41,7 @@ def test_each_title_says_where_it_is_and_one_that_just_came_is_marked() -> None:
         "Not out yet",
     ]
     assert out["states"][:6] == ["new", "new", "new", "ready", "new", "ready"]
-    # One that is leaving has that badge in its place.
-    assert out["news"] == [True, True, True, *[False] * 9]
+    assert out["news"] == [True, True, True, False, True, *[False] * 7]
     assert out["leaves"] == ["Dec14", "Mar1"]
     assert (out["skeleton"], out["before"]) == (False, "next")
     assert (out["title"], out["line"]) == ("You asked for these", "and haven’t watched them yet")

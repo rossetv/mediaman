@@ -190,7 +190,7 @@ def test_a_show_half_watched_stays_in_continue_watching_under_its_mark(marked, l
     assert page["banner"]["mark_key"] == "511"
 
 
-def test_what_is_leaving_says_it(marked, library):
+def test_no_row_says_what_is_scheduled_for_deletion_is_leaving(marked, library):
     for key in ("100", "501"):
         insert_scheduled_action(
             library,
@@ -204,8 +204,8 @@ def test_what_is_leaving_says_it(marked, library):
 
     rows = marked.get("/watch").json()["rows"]
 
-    leaving = next(r["items"] for r in rows if r["id"] == "leaving")
-    assert sorted((_own(c) for c in leaving), key=lambda c: c["tmdb_ref"]) == [FILM, SHOW]
+    assert "leaving" not in {r["id"] for r in rows}
+    assert all("leaving_days" not in c for r in rows for c in r["items"])
 
 
 @pytest.mark.parametrize("path", ["/watch", "/api/watch/library/recent/row"])

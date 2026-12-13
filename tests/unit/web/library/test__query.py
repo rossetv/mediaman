@@ -462,19 +462,6 @@ class TestFetchLibrary:
         items, _ = fetch_library(conn)
         assert items[0]["protection_label"] == "Kept for 10 more days"
 
-    def test_stale_view_ignores_a_keep_on_a_season_left_out_of_the_row(self, db_path):
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        _insert_tv_season(conn, "a1", "Show", "rk1", season=1, added_at=_long_ago())
-        _insert_tv_season(conn, "a2", "Show", "rk1", season=2)
-        _keep_forever(conn, "a2")
-        (row,) = fetch_library(conn, media_type="stale")[0]
-        assert (row["type_label"], row["protected"], row["protection_label"]) == (
-            "1 season",
-            False,
-            None,
-        )
-
     def test_search_ignores_a_keep_on_a_season_it_did_not_match(self, db_path):
         conn = init_db(str(db_path))
         set_connection(conn)
@@ -489,11 +476,12 @@ class TestFetchLibrary:
         conn = init_db(str(db_path))
         set_connection(conn)
         _insert_tv_season(conn, "a1", "Show", "rk1", season=1)
-        _insert_tv_season(conn, "a2", "Show", "rk1", season=2, added_at=_long_ago())
-        _insert_tv_season(conn, "a3", "Show", "rk1", season=3, added_at=_long_ago())
+        _insert_tv_season(conn, "a2", "Show", "rk1", season=2)
+        _insert_tv_season(conn, "a3", "Show", "rk1", season=3)
+        conn.execute("UPDATE media_items SET title = 'Pilot' WHERE id IN ('a2', 'a3')")
         for sid, days in (("a1", 5), ("a2", 40), ("a3", 10)):
             _snooze(conn, sid, datetime.now(UTC) + timedelta(days=days, hours=1))
-        (row,) = fetch_library(conn, media_type="stale")[0]
+        (row,) = fetch_library(conn, q="Pilot")[0]
         assert (row["type_label"], row["protected"], row["protection_label"]) == (
             "2 seasons",
             True,
@@ -703,58 +691,6 @@ class TestFetchStats:
         stats = fetch_stats(conn)
         assert "GiB" in stats["total_size"] or "GB" in stats["total_size"]
 
-    def test_stale_count_includes_unwatched_old_items(self, db_path):
-        """Items added and not watched beyond the configured thresholds are stale."""
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        old_date = (datetime.now(UTC) - timedelta(days=60)).isoformat()
-        _insert_movie(conn, "m1", "Old Movie", added_at=old_date)
-        stats = fetch_stats(conn)
-        assert stats["stale"] >= 1
-
-    def test_stale_count_groups_seasons_into_one_per_show(self, db_path):
-        """A stale show with many seasons counts as one stale item, not N.
-
-        Regression: ``count_stale`` counted raw rows while the type counts
-        grouped seasons into shows, so a single 10-season show inflated the
-        "Stale" stat past the total item count (the impossible ``266 of 138``).
-        """
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        old_date = (datetime.now(UTC) - timedelta(days=60)).isoformat()
-        for season in (1, 2, 3):
-            _insert_tv_season(
-                conn, f"s{season}", "Old Show", "rk-old", season=season, added_at=old_date
-            )
-        stats = fetch_stats(conn)
-        assert stats["tv"] == 1
-        assert stats["stale"] == 1  # three stale seasons collapse to one stale show
-        assert stats["stale"] <= stats["total"]
-
-    def test_stale_count_never_exceeds_total(self, db_path):
-        """Mixed library: stale (display-item unit) is always ≤ total."""
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        old_date = (datetime.now(UTC) - timedelta(days=60)).isoformat()
-        _insert_movie(conn, "m1", "Old Movie", added_at=old_date)
-        for season in range(1, 6):
-            _insert_tv_season(
-                conn, f"s{season}", "Old Show", "rk-old", season=season, added_at=old_date
-            )
-        stats = fetch_stats(conn)
-        assert stats["total"] == 2  # one movie + one grouped show
-        assert stats["stale"] == 2  # both are stale, counted in the same unit
-        assert stats["stale"] <= stats["total"]
-
-    def test_recently_added_show_is_not_stale(self, db_path):
-        """A show whose seasons are all fresh is not counted as stale."""
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        for season in (1, 2):
-            _insert_tv_season(conn, f"s{season}", "Fresh Show", "rk-fresh", season=season)
-        stats = fetch_stats(conn)
-        assert stats["stale"] == 0
-
 
 def _schedule_deletion(conn, media_id: str, days: float, **fields) -> None:
     insert_scheduled_action(
@@ -833,7 +769,6 @@ class TestPendingDeletion:
         items, _ = fetch_library(conn)
 
         assert (items[0]["deletion_at"] is not None) is bool(left)
-        assert fetch_stats(conn)["due_soon"] == len(left)
 
     def test_an_item_whose_library_is_not_selected_shows_no_deletion(self, db_path):
         conn = init_db(str(db_path))
@@ -881,32 +816,3 @@ class TestStatsSizesAndDue:
         assert stats["movies_size"] == format_bytes(2048)
         assert stats["tv_size"] == format_bytes(2048)
         assert stats["anime_size"] == format_bytes(0)
-
-    def test_due_soon_counts_items_in_the_next_14_days_once_per_show(self, db_path):
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        _insert_movie(conn, "soon")
-        _insert_movie(conn, "later")
-        _insert_season(conn, "s1", "Show", "k1")
-        _insert_season(conn, "s2", "Show", "k1")
-        _insert_movie(conn, "past")
-        _insert_movie(conn, "begun")
-        _schedule_deletion(conn, "past", -1)
-        _schedule_deletion(conn, "begun", -1, delete_status="deleting")
-        _schedule_deletion(conn, "soon", 3)
-        _schedule_deletion(conn, "later", 20)
-        _schedule_deletion(conn, "s1", 2)
-        _schedule_deletion(conn, "s2", 4)
-        stats = fetch_stats(conn)
-        assert stats["due_soon"] == 3
-        assert stats["due_soon_days"] == 14
-
-    def test_due_soon_leaves_out_items_whose_library_is_not_selected(self, db_path):
-        conn = init_db(str(db_path))
-        set_connection(conn)
-        _insert_movie(conn, "m1")
-        _insert_season(conn, "s1", "Show", "k1")
-        _schedule_deletion(conn, "m1", 3)
-        _schedule_deletion(conn, "s1", 3)
-        conn.execute("UPDATE settings SET value = '[\"2\"]' WHERE key = 'plex_libraries'")
-        assert fetch_stats(conn)["due_soon"] == 0

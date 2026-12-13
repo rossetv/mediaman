@@ -498,3 +498,20 @@ def test_undoing_a_mark_leaves_a_row_that_was_there_though_empty(users):
     restore_marks(users, "aoife", mark_watched(users, "aoife", [target], NOON))
 
     assert list(get_progress(users, "aoife", ["m1"])) == ["m1"]
+
+
+def test_a_place_set_aside_under_the_resume_minimum_is_not_a_kept_place(users):
+    conn = users
+    from mediaman.web.repository.watch_progress import kept_place_by_tmdb_id
+
+    for position in (5, 2460):
+        conn.execute(
+            "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, watched, updated_at, file_path, pruned_at, tmdb_id) VALUES"
+            " ('aoife', ?, ?, ?, 6000, 0, '2026-11-21T20:00:00', '/f', '2026-12-11T03:00:00', ?)",
+            (f"k{position}", f"k{position}", position, position),
+        )
+    conn.commit()
+
+    assert kept_place_by_tmdb_id(conn, "aoife", 5) is None
+    assert kept_place_by_tmdb_id(conn, "aoife", 2460) == 2460.0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import xml.etree.ElementTree as ET
 from html import unescape
@@ -140,7 +141,7 @@ def test_each_row_is_a_keyboard_reachable_region_named_after_its_title() -> None
     html = _watch(
         rows=[
             {"title": "Recently added", "items": [_card()]},
-            {"title": "Leaving soon", "items": [_card(leaving_days=2, keep_id="m1")]},
+            {"title": "Movies", "items": [_card()]},
         ]
     )
     scrollers = _Scrollers()
@@ -148,62 +149,93 @@ def test_each_row_is_a_keyboard_reachable_region_named_after_its_title() -> None
 
     assert [(s.get("role"), s.get("tabindex"), s.get("aria-label")) for s in scrollers.found] == [
         ("region", "0", "Recently added"),
-        ("region", "0", "Leaving soon"),
+        ("region", "0", "Movies"),
     ]
 
 
-@pytest.mark.parametrize(
-    ("days", "text"),
-    [
-        (-3, "Leaving any day"),
-        (0, "Leaving today"),
-        (1, "Leaving in 1 day"),
-        (5, "Leaving in 5 days"),
-    ],
-)
-def test_leaving_badge_wording(days: int, text: str) -> None:
-    html = _watch(
-        rows=[{"title": "Leaving soon", "items": [_card(leaving_days=days, keep_id="m1")]}]
+_REQUEST = {"url": "/api/media/redownload", "body": {"title": "Tallow Hill", "tmdb_id": 7}}
+
+
+def _evicted(step: str = "evicted", pct: int | None = None, request: object = _REQUEST) -> dict:
+    return _card(
+        title="Tallow Hill",
+        subtitle="Yesterday",
+        tmdb_ref="tmdb-movie-7",
+        evicted={"seasons": [], "step": step, "pct": pct, "request": request},
     )
-    assert f">{text}<" in html
+
+
+def _grid(*items: dict, is_admin: bool = False) -> str:
+    grid = {
+        "id": "library",
+        "title": "All titles",
+        "total": len(items),
+        "type": "evicted",
+        "sort": "added",
+        "counts": {"": 0},
+        "items": list(items),
+    }
+    return _watch(grid=grid, library_types=(), is_admin=is_admin)
+
+
+def test_an_evicted_card_is_drained_marked_evicted_and_offers_download_again_alone() -> None:
+    tree = _Tree(_grid(_evicted()))
+    [card] = [a for t, a, _ in tree.found if t == "article"]
+    assert "watch-card--evicted" in card["class"] and "has-tools" not in card["class"]
+    [art] = [a for _t, a, _ in tree.found if "watch-art" in a.get("class", "").split()]
+    assert "is-back" not in art["class"]
+    assert (
+        len([a for t, a, _ in tree.found if t == "img" and a.get("class") == "watch-art__fill"])
+        == 1
+    )
+    [button] = tree.having("data-watch-again")
+    assert json.loads(button["data-watch-again"]) == _REQUEST
+    assert button["aria-label"] == "Download Tallow Hill again" and "aria-disabled" not in button
+    html = _grid(_evicted())
+    assert ">Evicted<" in html and "Download again" in html
+    # Nothing to mark or rate while it is not on disk, and no download state of its own.
+    assert not tree.having("data-mark-toggle") and not tree.having("data-card-rate")
+    assert "watch-badge--in" not in html
 
 
 @pytest.mark.parametrize(
-    ("days", "words"),
+    ("step", "pct", "words"),
     [
-        (-1, ["Season 2 leaves any day", "S2 leaves any day", "S2 · Any day", "S2 · Due"]),
-        (0, ["Season 2 leaves today", "S2 leaves today", "S2 · Today", "S2 Today"]),
-        (1, ["Season 2 leaves in 1 day", "S2 · 1 day left", "S2 · 1 day", "S2 · 1d"]),
-        (5, ["Season 2 leaves in 5 days", "S2 · 5 days left", "S2 · 5 days", "S2 · 5d"]),
+        ("queued", None, "Queued"),
+        ("downloading", 42, "Downloading 42%"),
+        ("ready", None, "Ready"),
     ],
 )
-def test_a_shows_leaving_badge_is_worded_for_its_season(days: int, words: list[str]) -> None:
-    card = _card(leaving_days=days, leaving_season=2, leaving_id="s2")
-    html = _watch(rows=[{"title": "TV", "items": [card]}])
-    long, short, tiny, least = words
-    assert f">{long}<" in html and f">{short}<" in html and f'data-words="{tiny}"' in html
-    assert f'data-words="{least}"' in html
-    # Kept, its badge goes, but its own card offers no Keep.
-    assert 'data-leaving-id="s2"' in html and 'data-keep-id="s2"' not in html
+def test_an_evicted_card_on_its_way_back_says_its_step_once_on_its_button(
+    step: str, pct: int | None, words: str
+) -> None:
+    html = _grid(_evicted(step, pct))
+    tree = _Tree(html)
+    [button] = tree.having("data-watch-again")
+    assert f"is-{step}" in button["class"] and button["aria-disabled"] == "true"
+    assert button["aria-label"] == f"Tallow Hill: {words}"
+    [art] = [a for _t, a, _ in tree.found if "watch-art" in a.get("class", "").split()]
+    assert button.get("data-again-pct") == (str(pct) if pct else None)
+    # The badge says Evicted until Ready, then goes, and the picture is whole.
+    assert ("is-back" in art["class"]) is (step == "ready")
+    assert (">Evicted<" in html) is (step != "ready")
 
 
-@pytest.mark.parametrize(("days", "words"), [(-3, "Any day"), (0, "Today")])
-def test_a_badge_for_today_or_any_day_has_words_for_a_narrow_poster(days: int, words: str) -> None:
-    html = _watch(rows=[{"title": "Leaving soon", "items": [_card(leaving_days=days)]}])
-    assert f'class="watch-badge__tiny" data-words="{words}"' in html
+def test_an_evicted_title_that_cannot_be_asked_for_has_no_button() -> None:
+    html = _grid(_evicted(request=None))
+    assert ">Evicted<" in html and "data-watch-again" not in html
 
 
-@pytest.mark.parametrize("days", [1, 5, 365])
-def test_a_badge_for_a_day_or_more_keeps_its_days_left_on_the_narrowest_phones(days: int) -> None:
-    html = _watch(rows=[{"title": "Leaving soon", "items": [_card(leaving_days=days)]}])
-    assert "watch-badge__tiny" not in html
+def test_no_card_says_when_it_leaves_or_offers_a_keep_whatever_it_is_given() -> None:
+    html = _watch(
+        rows=[{"title": "Recently added", "items": [_card(leaving_days=1, keep_id="m1")]}]
+    )
+    assert "Leaving" not in html and "data-watch-keep" not in html and "data-keep-id" not in html
 
 
-@pytest.mark.parametrize(("days", "now"), [(-3, True), (0, True), (1, True), (2, False)])
-def test_only_what_leaves_by_tomorrow_stands_out(days: int, now: bool) -> None:
-    html = _watch(rows=[{"title": "Leaving soon", "items": [_card(leaving_days=days)]}])
-    assert "watch-badge--leaving" in html
-    assert ("watch-badge--leaving-now" in html) is now
+def test_only_an_admin_s_page_has_the_keep_menu() -> None:
+    assert 'id="watch-keep-menu"' in _watch(is_admin=True)
+    assert 'id="watch-keep-menu"' not in _watch(is_admin=False)
 
 
 @pytest.mark.parametrize(
@@ -236,17 +268,6 @@ def test_a_card_says_by_its_class_how_many_buttons_stand_under_it(over: dict, cl
     # With no thumb, a touch screen shows every button in a row, not the thumb alone.
     thumb = "card-tool--thumb" in html
     assert ("has-tool-row" in classes) == (not thumb and shown > 1)
-
-
-def test_keep_button_only_for_cards_with_a_keep_id() -> None:
-    plain = _watch(rows=[{"title": "Movies", "items": [_card()]}])
-    scheduled = _watch(
-        rows=[{"title": "Leaving soon", "items": [_card(leaving_days=2, keep_id="m1")]}]
-    )
-    assert "data-watch-keep" not in plain
-    assert 'data-watch-keep="m1"' in scheduled
-    for days in ("7", "30", "90"):
-        assert f'data-days="{days}"' in scheduled
 
 
 def test_progress_and_watched_marks_follow_the_card() -> None:
@@ -488,49 +509,6 @@ def test_banner_carries_a_short_line_for_phones():
 
     assert "S2 · E4 · 31 min left" in html
     assert "Season 2 · Episode 4" in html
-
-
-def test_keep_shows_only_in_the_leaving_soon_row():
-    item = _card(leaving_days=3, keep_id="m1")
-
-    html = _watch(
-        rows=[
-            {"title": "Leaving soon", "items": [item]},
-            {"title": "Recently added", "items": [item]},
-        ]
-    )
-
-    assert html.count('data-watch-keep="m1"') == 1
-    assert html.count("Leaving in 3 days") == 2
-    leaving_row, other_row = html.split('aria-label="Recently added"')
-    assert 'data-watch-keep="m1"' in leaving_row
-    assert 'data-keep-id="m1"' in other_row
-
-
-def test_the_keeps_of_two_seasons_of_a_show_are_told_apart_by_name():
-    seasons = [
-        _card(
-            kind="season",
-            title="Glass Coast",
-            subtitle=f"Season {n}",
-            leaving_days=3,
-            keep_id=f"s{n}",
-        )
-        for n in (2, 3)
-    ]
-
-    html = _watch(rows=[{"title": "Leaving soon", "items": seasons}])
-
-    labels = re.findall(r'data-watch-keep="(\w+)"[^>]*aria-label="([^"]*)"', html)
-    assert labels == [("s2", "Keep Glass Coast, Season 2"), ("s3", "Keep Glass Coast, Season 3")]
-
-
-def test_a_films_keep_is_named_by_its_title_alone():
-    item = _card(kind="movie", title="Fieldwork", subtitle="Movie", leaving_days=3, keep_id="m1")
-
-    html = _watch(rows=[{"title": "Leaving soon", "items": [item]}])
-
-    assert 'aria-label="Keep Fieldwork"' in html
 
 
 def test_search_has_a_clear_button_and_announces_outside_the_hidden_results():
@@ -899,7 +877,8 @@ def test_a_card_has_its_eye_only_when_it_can_be_marked() -> None:
     [eye] = tree.having("data-mark-toggle")
     assert (eye["data-mark-toggle"], eye["aria-pressed"]) == ("movie/1", "false")
     assert not tree.having("data-watch-more") and not tree.having("data-card-rate")
-    assert [c.get("data-mark") for c in tree.having("data-keep-id")] == ["movie/1", None]
+    cards = [a for t, a, _ in tree.found if t == "article"]
+    assert [c.get("data-mark") for c in cards] == ["movie/1", None]
 
 
 def test_an_admin_s_card_has_one_button_named_for_its_title_that_opens_a_menu() -> None:
@@ -1117,18 +1096,18 @@ def test_a_row_says_how_many_titles_it_has_beyond_those_it_draws() -> None:
 
 def test_a_filter_of_no_titles_is_drawn_hidden_unless_it_is_the_one_shown() -> None:
     def offered(type_: str) -> list[str]:
-        counts = {"": 5, "movies": 5, "tv": 0, "anime": 0, "unseen": 2, "kept": 0, "stale": 1}
+        counts = {"": 5, "movies": 5, "tv": 0, "anime": 0, "unseen": 2, "evicted": 1, "kept": 0}
         grid = {"id": "library", "title": "All titles", "items": [], "total": 5}
         html = _watch(grid={**grid, "type": type_, "counts": counts}, library_types=TYPES)
         filters = _Tree(html).having("data-grid-filter")
         return [f["data-grid-filter"] for f in filters if "hidden" not in f]
 
-    assert offered("") == ["", "movies", "unseen", "stale"]
-    assert offered("anime") == ["", "movies", "anime", "unseen", "stale"]
+    assert offered("") == ["", "movies", "unseen", "evicted"]
+    assert offered("anime") == ["", "movies", "anime", "unseen", "evicted"]
 
 
 def test_a_library_with_no_titles_has_no_filters_or_disk_line_over_its_empty_state() -> None:
-    counts = {"": 0, "movies": 0, "tv": 0, "anime": 0, "unseen": 0, "kept": 0, "stale": 0}
+    counts = {"": 0, "movies": 0, "tv": 0, "anime": 0, "unseen": 0, "evicted": 0, "kept": 0}
     grid = {
         "id": "library",
         "title": "All titles",
@@ -1209,3 +1188,8 @@ def test_a_library_poster_is_asked_for_at_card_size_for_the_screen_and_a_sized_o
     html = _watch(rows=[{"title": "Movies", "items": [_card(poster_url=poster)]}])
 
     assert f'<img src="{src}' in html and 'decoding="async"' in html
+
+
+def test_an_evicted_card_writes_no_style_the_page_s_policy_would_refuse() -> None:
+    for step, pct in (("evicted", None), ("downloading", 42), ("ready", None)):
+        assert " style=" not in _grid(_evicted(step, pct))

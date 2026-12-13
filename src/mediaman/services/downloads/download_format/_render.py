@@ -40,6 +40,7 @@ def build_item(
     label: str = "",
     attention: str = "",
     retry_key: str = "",
+    title_folder: str = "",
     attention_reasons: list[str] | None = None,
     minutes_left: int | None = None,
 ) -> DownloadItem:
@@ -51,6 +52,7 @@ def build_item(
     label is what to call it where its title does not tell it from another.
     attention is what Radarr or Sonarr says is wrong with one that needs attention.
     abandon_visible is a server-side threshold check so the frontend needs no logic.
+    title_folder is the title's folder in Radarr or Sonarr, for the server alone.
     """
     if stuck_seasons is None:
         stuck_seasons = []
@@ -91,6 +93,8 @@ def build_item(
     }
     if retry_key:
         item["retry_key"] = retry_key
+    if title_folder:
+        item["title_folder"] = title_folder
     if attention_reasons and state == "needs_attention":
         item["attention_reasons"] = attention_reasons
     return item

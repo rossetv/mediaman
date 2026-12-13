@@ -179,6 +179,11 @@ class SettingsUpdate(BaseModel):
     inactivity_days: int | None = None
     grace_days: int | None = None
     dry_run: bool | None = None
+    eviction_mode: Literal["on", "trial", "off"] | None = None
+    keep_free_gb: Annotated[int | None, Field(ge=1, le=1000)] = None
+    daily_limit_gb: Annotated[int | None, Field(ge=10, le=10000)] = None
+    daily_limit_on: bool | None = None
+    evict_only_recoverable: bool | None = None
     suggestions_enabled: bool | None = None
 
     # rationale: ``disk_thresholds`` is stored as a JSON dict keyed by Plex

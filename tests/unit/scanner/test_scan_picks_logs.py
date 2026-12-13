@@ -39,8 +39,6 @@ def scan(db_path, monkeypatch, caplog):
             library_ids=[],
             library_types={},
             secret_key="k",
-            min_age_days=30,
-            inactivity_days=30,
         )
         with caplog.at_level(logging.DEBUG, logger="mediaman"):
             engine._run_post_scan_followups()

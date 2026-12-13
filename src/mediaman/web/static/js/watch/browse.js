@@ -67,8 +67,6 @@
     var ref = item && typeof item.ref === 'string' && REF_RE.test(item.ref) ? item.ref : '';
     if (!ref) return null;
     var article = el('article', 'watch-card');
-    if (item.keep_id) article.setAttribute('data-keep-id', item.keep_id);
-    if (item.leaving_id) watch.search.setLeaving(article, item);
     var link = el('a', 'watch-card__link');
     if (!safePath(item.href)) address.name(ref, item.title, item.year, item.kind);
     link.setAttribute('href', safePath(item.href) || address.path('/#title=' + ref));
@@ -91,9 +89,8 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    [watch.search.leavingBadge(item), core.stateBadge(item.download_state, item.download_pct, item.in_library)].forEach(function (b) {
-      if (b) poster.appendChild(b);
-    });
+    var badge = core.stateBadge(item.download_state, item.download_pct, item.in_library);
+    if (badge) poster.appendChild(badge);
     link.appendChild(poster);
     var kind = item.kind === 'movie' ? 'Movie' : 'TV';
     var sub = el('span', 'watch-card__sub', typeof item.year === 'number' ? kind + ' · ' + item.year : kind);

@@ -1,0 +1,92 @@
+"""When the weekly mail last went, and to whom, so that each week's mail picks up where the last
+one ended and goes to each subscriber once."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from mediaman.core.time import now_iso, parse_iso_utc
+
+logger = logging.getLogger(__name__)
+
+SENT_KEY = "newsletter_sent"
+WEEK = timedelta(days=7)
+#: A mail that has not gone for weeks covers no more than this.
+_LONGEST = 2 * WEEK
+
+
+@dataclass(frozen=True, slots=True)
+class Sent:
+    """This week's mail: what it covers from, when it first went, and who has had it."""
+
+    since: datetime
+    at: datetime
+    to: frozenset[str]
+
+
+def read_sent(conn: sqlite3.Connection) -> Sent | None:
+    """The last weekly mail, or None when none is recorded or the record cannot be read."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (SENT_KEY,)).fetchone()
+    if row is None:
+        return None
+    try:
+        held = json.loads(row["value"])
+        since, at = parse_iso_utc(held["since"]), parse_iso_utc(held["at"])
+        to = frozenset(str(email) for email in held["to"])
+    except (ValueError, TypeError, KeyError):
+        logger.warning("newsletter.sent_unreadable")
+        return None
+    if since is None or at is None:
+        return None
+    return Sent(since, at, to)
+
+
+def write_sent(conn: sqlite3.Connection, sent: Sent) -> None:
+    value = json.dumps(
+        {"since": sent.since.isoformat(), "at": sent.at.isoformat(), "to": sorted(sent.to)}
+    )
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_at = excluded.updated_at",
+            (SENT_KEY, value, now_iso()),
+        )
+
+
+def last_slot(conn: sqlite3.Connection, now: datetime) -> datetime:
+    """The latest moment at or before *now* that the weekly mail is due, by its day and time in
+    Settings; a week before *now* when they cannot be read."""
+    from mediaman.bootstrap.scan_jobs import _read_scheduler_config
+    from mediaman.scanner.scheduler import _weekly_scan_trigger
+
+    try:
+        schedule = _read_scheduler_config(conn)
+    except ValueError:
+        return now - WEEK
+    trigger = _weekly_scan_trigger(
+        schedule.scan_day, schedule.hour, schedule.minute, schedule.scan_tz
+    )
+    slot, due = None, trigger.get_next_fire_time(None, now - WEEK)
+    while due is not None and due <= now:
+        slot, due = due, trigger.get_next_fire_time(due, due + timedelta(seconds=1))
+    return slot or now - WEEK
+
+
+def this_week(conn: sqlite3.Connection, now: datetime) -> Sent:
+    """What the weekly mail sent at *now* covers, and who has had it already.
+
+    Once this week's mail has gone, a later send before the next slot keeps its window and goes
+    only to those it missed. Otherwise the window runs from when the last mail went, so that
+    titles fall in one mail whenever the scan that sends it ends.
+    """
+    prior = read_sent(conn)
+    if prior is None:
+        return Sent(now - WEEK, now, frozenset())
+    if prior.at >= last_slot(conn, now):
+        return prior
+    return Sent(max(prior.at, now - _LONGEST), now, frozenset())

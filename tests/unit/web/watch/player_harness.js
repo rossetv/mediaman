@@ -374,7 +374,6 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
       }
       if (held.progressFails && /\/progress$/.test(url)) return Promise.reject(held.progressFails);
       if (held.progress && /\/progress$/.test(url)) return Promise.resolve(held.progress);
-      if (held.keep && /\/keep$/.test(url)) return Promise.resolve(held.keep);
       if (elsewhere && /\/api\/(tvs|cast)\//.test(url)) return elsewhere.post(url, body, opts);
       if (/\/api\/watch\/another-copy\//.test(url)) {
         return held.copy ? Promise.reject(held.copy) : Promise.resolve(held.swapPress || { step: 'looking', reason: null, tried: true });
@@ -5639,7 +5638,7 @@ const scenarios = {
       max: p.q('[data-seek]').getAttribute('aria-valuemax'),
       back: p.q('.player-back').getAttribute('href'),
       before: before,
-      card: p.q('[data-upnext]').hidden, keep: !!p.q('[data-keep]'),
+      card: p.q('[data-upnext]').hidden,
       oldDestroyed: p.hlsList[gone - 1].destroyed, sameVideo: p.q('video') === video, volume: video.volume,
       saves: saves, left: holdState(p).shown,
     };
@@ -5665,71 +5664,7 @@ const scenarios = {
     p.replies.push(answer('1080p-8000'));
     await settle();
     out.urls = p.win.history.urls;
-    out.keep = !!p.q('[data-keep]');
-    press(p.q('[data-keep]').querySelector('[data-menu-trigger]'));
-    press(p.q('[data-keep-days="30"]'));
-    await settle();
-    out.kept = p.calls.filter((c) => /\/keep$/.test(c.url)).map((c) => c.body);
     return out;
-  },
-
-  /* The page says while Keep's menu is open, for the toasts to make way, and not for another menu. */
-  async keep_menu_marks_page(p) {
-    p.held.keep = JSON.parse(p.win.serverPlays);
-    await streamPlays(p, 0);
-    const marked = () => doc.documentElement.classList.contains('has-player-keep-open');
-    const keep = p.q('[data-keep]').querySelector('[data-menu-trigger]');
-    press(keep);
-    const open = marked();
-    press(p.q('[data-quality-btn]'));
-    const otherMenu = marked();
-    press(keep);
-    const reopened = marked();
-    press(keep);
-    return { open, otherMenu, reopened, closed: marked() };
-  },
-
-  /* What the toast of a keep offers, by what the server says of undoing it. */
-  async keep_offers(p) {
-    p.held.keep = JSON.parse(p.win.serverPlays);
-    await streamPlays(p, 0);
-    press(p.q('[data-keep]').querySelector('[data-menu-trigger]'));
-    press(p.q('[data-keep-days="7"]'));
-    await settle();
-    const toast = p.toasts[0];
-    return { pill: p.q('[data-keep]').textContent.trim(), said: toast.text.split(' ').slice(0, 2).join(' '), undo: !!toast.action };
-  },
-
-  /* A title is kept, and the keep undone: here, or (`serverPlays`) once the next episode took over. */
-  async keep_undone(p) {
-    p.pages['/watch/play/502'] = p.pages['/watch/play/503'];
-    await streamPlays(p, 0);
-    p.replies.push(answer('1080p-8000'));
-    click(p.q('[data-next-btn]'));
-    await settle();
-    await streamPlays(p, 0);
-    const trigger = p.q('[data-keep]').querySelector('[data-menu-trigger]');
-    press(trigger);
-    press(p.q('[data-keep-days="7"]'));
-    await settle();
-    const said = [p.q('[data-keep]').textContent.trim(), p.toasts[0].text];
-    if (p.win.serverPlays === 'next') {
-      p.replies.push(answer('1080p-8000'));
-      p.pages['/watch/play/504'] = p.pages['/plain'];
-      click(p.q('[data-next-btn]'));
-      await settle();
-      await streamPlays(p, 0);
-    }
-    /* The toast, and the focus with it, goes as its button is pressed. */
-    doc.activeElement = doc.body;
-    p.toasts.filter((t) => t.action)[0].action.onClick();
-    await settle();
-    return {
-      said: said,
-      focus: doc.activeElement === trigger ? 'keep' : doc.activeElement === p.q('[data-play]') ? 'play' : 'nothing',
-      undone: p.calls.filter((c) => /\/unkeep$/.test(c.url)).map((c) => c.body.media_item_id),
-      toasts: p.toasts.map((t) => t.text),
-    };
   },
 
   /* The browser cannot go on with the picture, and hls.js gets over it; by `serverPlays` the person

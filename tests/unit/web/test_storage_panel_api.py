@@ -1,743 +1,1063 @@
-"""What the storage panel reads: disks, scheduled states, title refs and unknown sizes.
+"""The storage meter's and panel's JSON: Available and what it is made of, each kind, the line on
+each disk, the heaviest titles, what was evicted, the notices, and the admin's two actions.
 
-Admin only, at the API itself and not just behind the viewer guard.
+Disks are folders in a temporary directory whose sizes the test sets; what plays on Plex is none.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import shutil
-import threading
-from datetime import timedelta
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.delete_root_state import write_delete_root_state
+from mediaman.core.audit import log_audit
+from mediaman.core.deleted_media import record_deleted_media
 from mediaman.core.time import now_utc
-from mediaman.crypto import encrypt_value
-from mediaman.scanner.arr_dates import write_held, write_unreachable
-from mediaman.services.infra.storage import disk_reads
-from mediaman.web.repository.watch_library import pending_deletions, scanned_library_ids
-from mediaman.web.routes.dashboard import _data
+from mediaman.services.eviction.config import read_eviction_config
+from mediaman.services.eviction.line import GB
+from mediaman.web.routes.dashboard import _data, _lists
 from mediaman.web.routes.dashboard import router as dashboard_router
-from mediaman.web.routes.library_api import router as library_router
-from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_audit_log,
+    insert_media_item,
+    insert_settings,
+)
 
-TB = 1 << 40
-_NEW_WORDS = ("disks", "unavailable_roots", "scheduled", "items", "no_size")
+PATHS = [
+    "/api/dashboard/stats",
+    "/api/dashboard/reclaimable",
+    "/api/dashboard/heaviest?kind=movie",
+    "/api/dashboard/evicted",
+]
 
 
 @pytest.fixture
 def app(app_factory, conn):
-    return app_factory(dashboard_router, library_router, conn=conn)
+    return app_factory(dashboard_router, conn=conn)
 
 
 @pytest.fixture
-def get(app, authed_client, conn):
-    client = authed_client(app, conn)
+def client(app, authed_client, conn):
+    return authed_client(app, conn)
 
+
+@pytest.fixture
+def get(client):
     def _get(path: str):
         resp = client.get(path)
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.text
         return resp.json()
 
     return _get
 
 
 @pytest.fixture
-def clock(monkeypatch):
-    now = [1000.0]
-    monkeypatch.setattr(_data.time, "monotonic", lambda: now[0])
-    return now
+def post(client):
+    return lambda path, **kw: client.post(path, **kw)
 
 
 @pytest.fixture
-def disks(monkeypatch, tmp_path):
-    """Make folders whose disk readings the test sets as ``{folder name: (total, used)}``."""
+def world(conn, tmp_path, monkeypatch):
+    """Two library disks, /movies (library 1) and /tv (library 2), read as the test sets them."""
     readings: dict[str, tuple[int, int] | None] = {}
 
     def fake(path):
-        reading = readings.get(Path(path).name)
+        reading = readings.get(path.rsplit("/", 1)[-1])
         if reading is None:
             raise OSError("stale mount")
-        total, used = reading
-        return SimpleNamespace(total=total, used=used, free=total - used)
-
-    def put(**values):
-        for name, value in values.items():
-            (tmp_path / name).mkdir(exist_ok=True)
-            readings[name] = value
+        total, free = reading
+        return SimpleNamespace(total=total, used=total - free, free=free)
 
     monkeypatch.setattr(shutil, "disk_usage", fake)
-    monkeypatch.setattr(_data, "_disks_cache", {})
-    monkeypatch.setattr(_data, "_disk_usage_cache", {})
-    monkeypatch.setenv("MEDIAMAN_MEDIA_PATH", str(tmp_path / "no-media"))
-    return put
-
-
-def _libraries(conn, tmp_path, thresholds: dict[str, tuple[str, object]], ticked: list[str]):
-    """Set each library's folder and threshold, and the ticked libraries."""
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    monkeypatch.setattr(_data, "_sessions", lambda conn, key: lambda: [])
+    for name in ("movies", "tv"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a-file").write_text("x")
+    readings["movies"] = (700 * GB, 25 * GB)
+    readings["tv"] = (938 * GB, 20 * GB)
+    insert_settings(
+        conn, radarr_url="http://radarr", radarr_api_key="k", evict_only_recoverable="false"
+    )
     insert_settings(
         conn,
-        plex_libraries=json.dumps(ticked),
+        plex_libraries=json.dumps(["1", "2"]),
         disk_thresholds=json.dumps(
-            {
-                lib: {"path": str(tmp_path / folder), "threshold": threshold}
-                for lib, (folder, threshold) in thresholds.items()
-            }
+            {"1": {"path": str(tmp_path / "movies")}, "2": {"path": str(tmp_path / "tv")}}
         ),
     )
+    return SimpleNamespace(
+        readings=readings, root=tmp_path, movies=str(tmp_path / "movies"), tv=str(tmp_path / "tv")
+    )
 
 
-def _schedule(conn, media_id: str, *, days: float, size=1, delete_status="pending", **item):
+def _ago(days: float) -> datetime:
+    return now_utc() - timedelta(days=days)
+
+
+def _film(conn, world, key, gb, *, added=400, watched=None, **extra):
     insert_media_item(
-        conn, **{"id": media_id, "plex_rating_key": media_id, "file_size_bytes": size, **item}
-    )
-    return insert_scheduled_action(
         conn,
-        media_item_id=media_id,
-        execute_at=(now_utc() + timedelta(days=days)).isoformat(),
-        token=f"tok-{media_id}",
-        delete_status=delete_status,
+        id=key,
+        title=key,
+        plex_rating_key=key,
+        plex_library_id=1,
+        added_at=_ago(added),
+        last_watched_at=_ago(watched) if watched is not None else None,
+        file_path=f"{world.movies}/{key}",
+        file_size_bytes=gb * GB,
+        **extra,
     )
 
 
-@pytest.mark.parametrize(
-    "path", ["/api/dashboard/stats", "/api/dashboard/scheduled", "/api/library"]
-)
+def _season(conn, world, show, number, gb, *, kind="tv_season", added=400, watched=None):
+    insert_media_item(
+        conn,
+        id=f"{show}-s{number}",
+        title=show,
+        media_type=kind,
+        show_title=show,
+        show_rating_key=f"{show}-rk",
+        season_number=number,
+        plex_rating_key=f"{show}-s{number}-rk",
+        plex_library_id=2,
+        added_at=_ago(added),
+        last_watched_at=_ago(watched) if watched is not None else None,
+        file_path=f"{world.tv}/{show}/S{number}",
+        file_size_bytes=gb * GB,
+    )
+
+
+def _keep(conn, media_id):
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at)"
+        " VALUES (?, 'protected_forever', 'x')",
+        (media_id,),
+    )
+    conn.commit()
+
+
+def _notice(conn, disk, kind, detail=None, need=None, title=None, at="2026-01-01T00:00:00+00:00"):
+    conn.execute(
+        "INSERT OR REPLACE INTO eviction_notices"
+        " (disk_key, kind, detail, need_bytes, for_title, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (disk, kind, detail, need, title, at),
+    )
+    conn.commit()
+
+
+def _set(conn, **settings):
+    for key, value in settings.items():
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, 'x')",
+            (key, value),
+        )
+    conn.commit()
+
+
+def _mode(conn, mode):
+    _set(conn, eviction_mode=mode)
+
+
+@pytest.mark.parametrize("path", PATHS)
 class TestAdminsOnly:
     def test_a_viewer_gets_none_of_it(self, app, viewer_client, conn, path):
-        resp = viewer_client(app, conn).get(path)
-
-        assert resp.status_code == 403
-        assert not any(word in resp.text for word in _NEW_WORDS)
+        assert viewer_client(app, conn).get(path).status_code == 403
 
     def test_nobody_signed_in_gets_none_of_it(self, app, path):
-        resp = TestClient(app).get(path)
-
-        assert resp.status_code == 401
-        assert not any(word in resp.text for word in _NEW_WORDS)
+        assert TestClient(app).get(path).status_code == 401
 
 
-class TestDisks:
-    def test_folders_on_one_device_are_one_disk_with_the_lowest_threshold(
-        self, get, conn, disks, tmp_path
-    ):
-        disks(movies=(8 * TB, 7 * TB), tv=(8 * TB, 7 * TB))
-        _libraries(conn, tmp_path, {"1": ("movies", 90), "2": ("tv", "80")}, ["1", "2"])
-
-        storage = get("/api/dashboard/stats")["storage"]
-
-        assert storage["readable"] is True
-        assert (storage["total_bytes"], storage["used_bytes"], storage["free_bytes"]) == (
-            8 * TB,
-            7 * TB,
-            TB,
-        )
-        assert storage["disks"] == [
-            {
-                "path": str(tmp_path / "movies"),
-                "readable": True,
-                "total_bytes": 8 * TB,
-                "used_bytes": 7 * TB,
-                "free_bytes": TB,
-                "total": "8.0 TB",
-                "free": "1.0 TB",
-                "used_pct": 87.5,
-                "threshold_pct": 80,
-                "threshold_shared": False,
-                "over_threshold": True,
-            }
-        ]
-
-    def test_several_devices_are_listed_apart_and_add_up_to_the_totals(
-        self, get, conn, disks, tmp_path
-    ):
-        disks(movies=(4 * TB, 3 * TB), tv=(3 * TB, 2 * TB), anime=(TB, TB // 2))
-        _libraries(
-            conn,
-            tmp_path,
-            {"1": ("movies", 75), "2": ("tv", 90), "3": ("anime", 0)},
-            ["1", "2", "3"],
-        )
-
-        storage = get("/api/dashboard/stats")["storage"]
-
-        assert [
-            (Path(d["path"]).name, d["threshold_pct"], d["over_threshold"])
-            for d in storage["disks"]
-        ] == [("movies", 75, True), ("tv", 90, False), ("anime", None, False)]
-        for key in ("total_bytes", "used_bytes", "free_bytes"):
-            assert storage[key] == sum(d[key] for d in storage["disks"])
-
-    def test_a_threshold_is_shared_when_every_ticked_library_has_it(
-        self, get, conn, disks, tmp_path
-    ):
-        disks(movies=(8 * TB, TB), tv=(8 * TB, TB))
-        _libraries(
-            conn, tmp_path, {"1": ("movies", 90), "2": ("tv", 90), "3": ("tv", 50)}, ["1", "2"]
-        )
+class TestAvailable:
+    def test_a_disk_holding_two_libraries_is_shown_by_their_common_parent(self, get, world):
+        world.readings["tv"] = world.readings["movies"]
 
         [disk] = get("/api/dashboard/stats")["storage"]["disks"]
 
-        assert (disk["threshold_pct"], disk["threshold_shared"]) == (90, True)
+        assert disk["path"] == str(world.root)
+        assert disk["key"] == min(world.movies, world.tv)
 
-    @pytest.mark.parametrize(
-        ("other", "why"),
-        [({"2": ("movies", 0)}, "always scanned"), ({}, "ticked without a folder")],
-    )
-    def test_a_threshold_is_not_shared_with_a_library_that_is_always_scanned(
-        self, get, conn, disks, tmp_path, other, why
+    def test_it_is_the_free_space_above_each_disks_keep_free_plus_what_is_reclaimable(
+        self, get, conn, world
     ):
-        disks(movies=(8 * TB, TB))
-        _libraries(conn, tmp_path, {"1": ("movies", 90), **other}, ["1", "2"])
+        _film(conn, world, "old-1", 30)
+        _film(conn, world, "old-2", 12)
+        _season(conn, world, "show", 1, 50)
 
-        [disk] = get("/api/dashboard/stats")["storage"]["disks"]
+        storage = get("/api/dashboard/stats")["storage"]
 
-        assert (disk["threshold_pct"], disk["threshold_shared"]) == (90, False), why
+        movies, tv = storage["disks"]
+        assert (movies["path"], movies["above_keep_free_bytes"]) == (world.movies, 5 * GB)
+        assert (tv["path"], tv["above_keep_free_bytes"]) == (world.tv, 0)
+        assert movies["reclaimable_bytes"] == 42 * GB
+        assert tv["reclaimable_bytes"] == 50 * GB
+        assert storage["available_bytes"] == 5 * GB + 92 * GB
+        assert storage["total_bytes"] == 1638 * GB
+        assert storage["free_bytes"] == 45 * GB
+        assert storage["keep_free_bytes"] == 40 * GB
+        assert storage["stays_bytes"] == 1638 * GB - 45 * GB - 92 * GB
 
-    @pytest.mark.parametrize(
-        "unreadable",
-        [{"path": "movies", "threshold": "x"}, {"path": 7, "threshold": 80}, 5],
-        ids=str,
-    )
-    def test_a_library_the_scanner_cannot_place_by_its_threshold_takes_no_part(
-        self, get, conn, disks, tmp_path, unreadable
+    def test_what_is_short_of_keep_free_is_what_makes_the_parts_add_up_to_available(
+        self, get, conn, world
     ):
-        disks(movies=(8 * TB, TB))
-        limit = {"path": str(tmp_path / "movies"), "threshold": 90}
-        if isinstance(unreadable, dict) and unreadable["path"] == "movies":
-            unreadable = {**unreadable, "path": limit["path"]}
-        insert_settings(
-            conn,
-            plex_libraries='["1", "2"]',
-            disk_thresholds=json.dumps({"1": limit, "2": unreadable}),
+        world.readings["movies"] = (700 * GB, 5 * GB)
+        _film(conn, world, "old", 40)
+
+        storage = get("/api/dashboard/stats")["storage"]
+
+        assert storage["above_keep_free_bytes"] == 0
+        assert storage["available_bytes"] == 25 * GB
+        assert storage["short_of_keep_free_bytes"] == 15 * GB
+        assert (
+            storage["above_keep_free_bytes"]
+            + storage["reclaimable_bytes"]
+            - storage["short_of_keep_free_bytes"]
+            == storage["available_bytes"]
         )
 
-        disk = get("/api/dashboard/stats")["storage"]["disks"][0]
-
-        assert (disk["threshold_pct"], disk["threshold_shared"]) == (90, True)
-
-    def test_a_disk_that_cannot_be_read_says_so_and_the_totals_leave_it_out(
-        self, get, conn, disks, tmp_path
-    ):
-        disks(movies=(4 * TB, TB), tv=None)
-        _libraries(conn, tmp_path, {"1": ("movies", 0), "2": ("tv", 90)}, ["1", "2"])
+    def test_a_kept_title_and_one_that_arrived_today_are_not_reclaimable(self, get, conn, world):
+        _film(conn, world, "old", 10)
+        _film(conn, world, "kept", 20)
+        _keep(conn, "kept")
+        _film(conn, world, "new", 30, added=0.1)
 
         storage = get("/api/dashboard/stats")["storage"]
 
-        assert storage["readable"] is True
-        assert storage["total_bytes"] == 4 * TB
-        assert [(d["readable"], d["total_bytes"]) for d in storage["disks"]] == [
-            (True, 4 * TB),
-            (False, 0),
-        ]
-        assert storage["disks"][1]["over_threshold"] is False
+        assert storage["reclaimable_bytes"] == 10 * GB
+        movie = storage["kinds"]["movie"]
+        assert (movie["size_bytes"], movie["reclaimable_bytes"]) == (60 * GB, 10 * GB)
+        # Every title is counted once, under one tag.
+        assert (movie["titles"], movie["kept"], movie["reclaimable_titles"]) == (3, 1, 1)
+        assert (movie["arrived_today"], movie["not_reclaimable"]) == (1, 0)
 
-    def test_the_media_folder_stands_in_for_folders_that_are_not_there_but_is_no_reading_of_them(
-        self, get, conn, disks, tmp_path
+    def test_the_space_no_title_holds_is_other_and_is_never_reclaimable(self, get, conn, world):
+        _film(conn, world, "old", 10)
+        _season(conn, world, "anime-show", 1, 40, kind="anime_season")
+
+        kinds = get("/api/dashboard/stats")["storage"]["kinds"]
+
+        # The movies disk holds 675 GB, the tv disk 918: all but the two titles is other.
+        assert kinds["other"]["size_bytes"] == (675 + 918 - 50) * GB
+        assert kinds["other"]["reclaimable_bytes"] == 0
+        assert (kinds["anime"]["size_bytes"], kinds["anime"]["reclaimable_bytes"]) == (
+            40 * GB,
+            40 * GB,
+        )
+        assert kinds["anime"]["disks"] == [world.tv]
+        assert kinds["tv"]["titles"] == 0
+
+    @pytest.mark.parametrize("mode", ["trial", "off"])
+    def test_with_eviction_not_running_nothing_is_held_back_and_all_that_is_free_is_available(
+        self, get, conn, world, mode
     ):
-        disks(**{"no-media": (2 * TB, TB)})
-        _libraries(conn, tmp_path, {"1": ("gone", 90)}, ["1"])
-
-        storage = get("/api/dashboard/stats")["storage"]
-
-        assert (storage["readable"], storage["total_bytes"]) == (False, 2 * TB)
-
-    def test_a_folder_that_refuses_to_be_read_does_not_hide_the_other_disks(
-        self, get, conn, disks, tmp_path, monkeypatch
-    ):
-        disks(movies=(4 * TB, TB), tv=(2 * TB, TB))
-        _libraries(conn, tmp_path, {"1": ("movies", 0), "2": ("tv", 0)}, ["1", "2"])
-        exists = Path.exists
-
-        def refuse(self, **kwargs):
-            if self.name == "tv":
-                raise PermissionError("no search permission")
-            return exists(self, **kwargs)
-
-        monkeypatch.setattr(Path, "exists", refuse)
-
-        storage = get("/api/dashboard/stats")["storage"]
-
-        assert (storage["readable"], storage["total_bytes"]) == (True, 4 * TB)
-
-    def test_unreadable_storage_is_not_an_empty_disk_and_is_read_again_seconds_later(
-        self, get, conn, disks, tmp_path, clock
-    ):
-        disks(movies=None)
-        _libraries(conn, tmp_path, {"1": ("movies", 90)}, ["1"])
-        insert_media_item(conn, media_type="movie", file_size_bytes=5)
-
-        storage = get("/api/dashboard/stats")["storage"]
-        assert (storage["readable"], storage["total_bytes"]) == (False, 0)
-        assert storage["movies_bytes"] == 5
-
-        clock[0] += 4
-        disks(movies=(TB, 0))
-        assert get("/api/dashboard/stats")["storage"]["readable"] is True
-
-    def test_with_no_folder_set_the_media_folder_is_read_and_no_disk_is_listed(
-        self, get, disks, tmp_path, monkeypatch
-    ):
-        disks(**{"no-media": (2 * TB, TB)})
+        _film(conn, world, "old", 10)
+        _mode(conn, mode)
 
         body = get("/api/dashboard/stats")
 
-        assert (body["storage"]["readable"], body["storage"]["used_bytes"]) == (True, TB)
-        assert body["storage"]["disks"] == []
-        assert str(tmp_path) not in json.dumps(body)
+        assert body["storage"]["available_bytes"] == 45 * GB
+        assert body["storage"]["would_be"] is True
+        assert body["storage"]["above_keep_free_bytes"] == 45 * GB
+        assert [n["kind"] for n in body["notices"] if n["kind"] in ("trial", "off")] == [mode]
 
-    def test_a_missing_media_folder_is_unreadable_and_is_read_again_once_it_is_back(
-        self, get, disks, clock
+    def test_a_disk_that_cannot_be_trusted_loses_nothing_and_counts_none_of_its_reclaimable(
+        self, get, conn, world
     ):
-        assert get("/api/dashboard/stats")["storage"]["readable"] is False
+        _film(conn, world, "old", 10)
+        _season(conn, world, "show", 1, 50)
+        world.readings["tv"] = None
 
-        clock[0] += 4
-        disks(**{"no-media": (2 * TB, TB)})
+        body = get("/api/dashboard/stats")
 
-        assert get("/api/dashboard/stats")["storage"]["readable"] is True
+        tv = next(d for d in body["storage"]["disks"] if d["path"] == world.tv)
+        assert (tv["state"], tv["readable"], tv["reclaimable_bytes"]) == ("untrusted", False, 0)
+        assert body["storage"]["available_bytes"] == 5 * GB + 10 * GB
+        assert body["storage"]["level"] == "bad"
+        assert body["foot"] == {"state": "stopped", "disk": world.tv, "name": world.tv}
+        assert [n["kind"] for n in body["notices"]] == ["untrusted"]
 
-    def test_a_media_folder_reading_of_no_disk_is_not_kept(self, get, disks, clock):
-        disks(**{"no-media": None})
-        assert get("/api/dashboard/stats")["storage"]["readable"] is False
-
-        clock[0] += 4
-        disks(**{"no-media": (2 * TB, TB)})
-
-        assert get("/api/dashboard/stats")["storage"]["readable"] is True
-
-    def test_disks_that_were_all_read_are_not_read_again_within_the_half_minute(
-        self, get, conn, disks, tmp_path, clock
+    def test_with_no_library_folder_set_the_media_folder_is_read_and_all_of_its_free_space_is_available(
+        self, get, conn, monkeypatch
     ):
-        disks(movies=(4 * TB, TB))
-        _libraries(conn, tmp_path, {"1": ("movies", 0)}, ["1"])
-
-        def used():
-            return get("/api/dashboard/stats")["storage"]["used_bytes"]
-
-        assert used() == TB
-        disks(movies=(4 * TB, 2 * TB))
-        clock[0] += 29
-        assert used() == TB
-        clock[0] += 2
-        assert used() == 2 * TB
-
-    def test_a_folder_that_fails_after_its_reading_does_not_hide_another_disk(
-        self, get, conn, disks, tmp_path, monkeypatch
-    ):
-        disks(movies=(4 * TB, TB), tv=(2 * TB, TB))
-        _libraries(conn, tmp_path, {"1": ("movies", 0), "2": ("tv", 0)}, ["1", "2"])
-        read, seen = shutil.disk_usage, set()
-
-        def once(path):
-            if path in seen and path.endswith("movies"):
-                raise OSError("stale mount")
-            seen.add(path)
-            return read(path)
-
-        monkeypatch.setattr(shutil, "disk_usage", once)
-
-        assert len(get("/api/dashboard/stats")["storage"]["disks"]) == 2
-
-    def test_a_hung_disk_is_unreadable_and_is_read_once_however_often_it_is_asked(
-        self, get, conn, disks, tmp_path, monkeypatch
-    ):
-        monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.2)
-        disks(movies=(4 * TB, TB), tv=(2 * TB, TB))
-        _libraries(conn, tmp_path, {"1": ("tv", 0), "2": ("movies", 0)}, ["1", "2"])
-        read, release, calls = shutil.disk_usage, threading.Event(), []
-
-        def hang(path):
-            if path.endswith("tv"):
-                calls.append(path)
-                release.wait(30)
-            return read(path)
-
-        monkeypatch.setattr(shutil, "disk_usage", hang)
-        try:
-            for _ in range(3):
-                storage = get("/api/dashboard/stats")["storage"]
-                assert [d["readable"] for d in storage["disks"]] == [False, True]
-        finally:
-            release.set()
-
-        assert len(calls) == 1
-
-    @pytest.mark.parametrize("library", [True, False])
-    def test_a_hung_media_folder_is_unreadable_in_every_call(
-        self, get, conn, disks, tmp_path, monkeypatch, library
-    ):
-        monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
-        disks(**{"no-media": (TB, 0)})
-        if library:
-            _libraries(conn, tmp_path, {"1": ("no-media", 0)}, ["1"])
-        release, calls = threading.Event(), []
-
-        def hang(path):
-            calls.append(path)
-            release.wait(30)
-            return SimpleNamespace(total=1, used=0, free=1)
-
-        monkeypatch.setattr(shutil, "disk_usage", hang)
-        try:
-            for _ in range(2):
-                assert get("/api/dashboard/stats")["storage"]["readable"] is False
-        finally:
-            release.set()
-
-        assert len(calls) == (2 if library else 1)
-
-    def test_the_types_never_take_more_of_the_bar_than_what_is_used(
-        self, get, conn, disks, tmp_path
-    ):
-        disks(movies=(4 * TB, 2 * TB), tv=None)
-        _libraries(conn, tmp_path, {"1": ("movies", 0), "2": ("tv", 0)}, ["1", "2"])
-        insert_media_item(conn, id="m", media_type="movie", file_size_bytes=3 * TB)
-        insert_media_item(conn, id="t", media_type="tv_season", file_size_bytes=9 * TB)
+        monkeypatch.setattr(
+            _data,
+            "_cached_disk_usage",
+            lambda path: {"total_bytes": 100 * GB, "used_bytes": 60 * GB, "free_bytes": 40 * GB},
+        )
+        insert_media_item(conn, id="m", media_type="movie", file_size_bytes=30 * GB)
 
         storage = get("/api/dashboard/stats")["storage"]
 
-        assert (storage["movies_pct"], storage["tv_pct"]) == (12.5, 37.5)
-        assert (storage["movies_bytes"], storage["tv_bytes"]) == (3 * TB, 9 * TB)
+        assert storage["configured"] is False
+        assert (storage["available_bytes"], storage["reclaimable_bytes"]) == (40 * GB, 0)
+        assert storage["disks"] == []
+        assert storage["kinds"]["movie"]["size_bytes"] == 30 * GB
 
-    @pytest.mark.parametrize("value", ["[]", "not json", '{"1": 5, "2": {"path": 7}}'])
-    def test_a_malformed_setting_lists_no_disk(self, get, conn, disks, value):
-        insert_settings(conn, plex_libraries='["1"]', disk_thresholds=value)
 
-        assert get("/api/dashboard/stats")["storage"]["disks"] == []
+class TestMeterLevel:
+    def test_it_is_calm_while_there_is_room(self, get, conn, world):
+        _set(conn, daily_limit_on="false")
+        _film(conn, world, "old", 300)
+        assert get("/api/dashboard/stats")["storage"]["level"] == ""
 
-    @pytest.mark.parametrize("value", ["ninety", None, "", -5, [90]])
-    def test_a_threshold_the_scanner_would_not_read_is_none(
-        self, get, conn, disks, tmp_path, value
-    ):
-        disks(movies=(TB, TB))
-        _libraries(conn, tmp_path, {"1": ("movies", value)}, ["1"])
+    def test_it_warns_when_a_download_waits_for_space(self, get, conn, world):
+        _set(conn, daily_limit_on="false")
+        _notice(conn, world.tv, "waiting", "for:Paper Lanterns", 38 * GB, "Paper Lanterns")
+        _film(conn, world, "old", 600)
 
-        [disk] = get("/api/dashboard/stats")["storage"]["disks"]
+        assert get("/api/dashboard/stats")["storage"]["level"] == "warn"
 
-        assert (disk["threshold_pct"], disk["over_threshold"]) == (None, False)
+    def test_it_is_judged_by_what_is_available_not_by_what_is_free(self, get, conn, world):
+        # Disks are 97% full, but nearly all of that can be made into room.
+        _set(conn, daily_limit_on="false")
+        _film(conn, world, "big", 600)
+        assert get("/api/dashboard/stats")["storage"]["level"] == ""
+        _keep(conn, "big")
+        # Kept: nothing can be made, and 5 GB of 1.6 TB is nearly out.
+        assert get("/api/dashboard/stats")["storage"]["level"] == "bad"
 
 
 class TestNotices:
-    def test_missing_folders_are_listed_with_what_waits(self, get, conn, disks):
-        ids = [_schedule(conn, f"{n}", days=-1) for n in range(2)]
-        write_delete_root_state(conn, {"/media/tv": 2}, {"/media/tv": ids})
+    def test_making_room_says_what_is_needed_and_how_much_has_been_freed(self, get, conn, world):
+        _notice(
+            conn,
+            world.tv,
+            "making_room",
+            "for:Brightwater",
+            30 * GB,
+            "Brightwater",
+            at=_ago(1).isoformat(),
+        )
+        for title, gb in (("Dockside", 11), ("Iron Petal", 9)):
+            log_audit(conn, title, "evicted", "for:Brightwater", space_bytes=gb * GB)
+        log_audit(conn, "other", "evicted", "keep_free:/elsewhere", space_bytes=5 * GB)
         conn.commit()
 
-        assert get("/api/dashboard/stats")["unavailable_roots"] == [
-            {"path": "/media/tv", "waiting": 2}
-        ]
+        notices = get("/api/dashboard/stats")["notices"]
 
-    @pytest.mark.parametrize("roots", ["", "/media"])
-    def test_deletions_off_without_a_folder_to_delete_from(self, get, disks, monkeypatch, roots):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", roots)
+        (making,) = notices
+        assert making["kind"] == "making_room"
+        assert (making["disk"], making["title"], making["need_bytes"]) == (
+            world.tv,
+            "Brightwater",
+            30 * GB,
+        )
+        assert (making["evicted"], making["freed_bytes"]) == (2, 20 * GB)
+        assert making["tabs"] == ["storage", "reclaimable"]
 
-        assert get("/api/dashboard/stats")["deletions_off"] is (not roots)
-
-    def test_a_service_the_last_scan_could_not_reach_is_told_until_a_scan_reaches_it(
-        self, get, conn, disks
+    def test_a_download_that_waits_names_the_title_the_disk_and_how_much_is_needed(
+        self, get, conn, world
     ):
-        write_unreachable(conn, ["Radarr", "Sonarr"])
-        conn.commit()
-        assert get("/api/dashboard/stats")["arr_unreachable"] == ["Radarr", "Sonarr"]
+        _notice(conn, world.movies, "waiting", "for:Paper Lanterns", 38 * GB, "Paper Lanterns")
 
-        write_unreachable(conn, [])
-        conn.commit()
-        assert get("/api/dashboard/stats")["arr_unreachable"] == []
+        (waiting,) = get("/api/dashboard/stats")["notices"]
 
-    def test_a_key_the_last_scan_could_not_read_is_told_apart_from_an_outage(
-        self, get, conn, disks
-    ):
-        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
-        insert_settings(conn, radarr_url="http://radarr:7878")
-        insert_settings(conn, radarr_api_key=ct, encrypted=1)
-        write_unreachable(conn, ["Radarr", "Sonarr"], unreadable=["Radarr"])
-        conn.commit()
-        body = get("/api/dashboard/stats")
-        assert (body["arr_unreachable"], body["arr_key_unreadable"]) == (
-            ["Radarr", "Sonarr"],
-            ["Radarr"],
+        assert (waiting["kind"], waiting["disk"], waiting["title"], waiting["need_bytes"]) == (
+            "waiting",
+            world.movies,
+            "Paper Lanterns",
+            38 * GB,
         )
 
-        write_unreachable(conn, ["Sonarr"])
-        conn.commit()
-        assert get("/api/dashboard/stats")["arr_key_unreadable"] == []
+    def test_a_disk_held_by_the_daily_limit_offers_to_allow_that_much_more(self, get, conn, world):
+        _notice(conn, world.tv, "limit", "for:The Hollow Archive", 262 * GB, "The Hollow Archive")
+        _film(conn, world, "old", 10)
+        _season(conn, world, "show", 1, 50)
 
-    def test_a_key_saved_again_since_the_scan_is_no_longer_told_as_unreadable(
-        self, get, conn, disks, secret_key
-    ):
-        def save(key: str) -> None:
-            ct = encrypt_value("radarr-key", key, conn=conn, aad=b"radarr_api_key")
-            conn.execute("DELETE FROM settings WHERE key = 'radarr_api_key'")
-            insert_settings(conn, radarr_api_key=ct, encrypted=1)
-
-        insert_settings(conn, radarr_url="http://radarr:7878")
-        save("fedcba9876543210" * 4)
-        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
-        conn.commit()
-        assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
-
-        save(secret_key)
-        conn.commit()
         body = get("/api/dashboard/stats")
-        assert body["arr_key_unreadable"] == []
-        # Its deletions still wait for the next scan to reach it, which will use the key saved.
-        assert body["arr_unreachable"] == ["Radarr"]
-        assert body["arr_key_saved"] == ["Radarr"]
 
-    def test_polling_an_unreadable_key_does_not_log_a_warning_each_time(
-        self, get, conn, disks, caplog
+        (limit,) = body["notices"]
+        assert (limit["kind"], limit["disk"], limit["allow_gb"]) == ("limit", world.tv, 250)
+        assert limit["allow_bytes"] == 250 * GB
+        # What is held does not count as available.
+        assert body["storage"]["available_bytes"] == 5 * GB + 10 * GB
+        assert body["foot"] == {"state": "limit", "disk": world.tv, "name": world.tv}
+
+    def test_a_limit_that_was_reached_with_no_download_held_still_offers_to_allow_more(
+        self, get, conn, world
     ):
-        ct = encrypt_value("radarr-key", "fedcba9876543210" * 4, conn=conn, aad=b"radarr_api_key")
-        insert_settings(conn, radarr_url="http://radarr:7878")
-        insert_settings(conn, radarr_api_key=ct, encrypted=1)
-        write_unreachable(conn, ["Radarr"], unreadable=["Radarr"])
-        conn.commit()
-
-        with caplog.at_level(logging.WARNING):
-            for _ in range(3):
-                assert get("/api/dashboard/stats")["arr_key_unreadable"] == ["Radarr"]
-
-        # The scan that found it already said so; the panel's polls add nothing.
-        assert not [r for r in caplog.records if "decrypt" in r.getMessage()]
-
-    def test_the_hold_for_a_series_sonarr_has_no_folder_for_is_told_apart_from_an_outage(
-        self, get, conn, disks
-    ):
-        write_unreachable(conn, [], unplaced=True)
-        conn.commit()
-        body = get("/api/dashboard/stats")
-        assert (body["arr_unreachable"], body["arr_unplaced"]) == ([], True)
-
-        write_unreachable(conn, ["Radarr"])
-        conn.commit()
-        body = get("/api/dashboard/stats")
-        assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
-
-    def test_the_unplaced_hold_has_its_own_row_and_an_old_sentinel_in_the_unreachable_row_is_ignored(
-        self, get, conn, disks
-    ):
-        insert_settings(conn, arr_unreachable='["Radarr", "Sonarr series"]')
-        body = get("/api/dashboard/stats")
-        assert (body["arr_unreachable"], body["arr_unplaced"]) == (["Radarr"], False)
-
-        write_unreachable(conn, ["Radarr"], unplaced=True)
-        conn.commit()
-        assert (
-            conn.execute("SELECT value FROM settings WHERE key = 'arr_unreachable'").fetchone()[0]
-            == '["Radarr"]'
-        )
-        assert get("/api/dashboard/stats")["arr_unplaced"] is True
-
-    def test_a_title_past_its_date_held_by_an_unplaced_series_says_so_for_tv_only(
-        self, get, conn, monkeypatch
-    ):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
-        insert_settings(conn, plex_libraries='["1"]')
-        _schedule(conn, "20", days=-2, media_type="movie")
-        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
-        write_unreachable(conn, [], unplaced=True)
-        conn.commit()
-
-        items = {
-            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
-        }
-
-        assert items["21"] == "Due, but TV deletions are paused"
-        assert "Sonarr" not in items["20"]
-
-    @pytest.mark.parametrize("state", ["not json", '{"Radarr": 1}', '["Plex", 3]'])
-    def test_a_malformed_record_of_unreachable_services_names_none(self, get, conn, disks, state):
-        insert_settings(conn, arr_unreachable=state)
-
-        assert get("/api/dashboard/stats")["arr_unreachable"] == []
-
-    @pytest.mark.parametrize(("value", "on"), [("true", True), ("false", False), (None, False)])
-    def test_a_dry_run_is_told_as_the_scanner_reads_it(self, get, conn, disks, value, on):
-        if value:
-            insert_settings(conn, dry_run=value)
-
-        assert get("/api/dashboard/stats")["dry_run"] is on
-
-    def test_plex_not_set_up_hides_an_empty_bar_only(self, get, conn, disks):
-        body = get("/api/dashboard/stats")
-        assert (body["plex_configured"], body["show_storage"]) == (False, False)
-
-        insert_media_item(conn, file_size_bytes=5)
-        assert get("/api/dashboard/stats")["show_storage"] is True
-
-        insert_settings(conn, plex_url="http://plex:32400", plex_token="tok")
-        assert get("/api/dashboard/stats")["plex_configured"] is True
-
-    def test_titles_are_counted_by_type_with_a_show_once(self, get, conn, disks):
-        insert_media_item(conn, id="1")
-        for n, (kind, show) in enumerate(
-            [("tv_season", "50"), ("tv_season", "50"), ("anime_season", "60"), ("tv_season", "70")]
-        ):
-            insert_media_item(
-                conn, id=f"s{n}", media_type=kind, show_rating_key=show, show_title=show
-            )
-
-        assert get("/api/dashboard/stats")["storage"]["counts"] == {
-            "movies": 1,
-            "tv": 2,
-            "anime": 1,
-        }
-
-
-class TestScheduled:
-    def test_the_leaving_count_is_the_leaving_soon_row_and_the_rest_say_why(self, get, conn, disks):
-        insert_settings(conn, plex_libraries='["1"]')
-        _schedule(conn, "1", days=5, size=100)
-        _schedule(conn, "2", days=0.001, size=10)
-        _schedule(conn, "3", days=-1, size=1000)
-        _schedule(conn, "4", days=-1, delete_status="deleting", size=2000)
-        _schedule(conn, "5", days=5, plex_library_id=9)
-        # Its files are gone; only the booking is left, so no keep can save it.
-        gone = _schedule(conn, "6", days=-1, size=20000)
         conn.execute(
-            "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-            (json.dumps({"paths": ["/m/6.mkv"], "bytes": 20000, "left": []}), gone),
+            "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?)",
+            (world.tv, datetime.now(UTC).date().isoformat(), 250 * GB),
         )
         conn.commit()
 
-        items = get("/api/dashboard/scheduled")["items"]
-        summary = get("/api/dashboard/stats")["scheduled"]
+        (limit,) = get("/api/dashboard/stats")["notices"]
 
-        assert {i["media_item_id"]: i["state"] for i in items} == {
-            "1": "leaving",
-            "2": "leaving",
-            "3": "leaving",
-            "4": "deleting",
-            "6": "overdue",
+        assert (limit["kind"], limit["disk"], limit["title"]) == ("limit", world.tv, None)
+
+    def test_a_disk_where_free_space_did_not_rise_says_which_title_was_evicted(
+        self, get, conn, world
+    ):
+        _notice(conn, world.tv, "stopped", "no_rise", None, "Dockside · Season 2")
+
+        body = get("/api/dashboard/stats")
+
+        (stopped,) = body["notices"]
+        assert (stopped["kind"], stopped["title"], stopped["reason"]) == (
+            "stopped",
+            "Dockside · Season 2",
+            "no_rise",
+        )
+        assert body["storage"]["level"] == "bad"
+
+    def test_a_stopped_disk_lists_the_downloads_waiting_on_it(self, get, conn, world):
+        _notice(conn, world.tv, "stopped", "no_rise", None, "Dockside · Season 2")
+        held = json.dumps([{"title": "Brightwater · Season 2", "kind": "waiting", "need": GB}])
+        conn.execute("UPDATE eviction_notices SET held = ?", (held,))
+        conn.commit()
+
+        (stopped,) = get("/api/dashboard/stats")["notices"]
+
+        assert stopped["waiting"] == ["Brightwater · Season 2"]
+
+    def test_downloads_whose_disk_cannot_be_told_are_noticed_apart_from_any_disk(
+        self, get, conn, world
+    ):
+        _notice(conn, "*", "cannot_tell", "Two Disks: same_size", None, "Two Disks")
+
+        (note,) = get("/api/dashboard/stats")["notices"]
+
+        assert (note["kind"], note["title"], note["tabs"]) == (
+            "cannot_tell",
+            "Two Disks",
+            ["storage"],
+        )
+
+    def test_a_ticked_library_with_no_folder_is_named_as_never_evicted(self, get, conn, world):
+        _set(conn, plex_libraries=json.dumps(["1", "2", "3"]))
+        insert_media_item(conn, id="f3", plex_library_id=3, file_path="/elsewhere/f3")
+
+        (note,) = get("/api/dashboard/stats")["notices"]
+
+        assert (note["kind"], note["libraries"]) == ("no_folder", [{"id": "3", "kind": "movie"}])
+
+    def test_a_setup_with_no_radarr_or_sonarr_is_told_and_one_with_eviction_off_says_why(
+        self, get, conn, world
+    ):
+        assert get("/api/dashboard/stats")["notices"] == []
+        conn.execute("DELETE FROM settings WHERE key LIKE 'radarr%'")
+        conn.commit()
+        # With no mode saved, such a setup reads off.
+        (off,) = get("/api/dashboard/stats")["notices"]
+        assert (off["kind"], off["no_arr"]) == ("off", True)
+        _mode(conn, "on")
+
+        assert [n["kind"] for n in get("/api/dashboard/stats")["notices"]] == ["no_arr"]
+
+    def test_what_changed_with_the_upgrade_is_shown_until_it_is_marked_seen(
+        self, get, post, conn, world
+    ):
+        conn.execute("INSERT INTO eviction_meta VALUES ('upgrade_notice', 'pending')")
+        log_audit(conn, "_upgrade", "deletions_called_off", "15")
+        conn.commit()
+
+        (upgrade,) = get("/api/dashboard/stats")["notices"]
+        assert (upgrade["kind"], upgrade["called_off"]) == ("upgrade", 15)
+
+        assert post("/api/eviction/upgrade-notice/seen").json() == {"ok": True, "seen": True}
+        assert get("/api/dashboard/stats")["notices"] == []
+        assert post("/api/eviction/upgrade-notice/seen").json()["seen"] is False
+
+    def test_the_foot_names_the_state_of_eviction(self, get, conn, world):
+        assert get("/api/dashboard/stats")["foot"] == {"state": "idle", "disk": None}
+        _notice(conn, world.movies, "waiting", "for:X", 1, "X")
+        assert get("/api/dashboard/stats")["foot"] == {
+            "state": "waiting",
+            "disk": world.movies,
+            "name": world.movies,
         }
-        # Being carried out, not merely due: no keep can save it, so it is not "leaving".
-        assert next(i for i in items if i["media_item_id"] == "6")["countdown"].startswith("Due")
-        row = pending_deletions(conn, scanned_library_ids(conn))
-        assert summary == {
-            "total": 5,
-            "total_bytes": 23110,
-            "total_size": "22.6 KB",
-            "leaving": len(row),
-            "leaving_bytes": 1110,
-            "leaving_size": "1.1 KB",
-            "unsized_count": 0,
-            "overdue": 1,
-            "deleting": 1,
-        }
+        _mode(conn, "trial")
+        assert get("/api/dashboard/stats")["foot"] == {"state": "trial", "disk": None}
 
-    def test_a_row_says_its_days_left_and_the_title_to_open(self, get, conn):
-        insert_settings(conn, plex_libraries='["1"]')
-        season = {"media_type": "tv_season", "show_title": "Show", "season_number": 3}
-        _schedule(conn, "10", days=-1)
-        _schedule(conn, "11", days=5, **season, show_rating_key="900")
-        _schedule(conn, "12", days=6, **season)
-        _schedule(conn, "not-a-key", days=7)
+    def test_the_latest_eviction_and_what_it_was_for_are_told(self, get, conn, world):
+        audit_id = log_audit(conn, "w", "evicted", f"keep_free:{world.movies}", space_bytes=20 * GB)
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="movie",
+            tmdb_id=1,
+            tvdb_id=None,
+            season_number=None,
+            title="Windward",
+        )
+        conn.commit()
 
-        items = get("/api/dashboard/scheduled")["items"]
+        last = get("/api/dashboard/stats")["last_evicted"]
 
-        assert [(i["ref"], i["season_number"], i["days_left"]) for i in items] == [
-            ("movie-10", None, -1),
-            ("show-900", 3, 5),
-            (None, 3, 6),
-            (None, None, 7),
+        assert (last["title"], last["keep_free_disk"], last["for_title"]) == (
+            "Windward",
+            world.movies,
+            None,
+        )
+        assert last["size_bytes"] == 20 * GB
+        assert last["keep_free_bytes"] is None
+        conn.execute(
+            "INSERT INTO eviction_facts (audit_id, keep_free_bytes) VALUES (?, ?)",
+            (audit_id, 30 * GB),
+        )
+        conn.commit()
+        # What was kept free then, not today's setting of 20 GB.
+        assert get("/api/dashboard/stats")["last_evicted"]["keep_free_bytes"] == 30 * GB
+
+
+class TestReclaimable:
+    def test_each_disk_lists_its_titles_longest_untouched_first_and_marks_the_first_next(
+        self, get, conn, world
+    ):
+        _film(conn, world, "watched-lately", 5, added=900, watched=10)
+        _film(conn, world, "never-watched", 6, added=500)
+        _film(conn, world, "watched-long-ago", 7, added=900, watched=600)
+
+        disk = get("/api/dashboard/reclaimable")["disks"][0]
+
+        assert [i["media_item_id"] for i in disk["items"]] == [
+            "watched-long-ago",
+            "never-watched",
+            "watched-lately",
+        ]
+        assert [i["next"] for i in disk["items"]] == [True, False, False]
+        assert disk["items"][0]["last_watched_at"] is not None
+        assert disk["items"][1]["last_watched_at"] is None
+        assert disk["items"][1]["added_at"] is not None
+
+    def test_a_returned_film_is_last_watched_when_its_set_aside_place_says(self, get, conn, world):
+        _film(conn, world, "returned", 6, added=500)
+        conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = 'returned'")
+        conn.commit()
+        insert_admin_user(conn, username="bob", role="viewer")
+        conn.execute(
+            "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, watched, updated_at, file_path, pruned_at, tmdb_id) VALUES"
+            " ('bob', 'old', 'old-1', 2460, 6720, 0, '2026-11-21T20:00:00+00:00', '/f',"
+            " '2026-12-11T03:00:00+00:00', 77)"
+        )
+        conn.commit()
+
+        (item,) = get("/api/dashboard/reclaimable")["disks"][0]["items"]
+
+        assert item["last_watched_at"] == "2026-11-21T20:00:00+00:00"
+
+    def test_the_summary_counts_titles_once_and_the_line_says_how_many_more_follow(
+        self, get, conn, world
+    ):
+        for n in range(4):
+            _film(conn, world, f"film-{n}", 10, added=500 - n)
+        _season(conn, world, "show", 1, 10)
+        _season(conn, world, "show", 2, 10)
+
+        body = get("/api/dashboard/reclaimable?limit=2")
+
+        assert body["summary"]["titles"] == 5
+        assert body["summary"]["bytes"] == 60 * GB
+        movies, tv = body["disks"]
+        assert (len(movies["items"]), movies["more"]) == (2, 2)
+        assert (len(tv["items"]), tv["more"], tv["titles"]) == (2, 0, 1)
+
+    def test_the_summary_leaves_out_a_disk_whose_eviction_is_held(self, get, conn, world):
+        _film(conn, world, "old", 12)
+        _season(conn, world, "show", 1, 50)
+        _notice(conn, world.tv, "limit")
+
+        body = get("/api/dashboard/reclaimable")
+
+        assert (body["summary"]["titles"], body["summary"]["bytes"]) == (1, 12 * GB)
+        assert (
+            body["summary"]["bytes"] == get("/api/dashboard/stats")["storage"]["reclaimable_bytes"]
+        )
+        # The held disk still lists what it would evict.
+        assert body["disks"][1]["titles"] == 1
+
+    def test_a_shows_seasons_go_last_season_first_each_saying_what_it_goes_after(
+        self, get, conn, world
+    ):
+        _season(conn, world, "show", 1, 10)
+        _season(conn, world, "show", 2, 10)
+        _season(conn, world, "show", 3, 10)
+
+        tv = get("/api/dashboard/reclaimable")["disks"][1]
+
+        assert [(i["title"], i["after_season"]) for i in tv["items"]] == [
+            ("show · Season 3", None),
+            ("show · Season 2", 3),
+            ("show · Season 1", 2),
         ]
 
-    def test_a_row_names_the_missing_folder_that_holds_it_back_and_no_other_row_does(
-        self, get, conn
-    ):
-        insert_settings(conn, plex_libraries='["1"]')
-        held = _schedule(conn, "20", days=-2)
-        _schedule(conn, "21", days=-1)
-        write_delete_root_state(conn, {"/media/tv": 1}, {"/media/tv": [held]})
+    def test_titles_the_copy_check_skipped_are_listed_apart_with_why(self, get, conn, world):
+        _film(conn, world, "gone", 10, radarr_id=1)
+        _film(conn, world, "by-hand", 11, radarr_id=2)
+        _film(conn, world, "fine", 12, added=300, radarr_id=3)
+        _set(conn, evict_only_recoverable="true")
+        for key, found, reason in (
+            ("gone", 0, "none_found"),
+            ("by-hand", 0, "hand_picked"),
+            ("fine", 1, None),
+        ):
+            conn.execute(
+                "INSERT INTO copy_checks VALUES (?, ?, ?, ?)",
+                (key, now_utc().isoformat(), found, reason),
+            )
         conn.commit()
 
-        items = get("/api/dashboard/scheduled")["items"]
+        body = get("/api/dashboard/reclaimable")
 
-        assert {i["media_item_id"]: i["waiting_folder"] for i in items} == {
-            "20": "/media/tv",
-            "21": None,
+        assert {(i["media_item_id"], i["reason"]) for i in body["not_reclaimable"]} == {
+            ("gone", "none_found"),
+            ("by-hand", "hand_picked"),
         }
+        assert [i["media_item_id"] for i in body["disks"][0]["items"]] == ["fine"]
+        assert body["disks"][0]["items"][0]["copy_found_at"] is not None
+        assert body["copy_check"] == "all"
+        assert body["summary"]["bytes"] == 12 * GB
 
-    @pytest.mark.parametrize(
-        ("settings", "roots", "countdowns"),
-        [
-            ({}, "", {"Due, but deletions are off"}),
-            ({"dry_run": "true"}, "/media", {"Due, but dry run is on"}),
-            (
-                {},
-                "/media",
-                {"Due, but a folder was missing", "Leaving any day"},
-            ),
-        ],
+    def test_titles_not_yet_checked_say_the_check_is_partly_done_and_the_setting_off_says_none_is_needed(
+        self, get, conn, world
+    ):
+        _film(conn, world, "checked", 10, added=500, radarr_id=1)
+        _film(conn, world, "unchecked", 10, added=400, radarr_id=2)
+        _set(conn, evict_only_recoverable="true")
+        conn.execute(
+            "INSERT INTO copy_checks VALUES ('checked', ?, 1, NULL)", (now_utc().isoformat(),)
+        )
+        conn.commit()
+
+        assert get("/api/dashboard/reclaimable")["copy_check"] == "some"
+        _set(conn, evict_only_recoverable="false")
+        assert get("/api/dashboard/reclaimable")["copy_check"] == "not_required"
+
+    def test_the_disk_that_is_making_room_comes_first(self, get, conn, world):
+        _film(conn, world, "old", 10)
+        _notice(conn, world.tv, "making_room", "for:X", 10, "X")
+
+        disks = get("/api/dashboard/reclaimable")["disks"]
+
+        assert [d["path"] for d in disks] == [world.tv, world.movies]
+        assert disks[0]["state"] == "making_room"
+
+
+class TestHeaviest:
+    def test_the_titles_of_a_kind_come_heaviest_first_each_tagged(self, get, conn, world):
+        _film(conn, world, "small", 5)
+        _film(conn, world, "kept", 40)
+        _keep(conn, "kept")
+        _film(conn, world, "new", 30, added=0.1)
+        _film(conn, world, "swap", 20, added=500)
+        conn.execute(
+            "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+            " pressed_at, updated_at) VALUES ('swap', 'x', 'swap', 'swap', 'radarr', 1, 'downloading',"
+            " 'x', 'x')"
+        )
+        _film(conn, world, "huge", 60, added=700)
+
+        body = get("/api/dashboard/heaviest?kind=movie")
+
+        assert [(i["media_item_id"], i["tag"]) for i in body["items"]] == [
+            ("huge", "reclaimable"),
+            ("kept", "kept"),
+            ("new", "arrived_today"),
+            ("swap", "not_reclaimable"),
+            ("small", "reclaimable"),
+        ]
+        assert body["titles"] == 5
+        assert body["items"][3]["why"] == "downloading"
+        assert body["items"][0]["reclaimable_bytes"] == 60 * GB
+        assert body["items"][1]["reclaimable_bytes"] == 0
+
+    def test_a_show_is_one_title_with_all_its_seasons_and_the_limit_cuts_the_list(
+        self, get, conn, world
+    ):
+        _season(conn, world, "big-show", 1, 30)
+        _season(conn, world, "big-show", 2, 30)
+        _season(conn, world, "small-show", 1, 10)
+        _season(conn, world, "tiny-show", 1, 1)
+
+        body = get("/api/dashboard/heaviest?kind=tv&limit=2")
+
+        assert [(i["title"], i["seasons"], i["size_bytes"]) for i in body["items"]] == [
+            ("big-show", 2, 60 * GB),
+            ("small-show", 1, 10 * GB),
+        ]
+        assert body["titles"] == 3
+        assert body["items"][0]["poster_url"] == "/api/poster/big-show-rk?w=100"
+
+    def test_a_title_on_a_disk_where_eviction_is_held_is_reclaimable_but_does_not_count_as_such(
+        self, get, conn, world
+    ):
+        _film(conn, world, "old", 10)
+        world.readings["movies"] = None
+
+        (item,) = get("/api/dashboard/heaviest?kind=movie")["items"]
+
+        assert (item["tag"], item["held"], item["reclaimable_bytes"]) == ("reclaimable", True, 0)
+
+    def test_other_is_not_a_kind_to_list(self, app, authed_client, conn, world):
+        resp = authed_client(app, conn).get("/api/dashboard/heaviest?kind=other")
+
+        assert resp.status_code == 422
+
+
+def _evict(
+    conn,
+    title,
+    *,
+    at,
+    size_gb,
+    detail,
+    media_type="movie",
+    season=None,
+    tmdb=None,
+    tvdb=None,
+    media_id=None,
+):
+    audit_id = insert_audit_log(
+        conn,
+        media_item_id=media_id or title,
+        action="evicted",
+        detail=detail,
+        space_reclaimed_bytes=size_gb * GB,
+        created_at=at,
     )
-    def test_a_title_past_its_date_says_what_holds_it(
-        self, get, conn, monkeypatch, settings, roots, countdowns
-    ):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", roots)
-        insert_settings(conn, plex_libraries='["1"]', **settings)
-        held = _schedule(conn, "20", days=-2)
-        _schedule(conn, "21", days=-0.001)
-        _schedule(conn, "22", days=5)
-        write_delete_root_state(conn, {"/media/tv": 1}, {"/media/tv": [held]})
-        conn.commit()
-
-        items = {
-            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
-        }
-
-        assert items.pop("22") == "Deletes in 5 days"
-        assert set(items.values()) == countdowns
-
-    def test_a_title_past_its_date_says_the_service_it_waits_for_and_only_its_kind_does(
-        self, get, conn, monkeypatch
-    ):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
-        insert_settings(conn, plex_libraries='["1"]')
-        _schedule(conn, "20", days=-2, media_type="movie")
-        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
-        write_unreachable(conn, ["Radarr"])
-        conn.commit()
-
-        items = {
-            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
-        }
-
-        assert items["20"] == "Due, but Radarr can’t be reached"
-        assert "Radarr" not in items["21"]
-
-    def test_a_title_held_for_its_own_arr_date_says_so_and_no_other_does(
-        self, get, conn, monkeypatch
-    ):
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/media")
-        insert_settings(conn, plex_libraries='["1"]')
-        _schedule(conn, "20", days=-2, media_type="movie")
-        _schedule(conn, "21", days=-2, media_type="tv_season", season_number=1)
-        _schedule(conn, "22", days=-2, media_type="movie")
-        write_held(conn, {"Radarr": ["20"], "Sonarr": ["21", "22"]})
-        conn.commit()
-
-        items = {
-            i["media_item_id"]: i["countdown"] for i in get("/api/dashboard/scheduled")["items"]
-        }
-
-        assert items["20"] == "Held: Radarr has no file date"
-        assert items["21"] == "Held: Sonarr didn’t list its files"
-        assert "Held" not in items["22"]
-
-    @pytest.mark.parametrize(
-        "state",
-        ["not json", "[]", '{"roots": {"/m": 1}}', '{"items": {"/m": 3, "/n": ["x", null]}}'],
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type=media_type,
+        tmdb_id=tmdb,
+        tvdb_id=tvdb,
+        season_number=season,
+        title=title,
     )
-    def test_a_malformed_record_of_missing_folders_holds_no_row_back(self, get, conn, state):
-        insert_settings(conn, plex_libraries='["1"]', delete_root_unavailable=state)
-        _schedule(conn, "20", days=-2)
+    conn.commit()
+    return audit_id
 
-        [item] = get("/api/dashboard/scheduled")["items"]
 
-        assert item["waiting_folder"] is None
+NOON = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+
+
+class TestEvicted:
+    def _list(self, conn, **kw):
+        return _lists.evicted_list(conn, "key", read_eviction_config(conn), "alex", now=NOON, **kw)
+
+    def test_the_last_seven_days_are_grouped_by_day_and_by_what_the_room_was_for(self, conn, world):
+        _evict(
+            conn,
+            "Windward",
+            at=NOON - timedelta(hours=8),
+            size_gb=20,
+            detail=f"keep_free:{world.movies}",
+            tmdb=1,
+        )
+        _evict(
+            conn,
+            "Lantern",
+            at=NOON - timedelta(days=1),
+            size_gb=14,
+            detail="for:Quiet Engines",
+            tmdb=2,
+        )
+        _evict(
+            conn,
+            "Sundial",
+            at=NOON - timedelta(days=1, hours=1),
+            size_gb=9,
+            detail="for:Quiet Engines",
+            tmdb=3,
+        )
+        _evict(
+            conn,
+            "Tallow",
+            at=NOON - timedelta(days=6, hours=20),
+            size_gb=17,
+            detail=f"keep_free:{world.movies}",
+            tmdb=4,
+        )
+        _evict(conn, "Too Old", at=NOON - timedelta(days=8), size_gb=99, detail="for:X", tmdb=5)
+
+        body = self._list(conn)
+
+        assert [
+            (g["day"], g["for_title"], g["keep_free_disk"], g["count"]) for g in body["groups"]
+        ] == [
+            ("2026-12-12", None, world.movies, 1),
+            ("2026-12-11", "Quiet Engines", None, 2),
+            ("2026-12-05", None, world.movies, 1),
+        ]
+        assert [i["title"] for i in body["groups"][1]["items"]] == ["Lantern", "Sundial"]
+        assert body["groups"][1]["size_bytes"] == 23 * GB
+        assert (body["titles"], body["size_bytes"], body["days"], body["keep_free_gb"]) == (
+            4,
+            60 * GB,
+            7,
+            20,
+        )
+
+    def test_a_keep_free_group_says_what_was_kept_free_then_not_what_is_set_now(self, conn, world):
+        then = _evict(
+            conn, "Windward", at=NOON - timedelta(hours=8), size_gb=20,
+            detail=f"keep_free:{world.movies}", tmdb=1,
+        )  # fmt: skip
+        _evict(
+            conn, "Tallow", at=NOON - timedelta(days=2), size_gb=17,
+            detail=f"keep_free:{world.tv}", tmdb=4,
+        )  # fmt: skip
+        conn.execute(
+            "INSERT INTO eviction_facts (audit_id, keep_free_bytes) VALUES (?, ?)", (then, 30 * GB)
+        )
+        conn.commit()
+
+        groups = self._list(conn)["groups"]
+
+        # Today's setting is 20 GB: the group says what it was at the time, and nothing when unknown.
+        assert [g["keep_free_bytes"] for g in groups] == [30 * GB, None]
+
+    def test_a_title_an_admin_deleted_is_not_among_them(self, conn, world):
+        audit_id = insert_audit_log(
+            conn,
+            media_item_id="By Hand",
+            action="deleted",
+            space_reclaimed_bytes=GB,
+            created_at=NOON,
+        )
+        record_deleted_media(
+            conn,
+            audit_id,
+            media_type="movie",
+            tmdb_id=9,
+            tvdb_id=None,
+            season_number=None,
+            title="By Hand",
+        )
+        conn.commit()
+
+        assert self._list(conn)["groups"] == []
+
+    def test_each_row_carries_what_download_again_needs_and_a_season_its_name(self, conn, world):
+        _evict(conn, "Film", at=NOON, size_gb=1, detail="for:X", tmdb=77)
+        _evict(
+            conn,
+            "Show",
+            at=NOON,
+            size_gb=1,
+            detail="for:X",
+            media_type="tv_season",
+            season=2,
+            tvdb=88,
+        )
+        _evict(conn, "No Ids", at=NOON, size_gb=1, detail="for:X")
+
+        items = {i["title"]: i for g in self._list(conn)["groups"] for i in g["items"]}
+
+        assert items["Film"]["redownload"] == {"title": "Film", "tmdb_id": 77}
+        assert items["Show · Season 2"]["redownload"] == {
+            "title": "Show",
+            "tvdb_id": 88,
+            "season_number": 2,
+        }
+        assert items["Show · Season 2"]["kind"] == "tv"
+        assert items["No Ids"]["redownload"] is None
+
+    def test_a_title_downloaded_again_leaves_the_list_and_one_evicted_again_after_that_is_back(
+        self, conn, world
+    ):
+        _evict(conn, "Film", at=NOON - timedelta(days=3), size_gb=1, detail="for:X", tmdb=77)
+        _evict(conn, "Other", at=NOON - timedelta(days=3), size_gb=1, detail="for:X", tmdb=78)
+        insert_audit_log(
+            conn,
+            media_item_id="tmdb:77",
+            action="re_downloaded",
+            created_at=NOON - timedelta(days=2),
+        )
+        assert [i["title"] for g in self._list(conn)["groups"] for i in g["items"]] == ["Other"]
+
+        _evict(conn, "Film", at=NOON - timedelta(days=1), size_gb=1, detail="for:Y", tmdb=77)
+
+        assert sorted(i["title"] for g in self._list(conn)["groups"] for i in g["items"]) == [
+            "Film",
+            "Other",
+        ]
+
+    def test_the_viewer_s_kept_place_and_the_last_watch_come_with_the_row(self, conn, world):
+        insert_media_item(conn, id="lantern", title="Lantern")
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('alex', 'x', 'x')"
+        )
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('sam', 'x', 'x')"
+        )
+        # Sam's was updated later, so a place taken from the newest row would be his.
+        for who, pos, updated in (
+            ("alex", 41 * 60 + 5, "2026-11-01T10:00:00+00:00"),
+            ("sam", 10 * 60, "2026-11-02T10:00:00+00:00"),
+        ):
+            conn.execute(
+                "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
+                " watched, credited_at, updated_at, pruned_at, file_path)"
+                " VALUES (?, 'rk', 'lantern', ?, 7200, 0, ?, ?, ?, '/f')",
+                (who, pos, "2026-11-01T10:00:00+00:00", updated, updated),
+            )
+        conn.execute("DELETE FROM media_items")
+        _evict(conn, "Lantern", at=NOON, size_gb=14, detail="for:X", tmdb=2, media_id="lantern")
+
+        (item,) = self._list(conn)["groups"][0]["items"]
+
+        assert item["minutes_in"] == 41
+        assert item["last_watched_at"] == "2026-11-01T10:00:00+00:00"
+
+    def test_in_a_trial_run_it_lists_what_would_have_been_evicted_each_title_once(
+        self, conn, world
+    ):
+        _film(conn, world, "still-here", 10)
+        for days in (1, 2):
+            insert_audit_log(
+                conn,
+                media_item_id="still-here",
+                action="evicted_trial",
+                detail="for:X",
+                space_reclaimed_bytes=10 * GB,
+                created_at=NOON - timedelta(days=days),
+            )
+        _mode(conn, "trial")
+
+        body = self._list(conn)
+
+        assert body["trial"] is True
+        (item,) = [i for g in body["groups"] for i in g["items"]]
+        assert (item["title"], item["redownload"], item["poster_url"]) == (
+            "still-here",
+            None,
+            "/api/poster/still-here?w=100",
+        )
+
+    def test_the_api_lists_it_for_an_admin(self, get, conn, world):
+        _evict(
+            conn, "Windward", at=now_utc() - timedelta(hours=1), size_gb=20, detail="for:X", tmdb=1
+        )
+
+        body = get("/api/dashboard/evicted")
+
+        assert [i["title"] for g in body["groups"] for i in g["items"]] == ["Windward"]
+
+
+class TestAllowMoreToday:
+    def _held(self, conn, world):
+        _notice(conn, world.tv, "limit", "for:The Hollow Archive", 262 * GB, "The Hollow Archive")
+
+    def test_it_lets_one_more_daily_limit_go_clears_the_notice_and_records_who_allowed_it(
+        self, post, get, conn, world
+    ):
+        self._held(conn, world)
+
+        resp = post("/api/eviction/allow", json={"disk_key": world.tv})
+
+        assert resp.json() == {
+            "ok": True,
+            "disk": world.tv,
+            "allowed_bytes": 250 * GB,
+            "allowed_gb": 250,
+        }
+        row = conn.execute(
+            "SELECT allowed_bytes FROM eviction_days WHERE disk_key = ?", (world.tv,)
+        ).fetchone()
+        assert row["allowed_bytes"] == 250 * GB
+        audit = conn.execute(
+            "SELECT actor FROM audit_log WHERE action = 'eviction_allowed'"
+        ).fetchone()
+        assert audit["actor"]
+        assert get("/api/dashboard/stats")["notices"] == []
+
+    def test_a_path_that_is_no_library_disk_is_refused_and_writes_nothing(self, post, conn, world):
+        resp = post("/api/eviction/allow", json={"disk_key": "/etc"})
+
+        assert resp.status_code == 404
+        assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
+
+    def test_with_the_daily_limit_off_there_is_nothing_to_allow(self, post, conn, world):
+        _set(conn, daily_limit_on="false")
+
+        resp = post("/api/eviction/allow", json={"disk_key": world.tv})
+
+        assert resp.status_code == 409
+        assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
+
+    def test_a_viewer_cannot_allow_more(self, app, viewer_client, conn, world):
+        resp = viewer_client(app, conn).post("/api/eviction/allow", json={"disk_key": world.tv})
+
+        assert resp.status_code == 403
+        assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
+
+    def test_too_many_presses_are_refused(self, post, conn, world):
+        from mediaman.web.routes.dashboard.eviction import _ALLOW_LIMITER
+
+        _ALLOW_LIMITER.reset()
+        codes = [
+            post("/api/eviction/allow", json={"disk_key": world.tv}).status_code for _ in range(6)
+        ]
+        _ALLOW_LIMITER.reset()
+
+        assert codes == [200] * 5 + [429]
+
+
+class TestCheckTheDiskAgain:
+    def test_it_clears_the_stop_and_records_who_asked(self, post, get, conn, world):
+        _notice(conn, world.tv, "stopped", "no_rise", title="Dockside")
+
+        resp = post("/api/eviction/check-again", json={"disk_key": world.tv})
+
+        assert resp.json() == {"ok": True, "disk": world.tv, "rise_bytes": None}
+        assert get("/api/dashboard/stats")["notices"] == []
+        audit = conn.execute(
+            "SELECT media_item_id, actor FROM audit_log WHERE action = 'eviction_resumed'"
+        ).fetchone()
+        assert audit["media_item_id"] == f"_disk:{world.tv}" and audit["actor"]
+
+    def test_it_says_how_far_free_space_has_risen_since_the_stop(self, post, conn, world):
+        _notice(conn, world.tv, "stopped", "no_rise", title="Dockside")
+        conn.execute("UPDATE eviction_notices SET free_bytes = ?", (9 * GB,))
+        conn.commit()
+
+        resp = post("/api/eviction/check-again", json={"disk_key": world.tv})
+
+        assert resp.json()["rise_bytes"] == 11 * GB
+
+    def test_a_disk_that_has_not_stopped_is_refused_and_keeps_its_notice(self, post, conn, world):
+        _notice(conn, world.tv, "waiting", "for:X", 10 * GB, "X")
+
+        resp = post("/api/eviction/check-again", json={"disk_key": world.tv})
+
+        assert (resp.status_code, resp.json()["error"]) == (409, "not_stopped")
+        kind = conn.execute("SELECT kind FROM eviction_notices").fetchone()["kind"]
+        assert kind == "waiting"
+
+    def test_a_path_that_is_no_library_disk_is_refused(self, post, conn, world):
+        _notice(conn, "/etc", "stopped", "no_rise")
+
+        resp = post("/api/eviction/check-again", json={"disk_key": "/etc"})
+
+        assert (resp.status_code, resp.json()["error"]) == (404, "unknown_disk")
+        assert conn.execute("SELECT COUNT(*) FROM eviction_notices").fetchone()[0] == 1
+
+    def test_a_viewer_cannot_have_it_checked_again(self, app, viewer_client, conn, world):
+        _notice(conn, world.tv, "stopped", "no_rise")
+
+        resp = viewer_client(app, conn).post(
+            "/api/eviction/check-again", json={"disk_key": world.tv}
+        )
+
+        assert resp.status_code == 403
+        assert conn.execute("SELECT COUNT(*) FROM eviction_notices").fetchone()[0] == 1
+
+    def test_too_many_presses_are_refused(self, post, conn, world):
+        from mediaman.web.routes.dashboard.eviction import _CHECK_LIMITER
+
+        _CHECK_LIMITER.reset()
+        codes = [
+            post("/api/eviction/check-again", json={"disk_key": world.tv}).status_code
+            for _ in range(6)
+        ]
+        _CHECK_LIMITER.reset()
+
+        assert codes == [409] * 5 + [429]

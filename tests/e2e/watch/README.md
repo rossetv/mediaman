@@ -1,0 +1,76 @@
+# Replaying the screens
+
+The real app, started with a made-up library (`library.py`: Movies 35, TV 15, Anime 7,
+/media/movies and /media/tv, the evicted titles), put in any approved state with one call, and
+filmed frame by frame in Chromium and WebKit.
+
+## Open it in a browser
+
+```sh
+.venv/bin/python -m tests.e2e.watch waiting --open
+```
+
+It prints the address and two logins (amy, an admin; bob, a viewer) and serves until Ctrl-C.
+While it runs, open `/_watch/state/<name>` to switch state, `/_watch/step` to take the next
+timed step, and `/_watch/download?title=Windward&stage=downloading&percent=40` to move a
+download along. `--play` lets the timed steps land by themselves, two seconds apart.
+
+## States
+
+| Name | What it shows |
+|---|---|
+| `usual` | Sat 12 Dec 2026, before any making room: 45 GB free, 1.19 TB reclaimable, 6 evicted this week |
+| `making_room` | /media/tv making room for Brightwater · Season 2; 5 steps: four evictions, then it lands |
+| `stopped` | Eviction stopped on /media/tv: its free space did not rise after Dockside · Season 2. Steps wait until Check the disk again (`POST /api/eviction/check-again`) is pressed, then the run goes on |
+| `waiting` | Paper Lanterns waits for room on /media/movies |
+| `limit`, `limit_allowed` | The Hollow Archive held by the daily limit on /media/tv; then Allow pressed |
+| `untrusted` | /media/tv cannot be trusted (its folder is empty) |
+| `trial`, `off` | Eviction mode trial (with what it would have evicted) or off |
+| `no_arr` | No Radarr or Sonarr set up; eviction off |
+| `upgrade` | The notice about the scheduled deletions called off |
+
+Every state starts from nothing, so they switch in any order. Evicted titles, and two titles
+amy deleted by hand (History's Deletions), are in all of them. Plex reports nothing playing
+until `app.play("Brass Sparrow", "bob")` (or `/_watch/play?title=...&user=...`) says otherwise;
+a playing title leaves its disk's line, and `play("")` stops everything.
+A download of any title, evicted or new, goes `queued`, `downloading` (with a percent), `ready`.
+
+## In a test
+
+```python
+@pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
+def test_the_meter(browser, watch_state, frames):
+    context = capture.new_context(browser, watch_state.url, viewport="390",
+                                  token=watch_state.token("amy"), reduced=False)
+    page = context.new_page()
+    page.goto(f"{watch_state.url}/")
+    capture.settle(page)
+    shot = capture.step_frames(page, lambda: page.click(".space-meter"), frames,
+                               name="meter", state="trial", viewport="390")
+```
+
+- `watch_app` is the running app (one per worker); `watch_state` puts it in a state first.
+  `app.state(name)`, `app.step()`, `app.download(title, stage, percent)`, `app.play(title, user)`,
+  `app.get_json(path, who="amy")` and `app.post(path, body, who="amy")` drive it from the test.
+- `browser` comes from `tests/e2e/conftest.py`, once each for Chromium and WebKit.
+- Viewports: `390`, `768`, `1280`, `1920` and `tv` (1920x1080). For /tv, use
+  `capture.tv_context(browser, app)`: a TV already paired and chosen on.
+- `step_frames` pauses every CSS animation and transition and pictures evenly spaced moments of
+  them; it returns the paths, the longest run in ms and the properties animated. Under
+  `reduced=True` none of those may be in `capture.MOVING`. `timed_frames` pictures the page in
+  real time instead, for motion driven by script; `new_context(..., video=dir)` records video.
+- Frames are named `<page>-<state>-<browser>[-reduced]-<width>-frameNN.png` and go to
+  `$WATCH_FRAMES_DIR` if set, else the test's tmp path.
+
+The browser clock is the app's (12 Dec 2026, running on). Mail is rendered from the real
+templates elsewhere, not here.
+
+Two seams stand in for the machine. The disk readings come from the state, and the check that
+a title's files lie inside the delete folders is a name test (`line.path_within_delete_roots`
+is replaced in `server.py`): the real one needs those folders to exist, and the made-up library
+lives under `/media`, which a test cannot create. The real check is tested in
+`tests/unit/services/eviction`.
+
+```sh
+.venv/bin/pytest -m e2e tests/e2e/watch -n 2
+```

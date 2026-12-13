@@ -12,7 +12,7 @@ Four private modules, one concept each:
 * `._match` — how a title is compared with what a person typed (``TitleSearch``,
   ``title_distance``, ``loosened``, ``without_article``, ``MAX_SEARCH_TERM_LEN``).
 * `._stats` — simple ``COUNT`` / ``SUM`` queries for the library stats bar
-  (``fetch_stats``, ``count_movies``, ``count_tv_shows``, ``count_anime_shows``, ``count_stale``,
+  (``fetch_stats``, ``count_movies``, ``count_tv_shows``, ``count_anime_shows``,
   ``count_titles``, ``sum_total_size_bytes``).
 
 This barrel re-exports the full public surface so callers import
@@ -21,6 +21,7 @@ from the package, ``from mediaman.web.repository.library_query import X``.
 
 from __future__ import annotations
 
+from mediaman.core.evicted import NOT_EVICTED
 from mediaman.web.repository.library_query._display import (
     days_ago,
     protection_label,
@@ -48,10 +49,8 @@ from mediaman.web.repository.library_query._query import (
     shape_display_rows,
 )
 from mediaman.web.repository.library_query._stats import (
-    DUE_SOON_DAYS,
     count_anime_shows,
     count_movies,
-    count_stale,
     count_titles,
     count_tv_shows,
     fetch_stats,
@@ -61,16 +60,15 @@ from mediaman.web.repository.library_query._stats import (
 __all__ = [
     "ALL_SEASON_TYPES",
     "ANIME_SEASON_TYPES",
-    "DUE_SOON_DAYS",
     "FORGIVEN",
     "MAX_SEARCH_TERM_LEN",
+    "NOT_EVICTED",
     "TV_SEASON_TYPES",
     "VALID_SORTS",
     "VALID_TYPES",
     "TitleSearch",
     "count_anime_shows",
     "count_movies",
-    "count_stale",
     "count_titles",
     "count_tv_shows",
     "days_ago",

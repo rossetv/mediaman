@@ -151,17 +151,14 @@ def test_a_dry_run_leaves_it_for_a_live_pass(conn, root):
     assert radarr.mock_calls == []
 
 
-def test_a_library_sync_in_dry_run_leaves_it_for_a_live_one(conn, root, monkeypatch):
+def test_a_library_sync_unmonitors_whatever_the_old_dry_run_setting_says(conn, root, monkeypatch):
     _due(conn, root, 1)
     _die_unmonitoring(conn, root)
     insert_settings(conn, dry_run="true")
     radarr = _radarr(root)
 
     _sync(conn, monkeypatch, radarr)
-    assert radarr.mock_calls == []
 
-    conn.execute("UPDATE settings SET value = 'false' WHERE key = 'dry_run'")
-    _sync(conn, monkeypatch, radarr)
     assert _unmonitored(radarr) == [1]
 
 

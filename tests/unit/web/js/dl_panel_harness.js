@@ -137,6 +137,23 @@ const scenarios = {
     }
     return out;
   },
+  // A download that waits for room, or has room made for it: amber, no bar, no fault; the disk only to an admin.
+  async space() {
+    const answer = { hero: null, queue: [
+      item('1', 'almost_ready', { space: 'waiting', state_label: 'Waiting for space', attention_hint: 'Needs 38 GB on /media/movies. Nothing there is reclaimable.', mine: true, asked_by: [] }),
+      item('2', 'almost_ready', { space: 'making_room', state_label: 'Making room', attention_hint: 'Evicting older titles from /media/tv, 51 GB', episodes: [{ label: 'S02E01' }, { label: 'S02E02' }], mine: true, asked_by: [] }),
+      item('3', 'almost_ready', { progress: 100, mine: true, asked_by: [] }),
+    ], upcoming: [], outage: '' };
+    const out = {};
+    for (const admin of [true, false]) {
+      const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } } });
+      p.open(admin);
+      await settle();
+      const rows = p.list.querySelectorAll('.dl-pop__group')[0].querySelectorAll('.dl-pop__row');
+      out[admin ? 'admin' : 'viewer'] = { rows: p.groups()[0].rows, bars: rows.map((r) => !!r.querySelector('.dl-pop__bar')) };
+    }
+    return out;
+  },
   async viewer() {
     const mine = { ...PAGE, rate: undefined, hero: { ...PAGE.hero, asked_by: undefined }, queue: PAGE.queue.map((i) => ({ ...i, asked_by: undefined, attention: '', attention_hint: '', stopped: '', mine: i.id === '4' ? true : i.mine })) };
     const p = page({ answers: { '/api/downloads': mine, '/api/downloads/coming-up': { items: [COMING.items[1]] } }, abandon: true });

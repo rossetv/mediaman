@@ -31,7 +31,8 @@ def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_plac
     assert early["libraryRefs"] == ["movie-1"]
     assert early["skeleton"] is True
     assert early["shown"] is True
-    assert early["keepButtons"] == 1
+    # Keep is an admin's, and never on a search card, whatever the title carries.
+    assert early["keepButtons"] == 0
     late = out["afterTmdb"]
     assert late["heads"] == ["In your library", "Available to download"]
     assert late["counts"] == ["1 title", "1 title"]
@@ -115,8 +116,8 @@ def test_nothing_found_shows_only_when_both_groups_are_empty() -> None:
 
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
-    assert out["admin"]["keep"] == 1
-    assert out["viewer"]["keep"] == 1
+    assert out["admin"]["keep"] == 0
+    assert out["viewer"]["keep"] == 0
     assert out["admin"]["calls"] == 1
     assert out["admin"]["href"] == "/settings#setg-integrations"
     assert "Connect TMDB" in out["admin"]["text"]
@@ -176,16 +177,6 @@ def test_what_was_typed_over_an_emptied_search_outlives_the_step_back_to_a_categ
     assert _run("emptiedAndTypedOnCategory") == ["/search?q=lantern", "lantern", "results", True]
 
 
-def test_a_shows_leaving_badge_in_a_search_is_worded_for_its_season_and_has_no_keep() -> None:
-    rest = ["9", None, 0]
-    assert _run("leavingSeason") == [
-        ["Season 2 leaves any day", "S2 · Any day", "S2 · Due", "S2 leaves any day", *rest],
-        ["Season 2 leaves today", "S2 · Today", "S2 Today", "S2 leaves today", *rest],
-        ["Season 2 leaves in 1 day", "S2 · 1 day", "S2 · 1d", "S2 · 1 day left", *rest],
-        ["Season 2 leaves in 5 days", "S2 · 5 days", "S2 · 5d", "S2 · 5 days left", *rest],
-    ]
-
-
 def test_search_cards_put_the_title_ref_on_the_link_so_focus_can_return_to_it() -> None:
     out = _run("cardLink")
     assert out["refs"] == ["movie-1", "tmdb-movie-9"]
@@ -228,6 +219,8 @@ def test_the_results_are_there_at_once_while_the_rows_leave_and_clearing_brings_
     out = _run("viewFade")
     assert out["during"] == ["browse,results", True]
     assert out["after"] == ["results", False]
+    # Cleared, the rows come back once the results have faded from over them.
+    assert out["leaving"] == ["", False]
     assert out["back"] == ["browse", False]
     # Cleared half-way: the timer that would have hidden the rows is off.
     assert out["quick"] == ["browse", False]
@@ -317,6 +310,8 @@ def test_a_poster_both_searches_found_stays_and_one_whose_state_changed_is_drawn
     out = _run("kept")
     assert out["waiting"] is True
     assert out["dimmed"] == "true"
+    # The library's answer waits a moment for TMDB's, over the results there were.
+    assert out["held"] == ["Orchard Keepers", "Orchard Road"]
     # TMDB has not answered yet: what it said before and still fits is not taken away.
     assert out["early"] == [["Orchard Rise", "Orchard Keepers", "Orchard Road"], True]
     assert out["same"] is True
@@ -368,7 +363,7 @@ def test_a_held_title_that_only_tmdb_found_stands_in_the_library_group() -> None
     assert out["heads"] == ["In your library", "Available to download"]
     assert out["titles"] == ["Orchard Keepers", "Le Verger", "Orchard Road"]
     assert out["counts"] == ["2 titles", "1 title"]
-    assert out["keeps"] == ["7", "2"]
+    assert out["keeps"] == []
     assert out["status"].startswith("2 in your library, 1 available to download")
     assert out["alone"] == [["In your library"], None, "/watch/movie/2", ["Amélie | Movie"]]
     assert out["again"] == ["Amélie"]
@@ -393,6 +388,14 @@ def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -
     assert out["typed"] == [True, ["In your library", "Available to download"]]
 
 
+def test_without_motion_a_typed_search_draws_nothing_until_the_library_answers() -> None:
+    out = _run("firstDrawWaits")
+    assert out["still"] == [0, []]
+    assert out["stillAnswered"][0][0] == "In your library"
+    assert out["stillAnswered"][1] == ["Mara"]
+    assert out["stillSlow"] is True
+
+
 def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_answers_first() -> (
     None
 ):
@@ -403,7 +406,75 @@ def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_an
 
 
 def test_the_library_landing_under_a_shown_skeleton_glides_what_follows_into_place() -> None:
-    assert _run("libraryLandingGlidesHeading") == {"opened": True, "typed": True}
+    assert _run("libraryLandingGlidesHeading") == {"opened": True}
+
+
+def test_a_typed_search_the_library_has_nothing_for_never_shows_a_heading_over_nothing() -> None:
+    out = _run("typedSearchOutsideTheLibrary")
+    # Skeletons stand alone while the library is out, whichever answers first.
+    assert out["tmdb"] == [[[], True], [[], True], [["Available to download"], False]]
+    assert out["lib"] == [[[], True], [[], True], [["Available to download"], False]]
+
+
+def test_a_typed_search_with_titles_in_both_sections_draws_the_library_first_in_either_order() -> (
+    None
+):
+    out = _run("typedSearchBothSections")
+    both = [["In your library", "Available to download"], False, 0]
+    assert out["tmdb"] == [[[], True], both]
+    assert out["lib"] == [[["In your library", "Available to download"], True], both]
+
+
+def test_a_library_that_never_answers_does_not_hold_back_what_tmdb_found() -> None:
+    out = _run("typedLibraryHangs")
+    assert out["held"] == [[], False]
+    assert out["capped"] == [["Available to download"], False]
+    assert out["late"] == [["In your library", "Available to download"], False]
+
+
+def test_no_matches_is_drawn_once_though_the_wait_for_the_library_runs_out_after_it() -> None:
+    assert _run("nothingSaidOnce") == {"said": True, "kept": True, "count": 1}
+
+
+def test_no_matches_comes_in_only_once_the_results_it_replaces_have_faded() -> None:
+    out = _run("nothingAfterTheResultsGo")
+    assert len(out["fade"]) == 1 and len(out["rise"]) == 1
+    delay, fill = out["rise"][0]
+    assert delay >= out["fade"][0]
+    assert fill == "backwards"
+
+
+def test_neighbours_that_swap_leave_and_arrive_in_place_and_a_row_moving_along_slides() -> None:
+    out = _run("glideSwapAndShift")
+    assert out["swap"] == {"slid": [], "left": ["b", "c"], "waits": [["b", True], ["c", True]]}
+    # Each slides one place along, and the one that arrives first lets the first leave its place.
+    assert out["shift"] == {"slid": ["a", "b", "c"], "left": [], "waits": [["x", True]]}
+
+
+def test_a_card_gone_from_where_another_slides_fades_before_their_words_meet() -> None:
+    assert _run("glideOverAFadingCopy") == {"a": True, "z": False}
+
+
+def test_a_card_leaving_dimmed_results_fades_from_its_dim_and_what_arrives_comes_as_one_set() -> (
+    None
+):
+    out = _run("glideDimmedAndOneSet")
+    assert out["from"] <= 0.5
+    keys = [k for k, _ in out["rise"]]
+    delays = [d for _, d in out["rise"]]
+    assert keys == ["c", "d", "e"]
+    # c lands where b fades, so the whole set waits for it, and keeps its order.
+    assert delays[0] > 0 and delays == sorted(delays) and delays[1] > delays[0]
+
+
+def test_a_skeleton_rises_only_once_its_answer_is_late_and_a_redraw_does_not_hurry_it() -> None:
+    out = _run("glideLateStaysLate")
+    assert len(out["first"]) == 1 and out["first"][0] >= 100
+    assert out["again"] == 0
+
+
+def test_a_card_gone_and_back_in_the_next_step_stays_where_it_was() -> None:
+    assert _run("glideGoneAndBack") == {"rose": [], "left": 0, "shown": ["a", "g"]}
 
 
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
@@ -414,18 +485,6 @@ def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
     assert out["counts"] == ["3 titles", "1 title"]
     assert out["status"].startswith("3 in your library, 1 available to download")
     assert out["failed"] == [1, None]
-
-
-def test_a_held_title_of_a_category_phrase_has_its_keep_as_a_match_by_name_has() -> None:
-    out = _run("phraseResults")
-    leaving = "Leaving in 3 days3 days left"
-    assert out["keeps"] == [
-        ["7", leaving, "7"],
-        ["8", leaving, "8"],
-        [None, None, None],
-        [None, None, None],
-    ]
-    assert out["explore"] == [False, "3 days left", "8"]
 
 
 def test_arrows_move_one_highlight_esc_undoes_a_step_at_a_time_and_enter_opens_it() -> None:
@@ -733,16 +792,106 @@ def test_an_enter_held_down_or_ending_a_composition_searches_nothing() -> None:
     assert _run("enterNotAsked") == 0
 
 
-def test_a_library_result_carries_its_mark_and_eye_beside_its_keep() -> None:
-    assert _run("marks") == [["movie/1", True, 1, 1], [None, False, 0, 0]]
+def test_a_library_result_carries_its_mark_and_eye_and_no_keep() -> None:
+    assert _run("marks") == [["movie/1", True, 1, 0], [None, False, 0, 0]]
 
 
-def test_a_result_says_when_it_leaves_and_only_by_tomorrow_is_urgent() -> None:
-    assert _run("leaving") == [
-        [["Leaving any day", "Any day", "Leaving any day"], True],
-        [["Leaving today", "Today", "Leaving today"], True],
-        [["Leaving in 1 day", "1 day left"], True],
-        [["Leaving in 2 days", "2 days left"], False],
+def test_an_evicted_title_found_is_drained_marked_and_its_suggestion_says_evicted() -> None:
+    out = _run("evicted")
+    assert out["suggested"] == ["Tallow Hill | Movie · 2019 · Evicted"]
+    assert out["fills"] == 1
+    assert out["start"] == {
+        "words": "Download again",
+        "label": "Download Tallow Hill again",
+        "disabled": None,
+        "got": "",
+        "badge": 1,
+        "eye": 0,
+    }
+
+
+def test_download_again_is_queued_at_once_and_its_button_says_each_step_to_play() -> None:
+    out = _run("evicted")
+    assert out["queued"]["posts"] == [
+        ["/api/media/redownload", {"title": "Tallow Hill", "tmdb_id": 5}]
+    ]
+    assert (out["queued"]["words"], out["queued"]["disabled"]) == ("Queued", "true")
+    assert out["queued"]["toasts"] == [
+        "Tallow Hill is queued to download again. You’ll get an email when it’s ready."
+    ]
+    assert out["again"] == 1
+    assert (out["fromDownloads"]["words"], out["fromDownloads"]["got"]) == ("Downloading 22%", 0.22)
+    assert (out["downloading"]["words"], out["downloading"]["got"]) == ("Downloading 40%", 0.4)
+    assert out["later"]["words"] == "Downloading 91%"
+    # The Evicted mark stays until Ready, and goes with it; the picture is whole.
+    assert [out[s]["badge"] for s in ("downloading", "ready")] == [1, 0]
+    assert (out["ready"]["words"], out["ready"]["back"]) == ("Ready", True)
+    assert out["ready"]["toasts"] == ["Tallow Hill is ready to watch."]
+    assert (out["play"]["words"], out["play"]["label"], out["play"]["disabled"]) == (
+        "Play",
+        "Play Tallow Hill",
+        None,
+    )
+    # One request asks after the title by its own id; back, nothing is asked after any more.
+    assert out["asked"] == ["/api/watch/again?movie=5"]
+    assert out["polls"] == 4
+
+
+def test_a_show_asked_again_by_seasons_is_ready_only_once_each_of_them_is_back() -> None:
+    out = _run("evictedShow")
+    assert out["url"] == "/api/watch/again?show=9"
+    assert out["partly"] == "Queued"
+    assert out["downloading"] == "Downloading 30%"
+    assert out["failed"] == "Downloading 30%"
+    assert out["ready"] == "Ready"
+    assert out["toasts"] == ["Dockside is ready to watch."]
+
+
+def test_a_title_on_its_way_back_is_asked_after_often_for_five_minutes_then_every_15_s() -> None:
+    out = _run("evictedPaced")
+    assert out["soon"] == [3000]
+    assert out["later"] == [15000]
+
+
+def test_a_title_on_its_way_back_is_not_asked_after_while_the_page_is_hidden() -> None:
+    out = _run("evictedPaced")
+    assert (out["hidden"], out["askedHidden"], out["askedShown"]) == ([], 0, 1)
+
+
+def test_a_title_an_admin_deleted_since_the_press_goes_back_to_download_again_for_an_admin() -> (
+    None
+):
+    assert _run("evictedGoneAdmin") == {
+        "words": "Download again",
+        "disabled": None,
+        "toasts": [],
+        "askedAfter": 0,
+    }
+
+
+def test_a_title_an_admin_deleted_since_the_press_is_unavailable_to_a_viewer_not_asked_again() -> (
+    None
+):
+    assert _run("evictedGone") == {
+        "words": "Unavailable",
+        "disabled": "true",
+        "toasts": [],
+        "askedAfter": 0,
+    }
+
+
+def test_a_title_unchanged_for_an_hour_is_no_longer_asked_after_until_the_page_is_touched() -> None:
+    out = _run("evictedStops")
+    assert out["asking"] == [3000]
+    assert out["stopped"] == []
+    assert out["touched"] == 1
+
+
+def test_a_refused_download_again_puts_the_button_back_and_says_why() -> None:
+    assert _run("evictedRefused") == [
+        "Download again",
+        None,
+        "error: Couldn’t download Tallow Hill again. Try again.",
     ]
 
 
@@ -2129,3 +2278,21 @@ def test_a_found_poster_s_title_breaks_only_between_its_words() -> None:
 def test_the_field_is_shown_once_its_room_is_measured() -> None:
     # Hidden till then (_watch_search.css), so it is never seen to move into its room.
     assert _run("barFit") is True
+
+
+def test_a_file_the_library_does_not_hold_yet_reads_almost_ready_and_only_the_title_no_longer_named_is_ready() -> (
+    None
+):
+    out = _run("evictedArriving")
+    assert out["url"] == "/api/watch/again?show=9&tvdb=77"
+    assert out["arriving"] == {"words": "Almost ready", "toasts": []}
+    assert out["unresolved"] == {"words": "Almost ready", "toasts": []}
+    assert out["ready"] == {"words": "Ready", "toasts": ["Dockside is ready to watch."]}
+
+
+def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it() -> None:
+    assert _run("headingStaysWithItsArrivingCard") == {"measured": True, "slid": False}
+
+
+def test_the_words_of_a_card_leave_before_the_next_step_comes_in() -> None:
+    assert _run("stepWordsDoNotOverlap") == {"both": True, "apart": True}

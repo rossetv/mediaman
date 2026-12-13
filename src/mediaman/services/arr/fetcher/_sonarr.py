@@ -215,6 +215,7 @@ def _build_queue_cards(client: ArrClient) -> list[ArrCard]:
             if tmdb_id := series.get("tmdbId"):
                 series_map[series_id]["tmdb_id"] = tmdb_id
             series_map[series_id]["series_id"] = series_id
+            series_map[series_id]["title_folder"] = series.get("path") or ""
 
         release_name = q.get("title") or ""
         if release_name:

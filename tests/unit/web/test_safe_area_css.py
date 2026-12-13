@@ -93,14 +93,65 @@ def test_a_phone_s_tv_bar_is_off_the_home_indicator_and_what_stands_over_it_rise
     assert _px(_last("padding-bottom", body), insets) - bar >= 68
 
 
+def _only(selector: str, media: str, sheet) -> str:
+    """The declarations of *selector* inside the `@media` blocks asking for exactly *media*."""
+    css = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
+    blocks = r"@media ([^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}"
+    text = "".join(body for query, body in re.findall(blocks, css) if query.strip() == media)
+    return "".join(
+        body
+        for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", text)
+        if selector in [s.strip() for s in re.split(r",(?![^()]*\))", head)]
+    )
+
+
 def test_the_storage_panel_and_its_toasts_keep_clear_of_a_sideways_phone_s_notch() -> None:
     space = CSS / "_watch_space.css"
     panel = _of(".space__panel", sheet=space)
     nav_h = _nav_h(SIDEWAYS, False)
     for side in ("top", "right", "bottom"):
         assert _px(_last(side, panel), SIDEWAYS, nav_h=nav_h) >= max(12, SIDEWAYS[side])
-    toast = _of("html.has-space body .ui-toast-host", WIDE, space)
-    assert _px(_last("left", toast), SIDEWAYS) >= SIDEWAYS["left"]
+    host = "html.has-space body .ui-toast-host"
+    # Where the page beside the panel holds them, the toasts stand at its left, off the notch.
+    beside = _only(host, "(min-width: 1100px)", space)
+    assert _px(_last("left", beside), SIDEWAYS) >= SIDEWAYS["left"]
+    # Narrower, they stand inside the panel from its right, above its foot. The panel itself
+    # clears the left notch even at the narrowest width of that band.
+    band = "(min-width: 700px) and (max-width: 1099.98px)"
+    inside = _only(host, band, space)
+    assert "left" not in re.findall(r"(?<![\w-])([\w-]+):", inside)
+    right = _px(_last("right", panel), SIDEWAYS)
+    assert _px(_last("right", inside), SIDEWAYS) >= right >= SIDEWAYS["right"]
+
+    def panel_left(width: int) -> float:
+        return width - right - _px(_last("width", panel).replace("100vw", f"{width}px"), SIDEWAYS)
+
+    assert panel_left(700) >= SIDEWAYS["left"]
+    widest_toast = _px(
+        _last("max-width", _of(".ui-toast-host", sheet=CSS / "_ui_feedback.css")).replace(
+            "100vw", "700px"
+        ),
+        SIDEWAYS,
+    )
+    assert 700 - _px(_last("right", inside), SIDEWAYS) - widest_toast >= panel_left(700)
+    # Above the panel's foot, so above the home indicator too.
+    panel_bottom = _px(_last("bottom", panel), SIDEWAYS)
+    assert _px(_last("bottom", inside), SIDEWAYS) > panel_bottom >= SIDEWAYS["bottom"]
+    # Too short for the list to give up room: the toast lies over the panel's foot, edge to
+    # edge inside the panel, at every width of the band, off the notch and the home indicator.
+    over = _only(host, band + " and (max-height: 500px)", space)
+    toast_right = _px(_last("right", over), SIDEWAYS)
+    assert toast_right >= right >= SIDEWAYS["right"]
+    for width in (700, 844, 932, 1099):
+        left = _px(_last("left", over).replace("100vw", f"{width}px"), SIDEWAYS)
+        assert left >= panel_left(width) >= SIDEWAYS["left"]
+        assert width - toast_right > left
+    assert _px(_last("bottom", over), SIDEWAYS) > panel_bottom
+    # A phone on its side narrower than that: the sheet is the whole width; the toast is off both
+    # sides' notches and the home indicator.
+    sheet = _only(host, "(max-width: 699.98px) and (max-height: 500px)", space)
+    for side in ("left", "right", "bottom"):
+        assert _px(_last(side, sheet), SIDEWAYS) >= SIDEWAYS[side]
 
 
 SIDEWAYS_TALL = {"top": 62, "right": 62, "bottom": 21, "left": 62}

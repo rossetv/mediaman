@@ -739,7 +739,7 @@ class TestOverAndDone:
 
         assert _titles(aoife) == []
 
-    def test_one_that_is_leaving_stays_and_says_so(self, aoife, conn):
+    def test_one_with_a_deletion_on_its_row_stays_and_says_nothing_of_leaving(self, aoife, conn):
         _film(conn, "101", "Glass House", 11)
         _ask(conn, "Glass House", 11)
         insert_scheduled_action(
@@ -747,7 +747,7 @@ class TestOverAndDone:
         )
 
         (item,) = _body(aoife)["items"]
-        assert item["leaving_days"] is not None and item["keep_id"] == "101"
+        assert not {"leaving_days", "keep_id"} & item.keys()
 
     def test_one_gone_from_the_library_a_moment_ago_is_no_error(self, aoife, conn):
         _film(conn, "101", "Glass House", 11)

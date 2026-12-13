@@ -805,7 +805,7 @@
     if (view && view.node && view.coll) label(view);
   });
 
-  ['mm:watch-marked', 'mm:watch-kept', 'mm:watch-admin', 'mm:watch-scheduled'].forEach(function (name) {
+  ['mm:watch-marked', 'mm:watch-kept', 'mm:watch-admin'].forEach(function (name) {
     document.addEventListener(name, function () { if (view) view.stale = true; });
   });
 

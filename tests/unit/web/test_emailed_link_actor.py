@@ -1,4 +1,5 @@
-"""An emailed link opened by someone signed in is recorded as theirs."""
+"""An emailed link opened by someone signed in is recorded as theirs; an old keep link records
+nothing."""
 
 from __future__ import annotations
 
@@ -7,7 +8,6 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
 from mediaman.core.time import now_utc
 from mediaman.crypto import generate_download_token, generate_keep_token
@@ -51,19 +51,16 @@ def _keep_token(conn, secret_key):
 
 
 @pytest.mark.parametrize("path", ["/keep/{}", "/api/keep/{}/forever"])
-def test_a_keep_is_the_signed_in_persons(conn, app_factory, authed_client, secret_key, path):
+def test_an_old_keep_link_records_nothing_whoever_opens_it(
+    conn, app_factory, authed_client, secret_key, path
+):
     token = _keep_token(conn, secret_key)
     client = authed_client(app_factory(keep_router, conn=conn), conn)
+
     reply = client.post(path.format(token), data={"duration": "30 days"}, follow_redirects=False)
-    assert reply.status_code in (200, 302)
-    assert _actor(conn) == ("admin", 1)
 
-
-def test_a_keep_by_nobody_signed_in_is_nobodys(conn, app_factory, secret_key):
-    token = _keep_token(conn, secret_key)
-    client = TestClient(app_factory(keep_router, conn=conn))
-    client.post(f"/keep/{token}", data={"duration": "30 days"}, follow_redirects=False)
-    assert _actor(conn) == (None, None)
+    assert reply.status_code == 410
+    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 
 def test_a_download_is_the_signed_in_persons(conn, app_factory, authed_client, secret_key):

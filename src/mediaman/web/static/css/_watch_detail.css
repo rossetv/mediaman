@@ -229,6 +229,29 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   -webkit-mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2));
   mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2));
 }
+/* An evicted title's picture, drained of colour; as it downloads again a copy in colour over it
+   rises from the foot (--ttl-got), fading out at the foot as the picture under it does. */
+@property --ttl-got { syntax: "<number>"; inherits: true; initial-value: 0; }
+.ttl__hero.is-evicted > .ttl__art:not(.ttl__again) { filter: grayscale(1) brightness(.62); }
+.ttl__hero.is-evicted > .ttl__fill:not(.ttl__again) { filter: blur(40px) brightness(.7) grayscale(1) brightness(.62); }
+.ttl__hero.is-back > :is(.ttl__art, .ttl__fill):not(.ttl__again) { filter: none; }
+.ttl__hero.is-back > .ttl__fill:not(.ttl__again) { filter: blur(40px) brightness(.7); }
+.ttl__hero > .ttl__again.ttl__art {
+  -webkit-mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
+  mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.ttl__hero > .ttl__again.ttl__fill {
+  -webkit-mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
+  mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ttl__hero.is-evicted { transition: --ttl-got var(--dur-draw, .55s) var(--ease-out); }
+  .ttl__hero > :is(.ttl__art, .ttl__fill):not(.ttl__again) { transition: opacity var(--dur-slow) var(--ease-out), filter var(--dur-slow) var(--ease-out); }
+}
 .ttl__head {
   position: relative;
   z-index: 1;
@@ -513,13 +536,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__status > .ico { flex: none; margin-top: .225em; }
 .ttl__status:focus { outline: none; }
 .ttl__status--warn { color: var(--warning); }
-.ttl__leaving { color: var(--danger-text); }
-.ttl__leaving-keep { position: relative; padding: 0; border: 0; border-radius: var(--r-xxs); background: none; font: inherit; color: inherit; text-align: inherit; text-decoration: underline 1px; text-underline-offset: 3px; cursor: pointer; }
-.ttl__leaving-keep::after { content: ""; position: absolute; inset: -12px -3px; }
-.ttl__leaving-keep:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.ttl__leaving-keep:active { opacity: .6; }
-.ttl__leaving-skel { color: transparent; user-select: none; }
-.ttl__leaving:has(> .ttl__leaving-skel) > .ico { visibility: hidden; }
+/* No word left alone on a last line. */
+.ttl__status > span, .ttl__note > span, .ttl-facts dd, .season-pick__summary, .season-pick__why { text-wrap: pretty; }
 .ttl__ratings { display: flex; flex-wrap: wrap; gap: 6px; }
 /* A title that turns out late to have no rating keeps the room, so that nothing moves. */
 .ttl__main > .rate[hidden] { display: flex !important; visibility: hidden; }
@@ -610,6 +628,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__actions:has(> :is(.dl-state, .ttl__asking):first-child) > .mk-title { top: 54px; }
   /* Under a download's pill and its figures: 44 + 6 + 18, and the row's gap. */
   .ttl__actions:has(> .dl-progress:first-child) > .mk-title { top: 78px; }
+  /* With no row after it, the mark stands beside the state on its own row, not over what is under. */
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child + .mk-title:last-child) > :first-child { margin-right: 0; }
+  .ttl__actions:has(> :is(.dl-state, .ttl__asking, .dl-progress):first-child + .mk-title:last-child) > .mk-title { top: 0; right: 0; left: auto; }
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
@@ -654,14 +675,27 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-pick__all { position: relative; color: var(--accent); font-size: 13px; font-weight: 500; }
 .season-pick__all::after { content: ""; position: absolute; inset: -14px -8px; }
 .season-pick__clear { color: var(--t3); }
+/* Lit only while it has something to do. */
+.season-pick__all[aria-disabled="true"] { color: var(--t3); opacity: .6; cursor: default; }
 .season-pick__all:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; border-radius: var(--r-xs); }
 .season-pick__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 8px; }
 .season-pick__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; }
 .season-pick__words { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .season-pick__summary { min-height: 1lh; font-size: 13px; color: var(--t3); }
 .season-pick__why { max-width: 68ch; font-size: 13px; color: var(--t2); }
-.season-pick__go { min-height: 44px; height: 44px; min-width: 176px; }
+/* One width in every state, Queued and Downloading's included, so its left edge never moves. */
+.season-pick__go { min-height: 44px; height: 44px; min-width: 228px; }
 .season-pick__go[aria-disabled="true"] { opacity: .5; cursor: default; }
+/* Seasons brought back: the button says their way back, in the colours of a download's state,
+   and fills as they come in. It keeps room for its widest words, so it never twitches. */
+.season-pick__go:is(.is-queued, .is-downloading) { position: relative; isolation: isolate; overflow: hidden; min-width: 228px; border-color: transparent; font-variant-numeric: tabular-nums; opacity: 1; }
+.season-pick__go.is-queued { background-color: var(--rgba-warning-bg); color: var(--warning); }
+.season-pick__go.is-downloading { background-color: var(--rgba-accent-bg); color: var(--accent); }
+.season-pick__fill { position: absolute; inset: 0; z-index: -1; background: var(--rgba-accent-bg-hover); transform: scaleX(var(--got, 0)); transform-origin: 0 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .season-pick__go { transition: var(--btn-moves), background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+  .season-pick__fill { transition: transform var(--dur-slow) var(--ease-out); }
+}
 .season-pick.has-ask .season-pick__foot { min-height: 44px; }
 .season-pick__out:empty { display: none; }
 /* To its own opacity, which is less while nothing is picked. */
@@ -669,8 +703,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 @keyframes season-go-in { from { opacity: 0; transform: translateY(4px); } }
 /* Once what is below has made room for them. */
 .season-pick__why.fade-in,
-.season-pick__out > .fade-in,
-.ttl__under > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
+.season-pick__out > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
+/* In its place at once, the room it takes opening below as it comes: never a blank line meanwhile. */
+.ttl__under > .fade-in { animation-duration: var(--dur-fast); }
 .season-pick__out > p,
 .ttl__under > .ttl__error { scroll-margin: 80px 0 16px; }
 .season-pick__summary strong { color: var(--t1); font-weight: 500; }
@@ -709,6 +744,16 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-chip[data-state="coming"] .season-chip__box { color: var(--accent); }
 .season-chip[data-state="queued"] .season-chip__box { color: var(--warning); }
 .season-chip[data-icon="i-lock"] .season-chip__box { color: var(--t3); }
+/* A season mediaman evicted: drained (no fill, its name dimmed) and marked Evicted; while it comes
+   back its chip fills as it downloads. */
+.season-chip.is-evicted:not([aria-checked="true"]) { background: transparent; border-color: var(--hair-strong); }
+@media (hover: hover) { .season-chip.is-evicted:not([aria-checked="true"]):hover { background: var(--s3); } }
+.season-chip.is-evicted:not([aria-checked="true"]) .season-chip__name { color: var(--t2); }
+.season-chip.is-evicted .season-chip__sub { display: inline-flex; align-items: center; gap: 5px; }
+.season-chip.is-evicted .season-chip__sub > .ico { flex: none; font-size: 9px; }
+.season-chip[data-state="queued"] .season-chip__sub { color: var(--warning); }
+.season-chip.is-filling { background: linear-gradient(90deg, var(--rgba-accent-bg) calc(var(--got, 0) * 100%), transparent 0); }
+.season-chip.is-filling .season-chip__sub { color: var(--accent); font-variant-numeric: tabular-nums; }
 
 /* Share link shown to copy by hand when the clipboard is refused. */
 .ttl-share { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
@@ -1172,8 +1217,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__sheet,
   .ttl__dim { transition: opacity var(--dur) linear !important; }
   .season-pick__why.fade-in,
-  .season-pick__out > .fade-in,
-  .ttl__under > .fade-in { animation-delay: 0s; }
+  .season-pick__out > .fade-in { animation-delay: 0s; }
+  .ttl__under > .fade-in { animation: none; }
+  /* Nothing is drawn at its start for even a frame: what comes, comes. */
+  .ttl .fade-in,
+  .ttl .is-swapping-in { animation: none; }
   .ttl .watch-eprow,
   .ttl .watch-eprow:has(> .watch-ep:active),
   .ttl .watch-ep__play { transform: none; }

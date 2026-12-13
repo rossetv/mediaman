@@ -654,7 +654,7 @@ const scenarios = {
       kinds.forEach((kind) => p.added(poster.appendChild(build(p.doc, ['span', { class: 'watch-badge watch-badge--' + kind }]))));
       return names(poster);
     };
-    return [go(['state']), go(['leaving']), go(['state', 'leaving']), go(['new']), go(['unwatched'])];
+    return [go(['state']), go(['evicted']), go(['new']), go(['unwatched'])];
   },
 
   // What a card says of the keyboard's focus and of the mouse, and no copy of it or other card does.
