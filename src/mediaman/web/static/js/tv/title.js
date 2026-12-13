@@ -272,8 +272,8 @@
 
   function draw(el, args) {
     // `pressed`: Download again pressed for the film; `picked`, for these seasons; each counts as
-    // queued until the server says more. `told`: what was said to be ready, so it is said once.
-    var s = { el: el, args: args || {}, gone: false, data: null, seasons: {}, pressed: false, picked: {}, told: {} };
+    // queued until the server says more.
+    var s = { el: el, args: args || {}, gone: false, data: null, seasons: {}, pressed: false, picked: {} };
     el.mmTitle = s;
     titles.push(s);
     open(s);
@@ -378,7 +378,7 @@
     if (!key) return null;
     var resume = /[?&]resume=1/.test(href) || /^Resume/.test(p.label || '');
     return {
-      key: String(key), resume: resume, label: p.label || (resume ? 'Resume' : 'Play'),
+      key: String(key), resume: resume, label: p.label || (resume ? 'Resume' : 'Play'), at: null,
       left: p.minutes_left ? '· ' + minutes(p.minutes_left) + ' left' : '',
     };
   }
@@ -390,12 +390,20 @@
     // A film that was evicted and is back in the library: it says so until its screen is left.
     var arrived = Boolean(s.data && filmBack(s, s.data) && !filmBack(s, d) && d.kind === 'movie');
     if (arrived) s.back = true;
+    // Where they left a film that is away is remembered, for the library may not give it back at once.
+    if (keptPlace(d)) s.kept = d.evicted.kept_place;
     var was = s.art;
     s.data = d;
     s.seasons = {};
     s.ahead = {};
     s.waiting = null;
     s.go = playOf(d);
+    if (s.back && s.kept && s.go && !s.go.resume && d.kind === 'movie') {
+      s.go.resume = true;
+      s.go.label = 'Resume';
+      s.go.at = s.kept;
+      if (d.runtime_min) s.go.left = '· ' + minutes(Math.max(1, Math.round(d.runtime_min - s.kept / 60))) + ' left';
+    }
     s.next = d.kind === 'show' && s.go ? s.go.key : null;
     s.el.textContent = '';
 
@@ -474,7 +482,7 @@
     row.textContent = '';
     if (s.go) {
       var go = s.go;
-      button(row, go.label, go.left, function () { play(s, go.key, null); }, 'is-pri');
+      button(row, go.label, go.left, function () { play(s, go.key, go.at); }, 'is-pri');
       if (go.resume) button(row, 'Start over', '', function () { play(s, go.key, 0); });
     } else if (d.in_library && d.plex_error === 'unreachable') {
       // Only Plex not answering can change by asking again.
@@ -654,8 +662,9 @@
   /* Where a film that came back was left, as its Resume says it. */
   function placeOf(s) {
     var p = s.data.play || {}, whole = s.data.runtime_min;
-    if (!s.go || !s.go.resume || !whole || !p.minutes_left) return 'Ready to watch.';
-    var n = Math.max(1, Math.round(whole - p.minutes_left));
+    if (!s.go || !s.go.resume) return 'Ready to watch.';
+    var n = s.go.at ? Math.max(1, Math.round(s.go.at / 60)) : whole && p.minutes_left ? Math.max(1, Math.round(whole - p.minutes_left)) : 0;
+    if (!n) return 'Ready to watch.';
     return 'Ready. You were ' + (n < 60 ? plural(n, 'minute', 'minutes') : minutes(n)) + ' in.';
   }
 
@@ -682,7 +691,6 @@
     var art = s.art;
     if (art && art.mmSrc && ((film && film.step !== 'ready') || art.mmRise)) drain(art, art.mmSrc, ART_RISE, film ? gotOf(film) : 1);
     pictures(s);
-    news(s);
   }
 
   /* The episodes of the season on screen, drained while it is evicted, their colour rising as it
@@ -705,24 +713,6 @@
     if (step === 'evicted') return 'Evicted to make room. Download again brings it back.';
     if (step === 'ready') return 'Ready. Its episodes show here once Plex has them.';
     return 'On its way back. Its episodes show here once it is ready.';
-  }
-
-  /* "Ready to watch", said once, of what came back while its screen was open. */
-  function news(s) {
-    var d = s.data, title = d.title || s.args.title;
-    if (d.kind === 'movie') {
-      var film = filmBack(s, d), now = film ? film.step : s.back ? 'ready' : null, before = s.told.film;
-      s.told.film = now;
-      if (now === 'ready' && before && before !== 'ready') TV.toast(title + ' is ready to watch.');
-      return;
-    }
-    var gone = seasonsBack(s, d), ready = [];
-    for (var n in gone) {
-      if (!gone.hasOwnProperty(n)) continue;
-      if (gone[n].step === 'ready' && s.told[n] && s.told[n] !== 'ready') ready.push(Number(n));
-      s.told[n] = gone[n].step;
-    }
-    if (ready.length) TV.toast(title + ' · ' + who(ready.sort(function (a, b) { return a - b; })) + isAre(ready) + ' ready to watch.');
   }
 
   /* Where a title on its way back is, as a state in place of its button, with a fill that grows
@@ -1260,7 +1250,7 @@
     key: function (what) {
       var s = titles[titles.length - 1];
       if (!s || !s.go || (what !== 'play' && what !== 'playpause')) return false;
-      play(s, s.go.key, null);
+      play(s, s.go.key, s.go.at);
       return true;
     },
   });
