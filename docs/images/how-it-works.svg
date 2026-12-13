@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="770" viewBox="0 0 830 770" role="img" aria-labelledby="t d">
 <title id="t">How a title is evicted</title>
-<desc id="d">A download needs room on a disk. mediaman lines up the titles that could go, longest untouched first, skipping kept titles, anything being watched, anything that arrived in the last day and, by default, anything that cannot be downloaded again. If they cover the need, it evicts one at a time until the disk has its room, and the download goes on. Radarr or Sonarr deletes the titles it holds; mediaman removes the rest itself, only inside MEDIAMAN_DELETE_ROOTS. If not, nothing is evicted and the download waits for space. Anyone can download an evicted title again with one press. Separately, Delete on Watch asks Radarr or Sonarr to delete the item with its files and does not check the roots.</desc>
+<desc id="d">A download needs room on a disk. mediaman lines up the titles that could go, longest untouched first, skipping kept titles, anything being watched, anything that arrived in the last day and, by default, anything that cannot be downloaded again. If they cover the need, it evicts one at a time until the disk has its room, and the download goes on. Radarr or Sonarr deletes the titles it holds and mediaman removes the rest itself, all only inside MEDIAMAN_DELETE_ROOTS. If not, nothing is evicted and the download waits for space. Anyone can download an evicted title again with one press. Separately, Delete on Watch asks Radarr or Sonarr to delete the item with its files and does not check the roots.</desc>
 <style>
   .bg { fill: #fbfbfd; }
   .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
@@ -69,8 +69,8 @@
 <rect class="keep" x="32" y="362" width="376" height="112" rx="10"/>
 <text class="n" x="52" y="390">It evicts only what is needed</text>
 <text class="s" x="52" y="414">Titles go one at a time until the disk has its room.</text>
-<text class="s" x="52" y="434">Radarr or Sonarr deletes those it holds; mediaman</text>
-<text class="s" x="52" y="454">removes the rest, inside <tspan class="m" textLength="158" lengthAdjust="spacingAndGlyphs">MEDIAMAN_DELETE_ROOTS</tspan>.</text>
+<text class="s" x="52" y="434">Radarr or Sonarr deletes those it holds, mediaman</text>
+<text class="s" x="52" y="454">the rest, all inside <tspan class="m" textLength="158" lengthAdjust="spacingAndGlyphs">MEDIAMAN_DELETE_ROOTS</tspan>.</text>
 
 <rect class="card opt" x="422" y="362" width="376" height="112" rx="10"/>
 <text class="n" x="442" y="390">Nothing is evicted</text>
