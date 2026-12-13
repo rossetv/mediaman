@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import stat
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from mediaman.core.evicted import not_evicted
@@ -109,11 +109,45 @@ class LibraryDisk:
     trusted: bool
     reason: str | None = None
     pooled: bool = False
+    label: str = ""
 
     @property
     def name(self) -> str:
-        """What the disk is called: the parent its folders share, else its one folder."""
-        return os.path.commonpath(self.folders) if len(self.folders) > 1 else self.disk_key
+        """What the disk is called: what its libraries hold, as "Films" or "TV & Anime"."""
+        return self.label or self.disk_key
+
+
+_KIND_NAMES = {"movie": "Films", "tv": "TV", "anime": "Anime"}
+
+
+def _library_kind(conn: sqlite3.Connection, lib: str) -> str | None:
+    """The kind of title *lib* mostly holds: "movie", "tv" or "anime"; None while it holds none."""
+    row = conn.execute(
+        "SELECT media_type FROM media_items WHERE plex_library_id = ? "
+        "GROUP BY media_type ORDER BY COUNT(*) DESC LIMIT 1",
+        (lib,),
+    ).fetchone()
+    kind = str(row[0]) if row else None
+    if kind is not None and kind != "movie":
+        kind = "anime" if kind.startswith("anime") else "tv"
+    return kind
+
+
+def _named(conn: sqlite3.Connection, disks: list[LibraryDisk]) -> list[LibraryDisk]:
+    """*disks*, each called by the kinds its libraries hold; where two would read the same,
+    each also by its first folder's last part, so none is mistaken for another."""
+    kinds: dict[str, str | None] = {}
+    labels = []
+    for disk in disks:
+        held = {kinds.setdefault(lib, _library_kind(conn, lib)) for lib in disk.library_ids}
+        labels.append(" & ".join(_KIND_NAMES[k] for k in _KIND_NAMES if k in held))
+    out = []
+    for disk, label in zip(disks, labels, strict=True):
+        if not label or labels.count(label) > 1:
+            last = os.path.basename(disk.disk_key.rstrip("/")) or disk.disk_key
+            label = f"{label} ({last})" if label else last
+        out.append(replace(disk, label=label))
+    return out
 
 
 def _library_folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
@@ -146,15 +180,7 @@ def libraries_without_folder(conn: sqlite3.Connection) -> list[dict[str, str | N
     for lib in (str(lib) for lib in ticked):
         if lib in with_folder:
             continue
-        row = conn.execute(
-            "SELECT media_type FROM media_items WHERE plex_library_id = ? "
-            "GROUP BY media_type ORDER BY COUNT(*) DESC LIMIT 1",
-            (lib,),
-        ).fetchone()
-        kind = str(row[0]) if row else None
-        if kind is not None and kind != "movie":
-            kind = "anime" if kind.startswith("anime") else "tv"
-        out.append({"id": lib, "kind": kind})
+        out.append({"id": lib, "kind": _library_kind(conn, lib)})
     return out
 
 
@@ -281,7 +307,7 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
                 members[0], libs, tuple(members), first.total, first.free, True, pooled=pooled
             )
         )
-    return sorted(out, key=lambda disk: disk.disk_key)
+    return _named(conn, sorted(out, key=lambda disk: disk.disk_key))
 
 
 def _under(path: str, folder: str) -> bool:

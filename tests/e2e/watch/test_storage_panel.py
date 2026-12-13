@@ -1008,7 +1008,7 @@ def test_storage_allow_lets_the_held_download_go_on(
         )
         page.wait_for_selector(".space-notice--ok")
         assert _text(page, ".space-notice--ok").startswith(
-            "Allowed 250 GB more today on /media/tv."
+            "Allowed 250 GB more today on TV & Anime."
         )
         page.wait_for_function(
             "() => document.querySelector('#space-rule').textContent.includes('Evicts only')",
@@ -1027,14 +1027,14 @@ def test_storage_check_the_disk_again_starts_eviction_there_again(
     page = _open(browser, app)
     try:
         _panel(page)
-        assert _text(page, "#space-rule") == "Eviction stopped on /media/tv"
-        assert "Eviction has stopped on /media/tv." in _text(page, "#space-storage .space-notice")
+        assert _text(page, "#space-rule") == "Eviction stopped on TV & Anime"
+        assert "Eviction has stopped on TV & Anime." in _text(page, "#space-storage .space-notice")
         assert "Brightwater · Season 2 is waiting." in _text(page, "#space-storage .space-notice")
         page.click("[data-act='check']")
         page.wait_for_selector(".space-notice--ok")
         assert (
             _text(page, ".space-notice--ok")
-            == "/media/tv is fine again. Its free space rose by the 11 GB, so eviction carries on there."
+            == "TV & Anime is fine again. Its free space rose by the 11 GB, so eviction carries on there."
         )
         disks = app.get_json("/api/dashboard/stats", who="amy")["storage"]["disks"]
         assert disks[1]["state"] != "stopped"

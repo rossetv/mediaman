@@ -209,6 +209,7 @@ def test_no_matches_is_drawn_once_after_the_results_it_replaces_have_gone(
     assert page.errors == []
 
 
+@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_clear(
     browser: Any, watch_app: WatchApp, viewport: str

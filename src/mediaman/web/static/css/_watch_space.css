@@ -621,8 +621,6 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-more-line { display: flex; justify-content: flex-end; padding: 10px 0 2px; }
 .space-more-line[hidden] { display: none; }
 .space-more { padding-block: 13px; margin-block: -13px; }
-.space-sure { display: flex; align-items: center; gap: 7px; padding: 0 0 4px; font-size: 12px; color: color-mix(in srgb, var(--success) 55%, var(--t1)); }
-.space-sure > .ico { flex: none; font-size: 13px; }
 
 /* What an evicted title's list is headed by: when, and what the room was for. */
 .space-group { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 0; padding-bottom: 4px; font-size: 13px; line-height: 1.4; color: var(--t2); }
