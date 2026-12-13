@@ -308,6 +308,47 @@ const scenarios = {
     return out;
   },
 
+  // Drawn again as it lands: a part that is new where another glides through stays unseen till that has passed;
+  // one that nothing passes comes at once.
+  async newPartWaitsForWhatGlidesThrough() {
+    const out = {};
+    for (const [name, at] of [['crossed', 200], ['clear', 600]]) {
+      const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',
+        play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+      let reply = Object.assign(film('evicted', null), { overview: null });
+      const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+        '/api/watch/title/movie-120': home } });
+      const proto = p.doc.createElement('p').constructor.prototype;
+      let lead = null;
+      const landed = () => !!lead && p.q('.ttl__lead') !== lead;
+      // The cast glides from 100 down to 300, drawn at its glide's start; the overview, new, stands at *at*.
+      proto.getBoundingClientRect = function () {
+        const top = this.classList.contains('ttl__castsec') ? (landed() ? 300 : 100) + (this.shift || 0)
+          : this.classList.contains('ttl__overview') ? at : 0;
+        return { top, bottom: top + 20, left: 0, right: 20, width: 20, height: 20 };
+      };
+      proto.animate = function (keyframes) {
+        const m = /translate\([-0-9.]+px, ([-0-9.]+)px\)/.exec(keyframes[0].transform || '');
+        this.shift = m ? Number(m[1]) : 0;
+        return { cancel() {}, pending: true, playState: 'running', currentTime: 0,
+          effect: { getComputedTiming: () => ({ progress: 0 }), getTiming: () => ({ duration: 200, delay: 0 }) } };
+      };
+      p.run();
+      p.ttl().clientHeight = 800;
+      p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+      await settle();
+      click(p.doc, p.q('[data-ttl-act="primary"]'));
+      await settle();
+      lead = p.q('.ttl__lead');
+      reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
+      p.tick();
+      await settle();
+      const words = p.q('.ttl__overview');
+      out[name] = { easing: words.classList.contains('fade-in'), waits: words.style.animationDelay || '' };
+    }
+    return out;
+  },
+
   // A show in the library with Seasons 2 and 3 evicted: ticked, and brought back from the picker.
   async seasonsBack() {
     const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };

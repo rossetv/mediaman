@@ -2574,6 +2574,13 @@ def test_at_ready_the_same_cast_keeps_its_pictures_and_another_waits_for_its_own
     }
 
 
+def test_at_ready_a_new_part_waits_unseen_while_another_glides_through_its_place() -> None:
+    assert _evicted("newPartWaitsForWhatGlidesThrough") == {
+        "crossed": {"easing": True, "waits": "234ms"},
+        "clear": {"easing": True, "waits": ""},
+    }
+
+
 def test_a_part_moving_over_half_the_screen_fades_out_and_in_where_a_short_move_glides() -> None:
     assert _evicted("longMovesLeaveAndArrive") == {
         "short": {"from": ["translate(0px, -200px)", None], "faded": False, "to": ["none", None]},
