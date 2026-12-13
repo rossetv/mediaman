@@ -45,6 +45,7 @@
   var KEPT_MOST = 50; // titles left that Back brings back as they were left
   /* How long a title waits for its picture, which settles the hero's height, for why it is a pick and for whether it can be rated. */
   var PICTURE_WAIT_MS = 400;
+  var FRAME_MS = 34;      // two frames at 60 a second
   var SEASON_WAIT_MS = 1500;
   /* What a title asked for before it was opened said is still true. */
   var AHEAD_FRESH_MS = 60000;
@@ -1615,10 +1616,16 @@
     }
     function shown(isFailed) {
       var hadFocus = document.activeElement === again;
+      var coming = line.hidden;
       line.classList.toggle('is-failed', isFailed);
       add.hidden = isFailed;
       again.hidden = !isFailed;
       line.hidden = false;
+      // Come where something still glides through, it waits till that has passed.
+      if (coming && clearIn(line) > 0) {
+        core.fadeIn(line);
+        comeClear(line);
+      }
       c.langsSaid = { words: words.textContent, failed: isFailed };
       if (hadFocus && !isFailed) add.focus({ preventScroll: true });
     }
@@ -1908,9 +1915,7 @@
       root.classList.add('ttl--admin');
     } else if (hasFacts(cur)) {
       renderFacts(false);
-      // New to a page drawn again where it stands, it eases in as the other parts that are new do.
-      if (view && !factsWere && !core.reduceMotion()) core.fadeIn(body.querySelector('.ttl-facts'));
-      else easeOn(body.querySelector('.ttl-facts'), factsEased);
+      easeOn(body.querySelector('.ttl-facts'), factsEased);
     } else root.classList.remove('ttl--admin');
     startSeasonLine(lineAt);
     var season = body.querySelector('.ttl__season');
@@ -1966,6 +1971,8 @@
     var own = main ? toArray(main.children).filter(function (n) {
       return ['actions', 'under'].indexOf(n.getAttribute('data-ttl-part')) < 0;
     }) : [];
+    var facts = body.querySelector('.ttl__lead > .ttl-facts');
+    if (facts) own.push(facts);
     return own.concat(toArray(body.children).filter(function (n) { return !n.classList.contains('ttl__lead'); }));
   }
 
@@ -2019,35 +2026,80 @@
     var dx = was.left - now.left;
     var dy = was.top - now.top;
     var g = glides.get(n);
-    var leftAt = g && g.leave && g.anim.playState !== 'finished' ? g.anim.currentTime : null;
+    if (g && g.leave && g.anim.playState !== 'finished' && g.anim.effect.setKeyframes) {
+      // Still leaving: the same leave, on its own clock, from where it is seen now.
+      g.anim.effect.setKeyframes(leaveFrames(dx, dy, g.leave));
+      g.dx = dx;
+      g.dy = dy;
+      return;
+    }
     if (g) g.anim.cancel();
     glides.delete(n);
-    if (leftAt !== null || Math.abs(dy) > root.clientHeight / 2) {
-      leaveAndArrive(n, dx, dy, leftAt);
-      return true;
+    if (Math.abs(dy) > root.clientHeight / 2) {
+      leaveAndArrive(n, dx, dy);
+      return;
     }
-    if (!dx && !dy) return false;
+    if (!dx && !dy) return;
     var anim = n.animate([{ transform: 'translate(' + dx + 'px, ' + dy + 'px)' }, { transform: 'none' }],
       { duration: core.tokenMs('--dur', 200), easing: core.token('--ease-out', 'ease-out') });
     glides.set(n, { anim: anim, dx: dx, dy: dy });
-    return false;
+    moving.push(n);
   }
 
   function leaveMs() { return core.tokenMs('--dur-fast', 150); }
 
-  /* *n* fades out where it was seen, *dx* and *dy* off, then in where it stands; from *at* ms into that. */
-  function leaveAndArrive(n, dx, dy, at) {
+  /* *n* fades out where it was seen, *dx* and *dy* off, then in where it stands. */
+  function leaveAndArrive(n, dx, dy) {
     var out = leaveMs();
     var all = out + core.tokenMs('--dur', 200);
-    var there = 'translate(' + dx + 'px, ' + dy + 'px)';
-    var anim = n.animate([
-      { transform: there, opacity: 1 },
-      { transform: there, opacity: 0, offset: out / all },
-      { transform: 'none', opacity: 0, offset: out / all },
-      { transform: 'none', opacity: 1 }
-    ], { duration: all, easing: 'linear' });
-    if (at) anim.currentTime = at;
+    var anim = n.animate(leaveFrames(dx, dy, out / all), { duration: all, easing: 'linear' });
     glides.set(n, { anim: anim, dx: dx, dy: dy, leave: out / all });
+    moving.push(n);
+  }
+
+  /* Out where it was, *dx* and *dy* off, till *gone* of the way, then in where it stands. */
+  function leaveFrames(dx, dy, gone) {
+    var there = 'translate(' + dx + 'px, ' + dy + 'px)';
+    return [
+      { transform: there, opacity: 1 },
+      { transform: there, opacity: 0, offset: gone },
+      { transform: 'none', opacity: 0, offset: gone },
+      { transform: 'none', opacity: 1 }
+    ];
+  }
+
+  var moving = []; // what glides or leaves now, which what comes where it passes waits for
+
+  /* How long till nothing gliding or leaving is drawn over *n*: a glide passes all along its way, and one leaving
+     stands where it was seen till it has left. */
+  function clearIn(n) {
+    var r = n.getBoundingClientRect();
+    if (!r.width && !r.height) return 0;
+    moving = moving.filter(function (m) {
+      var g = glides.get(m);
+      return !!g && g.anim.playState === 'running' && root.contains(m);
+    });
+    return moving.reduce(function (wait, m) {
+      if (m.contains(n) || n.contains(m)) return wait;
+      var g = glides.get(m);
+      var seen = m.getBoundingClientRect();
+      var to = g.leave ? seen : placeOf(m, false);
+      var top = Math.min(seen.top, to.top);
+      var bottom = Math.max(seen.bottom, to.bottom);
+      var left = Math.min(seen.left, to.left);
+      var right = Math.max(seen.right, to.left + seen.width);
+      if (bottom <= r.top || top >= r.bottom || right <= r.left || left >= r.right) return wait;
+      var timing = g.anim.effect.getTiming();
+      var end = g.leave ? timing.duration * g.leave : timing.duration;
+      return Math.max(wait, end - (g.anim.currentTime || 0));
+    }, 0);
+  }
+
+  /* *n*, new, eases in once nothing gliding or leaving is drawn over it, and two frames on: a slide asked for starts
+     only with the next frame drawn. */
+  function comeClear(n) {
+    var wait = clearIn(n);
+    if (wait > 0) n.style.animationDelay = Math.round(wait + FRAME_MS) + 'ms';
   }
 
   /* Where each part stands now, and the one the view is on. */
@@ -2076,7 +2128,6 @@
     if (core.reduceMotion()) return;
     var top = root.getBoundingClientRect().top;
     var bottom = top + root.clientHeight;
-    var left = false;
     var coming = [];
     nodes.forEach(function (n, i) {
       var was = v.rects[keys[i]];
@@ -2084,15 +2135,15 @@
       var shown = r.bottom > top && r.top < bottom;
       if (!was) {
         if (shown) coming.push(n);
-      } else if (shown || (was.bottom > top && was.top < bottom)) left = glide(n, was) || left;
+      } else if (shown || (was.bottom > top && was.top < bottom)) glide(n, was);
     });
     coming.forEach(core.fadeIn);
-    if (!left) return;
-    // What is new comes once what has left its place is gone, not over it: the facts box too, if it is new.
+    // What is new comes once what moves through its place has passed, not over it; so does a facts box only just
+    // come.
     var facts = body.querySelector('.ttl-facts');
     var factsEased = facts ? easedFor(facts) : null;
-    if (factsEased !== null && factsEased <= 0) coming.push(facts);
-    coming.forEach(function (n) { n.style.animationDelay = leaveMs() + 'ms'; });
+    if (factsEased !== null && factsEased <= 0 && coming.indexOf(facts) < 0) coming.push(facts);
+    coming.forEach(comeClear);
   }
 
   var RATINGS = ['imdb', 'rt', 'tmdb', 'metascore'];
@@ -4944,13 +4995,41 @@
       // What stands below glides to its place if the box is not as tall as it was.
       var below = followers(lead).filter(function (n) { return n.getClientRects().length; });
       var was = below.map(function (n) { return placeOf(n, true); });
+      // So does the box, and in it the rows that were there and its foot, as far as a row come or gone moves them.
+      var boxWas = placeOf(old, true);
+      var inBox = function (n) {
+        var at = placeOf(n, true);
+        return { top: at.top - boxWas.top, left: at.left - boxWas.left, height: at.bottom - at.top };
+      };
+      var rowsWere = {};
+      toArray(old.querySelectorAll('dt')).forEach(function (dt) {
+        var dd = dt.nextElementSibling;
+        rowsWere[dt.textContent] = [inBox(dt), inBox(dd), easedFor(dt), easedFor(dd)];
+      });
+      var oldFoot = old.querySelector('.ttl-facts__foot');
+      var footWas = oldFoot && oldFoot.getClientRects().length ? inBox(oldFoot) : null;
       var eased = easedFor(old);
       old.replaceWith(aside);
       below.forEach(function (n, i) { glide(n, was[i]); });
+      glide(aside, boxWas);
+      // As the box is seen, its glide's start and all: the rows ride on it.
+      var box = placeOf(aside, true);
+      var from = function (n, at) {
+        glide(n, { top: box.top + at.top, left: box.left + at.left, bottom: box.top + at.top + at.height });
+      };
+      toArray(dl.querySelectorAll('dt')).forEach(function (dt) {
+        var row = rowsWere[dt.textContent];
+        if (!row) return;
+        from(dt, row[0]);
+        from(dt.nextElementSibling, row[1]);
+        easeOn(dt, row[2]);
+        easeOn(dt.nextElementSibling, row[3]);
+      });
+      if (footWas && foot) from(foot, footWas);
       easeOn(aside, eased);
     } else lead.appendChild(aside);
     root.classList.add('ttl--admin');
-    if (fresh) {
+    if (fresh || old) {
       var had = {};
       if (old) toArray(old.querySelectorAll('dt')).forEach(function (dt) { had[dt.textContent] = true; });
       // A value that was shown reads its new words at once, as one that eased in would be blank at first; a row
@@ -4958,27 +5037,31 @@
       var coming = old ? toArray(dl.querySelectorAll('dt')).filter(function (dt) { return !had[dt.textContent]; })
         .reduce(function (all, dt) { return all.concat([dt, dt.nextElementSibling]); }, []) : [aside];
       if (old && foot && !old.querySelector('.ttl-facts__foot')) coming.push(foot);
-      coming.forEach(function (n) { n.classList.add('is-swapping-in'); });
+      coming.forEach(function (n) {
+        n.classList.add('is-swapping-in');
+        comeClear(n);
+      });
     }
     if (key === 'facts-retry' && !cur.factsError) key = 'admin-keep';
     restoreFocus(key);
     handOnDialogs();
   }
 
-  /* How far into easing in the facts box *box* on the page is, in ms, below 0 while it waits to; null when it is
-     not easing in. */
-  function easedFor(box) {
-    var easing = box.classList.contains('fade-in') && box.getAnimations ? box.getAnimations().filter(function (a) {
-      return a.playState === 'running';
+  /* How far into easing in *n* (the facts box, or one of its rows) is, in ms, below 0 while it waits to; null when it
+     is not easing in. */
+  function easedFor(n) {
+    var cls = n.classList.contains('fade-in') || n.classList.contains('is-swapping-in');
+    var easing = cls && n.getAnimations ? n.getAnimations().filter(function (a) {
+      return !!a.animationName && a.playState === 'running';
     })[0] : null;
     return easing ? (easing.currentTime || 0) - (easing.effect ? easing.effect.getTiming().delay : 0) : null;
   }
 
-  /* The facts box *box*, drawn in place of one *eased* ms into easing in, goes on from there, not from nothing. */
-  function easeOn(box, eased) {
+  /* *n*, drawn in place of one *eased* ms into easing in, goes on from there, not from nothing. */
+  function easeOn(n, eased) {
     if (eased === null || eased === undefined) return;
-    box.style.animationDelay = -eased + 'ms';
-    box.classList.add('fade-in');
+    n.style.animationDelay = -eased + 'ms';
+    n.classList.add('fade-in');
   }
 
   /* What an admin sees in place of the facts, or under ones that may be old. */
