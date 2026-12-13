@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from mediaman.services.activity import live_payload
 from mediaman.services.activity.sampler import DOCKER_EARLY, RETRY_AFTER, SIZE_EVERY, Sampler
 from mediaman.services.activity.sources import (
     DockerProxy,
@@ -18,6 +19,7 @@ from mediaman.services.activity.sources import (
     read_self,
 )
 from mediaman.web.repository.settings import write_settings
+from tests.helpers.factories import insert_media_item
 from tests.unit.services.activity.fakes import (
     DOCKER,
     NZB,
@@ -60,7 +62,7 @@ def own():
 @pytest.fixture
 def sampler(own):
     # Healthy fakes answer at once, so a long budget costs nothing and a busy machine passes.
-    return Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    return Sampler(read_own=own, cores=lambda: 10, budget=5.0, playing=frozenset)
 
 
 def server(conn, secret_key, **size: str) -> None:
@@ -499,3 +501,77 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
     assert len(down) == 1 and "1 of 4 containers" in down[0]
     cut = [rec for rec in caplog.records if "transport error" in rec.getMessage()]
     assert cut and all(rec.levelname == "DEBUG" for rec in cut)
+
+
+def _own_player(own, playing):
+    return Sampler(read_own=own, cores=lambda: 10, budget=5.0, playing=lambda: frozenset(playing))
+
+
+def test_a_title_on_mediamans_own_player_is_watched_and_its_bytes_are_not_mediamans(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    sampler = _own_player(own, {"own1"})
+    sampler.read(conn, secret_key, now=1000.0)
+    own.rx += 6_000_000  # what mediaman took in from Plex
+    own.tx += 4_000_000  # and sent on to the viewer
+    r = sampler.read(conn, secret_key, now=1002.0)
+
+    sessions = live_payload(conn, r, [])["sessions"]
+    assert [(s["title"], s["own"]) for s in sessions] == [
+        ("Brass Sparrow · S1 E3", False),
+        ("Kestrel Point", False),
+        ("Heron Lake", True),
+    ]
+    # Plex's two sessions stream 2 MB/s; mediaman's own viewer takes the 2 MB/s it sent.
+    assert r.point["watch"] == pytest.approx(2_000_000 + 2_000_000)
+    assert r.point["up"] == pytest.approx(2_000_000 + 2_000_000)
+    # What is left of mediaman's traffic is its own: what came in beyond what went out.
+    assert r.point["mm"] == pytest.approx(1_000_000)
+
+
+def test_with_nothing_on_mediamans_player_all_of_its_traffic_is_its_own(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    sampler = _own_player(own, set())
+    sampler.read(conn, secret_key, now=1000.0)
+    own.rx += 6_000_000
+    own.tx += 4_000_000
+    r = sampler.read(conn, secret_key, now=1002.0)
+
+    assert r.point["mm"] == pytest.approx(5_000_000)
+    assert r.point["watch"] == pytest.approx(2_000_000)
+    assert all(not s["own"] for s in live_payload(conn, r, [])["sessions"])
+
+
+def test_a_title_plex_already_lists_is_not_counted_again_for_mediamans_player(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    insert_media_item(conn, id="900", title="Kestrel Point", plex_rating_key="900")
+    r = _own_player(own, {"900"}).read(conn, secret_key, now=1000.0)
+
+    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]].count("Kestrel Point") == 1
+
+
+def test_an_episode_on_mediamans_player_is_named_by_its_show(conn, secret_key, stack, own):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(
+        conn,
+        id="season1",
+        title="Season 1",
+        media_type="season",
+        show_title="Quiet Harbour",
+        season_number=1,
+        plex_rating_key="season1",
+    )
+    conn.execute(
+        "UPDATE media_items SET episode_keys = ? WHERE id = 'season1'",
+        ('[{"key": "ep42", "episode": 2}]',),
+    )
+    conn.commit()
+    r = _own_player(own, {"ep42"}).read(conn, secret_key, now=1000.0)
+
+    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == ["Quiet Harbour"]
