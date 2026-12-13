@@ -158,3 +158,41 @@ def test_an_id_taken_before_the_sibling_copy_existed_is_cleared(conn):
 
     assert _ids(conn, "m4k") == (None, None)
     assert _ids(conn, "m1080") == (11, None)
+
+
+def test_a_film_plex_gives_no_tmdb_id_or_another_one_is_linked_by_its_folder(conn):
+    _add(conn, "none", "movie", path="/movies/Obsession (2026)/f.mkv")
+    _add(conn, "other", "movie", path="/movies/Talk to Me (2023)/f.mkv", tmdb=986259)
+    radarr = _radarr(
+        [
+            {"id": 222, "tmdbId": 1339713, "path": "/r/Obsession (2026)"},
+            {"id": 231, "tmdbId": 1008042, "path": "/r/Talk to Me (2023)"},
+        ]
+    )
+
+    link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
+
+    assert _ids(conn, "none") == (222, None)
+    assert _ids(conn, "other") == (231, None)
+
+
+def test_a_folder_named_alike_in_two_libraries_is_not_linked_by_its_name(conn):
+    _add(conn, "hd", "movie", path="/movies/Obsession (2026)/f.mkv")
+    _add(conn, "uhd", "movie", path="/movies-4k/Obsession (2026)/f.mkv", library=2)
+    radarr = _radarr([{"id": 222, "tmdbId": 1339713, "path": "/r/Obsession (2026)"}])
+
+    link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
+
+    assert _ids(conn, "hd") == (None, None)
+    assert _ids(conn, "uhd") == (None, None)
+
+
+def test_a_folder_name_two_radarr_movies_share_links_neither(conn):
+    _add(conn, "m", "movie", path="/movies/Film/f.mkv")
+    radarr = _radarr(
+        [{"id": 1, "tmdbId": 5, "path": "/a/Film"}, {"id": 2, "tmdbId": 6, "path": "/b/Film"}]
+    )
+
+    link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
+
+    assert _ids(conn, "m") == (None, None)
