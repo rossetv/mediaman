@@ -750,6 +750,55 @@ class TestLibraryTitle:
 
         assert viewer.get("/api/watch/title/movie-100").json().get("kept_place") is None
 
+    @staticmethod
+    def _episode_aside(conn, season: int, episode: int, position_s: float, *, watched: int = 0):
+        conn.execute(
+            "INSERT INTO pruned_progress (username, rating_key, media_item_id, show_rating_key,"
+            " position_s, duration_s, watched, updated_at, file_path, season_number,"
+            " episode_path, episode_number, pruned_at, tvdb_id) VALUES ('viewer', ?, 'old-1',"
+            " 'old-show', ?, 2700, ?, ?, '/tv/Glass Coast', ?, '/e.mkv', ?,"
+            " '2026-12-11T03:00:00', 5500)",
+            (
+                f"old-{season}-{episode}",
+                position_s,
+                watched,
+                f"2026-11-21T20:{episode:02d}:00",
+                season,
+                episode,
+            ),
+        )
+        conn.commit()
+
+    def test_episodes_back_before_the_scan_gives_the_place_back_carry_where_it_was_left(
+        self, viewer, library, no_tmdb, arr, plex
+    ):
+        self._episode_aside(library, 1, 1, 2700, watched=1)
+        self._episode_aside(library, 1, 2, 900.7)
+
+        show = viewer.get("/api/watch/title/show-500").json()
+        season = viewer.get("/api/watch/title/show-500/season/1").json()
+
+        # "Continue" offers the episode begun, at its place, and the one before it counts as seen.
+        assert show["play"]["label"].startswith("Resume") and show["play"]["href"].startswith(
+            "/watch/play/512"
+        )
+        assert show["play"]["kept_place"] == 900
+        for rows in (show["episodes"], season["episodes"]):
+            first, second = rows
+            assert (first["watched"], first.get("kept_place")) == (True, None)
+            assert (second["state"], second["kept_place"]) == ("in_progress", 900)
+
+    def test_a_place_set_aside_for_another_episode_or_given_back_is_not_offered(
+        self, viewer, library, no_tmdb, arr, plex
+    ):
+        self._episode_aside(library, 2, 7, 900)
+        _mark(library, "511", item="501")
+
+        show = viewer.get("/api/watch/title/show-500").json()
+
+        assert not any("kept_place" in e for e in show["episodes"])
+        assert "kept_place" not in show["play"]
+
     def test_a_title_asked_for_before_it_is_opened_is_refused_past_its_limit_and_an_open_is_not(
         self, viewer, no_tmdb, arr, plex, monkeypatch
     ):

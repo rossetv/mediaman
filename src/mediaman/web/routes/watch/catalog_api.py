@@ -21,7 +21,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Annotated, Any, cast
 
@@ -74,10 +74,12 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.repository.search import fetch_ratings_cache, upsert_ratings_cache
 from mediaman.web.repository.watch_progress import (
+    KeptProgress,
     WatchProgress,
     get_progress,
     kept_place,
     kept_place_by_tmdb_id,
+    kept_show_places,
     show_progress,
 )
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -913,11 +915,38 @@ def _described_rows(
         rows.append(
             {
                 **_episode_row(e, progress.get(e.rating_key), origin),
+                **_kept_at(progress.get(e.rating_key)),
                 "summary": e.summary or theirs.get("overview", ""),
                 "aired": e.aired or theirs.get("aired"),
             }
         )
     return rows
+
+
+def _key_of(play: Mapping[str, str]) -> str:
+    found = re.search(r"/watch/play/([A-Za-z0-9]+)", play.get("href", ""))
+    return found.group(1) if found else ""
+
+
+def _kept_at(progress: WatchProgress | None) -> dict[str, int]:
+    """Where to start an episode whose progress is set aside and not yet given back."""
+    if isinstance(progress, KeptProgress) and resumable(progress):
+        return {"kept_place": int(progress.position_s)}
+    return {}
+
+
+def _with_kept(
+    progress: dict[str, WatchProgress],
+    kept: Mapping[tuple[int, int], KeptProgress],
+    episodes: Sequence[PlexEpisode],
+    season: int,
+    show_key: str,
+) -> None:
+    """Add to *progress* what was set aside for *episodes* of *season* that it has none for."""
+    for e in episodes:
+        was = kept.get((season, e.index))
+        if was is not None and e.rating_key not in progress:
+            progress[e.rating_key] = replace(was, rating_key=e.rating_key, show_rating_key=show_key)
 
 
 def _read_show(
@@ -927,6 +956,7 @@ def _read_show(
     progress: dict[str, WatchProgress],
     origin: str,
     counted: lib.ShowSeen | None,
+    kept: Mapping[tuple[int, int], KeptProgress],
 ) -> tuple[
     PlexShow,
     dict[str, str] | None,
@@ -948,6 +978,10 @@ def _read_show(
             episodes_cache[season_key] = plex.get_season_episodes(season_key)
         return episodes_cache[season_key]
 
+    # Their seasons are read first, so the place they left is found among the episodes' keys.
+    for s in show.seasons:
+        if any(n == s.index for n, _ in kept):
+            _with_kept(progress, kept, episodes_of(s.rating_key), s.index, show_key)
     primary, primary_season = _primary_episode(plex, show, progress, episodes_of, origin, counted)
     selected = next((s for s in show.seasons if s.index == primary_season), None)
     if selected is None and show.seasons:
@@ -983,12 +1017,13 @@ def _show_title(
     progress = seen_titles.with_covered(
         conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
     )
+    kept = kept_show_places(conn, username, listed.tvdb_id, _held_show_tmdb_id(conn, listed))
     reading: Future[Any] | None = None
     show: PlexShow | None = None
     try:
         plex = open_plex(request, conn)
         reading = _SHOW_READS.submit(
-            _read_show, plex, listed.key, libraries, progress, origin, counted
+            _read_show, plex, listed.key, libraries, progress, origin, counted, kept
         )
     except PlexError as exc:
         out["plex_error"] = _plex_error(exc)
@@ -1016,7 +1051,14 @@ def _show_title(
             overview=show.summary,
             genres=[show.genre] if show.genre else [],
             season_count=len(show.seasons) or None,
-            play={**primary, "progress_pct": None, "minutes_left": None} if primary else None,
+            play={
+                **primary,
+                "progress_pct": None,
+                "minutes_left": None,
+                **_kept_at(progress.get(_key_of(primary))),
+            }
+            if primary
+            else None,
             seasons=[
                 {
                     "number": s.index,
@@ -1710,6 +1752,8 @@ def api_watch_title_season(
     progress = seen_titles.with_covered(
         conn, username, libraries, key, show_progress(conn, username, key)
     )
+    kept = kept_show_places(conn, username, listed.tvdb_id, _held_show_tmdb_id(conn, listed))
+    _with_kept(progress, kept, episodes, number, key)
     return respond_ok(
         {
             "key": season.rating_key,

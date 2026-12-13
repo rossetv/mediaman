@@ -182,3 +182,29 @@ def test_a_place_in_a_film_an_admin_deleted_after_an_earlier_eviction_is_not_set
     _remove(conn, "old", "deleted")
 
     assert _set_aside(conn) == []
+
+
+def test_a_film_played_again_before_the_scan_restores_its_place_keeps_the_newer_place(
+    conn, freezer
+):
+    _film(conn, "old")
+    _watch(conn, "old", position=1234.0)
+    _remove(conn, "old", "evicted")
+    freezer.move_to(_LONG_AGO)
+    _film(conn, "new")
+    save_progress(
+        conn,
+        username="aoife",
+        rating_key="new",
+        media_item_id="new",
+        show_rating_key=None,
+        position_s=300.0,
+        duration_s=6000.0,
+        played_s=300.0,
+        now=_LONG_AGO,
+    )
+
+    repository.restore_progress(conn)
+
+    assert _progress(conn) == {"new": 300.0}
+    assert _set_aside(conn) == []
