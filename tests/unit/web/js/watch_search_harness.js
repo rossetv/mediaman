@@ -1330,11 +1330,36 @@ const scenarios = {
     out.titled = [page() !== null, p.suggested().length];
     // A search typed shows its skeleton at once, with no wait.
     p = load(ADMIN, '', null, undefined, { width: 390 });
+    const finish = withMotion(p);
+    try {
+      p.type('mara');
+      p.wait(200);
+      await settle();
+      await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+      finish();
+      await settle();
+      out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
+    } finally {
+      delete Node.prototype.animate;
+    }
+    // Without motion nothing flashes: the first results wait for the library, then stand in place.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
     p.type('mara');
-    p.wait(p.timers[0].ms);
+    p.wait(200);
     await settle();
+    out.still = [p.doc.querySelectorAll('.watch-card--skel').length, p.heads()];
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
-    out.typed = [p.doc.querySelectorAll('.watch-card--skel').length > 0, p.heads()];
+    p.wait(300);
+    await settle();
+    out.stillAnswered = [p.heads(), p.doc.querySelectorAll('.watch-card__title').map((t) => t.textContent)];
+    // A library too slow to wait for gives way to its skeleton.
+    p = load(ADMIN, '', null, undefined, { width: 390 });
+    p.type('mara');
+    p.wait(200);
+    await settle();
+    p.wait(1000);
+    await settle();
+    out.stillSlow = p.doc.querySelectorAll('.watch-card--skel').length > 0;
     return out;
   },
 
@@ -1396,6 +1421,8 @@ const scenarios = {
     const p = await ready(ADMIN, '', null, undefined, { width: 390 });
     await p.search('mara');
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    p.wait(300);
+    await settle();
     const head = p.doc.querySelector('[data-results-head="tmdb"]');
     let measured = 0;
     head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 438, bottom: 458, left: 0, right: 200, width: 200, height: 20 });
@@ -2595,7 +2622,7 @@ const scenarios = {
   // Letters on their way to a word are waited for; the word itself is searched for as any other.
   async composition() {
     const step = (p, value, isComposing) => { p.input.value = value; p.input.listeners.input.forEach((fn) => fn({ isComposing })); };
-    const waits = (p) => p.timers.filter((t) => t.on).map((t) => t.ms);
+    const waits = (p) => p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms);
     const p = await ready(ADMIN);
     step(p, 'n', true);
     step(p, '日', true);
@@ -3884,7 +3911,7 @@ scenarios.autoAsk = async () => {
   const asks = () => p.sent('/ask').map((c) => c[2]);
   p.type('feel good pixar'); p.wait(200); await settle();
   p.type('feel good pixar movies'); p.wait(200); await settle();
-  const out = { typing: asks().length, pause: p.timers.filter((t) => t.on).map((t) => t.ms).sort((a, b) => a - b) };
+  const out = { typing: asks().length, pause: p.timers.filter((t) => t.on && t.ms !== 1000).map((t) => t.ms).sort((a, b) => a - b) };
   p.wait(700); await settle();
   out.beforeSearch = asks().length;
   await SEARCHED(p);
