@@ -1128,3 +1128,25 @@ class TestRowsSharingAFolder:
         assert _booked(conn, "m1") == [8]
         assert _booked(conn, "m2") == [4]
         assert _action(conn, "m2") is None
+
+
+def test_a_removal_under_way_is_told_cut_off_only_once_no_eviction_pass_holds_the_lock(
+    conn, two_parts
+):
+    from mediaman.scanner.repository.scheduled_actions import audit_lost_removals
+    from mediaman.services.eviction.run import PASS_LOCK
+
+    cd1, cd2 = two_parts
+    record = {"paths": [str(cd1)], "bytes": 4, "intent": {str(cd2): [1, 1, 1]}}
+    conn.execute(
+        "UPDATE scheduled_actions SET delete_status = 'deleting', removed_files = ?",
+        (json.dumps(record),),
+    )
+    conn.commit()
+
+    with PASS_LOCK:
+        audit_lost_removals(conn, "media_item_id = 'm1'", booked=True)
+    assert _lost(conn) == 0
+
+    audit_lost_removals(conn, "media_item_id = 'm1'", booked=True)
+    assert _lost(conn) == 1

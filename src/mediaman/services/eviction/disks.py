@@ -249,7 +249,8 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
             isinstance(found, _Reading)
             and found.empty
             and found.device == found.parent_device
-            and others - {found.device}
+            and others
+            and found.device not in others
         ):
             readings[folder] = "the folder is empty"
     for folder in sorted(folders):
