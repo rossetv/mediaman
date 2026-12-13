@@ -55,12 +55,14 @@
   var failed = {}; // what could not be loaded and is not known from before
   var heavy = {}; // by kind: { state: 'loading' | 'ok' | 'failed', items, titles }
   var heavyGen = 0;
+  var parts = {}; // the open kind's heaviest that stay, and that are reclaimable: { stays, room }
+  var partGen = 0;
 
   var isOpen = false;
   var tab = 'storage';
   var opener = null;
   var drill = null; // the kind the Storage tab has open, if any
-  var pinned = ''; // the part a tap lit: stays or free
+  var pinned = ''; // the part a tap lit: stays or free; in a kind, the part its titles are cut to
   var told = {}; // notices of the panel's own, by key: an answer to a press, or the end of making room
   var making = {}; // the last making-room notice seen, by its key
   var again = {}; // the evicted rows on their way back, by id
@@ -414,7 +416,35 @@
         heavyCame(k);
       });
     });
+    if (drill && LISTED.indexOf(drill) >= 0) loadParts(drill);
   }
+
+  /* The open kind's heaviest titles that stay, and that are reclaimable, so cutting the list to
+     either is at once. */
+  function loadParts(k) {
+    var gen = ++partGen;
+    var mine = parts[k] = parts[k] || {};
+    ['stays', 'room'].forEach(function (part) {
+      if (!mine[part] || mine[part].state !== 'ok') mine[part] = { state: 'loading' };
+      MM.api.get('/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST + '&part=' + part).then(whenLanded).then(function (data) {
+        if (gen !== partGen) return;
+        var before = JSON.stringify(mine[part].items);
+        mine[part] = { state: 'ok', items: data.items, titles: data.titles };
+        if (pinned === part && drill === k && JSON.stringify(data.items) !== before) heavyCame(k);
+      }, function () {
+        if (gen !== partGen || mine[part].state === 'ok') return;
+        mine[part] = { state: 'failed' };
+        if (pinned === part && drill === k) heavyCame(k);
+      });
+    });
+  }
+
+  /* The titles the open kind shows: all its heaviest, or those of the part it is cut to. */
+  function listOf(k) {
+    return cutting(k) ? (parts[k] || {})[pinned] : heavy[k];
+  }
+
+  function cutting(k) { return drill === k && LISTED.indexOf(k) >= 0 && (pinned === 'stays' || pinned === 'room'); }
 
   function render() {
     renderMeters();
@@ -1535,11 +1565,8 @@
     box.setAttribute('aria-label', 'What the disks hold');
     Z.stat = {};
     [['stays', 'Stays', 'space-sw'], ['room', 'Reclaimable', 'space-sw space-hatch'], ['free', 'Free', 'space-sw space-sw--free']].forEach(function (p) {
-      var st = p[0] === 'room' ? el('button', 'space-stat') : el('div', 'space-stat');
-      if (p[0] === 'room') {
-        st.type = 'button';
-        st.setAttribute('aria-label', 'Reclaimable: see what would be evicted first');
-      }
+      var st = p[0] === 'free' ? el('div', 'space-stat') : el('button', 'space-stat');
+      if (p[0] !== 'free') st.type = 'button';
       st.setAttribute('data-part', p[0]);
       var k = el('span', 'space-stat__k');
       add(k, el('i', p[2]), text(p[1]));
@@ -1547,6 +1574,11 @@
       var cap = el('small');
       add(st, k, add(el('b'), v), cap);
       if (p[0] === 'room') st.append(MM.dom.icon('i-chevron-right'));
+      if (p[0] !== 'free') {
+        var clear = MM.dom.icon('i-xmark');
+        clear.classList.add('space-stat__clear');
+        st.append(clear);
+      }
       Z.stat[p[0]] = { box: st, v: v, cap: cap };
       box.append(st);
     });
@@ -1688,6 +1720,7 @@
     if (!isOpen || !Z.stage || !Z.stage.isConnected) return;
     if (drill === k) {
       var layer = Z.stage.querySelector('.space-layer:not(.is-off)');
+      if (layer && !layer.classList.contains('is-swap') && patchHeavy(layer, k)) return;
       var back = layer && layer.contains(document.activeElement);
       swapLayer(kindLayer(k), 0);
       if (back) focusBack();
@@ -1742,6 +1775,192 @@
     return add(a, poster(item.poster_url, item), words, el('span', 'space-heavy__size', size(item.size_bytes)));
   }
 
+  function keyOf(item) { return String(item.media_item_id); }
+
+  /* A title's place in the list: its row, and for one that can go, a Delete beside it. */
+  function heavySlot(k, item, max, i) {
+    var slot = el('li', 'space-heavy__slot');
+    slot.style.setProperty('--i', i);
+    slot.__key = keyOf(item);
+    slot.__json = JSON.stringify(item);
+    slot.append(heavyRow(k, item, max));
+    if (item.tag !== 'kept' && (item.media_ids || []).length) {
+      var del = el('button', 'space-heavy__del');
+      del.type = 'button';
+      del.setAttribute('aria-label', 'Delete ' + item.title);
+      del.title = 'Delete';
+      del.append(MM.dom.icon('i-trash'));
+      del.addEventListener('click', function () { askDelete(k, item, slot); });
+      slot.append(del);
+      slot.classList.add('can-delete');
+    }
+    return slot;
+  }
+
+  function cutWords(k) {
+    if (!cutting(k)) return 'Heaviest first';
+    return pinned === 'room' ? 'Reclaimable, heaviest first' : 'Staying, heaviest first';
+  }
+
+  function noneWords(k) {
+    var unit = KINDS[k].unit + 's';
+    return pinned === 'room' ? 'No ' + unit + ' are reclaimable now.' : 'Every one of these ' + unit + ' is reclaimable.';
+  }
+
+  /* A place that goes closes up, and one that comes opens, so the rest slide to where they belong. */
+  function slotLeaves(slot, fn) {
+    slot.__going = true;
+    slot.inert = true;
+    var h = slot.offsetHeight;
+    slot.classList.add('is-moving');
+    after(anim(slot, [
+      { height: h + 'px', opacity: 1, transform: 'none' },
+      { opacity: 0, transform: 'scale(.98)', offset: 0.45 },
+      { height: '0px', opacity: 0, transform: 'scale(.98)' }
+    ], slow() + 60, { easing: core.token('--ease-push', 'ease-in-out') }), function () { slot.remove(); if (fn) fn(); });
+  }
+
+  function slotComes(slot, delay) {
+    var h = slot.offsetHeight;
+    slot.classList.add('is-moving');
+    after(anim(slot, [
+      { height: '0px', opacity: 0, transform: 'translateY(4px)' },
+      { height: h + 'px', opacity: 0, transform: 'translateY(4px)', offset: 0.5 },
+      { height: h + 'px', opacity: 1, transform: 'none' }
+    ], slow() + 120, { delay: delay, fill: 'backwards', easing: core.token('--ease-out', 'ease-out') }), function () { slot.classList.remove('is-moving'); });
+  }
+
+  /* The list brought to what it should show, in place: the titles that stay keep their rows, the
+     rest close up and the new open where they belong. False when the order changed and the list
+     has to be drawn again. */
+  function patchHeavy(l, k) {
+    var got = listOf(k);
+    var list = l.querySelector('ol.space-heavy');
+    if (!list || !got || got.state === 'failed') return false;
+    var head = l.querySelector('.space-back-line > span');
+    if (head && head.textContent !== cutWords(k)) roll(head, cutWords(k));
+    if (got.state === 'loading') {
+      list.classList.add('is-waiting');
+      list.setAttribute('aria-busy', 'true');
+      return true;
+    }
+    var slots = toArray(list.children).filter(function (x) { return x.__key && !x.__going; });
+    var by = {};
+    slots.forEach(function (x) { by[x.__key] = x; });
+    var want = got.items.map(keyOf);
+    var stayed = slots.map(function (x) { return x.__key; }).filter(function (key) { return want.indexOf(key) >= 0; });
+    if (stayed.join('|') !== want.filter(function (key) { return by[key]; }).join('|')) return false;
+    list.classList.remove('is-in', 'is-waiting');
+    list.removeAttribute('aria-busy');
+    var gone = slots.filter(function (x) { return want.indexOf(x.__key) < 0; });
+    gone.forEach(function (x) { slotLeaves(x); });
+    var max = (got.items[0] || {}).size_bytes || 0;
+    var prev = null;
+    var n = 0;
+    got.items.forEach(function (item, i) {
+      var x = by[keyOf(item)];
+      var json = JSON.stringify(item);
+      if (x && x.__json !== json && !x.classList.contains('is-deleting')) {
+        var fresh = heavySlot(k, item, max, i);
+        list.replaceChild(fresh, x);
+        x = fresh;
+      } else if (x) {
+        x.style.setProperty('--i', i);
+        // Each share is of the heaviest shown, so the lines grow or shrink to the new first.
+        var fill = x.querySelector('.space-line__fill');
+        if (fill) fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
+      } else {
+        x = heavySlot(k, item, max, i);
+        list.insertBefore(x, prev ? prev.nextSibling : list.firstChild);
+        slotComes(x, (gone.length ? 90 : 0) + n++ * 28);
+      }
+      prev = x;
+    });
+    var none = l.querySelector('.space-heavy__none');
+    if (!got.items.length && !none) {
+      none = el('p', 'space-heavy__none', noneWords(k));
+      list.after(none);
+      anim(none, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], dur(), { delay: 120, fill: 'backwards' });
+    } else if (got.items.length && none) {
+      none.remove();
+    } else if (none && none.textContent !== noneWords(k)) {
+      say(none, noneWords(k));
+    }
+    return true;
+  }
+
+  function deleteBody(item) {
+    var what = item.seasons > 1 ? 'all ' + item.seasons + ' seasons of the show and their '
+      : item.seasons ? 'the show and its ' : 'the film and its ';
+    return 'This deletes ' + what + size(item.size_bytes) + ' of files. It can’t be undone.';
+  }
+
+  function adminSays(phase, id) {
+    document.dispatchEvent(new CustomEvent('mm:watch-admin', { detail: { phase: phase, action: 'delete', id: String(id) }, bubbles: true }));
+  }
+
+  /* An admin deletes a title from the list, after a yes: a show goes with all its seasons. Its row
+     waits dimmed while it goes, then closes up; the figures follow. */
+  function askDelete(k, item, slot) {
+    if (slot.classList.contains('is-deleting')) return;
+    var del = slot.querySelector('.space-heavy__del');
+    window.UIFeedback.confirm({
+      title: 'Delete ' + item.title + '?',
+      body: deleteBody(item),
+      confirmLabel: 'Delete',
+      confirmVariant: 'danger'
+    }).then(function (ok) {
+      if (!ok || !slot.isConnected) { if (del && del.isConnected) del.focus({ preventScroll: true }); return; }
+      slot.classList.add('is-deleting');
+      slot.setAttribute('aria-busy', 'true');
+      var list = slot.parentNode;
+      var to = slot.nextElementSibling || slot.previousElementSibling;
+      var ids = item.media_ids.slice();
+      var done = [];
+      function next() {
+        if (!ids.length) return Promise.resolve();
+        var id = ids.shift();
+        adminSays('busy', id);
+        return MM.api.post('/api/media/' + encodeURIComponent(id) + '/delete').then(function () {
+          done.push(id);
+          adminSays('done', id);
+          return next();
+        }, function (err) {
+          adminSays('failed', id);
+          throw err;
+        });
+      }
+      next().then(function () {
+        forget(k, keyOf(item));
+        var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
+        if (slot.isConnected && !slot.__going) slotLeaves(slot);
+        // The focus goes on to the next title, or back to the kind when none is left.
+        var a = to && to.isConnected && !to.__going ? to.querySelector('.space-heavy__row') : null;
+        if (lost && isOpen) (a || { focus: focusBack }).focus({ preventScroll: true });
+        var layer = list && list.isConnected ? list.closest('.space-layer') : null;
+        if (layer && drill === k) patchHeavy(layer, k);
+        core.toast('Deleted ' + item.title + '.', { variant: 'success' });
+      }, function (err) {
+        slot.classList.remove('is-deleting');
+        slot.removeAttribute('aria-busy');
+        if (done.length) forget(k, keyOf(item));
+        core.toast('Couldn’t delete ' + item.title + '. ' + MM.api.messageOf(err, 'Try again.'), { variant: 'error' });
+        refreshQuietly();
+      });
+    });
+  }
+
+  /* A title deleted from here leaves every list of its kind at once, so the next answer from the
+     server only adds the title that moves up into its place. */
+  function forget(k, key) {
+    [heavy[k], (parts[k] || {}).stays, (parts[k] || {}).room].forEach(function (got) {
+      if (got && got.state === 'ok') {
+        got.items = got.items.filter(function (item) { return keyOf(item) !== key; });
+        got.titles = Math.max(0, got.titles - 1);
+      }
+    });
+  }
+
   function kindLayer(k) {
     var l = el('div', 'space-layer');
     l.setAttribute('data-layer', k);
@@ -1753,9 +1972,10 @@
       l.append(o);
       return l;
     }
-    var got = heavy[k];
-    var h = backLine(l, 'Heaviest first');
-    var total = got && got.state === 'ok' ? got.titles : stats.storage.kinds[k].titles;
+    var all0 = heavy[k];
+    var got = listOf(k);
+    var h = backLine(l, cutWords(k));
+    var total = all0 && all0.state === 'ok' ? all0.titles : stats.storage.kinds[k].titles;
     if (total > HEAVIEST) {
       var all = el('a', 'space-all');
       all.href = '/?all=library&type=' + KINDS[k].list + '&sort=size';
@@ -1781,12 +2001,9 @@
     }
     var list = el('ol', 'space-heavy is-in');
     var max = (got.items[0] || {}).size_bytes || 0;
-    got.items.forEach(function (item, i) {
-      var slot = el('li', 'space-heavy__slot');
-      slot.style.setProperty('--i', i);
-      list.append(add(slot, heavyRow(k, item, max)));
-    });
+    got.items.forEach(function (item, i) { list.append(heavySlot(k, item, max, i)); });
     l.append(list);
+    if (!got.items.length) l.append(el('p', 'space-heavy__none', noneWords(k)));
     return l;
   }
 
@@ -1874,6 +2091,9 @@
     if (!Z.body || (k === drill && !quiet)) return;
     var was = drill;
     drill = k;
+    pinned = '';
+    lightPart('');
+    if (k && LISTED.indexOf(k) >= 0 && !quiet) loadParts(k);
     stay();
     Z.bar.classList.toggle('has-active', !!k);
     Z.segs.forEach(function (b) {
@@ -1974,26 +2194,53 @@
   panes.storage.addEventListener('focusout', function (e) { if (e.target.closest('.space-stat')) lightPart(pinned); });
   panes.storage.addEventListener('click', function (e) {
     var st = e.target.closest('.space-stat');
-    if (st && st.tagName === 'BUTTON') {
-      if (st.classList.contains('is-none')) return;
+    var part = st && st.getAttribute('data-part');
+    if (st && st.classList.contains('is-none')) return;
+    if (part === 'room' && !(drill && LISTED.indexOf(drill) >= 0)) {
       pinned = '';
       lightPart('');
       chooseTab('reclaimable', false);
       return;
     }
     if (st) {
-      var part = st.getAttribute('data-part');
       pinned = pinned === part ? '' : part;
       lightPart(pinned);
+      if (drill && LISTED.indexOf(drill) >= 0) cutTo();
       return;
     }
-    if (pinned && !e.target.closest('.space-stats')) { pinned = ''; lightPart(''); }
+    if (pinned && !cutting(drill) && !e.target.closest('.space-stats')) { pinned = ''; lightPart(''); }
   });
+
+  /* The open kind's titles cut to the part chosen, or back to all of them. */
+  function cutTo() {
+    statRoles();
+    var k = drill;
+    if (cutting(k) && !(parts[k] && parts[k][pinned])) loadParts(k);
+    var layer = Z.stage && Z.stage.querySelector('.space-layer:not(.is-off)');
+    if (!layer || layer.getAttribute('data-layer') !== k || layer.classList.contains('is-swap')) return;
+    if (!patchHeavy(layer, k)) swapLayer(kindLayer(k), 0);
+  }
+
+  /* What pressing Stays or Reclaimable does, said to a screen reader: in a kind, each cuts its list. */
+  function statRoles() {
+    if (!Z.stat) return;
+    var inKind = !!drill && LISTED.indexOf(drill) >= 0;
+    var unit = inKind ? KINDS[drill].unit + 's' : '';
+    [['stays', 'Stays'], ['room', 'Reclaimable']].forEach(function (p) {
+      var box = Z.stat[p[0]].box;
+      box.classList.toggle('is-cut', inKind);
+      box.setAttribute('aria-pressed', pinned === p[0] ? 'true' : 'false');
+      box.setAttribute('aria-label', inKind ? p[1] + ': show only the ' + unit + ' that ' + (p[0] === 'room' ? 'are reclaimable' : 'stay')
+        : p[0] === 'room' ? 'Reclaimable: see what would be evicted first' : 'Stays: light what stays on every bar');
+    });
+    if (!inKind) Z.stat.room.box.removeAttribute('aria-pressed');
+  }
 
   /* Every figure, brought to what the server says; a size that changes counts to it. *swap*: a new
      subject (a kind opened or closed) rather than a new amount. */
   function figures(swap) {
     if (!Z.body || !Z.stat) return;
+    statRoles();
     var s = stats.storage;
     var k = drill;
     var kind = k ? s.kinds[k] : null;

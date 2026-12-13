@@ -128,7 +128,7 @@ RINGS = {
     "_watch_grid.css": 4,
     "_watch_next.css": 2,
     "_watch_search.css": 8,
-    "_watch_space.css": 10,
+    "_watch_space.css": 11,
     "_you.css": 1,
 }
 FOCUSED = re.compile(r":focus(?:-visible|-within)?\b|\.is-picked\b")

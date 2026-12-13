@@ -693,6 +693,20 @@ class TestHeaviest:
         ]
         assert body["titles"] == 3
         assert body["items"][0]["poster_url"] == "/api/poster/big-show-rk?w=100"
+        assert len(set(body["items"][0]["media_ids"])) == 2
+
+    def test_a_part_keeps_only_the_titles_with_some_of_them_in_it(self, get, conn, world):
+        _film(conn, world, "small", 5)
+        _film(conn, world, "kept", 40)
+        _keep(conn, "kept")
+        _film(conn, world, "huge", 60, added=700)
+
+        def ids(part):
+            body = get(f"/api/dashboard/heaviest?kind=movie&part={part}")
+            return [i["media_item_id"] for i in body["items"]], body["titles"]
+
+        assert ids("room") == (["huge", "small"], 2)
+        assert ids("stays") == (["kept"], 1)
 
     def test_a_title_on_a_disk_where_eviction_is_held_is_reclaimable_but_does_not_count_as_such(
         self, get, conn, world

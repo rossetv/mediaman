@@ -52,12 +52,14 @@ def api_dashboard_heaviest(
     request: Request,
     kind: Literal["movie", "tv", "anime"],
     limit: int = Query(8, ge=1, le=100),
+    part: Literal["room", "stays"] | None = None,
     username: str = Depends(get_current_admin),
 ) -> JSONResponse:
-    """The titles of a kind that take most room, each with whether it is kept or may go."""
+    """The titles of a kind that take most room, each with whether it is kept or may go; *part*
+    keeps only those with some of them reclaimable, or some of them staying."""
     conn = get_db()
     st = read_storage(conn, request.app.state.config.secret_key, read_eviction_config(conn))
-    return JSONResponse(heaviest(conn, st, kind, limit))
+    return JSONResponse(heaviest(conn, st, kind, limit, part))
 
 
 @router.get("/api/dashboard/evicted")
