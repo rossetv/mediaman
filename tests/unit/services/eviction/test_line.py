@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mediaman.services.eviction.config import EvictionConfig
 from mediaman.services.eviction.disks import LibraryDisk
-from mediaman.services.eviction.line import GB, available, line_for
+from mediaman.services.eviction.line import GB, available, eviction_day, line_for
 from mediaman.services.eviction.playing import PlayingNow
 from tests.helpers.factories import insert_admin_user, insert_media_item
 
@@ -370,7 +371,7 @@ def _evicted_today(conn, evicted_gb, allowed_gb=0):
     conn.execute(
         "INSERT INTO eviction_days (disk_key, day, evicted_bytes, allowed_bytes)"
         " VALUES ('/media', ?, ?, ?)",
-        (NOW.date().isoformat(), evicted_gb * GB, allowed_gb * GB),
+        (eviction_day(NOW), evicted_gb * GB, allowed_gb * GB),
     )
 
 
@@ -575,3 +576,17 @@ def test_an_untrusted_disk_adds_no_keep_free_to_the_total(conn, root):
     )
 
     assert storage.keep_free_bytes == 20 * GB
+
+
+@pytest.fixture
+def new_york(monkeypatch):
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_the_daily_limit_turns_over_at_the_server_s_midnight(new_york):
+    # 02:00 UTC on 2 June is still 1 June in New York.
+    assert eviction_day(datetime(2026, 6, 2, 2, 0, tzinfo=UTC)) == "2026-06-01"

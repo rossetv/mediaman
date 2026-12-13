@@ -122,8 +122,9 @@ class Storage:
 
 
 def eviction_day(now: datetime) -> str:
-    """The ``eviction_days.day`` of *now*: its UTC date."""
-    return now.astimezone(UTC).date().isoformat()
+    """The ``eviction_days.day`` of *now*: its date in the server's time zone, whose midnight
+    is the "tomorrow" a held download is told to wait for."""
+    return now.astimezone().date().isoformat()
 
 
 def left_today(
