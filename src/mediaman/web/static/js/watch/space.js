@@ -1741,7 +1741,7 @@
     if (total > HEAVIEST) {
       var all = el('a', 'space-all');
       all.href = '/?all=library&type=' + KINDS[k].list + '&sort=size';
-      h.append(add(all, text('See all ' + total + ' by size'), MM.dom.icon('i-chevron-right')));
+      h.append(add(all, el('span', '', 'See all ' + total + ' by size'), MM.dom.icon('i-chevron-right')));
       if (going && going.href === all.href) all.setAttribute('aria-busy', 'true');
     }
     if (!got || got.state === 'loading') {
@@ -1784,16 +1784,59 @@
     next.classList.add('is-off');
     Z.stage.append(next);
     void next.offsetWidth;
-    next.style.transitionDelay = '110ms';
+    next.style.transitionDelay = '140ms';
     next.classList.remove('is-off');
     setTimeout(function () { next.style.transitionDelay = ''; }, 500);
     old.forEach(function (o) {
       o.style.setProperty('--dx', -dx);
-      o.style.transitionDuration = '120ms';
+      o.style.transitionDuration = '100ms';
+      o.style.transitionDelay = '0ms';
       o.classList.add('is-off');
       o.inert = true;
       setTimeout(function () { o.remove(); }, 200);
     });
+  }
+
+  /* From one kind's titles to another's, in the layer that is there: the back arrow and its words
+     stay, the count of the link rolls, the old rows go and then the new come, never in the same pixels. */
+  function changeKind(next, k) {
+    var cur = Z.stage.querySelector('.space-layer:not(.is-off)');
+    if (cur && cur.__changeEnd) cur.__changeEnd();
+    if (!cur || reduce() || !cur.animate) { swapLayer(next, 0); return; }
+    var head = cur.firstElementChild;
+    var neu = next.firstElementChild;
+    var title = head.querySelector(':scope > span');
+    roll(title, neu.querySelector(':scope > span').textContent);
+    var link = head.querySelector('.space-all');
+    var fresh = neu.querySelector('.space-all');
+    if (link && fresh) {
+      link.setAttribute('href', fresh.getAttribute('href'));
+      if (fresh.hasAttribute('aria-busy')) link.setAttribute('aria-busy', 'true'); else link.removeAttribute('aria-busy');
+      roll(link.querySelector('span'), fresh.querySelector('span').textContent);
+    } else if (link) {
+      after(anim(link, [{ opacity: 1 }, { opacity: 0 }], 90, { fill: 'forwards' }), function () { link.remove(); });
+    } else if (fresh) {
+      head.append(fresh);
+      anim(fresh, [{ opacity: 0 }, { opacity: 1 }], dur(), { delay: 90, fill: 'backwards' });
+    }
+    var holder = el('div', 'space-swap');
+    var gone = toArray(cur.children).filter(function (c) { return c !== head; });
+    var coming = toArray(next.children).filter(function (c) { return c !== neu; });
+    cur.append(holder);
+    gone.forEach(function (c) { c.inert = true; holder.append(c); });
+    coming.forEach(function (c) { holder.append(c); });
+    cur.setAttribute('data-layer', k);
+    var left = gone.length + coming.length;
+    function end() {
+      cur.__changeEnd = null;
+      gone.forEach(function (c) { c.remove(); });
+      coming.forEach(function (c) { cur.append(c); });
+      holder.remove();
+    }
+    cur.__changeEnd = end;
+    function one() { if (--left === 0 && cur.__changeEnd === end) end(); }
+    gone.forEach(function (c) { after(anim(c, [{ opacity: 1 }, { opacity: 0 }], 90, { easing: 'linear', fill: 'forwards' }), one); });
+    coming.forEach(function (c) { after(anim(c, [{ opacity: 0 }, { opacity: 1 }], dur(), { delay: 90, fill: 'backwards' }), one); });
   }
 
   /* One kind opened: the bar keeps only it, the figures speak of it, and its heaviest titles
@@ -1828,7 +1871,9 @@
     if (!quiet) rollFigure(gone, figIn, gone !== figOut);
     figOut.setAttribute('aria-hidden', 'true');
     figIn.setAttribute('aria-hidden', 'false');
-    if (!quiet) swapLayer(k ? kindLayer(k) : allLayer(), k ? 1 : -1);
+    if (!quiet) {
+      if (k && was) changeKind(kindLayer(k), k); else swapLayer(k ? kindLayer(k) : allLayer(), k ? 1 : -1);
+    }
     figures(true);
     if (quiet) return;
     // The figure at the top is the subject: bring it back into view.

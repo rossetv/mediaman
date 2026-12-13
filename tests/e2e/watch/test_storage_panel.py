@@ -274,6 +274,24 @@ _FILM = """(first) => { window.__rec = []; let n = 0;
       const part = e => Math.max(0, Math.min(box(e)[3], c[3]) - Math.max(box(e)[1], c[1])) / (box(e)[3] - box(e)[1]);
       frame.shown.push(lines.map(part));
     }
+    // The words of the list under the tiles that show, each with where it stands.
+    const words = [];
+    const walk = document.createTreeWalker(document.querySelector('.space-stage'), NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      const said = t.textContent.trim();
+      if (!said) continue;
+      let o = 1;
+      for (let e = t.parentElement; e; e = e.parentElement) {
+        const st = getComputedStyle(e);
+        o *= parseFloat(st.opacity);
+        if (st.visibility === 'hidden' || st.display === 'none') o = 0;
+      }
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      const b = r.getBoundingClientRect();
+      if (o > 0.05 && b.width > 0 && b.height > 0) words.push([said, b.left, b.top, b.right, b.bottom]);
+    }
+    frame.words = words;
     frame.free = document.querySelectorAll('.space-stat[data-part="free"] .space-roll').length;
     window.__rec.push(frame);
     if (++n < 40) requestAnimationFrame(tick);
@@ -311,6 +329,19 @@ def _truly_rolls(rec: list[dict[str, Any]]) -> None:
     assert most and arrived >= most, (most, arrived)
 
 
+def _no_two_words_in_the_same_pixels(rec: list[dict[str, Any]], still: tuple[str, ...]) -> None:
+    for frame in rec:
+        words = frame["words"]
+        for i, (a, *ra) in enumerate(words):
+            for b, *rb in words[i + 1 :]:
+                wide = min(ra[2], rb[2]) - max(ra[0], rb[0])
+                high = min(ra[3], rb[3]) - max(ra[1], rb[1])
+                assert not (wide > 1 and high > 1), (a, ra, b, rb)
+    for said in still:
+        stood = {tuple(round(x, 1) for x in w[1:]) for f in rec for w in f["words"] if w[0] == said}
+        assert len(stood) <= 1, (said, stood)
+
+
 def _film(page: Any, action: Any) -> list[dict[str, Any]]:
     page.evaluate(_FILM, None)
     action()
@@ -331,13 +362,16 @@ def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_cl
         if way != "in":
             page.click(drill)
             page.wait_for_selector(back)
-            capture.settle(page)
+            # Back straight away is the hard case: the list that came has not yet shed its delay.
+            if way == "kind":
+                capture.settle(page)
         if way == "kind":
             action = lambda: page.click(".space-seg[data-k='tv']")  # noqa: E731
         else:
             action = lambda: page.click(back if way == "back" else drill)  # noqa: E731
         rec = _film(page, action)
         _truly_rolls(rec)
+        _no_two_words_in_the_same_pixels(rec, ("Heaviest first",) if way == "kind" else ())
         assert any(f["free"] for f in rec) == (way != "kind"), "the Free tile rolls with the others"
         free = page.inner_text(".space-stat[data-part='free'] .space-count")
         assert free == ("—" if way != "back" else "45 GB")
@@ -423,6 +457,11 @@ def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
         if reduced:
             flips = [f for _, f in rec if 0 < f[0] < 1 or 0 < f[1] < 1]
             assert flips == [], flips
+            page.click(".space-seg[data-k='tv']")
+            assert page.evaluate(
+                "() => !document.querySelector('.space-swap') && document.querySelectorAll('.space-layer').length === 1"
+                " && !!document.querySelector('.space-layer[data-layer=\"tv\"] .space-heavy')"
+            )
     finally:
         page.context.close()
 
