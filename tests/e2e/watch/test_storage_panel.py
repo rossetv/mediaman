@@ -6,6 +6,7 @@ under reduced motion nothing in it may move."""
 from __future__ import annotations
 
 import itertools
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +21,27 @@ PANEL = ".space.is-open .space__panel"
 
 
 def _open(
-    browser: Any, app: WatchApp, viewport: str = "1280", reduced: bool = False, clock: bool = True
+    browser: Any,
+    app: WatchApp,
+    viewport: str = "1280",
+    reduced: bool = False,
+    clock: bool = True,
+    insets: dict[str, int] | None = None,
 ) -> Any:
+    """The home page signed in as amy. *insets*: the safe-area insets every stylesheet is given, as
+    a phone with a notch reports them."""
     context = capture.new_context(
         browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced, clock=clock
     )
+    if insets:
+
+        def notched(route: Any) -> None:
+            sheet = route.fetch()
+            inset = r"env\(safe-area-inset-(\w+)(?:,[^()]*)?\)"
+            body = re.sub(inset, lambda m: f"{insets[m[1]]}px", sheet.text())
+            route.fulfill(response=sheet, body=body)
+
+        context.route(re.compile(r".*\.css(\?.*)?$"), notched)
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -688,23 +705,44 @@ def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
 
 
 # The toast is clear of the panel, or sits wholly inside it between the end of the pane and the foot.
-_TOAST_CLEAR = """() => {
+_TOAST_CLEAR = """(notch) => {
   const r = q => document.querySelector(q).getBoundingClientRect();
   const panel = r('.space__panel'), t = r('.ui-toast'), pane = r('.space-pane.is-on'), foot = r('.space__foot');
+  const off = b => b.left >= notch.left && b.right <= innerWidth - notch.right && b.bottom <= innerHeight - notch.bottom;
+  if (!off(panel) || !off(t)) return false;
   const clear = t.right <= panel.left || t.left >= panel.right || t.bottom <= panel.top || t.top >= panel.bottom;
   const kept = t.left >= panel.left && t.right <= panel.right && pane.bottom <= t.top + 0.5 && t.bottom <= foot.top + 0.5;
   return clear || kept;
 }"""
 
 
-@pytest.mark.parametrize("width", [390, 600, 768, 900, 1024, 1280, 1920])
+_NONE = {"top": 0, "right": 0, "bottom": 0, "left": 0}
+_SIDEWAYS = {"top": 0, "right": 47, "bottom": 21, "left": 47}
+
+
+# A phone held upright; tablets and windows; phones on their side, notched, where the panel is short.
+@pytest.mark.parametrize(
+    ("size", "notch"),
+    [
+        ((390, 844), _NONE),
+        ((600, 1024), _NONE),
+        ((768, 1024), _NONE),
+        ((900, 1024), _NONE),
+        ((1024, 768), _NONE),
+        ((1280, 1024), _NONE),
+        ((1920, 1024), _NONE),
+        ((844, 390), _SIDEWAYS),
+        ((932, 430), _SIDEWAYS),
+    ],
+    ids=lambda v: f"{v[0]}x{v[1]}" if isinstance(v, tuple) else "notch" if v["left"] else "plain",
+)
 def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
-    browser: Any, watch_state: WatchApp, width: int
+    browser: Any, watch_state: WatchApp, size: tuple[int, int], notch: dict[str, int]
 ) -> None:
-    page = _open(browser, watch_state, "390" if width == 390 else "1280")
+    page = _open(browser, watch_state, "390" if size[0] == 390 else "1280", insets=notch)
     try:
-        if width != 390:
-            page.set_viewport_size({"width": width, "height": 768 if width == 1024 else 1024})
+        if size[0] != 390:
+            page.set_viewport_size({"width": size[0], "height": size[1]})
         _panel(page)
         _tab(page, "reclaimable")
         page.click("[data-space-keep]")
@@ -712,7 +750,7 @@ def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
         page.click("#watch-keep-menu [data-days='7']")
         page.wait_for_selector(".ui-toast__action")
         capture.settle(page)
-        page.wait_for_function(_TOAST_CLEAR, timeout=5000)
+        page.wait_for_function(_TOAST_CLEAR, arg=notch, timeout=5000)
     finally:
         page.context.close()
 
