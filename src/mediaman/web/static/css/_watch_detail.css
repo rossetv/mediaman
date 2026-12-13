@@ -12,6 +12,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   --ttl-bar: 56px;  /* holds Close, over a trailer on a phone */
   --ttl-shade: rgb(0 0 0 / .5); /* under the heading, at its darkest */
   --ttl-foot: 16px;  /* where the hero's picture and its shades fade into the glass below */
+  --ttl-glass-foot: linear-gradient(0deg, var(--g-opaque), transparent var(--ttl-foot));
   --ttl-gap: 16px;  /* between a playing trailer and the buttons under it, on a phone */
   position: fixed;
   inset: 0;
@@ -216,11 +217,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   background: var(--g-hero-scrim);
   transition: opacity var(--dur) var(--ease-out);
 }
-/* The picture and its scrim fade out at the hero's foot, so the glass below carries up into it
-   instead of meeting a dark edge. The blurred fill is scaled 1.2 from its middle: its foot lies
-   past the hero's by a twelfth of its height. */
+/* The picture fades out at the hero's foot, so the glass below carries up into it instead of
+   meeting a dark edge; its shades are covered by the glass there (.ttl__head::before), as a shade
+   that thinned with the picture would leave a light band. The blurred fill is scaled 1.2 from its
+   middle: its foot lies past the hero's by a twelfth of its height. */
 .ttl__hero::before,
-.ttl__hero::after,
 .ttl__hero > :is(.ttl__hero-skel, .ttl__art) {
   -webkit-mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot));
   mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot));
@@ -264,13 +265,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 /* The shade rises with the text, whatever height it takes, and runs the hero's full width: under
-   the scrim, a picture lighter than the glass below still leaves the words 4.5:1. */
+   the scrim, a picture lighter than the glass below still leaves the words 4.5:1. At the hero's
+   foot the glass's own tone rises over the picture and every shade on it, so they fade as one. */
 .ttl__head::before {
   content: "";
   position: absolute;
   z-index: -1;
   inset: -72px -100vw -12px;
-  background: linear-gradient(0deg, transparent, var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent);
+  background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent);
   pointer-events: none;
 }
 .ttl__kind { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); min-height: 1em; }
@@ -1181,7 +1183,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 @media (max-width: 639.98px) {
   .ttl__head::before {
     inset-block: -40px -14px;
-    background: linear-gradient(0deg, transparent, var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 64px), color-mix(in srgb, var(--ttl-shade) 55%, transparent) calc(100% - 40px), color-mix(in srgb, var(--ttl-shade) 20%, transparent) calc(100% - 16px), transparent);
+    background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 64px), color-mix(in srgb, var(--ttl-shade) 55%, transparent) calc(100% - 40px), color-mix(in srgb, var(--ttl-shade) 20%, transparent) calc(100% - 16px), transparent);
   }
 }
 
