@@ -406,6 +406,7 @@ def _film(page: Any, action: Any) -> list[dict[str, Any]]:
     )
 
 
+@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
 @pytest.mark.parametrize("way", ["in", "kind", "back"])
 def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_closes(
@@ -444,6 +445,7 @@ _ROWS = """() => ({ busy: BUSY, rows: [...document.querySelectorAll('.space-stag
 }) })""".replace("BUSY", _BUSY)
 
 
+@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_a_kind_change_fades_the_old_rows_out_once_and_brings_the_new_in_once(
     browser: Any, watch_state: WatchApp, viewport: str
