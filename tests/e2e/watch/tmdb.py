@@ -1,11 +1,13 @@
 """TMDB as the made-up library would have it: each film and show, evicted ones too, with an
 overview, a poster, a cast and a director, and a show's seasons and their episodes. Search finds
-a title whose name holds the words typed; trending and discovery list nothing; a title it does not know is a 404, as TMDB answers."""
+a title whose name holds the words typed; trending, popular and discovery list the made-up
+titles; a title it does not know is a 404, as TMDB answers."""
 
 from __future__ import annotations
 
 import json
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 
@@ -166,6 +168,28 @@ def _season(t: _Title, n: int) -> dict[str, object]:
     }
 
 
+def _results(
+    keep: Callable[[_Title], bool], *, kind: str | None = None, media_type: bool = False
+) -> list[dict[str, object]]:
+    return [
+        {
+            "id": t.tmdb_id,
+            **({"media_type": k} if media_type else {}),
+            "title" if k == "movie" else "name": t.title,
+            "release_date" if k == "movie" else "first_air_date": f"{t.year}-03-01",
+            "poster_path": f"/poster-{k}-{t.tmdb_id}.jpg",
+            "overview": f"{t.title} follows a few people through one long, quiet season of change.",
+            "vote_average": 6.5,
+        }
+        for (k, _), t in _titles().items()
+        if (kind is None or k == kind) and keep(t)
+    ]
+
+
+def _page(found: list[dict[str, object]]) -> str:
+    return json.dumps({"results": found, "page": 1, "total_pages": 1, "total_results": len(found)})
+
+
 def answer(path: str, query: dict[str, list[str]]) -> tuple[int, str]:
     """TMDB's status and JSON body for *path* (under /3) and *query*."""
     parts = path.removeprefix("/3").strip("/").split("/")
@@ -189,21 +213,19 @@ def answer(path: str, query: dict[str, list[str]]) -> tuple[int, str]:
         return 200, json.dumps({"movie_results": [], "tv_results": found})
     if parts[:2] == ["search", "multi"]:
         words = " ".join(query.get("query", [""])).casefold().split()
-        found = [
-            {
-                "id": t.tmdb_id,
-                "media_type": kind,
-                "title" if kind == "movie" else "name": t.title,
-                "release_date" if kind == "movie" else "first_air_date": f"{t.year}-03-01",
-                "poster_path": f"/poster-{kind}-{t.tmdb_id}.jpg",
-                "vote_average": 6.5,
-            }
-            for (kind, _), t in titles.items()
-            if words and all(w in t.title.casefold() for w in words)
-        ]
-        return 200, json.dumps(
-            {"results": found, "page": 1, "total_pages": 1, "total_results": len(found)}
+        found = _results(
+            lambda t: bool(words) and all(w in t.title.casefold() for w in words), media_type=True
         )
+        return 200, _page(found)
+    # Rows the home page lists: a real TMDB list is never empty, and the app reads an empty one
+    # as TMDB being down.
+    if parts in (["trending", "all", "week"], ["movie", "popular"], ["tv", "popular"]) or (
+        parts[0] == "discover" and len(parts) == 2
+    ):
+        kind = parts[1] if parts[0] in ("discover", "trending") else parts[0]
+        kind = kind if kind in ("movie", "tv") else None
+        found = _results(lambda t: True, kind=kind, media_type=parts[0] == "trending")
+        return 200, _page(found)
     if parts[0] == "configuration":
         return 200, '{"images": {"secure_base_url": "https://image.tmdb.org/t/p/"}}'
     return 200, '{"results": [], "page": 1, "total_pages": 0, "total_results": 0}'
