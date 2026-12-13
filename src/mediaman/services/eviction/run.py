@@ -39,6 +39,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     fetch_gone_library_ids,
     forget_finished_evictions,
     schedule_eviction,
+    take_arr_freed,
     tracked_paths,
 )
 from mediaman.services.activity.sources import PlexActivity, PlexSession
@@ -400,6 +401,7 @@ class _Pass:
     sleep: Callable[[float], None]
     clients: dict[str, ArrClient | None]
     unusable_arrs: set[str]
+    disks: Sequence[LibraryDisk]
     clock: Callable[[], float] = time.monotonic
 
     def executor(self) -> DeletionExecutor:
@@ -447,7 +449,19 @@ class _Pass:
         guards = self.guards
         if guards is None:
             return None
-        return self.executor().execute(only=only, **guards._asdict())
+        result = self.executor().execute(only=only, **guards._asdict())
+        self.count_arr_freed()
+        return result
+
+    def count_arr_freed(self) -> None:
+        """Count to the day it was seen gone what Radarr/Sonarr took of an eviction; the
+        deletion pass that saw it, or startup recovery, credits it to the row alone."""
+        conn = self.conn
+        for path, seen, size in take_arr_freed(conn):
+            disk = disk_of_path(path, list(self.disks))
+            if disk is not None and size:
+                _count_evicted(conn, disk.disk_key, size, datetime.fromisoformat(seen))
+        conn.commit()
 
     def all_held(self, disk: LibraryDisk) -> bool:
         """Whether the deletion pass would hold every title of *disk*: Plex's libraries cannot be
@@ -497,21 +511,10 @@ class _Pass:
                     continue
             elif plays:
                 continue
-            arr_gone = {
-                path: mark[-1]
-                for path, mark in (deletion.arr_removal if deletion else {}).items()
-                if not os.path.lexists(path)
-            }
             result = self.execute({action_id})
             if result is None:
                 return
-            # What Radarr/Sonarr took after the pass that asked it is not in what this one freed.
-            after = fetch_deletion(conn, action_id)
-            freed = result["reclaimed_bytes"] + sum(
-                size
-                for path, size in arr_gone.items()
-                if after is None or path not in after.arr_removal
-            )
+            freed = result["reclaimed_bytes"]
             if freed and disk is not None:
                 _count_evicted(conn, disk.disk_key, freed, self.now)
                 conn.commit()
@@ -790,7 +793,8 @@ def _make_room(
         _count_evicted(conn, key, freed, run.now)
         conn.commit()
         if left is not None:
-            left = max(left - freed, 0)
+            # Read again: the pass may also have counted what Radarr/Sonarr took meanwhile.
+            left = left_today(conn, key, cfg, run.now)
         after = _risen(key, start, freed, since, run.sleep, run.clock)
         # The deletion pass writes the eviction's audit entry, so its id is found after it.
         for (audit_id,) in conn.execute(
@@ -1064,8 +1068,10 @@ def _one_pass(
         sleep,
         clients,
         _unusable_arrs(conn, secret_key, clients),
+        disks,
         clock,
     )
+    run.count_arr_freed()
     if cfg.mode == "on":
         run.finish_left_over(disks, report, playing)
 

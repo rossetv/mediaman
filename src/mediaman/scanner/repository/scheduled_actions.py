@@ -913,6 +913,45 @@ def forget_finished_evictions(conn: sqlite3.Connection) -> None:
     )
 
 
+# eviction_meta key of what Radarr/Sonarr took of an eviction, still to be counted to its day.
+_ARR_FREED_KEY = "arr_freed:"
+
+
+def note_arr_freed(conn: sqlite3.Connection, action_id: int, freed: Mapping[str, int]) -> None:
+    """Note the bytes of each file of an eviction a delete Radarr/Sonarr was asked for took,
+    with when they were seen gone, for the evictor to count to the day once.
+
+    Nothing is noted for a deletion the evictor did not line up. Does not commit.
+    """
+    if _evicted_for(conn, action_id) is None:
+        return
+    key = f"{_ARR_FREED_KEY}{action_id}"
+    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
+    noted = json.loads(row["value"]) if row else {}
+    seen = now_iso()
+    noted.update({path: [seen, size] for path, size in freed.items()})
+    conn.execute(
+        "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)", (key, json.dumps(noted))
+    )
+
+
+def take_arr_freed(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
+    """Return each noted file Radarr/Sonarr took of an eviction, as (path, seen gone at, bytes),
+    and forget them. Does not commit."""
+    rows = conn.execute(
+        "SELECT key, value FROM eviction_meta WHERE key LIKE ?", (f"{_ARR_FREED_KEY}%",)
+    ).fetchall()
+    conn.execute("DELETE FROM eviction_meta WHERE key LIKE ?", (f"{_ARR_FREED_KEY}%",))
+    taken: list[tuple[str, str, int]] = []
+    for row in rows:
+        try:
+            noted = json.loads(row["value"])
+            taken.extend((str(path), str(seen), int(size)) for path, (seen, size) in noted.items())
+        except (ValueError, TypeError, AttributeError):
+            logger.warning("eviction: a malformed note of freed bytes is dropped: %s", row["key"])
+    return taken
+
+
 def _evicted_for(conn: sqlite3.Connection, action_id: int) -> str | None:
     row = conn.execute(
         "SELECT value FROM eviction_meta WHERE key = ?", (f"{_EVICTION_KEY}{action_id}",)

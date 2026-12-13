@@ -76,6 +76,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     is_fully_removed,
     is_latest_audit,
     mark_unanswered,
+    note_arr_freed,
     record_arr_delete_asked,
     record_removal_intent,
     record_removed_files,
@@ -298,8 +299,9 @@ def _gone_with_arr_delete(path: str, mark: list[int], allowed_roots: list[str]) 
 def _settle_arr(conn: sqlite3.Connection, row: DeletionRow, allowed_roots: list[str]) -> None:
     """Record as removed the files of *row* that a delete Radarr/Sonarr was asked for took.
 
-    Their bytes are credited as they were measured when it was asked, and the folders they
-    left bare go, as they would have had the files gone while the pass waited.
+    Their bytes are credited as they were measured when it was asked, and noted with the same
+    commit for the evictor to count to the day, and the folders they left bare go, as they would
+    have had the files gone while the pass waited.
     """
     try:
         gone = {
@@ -324,6 +326,7 @@ def _settle_arr(conn: sqlite3.Connection, row: DeletionRow, allowed_roots: list[
         intent=intent if any(intent.values()) else None,
         arr={path: mark for path, mark in row.arr_removal.items() if path not in gone},
     )
+    note_arr_freed(conn, row.id, gone)
     # Committed before the folder walk reads the disk, so a hung mount holds no write lock.
     conn.commit()
     logger.info("engine.delete.arr_gone id=%s files=%s", row.id, sorted(gone))
