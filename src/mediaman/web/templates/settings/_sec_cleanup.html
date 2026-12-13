@@ -12,7 +12,7 @@
 {# What the first and last rows say with and without Radarr or Sonarr; overview.js swaps them as those are entered. #}
 {% set mode_sub = {
   'arr': "On: titles are evicted when a disk needs room. Trial run: shows what would be evicted, and evicts nothing. Off: nothing is evicted, and a download waits when its disk is full.",
-  'noarr': "Radarr and Sonarr are not set up, so an evicted title could not be downloaded again. You can still turn it on.",
+  'noarr': "Off to start with: there is no Radarr or Sonarr set up, so an evicted title could not be downloaded again. You can still turn it on.",
 } %}
 {% set recoverable_sub = {
   'arr': "Before a title is evicted, mediaman asks Radarr or Sonarr whether a copy can still be found. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers.",

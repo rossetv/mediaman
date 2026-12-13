@@ -814,7 +814,8 @@
     var from = e.target.closest('[data-space-open]');
     var all = e.target.closest('.space-all');
     if (all) seeAll(all, e);
-    else if (from) openPanel(from.getAttribute('data-space-open'), from, !e.detail);
+    // The meter opens the panel on the tab it was last left on; a link to a tab opens that one.
+    else if (from) openPanel(from.classList.contains('space-meter') ? tab : from.getAttribute('data-space-open'), from, !e.detail);
     else if (isOpen && e.target.closest('[data-space-close]')) closePanel();
   });
 

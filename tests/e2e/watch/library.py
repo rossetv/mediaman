@@ -146,22 +146,39 @@ class Eviction:
     season: int | None = None
     #: False for an eviction from before the evictor recorded the room it kept free
     keep_free_recorded: bool = True
+    #: When someone last watched it
+    watched: str = "2024-12-03T20:00:00"
 
 
 EVICTIONS = [
-    Eviction("Windward", 20.5, "2026-12-12T04:40:00", f"keep_free:{MOVIES_DISK}"),
-    Eviction("The Lantern Keepers", 14.2, "2026-12-11T03:10:00", "for:Quiet Engines"),
-    Eviction("Sundial", 8.6, "2026-12-11T03:10:30", "for:Quiet Engines"),
+    Eviction(
+        "Windward",
+        20.5,
+        "2026-12-12T04:40:00",
+        f"keep_free:{MOVIES_DISK}",
+        watched="2024-11-20T20:00:00",
+    ),
+    Eviction("The Lantern Keepers", 14.2, "2026-12-11T03:10:30", "for:Quiet Engines"),
+    Eviction(
+        "Sundial", 8.6, "2026-12-11T03:10:00", "for:Quiet Engines", watched="2025-06-10T20:00:00"
+    ),
     Eviction(
         "Season 2",
         29.3,
-        "2026-12-09T09:49:00",
+        "2026-12-09T09:49:20",
         "for:Brightwater · Season 1",
         "Cobblestone Kings",
         2,
+        watched="2025-04-12T20:00:00",
     ),
     Eviction(
-        "Season 2", 9, "2026-12-09T09:49:20", "for:Brightwater · Season 1", "The Long Coast", 2
+        "Season 2",
+        9,
+        "2026-12-09T09:49:00",
+        "for:Brightwater · Season 1",
+        "The Long Coast",
+        2,
+        watched="2025-10-10T20:00:00",
     ),
     Eviction("Copper Lane", 25, "2026-12-09T05:00:00", f"keep_free:{MOVIES_DISK}"),
     Eviction("Tallow Hill", 17.1, "2026-12-08T06:12:00", f"keep_free:{MOVIES_DISK}"),
