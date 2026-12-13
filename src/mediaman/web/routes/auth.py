@@ -76,6 +76,11 @@ _success_limiter = RateLimiter(max_attempts=60, window_seconds=_LOGIN_RATE_WINDO
 # username from polluting the history page.
 _AUDIT_USERNAME_LIMIT = _MAX_USERNAME_LEN
 
+#: Why the history says a sign-in failed: the password was read and was wrong, or the name's
+#: attempts were slowed and this one was refused before its password was read.
+_WRONG_PASSWORD = "bad_credentials"
+_SLOWED = "slowed_password_not_read"
+
 
 def _ua_hash(user_agent: str) -> str:
     """Return a stable 16-hex SHA-256 prefix of user_agent, so the audit log can correlate
@@ -143,8 +148,11 @@ def _handle_failed_login(
     remember: bool,
     client_ip: str,
     request: Request,
+    reason: str,
 ) -> Response:
-    """Audit a failed credential check under *username* and re-render the form with *typed*.
+    """Audit a sign-in refused for *reason* under *username* and re-render the form with *typed*.
+
+    The page is the same whatever the reason; only the history tells them apart.
 
     username is the account's own name when one matched, the typed text otherwise, so it is
     attacker-controlled here: sanitise it before it reaches the log message, the audit actor
@@ -152,13 +160,13 @@ def _handle_failed_login(
     forging, ANSI escapes) and huge strings cannot land in every audit row.
     """
     safe_username = _sanitise_log_field(username, limit=_AUDIT_USERNAME_LIMIT)
-    logger.info("auth.login_failed user=%s ip=%s", safe_username, client_ip)
+    logger.info("auth.login_failed user=%s ip=%s reason=%s", safe_username, client_ip, reason)
     security_event(
         conn,
         event="login.failed",
         actor=safe_username,
         ip=client_ip,
-        detail={"reason": "bad_credentials"},
+        detail={"reason": reason},
     )
     templates = cast(Jinja2Templates, request.app.state.templates)
     return templates.TemplateResponse(
@@ -239,9 +247,18 @@ def login_submit(
     # A box posted from a page left open before Keep me signed in was turned off counts for nothing.
     remember = remember and keep_signed_in(conn) != "off"
     device = known_device(request, conn, username)
-    if not authenticate(conn, username, password, client_ip=client_ip, device=device):
+    slowed: list[bool] = []
+    if not authenticate(
+        conn,
+        username,
+        password,
+        client_ip=client_ip,
+        device=device,
+        on_slowed=lambda: slowed.append(True),
+    ):
         _success_limiter.release(client_ip, success)
-        return _handle_failed_login(conn, username, typed, remember, client_ip, request)
+        reason = _SLOWED if slowed else _WRONG_PASSWORD
+        return _handle_failed_login(conn, username, typed, remember, client_ip, request, reason)
     _limiter.release(client_ip, attempt)
 
     user_agent = request.headers.get("user-agent", "")

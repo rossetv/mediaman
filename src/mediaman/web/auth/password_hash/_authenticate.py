@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from contextlib import ExitStack
 
 import bcrypt
@@ -33,12 +34,13 @@ def _short_circuit_authenticate(
     username: str,
     client_ip: str,
     device: str | None,
+    on_slowed: Callable[[], None] | None,
 ) -> bool | None:
     """Return a definite answer for the no-bcrypt fast paths.
 
     Returns ``False`` when the request is rejected without bcrypt
     (empty username, the username is locked from *client_ip*, or its attempts are slowed and
-    this one must wait). Returns ``None`` when the
+    this one must wait, which *on_slowed* is then told). Returns ``None`` when the
     caller must continue with the bcrypt verification path.
 
     The locked branch bumps `record_failure` so the escalation thresholds
@@ -93,6 +95,8 @@ def _short_circuit_authenticate(
             _sanitise_log_field(username),
             client_ip,
         )
+        if on_slowed is not None:
+            on_slowed()
         return False
 
     return None
@@ -158,6 +162,7 @@ def authenticate(
     *,
     client_ip: str,
     device: str | None = None,
+    on_slowed: Callable[[], None] | None = None,
 ) -> bool:
     """Verify username/password credentials for a login from *client_ip*.
 
@@ -191,6 +196,9 @@ def authenticate(
     * Username slowed and this attempt not let through — saving the
       bcrypt round is half the point of slowing. The count is kept by
       the typed name, so a name with no account is refused the same way.
+      *on_slowed* is called for it, and for no other refusal: the caller
+      answers as for a wrong password, but the password was never read
+      and its own record should not say it was wrong.
 
     The "constant-time" property is preserved across the *meaningful*
     branches: an attacker sending a real username gets the same
@@ -213,7 +221,7 @@ def authenticate(
             # One cookie sent from many addresses at once: each must see the browser's lock
             # as the one before left it. Always taken second, so the two cannot deadlock.
             turns.enter_context(one_attempt_at_a_time(login_device_key(username, device)))
-        short_circuit = _short_circuit_authenticate(conn, username, client_ip, device)
+        short_circuit = _short_circuit_authenticate(conn, username, client_ip, device, on_slowed)
         if short_circuit is not None:
             return short_circuit
         return _verify_credentials_against_db(conn, username, password, client_ip, device)
