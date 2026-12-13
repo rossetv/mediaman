@@ -1,6 +1,6 @@
 """TMDB as the made-up library would have it: each film and show, evicted ones too, with an
-overview, a poster, a cast and a director, and a show's seasons and their episodes. Search,
-trending and discovery list nothing; a title it does not know is a 404, as TMDB answers."""
+overview, a poster, a cast and a director, and a show's seasons and their episodes. Search finds
+a title whose name holds the words typed; trending and discovery list nothing; a title it does not know is a 404, as TMDB answers."""
 
 from __future__ import annotations
 
@@ -177,6 +177,23 @@ def answer(path: str, query: dict[str, list[str]]) -> tuple[int, str]:
             if kind == "tv" and str(t.tvdb_id) == parts[1]
         ]
         return 200, json.dumps({"movie_results": [], "tv_results": found})
+    if parts[:2] == ["search", "multi"]:
+        words = " ".join(query.get("query", [""])).casefold().split()
+        found = [
+            {
+                "id": t.tmdb_id,
+                "media_type": kind,
+                "title" if kind == "movie" else "name": t.title,
+                "release_date" if kind == "movie" else "first_air_date": f"{t.year}-03-01",
+                "poster_path": f"/poster-{kind}-{t.tmdb_id}.jpg",
+                "vote_average": 6.5,
+            }
+            for (kind, _), t in titles.items()
+            if words and all(w in t.title.casefold() for w in words)
+        ]
+        return 200, json.dumps(
+            {"results": found, "page": 1, "total_pages": 1, "total_results": len(found)}
+        )
     if parts[0] == "configuration":
         return 200, '{"images": {"secure_base_url": "https://image.tmdb.org/t/p/"}}'
     return 200, '{"results": [], "page": 1, "total_pages": 0, "total_results": 0}'

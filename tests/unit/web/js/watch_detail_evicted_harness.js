@@ -72,7 +72,7 @@ const scenarios = {
   // An admin sees what the eviction was, and from Ready that it is on disk again.
   async adminFacts() {
     let reply = film('evicted', null);
-    const facts = { size: '14.2 GB', size_bytes: 1, added: null, last_watched: '2026-11-03T20:00:00+00:00', deletion: null, deletions: [],
+    const facts = { size: '14.2 GB', size_bytes: 1, added: null, last_watched: '2026-11-03T20:00:00+00:00', last_watched_by_you: true, last_watched_place: 2460, deletion: null, deletions: [],
       keep: null, cleanup: null, evicted: { at: '2026-11-23T03:10:00+00:00', for: 'To make room for Quiet Engines' },
       actions: { keep_wrapper: null, delete: null } };
     const p = load({ admin: true, adminApi: {}, clock: true, routes: {

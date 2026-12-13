@@ -452,12 +452,19 @@ def _is_of(title: lib.LibraryTitle, type_: str, seen: set[str]) -> bool:
 def _filtered(
     library: Library, type_: str, sort: lib.TitleOrder | None = None
 ) -> list[lib.LibraryTitle]:
-    """The titles of the filter *type_*; in the order Next to go, only those in the line."""
+    """The titles of the filter *type_*; in the order Next to go, only those in the line, which
+    the Kept filter is not bound by: kept titles are never in it."""
+    in_line = sort == "next" and type_ != "kept"
     return [
         t
         for t in library.titles
-        if _is_of(t, type_, library.seen) and (sort != "next" or t.untouched_at is not None)
+        if _is_of(t, type_, library.seen) and (not in_line or t.untouched_at is not None)
     ]
+
+
+def _big(n: int) -> str:
+    """*n* bytes as the totals here say them: a terabyte or more to two places, as the meter does."""
+    return f"{n / (1 << 40):.2f} TB" if n >= 1 << 40 else format_bytes(n)
 
 
 def _fact(library: Library, titles: Sequence[lib.LibraryTitle], type_: str, sort: str) -> str:
@@ -465,10 +472,10 @@ def _fact(library: Library, titles: Sequence[lib.LibraryTitle], type_: str, sort
         return _FACTS[type_]
     if sort == "next":
         return _FACTS["next"]
-    said = [f"{format_bytes(sum(t.size_bytes for t in titles))} on disk"]
+    said = [f"{_big(sum(t.size_bytes for t in titles))} of titles on disk"]
     freed = sum(library.reclaimable.get(t.key, 0) for t in titles)
     if freed:
-        said.append(f"{format_bytes(freed)} of it reclaimable")
+        said.append(f"{_big(freed)} of it reclaimable")
     return " · ".join(said)
 
 

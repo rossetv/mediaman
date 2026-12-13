@@ -2382,6 +2382,8 @@ def test_an_admin_sees_what_an_evicted_film_was_evicted_for() -> None:
     assert facts[facts.index("Evicted") + 1].startswith("Yesterday")
     assert "room for Quiet Engines" in facts
     assert "Cleanup" not in facts
+    # How long ago, and where the admin left it, rather than a date.
+    assert facts[facts.index("Last watched") + 1].endswith("ago" + "by you, 41 minutes in")
     assert "/api/watch/admin/title/tmdb-movie-6001" in out["gets"]
 
 
@@ -2427,7 +2429,7 @@ def test_evicted_seasons_are_marked_and_brought_back_from_the_picker() -> None:
         ["2", "Evicted", True],
         ["3", "Evicted", True],
     ]
-    assert out["picked"] == {"go": "Download again", "white": True}
+    assert out["picked"] == {"go": "Download 1 season", "white": True}
     # Queued at once on the press, on the button and then on the season's chip.
     assert out["pressed"] == {"go": "Queued", "queued": True}
     assert (out["after"]["go"], out["after"]["chip"], out["after"]["posted"]) == (

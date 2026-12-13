@@ -153,12 +153,25 @@ def test_the_line_under_a_poster_says_what_the_order_goes_by(titled, cards):
 
 
 def test_the_bar_says_the_disk_and_how_much_of_it_is_reclaimable(titled, read, monkeypatch):
-    assert read("type=movies")["fact"] == "15.8 GB on disk"
+    assert read("type=movies")["fact"] == "15.8 GB of titles on disk"
     monkeypatch.setattr(
         all_titles, "_line", lambda _conn: ({"id:103": NOW.isoformat()}, {"id:103": 1024**3})
     )
-    assert read("type=movies")["fact"] == "15.8 GB on disk · 1.0 GB of it reclaimable"
+    assert read("type=movies")["fact"] == "15.8 GB of titles on disk · 1.0 GB of it reclaimable"
     assert "never evicted" in read("type=kept")["fact"]
+
+
+def test_a_total_of_a_terabyte_or_more_reads_to_two_places():
+    assert all_titles._big(int(1.456 * 1024**4)) == "1.46 TB"
+    assert all_titles._big(24 * 1024**3) == "24.0 GB"
+
+
+def test_kept_titles_are_listed_in_next_to_go_order_though_none_is_in_the_line(
+    titled, read, monkeypatch
+):
+    monkeypatch.setattr(all_titles, "_line", lambda _conn: ({}, {}))
+
+    assert _names(read("type=kept&sort=next")["items"]) == ["Brightwater"]
 
 
 def test_stale_and_the_leaving_order_are_gone(titled, client):
@@ -216,7 +229,7 @@ def test_a_show_is_the_size_of_all_its_seasons(part_stale, read):
 
     (harrow,) = [c for c in read("type=tv")["items"] if c["title"] == "Harrow"]
     assert (harrow["admin"]["seasons"], harrow["admin"]["delete"]) == (3, {"show_rk": "700"})
-    assert read()["fact"].startswith("28.0 GB on disk")
+    assert read()["fact"].startswith("28.0 GB of titles on disk")
     assert sizes("type=tv&sort=size") == [("Harrow", "21.0 GB")]
 
 
@@ -463,7 +476,7 @@ def test_a_film_evicted_before_the_next_scan_is_no_longer_on_disk(titled, read, 
         before["counts"]["movies"] - 1,
         before["counts"][""] - 1,
     )
-    assert after["fact"].startswith("11.2 GB on disk")
+    assert after["fact"].startswith("11.2 GB of titles on disk")
     assert library_query.count_titles(conn)["movies"] == 3
     movies = viewer.get("/api/watch/library/movies/row").json()["items"]
     assert "The Amber Garden" not in _names(movies)

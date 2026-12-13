@@ -1769,14 +1769,28 @@ def _cleanup(
     return {"label": "Reclaimable", "sub": "only if its disk needs room"}
 
 
-def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted) -> dict[str, Any]:
-    """An evicted film's facts, from its eviction: no scan holds it now."""
+def _last_watched_by(conn: sqlite3.Connection, film_key: str, username: str) -> dict[str, Any]:
+    """When the film was last watched, and where, when *username* was the one."""
+    last = lib.last_watch_of(conn, film_key)
+    by_you = bool(last and last[1] == username)
+    place = kept_place(conn, username, film_key) if by_you else None
+    return {
+        "last_watched": last[0] if last else None,
+        "last_watched_by_you": by_you,
+        "last_watched_place": None if place is None else int(place),
+    }
+
+
+def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted, username: str) -> dict[str, Any]:
+    """An evicted film's facts, from its eviction: no scan holds it now. When it was last
+    watched says whether *username* did, and where they left it."""
     keep_free = read_eviction_config(conn).keep_free_gb
+    last_watched = _last_watched_by(conn, e.media_key, username)
     return {
         "size": format_bytes(e.size_bytes) if e.size_bytes else None,
         "size_bytes": e.size_bytes,
         "added": lib.item_added_at(conn, e.media_key),
-        "last_watched": lib.last_watched_of(conn, e.media_key),
+        **last_watched,
         "deletion": None,
         "deletions": [],
         "keep": None,
@@ -1818,14 +1832,14 @@ def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> 
     libraries = lib.scanned_library_ids(conn)
     if ref.startswith("tmdb-movie-"):
         gone = _evicted_film(conn, libraries, int(ref.removeprefix("tmdb-movie-")))
-        return respond_ok(_evicted_facts(conn, gone)) if gone else not_found()
+        return respond_ok(_evicted_facts(conn, gone, admin)) if gone else not_found()
     if not ref.startswith(("movie-", "show-")):
         return not_found()
     kind, _, key = ref.partition("-")
     if kind == "movie" and (
         gone := _evicted_film(conn, libraries, lib.film_tmdb_id(conn, key), key)
     ):
-        return respond_ok(_evicted_facts(conn, gone))
+        return respond_ok(_evicted_facts(conn, gone, admin))
     now = now_utc()
     # Read before what the page shows, so a keep made between the two is never taken for the one shown.
     read = fetch_keep(conn, key) if kind == "movie" else None
@@ -1846,7 +1860,11 @@ def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> 
             "size": format_bytes(facts.size_bytes),
             "size_bytes": facts.size_bytes,
             "added": facts.added_at,
-            "last_watched": facts.last_watched_at,
+            **(
+                _last_watched_by(conn, key, admin)
+                if kind == "movie" and facts.last_watched_at
+                else {"last_watched": facts.last_watched_at}
+            ),
             # Nothing is deleted on a date any more.
             "deletion": None,
             "deletions": [],
