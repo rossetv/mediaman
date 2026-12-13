@@ -211,14 +211,18 @@ def test_the_other_chips_on_the_sheet_take_the_floor_too() -> None:
 
 
 @pytest.mark.parametrize(
-    ("piece", "media"),
-    [(".ttl__bar::before", None), (".ttl__sheet::before", WIDE)],
+    ("piece", "media", "tint"),
+    [
+        # The bar's content scrolls under it: wholly opaque, so not even a white pill shows.
+        (".ttl__bar::before", None, "var(--g-opaque)"),
+        (".ttl__sheet::before", WIDE, "var(--g-solid)"),
+    ],
 )
 def test_what_lies_on_the_sheet_s_glass_is_its_tint_solid_never_a_second_glass(
-    piece: str, media: str | None
+    piece: str, media: str | None, tint: str
 ) -> None:
     drawn = style(piece, DETAIL, media)
-    assert drawn["background"] == "var(--g-solid)"
+    assert drawn["background"] == tint
     assert "backdrop-filter" not in drawn
 
 

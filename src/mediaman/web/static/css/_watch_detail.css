@@ -110,7 +110,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: var(--g-solid); /* on the sheet's glass: no second layer of it */
+  background: var(--g-opaque); /* on the sheet's glass: no second layer of it, and nothing under it shows */
   opacity: 0;
   transition: opacity var(--dur) var(--ease-out);
 }
@@ -486,6 +486,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   /* The mark beside the button before it, as Play on a TV is beside Play; beside both, after them. */
   .ttl__actions > :has(+ .mk-title):not(.ttl__play-on) { flex-basis: calc(100% - 54px); }
   .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden]) + .mk-title) { flex-basis: calc(100% - 108px); }
+  /* Beside Play while Play on a TV waits to know of a TV, so the row does not fold up when it does. */
+  .ttl__actions > :first-child:has(+ .ttl__play-on[hidden] + .mk-title) { flex-basis: calc(100% - 54px); }
 }
 
 /* The title's mark: round, by Play on a TV, with the same glass; watched, a soft blue with a check
@@ -708,6 +710,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-pick__out > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
 /* In its place at once, the room it takes opening below as it comes: never a blank line meanwhile. */
 .ttl__under > .fade-in { animation-duration: var(--dur-fast); }
+/* A line that opens room waits for what is below to move out of its way (watch/detail.js). */
+.ttl__under > .fade-in.is-after-room { animation-delay: var(--dur-fast); animation-fill-mode: backwards; }
 .season-pick__out > p,
 .ttl__under > .ttl__error { scroll-margin: 80px 0 16px; }
 .season-pick__summary strong { color: var(--t1); font-weight: 500; }
@@ -1006,14 +1010,18 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__season.is-gone { position: absolute; inset-inline: -12px; bottom: 0; overflow: hidden; padding-inline: 12px; pointer-events: none; }
 .ttl__seasonsec { position: relative; }
 @keyframes ttl-ep-in { from { opacity: 0; transform: translateY(8px); } }
-.ttl__season.is-arriving > .ttl__season-about { animation: fade-in var(--dur) var(--ease-out) backwards; }
-.ttl__season.is-arriving .watch-eprow:nth-child(-n+7) { animation: ttl-ep-in var(--dur-slow) var(--ease-out) backwards; }
-.ttl__season.is-arriving .watch-eprow:nth-child(2) { animation-delay: 25ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(3) { animation-delay: 50ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(4) { animation-delay: 75ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(5) { animation-delay: 100ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(6) { animation-delay: 125ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(7) { animation-delay: 150ms; }
+/* A season that takes another's place comes once that one has gone (--ttl-after, watch/detail.js),
+   so the two lists are never seen over each other. */
+@keyframes ttl-unseen { from { visibility: hidden; } }
+.ttl__season.is-arriving { animation: ttl-unseen 0s var(--ttl-after, 0s) backwards; }
+.ttl__season.is-arriving > .ttl__season-about { animation: fade-in var(--dur) var(--ease-out) var(--ttl-after, 0s) backwards; }
+.ttl__season.is-arriving .watch-eprow:nth-child(-n+7) { animation: ttl-ep-in var(--dur-slow) var(--ease-out) var(--ttl-after, 0s) backwards; }
+.ttl__season.is-arriving .watch-eprow:nth-child(2) { animation-delay: calc(var(--ttl-after, 0s) + 25ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(3) { animation-delay: calc(var(--ttl-after, 0s) + 50ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(4) { animation-delay: calc(var(--ttl-after, 0s) + 75ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(5) { animation-delay: calc(var(--ttl-after, 0s) + 100ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(6) { animation-delay: calc(var(--ttl-after, 0s) + 125ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(7) { animation-delay: calc(var(--ttl-after, 0s) + 150ms); }
 /* Rows still to come, in place of the season's, but only when the wait is long enough to notice. */
 .ttl__season.is-waiting > :not(.ttl__season-wait) { opacity: 0; transition: opacity var(--dur) var(--ease-out) .3s; }
 .ttl__season-wait { position: absolute; overflow: hidden; animation: fade-in var(--dur) var(--ease-out) .3s backwards; pointer-events: none; }
