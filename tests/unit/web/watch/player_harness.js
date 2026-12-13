@@ -5503,6 +5503,13 @@ const scenarios = {
     return { start: start, unmuted: unmuted, unmutedFill: unmutedFill, muted: Object.assign({}, p.storage), mutedFill: fill(), startText: startText, unmutedText: unmutedText, mutedText: text() };
   },
 
+  /* What hls.js is started with: its worker and how much played video it keeps. */
+  async hls_config(p) {
+    await streamPlays(p, 100);
+    const cfg = p.hlsList[p.hlsList.length - 1].config;
+    return { worker: cfg.enableWorker, path: cfg.workerPath, named: p.root.getAttribute('data-hls-worker'), backBuffer: cfg.backBufferLength };
+  },
+
   /* The clock and the bar when the file is shorter than the length Plex gave (3000 s). */
   async ended_clock(p) {
     await streamPlays(p, 100);
