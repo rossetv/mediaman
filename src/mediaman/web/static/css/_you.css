@@ -4,6 +4,8 @@
   --you-narrow: 440px;
   --you-wide: 880px;
   --you-wider: 1100px;
+  /* Its right edge is the top bar's, so the pane stands under the profile button it opened from. */
+  --you-room: calc(var(--pad) + 12px + env(safe-area-inset-left, 0px));
   /* The top is thicker, so the bar's lit button behind it does not show through as a smear. */
   --you-glass: linear-gradient(to bottom, var(--g-thick), transparent 96px), var(--g-regular);
   position: fixed;
@@ -40,9 +42,9 @@
   position: absolute;
   z-index: 0;
   top: max(12px, env(safe-area-inset-top, 0px));
-  right: calc(12px + env(safe-area-inset-right, 0px));
+  right: var(--pad);
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  width: min(var(--you-w), calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  width: min(var(--you-w), calc(100% - var(--you-room)));
   display: flex;
   flex-direction: column;
   /* Where its glass's edge is drawn, so what it holds sits inside that edge, the same on each side. */
@@ -193,7 +195,7 @@
   right: 0;
   bottom: 0;
   left: auto;
-  width: calc(min(var(--view-w), 100cqw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) - 2px);
+  width: calc(min(var(--view-w), 100cqw - var(--you-room)) - 2px);
   display: flex;
   flex-direction: column;
   padding: 4px 20px calc(24px + env(safe-area-inset-bottom, 0px));
