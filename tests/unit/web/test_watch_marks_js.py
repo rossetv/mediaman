@@ -523,8 +523,7 @@ def test_a_reader_is_told_that_the_level_given_is_taken_back_by_a_press() -> Non
 def test_a_badge_that_comes_late_stands_where_css_looks_for_it() -> None:
     assert _run("badgeOrder") == [
         ["state", "watched"],
-        ["leaving", "watched"],
-        ["leaving", "state", "watched"],
+        ["evicted", "watched"],
         ["new", "watched"],
         ["watched", "unwatched"],
     ]

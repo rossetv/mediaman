@@ -51,7 +51,7 @@ Object.defineProperty(Node.prototype, 'firstElementChild', { get() { return this
 Object.defineProperty(Node.prototype, 'id', { get() { return this.attrs.id || ''; }, set(v) { this.attrs.id = v; } });
 
 function posterCard(doc, n, extra = {}) {
-  return build(doc, ['article', { class: 'watch-card' },
+  return build(doc, ['article', { class: 'watch-card', ...(extra.key ? { 'data-key': extra.key } : {}) },
     ['a', { class: 'watch-card__link', href: '/watch/movie/' + n, 'data-title-ref': 'movie-' + n },
       ['span', { class: 'watch-card__poster' }, ['img', { ...(extra.far ? { 'data-far-src': '/p/' + n } : { src: '/p/' + n }), loading: 'lazy' }],
         ['span', { class: 'watch-card__title' }, 'Film ' + n]], ['span', { class: 'watch-card__sub' }, 'Movie']]]);
@@ -209,6 +209,17 @@ const scenarios = {
     give({ cards: [77].map(p.make), next: 'p1' });
     await settle();
     return { nums: p.nums(), sameNode: p.list.cards()[0] === kept, tail: p.tail(), skels: p.skels() };
+  },
+
+  // A title both held and evicted: each filter gets its own card, in both directions.
+  async evictedIsNotTheHeldTitle() {
+    const p = lone({ cards: [1, 2] });
+    const held = p.list.cards()[0];
+    p.list.set({ cards: [p.doc && p.card(1)].map(() => posterCard(p.doc, 1, { key: 'evicted:evicted-1' })), next: null, total: 1 });
+    const evicted = p.list.cards()[0];
+    p.list.set({ cards: [posterCard(p.doc, 1), posterCard(p.doc, 2)], next: null, total: 2 });
+    const back = p.list.cards()[0];
+    return { evictedIsNew: evicted !== held, backIsNew: back !== evicted, key: evicted.getAttribute('data-key'), backKey: back.getAttribute('data-key') };
   },
 
   async otherContentsTravel() {

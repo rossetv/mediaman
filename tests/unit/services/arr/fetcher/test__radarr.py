@@ -79,6 +79,12 @@ class TestFetchRadarrQueueItems:
         assert cards[0]["title"] == "Dune"
         assert cards[0]["kind"] == "movie"
 
+    def test_the_films_folder_in_radarr_is_on_its_card(self):
+        item = _queue_item("Dune")
+        item["movie"]["path"] = "/media/movies/Dune (2021)"
+        card = fetch_radarr_queue(_client(queue=[item]))[0]
+        assert card["title_folder"] == "/media/movies/Dune (2021)"
+
     def test_progress_calculated_correctly(self):
         """50% downloaded → progress == 50."""
         client = _client(queue=[_queue_item(size=1_000, sizeleft=500)])

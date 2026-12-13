@@ -24,18 +24,6 @@ def test_a_refused_lookup_says_there_are_too_many_not_that_something_broke() -> 
     assert out["retry"] is True
 
 
-def test_keep_turns_into_a_link_and_back_as_the_window_changes_size() -> None:
-    out = _run("keepFollowsSize")
-    assert (out["wide"], out["narrow"], out["wideAgain"]) == (False, True, False)
-    assert (
-        out["words"]
-        == out["wordsAgain"].replace(
-            "Keep it to stop the deletion.", "Keep it to stop the deletion"
-        )
-        + "."
-    )
-
-
 def test_no_download_is_offered_until_the_arr_has_answered_and_it_is_asked_again_till_then() -> (
     None
 ):

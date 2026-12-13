@@ -110,14 +110,10 @@ class _Library:
         getattr(engine, run)()
 
     def sync(self, *keys):
-        # As the app builds a sync's engine, whatever the person's own dry-run setting.
-        self._run("sync_library", keys, dry_run=True)
+        self._run("sync_library", keys)
 
     def scan(self, *keys, **options):
         self._run("run_scan", keys, **options)
-
-    def delete(self):
-        self._run("execute_deletions", ())
 
 
 @pytest.fixture
@@ -182,11 +178,6 @@ def _actions(conn, media_id):
             "SELECT action FROM scheduled_actions WHERE media_item_id = ? ORDER BY id", (media_id,)
         )
     ]
-
-
-def _dry_run(conn):
-    conn.execute("INSERT INTO settings (key, value, updated_at) VALUES ('dry_run', 'true', '2026')")
-    conn.commit()
 
 
 def _strand(conn, beside_lib):
@@ -351,7 +342,7 @@ class TestKeyBesideAKeptOne:
             ({}, {"show_title": "Another"}),
         ],
     )
-    def test_is_scheduled_and_given_no_keep_when_it_is_another_title_there(
+    def test_is_not_scheduled_and_given_no_keep_when_it_is_another_title_there(
         self, conn, freezer, beside_lib, old, new
     ):
         beside_lib.ids = {"old": old, "new": new}
@@ -361,12 +352,12 @@ class TestKeyBesideAKeptOne:
         _keep(conn, "old")
 
         beside_lib.scan("old", "new")
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
         freezer.tick(60)
         beside_lib.scan("new")
         beside_lib.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("beside_lib", ["season"], indirect=True)
     def test_is_kept_with_it_when_it_has_the_same_tvdb_id(self, conn, freezer, beside_lib):
@@ -383,19 +374,21 @@ class TestKeyBesideAKeptOne:
 
         assert _actions(conn, "new") == ["protected_forever"]
 
-    def test_is_scheduled_and_given_no_keep_when_it_is_elsewhere(self, conn, freezer, beside_lib):
+    def test_is_not_scheduled_and_given_no_keep_when_it_is_elsewhere(
+        self, conn, freezer, beside_lib
+    ):
         beside_lib.places = {"new": "Another"}
         beside_lib.sync("old")
         _keep(conn, "old")
 
         beside_lib.scan("old", "new")
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
         freezer.tick(60)
         beside_lib.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
-    def test_is_scheduled_once_the_keep_ends(self, conn, freezer, beside_lib):
+    def test_is_not_scheduled_once_the_keep_ends(self, conn, freezer, beside_lib):
         beside_lib.sync("old")
         _keep(conn, "old", action="snoozed", days=9)
         beside_lib.scan("old", "new")
@@ -404,7 +397,7 @@ class TestKeyBesideAKeptOne:
         freezer.tick(timedelta(days=10))
         beside_lib.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
 
 class TestKeepGivenAsTheOldKeyGoes:
@@ -446,7 +439,7 @@ class TestKeepGivenAsTheOldKeyGoes:
         beside_lib.scan("new")
         beside_lib.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     def test_one_removed_from_the_new_key_is_not_given_to_the_next(
         self, conn, freezer, beside_lib, monkeypatch
@@ -612,7 +605,7 @@ class TestFilmReplacedByAnotherFile:
         assert _until(conn, "new") == [(_NOW + timedelta(days=9)).isoformat()]
         freezer.tick(timedelta(days=10))
         two_files.scan("new")
-        assert "scheduled_deletion" in _actions(conn, "new")
+        assert "scheduled_deletion" not in _actions(conn, "new")
 
     def test_a_keep_that_ended_meanwhile_is_not_given(self, conn, freezer, two_files):
         two_files.sync("old")
@@ -624,17 +617,6 @@ class TestFilmReplacedByAnotherFile:
         two_files.sync("new")
 
         assert _actions(conn, "new") == []
-
-    def test_it_is_kept_in_a_dry_run_too(self, conn, freezer, two_files):
-        _dry_run(conn)
-        two_files.sync("old")
-        _keep(conn, "old")
-        freezer.tick(60)
-        two_files.sync()
-
-        two_files.scan("new", dry_run=True)
-
-        assert _actions(conn, "new") == ["protected_forever"]
 
     def test_it_is_kept_though_another_copy_went_with_the_kept_one(self, conn, freezer, two_files):
         two_files.sync("old", "new")
@@ -662,7 +644,7 @@ class TestFilmReplacedByAnotherFile:
         two_files.scan("new", "newer")
 
         assert _actions(conn, "newer") == ["protected_forever"]
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     def test_an_expired_keep_of_another_copy_does_not_stop_it(self, conn, freezer, two_files):
         two_files.sync("old", "new")
@@ -736,7 +718,7 @@ class TestFilmReplacedByAnotherFile:
         two_files.scan("new", "newer")
 
         assert _actions(conn, "new") == ["protected_forever"]
-        assert _actions(conn, "newer") == ["scheduled_deletion"]
+        assert _actions(conn, "newer") == []
 
     def test_a_film_plex_has_not_matched_again_is_not_given_its_last_match(
         self, conn, freezer, two_files
@@ -755,7 +737,7 @@ class TestFilmReplacedByAnotherFile:
         _keep(conn, "old")
         freezer.tick(60)
         two_files.scan("new")
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
         two_files.ids["new"] = matched
         freezer.tick(60)
@@ -773,13 +755,13 @@ class TestFilmReplacedByAnotherFile:
             freezer.tick(60)
             two_files.scan(*keys)
             if "new" in keys:
-                assert _actions(conn, "new") == ["scheduled_deletion"]
+                assert _actions(conn, "new") == []
 
         freezer.tick(60)
         two_files.scan("new")
         two_files.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     def test_the_old_path_is_kept_under_a_key_listed_later(self, conn, freezer, two_files):
         two_files.sync("old")
@@ -824,36 +806,12 @@ class TestOtherCopyOfAKeptFilm:
     @pytest.mark.parametrize("run", ["sync", "scan"])
     def test_does_not_stay_scheduled(self, conn, freezer, two_files, run):
         two_files.scan("old", "new")
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
         freezer.tick(60)
         _keep(conn, "old")
 
         getattr(two_files, run)("old", "new")
 
-        assert _actions(conn, "new") == []
-
-    def test_that_is_due_is_not_deleted(self, conn, freezer, two_files):
-        two_files.sync("old", "new")
-        _schedule(conn, "new")
-        _keep(conn, "old")
-
-        two_files.delete()
-
-        assert two_files.file("new").exists()
-        assert _actions(conn, "new") == []
-
-    def test_that_is_due_is_not_deleted_before_a_database_from_before_is_synced(
-        self, conn, two_files
-    ):
-        two_files.sync("old", "new")
-        with conn:
-            conn.execute("UPDATE media_items SET last_tmdb_id = NULL")
-        _schedule(conn, "new")
-        _keep(conn, "old")
-
-        two_files.delete()
-
-        assert two_files.file("new").exists()
         assert _actions(conn, "new") == []
 
     def test_that_took_its_keep_uses_it_up_though_another_was_refused_it(
@@ -875,7 +833,7 @@ class TestOtherCopyOfAKeptFilm:
 
         assert _actions(conn, "newest") == []
 
-    def test_that_lost_its_own_keep_to_a_person_is_scheduled(
+    def test_that_lost_its_own_keep_to_a_person_is_not_scheduled(
         self, conn, freezer, two_files, monkeypatch
     ):
         two_files.sync("old", "new")
@@ -886,16 +844,16 @@ class TestOtherCopyOfAKeptFilm:
 
         two_files.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
-    def test_is_scheduled_once_the_keep_ends(self, conn, freezer, two_files):
+    def test_is_not_scheduled_once_the_keep_ends(self, conn, freezer, two_files):
         two_files.sync("old", "new")
         _keep(conn, "old", action="snoozed", days=9)
         freezer.tick(timedelta(days=10))
 
         two_files.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     def test_has_its_keep_until_the_same_day_once_the_kept_one_is_gone(
         self, conn, freezer, two_files
@@ -965,27 +923,7 @@ class TestOtherKeyOfAKeptShow:
 
         assert _actions(conn, "new") == []
 
-    def test_that_is_due_is_not_left_waiting(self, conn, beside_lib):
-        beside_lib.sync("old", "new")
-        _schedule(conn, "new")
-        self._keep_show(conn)
-
-        beside_lib.delete()
-
-        assert beside_lib.file("new").exists()
-        assert _actions(conn, "new") == []
-
-    def test_that_is_due_stays_so_once_the_keep_ended(self, conn, freezer, beside_lib):
-        beside_lib.sync("old", "new")
-        _schedule(conn, "new")
-        self._keep_show(conn, action="snoozed", execute_at=_NOW.isoformat())
-        freezer.tick(60)
-
-        beside_lib.delete()
-
-        assert _actions(conn, "new") == ["scheduled_deletion"]
-
-    def test_is_scheduled_when_it_is_another_show_there(self, conn, beside_lib):
+    def test_is_not_scheduled_when_it_is_another_show_there(self, conn, beside_lib):
         beside_lib.ids = {"old": {"tvdb_id": 1}, "new": {"tvdb_id": 2}}
         beside_lib.names = {"new": "Other E1.mkv"}
         beside_lib.file("new").write_bytes(b"data")
@@ -994,7 +932,7 @@ class TestOtherKeyOfAKeptShow:
 
         beside_lib.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
 
 def test_a_deletion_of_a_key_of_the_kept_files_being_carried_out_is_left_to_the_pass(
@@ -1009,21 +947,6 @@ def test_a_deletion_of_a_key_of_the_kept_files_being_carried_out_is_left_to_the_
     assert _actions(conn, "new") == ["scheduled_deletion"]
     refused = conn.execute("SELECT 1 FROM audit_log WHERE action = 'delete_refused'")
     assert refused.fetchall() == []
-
-
-@pytest.mark.parametrize("run", ["sync", "scan"])
-def test_a_dry_run_cancels_no_deletion_of_a_key_of_the_kept_files(conn, beside_lib, run):
-    _dry_run(conn)
-    beside_lib.sync("old", "new")
-    _schedule(conn, "new")
-    _keep(conn, "old")
-
-    if run == "sync":
-        beside_lib.sync("old", "new")
-    else:
-        beside_lib.scan("old", "new", dry_run=True)
-
-    assert _actions(conn, "new") == ["scheduled_deletion"]
 
 
 def test_a_used_deletion_of_a_key_of_the_kept_files_is_left(conn, beside_lib):
@@ -1094,13 +1017,13 @@ def test_another_season_of_the_show_of_a_kept_one_is_not_kept(conn, freezer, bes
     for keys in lists:
         freezer.tick(60)
         beside_lib.scan(*keys)
-        assert _actions(conn, "new") == (["scheduled_deletion"] if "new" in keys else [])
+        assert _actions(conn, "new") == []
 
     freezer.tick(60)
     beside_lib.scan("new")
     beside_lib.scan("new")
 
-    assert _actions(conn, "new") == ["scheduled_deletion"]
+    assert _actions(conn, "new") == []
 
 
 class TestWhileSomeoneElseWrites:
@@ -1352,7 +1275,7 @@ class TestKeptTitleMoves:
         _keep_either(conn, library, kept)
         freezer.tick(60)
         library.scan("new")
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
         library.ids["new"] = ids
         freezer.tick(60)
@@ -1381,7 +1304,7 @@ class TestKeptTitleMoves:
         assert [r["execute_at"] for r in rows] == [until]
         freezer.tick(timedelta(days=10))
         library.scan("new")
-        assert "scheduled_deletion" in _actions(conn, "new")
+        assert "scheduled_deletion" not in _actions(conn, "new")
 
     @_season()
     def test_a_whole_show_keep_follows_the_show_though_its_new_key_lists_another_season(
@@ -1414,20 +1337,6 @@ class TestKeptTitleMoves:
             library.sync(*keys)
 
         assert _is_kept(conn, "show", "new")
-
-    @_KEPT
-    @_season(*_MOVES)
-    def test_one_due_is_not_deleted_while_the_unlisted_key_is_not_removed(
-        self, conn, freezer, library, kept, not_removed
-    ):
-        library.sync("old", "new")
-        _keep_either(conn, library, kept)
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        library.scan("new")
-
-        assert library.file("new").exists()
 
     @_season(*_MOVES, *_FILM_MOVES)
     def test_one_already_due_is_not_deleted(self, conn, freezer, library):
@@ -1497,19 +1406,7 @@ class TestSeasonOfAKeptShowMoves:
         assert show.file("new").exists()
         assert not _is_kept(conn, "show", "new")
 
-    def test_one_already_due_is_not_deleted_once_plex_lists_the_old_one_no_more(
-        self, conn, freezer, show, not_removed
-    ):
-        show.sync("old", "stays", "new")
-        _keep_show(conn)
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        show.scan("stays", "new")
-
-        assert show.file("new").exists()
-
-    def test_one_listed_beside_the_old_one_is_scheduled(self, conn, freezer, show):
+    def test_one_listed_beside_the_old_one_is_not_scheduled(self, conn, freezer, show):
         show.sync("old", "stays")
         _keep_show(conn)
 
@@ -1517,9 +1414,9 @@ class TestSeasonOfAKeptShowMoves:
             freezer.tick(60)
             show.scan("old", "stays", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
-    def test_another_season_of_its_new_show_is_scheduled(self, conn, freezer, show):
+    def test_another_season_of_its_new_show_is_not_scheduled(self, conn, freezer, show):
         show.elsewhere.add("newer")
         show.ids["newer"] |= {"show_rating_key": "show-new", "season_number": 3}
         show.sync("old", "stays")
@@ -1530,9 +1427,9 @@ class TestSeasonOfAKeptShowMoves:
             show.scan("stays", "new", "newer")
 
         assert _actions(conn, "new") == []
-        assert _actions(conn, "newer") == ["scheduled_deletion"]
+        assert _actions(conn, "newer") == []
 
-    def test_it_is_scheduled_once_the_old_one_is_back_in_its_library(self, conn, freezer, show):
+    def test_it_is_not_scheduled_once_the_old_one_is_back_in_its_library(self, conn, freezer, show):
         show.sync("old", "stays")
         _keep_show(conn)
         freezer.tick(60)
@@ -1543,9 +1440,9 @@ class TestSeasonOfAKeptShowMoves:
             freezer.tick(60)
             show.scan("newer", "stays", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
-    def test_it_is_scheduled_once_the_shows_keep_is_removed(self, conn, freezer, show):
+    def test_it_is_not_scheduled_once_the_shows_keep_is_removed(self, conn, freezer, show):
         show.sync("old", "stays")
         _keep_show(conn)
         freezer.tick(60)
@@ -1557,7 +1454,7 @@ class TestSeasonOfAKeptShowMoves:
         freezer.tick(60)
         show.scan("stays", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
 
 class TestRemovedKeep:
@@ -1579,8 +1476,8 @@ class TestRemovedKeep:
         freezer.tick(60)
         library.scan("new", "newer")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
-        assert _actions(conn, "newer") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
+        assert _actions(conn, "newer") == []
 
     @_season("season", "season new")
     def test_a_whole_show_keep_removed_from_the_new_key_is_not_given_to_the_next(
@@ -1599,8 +1496,8 @@ class TestRemovedKeep:
         freezer.tick(60)
         library.scan("new", "newer")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
-        assert _actions(conn, "newer") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
+        assert _actions(conn, "newer") == []
 
     @pytest.mark.parametrize("beside", [True, False])
     @pytest.mark.parametrize("still_listed", [True, False])
@@ -1718,7 +1615,7 @@ class TestAnotherTitle:
     @_KEPT
     @pytest.mark.parametrize("matches", [[18, 9], [8, 18], [8, 18, None], [0], [""]], ids=str)
     @_season()
-    def test_is_scheduled_though_its_tvdb_id_was_that_of_an_earlier_match(
+    def test_is_not_scheduled_though_its_tvdb_id_was_that_of_an_earlier_match(
         self, conn, freezer, library, kept, matches, lists
     ):
         library.ids["new"] = {"tvdb_id": 8 if matches[-1] not in (0, "") else matches[-1]}
@@ -1735,13 +1632,13 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("lists", [[], [["old", "new"]], [[]]], ids=str)
     @_KEPT
     @pytest.mark.parametrize("after", [{"tmdb_id": 17}, None])
     @_season()
-    def test_is_scheduled_though_its_tvdb_id_was_had_before_another_tmdb_id(
+    def test_is_not_scheduled_though_its_tvdb_id_was_had_before_another_tmdb_id(
         self, conn, freezer, library, kept, after, lists
     ):
         library.ids["new"] = {"tvdb_id": 8}
@@ -1756,7 +1653,7 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("lists", [[], [["old", "new"]], [[]]], ids=str)
     @_KEPT
@@ -1779,7 +1676,9 @@ class TestAnotherTitle:
         ],
     )
     @_season()
-    def test_is_scheduled_and_given_no_keep(self, conn, freezer, library, kept, old, new, lists):
+    def test_is_not_scheduled_and_given_no_keep(
+        self, conn, freezer, library, kept, old, new, lists
+    ):
         library.ids["old"] |= old
         library.ids["new"] |= new
         library.sync("old")
@@ -1792,7 +1691,7 @@ class TestAnotherTitle:
         library.scan("new")
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
         assert not _is_kept(conn, kept, "new")
 
     @pytest.mark.parametrize("lists", [[], [["old", "new"]], [[]]], ids=str)
@@ -1810,11 +1709,11 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("lists", [[], [["old", "new"]], [[]]], ids=str)
     @_season("season", "season new")
-    def test_another_season_of_the_show_of_a_kept_one_is_scheduled(
+    def test_another_season_of_the_show_of_a_kept_one_is_not_scheduled(
         self, conn, freezer, library, lists
     ):
         library.ids["new"]["season_number"] = 0
@@ -1827,10 +1726,10 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @_season("season")
-    def test_a_film_with_the_tmdb_id_of_a_kept_seasons_show_is_scheduled(
+    def test_a_film_with_the_tmdb_id_of_a_kept_seasons_show_is_not_scheduled(
         self, conn, freezer, library
     ):
         """TMDB numbers its films and its shows apart."""
@@ -1844,10 +1743,10 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @_season("season")
-    def test_a_film_with_the_tmdb_id_of_the_show_of_a_kept_season_without_a_number_is_scheduled(
+    def test_a_film_with_the_tmdb_id_of_the_show_of_a_kept_season_without_a_number_is_not_scheduled(
         self, conn, freezer, library
     ):
         library.ids["old"]["season_number"] = None
@@ -1860,12 +1759,12 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("number", [1, None])
     @pytest.mark.parametrize("gone", [0, 1])
     @_season("film")
-    def test_a_season_of_a_show_with_the_tmdb_id_of_a_kept_film_is_scheduled(
+    def test_a_season_of_a_show_with_the_tmdb_id_of_a_kept_film_is_not_scheduled(
         self, conn, freezer, library, number, gone
     ):
         library.sync("old")
@@ -1879,7 +1778,7 @@ class TestAnotherTitle:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
 
 class TestBothListed:
@@ -1910,7 +1809,7 @@ class TestBothListed:
         ],
         indirect=["library"],
     )
-    def test_in_another_library_is_scheduled_and_given_no_keep(
+    def test_in_another_library_is_not_scheduled_and_given_no_keep(
         self, conn, freezer, library, run, failing
     ):
         kept = ["season", "show"] if library.kind == "season" else ["film"]
@@ -1925,20 +1824,8 @@ class TestBothListed:
         freezer.tick(60)
         library.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
         assert not any(_is_kept(conn, k, "new") for k in kept)
-
-    @_season("season new", "film new")
-    def test_in_another_library_is_deleted_when_due(self, conn, freezer, library):
-        library.sync("old", "new")
-        _keep(conn, "old")
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        library.scan("old", "new")
-
-        assert not library.file("new").exists()
-        assert library.file("old").exists()
 
     @_season("season", "season new")
     def test_a_show_with_a_season_still_listed_gives_another_key_no_keep(
@@ -1987,21 +1874,7 @@ def _without(how, library, kept_in):
 class TestLibraryNotRead:
     """That Plex lists a title no more is known only of a library that was read."""
 
-    def test_a_copy_seen_beside_the_kept_one_is_deleted_when_due(
-        self, conn, freezer, library, kept_in, how
-    ):
-        library.sync("old", "new")
-        _keep(conn, "old")
-        if library.kind == "season":
-            _keep_show(conn)
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        _without(how, library, kept_in)("old", "new")
-
-        assert not library.file("new").exists()
-
-    def test_a_copy_seen_beside_the_watched_one_is_scheduled(
+    def test_a_copy_seen_beside_the_watched_one_is_not_scheduled(
         self, conn, freezer, library, kept_in, how
     ):
         library.watched = {"old": _NOW - timedelta(days=1)}
@@ -2010,7 +1883,7 @@ class TestLibraryNotRead:
         freezer.tick(60)
         _without(how, library, kept_in)("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     def test_one_never_seen_beside_the_kept_one_may_be_it_and_is_not_scheduled(
         self, conn, freezer, library, kept_in, how
@@ -2034,43 +1907,7 @@ class TestLibraryNotRead:
         freezer.tick(60)
         library.scan(*(["old"] if listed else []), "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion" if listed else "protected_forever"]
-
-    def test_one_last_read_as_gone_stays_gone(
-        self, conn, freezer, library, kept_in, how, not_removed
-    ):
-        library.sync("old", "new")
-        _keep(conn, "old")
-        freezer.tick(60)
-        library.sync("new")
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        _without(how, library, kept_in)("new")
-
-        assert library.file("new").exists()
-
-
-@pytest.mark.parametrize(
-    ("library", "kept_in"), [("film new", "1"), ("season new", "2")], indirect=["library"]
-)
-def test_one_an_older_version_stored_is_not_deleted_while_the_kept_ones_library_is_not_read(
-    conn, db_path, freezer, library, kept_in
-):
-    library.sync("old")
-    _keep(conn, "old")
-    library.down = {kept_in}
-    freezer.tick(60)
-    library.scan("new")
-    with conn:
-        conn.execute("UPDATE media_items SET first_listed_at = NULL")
-    _schedule(conn, "new")
-    init_db(str(db_path)).close()
-
-    freezer.tick(60)
-    library.scan("new")
-
-    assert library.file("new").exists()
+        assert _actions(conn, "new") == ([] if listed else ["protected_forever"])
 
 
 @pytest.fixture
@@ -2094,7 +1931,7 @@ class TestUnlistedButNotRemoved:
         freezer.tick(60)
         library.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @_season("season new")
     def test_any_season_of_a_kept_shows_other_key_is_not_scheduled(
@@ -2110,7 +1947,7 @@ class TestUnlistedButNotRemoved:
         assert _actions(conn, "new") == []
 
     @_season("season new")
-    def test_a_season_new_to_a_copy_of_a_kept_show_in_a_library_not_read_is_scheduled(
+    def test_a_season_new_to_a_copy_of_a_kept_show_in_a_library_not_read_is_not_scheduled(
         self, conn, freezer, library
     ):
         library.elsewhere.add("newer")
@@ -2121,7 +1958,7 @@ class TestUnlistedButNotRemoved:
         freezer.tick(60)
         library.scan("new", "newer", library_ids=["4"])
 
-        assert _actions(conn, "newer") == ["scheduled_deletion"]
+        assert _actions(conn, "newer") == []
 
     @_season("film new", "season new")
     def test_one_kept_while_the_list_was_made_is_not_known_to_be_gone(self, conn, freezer, library):
@@ -2145,21 +1982,10 @@ class TestUnlistedButNotRemoved:
 
         assert not rekeyed.is_kept_under_another_key(conn, "new")
 
-    @_season("film new", "season new")
-    def test_a_deletion_of_an_earlier_scan_stays_scheduled(self, conn, freezer, library):
-        library.scan("old", "new")
-        for _ in range(2):
-            freezer.tick(60)
-            library.scan("new")
-
-        assert _actions(conn, "new") == ["scheduled_deletion"]
-        scheduled = conn.execute("SELECT scheduled_at FROM scheduled_actions").fetchall()
-        assert [r["scheduled_at"] for r in scheduled] == [_NOW.isoformat()]
-
 
 @_season("film new", "film old", "season new", "season old")
 @pytest.mark.parametrize("why", ["kept", "watched"])
-def test_a_copy_new_beside_it_in_another_library_is_scheduled_by_the_scan_that_first_sees_both(
+def test_a_copy_new_beside_it_in_another_library_is_not_scheduled_by_the_scan_that_first_sees_both(
     conn, freezer, library, monkeypatch, why
 ):
     library.watched = {"old": _NOW - timedelta(days=1)} if why == "watched" else {}
@@ -2176,7 +2002,7 @@ def test_a_copy_new_beside_it_in_another_library_is_scheduled_by_the_scan_that_f
 
     library.scan("old", "new")
 
-    assert _actions(conn, "new") == ["scheduled_deletion"]
+    assert _actions(conn, "new") == []
 
 
 _TWO_LIBRARIES = ("film new", "film old", "season new", "season old")
@@ -2204,27 +2030,9 @@ class TestListedWithoutItsFiles:
 
         assert library.file("new").exists()
         assert _actions(conn, "old") == (["protected_forever"] if why == "kept" else [])
-        # Only the scan that found the files gone took it for one of two.
-        scheduled = conn.execute(
-            "SELECT COUNT(*) FROM audit_log "
-            "WHERE media_item_id = 'new' AND action = 'scheduled_deletion'"
-        ).fetchone()[0]
-        assert scheduled == 1
-
-    @_season(*_TWO_LIBRARIES)
-    def test_a_copy_already_due_is_not_deleted(self, conn, freezer, library):
-        library.sync("old", "new")
-        _keep(conn, "old")
-        _schedule(conn, "new")
-        library.file("old").unlink()
-
-        freezer.tick(60)
-        library.scan("old", "new")
-
-        assert library.file("new").exists()
 
     @_season("film new", "season new")
-    def test_the_copy_is_scheduled_by_the_second_scan_after_a_file_is_back(
+    def test_the_copy_is_not_scheduled_by_the_second_scan_after_a_file_is_back(
         self, conn, freezer, library
     ):
         """The scan that sees the file again tells that there are two; the next acts on it."""
@@ -2241,7 +2049,7 @@ class TestListedWithoutItsFiles:
             library.scan("old", "new")
             scheduled.append(_actions(conn, "new"))
 
-        assert scheduled == [[], ["scheduled_deletion"]]
+        assert scheduled == [[], []]
         assert _actions(conn, "old") == ["protected_forever"]
 
     @_season("film new", "season new")
@@ -2259,7 +2067,7 @@ class TestListedWithoutItsFiles:
             freezer.tick(60)
             library.scan("old", "new")
 
-        assert _actions(conn, "new") == (["scheduled_deletion"] if seen else [])
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("read", ["fails", "hangs"])
     @_season("film new", "season new")
@@ -2270,7 +2078,7 @@ class TestListedWithoutItsFiles:
         _keep(conn, "old")
         freezer.tick(60)
         library.scan("old", "new")
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
         answered = threading.Event()
 
         def is_there(*_):
@@ -2406,20 +2214,6 @@ class TestSameFilesUnderAnotherPath:
         assert _both_files_exist(same_files)
         assert _actions(conn, "new") == ["protected_forever"]
 
-    @pytest.mark.parametrize("gone", ["removed", "unlisted"])
-    @_season("season new", "film new")
-    def test_one_already_due_is_not_deleted(self, conn, freezer, same_files, gone, request):
-        if gone == "unlisted":
-            request.getfixturevalue("not_removed")
-        same_files.sync("old", "new")
-        _keep(conn, "old")
-        _schedule(conn, "new")
-
-        freezer.tick(60)
-        same_files.scan("new")
-
-        assert _both_files_exist(same_files)
-
     @_season("season new", "film new")
     def test_one_listed_beside_the_kept_one_is_not_scheduled(self, conn, freezer, same_files):
         same_files.sync("old")
@@ -2463,7 +2257,7 @@ class TestSameFilesUnderAnotherPath:
     @pytest.mark.parametrize("why", ["kept", "watched"])
     @pytest.mark.parametrize("lists", [[], [["old", "new"]], [[]]], ids=str)
     @_season("season", "season new")
-    def test_another_season_with_one_of_its_files_is_scheduled(
+    def test_another_season_with_one_of_its_files_is_not_scheduled(
         self, conn, freezer, same_files, lists, why
     ):
         same_files.ids["new"]["season_number"] = 2
@@ -2479,7 +2273,7 @@ class TestSameFilesUnderAnotherPath:
             freezer.tick(60)
             same_files.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("gone_first", [True, False])
     @pytest.mark.parametrize("like", ["old", "new"])
@@ -2502,7 +2296,7 @@ class TestSameFilesUnderAnotherPath:
             freezer.tick(60)
             same_files.scan("newer")
 
-        assert _actions(conn, "newer") == ["scheduled_deletion"]
+        assert _actions(conn, "newer") == []
 
     @_season("season", "season new")
     def test_a_kept_shows_season_listed_beside_its_old_key_is_not_scheduled(
@@ -2569,7 +2363,7 @@ class TestWatchedLately:
         ],
     )
     @_season("season", "season new")
-    def test_another_season_is_scheduled(self, conn, freezer, library, old, new, lists):
+    def test_another_season_is_not_scheduled(self, conn, freezer, library, old, new, lists):
         library.ids["old"] |= old
         library.ids["new"] |= new
         library.watched = {"old": _NOW - timedelta(days=1)}
@@ -2581,11 +2375,11 @@ class TestWatchedLately:
         freezer.tick(60)
         library.scan("new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @pytest.mark.parametrize("run", ["sync", "scan"])
     @_season("season new", "season old", "film new", "film old")
-    def test_a_copy_listed_beside_it_in_another_library_is_scheduled(
+    def test_a_copy_listed_beside_it_in_another_library_is_not_scheduled(
         self, conn, freezer, library, run
     ):
         library.watched = {"old": _NOW - timedelta(days=1)}
@@ -2596,10 +2390,10 @@ class TestWatchedLately:
         freezer.tick(60)
         library.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @_season("season new", "film new")
-    def test_a_copy_in_another_library_is_scheduled_once_the_watched_one_is_back(
+    def test_a_copy_in_another_library_is_not_scheduled_once_the_watched_one_is_back(
         self, conn, freezer, library
     ):
         library.watched = {"old": _NOW - timedelta(days=1)}
@@ -2609,7 +2403,7 @@ class TestWatchedLately:
 
         library.scan("old", "new")
 
-        assert _actions(conn, "new") == ["scheduled_deletion"]
+        assert _actions(conn, "new") == []
 
     @_season("season")
     def test_looking_for_it_does_not_read_the_library(self, conn, library):
@@ -2856,7 +2650,9 @@ class TestListShorterThanTheLibrary:
 
         assert _film_actions(film_conn, "o0") == ["protected_forever"]
 
-    def test_a_film_whose_keep_ran_out_meanwhile_is_scheduled(self, film_conn, freezer, kept_films):
+    def test_a_film_whose_keep_ran_out_meanwhile_is_not_scheduled(
+        self, film_conn, freezer, kept_films
+    ):
         freezer.tick(timedelta(hours=1))
         _film_engine(film_conn, _FilmPlex(_FILMS[:-1])).sync_library()
         assert _film_actions(film_conn, _FILMS[-1]) == []
@@ -2864,7 +2660,7 @@ class TestListShorterThanTheLibrary:
 
         _film_engine(film_conn, _FilmPlex(_FILMS)).run_scan()
 
-        assert _film_actions(film_conn, _FILMS[-1]) == ["scheduled_deletion"]
+        assert _film_actions(film_conn, _FILMS[-1]) == []
 
     def test_another_copy_still_listed_does_not_take_the_keep(self, film_conn, kept_films):
         """It is given the keep too, as its file is the kept one, and the old key keeps its own."""
@@ -3228,7 +3024,7 @@ _RUNS = pytest.mark.parametrize("run", [_sync, _scan], ids=["sync", "scan"])
 class TestWholeShowKeep:
     @_RUNS
     @pytest.mark.parametrize("empty_lists", [0, 1, 2])
-    def test_no_season_of_a_kept_show_is_scheduled_under_its_new_key(
+    def test_no_season_of_a_kept_show_is_not_scheduled_under_its_new_key(
         self, show_conn, freezer, run, empty_lists
     ):
         _sync(show_conn, seasons=_SHOW)
@@ -3273,21 +3069,6 @@ class TestWholeShowKeep:
         assert _scheduled(show_conn) == set()
 
     @_RUNS
-    def test_a_season_scheduled_before_the_known_one_is_listed_is_not_after(
-        self, show_conn, freezer, run
-    ):
-        _sync(show_conn, seasons=_SHOW)
-        _show_keep(show_conn, "show")
-        freezer.tick(60)
-        _scan(show_conn, seasons=[_show_season("show", 2, prefix="new-")])
-        assert _scheduled(show_conn) == {"new-show-s2"}
-
-        freezer.tick(60)
-        run(show_conn, seasons=_REKEYED)
-
-        assert _scheduled(show_conn) == set()
-
-    @_RUNS
     def test_a_keep_the_new_key_already_has_does_not_leave_its_seasons_scheduled(
         self, show_conn, freezer, run
     ):
@@ -3315,24 +3096,6 @@ class TestWholeShowKeep:
 
         assert _scheduled(show_conn) == {"new-show-s2"}
 
-    def test_a_season_scheduled_after_the_keep_was_removed_from_the_new_key_stays_so(
-        self, show_conn, freezer
-    ):
-        _sync(show_conn, seasons=_SHOW)
-        _show_keep(show_conn, "show")
-        freezer.tick(60)
-        _sync(show_conn, seasons=_REKEYED)
-        freezer.tick(60)
-        _show_remove_keep(show_conn, "new-show")
-        freezer.tick(60)
-        _scan(show_conn, seasons=[*_SHOW, *_REKEYED])
-        assert _scheduled(show_conn) == {"new-show-s1", "new-show-s2"}
-
-        freezer.tick(60)
-        _scan(show_conn, seasons=_REKEYED)
-
-        assert _scheduled(show_conn) == {"new-show-s1", "new-show-s2"}
-
     def test_the_other_seasons_stay_when_the_known_one_has_no_history(self, show_conn):
         _sync(show_conn, seasons=_SHOW)
         _show_keep(show_conn, "show")
@@ -3359,7 +3122,7 @@ class TestWholeShowKeep:
 
         _scan(show_conn, seasons=[_show_season("other", 1), _show_season("show", 3, prefix="x-")])
 
-        assert _scheduled(show_conn) == {"other-s1", "x-show-s3"}
+        assert _scheduled(show_conn) == set()
 
     @_RUNS
     @_SHARED_FOLDER
@@ -3373,13 +3136,13 @@ class TestWholeShowKeep:
         _sync(show_conn, seasons=[kept])
         _show_keep(show_conn, "show")
         _scan(show_conn, seasons=[kept, other])
-        assert _scheduled(show_conn) == {"other-s1"}
+        assert _scheduled(show_conn) == set()
 
         freezer.tick(60)
         run(show_conn, seasons=[other])
 
         assert "other" not in _kept(show_conn)
-        assert _scheduled(show_conn) == {"other-s1"}
+        assert _scheduled(show_conn) == set()
 
     @_SHARED_FOLDER
     def test_another_show_new_in_its_folder_is_not_kept(self, show_conn, kept, other):
@@ -3389,7 +3152,7 @@ class TestWholeShowKeep:
         _scan(show_conn, seasons=[_show_season("other", 1, folder="show", files="o") | other])
 
         assert "other" not in _kept(show_conn)
-        assert _scheduled(show_conn) == {"other-s1"}
+        assert _scheduled(show_conn) == set()
 
     def test_a_show_where_it_was_is_kept_once_nothing_tells_them_apart(self, show_conn, freezer):
         _sync(show_conn, seasons=[_show_season("show", 1) | {"tmdb_id": 1}])
@@ -3421,7 +3184,7 @@ class TestWholeShowKeep:
         _scan(show_conn, seasons=[other, kept | _keys_of(_show_season("show", 1, prefix="new-"))])
 
         assert _kept(show_conn)["new-show"] == FOREVER
-        assert _scheduled(show_conn) == {"other-s1"}
+        assert _scheduled(show_conn) == set()
 
     @_RUNS
     @pytest.mark.parametrize("beside", [True, False])
@@ -3472,17 +3235,6 @@ class TestWholeShowKeep:
         assert _scheduled(show_conn) == set()
         assert "new-show" not in _kept(show_conn)
 
-    def test_another_key_listed_beside_it_is_scheduled_once_the_keep_ends(self, show_conn, freezer):
-        _sync(show_conn, seasons=[*_SHOW, *_REKEYED])
-        _show_keep(
-            show_conn, "show", action="snoozed", execute_at=(_NOW + timedelta(days=9)).isoformat()
-        )
-        freezer.tick(timedelta(days=10))
-
-        _scan(show_conn, seasons=[*_SHOW, *_REKEYED])
-
-        assert _scheduled(show_conn) >= {"new-show-s1", "new-show-s2"}
-
     def test_a_keep_for_a_while_ends_when_it_did(self, show_conn, freezer):
         until = (_NOW + timedelta(days=30)).isoformat()
         _sync(show_conn, seasons=_SHOW)
@@ -3493,7 +3245,7 @@ class TestWholeShowKeep:
 
         freezer.tick(timedelta(days=31))
         _scan(show_conn, seasons=_REKEYED)
-        assert _scheduled(show_conn) == {"new-show-s1", "new-show-s2"}
+        assert _scheduled(show_conn) == set()
 
     def test_a_longer_keep_the_new_key_already_has_is_not_cut_short(self, show_conn):
         _sync(show_conn, seasons=_SHOW)
@@ -4030,7 +3782,7 @@ class TestLastWatched:
         assert _scheduled(show_conn) == set()
 
         _scan(show_conn, films=films, seasons=seasons)
-        assert _scheduled(show_conn) == {"f1", "new-f1", "show-s1", "new-show-s1"}
+        assert _scheduled(show_conn) == set()
 
     def test_a_key_beside_one_whose_history_failed_in_a_later_library_waits_for_it(self, show_conn):
         plex = _ShowPlex(no_history=["f1"])
@@ -4059,7 +3811,7 @@ class TestLastWatched:
             no_history=["f1", "show-s1"],
         )
 
-        assert _scheduled(show_conn) == {"f2", "show-s2"}
+        assert _scheduled(show_conn) == set()
 
     def test_a_history_that_failed_in_an_earlier_scan_of_the_engine_holds_back_nothing(
         self, show_conn
@@ -4071,14 +3823,7 @@ class TestLastWatched:
 
         engine.run_scan()
 
-        assert _scheduled(show_conn) == {"f1", "new-f1"}
-
-    def test_a_watch_of_the_old_key_cancels_no_deletion_already_scheduled(self, show_conn):
-        _scan(show_conn, films=[*_FILM_ROWS, *_NEW_FILM_ROWS])
-
-        _scan(show_conn, films=[*_FILM_ROWS, *_NEW_FILM_ROWS], watched={"f1": _YESTERDAY})
-
-        assert _scheduled(show_conn) == {"f1", "new-f1"}
+        assert _scheduled(show_conn) == set()
 
     @pytest.mark.parametrize("empty_lists", [0, 2])
     def test_an_earlier_watch_never_moves_a_later_one_back(self, show_conn, freezer, empty_lists):
@@ -4093,15 +3838,6 @@ class TestLastWatched:
         _sync(show_conn, films=_NEW_FILM_ROWS)
 
         assert _watched(show_conn, "new-f1") == _YESTERDAY.isoformat()
-
-    def test_a_title_last_watched_long_ago_is_still_scheduled(self, show_conn, freezer):
-        _sync(show_conn, films=_FILM_ROWS)
-        _set_watched(show_conn, "f1", _LONG_AGO)
-        freezer.tick(60)
-
-        _scan(show_conn, films=_NEW_FILM_ROWS)
-
-        assert _scheduled(show_conn) == {"new-f1"}
 
     @pytest.mark.parametrize(
         ("empty_lists", "other"),
@@ -4136,7 +3872,7 @@ class TestLastWatched:
         freezer.tick(60)
         _scan(show_conn, seasons=[_show_season("show", 1, prefix="new-", files="o") | other])
 
-        assert _scheduled(show_conn) == {"new-show-s1"}
+        assert _scheduled(show_conn) == set()
 
     @pytest.mark.parametrize("empty_lists", [0, 2])
     @pytest.mark.parametrize("ids", [{}, {"tmdb_id": 8}, {"tvdb_id": 8}])
@@ -4180,23 +3916,6 @@ class TestLastWatched:
         )
 
         assert _scheduled(show_conn) == set()
-
-    @pytest.mark.parametrize(("files", "scheduled"), [("", set()), ("o", {"new-show-s1"})])
-    def test_an_episode_someone_played_tells_the_files_of_a_season_that_went(
-        self, show_conn, freezer, files, scheduled
-    ):
-        _sync(show_conn, seasons=[_show_season("show", 1) | {"tmdb_id": 7}])
-        _play(show_conn, "show-s1e2", media="show-s1", show="show", at=_YESTERDAY)
-        for _ in range(2):
-            freezer.tick(60)
-            _sync(show_conn)
-
-        _scan(
-            show_conn,
-            seasons=[_show_season("show", 1, prefix="new-", files=files) | {"tmdb_id": 8}],
-        )
-
-        assert _scheduled(show_conn) == scheduled
 
     def test_a_show_renamed_with_its_ids_the_same_is_still_watched(self, show_conn, freezer):
         ids = {"tmdb_id": 7, "tvdb_id": 8}

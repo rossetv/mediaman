@@ -135,6 +135,38 @@ def _run_library_sync_job(secret_key: str) -> None:
             _rollback_quietly(db_conn)
 
 
+def _run_eviction_job(secret_key: str) -> None:
+    from mediaman.db import get_db
+    from mediaman.services.eviction.run import run_eviction
+
+    db_conn = None
+    try:
+        db_conn = get_db()
+        run_eviction(db_conn, secret_key)
+    except Exception:  # rationale: the scheduler must survive a pass that fails
+        logger.exception("Eviction pass failed")
+        if db_conn is not None:
+            _rollback_quietly(db_conn)
+
+
+def _prepare_eviction_at_boot(conn: sqlite3.Connection) -> bool:
+    """Carry an older setup over to eviction.
+
+    Returns False when the carrying over failed: no pass may run on settings it has not
+    seen to, so the evictor waits for the next start. The app starts either way. A disk
+    eviction stopped on stays stopped until an admin checks it again.
+    """
+    try:
+        from mediaman.services.eviction.upgrade import run_upgrade
+
+        run_upgrade(conn)
+    except Exception:  # rationale: cold-start; the web UI must come up to show what is wrong
+        logger.exception("Carrying the setup over to eviction failed; nothing is evicted")
+        _rollback_quietly(conn)
+        return False
+    return True
+
+
 def _recover_stuck_deletions_at_boot(conn: sqlite3.Connection) -> None:
     """Reconcile rows left in the 'deleting' state by a previous crash.
 
@@ -259,6 +291,7 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
             )
 
         _recover_stuck_deletions_at_boot(conn)
+        evicts = _prepare_eviction_at_boot(conn)
 
         sched_config = _read_scheduler_config(conn)
 
@@ -283,6 +316,7 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
             sync_interval_minutes=sched_config.sync_interval,
             secret_key=secret_key,
             ratings_fn=warm_ratings,
+            evict_fn=(lambda: _run_eviction_job(secret_key)) if evicts else None,
         )
         app.state.scheduler_healthy = True
         logger.info(

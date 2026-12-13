@@ -25,9 +25,8 @@ when it changes.
   watch of titles Plex lists under a new key.
 
 **Repository purity contract:** this package is pure SQL — it must not
-import crypto primitives at module level.  Token generation lives in
-phases.upsert.schedule_deletion which owns the HMAC keep-token
-logic; this package has no dependency on mediaman.crypto.
+import crypto primitives at module level; it has no dependency on
+mediaman.crypto.
 
 This package depends only on sqlite3; it MUST NOT import from
 ``fetch`` or ``deletions`` (see engine.py header for the import-cycle
@@ -42,8 +41,10 @@ from mediaman.scanner.repository.media_items import (
     fetch_ids_in_libraries,
     fetch_ids_touched_since,
     fetch_places,
+    read_history_unread,
     update_last_watched,
     upsert_media_item,
+    write_history_unread,
 )
 from mediaman.scanner.repository.rekeyed import (
     cancel_deletions_kept_under_another_key,
@@ -72,7 +73,6 @@ from mediaman.scanner.repository.scheduled_actions import (
     delete_actions_for_media_items,
     delete_scheduled_action,
     delete_show_scheduled_deletions,
-    fetch_already_scheduled_media_ids,
     fetch_kept_show_keys,
     fetch_pending_deletions,
     fetch_pending_unmonitors,
@@ -80,7 +80,6 @@ from mediaman.scanner.repository.scheduled_actions import (
     fetch_stuck_deletions,
     fetch_unbooked_media_ids,
     forget_unremoved_files,
-    has_expired_snooze,
     is_already_scheduled,
     is_protected,
     is_show_kept,
@@ -122,7 +121,6 @@ __all__ = [
     "delete_media_items",
     "delete_scheduled_action",
     "delete_show_scheduled_deletions",
-    "fetch_already_scheduled_media_ids",
     "fetch_ids_in_libraries",
     "fetch_ids_touched_since",
     "fetch_kept_show_keys",
@@ -134,7 +132,6 @@ __all__ = [
     "fetch_unbooked_media_ids",
     "forget_pruned_show_season",
     "forget_unremoved_files",
-    "has_expired_snooze",
     "is_already_scheduled",
     "is_kept_under_another_key",
     "is_protected",
@@ -143,6 +140,7 @@ __all__ = [
     "last_credited_by_media_item",
     "mark_delete_status",
     "read_delete_allowed_roots_setting",
+    "read_history_unread",
     "read_setting",
     "refresh_progress_keys",
     "restore_keeps",
@@ -154,4 +152,5 @@ __all__ = [
     "take_pruned_keeps",
     "update_last_watched",
     "upsert_media_item",
+    "write_history_unread",
 ]

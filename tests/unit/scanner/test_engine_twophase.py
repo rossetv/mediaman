@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
 from mediaman.db import init_db
 from mediaman.scanner import repository
-from mediaman.scanner.engine import ScanEngine
+from mediaman.scanner.deletions import DeletionExecutor
 from mediaman.services.infra import DeletionRefused, TrackedFilesResult
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
@@ -18,16 +18,6 @@ from tests.helpers.factories import insert_media_item, insert_scheduled_action
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
-
-
-@pytest.fixture
-def mock_plex():
-    client = MagicMock()
-    client.get_movie_items.return_value = []
-    client.get_show_seasons.return_value = []
-    client.get_watch_history.return_value = []
-    client.get_season_watch_history.return_value = []
-    return client
 
 
 class TestDeleteRootsSeparator:
@@ -113,7 +103,6 @@ class TestTwoPhaseDelete:
     def test_marks_deleting_before_rm_and_deletes_row_after(
         self,
         conn,
-        mock_plex,
         monkeypatch,
         freezer,
     ):
@@ -134,21 +123,15 @@ class TestTwoPhaseDelete:
             return TrackedFilesResult(removed=[], bytes_freed=0, not_found=[])
 
         with patch("mediaman.scanner.deletions.delete_tracked_files", side_effect=fake_delete):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="k",
-            )
-            result = engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn)
+            result = executor.execute()
 
         assert seen["status_during_rm"] == "deleting"
         assert result["deleted"] == 1
         row = conn.execute("SELECT * FROM scheduled_actions WHERE media_item_id='d1'").fetchone()
         assert row is None
 
-    def test_rollback_on_value_error(self, conn, mock_plex, monkeypatch, freezer):
+    def test_rollback_on_value_error(self, conn, monkeypatch, freezer):
         """When the removal refuses, the marker must roll back to pending
         so a later run can retry."""
         now = datetime.now(UTC)
@@ -161,14 +144,8 @@ class TestTwoPhaseDelete:
             "mediaman.scanner.deletions.delete_tracked_files",
             side_effect=DeletionRefused("outside allowed roots"),
         ):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="k",
-            )
-            engine.execute_deletions()
+            executor = DeletionExecutor(conn=conn)
+            executor.execute()
 
         row = conn.execute(
             "SELECT delete_status FROM scheduled_actions WHERE media_item_id='d2'"
@@ -179,7 +156,6 @@ class TestTwoPhaseDelete:
     def test_recover_file_still_present_resets_to_pending(
         self,
         conn,
-        mock_plex,
         tmp_path,
     ):
         """Recovery: a 'deleting' row whose file is still on disk is
@@ -203,7 +179,7 @@ class TestTwoPhaseDelete:
         ).fetchone()
         assert row["delete_status"] == "pending"
 
-    def test_recover_file_absent_completes_cleanup(self, conn, mock_plex, tmp_path, monkeypatch):
+    def test_recover_file_absent_completes_cleanup(self, conn, tmp_path, monkeypatch):
         """Recovery: a 'deleting' row whose file is already gone — but whose
         path is within the configured delete roots — gets its audit entry
         written and the row removed."""
@@ -235,7 +211,7 @@ class TestTwoPhaseDelete:
         assert audit["action"] == "deleted"
 
     def test_recover_file_absent_without_removal_record_stays_pending(
-        self, conn, mock_plex, tmp_path, monkeypatch
+        self, conn, tmp_path, monkeypatch
     ):
         """An absent file with no removal record proves nothing: the row goes back to pending."""
         from mediaman.scanner.deletions import recover_stuck_deletions

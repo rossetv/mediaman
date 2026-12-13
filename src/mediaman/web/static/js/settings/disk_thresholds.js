@@ -1,18 +1,21 @@
 /**
- * settings/disk_thresholds.js — Plex library pills + per-library disk cards.
+ * settings/disk_thresholds.js — Plex library pills + per-library folder cards.
  *
  * Responsibilities:
  *   - Fetch /api/plex/libraries and paint the picker, a toggle button for each
  *   - Maintain the selected-library set
- *   - Build the per-library "dt-card" (path + threshold + live usage bar)
- *   - Read /api/settings/disk-usage as the user edits, and say what the scanner will do
- *   - Keep each library's path and threshold, as saved and as typed, through
- *     every redraw, whether or not the library is selected
- *   - Work out which libraries' thresholds a save has to send
+ *   - Build each library's "dt-card": its folder and how full the disk behind it is
+ *   - Say which libraries share a disk, and so one line of what is evicted next
+ *   - Keep each library's folder, as saved and as typed, through every redraw,
+ *     whether or not the library is selected
+ *   - Work out which libraries' folders a save has to send
+ *
+ * A library's entry is {path, threshold}: the folder is what is edited here, and the
+ * threshold is kept as it was stored, for nothing reads it any more.
  *
  * Cross-module dependencies:
  *   MM.api                    (core/api.js)
- *   MM.settings.rows.note     (settings/rows.js)
+ *   MM.settings.rows.note, .bytes (settings/rows.js)
  *   MM.settings.savebar.markDirty
  *
  * Exposes:
@@ -22,11 +25,10 @@
  *   MM.settings.diskThresholds.show(state)              — draws it round what is being typed
  *   MM.settings.diskThresholds.changes(from, to)        — for collectSettings
  *   MM.settings.diskThresholds.fromServer(data)         — a state, from what the server has
- *   MM.settings.diskThresholds.things(state)            — each library's selection and limit by its own key
+ *   MM.settings.diskThresholds.things(state)            — each library's selection and folder by its own key
  *   MM.settings.diskThresholds.rebase(mine, stored, keep) — `stored` with the kept things of `mine`
  *   MM.settings.diskThresholds.titleOf(id)
  *   MM.settings.diskThresholds.loadLibraries()          — asks Plex for its libraries again
- *   MM.settings.diskThresholds.stored()                 — the thresholds as the server has them
  */
 (function () {
   'use strict';
@@ -39,13 +41,11 @@
   var SELECTED_LIBS = [];
   // Every library's entry: what was saved, with what is typed kept over it.
   var DISK_THRESHOLDS = {};
-  // The thresholds as the server has them, readable or not.
-  var STORED = {};
-  // What is stored is no object of entries, which keeps every library from being scanned.
-  var UNREADABLE = false;
   // What the picker says in place of the libraries, and whether a Try again follows it.
   var NO_LIBRARIES = { text: 'No libraries found. Check the Plex URL and token.', retry: true };
   var asking = 0;
+  // How alike two readings must be to be of one disk: as the server counts them.
+  var SAME_FREE_CAP = 256 * 1024 * 1024;
 
   function markDirty() {
     if (MM.settings.savebar && MM.settings.savebar.markDirty) {
@@ -99,34 +99,36 @@
     el.textContent = on.length + ' of ' + PLEX_LIBRARIES.length + ' selected';
   }
 
+  function cards() {
+    var container = document.getElementById('disk-threshold-rows');
+    return container ? Array.prototype.slice.call(container.querySelectorAll('.dt-card')) : [];
+  }
+
   function renderDiskRows() {
     var container = document.getElementById('disk-threshold-rows');
     if (!container) return;
     var selected = PLEX_LIBRARIES.filter(function (l) { return SELECTED_LIBS.indexOf(String(l.id)) !== -1; });
-    // A card that already shows its entry stays, with the caret and whatever is being typed in it.
+    // A card that already shows its folder stays, with the caret and whatever is being typed in it.
     var kept = {};
     Array.prototype.slice.call(container.children).forEach(function (card) {
       var id = card.dataset.libId;
-      var stays = SELECTED_LIBS.indexOf(id) !== -1 && same(typedIn(card), shown(DISK_THRESHOLDS[id]));
-      if (stays) kept[id] = card; else card.remove();
+      if (SELECTED_LIBS.indexOf(id) !== -1 && pathOf(card) === shown(DISK_THRESHOLDS[id]).path) kept[id] = card;
+      else card.remove();
     });
     if (!selected.length) {
       var hint = document.createElement('div');
       hint.className = 'fld-sub';
-      hint.textContent = 'Select Plex libraries above to configure paths and thresholds.';
+      hint.textContent = 'Select Plex libraries above to set their paths.';
       container.appendChild(hint);
       return;
     }
     var next = container.firstChild;
     selected.forEach(function (lib) {
       var id = String(lib.id);
-      if (kept[id]) {
-        kept[id].anew = typedAnew(DISK_THRESHOLDS[id]);
-        kept[id].refreshState(); next = kept[id].nextSibling;
-        return;
-      }
+      if (kept[id]) { next = kept[id].nextSibling; return; }
       container.insertBefore(buildLibPathCard(lib, DISK_THRESHOLDS[id] || {}), next);
     });
+    paintCards();
   }
 
   function buildLibPathCard(lib, cfg) {
@@ -168,22 +170,8 @@
     head.appendChild(usage);
     card.appendChild(head);
 
-    var bar = document.createElement('div');
-    bar.className = 'dt-bar';
-    var fill = document.createElement('span');
-    fill.className = 'fill';
-    fill.dataset.role = 'fill';
-    fill.style.width = '0%';
-    bar.appendChild(fill);
-    var mark = document.createElement('span');
-    mark.className = 'thresh-mark';
-    mark.dataset.role = 'mark';
-    bar.appendChild(mark);
-    card.appendChild(bar);
-
     var body = document.createElement('div');
     body.className = 'dt-body';
-
     var pathFld = document.createElement('div');
     pathFld.className = 'fld';
     var pathLbl = document.createElement('div');
@@ -193,241 +181,125 @@
     pathInput.className = 'inp inp--mono';
     pathInput.type = 'text';
     // A sample path here read as one already saved.
-    pathInput.placeholder = 'Whole media folder';
-    pathInput.value = cfg.path || '';
+    pathInput.placeholder = 'Not set';
+    pathInput.value = shown(cfg).path;
     pathInput.id = 'dt-path-' + lib.id;
     pathInput.setAttribute('aria-label', 'Filesystem path, ' + lib.title);
     pathInput.dataset.field = 'path';
     pathFld.appendChild(pathLbl);
     pathFld.appendChild(pathInput);
-    var pathHelp = document.createElement('div');
-    pathHelp.className = 'fld-sub';
-    pathHelp.id = 'dt-path-help-' + lib.id;
-    pathHelp.textContent = 'Leave empty to measure the whole media folder.';
-    pathInput.setAttribute('aria-describedby', pathHelp.id);
-    pathFld.appendChild(pathHelp);
+    var note = document.createElement('div');
+    note.className = 'fld-sub';
+    note.id = 'dt-path-help-' + lib.id;
+    note.dataset.role = 'note';
+    pathInput.setAttribute('aria-describedby', note.id);
+    pathFld.appendChild(note);
     body.appendChild(pathFld);
-
-    var thrFld = document.createElement('div');
-    thrFld.className = 'fld';
-    var thrLbl = document.createElement('div');
-    thrLbl.className = 'fld-lbl';
-    thrLbl.textContent = 'Scan above';
-    var thrWrap = document.createElement('div');
-    thrWrap.className = 'thresh-field';
-    var thrInput = document.createElement('input');
-    thrInput.className = 'inp inp--num';
-    thrInput.type = 'number';
-    thrInput.min = '0';
-    thrInput.max = '100';
-    thrInput.value = String(shown(cfg).threshold);
-    thrInput.setAttribute('aria-label', 'Scan above percent used, ' + lib.title);
-    thrInput.dataset.field = 'threshold';
-    thrWrap.appendChild(thrInput);
-    var unit = document.createElement('span');
-    unit.className = 'unit';
-    unit.textContent = '% used';
-    thrWrap.appendChild(unit);
-    thrFld.appendChild(thrLbl);
-    thrFld.appendChild(thrWrap);
-    body.appendChild(thrFld);
-
     card.appendChild(body);
 
-    var foot = document.createElement('div');
-    foot.className = 'dt-foot';
-    var state = document.createElement('span');
-    state.dataset.role = 'state';
-    foot.appendChild(state);
-    card.appendChild(foot);
-
-    card.anew = typedAnew(cfg);
     var asked = null;
-    function refresh(again) {
-      var typed = typedIn(card);
-      var scan = scanOf(card);
-      var what = scan.limit ? typed.threshold + ' ' + scan.limit.path : scan.text;
-      var known = !!asked && asked.what === what;
-      if (known && !again) return;
-      var mine = asked = { what: what };
-      if (!scan.limit) { paintState(card, scan, typed.threshold); return; }
-      // What was read stays in view while it is read again.
-      if (!known) paintState(card, { tone: 'untested', text: 'Checking…' }, typed.threshold);
-      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(scan.limit.path))
-        .then(function (data) { return usageState(data.usage_pct, scan.limit.percent); }, unreadState)
-        .then(function (found) { if (mine === asked) paintState(card, found, typed.threshold); });
+    // What the disk behind the typed folder says: undefined while it is read, null when it cannot be.
+    card.reading = undefined;
+    card.problem = null;
+    function read() {
+      var path = pathOf(card);
+      if (asked === path) return;
+      asked = path;
+      card.reading = path ? undefined : null;
+      card.problem = null;
+      paintCards();
+      if (!path) return;
+      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path))
+        .then(function (data) { if (asked === path) { card.reading = data; paintCards(); } },
+          function (err) { if (asked === path) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
     }
-    function check() { refresh(true); }
-    var limitWas = thrInput.value;
-    thrInput.addEventListener('input', function (e) {
-      card.anew = isAnew(e, thrInput, limitWas, card.anew);
-      limitWas = thrInput.value;
-      if (unreadOf(DISK_THRESHOLDS[card.dataset.libId]) === undefined) return;
-      // The save bar hears the edit first, and a number typed over itself is told by no change event.
-      markDirty();
-      refresh();
-    });
-    pathInput.addEventListener('blur', check);
-    thrInput.addEventListener('change', check);
-    card.refreshState = refresh;
-    refresh();
+    pathInput.addEventListener('input', function () { markDirty(); paintNote(card); });
+    pathInput.addEventListener('blur', read);
+    read();
 
     return card;
   }
 
   function isObject(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
 
-  // Empty as the scanner takes it, which counts an empty list or object.
-  function isEmpty(value) { return !value || (typeof value === 'object' && !Object.keys(value).length); }
-
-  // A percentage as the scanner reads it, or null where it cannot.
-  function percentOf(value) {
-    if (typeof value === 'string') return /^\s*[+-]?\d+\s*$/.test(value) ? parseInt(value, 10) : null;
-    if (typeof value !== 'number' && typeof value !== 'boolean') return null;
-    return isFinite(value) ? Math.trunc(Number(value)) : null;
-  }
-
-  // A library's limit as the scanner reads it: null where it is always scanned, 'unreadable' where it never is.
-  function limitOf(cfg) {
-    if (isEmpty(cfg)) return null;
-    if (!isObject(cfg)) return 'unreadable';
-    if (cfg.unread !== undefined) {
-      var entered = cfg.anew || cfg.threshold !== shown(cfg.unread).threshold;
-      var limit = limitOf(shown(cfg));
-      return entered && isObject(limit) ? limit : 'unreadable';
-    }
-    if (isEmpty(cfg.path) || isEmpty(cfg.threshold)) return null;
-    var percent = percentOf(cfg.threshold);
-    if (percent === null) return 'unreadable';
-    if (percent <= 0) return null;
-    if (typeof cfg.path !== 'string' || cfg.path.indexOf('\0') !== -1) return 'unreadable';
-    return { path: cfg.path, percent: percent };
-  }
-
-  // What is typed over an entry the scanner cannot read is kept with that entry, as `unread`, and is a
-  // limit only where its number was typed by the person: the one the card shows was never a limit.
-  function unreadOf(cfg) {
-    if (isObject(cfg) && cfg.unread !== undefined) return cfg.unread;
-    return limitOf(cfg) === 'unreadable' ? cfg : undefined;
-  }
-
-  function typedAnew(cfg) { return isObject(cfg) && cfg.anew === true; }
-
-  // Whether a limit field now holds a number typed in whole, rather than what was there with a keystroke undone.
-  function isAnew(e, input, was, anew) {
-    var how = e.inputType || '';
-    if (how.indexOf('history') === 0) return false;
-    // A number field holding something else, such as 9e, gives its value as empty.
-    if (input.validity && input.validity.badInput) return anew;
-    if (input.value === '') return true;
-    if (how.indexOf('delete') === 0) return anew;
-    return anew || (typeof e.data === 'string' ? e.data === input.value : input.value === was);
-  }
-
-  // Whether the scanner takes a library, from what is stored or, once changed, what is typed over it:
-  // its limit, which the disk then decides, or else what to say.
-  function scanOf(card) {
-    var typed = typedIn(card);
-    var stored = isObject(STORED) ? STORED[card.dataset.libId] : undefined;
-    var entry = limitOf(stored) !== 'unreadable' && same(typed, shown(stored)) ? stored : entryOf(card);
-    var limit = limitOf(entry);
-    if (limit === 'unreadable' && typed.path && typed.path !== shown(unreadOf(entry)).path) {
-      return { tone: 'crit', text: 'Saved limit can’t be read — scheduled scans skip this library. This path isn’t saved until you enter a limit, then save.' };
-    }
-    if (limit === 'unreadable') {
-      return { tone: 'crit', text: 'Saved limit can’t be read — scheduled scans skip this library. Enter a path and a limit, then save.' };
-    }
-    if (limit) return { limit: limit };
-    if (UNREADABLE) {
-      return { tone: 'crit', text: 'Saved limits can’t be read — scheduled scans skip every library. Give every selected library a path and a limit, then save.' };
-    }
-    if (typed.threshold > 0 && !typed.path) {
-      return { tone: 'warn', text: 'No path, so the limit is ignored — always scans' };
-    }
-    return { tone: 'untested', text: 'No threshold set — always scans' };
-  }
-
-  function usageState(usage, percent) {
-    if (usage >= percent) return { tone: 'crit', text: 'Above threshold — will scan', usage: usage };
-    if (usage >= percent - 10) return { tone: 'warn', text: 'Approaching threshold — scheduled scans skip it', usage: usage };
-    return { tone: 'ok', text: 'Below threshold — scheduled scans skip it', usage: usage };
-  }
-
-  function unreadState(err) {
-    var code = err && err.error;
-    if (code === 'not_allowed') {
-      return { tone: 'warn', text: 'This page can’t check this folder. If a scheduled scan can’t read it either, it scans this library.' };
-    }
-    var text = MM.api.messageOf(err, 'Couldn’t check this folder. Try again.');
-    if (code === 'not_found') text += ' While its disk can’t be read, this library is always scanned.';
-    if (code === 'fetch_failed') text += ' If a scheduled scan can’t read it either, it scans this library.';
-    return { tone: 'crit', text: text };
-  }
-
-  function paintState(card, what, threshold) {
-    var pct   = card.querySelector('[data-role="pct"]');
-    var bytes = card.querySelector('[data-role="bytes"]');
-    var fill  = card.querySelector('[data-role="fill"]');
-    var mark  = card.querySelector('[data-role="mark"]');
-    var state = card.querySelector('[data-role="state"]');
-    var read = what.usage !== undefined;
-    // Only a disk near or over its limit colours its figure.
-    var tone = read && what.tone !== 'ok' ? ' ' + what.tone : '';
-
-    mark.style.left = threshold ? threshold + '%' : '-10px';
-    state.className = what.tone;
-    state.textContent = what.text;
-    pct.className = 'pct' + tone;
-    pct.textContent = read ? what.usage.toFixed(1) + '%' : '—';
-    bytes.textContent = ' ';
-    fill.className = 'fill' + tone;
-    fill.style.width = read ? Math.min(100, what.usage) + '%' : '0%';
-  }
-
-  // One library's entry as the page shows it; an entry that cannot be read shows as blank.
+  // One library's entry as the page shows it.
   function shown(cfg) {
-    cfg = cfg || {};
+    cfg = isObject(cfg) ? cfg : {};
     return { path: String(cfg.path || '').trim(), threshold: parseInt(cfg.threshold, 10) || 0 };
   }
 
-  function same(a, b) {
-    return a.path === b.path && a.threshold === b.threshold;
+  function pathOf(card) {
+    return card.querySelector('[data-field="path"]').value.trim();
   }
 
-  function typedIn(card) {
-    return shown({
-      path: card.querySelector('[data-field="path"]').value,
-      threshold: card.querySelector('[data-field="threshold"]').value,
-    });
-  }
-
-  // An entry whose fields were not touched, or were put back over one that cannot be read, stays exactly as it was saved.
+  // An entry whose folder was not touched stays exactly as it was saved.
   function entryOf(card) {
-    var typed = typedIn(card);
     var entry = DISK_THRESHOLDS[card.dataset.libId];
-    var unread = unreadOf(entry);
-    if (unread === undefined) return same(typed, shown(entry)) ? entry : typed;
-    if (same(typed, shown(unread)) && !card.anew) return unread;
-    return { path: typed.path, threshold: typed.threshold, unread: unread, anew: card.anew };
+    var was = shown(entry);
+    var path = pathOf(card);
+    return path === was.path ? entry : { path: path, threshold: was.threshold };
   }
 
   function keepTyped() {
-    document.querySelectorAll('#disk-threshold-rows .dt-card').forEach(function (card) {
+    cards().forEach(function (card) {
       var entry = entryOf(card);
       if (entry !== undefined) DISK_THRESHOLDS[card.dataset.libId] = entry;
     });
   }
 
-  // The entries that differ, or null. A cleared one is blank, not left out: the
-  // server keeps the threshold of a library it is not sent. One that cannot be read is
-  // replaced only by a limit: with none, the library would always be scanned.
+  function problemOf(err) {
+    var code = err && err.error;
+    if (code === 'not_allowed') return { text: 'This page can’t check this folder. If mediaman can’t read it either, nothing in this library is evicted.' };
+    var text = MM.api.messageOf(err, 'Couldn’t check this folder. Try again.');
+    if (code === 'not_found') text += ' While its disk can’t be read, nothing in this library is evicted.';
+    return { text: text, bad: true };
+  }
+
+  // Two readings of one disk: their totals are equal and their free bytes close.
+  function sameDisk(a, b) {
+    return a.total_bytes === b.total_bytes &&
+      Math.abs(a.free_bytes - b.free_bytes) <= Math.min(a.total_bytes * 0.001, SAME_FREE_CAP);
+  }
+
+  // The words under a folder: what is wrong with it, or which libraries share its disk.
+  function noteOf(card) {
+    if (!pathOf(card)) return { text: 'Empty: nothing in this library is evicted.' };
+    if (card.problem) return card.problem;
+    if (card.reading === undefined) return { text: 'Checking…' };
+    if (card.reading === null) return { text: '' };
+    var mates = cards().filter(function (other) {
+      return other !== card && other.reading && sameDisk(card.reading, other.reading);
+    }).map(function (other) { return titleOf(other.dataset.libId); });
+    if (!mates.length) return { text: 'Alone on its disk, with its own line of what is evicted next.' };
+    var names = mates.length > 1 ? mates.slice(0, -1).join(', ') + ' and ' + mates[mates.length - 1] : mates[0];
+    return { text: 'On the same disk as ' + names + ': they share one line of what is evicted next.' };
+  }
+
+  function paintNote(card) {
+    var note = card.querySelector('[data-role="note"]');
+    var what = noteOf(card);
+    note.textContent = what.text;
+    note.classList.toggle('is-bad', !!what.bad);
+  }
+
+  function paintCards() {
+    cards().forEach(function (card) {
+      var reading = card.reading;
+      card.querySelector('[data-role="pct"]').textContent = reading ? Math.round(reading.usage_pct) + '% used' : '—';
+      card.querySelector('[data-role="bytes"]').textContent = reading
+        ? MM.settings.rows.bytes(reading.used_bytes) + ' of ' + MM.settings.rows.bytes(reading.total_bytes)
+        : ' ';
+      paintNote(card);
+    });
+  }
+
+  // The entries whose folder differs, or null. A cleared one is blank, not left out: the
+  // server keeps the entry of a library it is not sent.
   function changes(from, to) {
     var out = null;
     Object.keys(Object.assign({}, from, to)).forEach(function (libId) {
       var now = shown(to[libId]);
-      var limit = limitOf(to[libId]);
-      if (limit === 'unreadable') return;
-      if (limitOf(from[libId]) === 'unreadable' ? !isObject(limit) : same(shown(from[libId]), now)) return;
+      if (shown(from[libId]).path === now.path) return;
       out = out || {};
       out[libId] = now;
     });
@@ -443,7 +315,6 @@
         PLEX_LIBRARIES = data.libraries || [];
         LOADED = true;
         NO_LIBRARIES = { text: 'No libraries found. Check the Plex URL and token.', retry: true };
-        if (UNREADABLE && PLEX_LIBRARIES.length) offerMissingLibraries();
         renderLibraryPills();
         renderDiskRows();
       })
@@ -459,21 +330,10 @@
         var rows = document.getElementById('disk-threshold-rows');
         if (rows) {
           rows.replaceChildren(MM.settings.rows.note(notSetUp
-            ? 'Paths and thresholds are set here once Plex is.'
-            : 'Couldn’t load the Plex libraries; disk thresholds are unchanged.'));
+            ? 'Paths are set here once Plex is.'
+            : 'Couldn’t load the Plex libraries; paths are unchanged.'));
         }
       });
-  }
-
-  // Unreadable thresholds are mended only by a limit for every selected library, so one Plex
-  // no longer lists has to be there to be taken out.
-  function offerMissingLibraries() {
-    var listed = PLEX_LIBRARIES.map(function (lib) { return String(lib.id); });
-    SELECTED_LIBS.forEach(function (id) {
-      if (listed.indexOf(id) === -1) {
-        PLEX_LIBRARIES.push({ id: id, title: 'Library ' + id + ' (not in Plex)' });
-      }
-    });
   }
 
   function init(opts) {
@@ -488,7 +348,7 @@
 
   function copy(value) { return JSON.parse(JSON.stringify(value)); }
 
-  // The library selection and thresholds as they stand, for a save to send and Discard to go back to.
+  // The library selection and folders as they stand, for a save to send and Discard to go back to.
   function state() {
     keepTyped();
     return copy({ libs: SELECTED_LIBS, disk: DISK_THRESHOLDS });
@@ -504,26 +364,22 @@
     renderDiskRows();
   }
 
+  // What is stored as no object of entries holds no folder: it is taken for none.
   function fromServer(data) {
-    var thresholds = isEmpty(data.disk_thresholds) ? {} : data.disk_thresholds;
-    UNREADABLE = !isObject(thresholds);
-    STORED = copy(thresholds);
+    var thresholds = isObject(data.disk_thresholds) ? data.disk_thresholds : {};
     return {
       libs: Array.isArray(data.plex_libraries) ? data.plex_libraries.map(String) : [],
-      disk: UNREADABLE ? {} : copy(thresholds),
+      disk: copy(thresholds),
     };
   }
 
-  // `lib:<id>` for each library selected and `limit:<id>` for each entry that is not blank;
-  // one that cannot be read is not the same as a limit that shows alike.
+  // `lib:<id>` for each library selected and `path:<id>` for each folder set.
   function things(state) {
     var out = {};
     state.libs.forEach(function (id) { out['lib:' + id] = true; });
     Object.keys(state.disk).forEach(function (id) {
-      var cfg = shown(state.disk[id]);
-      if (cfg.path || cfg.threshold) {
-        out['limit:' + id] = (limitOf(state.disk[id]) === 'unreadable' ? 'unreadable ' : '') + cfg.threshold + ' ' + cfg.path;
-      }
+      var path = shown(state.disk[id]).path;
+      if (path) out['path:' + id] = path;
     });
     return out;
   }
@@ -532,13 +388,7 @@
     function kept(id) { return keep('lib:' + id); }
     var disk = {};
     Object.keys(Object.assign({}, mine.disk, stored.disk)).forEach(function (id) {
-      // A path with no limit yet is not sent, so a save has not stored it.
-      var draft = isObject(mine.disk[id]) && mine.disk[id].unread !== undefined && limitOf(mine.disk[id]) === 'unreadable';
-      var entry = (draft || keep('limit:' + id) ? mine : stored).disk[id];
-      // Typed over an entry that could not be read and since can be: a limit is an ordinary edit, and no more is kept.
-      if (unreadOf(entry) !== undefined && limitOf(stored.disk[id]) !== 'unreadable') {
-        entry = limitOf(entry) === 'unreadable' ? stored.disk[id] : shown(entry);
-      }
+      var entry = (keep('path:' + id) ? mine : stored).disk[id];
       if (entry !== undefined) disk[id] = entry;
     });
     return {
@@ -572,6 +422,5 @@
     titleOf: titleOf,
     loadLibraries: loadPlexLibraries,
     getSelectedLibs: function () { return SELECTED_LIBS; },
-    stored: function () { return STORED; },
   };
 })();

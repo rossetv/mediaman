@@ -13,7 +13,11 @@ from mediaman.services.arr import build as arr_build
 from mediaman.services.arr.finding_copy import finding_seasons
 from mediaman.services.arr.seasons import ShowSeasons, is_refused_start, is_still_to_air
 from mediaman.web.auth.password_hash import get_user_role
-from mediaman.web.repository.season_requests import ShowIds, library_seasons, season_refusals
+from mediaman.web.repository.season_requests import (
+    ShowIds,
+    library_seasons,
+    season_standing,
+)
 
 #: A title's page is quick without Radarr and Sonarr, so it waits no longer than this for them,
 #: from before it asks Plex or TMDB.
@@ -79,9 +83,10 @@ def fill_season_status(
     sonarr = arr.show_seasons(tmdb_id, tvdb_id, air_dates)
     show = ShowIds(tmdb_id, tvdb_id, out["title"])
     numbers = {s["number"] for s in seasons}
-    refused = season_refusals(conn, show, numbers | (sonarr.wanted if sonarr else set()))
+    refused, evicted = season_standing(conn, show, numbers | (sonarr.wanted if sonarr else set()))
     # A season deleted lately may still be in the last scan.
     removed = {number for number, refusal in refused.items() if refusal == "removed"}
+    removed |= evicted & numbers
     in_plex = library_seasons(conn, show) - removed | {s["number"] for s in seasons if s["key"]}
     is_admin = get_user_role(conn, username) == "admin"
     answered = arr.answers_for("tv")
@@ -110,6 +115,9 @@ def fill_season_status(
         season.update(
             status=status, asked=asked, askable=wanted and refusal is None, refusal=refusal
         )
+    # Every season of a show Sonarr still tracks was evicted: it reads Download again, not
+    # Already added.
+    out["download_again"] = _all_evicted(sonarr is not None, seasons, evicted)
     # A view not built yet, unlike one Sonarr gave no answer for, is there when asked for again.
     out["seasons_pending"] = arr.generation is None
     # An admin is told before they ask; a viewer may not ask.
@@ -148,3 +156,9 @@ def _refusal(
     if is_refused_start(started, refused, (), is_admin=is_admin):
         return "show_unmonitored"
     return None
+
+
+def _all_evicted(tracked: bool, seasons: Sequence[Mapping[str, Any]], evicted: set[int]) -> bool:
+    """Whether the show is tracked and every season out, that is not specials, was evicted."""
+    out = [s for s in seasons if s["number"] and s["status"] != "not_out"]
+    return tracked and bool(evicted) and all(s["number"] in evicted for s in out)

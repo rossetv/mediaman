@@ -43,9 +43,10 @@ def test_each_state_is_told_in_words(out) -> None:
         "Stuck": "Looking for a copy · next attempt in ~4h",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
+        "Room": "Waiting for space",
     }
     assert out["states"]["fill"] == "71"
-    assert out["states"]["heading"] == "Downloading, 9, see all in Downloads"
+    assert out["states"]["heading"] == "Downloading, 10, see all in Downloads"
 
 
 def test_one_all_in_says_importing_with_no_time_left(out) -> None:
@@ -65,6 +66,12 @@ def test_each_state_is_drawn_apart(out) -> None:
     assert classes["Looking"] == {"is-looking"}
     assert classes["Stuck"] == {"is-looking", "is-stuck"}
     assert classes["Ready"] == {"is-ready"}
+    # Waiting for room is told in amber with no bar, which a glance could take for a full one.
+    assert classes["Room"] == {"is-looking", "is-stuck"}
+
+
+def test_an_admin_is_told_how_much_room_a_download_waits_for(out) -> None:
+    assert out["states"]["fix"] == "Needs 38 GB on /media/movies"
 
 
 def test_a_card_opens_its_title_or_downloading_on_watch_when_none_is_known(out) -> None:

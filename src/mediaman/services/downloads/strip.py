@@ -104,6 +104,8 @@ class StripItem:
     #: it, which only an admin is told.
     attention: str = ""
     attention_hint: str = ""
+    #: Of one that waits for room on its disk, or has room made for it: which; else "".
+    space: str = ""
     #: Of one that needs attention: whether mediaman will look for another copy unasked.
     retrying: bool = False
     #: Of one that needs attention: what mediaman is doing about it, in a few words.
@@ -229,15 +231,21 @@ def _current(item: Mapping[str, object]) -> StripItem:
         hint = _text(item.get("state_label"))
     elif state == "needs_attention":
         hint = _text(item.get("stopped"))
+    space = _text(item.get("space"))
     return StripItem(
         key=_key_of(dl_id, tmdb_id),
         dl_id=dl_id,
         title=_title_of(item),
         kind=_kind_of(item),
         state=state,
+        space=space,
         percent=max(0, min(100, _int(item.get("progress")))) if state in _ACTIVE else 0,
         minutes_left=_minutes_left(item.get("minutes_left")) if state == "downloading" else None,
-        line=WAITING_TO_IMPORT if state == "almost_ready" and waits else hint,
+        line=_text(item.get("state_label"))
+        if space
+        else WAITING_TO_IMPORT
+        if state == "almost_ready" and waits
+        else hint,
         poster_url=_text(item.get("poster_url")),
         tmdb_id=tmdb_id,
         attention=_text(item.get("attention")),
@@ -359,7 +367,7 @@ def _tmdb_ref(item: StripItem) -> str | None:
 
 
 def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
-    told = item.state == "needs_attention" and admin
+    told = (item.state == "needs_attention" or bool(item.space)) and admin
     return {
         "key": item.key,
         "title": item.title,
@@ -379,6 +387,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "art_url": item.art_url,
         "attention": item.attention if told else "",
         "attention_hint": item.attention_hint if told else "",
+        "space": item.space,
         "retrying": item.retrying,
         "fixing": item.fixing,
         "finished_at": item.finished_at,

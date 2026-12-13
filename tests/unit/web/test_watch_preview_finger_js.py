@@ -116,5 +116,5 @@ def test_card_titles_keep_their_own_look_over_the_poster_in_forced_colours() -> 
 def test_a_fingers_round_buttons_are_44_px_square() -> None:
     css = PREVIEW_CSS.read_text()
     rules = {" ".join(sel.split()): body for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", css)}
-    assert "width: 44px" in rules[".pv--finger .pv__actions > .pv__round, .pv--finger .pv__keep"]
+    assert "width: 44px" in rules[".pv--finger .pv__actions > .pv__round"]
     assert "min-height: 44px" in rules[".pv--finger .pv__actions > .btn"]

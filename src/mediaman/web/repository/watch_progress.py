@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from mediaman.core.format import ensure_tz
+from mediaman.core.time import parse_iso_utc
 from mediaman.db import write_transaction
 from mediaman.services.openai.recommendations.plays import record_play
 
@@ -59,6 +60,11 @@ class WatchProgress:
     def played(self) -> bool:
         """False when the row only holds a mark."""
         return self.updated_at > NEVER_PLAYED
+
+
+@dataclass(frozen=True, slots=True)
+class KeptProgress(WatchProgress):
+    """Progress set aside while the title was away, read before the scan gives it back."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +373,112 @@ def seen_movies(conn: sqlite3.Connection, username: str) -> set[str]:
         (username,),
     )
     return {row["rating_key"] for row in rows}
+
+
+def kept_place(conn: sqlite3.Connection, username: str, media_item_id: str) -> float | None:
+    """Where *username* left the film *media_item_id*, in seconds, in the library or set aside
+    while it is away; None where they had not begun it, or had watched it."""
+    row = conn.execute(
+        "SELECT position_s FROM (SELECT position_s, watched, updated_at FROM watch_progress"
+        " WHERE username = ? AND media_item_id = ? UNION ALL SELECT position_s, watched, updated_at"
+        " FROM pruned_progress WHERE username = ? AND media_item_id = ?)"
+        " WHERE watched = 0 AND position_s > 0 ORDER BY updated_at DESC LIMIT 1",
+        (username, media_item_id, username, media_item_id),
+    ).fetchone()
+    return None if row is None else float(row["position_s"])
+
+
+def kept_place_by_tmdb_id(conn: sqlite3.Connection, username: str, tmdb_id: int) -> float | None:
+    """Where *username* left the film with TMDB id *tmdb_id* while it was away, in seconds, for
+    a film back in the library whose progress the scan has not given back yet; None where they
+    had not begun it, or had watched it."""
+    row = conn.execute(
+        "SELECT position_s FROM pruned_progress WHERE username = ? AND tmdb_id = ?"
+        " AND episode_path IS NULL AND season_number IS NULL"
+        " AND watched = 0 AND position_s > ? ORDER BY updated_at DESC LIMIT 1",
+        (username, tmdb_id, MIN_RESUME_SECONDS),
+    ).fetchone()
+    return None if row is None else float(row["position_s"])
+
+
+SetAsideWatch = tuple[str, str, "float | None"]
+
+
+def set_aside_last_watches(
+    conn: sqlite3.Connection, tmdb_id: int | None = None
+) -> dict[int, SetAsideWatch]:
+    """When anybody last watched each film while it was away, by TMDB id (of *tmdb_id* alone,
+    if given): the time, who, and how far they were (None where they had finished it). It is
+    of a film back in the library whose progress the scan has not given back yet; a film
+    nobody had begun is not in it."""
+    rows = conn.execute(
+        "SELECT tmdb_id, updated_at, username, position_s, watched FROM pruned_progress"
+        " WHERE tmdb_id IS NOT NULL AND (? IS NULL OR tmdb_id = ?)"
+        " AND episode_path IS NULL AND season_number IS NULL"
+        " AND (position_s > 0 OR watched = 1) ORDER BY updated_at DESC",
+        (tmdb_id, tmdb_id),
+    )
+    out: dict[int, SetAsideWatch] = {}
+    for row in rows:
+        if row["tmdb_id"] not in out:
+            far = (
+                row["position_s"]
+                if not row["watched"] and row["position_s"] > MIN_RESUME_SECONDS
+                else None
+            )
+            out[row["tmdb_id"]] = (row["updated_at"], row["username"], far)
+    return out
+
+
+def set_aside_last_watch(conn: sqlite3.Connection, tmdb_id: int) -> SetAsideWatch | None:
+    """The last watch set aside for the film with TMDB id *tmdb_id*, or None."""
+    return set_aside_last_watches(conn, tmdb_id).get(tmdb_id)
+
+
+def set_aside_film_watches(conn: sqlite3.Connection) -> dict[str, str]:
+    """When each library film was last watched while it was away, by library id, in one read for
+    every film: the same watch as set_aside_last_watch says."""
+    aside = set_aside_last_watches(conn)
+    films = conn.execute(
+        "SELECT id, tmdb_id FROM media_items WHERE media_type = 'movie' AND tmdb_id IS NOT NULL"
+    )
+    return {row["id"]: aside[row["tmdb_id"]][0] for row in films if row["tmdb_id"] in aside}
+
+
+def later(a: str | None, b: str | None) -> str | None:
+    """The later of two ISO times, either of which may be missing."""
+    if not a or not b:
+        return a or b
+    pa, pb = parse_iso_utc(a), parse_iso_utc(b)
+    return a if pa is None or pb is None or pa >= pb else b
+
+
+def kept_show_places(
+    conn: sqlite3.Connection, username: str, tvdb_id: int | None, tmdb_id: int | None
+) -> dict[tuple[int, int], KeptProgress]:
+    """*username*'s progress set aside from a show's evicted episodes, by (season, episode
+    number), for episodes back in the library whose progress the scan has not given back yet."""
+    if not tvdb_id and not tmdb_id:
+        return {}
+    rows = conn.execute(
+        "SELECT rating_key, position_s, duration_s, watched, updated_at, seen_at, season_number,"
+        " episode_number FROM pruned_progress WHERE username = ? AND season_number IS NOT NULL"
+        " AND episode_number IS NOT NULL AND (tvdb_id = ? OR tmdb_id = ?) ORDER BY updated_at",
+        (username, tvdb_id or 0, tmdb_id or 0),
+    )
+    return {
+        (row["season_number"], row["episode_number"]): KeptProgress(
+            row["rating_key"],
+            None,
+            None,
+            row["position_s"],
+            row["duration_s"],
+            bool(row["watched"]),
+            row["updated_at"],
+            row["seen_at"],
+        )
+        for row in rows
+    }
 
 
 def get_progress(

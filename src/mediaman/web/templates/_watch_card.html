@@ -9,31 +9,8 @@
   {%- if minutes >= 60 -%}{{ minutes // 60 }} h{% if minutes % 60 %} {{ minutes % 60 }} min{% endif %}{%- else -%}{{ minutes }} min{%- endif -%}
 {%- endmacro %}
 
-{% macro leaving_text(days) -%}
-  {%- if days < 0 -%}Leaving any day{%- elif days == 0 -%}Leaving today{%- elif days == 1 -%}Leaving in 1 day{%- else -%}Leaving in {{ days }} days{%- endif -%}
-{%- endmacro %}
-
-{# "Season 1 leaves in 3 days": another season of the show is leaving, not the one shown. #}
-{% macro other_leaving_text(other) -%}
-  Season {{ other.season }} {% if other.days < 0 %}leaves any day{% elif other.days == 0 %}leaves today{% elif other.days == 1 %}leaves in 1 day{% else %}leaves in {{ other.days }} days{% endif %}
-{%- endmacro %}
-
-{# "N days left"; where that does not fit, fewer words. The preview reads the words that are not drawn. Today and tomorrow stand out. #}
-{% macro leaving_badge(days, season=none) -%}
-{% if season is number -%}
-<span class="watch-badge watch-badge--leaving{% if days <= 1 %} watch-badge--leaving-now{% endif %}"><span class="watch-badge__long">{{ other_leaving_text({"season": season, "days": days}) }}</span><span class="watch-badge__tiny" data-words="S{{ season }} · {% if days < 0 %}Any day{% elif days == 0 %}Today{% else %}{{ days }} day{{ "s" if days != 1 }}{% endif %}" aria-hidden="true"><span class="watch-badge__least" data-words="S{{ season }} {% if days < 0 %}· Due{% elif days == 0 %}Today{% else %}· {{ days }}d{% endif %}"></span></span><span class="watch-badge__short">S{{ season }} {% if days < 0 %}leaves any day{% elif days == 0 %}leaves today{% else %}· {{ days }} day{{ "s" if days != 1 }} left{% endif %}</span></span>
-{%- else -%}
-<span class="watch-badge watch-badge--leaving{% if days <= 1 %} watch-badge--leaving-now{% endif %}"><span class="watch-badge__long">{{ leaving_text(days) }}</span>{% if days <= 0 %}<span class="watch-badge__tiny" data-words="{% if days < 0 %}Any day{% else %}Today{% endif %}" aria-hidden="true"></span>{% endif %}<span class="watch-badge__short">{% if days <= 0 %}{{ leaving_text(days) }}{% elif days == 1 %}1 day left{% else %}{{ days }} days left{% endif %}</span></span>
-{%- endif %}
-{%- endmacro %}
-
-{# The Keep trigger. One shared menu (keep_menu) opens under whichever trigger is pressed. #}
-{% macro keep_button(keep_id, title="") -%}
-<button type="button" class="watch-keep" data-watch-keep="{{ keep_id }}" aria-haspopup="menu" aria-expanded="false"{% if title %} aria-label="Keep {{ title }}"{% endif %}>
-  <span>Keep</span>{{ icon("i-chevron-down", "watch-keep__chev") }}
-</button>
-{%- endmacro %}
-
+{# The Keep menu of an admin's title, the storage panel's too: one menu that opens under whichever
+   trigger is pressed. #}
 {% macro keep_menu() -%}
 <div class="watch-keep-menu" id="watch-keep-menu" role="menu" aria-label="Keep for" hidden>
   <button type="button" class="watch-keep-menu__item" role="menuitem" tabindex="-1" data-days="7">Keep 7 days</button>
@@ -167,23 +144,40 @@
   {%- else -%}{{ text }}{%- endif -%}
 {%- endmacro %}
 
-{# One poster card; *keep* adds the Keep button (the Leaving soon row only, so
-   the other rows' cards keep one height). A successful Keep removes the card
-   from the Leaving soon row and the badge from any other card with the same
-   keep id. #}
-{% macro card(item, keep=false, cuts=none) -%}
-{%- set tools_shown = [item.tmdb_ref, item.mark_key or item.tmdb_ref, item.admin, item.dismiss_ref]|select|list|length -%}
-<article class="watch-card{% if item.mark_key or item.tmdb_ref or item.admin %} has-tools{% if tools_shown > 1 and not item.tmdb_ref %} has-tool-row{% endif %}{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}" {% if item.leaving_id %}data-leaving-id="{{ item.leaving_id }}" data-leaving-seasons="{{ (item.leaving_seasons or [])|tojson|forceescape }}"{% else %}data-keep-id="{{ item.keep_id or '' }}"{% endif %}{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
+{# Where an evicted title is on its way back, on its button: Download again, Queued, Downloading N%
+   (the button filling) or Ready. watch/core.js draws the same, and takes each step after. #}
+{% macro again_button(item) -%}
+{%- set e = item.evicted -%}
+<button type="button" class="watch-again{% if e.step != 'evicted' %} is-{{ 'downloading' if e.step == 'arriving' else e.step }}{% endif %}" data-watch-again="{{ e.request|tojson|forceescape }}" data-again-title="{{ item.title }}" data-again-step="{{ e.step }}"{% if e.pct is not none %} data-again-pct="{{ e.pct }}"{% endif %} aria-label="{% if e.step == 'evicted' %}Download {{ item.title }} again{% else %}{{ item.title }}: {{ {'queued': 'Queued', 'downloading': 'Downloading ' ~ e.pct ~ '%', 'arriving': 'Almost ready', 'ready': 'Ready'}[e.step] }}{% endif %}"{% if e.step != 'evicted' %} aria-disabled="true"{% endif %}>
+  <i class="watch-again__fill" aria-hidden="true"></i><span class="watch-again__say">
+  {%- if e.step == 'queued' %}{{ icon("i-clock") }}Queued
+  {%- elif e.step == 'downloading' %}Downloading <span class="watch-again__pct">{{ e.pct }}%</span>
+  {%- elif e.step == 'arriving' %}{{ icon("i-clock") }}Almost ready
+  {%- elif e.step == 'ready' %}{{ icon("i-check") }}Ready
+  {%- else %}{{ icon("i-download") }}<span>Download again</span>{% endif -%}
+  </span>
+</button>
+{%- endmacro %}
+
+{# One poster card. An evicted title's picture is drained of colour, with a copy over it whose
+   colour rises from the foot as it downloads again (--got), and its Evicted mark stays until it
+   is ready. #}
+{% macro card(item, cuts=none) -%}
+{%- set e = item.evicted -%}
+{%- set tools_shown = [item.tmdb_ref, item.mark_key or item.tmdb_ref, item.admin, item.dismiss_ref]|select|list|length if not e else 0 -%}
+<article class="watch-card{% if e %} watch-card--evicted{% endif %}{% if tools_shown %} has-tools{% if tools_shown > 1 and not item.tmdb_ref %} has-tool-row{% endif %}{% if tools_shown > 2 %} has-three-tools{% endif %}{% endif %}"{% if item.mark_key %} data-mark="{{ item.mark_kind }}/{{ item.mark_key }}"{% elif item.tmdb_ref and not e %} data-mark="{{ item.tmdb_ref }}"{% endif %}{% if item.tmdb_ref and not e %} data-tmdb-ref="{{ item.tmdb_ref }}"{% if item.level %} data-level="{{ item.level }}"{% endif %}{% endif %}{% if item.dismiss_ref %} data-dismiss-ref="{{ item.dismiss_ref }}"{% endif %}{% if item.key %} data-key="{{ item.key }}"{% endif %}{% if item.tone %} data-tone="{{ item.tone }}"{% endif %}{% if item.admin %} data-admin="{{ item.admin|tojson|forceescape }}"{% endif %}>
   {% set ref = title_ref(item) %}
   <a class="watch-card__link"{% if item.href %} href="{{ item.href }}"{% else %} tabindex="0"{% endif %}{% if ref %} data-title-ref="{{ ref }}"{% endif %}>
-    {#- With no picture, or one that fails, the poster is a gradient in its title's tint, with a glyph of its kind. #}
-    <span class="watch-card__poster" data-tint="{{ tint(item.title) }}"{{ tv_mark(item) }}{% if not item.poster_url %} data-noart{% endif %}>
+    {#- With no picture, or one that fails, the poster is a gradient in its title's tint, with a glyph of its kind.
+       How much of an evicted one is back (--got) is set by watch/core.js, as no style is written in a page. #}
+    <span class="watch-card__poster{% if e %} watch-art{% if e.step == 'ready' %} is-back{% endif %}{% endif %}" data-tint="{{ tint(item.title) }}"{{ tv_mark(item) }}{% if not item.poster_url %} data-noart{% endif %}>
       {%- if item.poster_url %}{% set sized = item.poster_url.startswith('/api/poster/') and '?' not in item.poster_url %}
-      <img src="{{ item.poster_url }}{{ '?w=200' if sized }}"{% if sized %} srcset="{{ item.poster_url }}?w=200 1x, {{ item.poster_url }}?w=480 2x"{% endif %} alt="" loading="lazy" decoding="async" data-broken-on-error>{% endif %}
+      <img src="{{ item.poster_url }}{{ '?w=200' if sized }}"{% if sized %} srcset="{{ item.poster_url }}?w=200 1x, {{ item.poster_url }}?w=480 2x"{% endif %} alt="" loading="lazy" decoding="async" data-broken-on-error>
+      {%- if e %}<img class="watch-art__fill" src="{{ item.poster_url }}{{ '?w=200' if sized }}"{% if sized %} srcset="{{ item.poster_url }}?w=200 1x, {{ item.poster_url }}?w=480 2x"{% endif %} alt="" aria-hidden="true" loading="lazy" decoding="async" data-broken-on-error>{% endif %}{% endif %}
       {{ scores(item) }}
       <span class="watch-card__title">{% for word in item.title.split() %}{% if not loop.first %} {% endif %}<span class="watch-card__word">{{ word }}</span>{% endfor %}</span>
-      {% if item.leaving_days is not none %}{{ leaving_badge(item.leaving_days, item.leaving_season) }}{% endif %}
-      {{ state_badge(item) }}
+      {% if e and e.step != 'ready' %}<span class="watch-badge watch-badge--state watch-badge--evicted">{{ icon("i-eject") }}Evicted</span>{% endif %}
+      {% if not e %}{{ state_badge(item) }}{% endif %}
       {% if item.together %}{{ with_badge(item.together) }}{% endif %}
       {% if item.watched %}{{ watched_badge() }}{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
@@ -191,8 +185,8 @@
     {% set said = item.subtitle or "" %}
     <span class="watch-card__sub">{{ caption(said ~ ((" · " ~ dur(item.minutes_left) ~ " left") if item.minutes_left and not said.endswith(" left") else "")) }}</span>
   </a>
-  {{ tools(item, cuts) }}
-  {% if keep and item.keep_id %}{{ keep_button(item.keep_id, item.title ~ (', ' ~ item.subtitle if item.kind == 'season' else '')) }}{% endif %}
+  {% if not e %}{{ tools(item, cuts) }}{% endif %}
+  {% if e and e.request %}{{ again_button(item) }}{% endif %}
 </article>
 {%- endmacro %}
 

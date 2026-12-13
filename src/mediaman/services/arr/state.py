@@ -70,6 +70,9 @@ class RadarrCaches(TypedDict):
     radarr_queue_progress: NotRequired[dict[int, int]]
     #: tmdbIds whose queued downloads need a person, none still coming in; absent in hand-built ones.
     radarr_queue_attention: NotRequired[set[int]]
+    #: tmdbIds whose queued downloads wait their turn, none begun, as the downloads page says
+    #: "Queued"; absent in hand-built ones.
+    radarr_queue_waiting: NotRequired[set[int]]
 
 
 class SonarrCaches(TypedDict):
@@ -77,6 +80,8 @@ class SonarrCaches(TypedDict):
     sonarr_queue_tmdb_ids: set[int]
     sonarr_queue_progress: NotRequired[dict[int, int]]
     sonarr_queue_attention: NotRequired[set[int]]
+    #: tmdbIds whose queued downloads wait their turn, none begun; absent in hand-built ones.
+    sonarr_queue_waiting: NotRequired[set[int]]
 
 
 class ArrCaches(RadarrCaches, SonarrCaches):
@@ -365,11 +370,12 @@ def _build_arr_index(
 
 def _queue_progress(
     queue: Sequence[Mapping[str, Any]], media_key: str
-) -> tuple[dict[int, int], set[int]]:
+) -> tuple[dict[int, int], set[int], set[int]]:
     """Return ``{tmdbId: pct}`` for queue entries, summing ``size``/``sizeleft`` per item
-    so a series with several queued episodes reports one overall percentage, and the
-    tmdbIds whose entries need a person, as the downloads page reads them. An entry the
-    downloads page shows as still searched for is left out.
+    so a series with several queued episodes reports one overall percentage, the tmdbIds
+    whose entries need a person, and those whose entries all wait their turn, as the
+    downloads page reads them. An entry the downloads page shows as still searched for is
+    left out.
     """
     from mediaman.services.arr.fetcher._base import clamp_progress
     from mediaman.services.downloads.download_format import (
@@ -401,8 +407,10 @@ def _queue_progress(
             }
         )
     progress = {tid: clamp_progress(size, left) for tid, (size, left) in totals.items()}
-    held = {tid for tid, each in states.items() if map_queue_state(each) == ACTION_NEEDS_ATTENTION}
-    return progress, held
+    mapped = {tid: map_queue_state(each) for tid, each in states.items()}
+    held = {tid for tid, state in mapped.items() if state == ACTION_NEEDS_ATTENTION}
+    waiting = {tid for tid, state in mapped.items() if state == ACTION_QUEUED}
+    return progress, held, waiting
 
 
 def _index_and_queue(
@@ -443,12 +451,13 @@ def build_radarr_cache(client: ArrClient | None) -> RadarrCaches:
     movies, queue = _index_and_queue(
         client, items_getter="get_movies", cache_name="build_radarr_cache"
     )
-    progress, held = _queue_progress(queue, "movie")
+    progress, held, waiting = _queue_progress(queue, "movie")
     return {
         "radarr_movies": movies,  # type: ignore[typeddict-item]
         "radarr_queue_tmdb_ids": set(progress),
         "radarr_queue_progress": progress,
         "radarr_queue_attention": held,
+        "radarr_queue_waiting": waiting,
     }
 
 
@@ -469,12 +478,13 @@ def build_sonarr_cache(client: ArrClient | None) -> SonarrCaches:
     series, queue = _index_and_queue(
         client, items_getter="get_series", cache_name="build_sonarr_cache"
     )
-    progress, held = _queue_progress(queue, "series")
+    progress, held, waiting = _queue_progress(queue, "series")
     return {
         "sonarr_series": series,  # type: ignore[typeddict-item]
         "sonarr_queue_tmdb_ids": set(progress),
         "sonarr_queue_progress": progress,
         "sonarr_queue_attention": held,
+        "sonarr_queue_waiting": waiting,
     }
 
 

@@ -150,7 +150,7 @@ def test_dots_bars_and_the_current_choice_show_in_forced_colours() -> None:
     for dot in (".setg-pg .conn-dot", ".stx-save__dot", ".setg-pg .chip-dot"):
         assert "forced-color-adjust: none" in rules[dot]
         assert "solid CanvasText" in rules[dot]
-    for bar in (".ov-storage .bar span", ".dt-bar span"):
+    for bar in (".ov-storage .bar span", ".set-now__bar > i"):
         assert "forced-color-adjust: none" in rules[f".setg-pg {bar}"]
     assert "background: Highlight" in rules[".stx-link[aria-current]"]
 
@@ -204,16 +204,13 @@ def test_toasts_stand_above_the_save_bar_while_it_shows_in_the_open_pane() -> No
     )
 
 
-def test_reduced_motion_fades_the_list_and_section_at_the_short_duration_over_the_page_rule() -> (
-    None
-):
+def test_reduced_motion_swaps_the_list_and_section_at_once_over_the_page_rule() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
     block = re.search(r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}", css, re.S)
     assert block
     rule = _declarations(".stx.is-in > .stx__body", block.group(1))
     assert "transform: none !important" in rule
-    assert "transition-property: opacity, visibility !important" in rule
-    assert "transition-duration: var(--dur-fast), 0s !important" in rule
+    assert "transition: none !important" in rule
 
 
 def test_every_select_draws_its_own_chevron_clear_of_the_edge() -> None:
@@ -300,14 +297,13 @@ def test_the_share_link_field_and_the_years_select_are_16px_where_touch_would_zo
         assert re.search(pattern, css), sheet
 
 
-def test_on_reduced_motion_a_section_arriving_beside_the_list_fades_in_150ms() -> None:
+def test_on_reduced_motion_nothing_fades_a_section_in_or_the_save_bar_in_or_out() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
-    calm = "".join(re.findall(r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}", css, re.S))
-    arriving = _declarations(".stx-sec.is-arriving", calm)
-    name = re.search(r"animation-name: ([\w-]+)", arriving)
-    assert name and "animation-duration: var(--dur-fast) !important" in arriving, arriving
-    frames = re.search(r"@keyframes " + name.group(1) + r" \{([^}]*)\}", css)
-    assert frames and re.fullmatch(r"\s*from \{ opacity: 0;?\s*", frames.group(1) + " "), frames
+    calm = "}".join(re.findall(r"@media \(prefers-reduced-motion: reduce\) \{(.*?)\n\}", css, re.S))
+    assert "animation: none" in _declarations(".stx-sec.is-arriving", calm)
+    assert "animation: none" in _declarations(".stx-save", calm)
+    assert "animation: none" in _declarations(".stx-save.is-error #save-status", calm)
+    assert "display: none" in _declarations(".stx-save.is-leaving", calm)
 
 
 def test_no_class_of_a_library_card_is_styled_by_the_players_unscoped_rules() -> None:

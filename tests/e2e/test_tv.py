@@ -1,12 +1,30 @@
 """/tv driven by its remote in Chromium and WebKit: pairing, who is watching, Home, a title and
-Search, with the work each costs counted against a budget."""
+Search, with the work each costs counted against a budget; and a TV that goes on with its film
+where it was when mediaman is killed and started again.
+
+Run as ``python -m tests.e2e.test_tv <data dir> <port>``, it is the stand-in server (server.py)
+that can be killed and started again on the same data, with Plex starting streams."""
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import requests
+
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.e2e.conftest import VIEWPORT, Server, Tv
+from tests.e2e.watch.app import running
 
 pytestmark = pytest.mark.e2e
 
@@ -162,3 +180,333 @@ def test_search_types_with_the_onscreen_keyboard_and_finds_the_library(tv):
     titles = tv.page.locator(found).all_inner_texts()
     assert titles and all(re.fullmatch(r"Show \d+", t) for t in titles), titles
     assert tv.failed == []
+
+
+# ── a season evicted for room, downloaded again, back in the library ──
+
+
+@pytest.fixture(scope="module")
+def watch_app(tmp_path_factory):
+    """The stand-in app with the made-up library, where The Long Coast's Season 2 was evicted
+    and amy had watched 32 minutes of its third episode."""
+    with running(tmp_path_factory.mktemp("watch")) as app:
+        yield app
+
+
+@pytest.fixture
+def evicted_tv(browser, watch_app):
+    """A TV amy paired and is chosen on, against the made-up library, not yet opened."""
+    watch_app.state("usual")
+    server = Server(
+        watch_app.url, watch_app.data, {n: p["token"] for n, p in watch_app.people.items()}
+    )
+    context = browser.new_context(viewport=VIEWPORT)
+    held = Tv(server, None)
+    held.watch(context.new_page())
+    api = context.request
+    try:
+        asked = api.post(f"{server.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"})
+        token = asked.json()["token"]
+        # Over plain http its session cookie has no host prefix.
+        paired = watch_app.post("/api/tvs/pair", {"code": asked.json()["code"]}, who="amy")
+        assert paired[0] == 200, paired
+        me = api.get(f"{server.url}/api/tv/device/me", headers={"X-TV-Token": token}).json()
+        amy = next(p for p in me["people"] if p["name"] == "amy")
+        chosen = api.post(
+            f"{server.url}/api/tv/device/viewer",
+            data={"user_id": amy["id"]},
+            headers={"X-TV-Token": token},
+        )
+        assert chosen.status == 200, chosen.text()
+        held.page.add_init_script(f"localStorage.setItem('mm-tv', {json.dumps(token)})")
+        held.token = token
+        yield held
+        assert held.off_server() == [] and held.errors == []
+    finally:
+        context.close()
+
+
+def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in_it(
+    evicted_tv, watch_app
+):
+    tv = evicted_tv
+    found = tv.page.context.request.get(
+        f"{tv.server.url}/api/tv/device/app/search?q=long", headers={"X-TV-Token": tv.token}
+    ).json()
+    ref = next(r["ref"] for r in found["library"] if r["title"] == "The Long Coast")
+    _home(tv)
+    tv.page.evaluate(f"() => TV.screen.push('title', {{ ref: {ref!r}, title: 'The Long Coast' }})")
+    tv.page.wait_for_selector(".tvt-tab:text-is('Season 2 · Evicted')")
+    tv.focus_shown()
+    while tv.focused() != "Download again":
+        tv.press("ArrowRight")
+    tv.press("Enter")
+    tv.page.wait_for_selector(".tvt-pick")
+    assert tv.focused() == "Download 1 season again"
+    tv.press("Enter")
+    tv.page.wait_for_selector(".tvt-say:text-is('Queued')")
+    watch_app.download("The Long Coast", "queued", seasons=[2])
+    watch_app.download("The Long Coast", "ready", seasons=[2])
+
+    # Read again within a few seconds, it says so, and opens on the season back.
+    tv.page.wait_for_selector(".tvt-note:text-is('Season 2 is ready.')", timeout=15000)
+    tv.page.wait_for_selector(".is-eps .tvt-card:has-text('E3')")
+    tv.focus_shown()
+    assert tv.focused() == "Season 2"
+    seen = tv.page.evaluate(
+        """() => ({
+          on: [...document.querySelectorAll('.tvt-tab.is-on')].map(t => t.textContent),
+          heading: document.querySelector('.is-eps .tvt-h').textContent,
+          lit: document.querySelectorAll('.is-f').length,
+          kept: [...document.querySelectorAll('.is-eps .tvt-card')]
+            .filter(c => c.querySelector('.tvt-bar')).map(c => c.textContent),
+        })"""
+    )
+    assert seen["on"] == ["Season 2"] and seen["heading"].startswith("Season 2")
+    assert seen["lit"] == 1
+    # The page went down to the tab as the line was said; once still, the line reads whole there.
+    tv.page.wait_for_function(
+        """() => document.querySelector('.tvt-page.is-deep') && document.querySelector('.tvt-page')
+          .getAnimations({ subtree: true }).every(a => a.playState !== 'running')"""
+    )
+    said = tv.page.evaluate(
+        """() => {
+          const note = document.querySelector('.tvt-note'), box = note.getBoundingClientRect();
+          let opacity = 1;
+          for (let el = note; el; el = el.parentElement) opacity *= +getComputedStyle(el).opacity;
+          return { opacity, top: box.top, bottom: box.bottom,
+                   veil: document.querySelector('.tvt-veil').getBoundingClientRect().bottom };
+        }"""
+    )
+    assert said["opacity"] == 1, said
+    assert said["veil"] <= said["top"] and said["bottom"] <= VIEWPORT["height"], said
+    # Where amy left it, 32 minutes into a 45-minute episode, is offered there.
+    assert len(seen["kept"]) == 1 and "E3 · 13 min left" in seen["kept"][0]
+    # The stand-in Plex has no episode pictures; nothing else may fail.
+    assert [url for _, url in tv.failed if "/api/tv/device/img/" not in url] == []
+
+
+# ── mediaman killed while a TV plays, and started again ──
+
+TRANSCODE = "/video/:/transcode/universal"
+FILM = "1000"  # the stand-in library's first film
+
+
+def _serve(data_dir: Path, port: int) -> None:
+    """The stand-in server, keeping its key and its library through a restart, with Plex
+    answering a stream's start and its playlist."""
+    from tests.e2e import server as stand_in
+
+    key_file = data_dir / "secret"
+    first = not key_file.exists()
+    if first:
+        key_file.write_text(secrets.token_hex(32))
+    secret_key = key_file.read_text()
+    os.environ.update(
+        {
+            "MEDIAMAN_SECRET_KEY": secret_key,
+            "MEDIAMAN_DATA_DIR": str(data_dir),
+            "MEDIAMAN_PORT": str(port),
+            "MEDIAMAN_BIND_HOST": "127.0.0.1",
+            "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1",
+        }
+    )
+    escaped = data_dir / "escaped.log"
+    escaped.touch()
+    stand_in._guard_sockets(escaped)
+    guarded = socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        # A fake's own address, looked up again by the outbound guard, is answered here: nothing
+        # is ever sent to it.
+        if host in stand_in.FAKE_HOSTS.values():
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port or 0))]
+        return guarded(host, port, *args, **kwargs)
+
+    socket.getaddrinfo = getaddrinfo
+    stand_in._install_fakes(escaped)
+
+    from mediaman.services.media_meta import plex_stream
+
+    def streams(url: str, params: dict | None) -> requests.Response | None:
+        path, xml = urlsplit(url).path, "application/xml"
+        if path == f"{TRANSCODE}/decision":
+            return stand_in._answer(
+                200,
+                '<MediaContainer><Media selected="1">'
+                '<Stream id="2" streamType="2" selected="1"/></Media></MediaContainer>',
+                xml,
+            )
+        if path == f"{TRANSCODE}/start.m3u8":
+            playlist = f"#EXTM3U\nsession/{(params or {}).get('session')}/base/index.m3u8"
+            return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
+        if path.endswith("/base/index.m3u8"):
+            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8.0,\n00000.ts\n#EXT-X-ENDLIST\n"
+            return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
+        if path.endswith(".ts"):
+            return stand_in._answer(200, b"video bytes", "video/mp2t")
+        if "/:/timeline" in path or path.startswith(f"{TRANSCODE}/stop") or "/ping" in path:
+            return stand_in._answer(200, "<MediaContainer/>", xml)
+        return None
+
+    make_manager = plex_stream.init_stream_manager
+
+    def init_stream_manager(credentials, **kwargs):
+        manager = make_manager(credentials, **kwargs)
+        plex = manager._session
+
+        class Session:
+            def request(self, method, url, *, params=None, **rest):
+                return streams(url, params) or plex.request(method, url, params=params, **rest)
+
+            def close(self) -> None:
+                pass
+
+        manager._session = Session()
+        return manager
+
+    plex_stream.init_stream_manager = init_stream_manager
+    if first:
+        people = stand_in._seed(data_dir, secret_key)
+        (data_dir / "people.json").write_text(json.dumps(people))
+
+    import uvicorn
+
+    from mediaman import app_factory
+
+    app_factory.bootstrap_scheduling = lambda _app, _config: False
+    uvicorn.run(app_factory.create_app(), host="127.0.0.1", port=port, log_level="warning")
+
+
+class _Mediaman:
+    """The stand-in server in its own process, which a test may kill outright and start again."""
+
+    def __init__(self, data: Path) -> None:
+        self.data = data
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.proc: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MEDIAMAN_")}
+        self.log = (self.data / "server.log").open("a")
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "tests.e2e.test_tv", str(self.data), str(self.port)],
+            cwd=root,
+            env={**env, "PYTHONPATH": str(root / "src")},
+            stdout=self.log,
+            stderr=subprocess.STDOUT,
+        )
+        for _ in range(160):
+            if self.proc.poll() is not None:
+                break
+            with socket.socket() as knock:
+                if knock.connect_ex(("127.0.0.1", self.port)) == 0:
+                    return
+            time.sleep(0.25)
+        pytest.fail("mediaman did not come up:\n" + (self.data / "server.log").read_text()[-3000:])
+
+    def kill(self) -> None:
+        """Dead at once, as by a crash or a container killed: nothing saved on the way out."""
+        assert self.proc is not None
+        self.proc.send_signal(signal.SIGKILL)
+        self.proc.wait(timeout=10)
+        self.log.close()
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(timeout=10)
+            self.log.close()
+
+
+@pytest.fixture
+def mediaman(tmp_path):
+    held = _Mediaman(tmp_path)
+    held.start()
+    try:
+        yield held
+    finally:
+        held.stop()
+
+
+class _Screen:
+    """A TV's page, as it speaks to mediaman: its token, its polls and what it shows."""
+
+    def __init__(self, http, url: str) -> None:
+        self.http, self.url, self.ack, self.token = http, url, 0, ""
+
+    def post(self, path: str, body: dict):
+        return self.http.post(
+            f"{self.url}/api/tv/device/{path}", data=body, headers={"X-TV-Token": self.token}
+        )
+
+    def poll(self, report: dict | None = None) -> dict:
+        body: dict = {"ack": self.ack, "active": True, "decodes": {}}
+        if report is not None:
+            body["report"] = report
+        answer = self.post("poll", body)
+        assert answer.status == 200, answer.text()
+        told = answer.json()
+        self.ack = max([self.ack, *(c["id"] for c in told.get("commands", []))])
+        return told
+
+
+def _paired(http, mediaman: _Mediaman) -> _Screen:
+    """A TV amy paired and is chosen on."""
+    screen = _Screen(http, mediaman.url)
+    asked = http.post(
+        f"{mediaman.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"}
+    ).json()
+    screen.token = asked["token"]
+    amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+    paired = http.post(
+        f"{mediaman.url}/api/tvs/pair",
+        data={"code": asked["code"]},
+        headers={"Cookie": f"{HOST_SESSION_COOKIE}={amy}", "Origin": mediaman.url},
+    )
+    assert paired.status == 200, paired.text()
+    me = http.get(f"{mediaman.url}/api/tv/device/me", headers={"X-TV-Token": screen.token}).json()
+    chosen = screen.post("viewer", {"user_id": me["people"][0]["id"]})
+    assert chosen.status == 200, chosen.text()
+    return screen
+
+
+def test_a_tv_playing_when_mediaman_is_killed_goes_on_where_it_was_once_mediaman_is_back(
+    mediaman, playwright
+):
+    http = playwright.request.new_context()
+    screen = _paired(http, mediaman)
+    screen.poll()
+    asked = screen.post("play", {"rating_key": FILM, "position_s": 600, "confirm": False})
+    assert asked.status == 200, asked.text()
+    play = screen.poll()["play"]
+    assert play is not None and play["rating_key"] == FILM and play["url"]
+    lost = play["play_id"]
+    # Watched on to 15 minutes in: a jump that far is kept at once, where a restart finds it.
+    playing = {"play_id": lost, "state": "playing", "position_s": 900, "played_s": 300}
+    screen.poll(playing)
+
+    mediaman.kill()
+    mediaman.start()
+
+    # The page still shows the film, a little further on, as it does through a restart.
+    shown = {**playing, "position_s": 910, "played_s": 310}
+    back = None
+    for _ in range(10):
+        back = screen.poll(shown)["play"]
+        if back is not None:
+            break
+        time.sleep(0.5)
+    assert back is not None, "the TV was not started again"
+    assert back["rating_key"] == FILM and back["play_id"] != lost
+    assert back["start_s"] == 910 and back["by"] == "amy" and back["url"]
+    assert mediaman.data.joinpath("escaped.log").read_text() == ""
+    http.dispose()
+
+
+if __name__ == "__main__":
+    _serve(Path(sys.argv[1]), int(sys.argv[2]))

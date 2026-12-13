@@ -10,10 +10,10 @@ scan loop reading as orchestration rather than a pile of SQL literals,
 and makes the schema contract — column set, ON CONFLICT mutability, the
 ``MAX(...)`` no-rewind guard — visible in one place.
 
-**Forbids.** Pure SQL only: no crypto, no token logic (that lives in
-phases.upsert.schedule_deletion), and no transaction management for the
-delete helpers — ``delete_media_items`` deliberately opens no transaction so the
-caller can keep it atomic with the sibling ``scheduled_actions`` delete.
+**Forbids.** Pure SQL only: no crypto, no token logic, and no transaction
+management for the delete helpers — ``delete_media_items`` deliberately opens
+no transaction so the caller can keep it atomic with the sibling
+``scheduled_actions`` delete.
 """
 
 from __future__ import annotations
@@ -232,6 +232,33 @@ def fetch_places(conn: sqlite3.Connection, media_ids: Iterable[str]) -> set[tupl
         if row is not None:
             places.add((row["file_path"], row["season_number"]))
     return places
+
+
+#: ``eviction_meta`` key of the places whose Plex watch history the last scan or sync could not read.
+HISTORY_UNREAD_KEY = "history_unread"
+
+
+def write_history_unread(conn: sqlite3.Connection, places: Iterable[tuple[object, object]]) -> None:
+    """Record *places* (path and season) as those whose last watch is not known. No commit."""
+    conn.execute(
+        "INSERT INTO eviction_meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (HISTORY_UNREAD_KEY, json.dumps(sorted(places, key=repr))),
+    )
+
+
+def read_history_unread(conn: sqlite3.Connection) -> set[tuple[object, object]]:
+    """Return write_history_unread's record; a malformed one is read as no place."""
+    row = conn.execute(
+        "SELECT value FROM eviction_meta WHERE key = ?", (HISTORY_UNREAD_KEY,)
+    ).fetchone()
+    try:
+        stored = json.loads(row[0]) if row else []
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(stored, list):
+        return set()
+    return {(p[0], p[1]) for p in stored if isinstance(p, list) and len(p) == 2}
 
 
 def fetch_ids_touched_since(conn: sqlite3.Connection, since: str) -> set[str]:

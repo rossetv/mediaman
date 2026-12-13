@@ -39,6 +39,8 @@ function load(files, extra) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, '../core/dom.js'), 'utf8'), ctx);
+  ctx.MM.dom.focusStillIn = () => false;
   files.forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   p.ctx = ctx;
   return p;

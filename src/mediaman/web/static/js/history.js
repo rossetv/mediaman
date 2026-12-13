@@ -30,6 +30,10 @@
   var ANY = { user: 'Everyone', title: 'Any title', date: 'Any day' };
   var CHIP_ICONS = { user: 'i-users', title: 'i-film', date: 'i-clock' };
 
+  var DISK = '_disk:';
+  /* Events of a disk or of the upgrade, not of a title: the line's object is not one to filter by. */
+  var NOT_A_TITLE = ['eviction_stopped', 'eviction_limit', 'eviction_allowed', 'eviction_resumed', 'deletions_called_off'];
+
   /* What an action is said as, its kind and its icon. */
   var ACTIONS = {
     scanned: ['scanned', 'scan', 'i-rotate-right'],
@@ -44,7 +48,15 @@
     removed_show_keep: ['stopped keeping the show', 'unkeep', 'i-xmark'],
     deleted: ['deleted', 'del', 'i-trash-can'],
     downloaded: ['downloaded', 'download', 'i-download'],
-    re_downloaded: ['downloaded again', 'download', 'i-download'],
+    re_downloaded: ['downloaded', 'download', 'i-download', 'again'],
+    evicted: ['evicted', 'evict', 'i-eject'],
+    evicted_trial: ['would have evicted', 'evict', 'i-eject'],
+    eviction_stopped: ['stopped evicting from', 'del', 'i-triangle-exclamation'],
+    eviction_waiting: ['is waiting for space', 'wait', 'i-clock'],
+    eviction_limit: ['reached today’s limit on', 'wait', 'i-clock'],
+    eviction_allowed: ['allowed', 'keep', 'i-check', function (item) { return 'to be evicted today on ' + item.media_item_id.slice(DISK.length); }],
+    eviction_resumed: ['asked mediaman to check', 'keep', 'i-check', 'again'],
+    deletions_called_off: ['called off', 'keep', 'i-clock-rotate-left'],
     delete_failed: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
     delete_failed_permanent: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
     delete_refused: ['refused to delete', 'bad', 'i-triangle-exclamation'],
@@ -81,7 +93,7 @@
   var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset'];
   /* Filters, by the server's names for them. */
   var FILTER_ICONS = {
-    plays: 'i-play', downloads: 'i-download', keeps: 'i-lock', deletions: 'i-trash-can', sign_ins: 'i-user',
+    plays: 'i-play', downloads: 'i-download', keeps: 'i-lock', evictions: 'i-eject', deletions: 'i-trash-can', sign_ins: 'i-user',
     people: 'i-users', settings: 'i-gear', scans: 'i-rotate-right', newsletter: 'i-envelope'
   };
 
@@ -391,8 +403,13 @@
         out.kind = act[1];
         if (item.space_impact && out.sub === item.space_impact) out.sub += ' freed';
         out.icon = act[2];
-        out.after = act[3];
+        out.after = typeof act[3] === 'function' ? act[3](item) : act[3];
         if (item.action.indexOf('delete_root') === 0) out.object = 'delete folder';
+        if (item.action === 'eviction_waiting') {
+          // A download waiting is the line's subject; a disk waiting is one mediaman keeps room on.
+          if (/^for:/.test(item.detail)) out.bare = true;
+          else out.verb = 'is waiting for space on';
+        }
       }
       return out;
     }
@@ -409,6 +426,11 @@
       if (item.action === 'sec:login.failed') {
         put(marked('span', 'Sign-in failed for'));
         put(people[item.actor] && people[item.actor].kind === 'account' ? marked('b', item.actor) : marked('span', 'an unknown name'));
+        return line;
+      }
+      if (what.bare) {
+        put(marked('b', what.object));
+        put(marked('span', what.verb));
         return line;
       }
       if (data.admin) {
@@ -442,7 +464,8 @@
 
     function hasTitle(item) {
       return !item.is_security && item.line_title && item.line_title !== 'Unknown' &&
-        ['library_left_out', 'library_disk_unread'].indexOf(item.action) === -1 && item.action.indexOf('delete_root') !== 0;
+        ['library_left_out', 'library_disk_unread'].indexOf(item.action) === -1 && item.action.indexOf('delete_root') !== 0 &&
+        NOT_A_TITLE.indexOf(item.action) === -1 && !(item.action === 'eviction_waiting' && !/^for:/.test(item.detail));
     }
 
     function rowOf(item) {

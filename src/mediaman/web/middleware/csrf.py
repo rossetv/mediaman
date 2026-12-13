@@ -64,7 +64,7 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"^/api/tv/device/"
             r"(?:code|code/drop|poll|ask|unpair|check|viewer|play|tracks|settings|search-ask"
-            r"|app/ask|app/keep|app/unkeep|app/request|app/another-copy/[^/]+)\Z"
+            r"|app/ask|app/keep|app/unkeep|app/request|app/redownload|app/another-copy/[^/]+)\Z"
         ),
     ),
 )

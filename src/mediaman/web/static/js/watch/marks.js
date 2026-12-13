@@ -423,7 +423,6 @@
     });
     syncAttrs(card, to);
     syncAttrs(card.querySelector('.watch-card__link'), to.querySelector('.watch-card__link'));
-    replacePart(card.querySelector('.watch-card__poster'), to.querySelector('.watch-card__poster'), '.watch-badge--leaving');
     replacePart(card.querySelector('.watch-card__poster'), to.querySelector('.watch-card__poster'), '.watch-bar');
     replacePart(card.querySelector('.watch-card__link'), to.querySelector('.watch-card__link'), '.watch-card__sub');
     core.fadeIn(card.querySelector('.watch-card__sub'));

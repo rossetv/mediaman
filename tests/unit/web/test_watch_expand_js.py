@@ -32,7 +32,7 @@ def test_a_row_s_heading_opens_its_grid_which_goes_on_from_the_row_and_back_retu
     )
     assert (out["n"], out["last"]) == (32, ["Film 31", "Film 32"])
     assert out["calls"] == ["/api/watch/library/library/row?limit=60&type=movies"]
-    assert out["filters"] == ["All40", "Movies32*", "TV6", "Anime2", "Not watched3"]
+    assert out["filters"] == ["All40", "Movies32*", "TV6", "Anime2", "Not watched3", "Evicted0"]
     assert out["rows"] is True  # hidden behind it
     assert out["back"] == {"at": "/", "grid": None, "rows": True, "focus": True}
 
@@ -281,9 +281,7 @@ def test_a_row_s_grid_keeps_nothing_of_a_category_in_its_address() -> None:
     assert _run("afterACategory") == "/all/library?type=movies"
 
 
-def test_a_card_kept_or_dismissed_in_the_grid_leaves_it_and_its_row_and_comes_back_to_both() -> (
-    None
-):
+def test_a_card_dismissed_in_the_grid_leaves_it_and_its_row_and_comes_back_to_both() -> None:
     out = _run("taken")
     assert out["gone"] == {
         "things": ["The Zebra", "An Apple", "Éclair", "Fig", "Gnu"],
@@ -292,10 +290,7 @@ def test_a_card_kept_or_dismissed_in_the_grid_leaves_it_and_its_row_and_comes_ba
         "cards": 0,
     }
     assert out["back"]["things"][1] == "Orchard"
-    assert (out["back"]["count"], out["back"]["cards"], out["left"]) == ("6 titles", 2, False)
-    assert out["empty"]["things"] == []
-    assert out["empty"]["tail"].startswith("Nothing is leaving soon")
-    assert (out["empty"]["focus"], out["empty"]["body"]) == ("watch-all-title", True)
+    assert (out["back"]["count"], out["back"]["cards"]) == ("6 titles", 2)
 
 
 def test_a_card_comes_back_to_a_grid_filled_again_since_in_its_place() -> None:
@@ -311,15 +306,6 @@ def test_a_card_comes_back_to_a_grid_filled_again_since_in_its_place() -> None:
         "count": "2 titles",
         "focus": [None, True],
     }
-
-
-def test_the_undo_of_a_keep_focuses_the_keep_that_is_shown() -> None:
-    out = _run("keepUndone")
-    both = ["Film 51", "Film 52"]
-    grid = {"where": "grid", "keep": "51", "shown": True, "same": True}
-    grid.update(things=both, kept="52")
-    assert (out["inGrid"], out["fromPreview"], out["opening"]) == (grid, grid, grid)
-    assert out["closed"] == {**grid, "where": "row", "same": False, "things": None}
 
 
 def test_closing_to_a_row_that_now_shows_whole_focuses_its_cards() -> None:
@@ -348,7 +334,7 @@ def test_a_filter_is_in_the_address_beside_the_order_and_pressed_again_is_off() 
     unseen = out["unseen"]
     assert (out["prevented"], unseen["at"]) == (True, "/all/library?type=unseen")
     assert (unseen["things"], unseen["count"]) == (["Film 2", "Film 8", "Film 3"], "3 titles")
-    assert unseen["filters"][-1] == "Not watched3*"
+    assert unseen["filters"][-2:] == ["Not watched3*", "Evicted0"]
     assert unseen["focus"] == "unseen"
     assert unseen["say"] == "All titles, Not watched, 3 titles, Sort: Recently added."
     assert out["sorted"] == {
@@ -364,20 +350,20 @@ def test_a_filter_is_in_the_address_beside_the_order_and_pressed_again_is_off() 
 def test_a_filter_that_cannot_be_had_leaves_the_one_that_stands_and_the_address() -> None:
     failed = _run("filters")["failed"]
     assert failed["at"] == "/all/library?type=unseen&sort=az"
-    assert failed["filters"][-1] == "Not watched3*"
+    assert failed["filters"][-2] == "Not watched3*"
 
 
 def test_an_admin_has_filters_and_orders_of_their_own() -> None:
     out = _run("admins")
     assert (out["things"], out["sort"]) == (["Film 6"], "Largest")
-    assert out["filters"][-2:] == ["Kept1*", "Stale0"]
+    assert out["filters"][-2:] == ["Evicted0", "Kept1*"]
     assert out["labels"][4:] == [
         "Admins only",
         "Largest",
         "Smallest",
         "Longest unwatched by anyone",
         "Last watched by anyone",
-        "Leaving soonest",
+        "Next to go",
     ]
 
 
@@ -403,7 +389,7 @@ def test_a_filter_of_no_titles_is_offered_only_while_it_is_the_one_shown() -> No
         "all": every,
         "followed": ["watch-all__filters"],
         "refreshed": True,
-        "shown": [*every, "stale"],
+        "shown": [*every[:-1], "evicted", "kept"],
         "left": [every, ""],
     }
 
@@ -434,10 +420,18 @@ def test_a_filter_or_order_chosen_while_the_grid_still_opens_is_taken() -> None:
 
 
 def test_a_filter_opened_by_its_address_is_brought_into_sight_at_once() -> None:
-    assert _run("chosenInSight") == [[350, "auto"]]
+    assert _run("chosenInSight") == [[450, "auto"]]
 
 
 def test_the_tab_is_named_by_the_heading_of_the_open_grid() -> None:
     out = _run("tabName")
     assert out["title"]
     assert out["tab"] == out["title"] + " · mediaman"
+
+
+def test_evicted_is_a_filter_for_anyone_newest_first_whatever_order_was_chosen() -> None:
+    out = _run("evicted")
+    assert (out["at"], out["things"]) == ("/all/library?type=evicted&sort=az", ["Film 7", "Film 8"])
+    assert out["filters"][-1] == "Evicted2*"
+    assert (out["sort"], out["disabled"], out["opened"]) == ("Most recent", "true", False)
+    assert out["fact"] == "Evicted to make room."

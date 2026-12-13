@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.audit import log_audit
+from mediaman.core.deleted_media import record_deleted_media
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import catalog_api
@@ -76,14 +78,14 @@ def test_a_title_not_in_the_scanned_libraries_or_not_a_library_ref_is_404(admin,
     assert admin.get(f"/api/watch/admin/title/{ref}").status_code == 404
 
 
-def test_a_movie_leaving_and_not_kept_can_be_deleted(admin, library):
+def test_a_movie_not_kept_can_be_deleted_and_says_nothing_of_leaving(admin, library):
     insert_scheduled_action(library, media_item_id="100")
 
     body = _facts(admin, "movie-100")
 
     assert body["size_bytes"] == 4 * GIB
     assert body["size"].startswith("4")
-    assert body["deletion"]["days"] in (13, 14)
+    assert (body["deletion"], body["deletions"]) == (None, [])
     assert body["keep"]["state"] == "none"
     assert body["actions"]["delete"] == {"kind": "movie", "id": "100", "title": "The Glasshouse"}
     assert body["actions"]["keep_wrapper"]["id"] == "100"
@@ -171,7 +173,7 @@ def test_a_show_with_some_seasons_kept_is_not_kept(admin, library):
     assert body["actions"]["delete"] is not None
 
 
-def test_a_show_says_when_each_season_leaves_soonest_first(admin, library):
+def test_a_show_says_no_season_leaves_on_a_date(admin, library):
     now = datetime.now(UTC)
     for key, days in (("501", 9), ("502", 4)):
         insert_scheduled_action(
@@ -183,8 +185,219 @@ def test_a_show_says_when_each_season_leaves_soonest_first(admin, library):
 
     body = _facts(admin, "show-500")
 
-    assert [(d["keep_id"], d["season"], d["days"]) for d in body["deletions"]] == [
-        ("502", 2, 4),
-        ("501", 1, 9),
-    ]
-    assert body["deletion"] == body["deletions"][0]
+    assert (body["deletion"], body["deletions"]) == (None, [])
+
+
+def _evict_film(conn, key: str, tmdb_id: int) -> None:
+    audit_id = log_audit(conn, key, "evicted", "for:Quiet Engines", space_bytes=14 * GIB)
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="movie",
+        tmdb_id=tmdb_id,
+        tvdb_id=None,
+        season_number=None,
+        title="The Lantern Keepers",
+    )
+    conn.commit()
+
+
+def test_a_movie_not_kept_is_reclaimable_only_when_its_disk_needs_room(admin):
+    assert _facts(admin, "movie-100")["cleanup"] == {
+        "label": "Reclaimable",
+        "sub": "only if its disk needs room",
+    }
+
+
+def _no_copy(conn, key: str, reason: str = "none_found", *, days_ago: int = 1) -> None:
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+    conn.execute(
+        "INSERT INTO copy_checks (media_item_id, checked_at, found, reason) VALUES (?, ?, 0, ?)",
+        (key, (datetime.now(UTC) - timedelta(days=days_ago)).isoformat(), reason),
+    )
+    conn.commit()
+
+
+def test_a_movie_with_no_copy_to_download_again_is_not_evicted(admin, library):
+    _no_copy(library, "100")
+
+    assert _facts(admin, "movie-100")["cleanup"] == {
+        "label": "Not evicted",
+        "sub": "no copy to download again",
+    }
+
+
+def test_a_movie_with_no_copy_is_reclaimable_once_any_title_may_be_evicted(admin, library):
+    _no_copy(library, "100")
+    insert_settings(library, evict_only_recoverable="false")
+
+    assert _facts(admin, "movie-100")["cleanup"]["label"] == "Reclaimable"
+
+
+def test_a_copy_check_older_than_a_week_no_longer_holds_the_movie(admin, library):
+    _no_copy(library, "100", days_ago=8)
+
+    assert _facts(admin, "movie-100")["cleanup"]["label"] == "Reclaimable"
+
+
+def test_an_earlier_season_with_no_copy_leaves_the_show_reclaimable(admin, library):
+    _no_copy(library, "501")
+
+    assert _facts(admin, "show-500")["cleanup"]["label"] == "Reclaimable"
+
+
+def test_a_show_whose_latest_season_has_no_copy_is_not_evicted(admin, library):
+    # Every earlier season stays with the latest one, as the evictor keeps them.
+    _no_copy(library, "502", "not_in_arr")
+
+    assert _facts(admin, "show-500")["cleanup"] == {
+        "label": "Not evicted",
+        "sub": "no copy to download again",
+    }
+
+
+def test_a_kept_movie_is_never_evicted(admin, library):
+    insert_scheduled_action(library, media_item_id="100", action="protected_forever")
+
+    assert _facts(admin, "movie-100")["cleanup"]["label"] == "Never evicted"
+
+
+def test_a_movie_that_arrived_today_stays_at_least_a_day(admin, library):
+    library.execute(
+        "UPDATE media_items SET added_at = ?, tmdb_id = 12 WHERE id = '100'",
+        ((datetime.now(UTC) - timedelta(hours=2)).isoformat(),),
+    )
+    library.commit()
+
+    assert _facts(admin, "movie-100")["cleanup"] == {
+        "label": "Stays at least a day",
+        "sub": "arrived today",
+    }
+
+    _evict_film(library, "old-100", 12)
+    library.execute(
+        "UPDATE media_items SET added_at = ? WHERE id = '100'",
+        ((datetime.now(UTC) - timedelta(minutes=5)).isoformat(),),
+    )
+    library.commit()
+
+    assert _facts(admin, "movie-100")["cleanup"]["sub"] == "downloaded again today"
+
+
+def test_an_evicted_film_says_its_size_then_and_what_its_room_went_to(admin, library):
+    _evict_film(library, "201", 77)
+    library.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
+        " duration_s, watched, updated_at) VALUES ('admin', '201', '201', 2460, 6720, 0,"
+        " '2026-11-21T20:00:00+00:00')"
+    )
+    library.commit()
+
+    body = _facts(admin, "tmdb-movie-77")
+
+    assert (body["size_bytes"], body["last_watched"]) == (14 * GIB, "2026-11-21T20:00:00+00:00")
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 2460)
+    assert body["evicted"]["for"] == "To make room for Quiet Engines"
+    assert body["evicted"]["at"]
+    assert (body["cleanup"], body["actions"]["delete"], body["actions"]["keep_wrapper"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+def _progress(conn, username, position_s, updated_at):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
+        " duration_s, watched, updated_at) VALUES (?, '100', '100', ?, 6720, 0, ?)",
+        (username, position_s, updated_at),
+    )
+    conn.commit()
+
+
+def test_a_film_watched_in_a_plex_app_says_when_plex_saw_it(admin, library):
+    library.execute("UPDATE media_items SET last_watched_at = '2026-11-30T20:00:00+00:00'")
+    library.commit()
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-11-30T20:00:00+00:00"
+    assert body["last_watched_by_you"] is False
+
+
+def test_the_later_of_plexs_date_and_the_saved_progress_is_the_last_watched(admin, library):
+    library.execute("UPDATE media_items SET last_watched_at = '2026-11-30T20:00:00+00:00'")
+    _progress(library, "admin", 2460, "2026-11-21T20:00:00+00:00")
+
+    older = _facts(admin, "movie-100")
+    library.execute("UPDATE watch_progress SET updated_at = '2026-12-02T20:00:00+00:00'")
+    library.commit()
+    newer = _facts(admin, "movie-100")
+
+    # Plex's later date is nobody's in particular: neither "by you" nor a place goes with it.
+    assert (older["last_watched"], older["last_watched_by_you"], older["last_watched_place"]) == (
+        "2026-11-30T20:00:00+00:00",
+        False,
+        None,
+    )
+    assert (newer["last_watched"], newer["last_watched_by_you"], newer["last_watched_place"]) == (
+        "2026-12-02T20:00:00+00:00",
+        True,
+        2460,
+    )
+
+
+def _set_aside(conn, username, position_s, updated_at, *, tmdb_id=77, watched=0):
+    conn.execute(
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+        " duration_s, watched, updated_at, file_path, pruned_at, tmdb_id) VALUES"
+        " (?, 'old', 'old-100', ?, 6720, ?, ?, '/f', '2026-12-11T03:00:00+00:00', ?)",
+        (username, position_s, watched, updated_at, tmdb_id),
+    )
+    conn.commit()
+
+
+def test_a_returned_film_says_who_last_watched_it_and_how_far_from_the_place_set_aside(
+    admin, library
+):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    _set_aside(library, "admin", 2460, "2026-11-21T20:00:00+00:00")
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-11-21T20:00:00+00:00"
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 2460)
+
+
+def test_a_returned_film_names_another_viewer_who_left_a_place_without_giving_theirs(
+    admin, library
+):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    library.commit()
+    insert_admin_user(library, username="bob", role="viewer")
+    _set_aside(library, "bob", 2460, "2026-11-21T20:00:00+00:00")
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-11-21T20:00:00+00:00"
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (False, None)
+
+
+def test_a_watch_after_the_place_was_set_aside_is_the_last_one_of_a_returned_film(admin, library):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    library.commit()
+    insert_admin_user(library, username="bob", role="viewer")
+    _set_aside(library, "bob", 2460, "2026-11-21T20:00:00+00:00")
+    _progress(library, "admin", 600, "2026-12-12T20:00:00+00:00")
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-12-12T20:00:00+00:00"
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 600)
+
+
+def test_a_place_set_aside_for_another_film_is_not_a_returned_film_s_last_watch(admin, library):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    _set_aside(library, "admin", 2460, "2026-11-21T20:00:00+00:00", tmdb_id=78)
+
+    assert _facts(admin, "movie-100")["last_watched"] is None

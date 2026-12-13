@@ -19,7 +19,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.scanner.runner import DAY_SETTING_DEFAULTS, DAY_SETTING_RANGES, get_day_setting
 from mediaman.services.infra import ConfigDecryptError
 from mediaman.services.openai.client import key_refused
 from mediaman.web.auth.middleware import resolve_admin_page_session
@@ -94,9 +93,6 @@ def settings_page(request: Request) -> Response:
     except ConfigDecryptError:
         plain = {}
     settings = mask_encrypted_keys(plain, enc_keys)
-    # Show the value the scanner uses so a saved out-of-range row doesn't fail validation.
-    for day_key in DAY_SETTING_RANGES:
-        settings[day_key] = get_day_setting(conn, day_key, default=DAY_SETTING_DEFAULTS[day_key])
     for limit_key in DAILY_LIMITS:
         settings[limit_key] = daily_limit(conn, limit_key)
 

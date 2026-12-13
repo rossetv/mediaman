@@ -65,19 +65,6 @@ def is_already_scheduled(conn: sqlite3.Connection, media_id: str) -> bool:
     return row is not None
 
 
-def has_expired_snooze(conn: sqlite3.Connection, media_id: str) -> bool:
-    """Return True if the item has a prior snoozed action that was consumed."""
-    row = conn.execute(
-        """
-        SELECT id FROM scheduled_actions
-        WHERE media_item_id = ? AND action = 'snoozed' AND token_used = 1
-        LIMIT 1
-        """,
-        (media_id,),
-    ).fetchone()
-    return row is not None
-
-
 def is_show_kept_pure(
     conn: sqlite3.Connection,
     show_rating_key: str | None,
@@ -197,35 +184,6 @@ def fetch_protected_media_ids(
     return found
 
 
-def fetch_already_scheduled_media_ids(
-    conn: sqlite3.Connection,
-    media_ids: list[str],
-) -> set[str]:
-    """Return the subset of *media_ids* with a pending ``scheduled_deletion``.
-
-    Batched, set-building replacement for the per-item
-    is_already_scheduled round trip in the hot scan loop. The rule matches
-    is_already_scheduled exactly: ``action = 'scheduled_deletion'`` with
-    ``token_used = 0``. Chunked into groups of 500 to stay below SQLite's
-    parameter limit.
-    """
-    if not media_ids:
-        return set()
-    found: set[str] = set()
-    for start in range(0, len(media_ids), 500):
-        chunk = media_ids[start : start + 500]
-        id_placeholders = ",".join("?" * len(chunk))
-        # rationale: IN-clause batching — only "?" placeholders interpolated; every value is bound
-        rows = conn.execute(  # nosec B608
-            f"SELECT DISTINCT media_item_id FROM scheduled_actions "
-            f"WHERE media_item_id IN ({id_placeholders}) "
-            f"  AND action = 'scheduled_deletion' AND token_used = 0",
-            tuple(chunk),
-        ).fetchall()
-        found.update(r["media_item_id"] for r in rows)
-    return found
-
-
 def fetch_kept_show_keys(
     conn: sqlite3.Connection,
     show_rating_keys: list[str],
@@ -269,16 +227,11 @@ def fetch_kept_show_keys(
 def cleanup_expired_snoozes(conn: sqlite3.Connection, now_iso: str) -> None:
     """Remove expired *unconsumed* ``snoozed`` rows so items re-enter scanning.
 
-    Scoped to ``token_used = 0`` deliberately. A ``snoozed`` row with
+    Scoped to ``token_used = 0`` deliberately: a ``snoozed`` row with
     ``token_used = 1`` is the audit-grade record that the user once asked
-    to keep this item, and it is the **sole** re-entry signal read by
-    has_expired_snooze (which matches only consumed rows). Sweeping
-    consumed rows here would destroy that signal, so an item whose snooze
-    expired more than one deletion-pass ago would be re-scheduled with
-    ``is_reentry = False`` and a normal grace period instead of being
-    flagged as a re-entry. Unconsumed expired snoozes carry no re-entry
-    meaning and are still swept so they cannot mask a fresh evaluation. One
-    written over a deletion whose removal was cut off is told in the history.
+    to keep this item. Unconsumed expired snoozes are swept so they cannot
+    mask a fresh evaluation. One written over a deletion whose removal was
+    cut off is told in the history.
     """
     # Not at the top: that module imports this one.
     from mediaman.scanner.repository.scheduled_actions import audit_lost_removals

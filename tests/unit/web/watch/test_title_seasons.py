@@ -85,7 +85,7 @@ def _fill(conn, page, view, username="amy", **ids):
 
 
 def _delete(conn, season):
-    audit = insert_audit_log(conn, media_item_id="502", action="deleted")
+    audit = insert_audit_log(conn, media_item_id="502", action="deleted", actor="boss")
     conn.execute(
         "INSERT INTO deleted_media (audit_id, media_type, tvdb_id, season_number, title)"
         " VALUES (?, 'tv_season', 5500, ?, 'Glass Coast')",

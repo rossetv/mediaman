@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import px, rgb, rules, style
+from tests.unit.web._css import px, rgb, rules, style, text
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
@@ -106,7 +106,6 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
     [
         ("200", "Radarr took it.", ["Asked for"]),
         ("none", "already on its way", ["Already asked for"]),
-        ("leaving", "Keep it first", ["Request"]),
         ("off", "Downloads are off for this show", ["Request"]),
         ("409", "asked for already", ["Already asked for"]),
         ("repeat", "asked for already", ["Already asked for"]),
@@ -171,20 +170,6 @@ def test_a_season_chip_keeps_its_width_when_unticked() -> None:
     assert "display" not in ticked and unticked.get("visibility") == "hidden"
 
 
-def test_keeps_four_buttons_fit_on_one_line_of_a_dialog() -> None:
-    box, button = style(".tvx-dlg", "tv-app.css"), style(".tvx-btn", "tv-app.css")
-    assert button["white-space"] == "nowrap"
-    inner = px(box["width"]) - 2 * px(box["padding"].split()[1])
-    pad, margin = (
-        px(button["padding"].split()[1]),
-        px(style(".tvx .tvx-btn", "tv-app.css")["margin"].split()[1]),
-    )
-    # Bold Helvetica runs to about .6 of its size a letter.
-    letter = 0.6 * px(button["font-size"])
-    labels = ["7 days", "30 days", "90 days", "Cancel"]
-    assert sum(len(w) * letter + 2 * (pad + margin) for w in labels) <= inner
-
-
 def test_a_toast_never_covers_the_top_bar() -> None:
     toast, bar = style(".tvx-toast", "tv-app.css"), style(".tva-bar", "tv-app.css")
     assert "top" not in toast or px(toast["top"]) >= px(bar["top"]) + px(bar["height"])
@@ -200,18 +185,6 @@ def test_a_toast_is_opaque_and_edged_so_nothing_behind_reads_through() -> None:
     assert backgrounds and all(len(rgb(b)) == 3 for b in backgrounds)
     toast = style(".tvx-toast", "tv-app.css")
     assert toast["box-shadow"].startswith("0 0 0 2px #000")
-
-
-def test_a_leaving_film_is_kept_for_the_days_chosen_and_the_keep_can_be_undone() -> None:
-    out = _run("titleKeep")
-    assert out["note"] == "Leaving in 3 days"
-    assert out["keep"] == [{"media_item_id": "m101", "days": 30}]
-    assert "Undo keep" in out["kept"]["buttons"] and "Keep" not in out["kept"]["buttons"]
-    assert out["kept"]["note"] == "Kept for 30 days"
-    # The note says it where the title is on screen: no toast over the cast says it again.
-    assert out["kept"]["said"] == ""
-    assert out["unkeep"] == [{"media_item_id": "m101"}]
-    assert out["after"][-1] == "Keep"
 
 
 def test_a_face_opens_the_person_whose_library_titles_come_first_and_open_as_held() -> None:
@@ -296,12 +269,36 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
     # Opaque over all the top bar's height.
     assert "#000 134px" in veil["background"] and px(veil["height"]) >= 130
     reduced = "(prefers-reduced-motion: reduce)"
+    for dimmed in (".tvt-head > *", ".tvt-who"):
+        assert float(style(f".tvt-page.is-deep {dimmed}", "tv-title.css")["opacity"]) <= 0.3
     for head in (".tvt-head", ".tvt-who"):
-        assert float(style(f".tvt-page.is-deep {head}", "tv-title.css")["opacity"]) <= 0.3
         # An animation that holds its end would hold the head's opacity at 1 over that rule.
         for media in (None, reduced):
             rise = style(head, "tv-title.css", media)["animation"]
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
+
+
+def test_with_motion_reduced_the_veil_the_dimmed_head_and_the_pictures_change_at_once() -> None:
+    reduced = "(prefers-reduced-motion: reduce)"
+    pictures = (".tvt-art img", ".tvt-pic img", ".tvt-face img", ".tvt-card:before")
+    for jumps in (".tvt-page", ".tvt-veil", ".tvt-head > *", ".tvt-who", *pictures):
+        assert style(jumps, "tv-title.css", reduced).get("transition") == "none", jumps
+
+
+def test_words_that_change_in_place_never_fade_so_a_line_shows_on_every_frame() -> None:
+    assert "tvt-say" in style(".tvt-note.is-new", "tv-title.css")["animation"]
+    frames = re.findall(r"@(?:-webkit-)?keyframes tvt-say \{(.*)\}", text("tv-title.css"))
+    assert frames
+    for body in frames:
+        assert "opacity" not in body, body
+
+
+def test_with_motion_reduced_a_dialog_is_whole_from_its_first_frame() -> None:
+    reduced = "(prefers-reduced-motion: reduce)"
+    assert style(".tvx-dim.is-in", "tv-app.css", reduced)["opacity"] == "1"
+    # Leaving, it still fades.
+    assert style(".tvx-dim.is-out", "tv-app.css")["opacity"] == "0"
+    assert "opacity" not in style(".tvx-dim.is-out", "tv-app.css", reduced)
 
 
 def test_the_kicker_is_gone_as_the_page_moves_up_before_it_reaches_the_top_bar() -> None:
@@ -363,37 +360,6 @@ def test_a_tmdb_ref_answered_with_the_library_title_is_not_asked_for_again(
     assert out["kept"] == held and out["errors"] == []
     if kind == "show":
         assert out["asked"][-1] == "app/title/show-5/season/2"
-
-
-def test_keep_and_its_note_are_of_the_season_on_screen_and_a_second_press_sends_nothing() -> None:
-    out = _title("keepSeason")
-    assert out["before"] == {
-        "note": "Season 2 leaves in 2 days",
-        "buttons": ["Play S1 E2", "Keep season 2"],
-    }
-    assert out["keeps"] == [{"media_item_id": "k2", "days": 30}]
-    # Kept, the note still warns of the other season leaving, which Keep now names.
-    kept = {
-        "note": "Season 2 kept for 30 days · Season 1 leaves in 5 days",
-        "buttons": ["Play S1 E2", "Keep season 1", "Undo keep season 2"],
-    }
-    assert {k: out["kept"][k] for k in kept} == kept and out["kept"]["said"] == ""
-    # Not Keep season 1, which took the pressed button's place: a second OK would keep it.
-    assert out["kept"]["focus"] == {"text": "Undo keep season 2", "shown": True}
-    assert out["third"] == kept and out["other"] == kept
-    assert out["unkeeps"] == 1 and out["undone"]["said"] == "No longer kept."
-    assert out["undone"]["focus"] == {"text": "Keep season 1", "shown": True}
-    assert out["errors"] == []
-
-
-def test_a_keep_answered_after_the_focus_moved_off_it_leaves_the_focus_where_it_is() -> None:
-    moved = _title("keepMoved", "moved")
-    assert moved["before"] == {"text": "Play S1 E2", "shown": True}
-    assert moved["after"] == moved["before"] and moved["errors"] == []
-    assert moved["buttons"] == ["Play S1 E2", "Undo keep season 1"]
-    # Still on the pressed Keep, the focus follows it to Undo.
-    stayed = _title("keepMoved", "stayed")
-    assert stayed["after"] == {"text": "Undo keep season 1", "shown": True}
 
 
 def test_the_seasons_beside_the_one_rested_on_are_asked_ahead_and_drawn_at_once() -> None:
@@ -547,3 +513,531 @@ def test_a_title_with_no_art_shows_its_tint_and_its_stand_in_poster() -> None:
     hero = style(".tvh-hero:after", "tv-rows.css")["background"]
     # No darker than Home's hero, whose tint shows through.
     assert shade == hero
+
+
+# ── evicted: Download again, followed back to Play ──
+
+# Opens a title over Home beside the real tv.js, as the harness's own title scenarios do, and plays
+# one way back through it. Usage: node evicted.js <scenario> [argument]
+EVICTED_JS = r"""
+'use strict';
+const { tv, ready, SCREENS, OK } = require(process.env.TV_HARNESS);
+const AGAIN_MS = 5000;
+const DOWN = 40;
+
+const film = (step, pct, more) => ({
+  ok: true, ref: 'tmdb-movie-77', kind: 'movie', in_library: false, library_ref: null,
+  title: 'Lantern', runtime_min: 104, overview: 'Two strangers.', play: null, cast: [],
+  backdrop_url: '/api/tv/device/img/1/tmdb-w1280/b.jpg?k=a', seasons: [], more_seasons: [],
+  evicted: { season: null, step, pct, request: { url: '/api/media/redownload', body: { title: 'Lantern', tmdb_id: 77 } } },
+  download: { state: null, tmdb_id: 77, request: { url: '/api/media/redownload', body: { title: 'Lantern', tmdb_id: 77 } } },
+  keep_allowed: false, ...more,
+});
+const back = {
+  ok: true, ref: 'movie-201', kind: 'movie', in_library: true, library_ref: 'movie-201', title: 'Lantern',
+  runtime_min: 104, play: { label: 'Resume', href: '/watch/play/201?resume=1', minutes_left: 63 },
+  backdrop_url: '/api/tv/device/img/1/tmdb-w1280/b.jpg?k=a', cast: [], seasons: [], more_seasons: [], evicted: null,
+};
+const show = (steps) => ({
+  ok: true, ref: 'show-5', kind: 'show', in_library: true, library_ref: 'show-5', title: 'Long Coast', season_count: 3,
+  play: { label: 'Play S1 E1', href: '/watch/play/e1?from=x' }, cast: [],
+  seasons: [{ number: 1, name: 'Season 1', episode_count: 1, key: 's1', selected: true, in_library: true, status: 'held', askable: false }],
+  more_seasons: [2, 3].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true })),
+  episodes: [{ number: 1, title: 'Episode 1', minutes: 45, thumb_url: null, key: 'e1', state: 'none', watched: false }],
+  evicted_seasons: [2, 3].map((n) => ({ season: n, step: steps[n - 2], pct: steps[n - 2] === 'downloading' ? 26 : null })),
+  seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 55, title: 'Long Coast' } },
+  download_again: false,
+});
+
+async function titled(ref, data, more) {
+  const t = tv({ kept: 'tok', app: { script: SCREENS } });
+  t.answers.poll = () => ready({ play: null });
+  t.answers['app/home'] = { rows: [] };
+  t.run();
+  await t.step(50);
+  Object.assign(t.answers, more);
+  t.answers['app/title/' + ref] = data;
+  t.win.TV.screen.push('title', { ref });
+  await t.step(400);
+  const doc = t.appDoc;
+  const top = () => { const s = doc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)); return s[s.length - 1]; };
+  t.look = () => ({
+    kick: top().querySelector('.tvt-kick').textContent,
+    note: top().querySelector('.tvt-note').textContent,
+    buttons: top().querySelectorAll('.tvt-btns [data-f]').map((b) => b.textContent),
+    focused: (t.win.TV.focus.current() || {}).textContent,
+    drained: /\bis-gone\b/.test(top().querySelector('.tvt-art').className),
+    toast: doc.getElementById('tvx-toast').textContent,
+  });
+  t.fill = () => (top().querySelector('.tvt-fill') || { style: {} }).style.transform;
+  t.tabs = () => top().querySelectorAll('.tvt-tab').map((b) => b.textContent);
+  t.hit = (text, sel = '[data-f]') => doc.querySelectorAll(sel).filter((n) => n.textContent.indexOf(text) >= 0)[0].click();
+  t.bodies = (p) => t.paths(p).map((c) => c.body);
+  return t;
+}
+
+const scenarios = {
+  // Opened by its old library address, which answers only where the film is now.
+  async film() {
+    const t = await titled('movie-101', { ok: true, library_ref: 'tmdb-movie-77' }, { 'app/title/tmdb-movie-77': film('evicted', null) });
+    const out = { evicted: t.look() };
+    t.answers['app/redownload'] = { ok: true };
+    t.key(OK);
+    out.pressed = t.look();
+    await t.step(50);
+    out.sent = { again: t.bodies('app/redownload'), request: t.paths('app/request').length, toast: t.look().toast };
+    t.answers['app/title/tmdb-movie-77'] = film('downloading', 40);
+    await t.step(AGAIN_MS + 50);
+    out.downloading = { ...t.look(), fill: t.fill() };
+    t.answers['app/title/tmdb-movie-77'] = film('arriving', null);
+    await t.step(AGAIN_MS + 50);
+    out.arriving = t.look();
+    t.answers['app/title/tmdb-movie-77'] = { ...film('ready', null), library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = back;
+    await t.step(AGAIN_MS + 50);
+    out.back = t.look();
+    const reads = t.paths('app/title/movie-201').length;
+    await t.step(3 * AGAIN_MS);
+    out.readsAfter = t.paths('app/title/movie-201').length - reads;
+    out.errors = t.errors;
+    return out;
+  },
+  async refused(how) {
+    const t = await titled('tmdb-movie-77', film('evicted', null));
+    t.answers['app/redownload'] = how === 'offline' ? [502, null] : [403, { ok: false, error: 'admins_only', message: 'Only an admin can bring this back.' }];
+    t.key(OK);
+    await t.step(50);
+    const out = t.look();
+    await t.step(AGAIN_MS * 2);
+    return { ...out, reads: t.paths('app/title/tmdb-movie-77').length, errors: t.errors };
+  },
+  // Opened while it is on its way: followed from the start, the first read of it in place.
+  async opened() {
+    const t = await titled('tmdb-movie-77', film('queued', null));
+    const out = { queued: t.look() };
+    t.answers['app/title/tmdb-movie-77'] = film('downloading', 7);
+    await t.step(AGAIN_MS + 50);
+    return { ...out, later: t.look(), errors: t.errors };
+  },
+  // With a cast, and a place kept for the person: the focus waits on the first face while it comes
+  // back, and goes to Resume once it is here.
+  async cast() {
+    const faces = [{ person_id: 7, name: 'Petra Lund', character: 'Juniper' }, { person_id: 8, name: 'Ansel Reed', character: 'The Stranger' }];
+    const kept = (step, pct) => film(step, pct, { cast: faces, evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
+    const t = await titled('tmdb-movie-77', kept('evicted', null));
+    const out = { evicted: t.look() };
+    t.answers['app/redownload'] = { ok: true };
+    t.key(OK);
+    out.pressed = t.look();
+    await t.step(50);
+    t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
+    await t.step(AGAIN_MS + 50);
+    out.downloading = t.look();
+    t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = { ...back, cast: faces };
+    await t.step(AGAIN_MS + 50);
+    out.back = t.look();
+    out.errors = t.errors;
+    return out;
+  },
+  // Plex lists the film again before the scan gives the person's place back: its Play has no resume.
+  async placeKept() {
+    const kept = (step, pct) => film(step, pct, { evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
+    const t = await titled('tmdb-movie-77', kept('evicted', null));
+    t.answers['app/redownload'] = { ok: true };
+    t.key(OK);
+    await t.step(50);
+    t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
+    await t.step(AGAIN_MS + 50);
+    t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = { ...back, play: { label: 'Play', href: '/watch/play/201' } };
+    await t.step(AGAIN_MS + 50);
+    const out = { back: t.look() };
+    for (const at of [0, 100, 400, 2500]) { await t.step(at ? 100 : 0); out['toast' + at] = t.look().toast; }
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Resume');
+    await t.step(20);
+    await t.step(9000);
+    t.hit('Start over');
+    await t.step(20);
+    out.plays = t.bodies('play');
+    out.errors = t.errors;
+    return out;
+  },
+  // Back in the library before it is indexed, so it is read again: the answer that follows says plain Play.
+  async placeDropped() {
+    const kept = (step, pct) => film(step, pct, { evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
+    const plain = { play: { label: 'Play', href: '/watch/play/201' } };
+    const t = await titled('tmdb-movie-77', kept('evicted', null));
+    t.answers['app/redownload'] = { ok: true };
+    t.key(OK);
+    await t.step(50);
+    t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = { ...back, ...plain, library_ref: '', download: { state: 'in_library' } };
+    await t.step(AGAIN_MS + 50);
+    const out = { back: t.look().buttons };
+    t.answers['app/title/movie-201'] = { ...back, ...plain };
+    await t.step(AGAIN_MS + 50);
+    out.later = t.look().buttons;
+    out.errors = t.errors;
+    return out;
+  },
+  // Opened after it is back, before the scan gives the place back: the server says where it was left.
+  async freshKept() {
+    const t = await titled('movie-201', { ...back, play: { label: 'Play', href: '/watch/play/201' }, kept_place: 2460 });
+    const out = { look: t.look() };
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Resume');
+    await t.step(20);
+    out.plays = t.bodies('play');
+    out.errors = t.errors;
+    return out;
+  },
+  // A season back before the scan gives the place back: the server says where each was left.
+  async showKept() {
+    const data = show(['ready', 'ready']);
+    data.play = { label: 'Resume S1 · E1', href: '/watch/play/e1?resume=1', kept_place: 900 };
+    data.episodes = [{ number: 1, title: 'Episode 1', minutes: 45, thumb_url: null, key: 'e1', state: 'in_progress', minutes_left: 30, kept_place: 900, watched: false }];
+    const t = await titled('show-5', data);
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Resume');
+    await t.step(9000);
+    t.hit('E1 · 30 min left');
+    await t.step(20);
+    return { plays: t.bodies('play'), errors: t.errors };
+  },
+  async castUnderAButton() {
+    const faces = [{ person_id: 7, name: 'Petra Lund', character: 'Juniper' }, { person_id: 8, name: 'Ansel Reed', character: 'The Stranger' }];
+    const t = await titled('tmdb-movie-77', film('evicted', null, { cast: faces }));
+    const top = t.appDoc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)).pop();
+    top.querySelector('.tvt-btns [data-f]').box = { left: 96, top: 580, width: 392, height: 84 };
+    top.querySelectorAll('.is-cast [data-f]').forEach((n, i) => { n.box = { left: 100 + i * 206, top: 760, width: 140, height: 200 }; });
+    t.key(DOWN);
+    await t.step(50);
+    return { focused: t.look().focused, errors: t.errors };
+  },
+  // The returned row is saved but the library index is not rebuilt yet: no way back left to
+  // show, and no Play either, so the screen keeps reading until the film is in the library.
+  async indexing() {
+    const t = await titled('tmdb-movie-77', film('arriving', null));
+    const late = { ...film('ready', null), evicted: null, download: { state: 'in_library', tmdb_id: 77 } };
+    t.answers['app/title/tmdb-movie-77'] = late;
+    await t.step(AGAIN_MS + 50);
+    const out = { waiting: t.look() };
+    await t.step(AGAIN_MS + 50);
+    out.reads = t.paths('app/title/tmdb-movie-77').length;
+    t.answers['app/title/tmdb-movie-77'] = { ...late, in_library: true, library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = back;
+    await t.step(AGAIN_MS + 50);
+    out.back = t.look();
+    const reads = t.paths('app/title/movie-201').length + t.paths('app/title/tmdb-movie-77').length;
+    await t.step(3 * AGAIN_MS);
+    out.readsAfter = t.paths('app/title/movie-201').length + t.paths('app/title/tmdb-movie-77').length - reads;
+    out.errors = t.errors;
+    return out;
+  },
+  async show() {
+    const t = await titled('show-5', show(['evicted', 'evicted']));
+    const out = { before: { ...t.look(), tabs: t.tabs() } };
+    t.hit('Download again');
+    await t.step(50);
+    const dlg = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
+    out.picker = { title: dlg.querySelector('.tvt-pick').firstChild.textContent, chips: dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent), focused: t.look().focused };
+    t.hit('Season 3', '.tvt-chip');
+    out.one = t.look().focused;
+    t.answers['app/request'] = { ok: true, outcome: 'queued' };
+    t.key(OK);
+    await t.step(400);
+    out.asked = { ...t.look(), tabs: t.tabs(), bodies: t.bodies('app/request') };
+    t.answers['app/title/show-5'] = show(['downloading', 'evicted']);
+    await t.step(AGAIN_MS + 50);
+    out.downloading = { ...t.look(), tabs: t.tabs() };
+    t.answers['app/title/show-5'] = show(['ready', 'evicted']);
+    await t.step(AGAIN_MS + 50);
+    out.ready = { ...t.look(), tabs: t.tabs() };
+    out.errors = t.errors;
+    return out;
+  },
+  // Seasons on their way back that the library holds again: the server lists them no more as
+  // evicted, only as the show's seasons. `how`: one season, two, or one of two from a show that
+  // had nothing in the library, opened by its TMDB address.
+  async showBack(how) {
+    const ep = (n, more) => ({ number: n, title: 'Episode ' + n, minutes: 45, thumb_url: null, key: 'e2' + n, state: 'none', watched: false, ...more });
+    const held = (on, gone, ref = 'show-5') => ({
+      ok: true, ref, kind: 'show', in_library: true, library_ref: ref, title: 'Long Coast', season_count: 3, cast: [],
+      play: { label: 'Play S1 E1', href: '/watch/play/e1?from=x' },
+      seasons: on.map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: 's' + n, selected: n === on[0], in_library: true, status: 'held', askable: false })),
+      more_seasons: [1, 2, 3].filter((n) => !on.includes(n)).map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true })),
+      episodes: [{ number: 1, title: 'Episode 1', minutes: 45, thumb_url: null, key: 'e1', state: 'none', watched: false }],
+      evicted_seasons: Object.keys(gone).map((n) => ({ season: Number(n), step: gone[n], pct: gone[n] === 'downloading' ? 40 : null })),
+      seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 55, title: 'Long Coast' } },
+      download_again: false,
+    });
+    const listed = (gone, more) => ({
+      ...held([], gone, 'tmdb-tv-55'), in_library: false, library_ref: null, play: null, seasons: [], episodes: [],
+      more_seasons: [1, 2].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: null, in_library: false, status: null })),
+      download: { state: null, tmdb_id: 55 }, download_again: true, ...more,
+    });
+    const season = { ok: true, episodes: [ep(1), ep(2), ep(3, { state: 'in_progress', minutes_left: 13, progress_pct: 70, kept_place: 1920 }), ep(4)] };
+    let t;
+    if (how === 'oneOfTwo') {
+      t = await titled('tmdb-tv-55', listed({ 1: 'queued', 2: 'evicted' }));
+      t.answers['app/title/tmdb-tv-55'] = listed({ 2: 'evicted' }, { library_ref: 'show-9' });
+      // Its one season is the one the answer gives the episodes of.
+      t.answers['app/title/show-9'] = { ...held([1], { 2: 'evicted' }, 'show-9'), episodes: season.episodes };
+    } else {
+      const two = how === 'two';
+      t = await titled('show-5', held(two ? [1] : [1, 3], two ? { 2: 'queued', 3: 'queued' } : { 2: 'queued' }));
+      t.answers['app/title/show-5'] = held(two ? [1] : [1, 3], two ? { 2: 'downloading', 3: 'queued' } : { 2: 'downloading' });
+      await t.step(AGAIN_MS + 50);
+      t.answers['app/title/show-5'] = held([1, 2, 3], {});
+      t.answers['app/title/show-5/season/2'] = season;
+    }
+    await t.step(AGAIN_MS + 50);
+    await t.step(400);
+    const top = t.appDoc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)).pop();
+    const out = {
+      ...t.look(), tabs: t.tabs(),
+      on: top.querySelectorAll('.tvt-tab.is-on').map((b) => b.textContent),
+      heading: top.querySelector('.is-eps .tvt-h').textContent,
+      episodes: top.querySelectorAll('.is-eps .tvt-card').map((c) => c.textContent),
+    };
+    const titleReads = () => ['show-5', 'show-9', 'tmdb-tv-55'].reduce((n, ref) => n + t.paths('app/title/' + ref).length, 0);
+    const reads = titleReads();
+    await t.step(3 * AGAIN_MS);
+    out.readsAfter = titleReads() - reads;
+    t.answers.play = { ok: true, id: 1 };
+    const kept = top.querySelectorAll('.is-eps .tvt-card').filter((c) => c.textContent.indexOf('E3 · 13 min left') >= 0)[0];
+    if (kept) kept.click();
+    await t.step(20);
+    out.plays = t.bodies('play');
+    out.errors = t.errors;
+    return out;
+  },
+  // Without the TMDB id a request needs there is nothing Download again could ask for.
+  async showNoId() {
+    const data = show(['evicted', 'evicted']);
+    data.seasons_request = { url: '/api/search/download', body: { media_type: 'tv', title: 'Long Coast' } };
+    const t = await titled('show-5', data);
+    return { ...t.look(), errors: t.errors };
+  },
+};
+
+scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => process.stdout.write(JSON.stringify(out)),
+  (e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.fixture(scope="module")
+def evicted(tmp_path_factory):
+    script = tmp_path_factory.mktemp("tv") / "evicted.js"
+    script.write_text(EVICTED_JS)
+
+    def run(scenario: str, arg: str | None = None):
+        args = (scenario,) + ((arg,) if arg is not None else ())
+        result = run_node(
+            script,
+            *args,
+            env={"TV_HARNESS": str(HARNESS.resolve())},
+            node_args=("--expose-internals",),
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    return run
+
+
+def test_an_evicted_film_comes_back_by_one_press_queued_at_once_then_followed_to_resume(
+    evicted,
+) -> None:
+    out = evicted("film")
+    assert out["evicted"]["kick"] == "Film · Evicted" and out["evicted"]["drained"]
+    assert out["evicted"]["buttons"] == ["Download again"]
+    assert out["evicted"]["focused"] == "Download again"
+    # Queued before the server answers, where the button was, with the focus on it.
+    assert out["pressed"]["buttons"] == ["Queued"] and out["pressed"]["focused"] == "Queued"
+    # A film comes back by Re-download, which anyone may ask for, never by a new request.
+    assert out["sent"]["again"] == [{"title": "Lantern", "tmdb_id": 77}]
+    assert out["sent"]["request"] == 0
+    assert out["sent"]["toast"] == ""
+    down = out["downloading"]
+    assert down["buttons"] == ["Downloading 40%"] and down["focused"] == "Downloading 40%"
+    assert "scaleX(0.4)" in down["fill"] and down["kick"] == "Film · Evicted"
+    # Radarr has the file but Plex does not list it yet: still on its way, never Ready or Play.
+    assert (
+        out["arriving"]["buttons"] == ["Almost ready"]
+        and out["arriving"]["kick"] == "Film · Evicted"
+    )
+    assert "is ready to watch" not in out["arriving"]["toast"]
+    # Plex has it: Resume and Start over, the place it was left said, the colour whole.
+    came = out["back"]
+    assert came["buttons"][0].startswith("Resume") and came["buttons"][1] == "Start over"
+    assert came["focused"].startswith("Resume") and not came["drained"]
+    assert came["note"] == "Ready. You were 41 minutes in."
+    assert out["readsAfter"] == 0 and out["errors"] == []
+
+
+def test_a_film_in_the_library_without_its_index_yet_is_read_again_until_play_shows(
+    evicted,
+) -> None:
+    out = evicted("indexing")
+    assert out["reads"] >= 3
+    assert out["back"]["buttons"][0].startswith("Resume") and out["errors"] == []
+    assert out["readsAfter"] == 0
+
+
+@pytest.mark.parametrize(
+    ("how", "said"),
+    [("refused", "Only an admin can bring this back."), ("offline", "not answering")],
+)
+def test_a_download_again_refused_turns_back_into_its_button_and_says_why(
+    evicted, how: str, said: str
+) -> None:
+    out = evicted("refused", how)
+    assert out["buttons"] == ["Download again"] and out["focused"] == "Download again"
+    assert said in out["toast"] and out["kick"] == "Film · Evicted"
+    # Nothing is on its way, so nothing is read again.
+    assert out["reads"] == 1 and out["errors"] == []
+
+
+def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicted) -> None:
+    out = evicted("show")
+    before = out["before"]
+    assert before["kick"] == "Show · 2 seasons evicted"
+    assert before["tabs"] == ["Season 1", "Season 2 · Evicted", "Season 3 · Evicted"]
+    assert before["buttons"] == ["Play S1 E1", "Download again"]
+    assert "Seasons 2 and 3 were evicted" in before["note"]
+    picker = out["picker"]
+    assert picker["title"] == "Download again"
+    assert picker["chips"] == ["Season 2 · Evicted", "Season 3 · Evicted"]
+    assert picker["focused"] == "Download 2 seasons again"
+    assert out["one"] == "Download 1 season again"
+    asked = out["asked"]
+    # Watched for again as well as searched for, as it was before it was evicted.
+    assert asked["bodies"] == [
+        {
+            "media_type": "tv",
+            "tmdb_id": 55,
+            "title": "Long Coast",
+            "search_seasons": [2],
+            "monitored_seasons": [2],
+        }
+    ]
+    assert asked["buttons"] == ["Play S1 E1", "Queued"]
+    assert asked["tabs"][1:] == ["Season 2 · Queued", "Season 3 · Evicted"]
+    assert out["downloading"]["buttons"] == ["Play S1 E1", "Downloading 26%"]
+    assert out["downloading"]["tabs"][1] == "Season 2 · Downloading"
+    ready = out["ready"]
+    assert ready["tabs"][1:] == ["Season 2", "Season 3 · Evicted"]
+    assert ready["buttons"] == ["Play S1 E1", "Download again"]
+    assert ready["kick"] == "Show · 1 season evicted" and ready["toast"] == ""
+    assert ready["note"] == "Season 2 is ready. Season 3 is still evicted."
+    assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("how", "note", "season", "tabs"),
+    [
+        ("one", "Season 2 is ready.", "Season 2", ["Season 1", "Season 2", "Season 3"]),
+        ("two", "Seasons 2 and 3 are ready.", "Season 2", ["Season 1", "Season 2", "Season 3"]),
+        (
+            "oneOfTwo",
+            "Season 1 is ready. Season 2 is still evicted.",
+            "Season 1",
+            ["Season 1", "Season 2 · Evicted"],
+        ),
+    ],
+)
+def test_seasons_back_in_the_library_are_said_ready_and_open_on_the_first_with_its_place(
+    evicted, how: str, note: str, season: str, tabs: list[str]
+) -> None:
+    out = evicted("showBack", how)
+    assert out["note"] == note and out["tabs"] == tabs
+    # The season back is chosen and focused, its episodes under it.
+    assert out["focused"] == season and out["on"] == [season]
+    assert out["heading"].startswith(season)
+    # Where the person left an episode of it is offered, and played from there.
+    assert any("E3 · 13 min left" in e for e in out["episodes"])
+    assert [p["position_s"] for p in out["plays"]] == [1920]
+    # Back, it is read again no more, unless a season is still on its way.
+    assert out["readsAfter"] == 0 and out["errors"] == []
+
+
+def test_evicted_seasons_with_nothing_to_ask_for_draw_no_download_again(evicted) -> None:
+    out = evicted("showNoId")
+    assert out["buttons"] == ["Play S1 E1"]
+    assert out["errors"] == []
+
+
+def test_a_film_opened_on_its_way_back_is_followed_from_the_start(evicted) -> None:
+    out = evicted("opened")
+    assert out["queued"]["buttons"] == ["Queued"] and out["queued"]["focused"] == "Queued"
+    assert (
+        out["later"]["buttons"] == ["Downloading 7%"]
+        and out["later"]["focused"] == "Downloading 7%"
+    )
+    assert out["errors"] == []
+
+
+def test_a_film_on_its_way_back_waits_on_its_cast_and_says_the_place_is_kept(evicted) -> None:
+    out = evicted("cast")
+    assert out["evicted"]["focused"] == "Download again"
+    assert "place is kept" not in out["evicted"]["note"]
+    # Nothing to press while it comes back: the first face of the cast holds the focus.
+    assert out["pressed"]["buttons"] == ["Queued"]
+    assert "Petra Lund" in out["pressed"]["focused"]
+    assert out["pressed"]["note"].startswith("Your place is kept.")
+    assert out["downloading"]["buttons"] == ["Downloading 29%"]
+    assert "Petra Lund" in out["downloading"]["focused"]
+    assert out["downloading"]["note"].startswith("Your place is kept.")
+    assert out["back"]["focused"].startswith("Resume")
+    assert out["errors"] == []
+
+
+def test_a_film_back_before_its_place_is_restored_still_resumes_where_it_was_left(
+    evicted,
+) -> None:
+    out = evicted("placeKept")
+    came = out["back"]
+    assert came["note"] == "Ready. You were 41 minutes in."
+    assert came["buttons"][0].startswith("Resume") and "1 h 3 min left" in came["buttons"][0]
+    assert came["buttons"][1] == "Start over"
+    # The screen says it is ready: no toast says it again.
+    assert [out[f"toast{at}"] for at in (0, 100, 400, 2500)] == [""] * 4
+    assert out["plays"] == [
+        {"rating_key": "201", "position_s": 2460, "confirm": False},
+        {"rating_key": "201", "position_s": 0, "confirm": False},
+    ]
+    assert out["errors"] == []
+
+
+def test_a_film_whose_place_is_gone_by_the_next_answer_plays_from_the_start(evicted) -> None:
+    out = evicted("placeDropped")
+    assert out["back"][0].startswith("Resume")
+    assert out["later"][0].startswith("Play") and "Start over" not in out["later"]
+    assert out["errors"] == []
+
+
+def test_a_film_opened_back_before_its_place_is_restored_resumes_where_the_server_says(
+    evicted,
+) -> None:
+    out = evicted("freshKept")
+    assert (
+        out["look"]["buttons"][0].startswith("Resume") and out["look"]["buttons"][1] == "Start over"
+    )
+    assert out["plays"] == [{"rating_key": "201", "position_s": 2460, "confirm": False}]
+    assert out["errors"] == []
+
+
+def test_a_season_back_before_its_place_is_restored_resumes_its_episode_where_it_was_left(
+    evicted,
+) -> None:
+    out = evicted("showKept")
+    assert [p["position_s"] for p in out["plays"]] == [900, 900]
+    assert out["errors"] == []
+
+
+def test_down_from_a_lone_button_lands_on_the_first_face_of_the_cast(evicted) -> None:
+    out = evicted("castUnderAButton")
+    assert "Petra Lund" in out["focused"] and out["errors"] == []

@@ -21,20 +21,12 @@ def _transitions() -> list[tuple[tuple[str, ...], str, str]]:
     ]
 
 
-def test_with_reduced_motion_the_pane_and_its_views_only_fade_on_the_fast_duration() -> None:
-    calm = {
-        sel: {"transition": value} for media, sel, value in _transitions() if media == (REDUCED,)
-    }
-    assert {".you-view", ".you-view.is-on"} <= set(calm)
-    assert any(".you__panel" in sel and ".you__veil" in sel for sel in calm)
-    for sel, decls in calm.items():
-        for part in decls["transition"].split(","):
-            prop, duration = part.split()[:2]
-            assert prop in {"opacity", "visibility"}, (sel, part)
-            assert duration in {"var(--dur-fast)", "0s"}, (sel, part)
-        # The page's own reduced motion cuts every transition to nothing; the pane's fade must win.
-        assert "!important" in decls["transition"], sel
-    # What slides in full motion stands still.
+def test_with_reduced_motion_the_pane_and_its_views_come_and_go_at_once() -> None:
+    calm = {sel: value for media, sel, value in _transitions() if media == (REDUCED,)}
+    assert any(".you__panel" in sel and ".you__veil" in sel and ".you-view" in sel for sel in calm)
+    for sel, value in calm.items():
+        # The page's own rule is not enough: the pane's own transitions are more specific.
+        assert value == "none !important", sel
     for still in (".you-view", ".you__panel"):
         assert style(still, "_you.css", REDUCED)["transform"] == "none", still
 
@@ -51,7 +43,9 @@ def test_the_pane_moves_only_by_transform_and_opacity_on_the_app_s_duration_toke
                 "color",
                 "none",
             }, (sel, part)
-            assert re.search(r"var\(--dur(-fast|-slow)?\)|\b0s\b|^\s*none\s*$", part), (sel, part)
+            assert re.search(
+                r"var\(--dur(-fast|-slow)?\)|\b0s\b|^\s*none(\s*!important)?\s*$", part
+            ), (sel, part)
 
 
 def test_on_a_phone_the_sheet_is_dragged_by_the_finger_with_no_easing_in_the_way() -> None:
@@ -129,14 +123,12 @@ def test_views_on_the_glass_never_show_their_words_through_each_other() -> None:
     # moves it then, and leaves its fade to this sheet).
     assert style(".you-view", "_you.css")["opacity"] == "0"
     assert style(".you-view.is-on", "_you.css")["opacity"] == "1"
-    for media in (None, REDUCED):
-        gone = _opacity_timing(style(".you-view", "_you.css", media)["transition"])
-        come = _opacity_timing(style(".you-view.is-on", "_you.css", media)["transition"])
-        # The view a step leaves is gone before the one it brings starts to show.
-        assert gone[0] + gone[1] <= come[1], media
-        if media is None:
-            # and the new one is in place by the end of the push
-            assert come[0] + come[1] <= _seconds("var(--dur-slow)") + 1e-9
+    gone = _opacity_timing(style(".you-view", "_you.css")["transition"])
+    come = _opacity_timing(style(".you-view.is-on", "_you.css")["transition"])
+    # The view a step leaves is gone before the one it brings starts to show,
+    assert gone[0] + gone[1] <= come[1]
+    # and the new one is in place by the end of the push.
+    assert come[0] + come[1] <= _seconds("var(--dur-slow)") + 1e-9
 
 
 def _seconds(value: str) -> float:

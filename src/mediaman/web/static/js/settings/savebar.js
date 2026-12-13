@@ -212,7 +212,7 @@
     return keys;
   }
 
-  // Each setting, with each library's selection and limit as one of its own.
+  // Each setting, with each library's selection and folder as one of its own.
   function things(snap) {
     return Object.assign({}, snap.values, snap.disk && MM.settings.diskThresholds.things(snap.disk));
   }
@@ -247,19 +247,13 @@
     paintTests();
   }
 
-  var DAYS = ['min_age_days', 'inactivity_days', 'grace_days'];
-
-  // A limit with no path or no percentage is none, and the library is always scanned.
-  function limitOf(thing) {
-    var parts = /^(\d+) ./.exec(thing || '');
-    return parts ? Number(parts[1]) : 0;
-  }
-
-  // Whether more may be deleted with one value of a thing than with another.
-  function deletesMore(key, to, from) {
-    if (key.indexOf('lib:') === 0) return !!to && !from;
-    if (key.indexOf('limit:') === 0) return limitOf(to) < limitOf(from);
-    return DAYS.indexOf(key) !== -1 && Number(to) < Number(from);
+  // Whether more may be evicted with one value of a thing than with another.
+  function evictsMore(key, to, from) {
+    if (key.indexOf('lib:') === 0 || key.indexOf('path:') === 0) return !!to && !from;
+    if (key === 'eviction_mode') return to === 'on' && from !== 'on';
+    if (key === 'keep_free_gb' || key === 'daily_limit_gb') return Number(to) > Number(from);
+    if (key === 'daily_limit_on' || key === 'evict_only_recoverable') return to === 'false' && from === 'true';
+    return false;
   }
 
   // The server tells no secret, and keeps the stored one when it is sent a blank or masked field.
@@ -336,10 +330,10 @@
   }
 
   function thingLabel(key) {
-    var part = /^(lib|limit):(.*)$/.exec(key);
+    var part = /^(lib|path):(.*)$/.exec(key);
     if (!part) return fieldLabel(key);
     var title = MM.settings.diskThresholds.titleOf(part[2]);
-    return part[1] === 'lib' ? 'scanning of ' + title : 'disk threshold of ' + title;
+    return part[1] === 'lib' ? 'whether ' + title + ' is looked after' : 'folder of ' + title;
   }
 
   function leftAsStored(keys) {
@@ -395,7 +389,7 @@
     function putBack(key) { return !!unsure[key] && mine[key] === unsure[key].old; }
     function undone(key) {
       if (isSecret(key) && mine[key] === MASKED_SECRET) return false;
-      return unsure[key].sent.indexOf(has[key]) !== -1 && !deletesMore(key, mine[key], has[key]);
+      return unsure[key].sent.indexOf(has[key]) !== -1 && !evictsMore(key, mine[key], has[key]);
     }
     var sent = rebase(now, stored, function (key) {
       if (putBack(key)) return undone(key);
@@ -472,7 +466,7 @@
       if (m) {
         var words = FIELD_ERROR_WORDS[i][1].replace(/\$(\d)/g, function (_, n) { return m[n] || ''; });
         var label = fieldLabel(key);
-        // "Minimum age in days" ends in the unit the words end in: it is said once, at the end.
+        // "Space to keep free on each disk, in GB" ends in the unit the words end in: it is said once, at the end.
         var unit = / (\w+)\.$/.exec(words);
         var named = unit && label.match(new RegExp('^(.+) in ' + unit[1] + '$', 'i'));
         return (named ? named[1] : label) + ' ' + words;
@@ -552,7 +546,7 @@
 
   // Number fields whose value is outside the min and max the page gives them, as a refusal's detail.
   function outOfRange() {
-    return settingsControls().filter(function (el) { return el.type === 'number' && el.value !== ''; })
+    return settingsControls().filter(function (el) { return el.type === 'number' && el.value !== '' && !el.disabled; })
       .map(function (el) {
         var n = Number(el.value);
         var min = el.getAttribute('min');
@@ -560,7 +554,7 @@
         var low = min !== null && min !== '' && !(n >= Number(min));
         var high = max !== null && max !== '' && !(n <= Number(max));
         if (!low && !high) return null;
-        // "Minimum age in days" gives the unit the reason ends in.
+        // "Space to keep free on each disk, in GB" gives the unit the reason ends in.
         var unit = /\sin (\w+)$/.exec(fieldLabel(el.id));
         var range = min !== null && max !== null ? 'must be between ' + min + ' and ' + max
           : low ? 'must be at least ' + min : 'must be at most ' + max;
@@ -637,7 +631,7 @@
       var keys = changedKeys(saved, snapshot()).concat(Object.keys(unsure));
       var names = [];
       keys.forEach(function (key) {
-        var el = /^(plex_libraries|disk_thresholds|lib:|limit:)/.test(key)
+        var el = /^(plex_libraries|disk_thresholds|lib:|path:)/.test(key)
           ? document.querySelector('.stx-sec[data-sec="libraries"]')
           : document.getElementById(key);
         var sec = el && el.closest('.stx-sec');

@@ -130,9 +130,9 @@ def test_every_quiet_blue_and_red_word_on_this_glass_keeps_4_5_to_1_over_a_white
 # A control's words, and the fill under them in each state: a pill's own glass over the halved
 # frame (None), or a fill lying on glass of the tint opacity named.
 STATES = [
-    # The keep pill and Stop, red on the controls' glass, at rest, lit and pressed.
-    (".player-keep-btn", ".player-pill::before", None),
-    (".player-keep-btn", ".player-pill:hover::before", None),
+    # Stop, red on the controls' glass, at rest, lit and pressed.
+    (".player-away-stop", ".player-pill::before", None),
+    (".player-away-stop", ".player-pill:hover::before", None),
     (".player-away-stop", ".player-pill:active::before", None),
     # A quiet pill on a card's glass, at rest and lit.
     (None, ".player-card .player-pill:not(.player-pill--primary)::before", "--g-a"),

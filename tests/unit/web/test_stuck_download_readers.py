@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 from mediaman.services.arr import build
 from mediaman.services.arr.state import annotate_download_states
 from mediaman.services.mail.newsletter import enrich
-from tests.unit.services.mail.test_newsletter_template import _full_context, env  # noqa: F401
+from tests.unit.services.mail.test_mail_templates import _ENV, _pick
 from tests.unit.web.test_search_api import (  # noqa: F401 - fixtures
     _reset_search_limiter,
     _tmdb_movie_payload,
@@ -62,7 +62,7 @@ def test_a_search_title_whose_download_will_not_import_needs_attention(
     assert data["download_state"] == "needs_attention"
 
 
-def test_a_newsletter_pick_whose_download_will_not_import_says_it_needs_attention(monkeypatch, env):
+def test_a_newsletter_pick_whose_download_will_not_import_says_it_needs_attention(monkeypatch):
     monkeypatch.setattr(enrich, "build_radarr_from_db", _radarr)
     monkeypatch.setattr(enrich, "build_sonarr_from_db", lambda *_a: None)
     items = [{"tmdb_id": 438631, "media_type": "movie", "download_url": "https://example/d/x"}]
@@ -70,14 +70,13 @@ def test_a_newsletter_pick_whose_download_will_not_import_says_it_needs_attentio
     enrich._annotate_rec_download_states(items, MagicMock(), "k")
 
     assert items[0]["download_state"] == "needs_attention"
-    context = _full_context()
-    card = context["this_week_items"][0] | items[0]
-    html = env.get_template("newsletter.html").render(**(context | {"this_week_items": [card]}))
+    card = _pick("Mine", "personal") | items[0]
+    html = _ENV.get_template("newsletter.html").render(this_week_items=[card])
     dot = r"background:(#[0-9a-f]{6})[^>]*></span>"
-    (colour,) = re.findall(dot + "Needs attention<", html)
-    on_its_way = env.get_template("newsletter.html").render(
-        **(context | {"this_week_items": [card | {"download_state": "queued"}]})
+    colour = set(re.findall(dot + "Needs attention<", html))
+    on_its_way = _ENV.get_template("newsletter.html").render(
+        this_week_items=[card | {"download_state": "queued"}]
     )
-    (queued,) = re.findall(dot + "On its way<", on_its_way)
+    queued = set(re.findall(dot + "On its way<", on_its_way))
     assert colour != queued
     assert 'href="https://example/d/x"' not in html

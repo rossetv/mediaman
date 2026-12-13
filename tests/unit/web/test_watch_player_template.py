@@ -143,19 +143,12 @@ def test_data_attributes_carry_the_context(name):
     assert root["data-back-href"] == ctx["back_href"]
     assert json.loads(root["data-next"]) == ctx["next"]
     assert root["data-show-href"] == (ctx["show_href"] or "")
-    assert json.loads(root["data-leaving"]) == ctx["leaving"]
 
 
 @pytest.mark.parametrize(("place_s", "attribute"), [(0.0, "0.0"), (12.5, "12.5"), (None, "")])
 def test_the_place_saved_is_told_apart_from_none(place_s, attribute):
     _, page = _render({**EPISODE, "start_s": 0, "place_s": place_s})
     assert page.player()["data-place-s"] == attribute
-
-
-@pytest.mark.parametrize(("days", "says"), [(-1, "Leaving any day"), (0, "Leaving today")])
-def test_a_date_that_has_passed_is_not_called_today(days, says):
-    _, page = _render({**EPISODE, "leaving": {"days": days, "keep_id": "88"}})
-    assert any(c.startswith(f"{says} · Keep") for c in page.controls())
 
 
 @pytest.mark.parametrize("state", ["next", "end", "unknown"])
@@ -172,26 +165,18 @@ def test_hostile_title_stays_data():
     assert [t for t, a in page.elements if t == "script" and not a.get("src")] == []
 
 
-def test_episode_with_next_and_leaving_shows_both():
+def test_the_player_says_nothing_of_leaving_and_offers_no_keep_even_when_told_a_title_leaves():
     _, page = _render(EPISODE)
     controls = page.controls()
     assert any("Next episode" in c for c in controls)
-    assert any("Leaving in 2 days" in c and "Keep" in c for c in controls)
-    keep_days = [a["data-keep-days"] for t, a in page.elements if "data-keep-days" in a]
-    assert keep_days == ["7", "30", "90"]
+    assert not any("Leaving" in c or "Keep" in c for c in controls)
+    assert not [a for t, a in page.elements if "data-keep-days" in a or "data-leaving" in a]
 
 
 @pytest.mark.parametrize("name", ["last_episode", "movie"])
-def test_without_next_or_leaving_neither_shows(name):
+def test_without_a_next_episode_none_is_offered(name):
     _, page = _render(CONTEXTS[name])
-    controls = page.controls()
-    assert not any("Next episode" in c for c in controls)
-    assert not any("Leaving" in c for c in controls)
-
-
-def test_one_day_left_reads_in_the_singular():
-    _, page = _render({**EPISODE, "leaving": {"days": 1, "keep_id": "88"}})
-    assert any(c.startswith("Leaving in 1 day ·") for c in page.controls())
+    assert not any("Next episode" in c for c in page.controls())
 
 
 def test_an_item_without_media_details_offers_original_and_the_three_basic_qualities():

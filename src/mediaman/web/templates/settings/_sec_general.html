@@ -1,21 +1,21 @@
-{# General & Schedule — base URL, scan cadence, library sync, AI toggle. #}
+{# General & Schedule — base URL, the weekly email's day and time, library sync, AI toggle. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-general", "General & Schedule", "Server URL, scan cadence, sync, and AI recommendations") %}
+{% call c.setg_block("setg-general", "General & Schedule", "Server URL, the weekly email, sync, and AI recommendations") %}
 
   {% call c.setg_card(title="Application", sub="Where mediaman is reachable from subscribers’ email clients.") %}
-    {% call c.setg_row("Base URL", "Used to build keep-links and links back to mediaman in weekly emails. Must be reachable from outside your LAN.") %}
+    {% call c.setg_row("Base URL", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN.") %}
       <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Base URL"
              value="{{ settings.get('base_url', '') }}"
              placeholder="https://mediaman.example.com">
     {% endcall %}
   {% endcall %}
 
-  {% call c.setg_card(title="Scan schedule", sub="When the weekly cleanup scan runs.") %}
-    {% call c.setg_row("Scan day") %}
+  {% call c.setg_card(title="Weekly email", sub="When the weekly email goes out. New picks are made just before it.") %}
+    {% call c.setg_row("Day") %}
       {% set days = {'mon':'Monday','tue':'Tuesday','wed':'Wednesday','thu':'Thursday','fri':'Friday','sat':'Saturday','sun':'Sunday'} %}
       {% set scan_day = settings.get('scan_day', 'mon')|string|lower|replace(' ', '') %}
-      <select class="inp {{ 'inp--sm' if scan_day in days else 'inp--md' }}" id="scan_day" aria-label="Scan day">
+      <select class="inp {{ 'inp--sm' if scan_day in days else 'inp--md' }}" id="scan_day" aria-label="Weekly email day">
         {# The API also takes several days, which no choice below holds. #}
         {% if scan_day not in days %}
         {% set names = [] %}
@@ -30,8 +30,8 @@
         {% endfor %}
       </select>
     {% endcall %}
-    {% call c.setg_row("Scan time", "Local time in the timezone below.") %}
-      <input class="inp inp--sm" type="time" id="scan_time" aria-label="Scan time" required
+    {% call c.setg_row("Time", "Local time in the timezone below.") %}
+      <input class="inp inp--sm" type="time" id="scan_time" aria-label="Weekly email time" required
              value="{{ settings.get('scan_time', '09:00') }}">
     {% endcall %}
     {% call c.setg_row("Timezone", "Used for schedule display and “days ago” math.") %}
@@ -52,7 +52,7 @@
     <button type="button" class="btn-test" id="btn-sync-library">Sync now</button>
   {% endset %}
   {% call c.setg_card(title="Library sync",
-                         sub="Keeps mediaman’s copy of your Plex library up to date between weekly scans. Never deletes anything.",
+                         sub="Keeps mediaman’s copy of your Plex library and of what was watched up to date. Never deletes anything.",
                          header_actions=sync_actions) %}
     {% call c.setg_row("Sync interval", "Syncs media items and watch history. Lower = more current, but more load on Plex.") %}
       {% set intervals = {

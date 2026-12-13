@@ -252,98 +252,20 @@ class TestKeepShowTransactionAtomicity:
         assert row is None
 
 
-class TestKeepSubmitTokenAtomicity:
-    """Mark_token_consumed + apply_keep_snooze + log_audit are in one transaction."""
+class TestKeepLinksConsumeNothing:
+    """An old keep link's posts keep nothing, so they use up no token either."""
 
-    @pytest.fixture(autouse=True)
-    def _reset_post_limiter(self):
-        _KEEP_POST_LIMITER.reset()
-        yield
-        _KEEP_POST_LIMITER.reset()
-
-    def test_successful_snooze_records_token_hash(self, conn):
-        """A successful keep_submit must insert the token hash into keep_tokens_used."""
+    def test_a_post_twice_answers_alike_and_records_no_token(self, conn):
         action_id = _insert_deletion_action(conn)
         token = _make_keep_token(conn, "mi1", action_id)
         client = _keep_app(conn)
 
-        resp = client.post(f"/keep/{token}", data={"duration": "30 days"})
+        answers = [client.post(f"/keep/{token}", data={"duration": "30 days"}) for _ in (1, 2)]
 
-        assert resp.status_code in (200, 302, 307)
-        th = token_hash(token)
-        row = conn.execute(
-            "SELECT token_hash FROM keep_tokens_used WHERE token_hash = ?", (th,)
+        assert [r.status_code for r in answers] == [410, 410]
+        assert not conn.execute(
+            "SELECT 1 FROM keep_tokens_used WHERE token_hash = ?", (token_hash(token),)
         ).fetchone()
-        assert row is not None
-
-    def test_replay_returns_409(self, conn):
-        """Submitting the same token a second time must return 409 already_processed."""
-        action_id = _insert_deletion_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-        client = _keep_app(conn)
-
-        client.post(f"/keep/{token}", data={"duration": "30 days"})
-        resp = client.post(f"/keep/{token}", data={"duration": "30 days"})
-
-        assert resp.status_code == 409
-        body = json.loads(resp.text)
-        assert body["error"] == "already_processed"
-
-    def test_lapsed_keep_returns_400(self, conn):
-        """A keep that has lapsed must return 400 before any write."""
-        insert_media_item(
-            conn,
-            id="mi_exp",
-            title="Expired",
-            plex_rating_key="rk-exp",
-            file_path="/f",
-            file_size_bytes=1,
-        )
-        # Insert with execute_at in the past
-        past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
-        action_id = insert_scheduled_action(
-            conn,
-            media_item_id="mi_exp",
-            token="placeholder",
-            execute_at=past,
-            action="snoozed",
-            delete_status="pending",
-        )
-        token = _make_keep_token(conn, "mi_exp", action_id)
-        client = _keep_app(conn)
-
-        resp = client.post(f"/keep/{token}", data={"duration": "30 days"})
-
-        assert resp.status_code == 400
-        body = json.loads(resp.text)
-        assert body["error"] == "invalid_or_expired"
-
-
-class TestKeepForeverTokenAtomicity:
-    """Mark_token_consumed + apply_keep_forever + log_audit atomic."""
-
-    def test_replay_of_forever_returns_409(self, conn, app_factory, authed_client):
-        """Submitting a forever keep twice must yield 409 on the second attempt."""
-        action_id = _insert_deletion_action(conn)
-        token = _make_keep_token(conn, "mi1", action_id)
-
-        app = FastAPI()
-        app.include_router(keep_router)
-        app.state.config = Config(secret_key=_SECRET)
-        app.state.db = conn
-        app.state.templates = MagicMock()
-        set_connection(conn)
-
-        from mediaman.web.auth.middleware import get_current_admin
-
-        app.dependency_overrides[get_current_admin] = lambda: "admin"
-        client = TestClient(app, raise_server_exceptions=True)
-
-        client.post(f"/api/keep/{token}/forever")
-        resp = client.post(f"/api/keep/{token}/forever")
-
-        assert resp.status_code == 409
-        assert resp.json()["error"] == "already_processed"
 
 
 class TestSonarrTmdbIdFiltering:

@@ -23,27 +23,6 @@ const scenarios = {
     return { why: p.text('.ttl__failed-why'), retry: !!p.q('.ttl__failed-actions .watch-btn--grey') };
   },
 
-  // A window resized, or a phone turned, with a leaving title open: Keep follows the layout.
-  async keepFollowsSize() {
-    const opts = { admin: true, adminApi: { keep: () => {} }, narrow: false,
-      routes: { '/api/watch/title/movie-120': LIB_MOVIE, '/api/watch/admin/title/movie-120': FACTS } };
-    const p = load(opts);
-    p.run();
-    p.ctx.MMWatch.detail.open('movie-120', {});
-    await settle();
-    const keepLink = () => !!p.q('.ttl__leaving .ttl__leaving-keep');
-    const out = { wide: keepLink() };
-    opts.narrow = true;
-    p.fireWindow('resize');
-    out.narrow = keepLink();
-    out.words = p.text('.ttl__leaving');
-    opts.narrow = false;
-    p.fireWindow('resize');
-    out.wideAgain = keepLink();
-    out.wordsAgain = p.text('.ttl__leaving');
-    return out;
-  },
-
   // Radarr slow to answer: no Download until it has, however many asks that takes.
   async arrSlow() {
     let asks = 0;

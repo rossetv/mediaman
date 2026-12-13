@@ -1,4 +1,4 @@
-"""Marks in Watch (watched, not watched, dismissed) change nothing the cleanup scan decides."""
+"""Marks in Watch (watched, not watched, dismissed) change nothing the scan stores."""
 
 from __future__ import annotations
 
@@ -90,21 +90,18 @@ def _play(
     return when
 
 
-# What was played before the mark, whether the scan then schedules the season, and whether
-# that play is its last watched time.
+# What was played before the mark, and whether that play is the season's last watched time.
 HISTORIES = {
-    "never played": (lambda conn: None, 1, False),
-    "played yesterday": (lambda conn: _play(conn, 1, played=1500.0), 0, True),
+    "never played": (lambda conn: None, False),
+    "played yesterday": (lambda conn: _play(conn, 1, played=1500.0), True),
     "played part way yesterday": (
         lambda conn: _play(conn, 1, played=700.0, position=700.0),
-        0,
         True,
     ),
-    "played long ago": (lambda conn: _play(conn, 45, played=1500.0), 1, True),
-    "skipped through without credit": (lambda conn: _play(conn, 1, played=20.0), 1, False),
+    "played long ago": (lambda conn: _play(conn, 45, played=1500.0), True),
+    "skipped through without credit": (lambda conn: _play(conn, 1, played=20.0), False),
     "played yesterday under no season": (
         lambda conn: _play(conn, 1, played=700.0, position=700.0, media_item_id=None),
-        1,
         False,
     ),
 }
@@ -124,14 +121,13 @@ HISTORIES = {
         _dismiss,
     ],
 )
-def test_the_scan_decides_the_same_with_and_without_a_mark(viewer, act, history):
-    play, scheduled, is_last_watched = HISTORIES[history]
+def test_the_scan_stores_the_same_last_watched_with_and_without_a_mark(viewer, act, history):
+    play, is_last_watched = HISTORIES[history]
     played_at = play(viewer)
 
     act(viewer)
-    summary = _scan(viewer)
+    _scan(viewer)
 
-    assert summary["scheduled"] == scheduled
     [stored] = viewer.execute(
         "SELECT last_watched_at FROM media_items WHERE id = ?", (SEASON,)
     ).fetchone()
@@ -142,7 +138,12 @@ def test_a_mark_is_no_watch_when_its_person_is_deleted(viewer):
     _mark(viewer)
     _delete_viewer(viewer)
 
-    assert _scan(viewer)["scheduled"] == 1
+    _scan(viewer)
+
+    [stored] = viewer.execute(
+        "SELECT last_watched_at FROM media_items WHERE id = ?", (SEASON,)
+    ).fetchone()
+    assert stored is None
 
 
 def _mark_title(conn, *, in_library):
@@ -155,15 +156,15 @@ def _decisions(conn, act):
     act(conn)
     fetched = _old_unwatched_season()
     fetched.item["tmdb_id"] = 44
-    summary = {"scanned": 0, "scheduled": 0, "skipped": 0, "errors": 0}
-    scan_tv_library(_StubEngine(conn, [fetched]), "2", summary)()
+    summary = {"scanned": 0, "errors": 0}
+    scan_tv_library(_StubEngine(conn, [fetched]), "2", summary)
     items = conn.execute("SELECT last_watched_at, tmdb_id FROM media_items").fetchall()
     return summary, [tuple(r) for r in items]
 
 
 @pytest.mark.parametrize("history", HISTORIES)
 @pytest.mark.parametrize("in_library", [False, True])
-def test_a_mark_of_the_shows_title_changes_no_decision(viewer, history, in_library):
+def test_a_mark_of_the_shows_title_changes_nothing_the_scan_stores(viewer, history, in_library):
     HISTORIES[history][0](viewer)
     viewer.commit()
     without = _decisions(viewer, _nothing)

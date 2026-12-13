@@ -455,7 +455,8 @@ html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
 .results-side,
 .results-main { position: relative; min-width: 0; }
 .results-ghosts { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
-.results-ghosts > * { position: absolute; margin: 0; }
+/* A leaving copy keeps its classes, and a card's or a suggestion's own position would put it back in flow. */
+.results-ghosts > * { position: absolute !important; margin: 0; }
 
 .watch-suggestions { position: relative; display: flex; flex-direction: column; margin: 0 -10px; }
 /* One highlight, which glides from row to row. */

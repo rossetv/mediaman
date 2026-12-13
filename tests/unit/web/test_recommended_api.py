@@ -67,14 +67,14 @@ class TestMintRequiresTmdbId:
 class TestNewsletterSkipsMintWithoutTmdb:
     """Newsletter must skip redownload mint when no tmdb_id.
 
-    The previous code hardcoded ``tmdb_id=None`` for deleted items, producing
+    The previous code hardcoded ``tmdb_id=None`` for evicted items, producing
     a public token whose submit fell back to ``lookup_by_term(title)``.  The
     fix is to omit the redownload URL entirely when the deleted item carries
     no stable identifier.  The template hides the button via
     ``{% if item.redownload_url %}``.
     """
 
-    def test_deleted_item_without_tmdb_has_empty_redownload_url(self):
+    def test_evicted_item_without_tmdb_has_empty_redownload_url(self):
         from mediaman.services.mail.newsletter.subscribers import (
             _send_to_subscribers as _send_to_recipients,
         )
@@ -94,24 +94,23 @@ class TestNewsletterSkipsMintWithoutTmdb:
 
         _send_to_recipients(
             recipient_emails=["dest@example.com"],
-            scheduled_items=[],
-            deleted_items=deleted_no_tmdb + deleted_with_tmdb,
+            new_items=[],
+            more_new=0,
+            coming_items=[],
+            evicted_items=deleted_no_tmdb + deleted_with_tmdb,
             this_week_items=[],
-            storage={"total_bytes": 0, "used_bytes": 0, "free_bytes": 0, "by_type": {}},
-            reclaimed_week=0,
-            reclaimed_month=0,
-            reclaimed_total=0,
+            storage=None,
             subject="x",
+            preheader="",
             base_url="https://mm.example.com",
             secret_key=_SECRET,
-            dry_run=False,
+            trial=False,
             template=_FakeTemplate(),
             mailgun=mailgun_stub,
             report_date="2026-05-01",
-            conn=None,
         )
 
-        rendered_deleted = captured["deleted_items"]
+        rendered_deleted = captured["evicted_items"]
         assert len(rendered_deleted) == 2
         # No tmdb_id → no redownload link, regardless of base_url.
         assert rendered_deleted[0]["redownload_url"] == ""

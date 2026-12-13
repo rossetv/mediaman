@@ -1,6 +1,6 @@
 # mediaman
 
-mediaman is a home for a Plex library. Watch your films and shows in the browser, find what to watch next, and ask for what is missing. When the disks fill up, it lists what nobody has watched and clears it away, unless somebody keeps it.
+mediaman is a home for a Plex library. Watch your films and shows in the browser, find what to watch next, and ask for what is missing. Disks stay full of media: when one needs room for a new download, mediaman evicts what has gone untouched longest, and anyone can download it again.
 
 <img src="docs/images/watch.webp" alt="The Watch page: a film to go on with over its own picture, with Resume and Details, and under it a row of films and shows, each with how much is left.">
 
@@ -76,17 +76,17 @@ Either way the TV must be able to open mediaman's address.
 
 ## Storage
 
-What nobody has watched for a while is listed as leaving, with the day it goes. Anyone can keep a title, from the page or from the weekly email.
+Nothing is deleted on a calendar. When a disk needs room for something new, mediaman evicts titles, the longest untouched first, only as many as it takes and by default only ones Radarr or Sonarr can download again. Anyone can find an evicted title under Evicted in All titles and download it again with one press, and the weekly email lists what was evicted. Admins can keep a title so it is never evicted.
 
-<img src="docs/images/leaving.webp" alt="The Leaving soon row: posters with the days they have left, each with Keep under it.">
+<img src="docs/images/evicted.webp" alt="All titles with the Evicted filter selected, 14 titles: dark, colour-drained posters in two rows, each marked Evicted and named, with how long ago it went and a Download again button under it. Seasons show as S2, S1–2 and S1–3; The Long Coast, with one season evicted, is among them.">
 
-The meter in the bar shows admins what fills the disks, what is about to go and what went. Scheduled deletion is off until you name the folders it may delete from.
+The meter in the bar shows admins what is available: free space plus what could be evicted if needed. Open it for what stays, what is reclaimable, what was evicted and what is happening now. Eviction is off until you name the folders it may delete from, and it skips a library with no folder set under Libraries & Paths.
 
-<img src="docs/images/storage.webp" width="430" alt="The storage panel: 307 GB free of 1.5 TB, a bar of movies, TV shows, anime, other files and free space, and a line that twelve scheduled titles will free 135 GB.">
+<img src="docs/images/storage.webp" width="430" alt="The storage panel: 1.17 TB available of 1.6 TB, a bar of movies, TV shows, anime, other files and free space with reclaimable parts hatched, three figures for what stays, what is reclaimable and what is free, and a row for each kind.">
 
 ## History
 
-Admins see who watched, asked for and kept what, and what mediaman deleted and scanned. Everyone else sees only what they did themselves.
+Admins see who watched, asked for and kept what, and what mediaman evicted and scanned. Everyone else sees only what they did themselves.
 
 <img src="docs/images/history.webp" width="680" alt="History: a day's events, such as a film started, one finished, one kept and one downloaded, each with who and when. Above are a search, a chip for each kind of event, and filters by person, title and day.">
 
@@ -127,6 +127,6 @@ docker compose up -d
 docker compose exec mediaman mediaman-create-user
 ```
 
-Keep `.env`: your settings cannot be read without its key. If you later [move the key to a file](docs/install.md#the-key-in-a-file), keep that file instead. Open `http://localhost:8282` in Chrome or Firefox; for Safari or another machine, see [Sign in](docs/install.md#sign-in). Then [connect Plex and the rest](docs/install.md#connect-your-services). The guide also covers https, deletion, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
+Keep `.env`: your settings cannot be read without its key. If you later [move the key to a file](docs/install.md#the-key-in-a-file), keep that file instead. Open `http://localhost:8282` in Chrome or Firefox; for Safari or another machine, see [Sign in](docs/install.md#sign-in). Then [connect Plex and the rest](docs/install.md#connect-your-services). The guide also covers https, eviction, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
 
 mediaman is under the [MIT licence](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).

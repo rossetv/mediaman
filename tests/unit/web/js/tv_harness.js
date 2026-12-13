@@ -1143,7 +1143,6 @@ Object.assign(APP, {
     const answer = {
       200: { ok: true, message: 'Radarr took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
       none: { ok: true, message: 'Season 3 is already on its way.', outcome: 'already_asked' },
-      leaving: no(409, 'Season 3 is about to be deleted: keep it first.', 'season_leaving'),
       off: no(409, 'Season 3 can’t be asked for: downloads are off for this show.', 'downloads_off'),
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
       429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'Radarr said no', 'refused', { retry: false }), 0: [502, null],
@@ -1219,20 +1218,6 @@ Object.assign(APP, {
     t.hit('Ask for', '.tvx-btn');
     await t.step(50);
     return { chips, ask, one, bodies: t.bodies('app/request'), after: t.labels('.tvt-btns .tvt-btn, .tvt-btns .tvt-state') };
-  },
-  async titleKeep() {
-    const t = await titled(MOVIE({ keep_allowed: true, leaving: { days: 3, keep_id: 'm101' } }));
-    const note = t.appDoc.querySelector('.tvt-note').textContent;
-    t.answers['app/keep'] = { ok: true, undo: true };
-    t.answers['app/unkeep'] = { ok: true };
-    t.hit('Keep');
-    await t.step(20);
-    t.hit('30 days', '.tvx-btn');
-    await t.step(50);
-    const kept = { buttons: t.labels(), said: t.toast(), note: t.appDoc.querySelector('.tvt-note').textContent };
-    t.hit('Undo keep');
-    await t.step(20);
-    return { note, kept, keep: t.bodies('app/keep'), unkeep: t.bodies('app/unkeep'), after: t.labels() };
   },
   async titleCast() {
     const t = await titled(MOVIE());

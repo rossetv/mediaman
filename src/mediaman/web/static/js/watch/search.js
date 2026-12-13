@@ -5,7 +5,7 @@
  * (watch/explore.js) stands in the results' place, on MMWatch.search.stage. Where there is an AI, the sheet opens
  * on Tonight and the person's own phrases, and a sentence can be asked (watch/ask.js,
  * watch/tonight.js); the search itself never waits for it.
- * Needs watch/core.js, watch/address.js and watch/keep.js; watch/explore.js when
+ * Needs watch/core.js and watch/address.js; watch/explore.js when
  * it starts.
  */
 (function () {
@@ -29,6 +29,7 @@
   var SKELETONS = 6;
   var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
   var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
+  var TOGETHER_MS = 300; // the longest the library's answer, over results on the page, waits for TMDB's
   var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
   var FIRST = ['action', 'comedy', 'thriller', 'science-fiction', 'drama', 'horror', 'family', 'crime', 'romance', 'fantasy', 'animation', 'documentary'];
@@ -51,53 +52,10 @@
 
   var dur = window.MM.dom.minutes;
 
-  var leavingText = window.MM.dom.leavingText;
-  var leavingShortText = window.MM.dom.leavingShortText;
-
-  function leavingBadge(item) {
-    if (typeof item.leaving_days !== 'number') return null;
-    var badge = el('span', 'watch-badge watch-badge--leaving' + (item.leaving_days <= 1 ? ' watch-badge--leaving-now' : ''));
-    var days = item.leaving_days;
-    var words = leavingText(days);
-    var short = leavingShortText(days);
-    var tinyWords = days > 0 ? '' : days < 0 ? 'Any day' : 'Today';
-    var least = '';
-    // Of a show, the season that is leaving.
-    if (typeof item.leaving_season === 'number') {
-      var s = 'S' + item.leaving_season;
-      words = words.replace('Leaving', 'Season ' + item.leaving_season + ' leaves');
-      short = days > 0 ? s + ' · ' + short : short.replace('Leaving', s + ' leaves');
-      least = s + (days > 0 ? ' · ' + days + 'd' : days ? ' · Due' : ' Today');
-      tinyWords = s + ' · ' + (tinyWords || days + (days === 1 ? ' day' : ' days'));
-    }
-    badge.appendChild(el('span', 'watch-badge__long', words));
-    if (tinyWords) {
-      var tiny = el('span', 'watch-badge__tiny');
-      tiny.setAttribute('data-words', tinyWords);
-      tiny.setAttribute('aria-hidden', 'true');
-      if (least) {
-        tiny.appendChild(el('span', 'watch-badge__least'));
-        tiny.firstChild.setAttribute('data-words', least);
-      }
-      badge.appendChild(tiny);
-    }
-    badge.appendChild(el('span', 'watch-badge__short', short));
-    return badge;
-  }
-
-  /* Which of a show's seasons leave, and the one its badge is of. */
-  function setLeaving(card, item) {
-    card.setAttribute('data-leaving-id', item.leaving_id);
-    card.setAttribute('data-leaving-seasons', JSON.stringify(item.leaving_seasons || []));
-  }
-
   /* A library title's card; its link carries the ref: it is what takes focus
      back when the detail closes. */
   function libraryCard(item) {
     var card = el('article', 'watch-card');
-    if (item.leaving_id) setLeaving(card, item);
-    else card.setAttribute('data-keep-id', item.keep_id || '');
-
     var link = el('a', 'watch-card__link');
     var at = /^\/watch\/(movie|show)\/([0-9]+)(\?|$)/.exec(item.href || '');
     var ref = item.ref || (at ? at[1] + '-' + at[2] : '');
@@ -117,8 +75,6 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    var badge = leavingBadge(item);
-    if (badge) poster.appendChild(badge);
     if (item.progress_pct) {
       var bar = el('progress', 'watch-bar');
       bar.max = 100;
@@ -134,30 +90,8 @@
     }
     link.appendChild(core.caption(el('span', 'watch-card__sub'), sub));
     card.appendChild(link);
-    core.addMarks(card, poster, item);
-    return card;
-  }
-
-  /* A search result also has its Keep. */
-  function buildCard(item) { return addKeep(libraryCard(item), item); }
-
-  function addKeep(card, item) {
-    // Only a title that is leaving comes with a keep id, and the server checks it again.
-    if (item.keep_id) {
-      var btn = el('button', 'watch-keep');
-      btn.type = 'button';
-      btn.setAttribute('data-watch-keep', item.keep_id);
-      btn.setAttribute('aria-haspopup', 'menu');
-      btn.setAttribute('aria-expanded', 'false');
-      btn.setAttribute('aria-label', 'Keep ' + item.title);
-      btn.appendChild(el('span', '', 'Keep'));
-      btn.appendChild(MM.dom.icon('i-chevron-down', 'watch-keep__chev'));
-      if (window.MMWatch.keep.isBusy(item.keep_id)) {
-        btn.setAttribute('aria-disabled', 'true');
-        btn.setAttribute('aria-busy', 'true');
-      }
-      card.appendChild(btn);
-    }
+    if (item.evicted) core.evicted(card, item);
+    else core.addMarks(card, poster, item);
     return card;
   }
 
@@ -175,15 +109,12 @@
 
   /* One found by its category, in the library; *said*: among others that are not, it says so. */
   function buildHeldCard(item, said) {
-    return addKeep(buildTmdbCard(item, !said), item);
+    return buildTmdbCard(item, !said);
   }
 
   /* A title TMDB knows, in the library or not; *plain*: its heading says which. */
   function buildTmdbCard(item, plain) {
     var card = el('article', 'watch-card');
-    if (item.keep_id) card.setAttribute('data-keep-id', item.keep_id);
-    if (item.leaving_id) setLeaving(card, item);
-
     var link = el('a', 'watch-card__link');
     link.setAttribute('data-title-ref', item.ref || '');
     if (item.kind === 'movie' || item.kind === 'show') link.setAttribute('data-kind', item.kind);
@@ -203,13 +134,13 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    [leavingBadge(item), plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library)].forEach(function (badge) {
-      if (badge) poster.appendChild(badge);
-    });
+    var badge = plain || item.evicted ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library);
+    if (badge) poster.appendChild(badge);
     link.appendChild(poster);
     link.appendChild(el('span', 'watch-card__sub', kindLine(item)));
     card.appendChild(link);
-    core.addMarks(card, poster, item);
+    if (item.evicted) core.evicted(card, item);
+    else core.addMarks(card, poster, item);
     return card;
   }
 
@@ -218,6 +149,11 @@
 
   function kindLine(item) {
     return (item.kind === 'show' ? 'TV' : 'Movie') + (item.year ? ' · ' + item.year : '');
+  }
+
+  /* What a title is, under its name among the suggestions; an evicted one says so. */
+  function aboutLine(item) {
+    return (item.subtitle || kindLine(item)) + (item.evicted && item.evicted.step !== 'ready' ? ' · Evicted' : '');
   }
 
   /* ── Motion ── */
@@ -248,13 +184,13 @@
     ], { duration: 340, easing: spring() });
   }
 
-  var KNOWN_BY = ['id', 'data-title-ref', 'data-watch-keep', 'data-keep-id', 'data-mark', 'data-mark-toggle'];
+  var KNOWN_BY = ['id', 'data-title-ref', 'data-watch-again', 'data-mark', 'data-mark-toggle'];
 
   /* *node*, off the page or a copy of its own, set over *around* at *rect* to fade: a
      picture of what was there, in which nothing can be found or used. Its masks keep their ids,
      which the picture draws with. */
   function ghost(node, rect, around) {
-    [node].concat(core.toArray(node.querySelectorAll('[id]:not(mask), [data-title-ref], [data-watch-keep], [data-keep-id], [data-mark], [data-mark-toggle]')))
+    [node].concat(core.toArray(node.querySelectorAll('[id]:not(mask), [data-title-ref], [data-watch-again], [data-mark], [data-mark-toggle]')))
       .forEach(function (n) { KNOWN_BY.forEach(function (name) { n.removeAttribute(name); }); });
     (node.getAnimations ? node.getAnimations() : []).forEach(function (a) { a.cancel(); });
     node.inert = true;
@@ -266,21 +202,23 @@
   }
 
   function fadeAway(node, opacity, ms, shrink) {
-    play(node, [{ opacity: opacity, transform: 'none' }, { opacity: 0, transform: shrink ? 'scale(.95)' : 'none' }], ms,
-      { fill: 'forwards' }).onfinish = function () { node.remove(); };
+    var a = play(node, [{ opacity: opacity, transform: 'none' }, { opacity: 0, transform: shrink ? 'scale(.95)' : 'none' }], ms,
+      { fill: 'forwards' });
+    a.onfinish = function () { node.remove(); };
+    return a;
   }
 
   var glides = new WeakMap();
 
-  /* Make *root* hold *list*, [{ key, sig, make, update, keepFocus }], keeping the node of
+  /* Make *root* hold *list*, [{ key, sig, make, update, keepFocus, late }], keeping the node of
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
-     instant, even mid-flight; what is new rises; what is gone fades. A change of
+     instant, even mid-flight; what is new rises, one *late* only once an answer is slow; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
      once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
   function glide(root, list, first, step) {
     var g = glides.get(root);
     if (!g) {
-      g = { nodes: new Map(), ghosts: el('div', 'results-ghosts') };
+      g = { nodes: new Map(), leaving: new Map(), ghosts: el('div', 'results-ghosts') };
       g.ghosts.setAttribute('aria-hidden', 'true');
       g.ghosts.inert = true;
       root.parentNode.insertBefore(g.ghosts, root);
@@ -294,22 +232,28 @@
       return true;
     });
 
+    // How much of the whole shows, dimmed while it waits: a copy taken out of it fades from that.
+    var shown = go ? parseFloat(getComputedStyle(root).opacity) : 1;
+    if (!(shown >= 0)) shown = 1;
     if (go) {
       g.nodes.forEach(function (held) {
         held.rect = held.node.getBoundingClientRect();
-        held.opacity = held.rising && held.rising.playState === 'running'
+        held.opacity = [held.rising, held.moving].some(function (a) { return a && a.playState === 'running'; })
           ? parseFloat(getComputedStyle(held.node).opacity) : 1;
       });
     }
     if (first) first();
     var around = g.ghosts.getBoundingClientRect();
+    var gone = []; // where leaving copies that show fade
+    g.leaving.forEach(function (copy, key) { if (!copy.node.parentNode) g.leaving.delete(key); });
     g.nodes.forEach(function (held, key) {
       if (keep.has(key)) return;
       g.nodes.delete(key);
       held.node.remove();
       if (held.rect && go && near(held.rect)) {
         g.ghosts.appendChild(ghost(held.node, held.rect, around));
-        fadeAway(held.node, held.opacity * 0.9, 130, true);
+        g.leaving.set(key, { node: held.node, rect: held.rect, fade: fadeAway(held.node, held.opacity * shown * 0.9, 130, true) });
+        if (held.opacity > 0.1) gone.push(held.rect);
       }
     });
 
@@ -317,9 +261,19 @@
     list.forEach(function (x) {
       var held = g.nodes.get(x.key);
       if (!held) {
-        held = { node: x.make() };
+        held = { node: x.make(), late: !!x.late };
         g.nodes.set(x.key, held);
-        fresh.push(held);
+        var back = go && g.leaving.get(x.key);
+        if (back) {
+          // Gone a moment ago and back already, as when two answers land together: it stays, from
+          // where its copy is and as faded as that is, rather than blink out and rise again.
+          held.rect = back.rect;
+          held.opacity = parseFloat(getComputedStyle(back.node).opacity) || 0;
+          back.node.remove();
+          g.leaving.delete(x.key);
+        } else {
+          fresh.push(held);
+        }
       } else if (held.sig !== x.sig) {
         stopMoving(held);
         var node = x.make();
@@ -340,26 +294,64 @@
     }
     if (!go) return;
 
-    // All are measured before any moves, so the page is laid out once.
-    var still = [];
+    // All are measured before any moves, so the page is laid out once. One still rising where it
+    // was goes on rising: a slide would show at once what was to rise only later.
+    var rising = new Set();
     list.forEach(function (x) {
       var held = g.nodes.get(x.key);
-      if (!held.rect || fresh.indexOf(held) > -1) return;
+      if (!held.rect || !held.rising || held.rising.playState !== 'running' || fresh.indexOf(held) > -1) return;
+      var now = held.node.getBoundingClientRect();
+      if (Math.abs(now.left - held.rect.left) + Math.abs(now.top - held.rect.top) < 1) rising.add(held);
+    });
+    var still = [];
+    list.forEach(function (x, i) {
+      var held = g.nodes.get(x.key);
+      if (!held.rect || fresh.indexOf(held) > -1 || rising.has(held)) return;
       stopMoving(held);
+      // A heading over a card that only now arrives stays with it, which does not slide in.
+      if (x.leads && list[i + 1] && fresh.indexOf(g.nodes.get(list[i + 1].key)) > -1) return;
       still.push(held);
     });
     still.forEach(function (held) { held.to = held.node.getBoundingClientRect(); });
     fresh.forEach(function (held) { held.to = held.node.getBoundingClientRect(); });
-    still.forEach(function (held) { slide(held, g.ghosts, around); });
+    still.forEach(function (held) { held.leaves = false; });
+    still.forEach(function (held) {
+      held.far = longTrip(held);
+      held.leaves = held.far || still.some(function (other) { return other !== held && crosses(held, other); });
+      if (held.leaves) gone.push(held.rect);
+    });
+    still.forEach(function (held) { slide(held, g.ghosts, around, gone, shown); });
+    // A copy fading where one slides over it is gone the faster, before their words meet.
+    g.leaving.forEach(function (copy) {
+      var under = { rect: copy.rect, to: copy.rect };
+      if (still.some(function (held) { return !held.leaves && crosses(held, under); })) copy.fade.playbackRate = 2.5;
+    });
+    // What only now arrives waits, too, for one sliding away from its place.
+    var vacated = gone.concat(still.filter(function (held) { return !held.leaves; }).map(function (held) { return held.rect; }));
+    // What arrives comes as one set, in order: where one of it must wait, all of it does.
+    var wait = fresh.some(function (held) { return near(held.to) && clearOf(held.to, vacated); }) ? CLEAR_MS : 0;
     var n = 0;
     fresh.forEach(function (held) {
       if (!near(held.to)) return;
       held.rising = play(held.node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
-        { delay: Math.min(n++, 10) * (step || 22), fill: 'backwards' });
+        { delay: wait + (held.late ? LATE_MS : 0) + Math.min(n++, 10) * (step || 22), fill: 'backwards' });
     });
   }
 
+  var CLEAR_MS = 100; // by then a leaving copy, fading out over 130 to 160 ms, is all but gone
+  var LATE_MS = 150; // what stands in for an answer shows only once the answer is this late
+
   function near(rect) { return rect.bottom > -200 && rect.top < window.innerHeight + 200; }
+
+  /* Whether boxes *a* and *b* share more than a sliver. */
+  function meets(a, b) {
+    return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 6 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 6;
+  }
+
+  /* What arrives at *rect* waits for what fades there, so two never show in the same place. */
+  function clearOf(rect, gone) {
+    return gone.some(function (r) { return meets(r, rect); }) ? CLEAR_MS : 0;
+  }
 
   function stopMoving(held) {
     if (held.moving) held.moving.cancel();
@@ -367,26 +359,51 @@
     held.moving = held.rising = null;
   }
 
-  function slide(held, ghosts, around) {
+  /* A trip long enough to cross other posters. */
+  function longTrip(held) {
+    var dx = Math.abs(held.rect.left - held.to.left);
+    var dy = Math.abs(held.rect.top - held.to.top);
+    return dx > held.to.width * 2.1 || (dy > 40 && dx > held.to.width * 0.6) || dy > 160;
+  }
+
+  /* Where *held* is a share *t* of the way along its slide; one that only now arrives is in place. */
+  function along(held, t) {
+    var from = held.rect && !held.leaves ? held.rect : held.to;
+    var to = held.to;
+    var x = from.left + (to.left - from.left) * t;
+    var y = from.top + (to.top - from.top) * t;
+    return { left: x, top: y, right: x + to.width, bottom: y + to.height };
+  }
+
+  /* Whether *a*, sliding, passes through *b* on the way: two neighbours swapping places do. */
+  function crosses(a, b) {
+    if (Math.abs(a.rect.left - a.to.left) + Math.abs(a.rect.top - a.to.top) < 1) return false;
+    return [0.25, 0.5, 0.75].some(function (t) { return meets(along(a, t), along(b, t)); });
+  }
+
+  function slide(held, ghosts, around, gone, shown) {
     var from = held.rect;
     var to = held.to;
     var opacity = held.opacity;
     var dx = from.left - to.left;
     var dy = from.top - to.top;
+    var delay = 0;
     if (Math.abs(dx) + Math.abs(dy) < 1 && opacity > 0.98) return;
     if (!near(from) && !near(to)) return;
-    // A long trip would cross other posters: it leaves where it was and arrives in place.
-    if (Math.abs(dx) > to.width * 2.1 || (Math.abs(dy) > 40 && Math.abs(dx) > to.width * 0.6) || Math.abs(dy) > 900) {
+    // It would cross other posters: it leaves where it was and arrives in place.
+    if (held.leaves) {
       var left = ghosts.appendChild(ghost(core.copy(held.node), from, around));
-      fadeAway(left, opacity, 160, false);
+      fadeAway(left, opacity * shown, 160, false);
       opacity = 0;
-      dx = Math.max(-20, Math.min(20, dx));
-      dy = Math.max(-14, Math.min(14, dy));
+      // A nudge from the way it came; not from a neighbour's place, where it would print over it.
+      dx = held.far ? Math.max(-20, Math.min(20, dx)) : 0;
+      dy = held.far ? Math.max(-14, Math.min(14, dy)) : 0;
+      delay = clearOf(to, gone);
     }
     held.moving = held.node.animate([
       { transform: 'translate(' + dx + 'px, ' + dy + 'px)', opacity: opacity },
       { transform: 'none', opacity: 1 }
-    ], { duration: 300, easing: spring() });
+    ], { duration: 300, easing: spring(), delay: delay, fill: 'backwards' });
   }
 
   /* ── Pieces of the results ── */
@@ -590,6 +607,7 @@
     var live = null; // what the results hold: { kind, node, ... }
     var tokened = false;
     var sheetOn = false;
+    var sheetShows = null; // the sheet coming in, once the results under it have gone
     var sheetOf = null; // what the sheet was drawn from: { all, waiting }
     var outdated = false; // the library went empty, or has something now, since
     var emptied = false; // the step back to what an emptied search was typed over is on its way; a slow one lands at any time
@@ -1120,10 +1138,12 @@
         if (ai) ai.load();
       }
       sheetOn = on;
-      page.classList.toggle('is-sheet-on', on);
-      document.documentElement.classList.toggle('has-sheet', on);
+      clearTimeout(sheetShows);
+      var wait = on ? leftUntil - Date.now() : 0;
+      // It comes in once the results leaving under it have gone.
+      if (wait > 0) sheetShows = setTimeout(function () { if (sheetOn) dress(true); }, wait);
+      else dress(on);
       clear.setAttribute('aria-label', on ? 'Close search' : 'Clear search');
-      sheet.classList.toggle('is-on', on);
       sheet.inert = !on;
       // Hidden from assistive tech, not made inert: that would restyle every card on the page. The
       // veil stays to be pressed: it closes the sheet, where a press through it would open what is under it.
@@ -1135,6 +1155,12 @@
       sayList();
       pick(null);
       if (!on && evening) evening.settle();
+    }
+
+    function dress(on) {
+      page.classList.toggle('is-sheet-on', on);
+      document.documentElement.classList.toggle('has-sheet', on);
+      sheet.classList.toggle('is-on', on);
     }
 
     function leaveSheet() {
@@ -1175,10 +1201,12 @@
       view = to;
       if (to === 'browse') {
         clearTimeout(hiding);
-        leave();
+        var left = leave();
         hideAsk();
         results.hidden = true;
         if (until && moves(browse)) until.then(growBack, growBack);
+        // The rows come back once the results have gone from over them.
+        else if (left) setTimeout(growBack, LEAVE_MS);
         else growBack();
         return;
       }
@@ -1209,19 +1237,35 @@
       if (window.scrollY) window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
     }
 
-    /* What the results hold fades out behind what replaces it. */
+    var LEAVE_MS = 140;
+    var leftUntil = 0; // when what the results held has faded
+
+    /* What the results hold fades out where it stood, before what replaces it comes in. Answers
+       whether it does. */
     function leave() {
-      if (!live) return;
+      if (!live) return false;
       unplaceAsk();
       var node = live.node;
       live = null;
       sayList();
-      if (!moves(node) || !node.getClientRects().length) { node.remove(); return; }
+      if (!moves(node) || !node.getClientRects().length) { node.remove(); return false; }
       var at = node.getBoundingClientRect();
       node.remove();
       node.classList.add('is-leaving');
       page.appendChild(ghost(node, at, page.getBoundingClientRect()));
-      fadeAway(node, 1, 140, false);
+      fadeAway(node, 1, LEAVE_MS, false);
+      leftUntil = Date.now() + LEAVE_MS;
+      // The page can move under it, as the results' going scrolls it or the rows' banner, which
+      // stands under the bar, comes back: it stays where it was on the screen.
+      var frames = 0;
+      (function pin() {
+        if (!node.parentNode || frames++ > 12) return;
+        var now = page.getBoundingClientRect();
+        node.style.left = at.left - now.left + 'px';
+        node.style.top = at.top - now.top + 'px';
+        window.requestAnimationFrame(pin);
+      })();
+      return true;
     }
 
     function hold(kind, name, node) {
@@ -1358,7 +1402,7 @@
       words.appendChild(el('b', '', t.title));
       // Of the library: the search's own titles, or one TMDB found that it holds.
       var own = isHeld(t) || /^(movie|show)-[0-9]+$/.test(t.ref);
-      words.appendChild(el('span', '', [t.subtitle || kindLine(t)].concat(own ? ['In your library'] : []).join(' · ')));
+      words.appendChild(el('span', '', [aboutLine(t)].concat(own ? ['In your library'] : []).join(' · ')));
       var go = link.appendChild(el('span', 'ask-top__go', own ? 'Play' : 'Open'));
       go.setAttribute('aria-hidden', 'true');
       if (own) playTop(key, link, go);
@@ -1714,7 +1758,7 @@
       titles(c).filter(function (t) { return t.ref && begins(t.title, typed); }).slice(0, 3).forEach(function (t) {
         list.push(suggestion('t-' + t.ref, 'title', {
           name: t.title, ref: t.ref, href: t.href, typed: typed,
-          sub: t.subtitle || kindLine(t),
+          sub: aboutLine(t),
           pic: function () { return small(t.poster_url, t); }
         }));
       });
@@ -1991,25 +2035,40 @@
         TRIES_EMPTY.forEach(function (text) { row.appendChild(tryButton(text)); });
         box.appendChild(row);
       }
-      box.look = function () {
+      box.look = function (wait) {
         if (!moves(lens)) return;
         lens.animate([
           { transform: 'none' },
           { transform: 'translateX(-7px) rotate(-12deg)', offset: 0.3 },
           { transform: 'translateX(6px) rotate(9deg)', offset: 0.65 },
           { transform: 'none' }
-        ], { duration: 350, delay: 60, easing: 'ease-in-out' });
+        ], { duration: 350, delay: 60 + (wait || 0), easing: 'ease-in-out' });
       };
       return box;
+    }
+
+    /* The results' place for one whole line of *said*: drawn once, after what it replaces has
+       faded, so the two never show over each other. Answers how long that waits, or null where
+       the same is on the page already. */
+    function holdLine(kind, said) {
+      if (live && live.kind === kind && live.said === said) return null;
+      var wait = leave() ? LEAVE_MS : 0;
+      hold(kind, 'Search results');
+      live.said = said;
+      return wait;
     }
 
     /* With TMDB not set up, the line below says why nothing outside the library
        was searched. */
     function showNothing(c, notSetUp) {
-      leave();
-      hold('none', 'Search results');
       var asked = askShown();
-      if (asked || unasked()) {
+      var plainly = asked || unasked();
+      var wait = holdLine('none', JSON.stringify([c.q, !!notSetUp, plainly, asked, canExplore(), core.coarsePointer()]));
+      if (wait === null) {
+        quietWhileAsked();
+        return;
+      }
+      if (plainly) {
         live.node.appendChild(el('p', 'results-none', 'No title has these words in its name.'));
         if (!asked) {
           var how = el('p', 'results-none results-none--ai');
@@ -2019,7 +2078,7 @@
         }
         if (notSetUp) live.node.appendChild(hint(data));
         quietWhileAsked();
-        rise(live.node);
+        rise(live.node, wait);
         // While the AI looks or has answered, its own line is the one read out.
         if (!(asked && /^(thinking|answer)$/.test(asking.item.state))) status.textContent = ['No matches for “' + c.q + '”', askHint()].filter(Boolean).join('. ');
         return;
@@ -2027,20 +2086,20 @@
       var block = nothing(c.q, true);
       live.node.appendChild(block);
       if (notSetUp) live.node.appendChild(hint(data));
-      rise(live.node);
-      block.look();
+      rise(live.node, wait);
+      block.look(wait);
       status.textContent = 'No matches for “' + c.q + '”';
     }
 
     /* The whole search failed: one line, one way on that runs all of it again. */
     function showFailed(text) {
-      leave();
-      hold('failed', 'Search results');
+      var wait = holdLine('failed', text);
+      if (wait === null) return;
       live.node.appendChild(failure(text, function () {
         input.focus({ preventScroll: true });
         run();
       }));
-      rise(live.node);
+      rise(live.node, wait);
       status.textContent = text;
     }
 
@@ -2048,7 +2107,7 @@
        to; titles of a category that was named in full come after the matches. */
     function gather(c) {
       var held = c.tmdb.held || []; // what the library's own search did not find
-      var lib = (c.lib.items || []).concat(held).map(function (item) { return { item: item, key: item.ref || item.href || item.key, build: item.admin ? buildUnheldCard : buildCard }; });
+      var lib = (c.lib.items || []).concat(held).map(function (item) { return { item: item, key: item.ref || item.href || item.key, build: item.admin ? buildUnheldCard : libraryCard }; });
       var out = [];
       var total = (c.lib.total || 0) + held.length;
       var seen = new Set(lib.map(function (x) { return x.key; }));
@@ -2089,6 +2148,7 @@
     function headRow(key, title, count, of) {
       return {
         key: 'head-' + key,
+        leads: true,
         make: function () {
           var head = groupHead(title, count, of);
           head.setAttribute('data-results-head', key);
@@ -2099,7 +2159,7 @@
     }
 
     function skeletonRows(key) {
-      return times(SKELETONS, function (n) { return { key: 'skel-' + key + n, make: skeleton }; });
+      return times(SKELETONS, function (n) { return { key: 'skel-' + key + n, make: skeleton, late: true }; });
     }
 
     function cardRows(list) {
@@ -2157,9 +2217,18 @@
       // The first results of a page opened on a search wait for the library, which heads them, so
       // TMDB's heading is never drawn below a skeleton that then goes; and, a moment at most, to know
       // whether suggestions take a place of their own, so as not to move once they are there. A
-      // typed search shows its skeleton at once.
+      // typed search shows its skeleton at once; under reduced motion nothing may flash or snap,
+      // so it waits the same way.
       var libLate = lib.state === 'loading' && !lib.items;
-      if (c.opened && !c.waited && !(live && live.kind === 'results') && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
+      if (libLate && !c.opened && !c.lateTimer) {
+        c.lateTimer = setTimeout(function () {
+          c.late = true;
+          // Once the library has answered, its answer is drawn already.
+          if (c.lib.state === 'loading' && !c.lib.items) paint(c);
+        }, LIB_WAIT_MS);
+      }
+      var firstDraw = (c.opened && !(live && live.kind === 'results')) || (core.reduceMotion() && !(live && live.drawn));
+      if (firstDraw && !c.waited && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
         var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
         if (c.waitMs !== ms) {
           clearTimeout(c.waiting);
@@ -2176,6 +2245,18 @@
         draw(c.q, c, live.rows, false);
         return;
       }
+      // And, a moment at most, until TMDB's answer is in too, so that the two are drawn in one step:
+      // drawn alone, the library's would take away what TMDB found, to bring it back a moment later.
+      if (live.drawn && tmdb.state === 'loading' && !tmdb.items && !c.refocus && !c.together) {
+        if (!c.togetherTimer) {
+          c.togetherTimer = setTimeout(function () {
+            c.together = true;
+            if (c.tmdb.state === 'loading') paint(c);
+          }, TOGETHER_MS);
+        }
+        draw(c.q, c, live.rows, false);
+        return;
+      }
 
       // People who lead are there until a title is.
       if (!settled && !all.lib.length && !all.out.length && live.node.classList.contains('is-people') && peopleFor(c.q, c).length) {
@@ -2185,7 +2266,16 @@
       }
 
       var rows = [];
-      if (lib.state === 'loading' && !lib.items) rows = rows.concat(headRow('lib', 'In your library'), skeletonRows('lib'));
+      // A typed search shows only skeletons until the library answers: no heading over nothing, and
+      // nothing below that would have to move up once the library has none. One the address
+      // opened has waited for the library already, and goes on to draw what TMDB found.
+      var libWaiting = lib.state === 'loading' && !lib.items;
+      var libFirst = libWaiting && !c.opened && !(c.late && (all.out.length || tmdb.state === 'failed'));
+      if (libFirst) rows = skeletonRows('lib');
+      // Past the wait, with something from TMDB to show, the library's own section is left out: what
+      // TMDB found stands in place and the library's, if it has any, arrives above it.
+      else if (libWaiting && !c.opened) rows = [];
+      else if (libWaiting) rows = rows.concat(headRow('lib', 'In your library'), skeletonRows('lib'));
       else if (lib.state === 'failed') {
         rows.push(headRow('lib', 'In your library'), failRow(c, 'lib', lib.text, function () { fetchLibrary(c); paint(c); }));
         rows = rows.concat(cardRows(all.lib));
@@ -2195,8 +2285,11 @@
         rows.push(plain('none', function () { return el('p', 'results-none', 'Nothing in your library matches'); }));
       }
 
-      if (tmdb.state === 'loading' && !tmdb.items) {
-        rows.push(headRow('tmdb', outTitle));
+      if (libFirst) {
+        // The outside results wait for the library, which heads them.
+      } else if (tmdb.state === 'loading' && !tmdb.items) {
+        // With nothing over them, skeletons stand alone: a heading waits for what it heads.
+        if (rows.length || c.before.length) rows.push(headRow('tmdb', outTitle));
         rows = rows.concat(c.before.length ? cardRows(c.before) : skeletonRows('tmdb'));
       } else if (tmdb.state === 'failed') {
         rows.push(headRow('tmdb', outTitle), failRow(c, 'tmdb', TMDB_FAILED, function () { fetchTmdb(c); paint(c); }));
@@ -2246,17 +2339,27 @@
       if (target) target.focus({ preventScroll: true });
     }
 
+    /* Answers that land in the same frame, as the library's and TMDB's often do, are drawn in one step. */
+    function paintSoon(c) {
+      if (c.soon) return;
+      c.soon = true;
+      window.requestAnimationFrame(function () {
+        c.soon = false;
+        paint(c);
+      });
+    }
+
     /* Ask for one part of search *c*; what an earlier answer gave stays until this one is in. */
     function ask(c, part, url, read, failed) {
       c[part] = Object.assign({}, c[part], { state: 'loading' });
       (typeof url === 'function' ? url() : MM.api.get(url, { signal: c.ctrl.signal })).then(function (reply) {
         if (current !== c) return;
         c[part] = read(reply || {});
-        paint(c);
+        paintSoon(c);
       }).catch(function (err) {
         if ((err && err.name === 'AbortError') || current !== c) return;
         c[part] = failed(err);
-        paint(c);
+        paintSoon(c);
       });
     }
 
@@ -2813,5 +2916,5 @@
     setTimeout(function () { if (view === 'results' && !live && !current) show('browse'); });
   }
 
-  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, leavingBadge: leavingBadge, setLeaving: setLeaving, isHeld: isHeld, composing: composing };
+  window.MMWatch.search = { init: initSearch, card: libraryCard, tmdbCard: buildTmdbCard, heldCard: buildHeldCard, glide: glide, isHeld: isHeld, composing: composing };
 })();

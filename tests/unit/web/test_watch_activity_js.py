@@ -24,7 +24,7 @@ def test_the_tab_asks_every_two_seconds_while_on_show_and_stops_when_left():
     out = _run("polls")
     assert (out["before"], out["opened"], out["ticked"]) == (0, 1, 2)
     assert out["away"] == 2
-    assert out["foot"] == {"act": True, "scan": False}  # Scan now's foot is back on Storage
+    assert out["foot"] == {"act": True, "rule": False}  # the rule line is back on Storage
 
 
 def test_a_period_asks_for_its_history_and_says_which_it_is():

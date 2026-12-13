@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import heapq
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -37,6 +38,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "sec:auto_abandon.",
     ),
     "keeps": (*_FILTER_MAP["kept"], *_FILTER_MAP["unkept"]),
+    # The titles evicted, and what an eviction brings with it: a disk that stopped, a title that
+    # waits, the upgrade's line.
+    "evictions": ("evicted", "evicted_trial", "eviction_", "deletions_called_off"),
     "deletions": (
         "scheduled",
         *_FILTER_MAP["scheduled"],
@@ -363,11 +367,22 @@ LEFT JOIN media_items mi
     AND al.media_item_id != '_security'
 LEFT JOIN kept_shows ks
   ON ks.show_rating_key = al.media_item_id AND al.action IN ({_SHOW_ACTIONS_SQL})
+LEFT JOIN deleted_media dm ON dm.audit_id = al.id AND al.action = 'evicted'
 """
+
+# An evicted title's name, with its season: the library row is gone once the scan has pruned it,
+# and the identity row written with the eviction is what is left.
+_EVICTED_TITLE = (
+    "CASE WHEN al.action IN ('evicted', 'evicted_trial') THEN"
+    " COALESCE(NULLIF(TRIM(mi.title), ''), NULLIF(TRIM(dm.title), '')) ||"
+    " CASE WHEN COALESCE(mi.season_number, dm.season_number) IS NOT NULL"
+    " THEN CASE WHEN COALESCE(mi.season_number, dm.season_number) = 0 THEN ' · Specials'"
+    " ELSE ' · Season ' || COALESCE(mi.season_number, dm.season_number) END ELSE '' END END"
+)
 
 # The title an event is listed under; empty when it has none.
 _TITLE = (
-    "COALESCE(NULLIF(TRIM(mi.title), ''), NULLIF(TRIM(ks.show_title), ''),"
+    f"COALESCE({_EVICTED_TITLE}, NULLIF(TRIM(mi.title), ''), NULLIF(TRIM(ks.show_title), ''),"
     " history_title(al.action, al.media_item_id, al.detail))"
 )
 
@@ -379,9 +394,9 @@ def _add_functions(conn: sqlite3.Connection) -> None:
         conn.create_function("history_title", 3, event_title, deterministic=True)
 
 
-_EVENT_COLUMNS = """
+_EVENT_COLUMNS = f"""
 al.id, al.media_item_id, al.action, al.detail, al.space_reclaimed_bytes, al.created_at, al.actor,
-mi.title AS mi_title, mi.plex_rating_key, ks.show_title AS ks_title
+COALESCE({_EVICTED_TITLE}, mi.title) AS mi_title, mi.plex_rating_key, ks.show_title AS ks_title
 """
 
 
@@ -447,7 +462,7 @@ def _event_filters(where: _Where, viewer: Viewer, filters: Filters) -> None:
     elif filters.action:
         actions = _FILTER_MAP.get(filters.action, (filters.action,))
         where.add(f"al.action IN ({','.join('?' * len(actions))})", *actions)
-    titles = ["mi.title", "mi.show_title", "ks.show_title", "al.media_item_id"]
+    titles = ["mi.title", "mi.show_title", "ks.show_title", "dm.title", "al.media_item_id"]
     if viewer.is_admin:
         # A removed title is named only in the text, which can also hold what is not a person's
         # own to find by.
@@ -457,7 +472,7 @@ def _event_filters(where: _Where, viewer: Viewer, filters: Filters) -> None:
         # closer look.
         within = "%" if HIDDEN in filters.title else _like(filters.title)
         where.add(
-            "COALESCE(NULLIF(TRIM(mi.title), ''), NULLIF(TRIM(ks.show_title), ''),"
+            f"COALESCE({_EVICTED_TITLE}, NULLIF(TRIM(mi.title), ''), NULLIF(TRIM(ks.show_title), ''),"
             " CASE WHEN al.detail LIKE ? ESCAPE '\\'"
             " THEN history_title(al.action, al.media_item_id, al.detail) END) = ? COLLATE NOCASE",
             within,
@@ -994,3 +1009,165 @@ def whose(conn: sqlite3.Connection, entries: Sequence[Entry]) -> dict[int | str,
         kind = cast(Kind, row["kind"])
         found[row["id"]] = SYSTEM if kind == "system" else Who(kind, row["actor"])
     return found
+
+
+@dataclass(frozen=True, slots=True)
+class EvictedFacts:
+    """What the records still hold of an evicted title, as they stand now."""
+
+    #: Where its files are, from the library or, once the scan pruned it, the watch it left.
+    path: str = ""
+    #: When anyone last watched it; None when no record says.
+    last_watched: str | None = None
+    #: The library row is still there and holds no watch.
+    never_watched: bool = False
+    #: The last check for a copy to download again: whether one was found, and when.
+    copy_found: bool | None = None
+    copy_checked: str | None = None
+
+
+def evicted_facts(conn: sqlite3.Connection, media_ids: Sequence[str]) -> dict[str, EvictedFacts]:
+    """The facts of each title in *media_ids* that the library, the pruned watches and the
+    copy checks hold."""
+    ids = json.dumps(sorted(set(media_ids)))
+    library = {
+        r["id"]: r
+        for r in conn.execute(
+            "SELECT id, file_path, last_watched_at FROM media_items"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (ids,),
+        )
+    }
+    pruned = {
+        r["media_item_id"]: r
+        for r in conn.execute(
+            "SELECT media_item_id, file_path, last_watched_at FROM pruned_watches"
+            " WHERE media_item_id IN (SELECT value FROM json_each(?))",
+            (ids,),
+        )
+    }
+    checks = {
+        r["media_item_id"]: r
+        for r in conn.execute(
+            "SELECT media_item_id, checked_at, found FROM copy_checks"
+            " WHERE media_item_id IN (SELECT value FROM json_each(?))",
+            (ids,),
+        )
+    }
+    facts = {}
+    for media_id in set(media_ids):
+        row = library.get(media_id) or pruned.get(media_id)
+        check = checks.get(media_id)
+        facts[media_id] = EvictedFacts(
+            path=(row["file_path"] or "") if row else "",
+            last_watched=row["last_watched_at"] if row else None,
+            never_watched=media_id in library and not library[media_id]["last_watched_at"],
+            copy_found=None if check is None or not check["checked_at"] else bool(check["found"]),
+            copy_checked=check["checked_at"] if check else None,
+        )
+    return facts
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedFacts:
+    """What the evictor recorded with an event: none of it is there for an older one."""
+
+    disk_key: str | None = None
+    #: How much room was short when the pass began, or when the download began to wait.
+    need_bytes: int | None = None
+    free_before_bytes: int | None = None
+    #: None too when free space did not rise after the title went.
+    free_after_bytes: int | None = None
+    for_title: str | None = None
+    #: The room kept free on the disk at that moment.
+    keep_free_bytes: int | None = None
+    #: On a stop, the title whose eviction freed no space.
+    evicted_title: str | None = None
+
+
+def recorded_facts(conn: sqlite3.Connection, audit_ids: Sequence[int]) -> dict[int, RecordedFacts]:
+    """The facts the evictor recorded with each event of *audit_ids* that has them."""
+    rows = conn.execute(
+        "SELECT audit_id, disk_key, need_bytes, free_before_bytes, free_after_bytes, for_title,"
+        " keep_free_bytes, evicted_title FROM eviction_facts WHERE audit_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(list(audit_ids)),),
+    )
+    return {
+        r["audit_id"]: RecordedFacts(
+            r["disk_key"],
+            r["need_bytes"],
+            r["free_before_bytes"],
+            r["free_after_bytes"],
+            r["for_title"],
+            r["keep_free_bytes"],
+            r["evicted_title"],
+        )
+        for r in rows
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class OwnPlace:
+    """Where a person had got to in an evicted title, and when anyone else last watched it."""
+
+    minutes_in: int
+    watched_at: str
+    others_at: str | None
+
+
+def own_places(
+    conn: sqlite3.Connection, media_ids: Sequence[str], username: str
+) -> dict[str, OwnPlace]:
+    """*username*'s part-way place in each title of *media_ids* that the eviction set aside."""
+    rows = conn.execute(
+        "SELECT media_item_id, username, position_s, watched, updated_at FROM pruned_progress"
+        " WHERE media_item_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(set(media_ids))),),
+    ).fetchall()
+    others: dict[str, str] = {}
+    mine: dict[str, sqlite3.Row] = {}
+    for r in rows:
+        media_id, at = r["media_item_id"], r["updated_at"]
+        if r["username"] != username:
+            others[media_id] = latest_moment(others.get(media_id), at) or at
+        elif not r["watched"] and (r["position_s"] or 0) >= 60:
+            have = mine.get(media_id)
+            if have is None or latest_moment(have["updated_at"], at) == at:
+                mine[media_id] = r
+    return {
+        media_id: OwnPlace(int(r["position_s"] // 60), r["updated_at"], others.get(media_id))
+        for media_id, r in mine.items()
+    }
+
+
+def latest_moment(one: str | None, other: str | None) -> str | None:
+    """The later of two stored moments; one that cannot be read loses to one that can."""
+    moments = [m for m in (one, other) if m and parse_iso_strict_utc(m) is not None]
+    return max(moments, key=lambda m: parse_iso_strict_utc(m) or datetime.min, default=None)
+
+
+_REDOWNLOAD_ID_RE = re.compile(r"(tmdb|tvdb):(\d+)(?::s(\d+))?")
+
+
+def evicted_before(conn: sqlite3.Connection, audit_id: int, media_item_id: str) -> str | None:
+    """When the title a re-download (event *audit_id*, recorded under *media_item_id*) brought
+    back was evicted, if its latest removal before that was an eviction."""
+    found = _REDOWNLOAD_ID_RE.fullmatch(media_item_id.lower())
+    if not found:
+        return None
+    kind, number, season = found.group(1), int(found.group(2)), found.group(3)
+    if kind == "tmdb":
+        match, params = "d.media_type = 'movie' AND d.tmdb_id = ?", [number]
+    else:
+        match, params = "d.media_type != 'movie' AND d.tvdb_id = ?", [number]
+        if season is not None:
+            match += " AND d.season_number = ?"
+            params.append(int(season))
+    # rationale: the fragments are fixed; every value is bound
+    row = conn.execute(  # nosec B608
+        "SELECT a.action, a.created_at FROM audit_log a JOIN deleted_media d ON d.audit_id = a.id"
+        f" WHERE a.action IN ('evicted', 'deleted') AND a.id < ? AND {match}"
+        " ORDER BY a.id DESC LIMIT 1",
+        (audit_id, *params),
+    ).fetchone()
+    return row["created_at"] if row and row["action"] == "evicted" else None

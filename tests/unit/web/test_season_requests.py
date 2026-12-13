@@ -288,8 +288,8 @@ def test_a_season_sonarr_does_not_list_is_a_422_or_told_beside_the_others(viewer
     )
 
 
-def _delete_season(db, number, *, tvdb_id=TVDB):
-    audit = insert_audit_log(db, media_item_id="502", action="deleted")
+def _delete_season(db, number, *, tvdb_id=TVDB, action="deleted", actor="boss"):
+    audit = insert_audit_log(db, media_item_id="502", action=action, actor=actor)
     db.execute(
         "INSERT INTO deleted_media (audit_id, media_type, tvdb_id, season_number, title)"
         " VALUES (?, 'tv_season', ?, ?, 'Glass Coast')",
@@ -337,6 +337,15 @@ def test_an_admin_can_bring_back_a_season_mediaman_deleted_though_the_last_scan_
     _delete_season(db, 2)
 
     resp = ask(authed_client, Sonarr().track(_season(2)), [2])
+
+    assert _results(resp) == {2: "asked"}
+
+
+@pytest.mark.parametrize("route", ["search"])
+def test_a_viewer_brings_back_an_evicted_season_sonarr_still_monitors(viewer, db, ask, route):
+    _delete_season(db, 2, action="evicted", actor=None)
+
+    resp = ask(viewer, Sonarr().track(_season(2, monitored=True)), [2])
 
     assert _results(resp) == {2: "asked"}
 

@@ -1,7 +1,7 @@
 /* Watch: All titles, the whole library as one grid with filters and orders, on
  * MMWatch.library. For an admin its cards carry Keep and Delete in their More
  * menu (watch/admin.js does them), and each change brings its card up to date
- * where it is.
+ * where it is. Evicted, for everyone, has Download again on each card (watch/core.js).
  *
  *   durations(card, node, item), menu(card, node, item), act(card, act, item)
  *                    what watch/marks.js puts in a card's menu, and does of it
@@ -24,7 +24,7 @@
   var PAGE = 60;
   var SLOW_MS = 400; // how long what leads here waits for the titles before it is left without them
   var FILTERS = [['', 'All'], ['movies', 'Movies'], ['tv', 'TV'], ['anime', 'Anime'], ['unseen', 'Not watched'],
-    ['kept', 'Kept', true], ['stale', 'Stale', true]];
+    ['evicted', 'Evicted'], ['kept', 'Kept', true]];
   var DURATIONS = [['7 days', 'Keep 7 days'], ['30 days', 'Keep 30 days'], ['90 days', 'Keep 90 days'], ['forever', 'Keep forever']];
   var WORKING = { keep: 'Keeping…', show: 'Keeping…', unkeep: 'Removing…', 'delete': 'Deleting…' };
 
@@ -57,13 +57,13 @@
   /* Have *card* say what *fresh*, the same title as it is now, says; of a title just *marked*, whether
      it is watched stays as marks.js draws it. */
   function refresh(card, fresh, marked) {
-    ['data-key', 'data-tone', 'data-admin', 'data-keep-id', 'data-leaving-id', 'data-leaving-seasons'].forEach(function (name) {
+    ['data-key', 'data-tone', 'data-admin'].forEach(function (name) {
       if (fresh.hasAttribute(name)) card.setAttribute(name, fresh.getAttribute(name));
       else card.removeAttribute(name);
     });
     var poster = card.querySelector('.watch-card__poster');
     var now = fresh.querySelector('.watch-card__poster');
-    ['.watch-badge--leaving', '.watch-badge--watched', '.watch-bar'].forEach(function (name) {
+    ['.watch-badge--watched', '.watch-bar'].forEach(function (name) {
       var old = poster.querySelector(name);
       var next = now.querySelector(name);
       // A mark just given is still on its way in.
@@ -100,7 +100,6 @@
 
   var version = 0; // every change that is saved
   var changed = {}; // at which of them each title was changed last
-  var scheduled = 0; // at which of them what is scheduled changed last, of any title
   var counted = 0; // at which of them the titles were counted last
 
   /* How many the library has, wherever the page says it. An older answer does not undo a newer. */
@@ -129,12 +128,11 @@
       });
   }
 
-  function isOld(got, key) { return scheduled > got.asked || changed[key] > got.asked; }
+  function isOld(got, key) { return changed[key] > got.asked; }
 
   /* Read again each title of *got*, which stands now, that was read before a change to it was saved. */
   function readChanged(got) {
-    if (scheduled > got.asked) setTimeout(function () { readAll(got.items.map(function (item) { return item.key; })); });
-    else got.items.forEach(function (item) { if (isOld(got, item.key)) setTimeout(function () { readAgain(item.key, {}); }); });
+    got.items.forEach(function (item) { if (isOld(got, item.key)) setTimeout(function () { readAgain(item.key, {}); }); });
   }
 
   function barOf(got) { return { type: got.type, counts: got.counts, fact: got.fact, total: got.total }; }
@@ -176,7 +174,7 @@
         label: 'Show', value: at.type, href: href,
         options: FILTERS.filter(function (f) { return isAdmin || !f[2]; }).map(function (f) { return { id: f[0], label: f[1], admin: !!f[2] }; }),
         counts: got ? got.counts : null, // Its place is held, so that nothing moves as it comes.
-        fact: got ? got.fact : isAdmin ? '\u00a0' : null
+        fact: got ? got.fact : isAdmin || at.type === 'evicted' ? '\u00a0' : null
       },
       sort: { label: 'Sort', choose: content }
     };
@@ -360,43 +358,6 @@
     }
     if (d.action === 'delete' && !grid.shows('library')) count();
     readAgain(key, d);
-  });
-
-  /* Read every card that stands here again, and those of *keys* alone that no longer come with them. */
-  function readAll(keys) {
-    var now = grid.shows('library');
-    if (!now) return;
-    var left = document.querySelectorAll('.watch-all .watch-card').length;
-    var missed = new Set(keys);
-    (function next(after) {
-      ask(now.sort, now.filter, after ? '&after=' + encodeURIComponent(after) : '').then(function (got) {
-        var still = grid.shows('library');
-        if (!still || still.sort !== now.sort || still.filter !== now.filter) return;
-        if (scheduled > got.asked) {
-          if (missed.size) readAll(Array.from(missed));
-          return;
-        }
-        grid.setBar(barOf(got));
-        // One changed since has been read again by itself.
-        got.items.forEach(function (item) {
-          missed.delete(item.key);
-          if (!isOld(got, item.key)) cardsOf(item.key).forEach(function (card) { refresh(card, build(item)); });
-        });
-        left -= got.items.length;
-        if (left > 0 && got.next) next(got.next);
-        else missed.forEach(function (key) { readAgain(key, {}); });
-      }, function () {
-        if (missed.size) window.UIFeedback.error('Couldn’t read the titles again. Reload to see the change.');
-      });
-    })('');
-  }
-
-  /* What is scheduled has changed, of titles nobody names here. */
-  document.addEventListener('mm:watch-scheduled', function () {
-    version++;
-    scheduled = version;
-    if (!grid.shows('library')) count();
-    readAll([]);
   });
 
   /* A mark changes how many are not watched, and marks.js has drawn the card: an answer from

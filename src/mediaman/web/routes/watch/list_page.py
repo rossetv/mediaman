@@ -13,7 +13,7 @@ from mediaman.web.auth.middleware import resolve_admin_page_session
 
 router = APIRouter()
 
-_TYPES = {"movie": "movies", "tv": "tv", "anime": "anime", "kept": "kept", "stale": "stale"}
+_TYPES = {"movie": "movies", "tv": "tv", "anime": "anime", "kept": "kept"}
 _SORTS = {
     "name_asc": "az",
     "name_desc": "az",
@@ -21,8 +21,9 @@ _SORTS = {
     "size_asc": "small",
     "watched_desc": "seen",
     "watched_asc": "stalest",
-    "deletion_asc": "leaving",
-    "deletion_desc": "leaving",
+    # Nothing is deleted on a date: the titles soonest to go are those next to be evicted.
+    "deletion_asc": "next",
+    "deletion_desc": "next",
 }
 
 
@@ -34,7 +35,7 @@ def address_of(params: Mapping[str, str], *, admin: bool = True) -> str:
         return f"/search?{urlencode({'q': q})}"
     to: dict[str, str] = {}
     kind = _TYPES.get(params.get("type") or "")
-    if kind and (admin or kind not in ("kept", "stale")):
+    if kind and (admin or kind != "kept"):
         to["type"] = kind
     sort = _SORTS.get(params.get("sort") or "")
     if sort and (admin or sort == "az"):

@@ -33,7 +33,7 @@ def test_search_movie_detail_names_the_requester(conn):
     ):
         _submit_movie(conn, "secret", _body("movie"), None, "alice")
     (row,) = _audit(conn)
-    assert row["detail"] == "Added 'Dune' to Radarr by alice"
+    assert row["detail"] == "Added 'Dune' to Radarr by alice [tmdb:100]"
     assert row["actor"] == "alice"
 
 

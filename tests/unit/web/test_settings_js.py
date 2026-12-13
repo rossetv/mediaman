@@ -551,10 +551,10 @@ def test_a_save_sends_only_the_settings_that_were_changed() -> None:
     # and a switch is saved as it is drawn
     assert out["hidden"] == "false"
     assert out["restored"] == {"scan_time": "10:00"}
-    assert out["one"] == {"grace_days": 20}
+    assert out["one"] == {"keep_free_gb": 20}
     assert out["two"] == {"base_url": "http://b", "openai_model": "other"}
     # a day count that is no whole number goes as typed, for the server to refuse, never cut down
-    assert out["fraction"] == {"grace_days": "30.5"}
+    assert out["fraction"] == {"keep_free_gb": "30.5"}
 
 
 def test_a_cleared_scan_time_is_refused_in_the_bar_and_not_said_to_be_saved() -> None:
@@ -586,20 +586,22 @@ def test_a_retry_after_the_password_sends_what_was_first_sent() -> None:
     assert out["discarded"] == ["1", "2"]
 
 
-def test_a_library_loses_its_threshold_only_when_the_person_clears_it() -> None:
+def test_a_librarys_folder_survives_every_redraw_and_only_a_cleared_one_is_sent_as_cleared() -> (
+    None
+):
     out = _run("diskRows")
-    a, b = ["/a", "80"], ["/b", "60"]
-    assert out["firstSave"] == {"1": {"path": "/a", "threshold": 80}}
-    assert out["afterAnotherPill"] == a
-    assert out["typedBeforeSaving"] == out["selectedAgain"] == b
-    assert out["restored"] == a
-    assert out["discarded"] == [["", "0"], b]
-    assert out["afterFailure"] == ["/new", "50"]
-    assert out["late"] == a
-    # nothing is sent of a library whose fields were not changed
-    assert out["deselectedSave"] == {"2": {"path": "/b", "threshold": 60}}
+    # the threshold nothing reads is kept as stored: none for a library that never had one
+    assert out["firstSave"] == {"1": {"path": "/a", "threshold": 0}}
+    assert out["afterAnotherPill"] == "/a"
+    assert out["typedBeforeSaving"] == out["selectedAgain"] == "/b"
+    assert out["restored"] == "/a"
+    assert out["discarded"] == ["", "/b"]
+    assert out["afterFailure"] == "/new"
+    assert out["late"] == "/a"
+    # nothing is sent of a library whose folder was not changed
+    assert out["deselectedSave"] == {"2": {"path": "/b", "threshold": 0}}
     assert out["clearedSave"] == {"1": {"path": "", "threshold": 0}}
-    assert out["afterFailureSave"] == {"2": {"path": "/new", "threshold": 50}}
+    assert out["afterFailureSave"] == {"2": {"path": "/new", "threshold": 0}}
     for untouched in (
         "afterAnotherPillSave",
         "discardedSave",
@@ -610,9 +612,14 @@ def test_a_library_loses_its_threshold_only_when_the_person_clears_it() -> None:
         assert out[untouched] is None
 
 
+def test_a_stored_threshold_nothing_reads_is_sent_back_with_a_changed_folder() -> None:
+    out = _run("keptThreshold")
+    assert out == {"1": {"path": "/new", "threshold": 80}}
+
+
 def test_thresholds_stored_as_no_object_do_not_stop_the_page_saving() -> None:
     out = _run("strayThresholds")
-    saved = {"base_url": "b", "disk_thresholds": {"1": {"path": "/a", "threshold": 80}}}
+    saved = {"base_url": "b", "disk_thresholds": {"1": {"path": "/a", "threshold": 0}}}
     assert out == {"odd": saved, "5": saved, "true": saved}
 
 
@@ -630,48 +637,43 @@ def test_what_a_failed_save_may_have_stored_stays_unsaved_until_one_is_answered(
 
 def test_an_undo_never_overrides_what_another_page_has_set_since() -> None:
     out = _run("undo")
-    library, limit, higher, days = (
-        out[c] for c in ("otherLibrary", "otherLimit", "otherHigher", "otherDays")
+    library, folder, higher, days = (
+        out[c] for c in ("otherLibrary", "otherPath", "otherHigher", "otherDays")
     )
     assert (library["sent"], library["pills"]) == ([], ["4"])
-    assert (limit["sent"], limit["limit"]) == ([], ["/a", "90"])
+    assert (folder["sent"], folder["limit"]) == ([], "/b")
     # what else was edited is still sent
-    assert (higher["sent"], higher["limit"]) == ([{"base_url": "b"}], ["/a", "95"])
-    assert (days["sent"], days["days"][2]) == ([], "30")
-    # a value that lets more be deleted than the one put back is the other page's all the same
+    assert (higher["sent"], higher["limit"]) == ([{"base_url": "b"}], "/d")
+    assert (days["sent"], days["days"][0]) == ([], "3")
+    # a value that evicts more than the one put back is the other page's all the same
     lower, address = out["otherLowerDays"], out["otherAddress"]
-    assert (lower["sent"], lower["days"][2]) == ([], "10")
+    assert (lower["sent"], lower["days"][0]) == ([], "40")
     assert (address["sent"], address["url"]) == ([], "c")
     for case, name in (
         (library, "L3"),
-        (limit, "L1"),
-        (higher, "L1"),
-        (days, "Grace days"),
-        (lower, "Grace days"),
+        (folder, "folder of L1"),
+        (higher, "folder of L1"),
+        (days, "Keep free gb"),
+        (lower, "Keep free gb"),
         (address, "Base url"),
     ):
-        assert name in case["told"]
+        assert name.lower() in case["told"].lower()
         assert case["on"] is False
 
 
 def test_an_undo_of_a_save_that_never_arrived_sends_nothing() -> None:
     out = _run("undo")["notStored"]
     assert (out["sent"], out["told"], out["on"]) == ([], "", False)
-    assert (out["pills"], out["limit"], out["days"][2], out["url"]) == (
-        ["1"],
-        ["/a", "80"],
-        "14",
-        "a",
-    )
+    assert (out["pills"], out["limit"], out["days"][0], out["url"]) == (["1"], "/a", "14", "a")
 
 
-def test_an_undo_that_lets_no_more_be_deleted_is_sent_over_what_the_lost_save_stored() -> None:
+def test_an_undo_that_lets_no_more_be_evicted_is_sent_over_what_the_lost_save_stored() -> None:
     out = _run("undo")["undone"]
     (sent,) = out["sent"]
     assert sorted(sent.pop("plex_libraries")) == ["1", "4"]
     assert sorted(sent.pop("plex_libraries_base")) == ["1", "3", "4"]
     assert sent == {
-        "grace_days": 14,
+        "keep_free_gb": 14,
         "base_url": "a",
         "disk_thresholds": {"1": {"path": "/a", "threshold": 80}},
     }
@@ -679,22 +681,21 @@ def test_an_undo_that_lets_no_more_be_deleted_is_sent_over_what_the_lost_save_st
     assert (out["pills"], out["told"], out["on"]) == (["1", "4"], "", False)
 
 
-def test_an_undo_that_lets_more_be_deleted_is_left_to_the_person() -> None:
+def test_an_undo_that_lets_more_be_evicted_is_left_to_the_person() -> None:
     out = _run("undo")
-    safer = out["safer"]
-    assert (safer["sent"], safer["on"]) == ([], False)
-    assert (safer["pills"], safer["limit"], safer["days"]) == (["1"], ["/a", "85"], ["30"] * 3)
-    for name in ("L3", "L1", "Grace days", "Min age days", "Inactivity days"):
-        assert name in safer["told"]
-    # no limit, or one with no path, lets everything be deleted
-    for case in ("toBlank", "toNoPath", "unreadable"):
-        assert (out[case]["sent"], out[case]["limit"]) == ([], ["/a", "80"]), case
-        assert "L1" in out[case]["told"]
+    less = out["lessRoom"]
+    assert (less["sent"], less["on"]) == ([], False)
+    assert (less["pills"], less["limit"], less["days"]) == (["1"], "/a", ["5"])
+    for name in ("L3", "Keep free gb"):
+        assert name in less["told"]
+    # a folder given back to a library lets its disk be evicted from again
+    assert (out["refolder"]["sent"], out["refolder"]["limit"]) == ([], "")
+    assert "older of L1" in out["refolder"]["told"]
     assert out["chosenAgain"] == {
         "plex_libraries": ["4", "3"],
         "plex_libraries_base": ["4"],
     }
-    assert out["oldValueChosen"] == {"grace_days": 14}
+    assert out["oldValueChosen"] == {"keep_free_gb": 14}
 
 
 def test_a_stored_value_its_field_cannot_hold_leaves_nothing_unsaved() -> None:
@@ -708,31 +709,31 @@ def test_an_edit_a_lost_save_sent_that_is_not_put_back_is_sent_again() -> None:
     assert sorted(sent.pop("plex_libraries")) == ["1", "3", "4"]
     assert sorted(sent.pop("plex_libraries_base")) == ["1", "4"]
     assert sent == {
-        "grace_days": 20,
+        "keep_free_gb": 20,
         "base_url": "b",
-        "disk_thresholds": {"1": {"path": "/a", "threshold": 85}},
+        "disk_thresholds": {"1": {"path": "/b", "threshold": 80}},
     }
     assert (out["told"], out["on"]) == ("", False)
 
 
 def test_an_undo_whose_own_save_is_lost_still_gives_way_to_another_page() -> None:
     out = _run("undo")["undoLost"]
-    assert (out["sent"], out["days"][2], out["on"]) == ([], "30", False)
-    assert "Grace days" in out["told"]
+    assert (out["sent"], out["days"][0], out["on"]) == ([], "40", False)
+    assert "Keep free gb" in out["told"]
 
 
 def test_nothing_is_saved_while_the_server_cannot_be_asked_about_a_lost_save() -> None:
     out = _run("undo")["unknown"]
-    assert (out["sent"], out["days"][2], out["on"], out["error"]) == ([], "14", True, True)
+    assert (out["sent"], out["days"][0], out["on"], out["error"]) == ([], "14", True, True)
     assert "nothing was saved" in out["says"]
 
 
 def test_what_is_typed_while_the_server_is_asked_about_a_lost_save_stays_unsaved() -> None:
     out = _run("undo")["meanwhile"]
     assert out["sent"] == [{"base_url": "b"}]
-    assert (out["limit"], out["url"], out["on"]) == (["/mid ", "0"], "typing", True)
+    assert (out["limit"], out["url"], out["on"]) == ("/mid ", "typing", True)
     # beside what the server has
-    assert (out["pills"], out["days"][2]) == (["1", "2"], "30")
+    assert (out["pills"], out["days"][0]) == (["1", "2"], "40")
 
 
 def test_discard_after_a_failed_save_goes_back_to_what_the_server_has() -> None:
@@ -741,7 +742,7 @@ def test_discard_after_a_failed_save_goes_back_to_what_the_server_has() -> None:
         "on": False,
         "field": "a",
         "pills": ["1"],
-        "limit": ["", "0"],
+        "limit": "",
         "toasts": 0,
         "puts": 1,
     }
@@ -749,11 +750,11 @@ def test_discard_after_a_failed_save_goes_back_to_what_the_server_has() -> None:
         "on": False,
         "field": "b",
         "pills": ["1", "2"],
-        "limit": ["/a", "80"],
+        "limit": "/a",
         "toasts": 1,
         "puts": 1,
     }
-    for name in ("Base url", "scanning of L2", "disk threshold of L1"):
+    for name in ("Base url", "whether L2 is looked after", "folder of L1"):
         assert name in out["told"]
     assert out["forgotten"] is False
     assert out["after"] == [True, {"base_url": "a"}]
@@ -762,7 +763,7 @@ def test_discard_after_a_failed_save_goes_back_to_what_the_server_has() -> None:
         "on": True,
         "field": "b",
         "pills": ["1", "2"],
-        "limit": ["/a", "80"],
+        "limit": "/a",
         "toasts": 0,
         "puts": 1,
     }
@@ -793,15 +794,15 @@ def test_a_save_that_left_an_undo_out_says_so_in_the_bar() -> None:
     kept = out["kept"]
     assert kept["button"] == "Save Settings"
     # the bar names it, and no toast says it again
-    assert kept["status"] == "Saved. Grace days was left as it was stored."
+    assert kept["status"] == "Saved. Keep free gb was left as it was stored."
     # with the class by which phones show it
     assert (kept["msg"], kept["partial"]) == ("No unsaved changes", True)
     assert (kept["on"], kept["told"]) == (True, 0)
     assert out["gone"] == [False, False]
-    assert "since" in out["edited"] and "Grace days was left" in out["edited"]
+    assert "since" in out["edited"] and "Keep free gb was left" in out["edited"]
     # where the save then failed, the bar says that and the toast names it
     assert "try again" in out["failed"]["status"].lower()
-    assert len(out["failed"]["told"]) == 1 and "Grace days" in out["failed"]["told"][0]
+    assert len(out["failed"]["told"]) == 1 and "Keep free gb" in out["failed"]["told"][0]
     assert out["still"] is True
     assert out["beside"] == 0
 
@@ -810,7 +811,7 @@ def test_what_was_left_as_stored_is_told_once_when_an_edit_ends_the_bar_that_say
     out = _run("keptWords")
     for after in (out["early"], out["undone"]):
         assert "as it was stored" not in after["status"]
-        assert len(after["told"]) == 1 and "Grace days" in after["told"][0]
+        assert len(after["told"]) == 1 and "Keep free gb" in after["told"][0]
     assert (out["early"]["on"], out["undone"]["on"]) == (True, False)
     assert out["earlyOnce"] == 1
 
@@ -1011,12 +1012,12 @@ def test_a_save_shows_what_another_page_stored_and_keeps_what_is_being_typed() -
     out = _run("mergedReply")
     assert out["quiet"] == {
         "pills": ["1", "3"],
-        "rows": [["/a", "60"], None, ["/c", "50"], None],
+        "rows": ["/a", None, "/c", None],
         "on": False,
     }
     assert out["busy"] == {
         "pills": ["1", "2", "4"],
-        "rows": [["/typed ", "60"], ["/b", "70"], None, ["", "0"]],
+        "rows": ["/typed ", "/b", None, ""],
         "on": True,
     }
     assert out["sameCard"] is True
@@ -1026,57 +1027,22 @@ def test_a_save_shows_what_another_page_stored_and_keeps_what_is_being_typed() -
         "plex_libraries_base": ["1", "2"],
         "disk_thresholds": {"1": {"path": "/typed", "threshold": 60}},
     }
-    assert out["discarded"] == [["1", "2", "4"], ["/b", "70"]]
+    assert out["discarded"] == [["1", "2", "4"], "/b"]
 
 
-def test_unreadable_thresholds_can_be_mended_from_the_page() -> None:
+def test_thresholds_stored_as_no_object_are_mended_by_the_next_save_of_a_folder() -> None:
     out = _run("mendThresholds")
     assert out["refused"] == {"on": True, "says": "why it was refused"}
-    assert out["sent"] == {
-        "disk_thresholds": {"1": {"path": "/a", "threshold": 80}},
-        "plex_libraries": ["1"],
-        "plex_libraries_base": ["1", "9"],
-    }
+    assert out["sent"] == {"disk_thresholds": {"1": {"path": "/a", "threshold": 0}}}
     assert out["on"] is False
 
 
-def test_typing_the_shown_number_over_an_unreadable_limit_brings_up_the_bar_and_can_be_saved() -> (
-    None
-):
-    out = _run("unreadableLimit")
-    assert (out["start"]["on"], out["over"]["on"]) == (False, True)
-    assert "t be read" in out["start"]["says"] and "t be read" not in out["over"]["says"]
-    assert out["sent"] == {"disk_thresholds": {"1": {"path": "/a", "threshold": 9}}}
-    assert out["saved"]["on"] is False and "t be read" not in out["saved"]["says"]
-
-
-def test_the_bar_goes_when_the_typing_over_an_unreadable_limit_leaves_none_to_save() -> None:
-    out = _run("unreadableLimit")
-    for left in ("undone", "blank", "zero"):
-        assert out[left]["on"] is False, left
-        assert "t be read" in out[left]["says"]
-
-
-def test_a_path_waiting_for_its_limit_outlives_a_save_of_something_else() -> None:
-    out = _run("unreadableLimit")
-    assert out["otherSent"] == {"base_url": "b"}
-    for look in (out["draft"], out["kept"]):
-        assert (look["on"], look["shows"]) == (False, ["/new", "9"])
-        assert "path isn’t saved until you enter a limit" in look["says"]
-    assert out["entered"]["on"] is True
-    assert out["enteredSent"] == {"disk_thresholds": {"1": {"path": "/new", "threshold": 9}}}
-    assert (out["stored"]["on"], out["stored"]["shows"]) == (False, ["/new", "9"])
-    assert out["edited"] == {"disk_thresholds": {"1": {"path": "/new", "threshold": 50}}}
-    assert out["cleared"] == {"disk_thresholds": {"1": {"path": "", "threshold": 0}}}
-    assert out["end"]["on"] is False
-
-
-def test_a_limit_typed_during_a_save_outlives_a_library_chosen_during_it() -> None:
+def test_a_folder_typed_during_a_save_outlives_a_library_chosen_during_it() -> None:
     out = _run("pillDuringSave")
-    assert out["shown"] == ["/a", "80"]
+    assert out["shown"] == "/a"
     assert out["unsaved"] is True
     assert out["next"] == {
-        "disk_thresholds": {"1": {"path": "/a", "threshold": 80}},
+        "disk_thresholds": {"1": {"path": "/a", "threshold": 0}},
         "plex_libraries": ["1", "2"],
         "plex_libraries_base": ["1"],
     }
@@ -1149,16 +1115,119 @@ def test_a_path_whose_disk_cannot_be_read_is_marked_with_the_servers_words_until
     assert out["afterEdit"] == {"invalid": None, "reason": None}
 
 
-def test_the_storage_legend_names_other_only_when_something_is_outside_the_libraries() -> None:
-    out = _run("storageLegend")
-    assert [c.split(" ")[0] for c in out["none"]] == ["Movies", "TV", "Anime"]
-    assert out["some"][-1] == "Other 10 GB (0.1%)"
+def _plain(text: str) -> str:
+    """The words with the no-break spaces that keep a figure with its unit made ordinary."""
+    return text.replace("\u00a0", " ")
 
 
-def test_the_storage_key_gives_no_shares_when_the_types_add_up_to_more_than_is_used() -> None:
-    out = _run("storageLegend")
-    assert out["counted"][0] == "Movies 2 TB (25%)"
-    assert not any("%" in chip for chip in out["overCounted"]), out["overCounted"]
+def test_overview_draws_what_stays_what_is_reclaimable_and_what_is_free() -> None:
+    out = _run("storageFigures")["on"]
+    assert _plain(out["big"]) == "305 GB available of 0.98 TB"
+    # each type's solid run, then its hatched run; free is the track left empty
+    assert out["segments"] == [
+        ["", "0 0 20%"],
+        ["ov-hatch", "0 0 20%"],
+        ["", "0 0 10%"],
+        ["ov-hatch", "0 0 10%"],
+    ]
+    assert out["key"] == ["655 GB", "Reclaimable", "300 GB", "45 GB"]
+    assert "evicted only when a disk needs room" in out["note"]
+    # Other is named only when something is outside the libraries
+    assert [c.split(" ")[0] for c in out["chips"]] == ["Movies", "TV", "Anime"]
+    assert _run("storageFigures")["other"]["chips"][-1] == "Other 145 GB"
+
+
+def test_cleanups_right_now_strip_says_the_same_figures() -> None:
+    out = _run("storageFigures")["on"]
+    words = _plain(out["words"])
+    assert words.startswith("Right now: 305 GB available of 0.98 TB: 5 GB free above")
+    assert "plus 300 GB reclaimable." in words
+    assert out["strip"] == [["", "65.5%"], ["is-hatch", "30%"]]
+    assert out["idle"] is False
+
+
+def test_right_now_says_what_makes_up_the_figure_when_free_space_is_under_keep_free() -> None:
+    words = _plain(_run("storageFigures")["short"]["words"])
+    assert words.startswith(
+        "Right now: 25 GB available of 0.98 TB: 40 GB reclaimable, less 15 GB to get back to 20 GB free."
+    )
+
+
+def test_a_trial_run_or_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
+    out = _run("storageFigures")["trial"]
+    assert _plain(out["big"]) == "45 GB available of 0.98 TB"
+    assert out["key"][1] == "Would be reclaimable"
+    assert "300 GB would be reclaimable" in _plain(out["words"])
+    assert out["idle"] is True
+
+
+def test_the_storage_figures_come_from_the_dashboards_one_source() -> None:
+    assert _run("storageFigures")["asked"] == ["/api/dashboard/stats"]
+
+
+def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> None:
+    out = _run("storageFigures")
+    assert out["none"]["big"] == "Not set up" and out["none"]["segments"] == []
+    for case in ("unreadable", "failed"):
+        assert out[case]["big"] == "—" and "Couldn’t read the disks" in out[case]["words"], case
+    # with no folder per library the media folder is shown, and nothing is said to be reclaimable
+    folder = out["folder"]
+    assert _plain(folder["big"]) == "45 GB available of 0.98 TB"
+    assert folder["key"][1] == "Reclaimable" and "Whole media folder" in folder["note"]
+    assert "all of it free space" in folder["words"]
+
+
+def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
+    out = _run("evictionSave")
+    assert out["edited"] == {"eviction_mode": "trial", "keep_free_gb": 30}
+    # the day's limit cannot be typed over while it is off, and the switch is saved as it is drawn
+    assert out["switchedOff"] == {
+        "disabled": True,
+        "value": "false",
+        "sent": {"daily_limit_on": "false"},
+    }
+    assert out["switchedOn"] == {"disabled": False, "value": "true"}
+    # a switch that has nothing to ask is not turned by a press
+    assert out["shut"] == {"on": False, "value": "false"}
+
+
+def test_only_what_can_be_downloaded_again_goes_off_with_the_last_arr_and_stays_off() -> None:
+    out = _run("recoverableNeedsArr")
+    assert out["start"] == {
+        "disabled": None,
+        "on": True,
+        "value": "true",
+        "dirty": 0,
+        "words": ["mode saved", "check saved"],
+    }
+    # removing Radarr's key turns it off, which is an unsaved change, and the rows say why
+    assert out["removed"] == {
+        "disabled": "true",
+        "on": False,
+        "value": "false",
+        "dirty": 1,
+        "words": ["mode without", "check without"],
+    }
+    # entering one again lets it be turned on, and does not turn it on; the rows say what it is for
+    assert out["entered"] == {
+        "disabled": "false",
+        "on": False,
+        "value": "false",
+        "dirty": 1,
+        "words": ["mode with an arr", "check with an arr"],
+    }
+
+
+def test_each_library_card_says_which_libraries_share_its_disk() -> None:
+    out = _run("sharedDisks")
+    one, two, three, four = out["notes"]
+    assert "On the same disk as L2" in one and "On the same disk as L1" in two
+    assert "Alone on its disk" in three
+    # a library with no folder is told as one nothing is evicted from
+    assert four == "Empty: nothing in this library is evicted."
+    assert "nothing in this library is evicted" in out["gone"]
+    # the card whose folder was changed no longer counts as sharing
+    assert "Alone on its disk" in out["afterGone"]
 
 
 def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:

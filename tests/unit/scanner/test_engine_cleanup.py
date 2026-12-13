@@ -211,18 +211,13 @@ class TestHistoryFetchFailureNeverPrunes:
             library_ids=[lib_id],
             library_types={lib_id: "movie"},
             secret_key="k",
-            min_age_days=30,
-            inactivity_days=30,
-            grace_days=14,
         )
         result = engine.run_scan()
 
-        # The scan ran through to scheduling; only the malformed item was left out.
-        assert result["scheduled"] == 2
-        keys = {
-            r["media_item_id"] for r in conn.execute("SELECT media_item_id FROM scheduled_actions")
-        }
-        assert "1" not in keys
+        # The scan ran through; only the malformed item was left out.
+        assert result["scanned"] == 2
+        keys = {r["id"] for r in conn.execute("SELECT id FROM media_items")}
+        assert keys == {"2", "3"}
 
 
 class TestConcurrentScanGuard:

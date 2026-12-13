@@ -26,47 +26,19 @@ GB = 1024**3
 _HARNESS = Path(__file__).parent / "js" / "watch_space_harness.js"
 
 
-def _stats(**over: object) -> dict[str, object]:
-    disk = {
-        "path": "/media",
-        "readable": True,
-        "total_bytes": 8192 * GB,
-        "used_bytes": 6656 * GB,
-        "free_bytes": 1434 * GB,
-        "total": "8.0 TB",
-        "free": "1.4 TB",
-        "used_pct": 81.3,
-        "threshold_pct": 90,
-        "threshold_shared": True,
-        "over_threshold": False,
-    }
+def _stats(level: str = "", **over: object) -> dict[str, object]:
     storage = {
-        "used": "6.5 TB",
-        "total": "8.0 TB",
-        "free": "1.4 TB",
-        "total_bytes": 8192 * GB,
-        "used_bytes": 6656 * GB,
-        "free_bytes": 1434 * GB,
+        "configured": True,
         "readable": True,
-        "disks": [disk],
+        "level": level,
+        "would_be": False,
+        "total_bytes": 1638 * GB,
+        "free_bytes": 45 * GB,
+        "reclaimable_bytes": 1189 * GB,
+        "available_bytes": 1194 * GB,
+        "disks": [{"key": "/media/movies"}],
     } | dict(over.pop("storage", {}))  # type: ignore[call-overload]
-    scheduled = {"total": 3, "total_bytes": 0, "total_size": "0 B", "leaving": 0}
-    scheduled |= dict(over.pop("scheduled", {}))  # type: ignore[call-overload]
-    return {
-        "storage": storage,
-        "scheduled": scheduled,
-        "reclaimed_total_bytes": 0,
-        "reclaimed_total": "0 B",
-        "unavailable_roots": [],
-        "deletions_off": False,
-        "arr_unreachable": [],
-        "arr_key_unreadable": [],
-        "arr_key_saved": [],
-        "arr_unplaced": False,
-        "dry_run": False,
-        "plex_configured": True,
-        "show_storage": True,
-    } | over
+    return {"mode": "on", "storage": storage, "notices": [], "show_storage": True} | over
 
 
 class _Shape(HTMLParser):
@@ -82,12 +54,12 @@ class _Shape(HTMLParser):
         if tag == "button":
             self.button = [a["class"], a["aria-label"], "aria-busy" in a]
             return
-        used = re.fullmatch(r"--used: ?([0-9.e-]+)", a.get("style") or "")
+        style = re.fullmatch(r"(--held|--used): ?([0-9.e-]+)", a.get("style") or "")
         node: list[object] = [
             tag,
             a.get("class") or "",
             a.get("aria-label") or a.get("href") or "",
-            used[1] if used else "",
+            f"{style[1]}:{style[2]}" if style else "",
         ]
         self.stack[-1].append(node)
         if tag != "use":
@@ -101,32 +73,18 @@ class _Shape(HTMLParser):
         self.stack[-1].append(data)
 
 
-_DISK = _stats()["storage"]["disks"][0]  # type: ignore[index]
-
-
 @pytest.mark.parametrize(
     "stats",
     [
         _stats(),
-        _stats(deletions_off=True),
-        _stats(dry_run=True, scheduled={"leaving": 1}),
-        _stats(arr_unreachable=["Radarr"], scheduled={"leaving": 4}),
-        _stats(arr_unreachable=["Radarr", "Sonarr"], arr_key_saved=["Radarr"]),
-        _stats(arr_unreachable=["Radarr"], arr_key_saved=["Radarr"]),
-        _stats(unavailable_roots=[{"path": "/a", "waiting": 1}, {"path": "/b", "waiting": 2}]),
-        _stats(storage={"used_bytes": 8000 * GB, "disks": [_DISK | {"over_threshold": True}]}),
-        _stats(
-            storage={
-                "disks": [
-                    _DISK | {"path": "/a", "over_threshold": True, "threshold_pct": 80},
-                    _DISK | {"path": "/b"},
-                ]
-            }
-        ),
-        _stats(storage={"readable": False}, arr_unplaced=True),
-        _stats(storage={"readable": False, "disks": []}, deletions_off=True),
+        _stats("warn"),
+        _stats("bad", storage={"would_be": True, "available_bytes": 45 * GB}),
+        _stats(storage={"free_bytes": 1700 * GB, "reclaimable_bytes": 0}),
+        _stats(storage={"readable": False}),
+        _stats(storage={"readable": False, "disks": []}),
         _stats(storage={"readable": False, "total_bytes": 0}, show_storage=False),
     ],
+    ids=["usual", "warn", "trial", "more-free-than-total", "unread", "no-paths", "no-plex"],
 )
 def test_the_server_draws_the_meter_as_space_js_redraws_it(stats) -> None:
     """The first frame is the meter's final one: nothing in the bar moves once the page loads."""
@@ -138,10 +96,20 @@ def test_the_server_draws_the_meter_as_space_js_redraws_it(stats) -> None:
     assert [*page.stack[0], page.button] == json.loads(drawn.stdout)
 
 
-def test_a_key_saved_since_the_scan_puts_no_warning_on_the_meter() -> None:
+def test_the_meter_reads_what_is_available() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
-    meter = env.get_template("_watch_space.html").module.meter
-    saved = str(meter(_stats(arr_unreachable=["Radarr"], arr_key_saved=["Radarr"])))
-    assert "space-meter__warn" not in saved and "paused" not in saved
-    down = str(meter(_stats(arr_unreachable=["Radarr", "Sonarr"], arr_key_saved=["Radarr"])))
-    assert "space-meter__warn" in down and "deletions are paused" in down
+    html = str(env.get_template("_watch_space.html").module.meter(_stats()))
+    assert ">1.17 TB<" in html and " available<" in html
+    assert (
+        'aria-label="Storage: 1.17 TB available of 1.6 TB: 45 GB free and 1.16 TB reclaimable"'
+        in html
+    )
+
+
+def test_the_panel_has_the_four_tabs_and_the_way_to_cleanup_settings_and_no_scan() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    html = env.get_template("_watch_space.html").module.panel()
+    tabs = re.findall(r'data-space-tab="(\w+)"', html)
+    assert tabs == ["storage", "reclaimable", "evicted", "activity"]
+    assert 'href="/settings#setg-cleanup"' in html and "Evicts only when a disk needs" in html
+    assert "Scan now" not in html and "Clear schedule" not in html

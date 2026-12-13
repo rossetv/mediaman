@@ -42,23 +42,22 @@ Node.prototype.removeEventListener = () => {};
 const range = (from, to) => Array.from({ length: to - from }, (_, i) => from + i);
 
 function libraryCard(n, over = {}) {
-  return ['article', { class: 'watch-card', 'data-keep-id': over.keep || '', ...(over.dismiss ? { 'data-dismiss-ref': over.dismiss } : {}) },
+  return ['article', { class: 'watch-card', ...(over.dismiss ? { 'data-dismiss-ref': over.dismiss } : {}) },
     ['a', { class: 'watch-card__link', href: over.dismiss ? '/watch/play/' + n : '/watch/movie/' + n, ...(over.dismiss ? {} : { 'data-title-ref': 'movie-' + n }) },
       ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-card__title' }, over.title || 'Film ' + n]], ['span', { class: 'watch-card__sub' }, 'Movie']],
-    ...(over.keep ? [['button', { 'data-watch-keep': over.keep, 'aria-label': 'Keep Film ' + n }]] : []),
     ['button', { class: 'watch-more', 'data-watch-more': '' }]];
 }
 
 function serverRow(id, title, cards, total, next) {
   const viewport = { class: 'watch-row__viewport', ...(next ? { 'data-row-kind': id, 'data-row-next': next } : {}) };
-  return ['section', { class: 'watch-row', 'data-row-id': id, 'data-row-total': String(total), ...(id === 'leaving' ? { 'data-watch-leaving-row': '' } : {}) },
+  return ['section', { class: 'watch-row', 'data-row-id': id, 'data-row-total': String(total) },
     ['div', { class: 'watch-row__head' }, ['h2', { class: 'watch-row__title' },
       ['a', { class: 'row-open', href: '/?all=' + id, 'data-row-open': id }, ['span', { 'data-row-title': '' }, title],
         ['span', { class: 'row-open__cue', 'data-grid-fade': '' }, ['span', { class: 'row-open__word' }, 'See all'], ['svg', { class: 'ico' }]]]]],
     ['div', viewport, ['div', { class: 'watch-row__scroll', 'aria-label': title }, ...cards]]];
 }
 
-const GRIDS = { library: 'All titles', 'continue': 'Continue watching', leaving: 'Leaving soon', movies: 'Movies', tv: 'TV',
+const GRIDS = { library: 'All titles', 'continue': 'Continue watching', later: 'Saved for later', movies: 'Movies', tv: 'TV',
   recommended: 'Recommended for you', trending: 'Trending this week', popular_movies: 'Popular movies' };
 
 const tmdb = (n, kind = 'movie') => ({ ref: 'tmdb-' + (kind === 'movie' ? 'movie' : 'tv') + '-' + n, kind, title: 'T' + n, year: 2026 });
@@ -68,7 +67,7 @@ const recommended = (batch, items, next) => ({ ok: true, enabled: true, batch, b
   my_refresh: { available: false, reason: 'not_enough_plays', next_available_at: null, running: false } });
 const film = (n, title) => ({ kind: 'movie', title: title || 'Film ' + n, subtitle: 'Movie', href: '/watch/movie/' + n, mark_kind: 'movie', mark_key: String(n) });
 
-const COUNTS = { '': 40, movies: 32, tv: 6, anime: 2, unseen: 3, kept: 1, stale: 0 };
+const COUNTS = { '': 40, movies: 32, tv: 6, anime: 2, unseen: 3, evicted: 0, kept: 1 };
 const titles = (type, ns, next, total = 32) => ({ type, items: ns.map((n) => ({ ...film(n), key: 'id:' + n })), next, total, counts: COUNTS, fact: null });
 
 async function load(opts = {}) {
@@ -107,7 +106,7 @@ async function load(opts = {}) {
     ['div', { id: 'watch-browse', ...(opts.server ? { hidden: '' } : {}) }, ['div', { class: 'watch-rows' },
       serverRow('continue', 'Continue watching', [['The Zebra', 41], ['Orchard', 42], ['An Apple', 43], ['Éclair', 44], ['Fig', 45], ['Gnu', 46]]
         .map(([title, n]) => libraryCard(n, { title, dismiss: 'movie-' + n })), 6),
-      serverRow('leaving', 'Leaving soon', [51, 52].map((n) => libraryCard(n, { keep: String(n) })), 2),
+      serverRow('later', 'Saved for later', [51, 52].map((n) => libraryCard(n)), 2),
       ['div', { id: 'watch-discover-slot' }],
       serverRow('movies', 'Movies', range(1, 31).map((n) => libraryCard(n)), 32, 'c30')]],
     ...server,
@@ -330,15 +329,15 @@ const scenarios = {
     let refreshed = 0;
     const p = await load({ admin: true, url: '/?all=library', rows: { init() {}, followEdges: (n) => { followed.push(n.className); return () => refreshed++; } } });
     const out = { all: offered(p), followed };
-    const stale = () => ({ ...titles('stale', [], null, 0), empty: { title: 'None', link: 'Show all titles', href: '/?all=library', filter: '' } });
-    const q = await load({ admin: true, url: '/?all=library&type=stale', routes: { '/api/watch/library/library/row?limit=60&type=stale': stale } });
+    const evicted = () => ({ ...titles('evicted', [], null, 0), empty: { title: 'None', link: 'Show all titles', href: '/?all=library', filter: '' } });
+    const q = await load({ admin: true, url: '/?all=library&type=evicted', routes: { '/api/watch/library/library/row?limit=60&type=evicted': evicted } });
     out.shown = offered(q);
     // Showing or hiding a filter is told to the fade at the ends, which a scroll or resize would not tell.
     const before = refreshed;
     await p.filter('kept');
     out.refreshed = refreshed > before;
     // Pressed again, it goes, and hands the focus to All.
-    await q.filter('stale');
+    await q.filter('evicted');
     out.left = [offered(q), q.doc.activeElement.getAttribute('data-grid-filter')];
     return out;
   },
@@ -380,6 +379,21 @@ const scenarios = {
     await p.settle();
     const open = p.grid();
     return { things: open.things, sort: open.sort, filters: open.filters, labels: await p.choose('added') };
+  },
+
+  // Evicted is anyone's, and comes newest first whatever order was chosen: the order says so and does not open.
+  async evicted() {
+    const counts = { ...COUNTS, evicted: 2 };
+    const got = () => ({ ...titles('evicted', [7, 8], null, 2), counts, fact: 'Evicted to make room.' });
+    const p = await load({ url: '/?all=library&type=evicted&sort=az', routes: { '/api/watch/library/library/row?limit=60&type=evicted&sort=az': got } });
+    p.fire('scroll');
+    await p.settle();
+    const open = p.grid();
+    const button = p.doc.getElementById('watch-all-sort');
+    click(p.doc, button);
+    await p.settle();
+    return { at: p.at(), things: open.things, sort: open.sort, filters: open.filters, disabled: button.getAttribute('aria-disabled'),
+      opened: !p.doc.getElementById('watch-all-menu').hidden, fact: p.doc.querySelector('.watch-all__fact').textContent };
   },
 
   // Opened with its first page in hand, from what stands over the page.
@@ -452,9 +466,9 @@ const scenarios = {
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();
-    const link = p.row('leaving').querySelector('.row-open');
+    const link = p.row('later').querySelector('.row-open');
     const plain = { href: link.getAttribute('href'), label: link.getAttribute('aria-label'), cue: !link.querySelector('.row-open__cue').hidden };
-    const prevented = await p.open('leaving');
+    const prevented = await p.open('later');
     return { plain, prevented, at: p.at(), grid: p.grid() };
   },
 
@@ -550,8 +564,8 @@ const scenarios = {
   // However far its few cards are scrolled, a row that is all there offers nothing; cards that leave take it back.
   async offeredWhole() {
     const p = await load();
-    for (const left of [800, 1600, 2400, 3200]) await p.scroll('leaving', left);
-    const whole = p.offer('leaving');
+    for (const left of [800, 1600, 2400, 3200]) await p.scroll('later', left);
+    const whole = p.offer('later');
     for (const left of [800, 1600, 2400]) await p.scroll('continue', left);
     const before = p.offer('continue');
     p.row('continue').querySelectorAll('.watch-card').slice(3).forEach((c) => c.remove());
@@ -646,10 +660,6 @@ const scenarios = {
     const gone = { things: p.grid().things, count: p.grid().count, focus: took[1].focus.closest('.watch-card').querySelector('.watch-card__title').textContent, cards: cards().length };
     took.reverse().forEach((t) => t.undo());
     const back = { things: p.grid().things, count: p.grid().count, cards: cards().length };
-    const left = p.doc.querySelector('.watch-all__body').hasAttribute('data-watch-leaving-row');
-    const q = await load({ url: '/?all=leaving' });
-    const all = () => q.doc.querySelectorAll('.watch-all .watch-card');
-    const last = all().map((c) => keep && q.ctx.MMWatch.keep.fromRow(c, c.closest('[data-watch-leaving-row]'), true, '[data-watch-keep]'));
     // Taken and filled again since, by a sort and by closing and opening: both ends still meet.
     const refilled = async (id, ref, meanwhile) => {
       const r = await load({ url: '/?all=' + id });
@@ -659,43 +669,14 @@ const scenarios = {
       const control = taken.reverse().map((t) => t.undo());
       return { things: r.grid().things, count: r.grid().count, focus: control.map((c) => c && r.doc.querySelector('.watch-all').contains(c)) };
     };
-    const reopen = async (r) => { r.press(r.doc.querySelector('.watch-all__back')); await r.settle(); r.tab.entries[0].url = '/?all=leaving'; r.fire('popstate'); await r.settle(); };
+    const reopen = async (r) => { r.press(r.doc.querySelector('.watch-all__back')); await r.settle(); r.tab.entries[0].url = '/?all=later'; r.fire('popstate'); await r.settle(); };
     const sorted = await refilled('continue', 42, async (r) => { await r.choose('az'); });
-    const reopened = await refilled('leaving', 51, reopen);
-    return { sorted, reopened, gone, back, left, empty: { things: q.grid().things, tail: q.grid().tail, count: q.grid().count, focus: last[1].focus.id, body: q.doc.querySelector('.watch-all__body').hasAttribute('data-watch-leaving-row') } };
+    const reopened = await refilled('later', 51, reopen);
+    return { sorted, reopened, gone, back };
   },
 };
 
-const keepIn = async (p, root, n) => {
-  const button = root.querySelectorAll('[data-watch-keep]').find((b) => b.getAttribute('data-watch-keep') === n);
-  button.focus();
-  click(p.doc, button);
-  click(p.doc, p.doc.querySelector('#watch-keep-menu [data-days]'));
-  await p.settle();
-};
 Object.assign(scenarios, {
-  // An Undo of a Keep focuses the Keep that is shown: the grid's while it is open, the row's once it is closed.
-  async keepUndone() {
-    const go = async (meanwhile, preview) => {
-      const p = await load({ url: '/?all=leaving' });
-      const all = p.doc.getElementById('watch-all');
-      const pv = p.doc.body.appendChild(build(p.doc, ['div', { class: 'pv' }, ['button', { 'data-watch-keep': '51', 'aria-label': 'Keep Film 51' }]]));
-      const node = all.querySelector('.watch-card');
-      await keepIn(p, preview ? pv : all, '51');
-      pv.remove();
-      const focus = p.doc.activeElement.closest('.watch-card');
-      if (meanwhile) await meanwhile(p);
-      p.doc.activeElement = p.doc.body;
-      p.toasts[0].action.onClick();
-      await p.settle();
-      const on = p.doc.activeElement;
-      return { where: all.contains(on) ? 'grid' : p.row('leaving').contains(on) ? 'row' : on.tagName, keep: on.getAttribute('data-watch-keep'),
-        shown: shown(on), same: all.querySelector('.watch-card') === node, things: p.grid() && p.grid().things, kept: focus && focus.getAttribute('data-keep-id') };
-    };
-    const reopen = async (p) => { p.press(p.doc.querySelector('.watch-all__back')); await p.settle(); };
-    return { inGrid: await go(), opening: await go((p) => { const b = p.doc.getElementById('watch-browse'); b.hidden = false; b.setAttribute('inert', ''); }, true), fromPreview: await go(null, true), closed: await go(reopen) };
-  },
-
   // Opened by its heading, left with so few cards that the row shows whole: the heading is no link to focus any more.
   async closedWhole() {
     const p = await load();

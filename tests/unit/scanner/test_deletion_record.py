@@ -145,6 +145,12 @@ def _scan(conn, root, *, radarr=None, listed=()):
     )
 
 
+def _scan_then_delete(conn, root, *, radarr=None):
+    """Run a scan, which prunes what Plex lists no more, and then the deletion pass."""
+    _scan(conn, root, radarr=radarr).run_scan()
+    DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+
 def _booked(conn, media_id="m1"):
     """Return the bytes of each deletion booked with its identity row."""
     return [
@@ -182,7 +188,7 @@ class TestPlexDropsAnUnbookedItem:
         }
         _scan(conn, root).sync_library()
 
-        _scan(conn, root, radarr=radarr).run_scan()
+        _scan_then_delete(conn, root, radarr=radarr)
 
         assert _booked(conn) == [4]
         radarr.unmonitor_movie.assert_called_once_with(7)
@@ -192,7 +198,7 @@ class TestPlexDropsAnUnbookedItem:
         sidecar.write_bytes(b"s")
         _remove_all_but(conn, monkeypatch, ".srt")
 
-        _scan(conn, root).run_scan()
+        _scan_then_delete(conn, root)
 
         assert _booked(conn) == [5]
         assert not sidecar.exists()
@@ -205,7 +211,7 @@ class TestPlexDropsAnUnbookedItem:
         if not still_there:
             two_parts[1].unlink()
 
-        _scan(conn, root).run_scan()
+        _scan_then_delete(conn, root)
 
         assert two_parts[1].exists() is still_there
         assert _booked(conn) == [4]
@@ -213,7 +219,7 @@ class TestPlexDropsAnUnbookedItem:
 
     def test_the_item_goes_once_its_removal_is_booked(self, conn, root, film, monkeypatch):
         _die_before_booking(conn, monkeypatch)
-        _scan(conn, root).run_scan()
+        _scan_then_delete(conn, root)
 
         _scan(conn, root).sync_library()
 
@@ -774,6 +780,18 @@ class TestRemovalWithNoRecordedOutcome:
         assert _action(conn) is None
         assert _lost(conn) == (0 if scan == "running" else 1)
 
+    def test_a_removal_cleared_as_it_began_is_not_lost_while_an_eviction_pass_runs(
+        self, conn, film, monkeypatch
+    ):
+        from mediaman.services.eviction.run import PASS_LOCK
+
+        _die_at_the_removal(conn, monkeypatch)
+
+        with PASS_LOCK:
+            clear_pending_deletions(conn)
+
+        assert _lost(conn) == 0
+
     @pytest.mark.parametrize(
         ("mount_down", "action"),
         [(False, "delete_awaiting_scan"), (True, "delete_root_unavailable")],
@@ -993,7 +1011,7 @@ class TestKeptOnceFilesAreGone:
     def test_it_outlives_plex_dropping_it(self, conn, root, film, monkeypatch):
         self._kept_while_removed(conn, monkeypatch)
 
-        _scan(conn, root).run_scan()
+        _scan_then_delete(conn, root)
 
         assert _booked(conn) == [4]
 
@@ -1110,3 +1128,25 @@ class TestRowsSharingAFolder:
         assert _booked(conn, "m1") == [8]
         assert _booked(conn, "m2") == [4]
         assert _action(conn, "m2") is None
+
+
+def test_a_removal_under_way_is_told_cut_off_only_once_no_eviction_pass_holds_the_lock(
+    conn, two_parts
+):
+    from mediaman.scanner.repository.scheduled_actions import audit_lost_removals
+    from mediaman.services.eviction.run import PASS_LOCK
+
+    cd1, cd2 = two_parts
+    record = {"paths": [str(cd1)], "bytes": 4, "intent": {str(cd2): [1, 1, 1]}}
+    conn.execute(
+        "UPDATE scheduled_actions SET delete_status = 'deleting', removed_files = ?",
+        (json.dumps(record),),
+    )
+    conn.commit()
+
+    with PASS_LOCK:
+        audit_lost_removals(conn, "media_item_id = 'm1'", booked=True)
+    assert _lost(conn) == 0
+
+    audit_lost_removals(conn, "media_item_id = 'm1'", booked=True)
+    assert _lost(conn) == 1

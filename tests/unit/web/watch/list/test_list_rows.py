@@ -6,7 +6,7 @@ item id; it carries the show key the season list is fetched with.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import pytest
@@ -72,9 +72,9 @@ def test_a_show_s_delete_ignores_the_label_wording(admin_of, conn, monkeypatch):
     assert "id" not in admin_of()["delete"]
 
 
-@pytest.mark.parametrize("type_", ["", "stale"])
-def test_a_show_with_one_stale_season_of_three_still_carries_no_season_id(cards, conn, type_):
-    """The filter is of the show: the one stale season must not stand for all of it."""
+@pytest.mark.parametrize("type_", ["", "tv"])
+def test_a_show_with_one_old_season_of_three_still_carries_no_season_id(cards, conn, type_):
+    """The filter is of the show: the one old season must not stand for all of it."""
     _insert_show(conn, "show-rk")
     conn.execute("UPDATE media_items SET added_at = '2020-01-01T00:00:00+00:00' WHERE id = 's2'")
     # Left open, the write holds the database the request's own connection writes to.
@@ -253,51 +253,32 @@ def test_item_the_scanner_keeps_reads_kept_and_offers_no_delete(
     assert (admin["kept"], admin["delete"]) == (True, None)
 
 
-def test_a_scheduled_movie_says_its_deletion_date_and_days_left(cards, conn):
+def test_a_movie_with_a_deletion_on_its_row_says_nothing_of_leaving(read, conn):
     _insert_movie(conn, "42", "Dune")
     insert_scheduled_action(
         conn,
         media_item_id="42",
         action="scheduled_deletion",
-        # Noon of the fifth UTC day ahead: the count is calendar days, so the hour of the run must not matter.
-        execute_at=datetime.combine(
-            datetime.now(UTC).date() + timedelta(days=5), time(12), UTC
-        ).isoformat(),
+        execute_at=(datetime.now(UTC) + timedelta(days=5)).isoformat(),
         token="tok-42",
     )
 
-    (card,) = cards("sort=leaving")
+    got = read()
 
-    day = datetime.now(UTC).date() + timedelta(days=5)
-    assert (card["subtitle"], card["tone"]) == (f"Leaves {day.day} {day:%b}", "soon")
-    assert card["leaving_days"] == 5
-    assert (card["admin"]["kept"], card["admin"]["deletion"]) == (False, True)
-
-
-def test_a_movie_past_its_deletion_date_reads_any_day_and_is_counted_as_due(read, conn):
-    _insert_movie(conn, "42", "Dune")
-    insert_scheduled_action(
-        conn,
-        media_item_id="42",
-        action="scheduled_deletion",
-        execute_at=(datetime.now(UTC) - timedelta(days=3)).isoformat(),
-        token="tok-42",
-    )
-
-    got = read("sort=leaving")
-
-    assert got["items"][0]["subtitle"] == "Leaving any day"
-    assert "1 leaving in the next 14 days" in got["fact"]
+    (card,) = got["items"]
+    assert "Leav" not in card["subtitle"] and "leaving" not in got["fact"]
+    assert "leaving_days" not in card
+    assert (card["admin"]["kept"], card["admin"]["deletion"]) == (False, False)
+    assert "Leav" not in card["admin"]["facts"]
 
 
-def test_a_kept_movie_reads_kept_where_the_date_would_be(cards, conn):
+def test_a_kept_movie_is_an_admin_s_to_unkeep(cards, conn):
     _insert_movie(conn, "42", "Dune")
     _keep(conn, "42")
 
-    (card,) = cards("sort=leaving")
+    (card,) = cards("type=kept")
 
-    assert (card["subtitle"], card["tone"]) == ("Kept", None)
-    assert (card["admin"]["kept"], card["admin"]["deletion"]) == (True, False)
+    assert (card["admin"]["kept"], card["admin"]["unkeep"]) == (True, "item")
 
 
 @pytest.mark.parametrize("remove", [False, True])

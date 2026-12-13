@@ -20,7 +20,6 @@ from mediaman.db import (
     open_thread_connection,
     start_scan_run,
 )
-from mediaman.scanner.repository.scheduled_actions import clear_pending_deletions
 from mediaman.scanner.runner import SCAN_EARLIER_REASONS, SCAN_FAILURE_REASONS, plex_failure
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from mediaman.services.media_meta._plex_session import _scrub_plex_token
@@ -37,15 +36,14 @@ from mediaman.web.routes.users.rate_limits import too_many
 
 logger = logging.getLogger(__name__)
 
-# Each admin-initiated scan-adjacent action gets its own per-actor bucket so the
-# three unrelated operations cannot starve one another. Sharing a single bucket
-# would let a burst of /api/scan/trigger calls exhaust the budget that the
-# docstrings promise independently to clear-scheduled and library/sync. Same
-# limits per action: 3 per minute, 20 per day per actor.
-_CLEAR_SCHEDULED_LIMITER = RateLimiter(
-    max_attempts=3, window_seconds=60, max_per_day=20, key="actor"
-)
+# Library sync has its own per-actor bucket so a burst of /api/scan/trigger calls cannot
+# exhaust its budget: 3 per minute, 20 per day per actor.
 _LIBRARY_SYNC_LIMITER = RateLimiter(max_attempts=3, window_seconds=60, max_per_day=20, key="actor")
+
+_ON_DEMAND = (
+    "Nothing is cleared on a schedule any more: cleanup runs on demand, "
+    "and a title is evicted only when a disk needs room."
+)
 
 router = APIRouter()
 
@@ -56,6 +54,9 @@ def trigger_scan(
     request: Request, admin: str = Depends(get_current_admin)
 ) -> Response | dict[str, object]:
     """Trigger a manual scan; returns immediately and the scan runs in a background thread.
+
+    The scan reads Plex plays, picks and people and sends the weekly email; it clears nothing,
+    which ``message`` says.
 
     A heartbeat thread renews the scan_runs lease every minute, or a long Plex/*arr
     round-trip would let it lapse and a competing cron scan would fire a duplicate run.
@@ -107,7 +108,7 @@ def trigger_scan(
             from mediaman.scanner.runner import run_scan_from_db, scan_end
 
             reconcile_before_scan(thread_conn, secret_key)
-            summary = run_scan_from_db(thread_conn, secret_key, skip_disk_check=True)
+            summary = run_scan_from_db(thread_conn, secret_key)
             finish_scan_run(thread_conn, run_id, *scan_end(summary))
         except Exception as exc:  # rationale: background job runner; a single bad scan must not leak a stuck "running" lease.
             logger.exception("Background scan failed")
@@ -129,7 +130,7 @@ def trigger_scan(
 
     thread = threading.Thread(target=run, name="manual-scan-worker", daemon=True)
     thread.start()
-    return {"status": "started"}
+    return {"status": "started", "message": _ON_DEMAND}
 
 
 def _running_for(conn: sqlite3.Connection) -> dict[str, int]:
@@ -162,35 +163,10 @@ def scan_status(admin: str = Depends(get_current_admin)) -> dict[str, object]:
     return {"running": False, "status": row["status"], "reason": reason}
 
 
-@router.post("/api/scan/clear-scheduled", response_model=None)
-def clear_scheduled(
-    request: Request, admin: str = Depends(get_current_admin)
-) -> Response | dict[str, object]:
-    """Delete all pending scheduled_deletion actions.
-
-    ``cleared`` counts the deletions that were waiting; ``already_deleting``
-    counts those whose removal was already running, whose files may be gone.
-
-    clear_pending_deletions writes the audit row in the same BEGIN IMMEDIATE transaction, so
-    a delete without an audit trail is impossible. Rate-limited per admin (3/min, 20/day) so
-    a leaked session cookie cannot repeatedly wipe the queue.
-    """
-    if not _CLEAR_SCHEDULED_LIMITER.check(admin):
-        logger.warning("scan.clear_throttled user=%s", _sanitise_log_field(admin))
-        return too_many(_CLEAR_SCHEDULED_LIMITER, admin, "Too many clears.")
-    conn = get_db()
-    try:
-        result = clear_pending_deletions(conn, audit_actor=admin, audit_ip=get_client_ip(request))
-    except sqlite3.Error:
-        logger.exception("scan.clear failed user=%s", _sanitise_log_field(admin))
-        return respond_err("internal_error", status=500)
-    logger.info(
-        "Cleared %d scheduled deletions (%d already being deleted) by %s",
-        result.cleared,
-        result.already_deleting,
-        _sanitise_log_field(admin),
-    )
-    return {"ok": True, "cleared": result.cleared, "already_deleting": result.already_deleting}
+@router.post("/api/scan/clear-scheduled")
+def clear_scheduled(admin: str = Depends(get_current_admin)) -> dict[str, object]:
+    """Answer an old page's Clear schedule: nothing is scheduled to clear, as ``message`` says."""
+    return {"ok": True, "cleared": 0, "already_deleting": 0, "message": _ON_DEMAND}
 
 
 def _sync_failure_message(exc: Exception) -> str:
@@ -207,7 +183,7 @@ def _sync_failure_message(exc: Exception) -> str:
 
 @router.post("/api/library/sync")
 def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    from mediaman.scanner.runner import run_library_sync
+    from mediaman.scanner.runner import SyncBusy, run_library_sync
 
     if not _LIBRARY_SYNC_LIMITER.check(admin):
         logger.warning("library.sync_throttled user=%s", _sanitise_log_field(admin))
@@ -216,7 +192,7 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
     conn = get_db()
     config = request.app.state.config
     try:
-        result = run_library_sync(conn, config.secret_key)
+        result = run_library_sync(conn, config.secret_key, wait=False)
         if not result:
             return respond_err(
                 "plex_not_configured",
@@ -232,6 +208,12 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
             detail=counts,
         )
         return respond_ok(counts)
+    except SyncBusy:
+        return respond_err(
+            "busy",
+            status=409,
+            message="mediaman is making room on a disk; try again in a minute.",
+        )
     except (
         PlexApiException,
         SafeHTTPError,

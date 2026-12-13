@@ -99,6 +99,10 @@ class PlexSession:
     transcode: bool
     local: bool
     rate: float  # bytes a second
+    # Plex's keys of what plays: a movie or episode, its season and its show; "" where not given.
+    rating_key: str = ""
+    season_key: str = ""
+    show_key: str = ""
 
 
 def _device_kind(player: Element | None) -> str:
@@ -182,6 +186,9 @@ class PlexActivity(PlexWatch):
                     transcode=transcoding is not None and decision == "transcode",
                     local=local,
                     rate=max(0.0, (kbps or 0) * 1000 / 8),
+                    rating_key=_text(node.get("ratingKey")),
+                    season_key=_text(node.get("parentRatingKey")),
+                    show_key=_text(node.get("grandparentRatingKey")),
                 )
             )
         return out

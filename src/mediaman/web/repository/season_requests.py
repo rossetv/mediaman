@@ -50,19 +50,28 @@ def season_refusals(
 ) -> dict[int, Refusal]:
     """Which of the seasons *numbers* stand in the way of being asked for, and how.
 
-    One "leaving" is scheduled for deletion, or being deleted, and would be fetched only to go.
-    One "removed" mediaman deleted, and nobody downloaded it again since: it is for an admin to
-    bring back, as Re-download is.
+    One "leaving" is lined up to be evicted, or being removed, and would be fetched only to go.
+    One "removed" an admin deleted by hand, and nobody downloaded it again since: it is for an
+    admin to bring back, as Re-download is. One mediaman evicted for room is for anyone to ask
+    for, so it is not refused (see season_standing).
     """
-    leaving = _leaving(conn, show)
-    removed = _removed(conn, show, numbers)
-    refused: dict[int, Refusal] = dict.fromkeys(removed, "removed")
-    refused.update(dict.fromkeys(leaving & set(numbers), "leaving"))
-    return refused
+    return season_standing(conn, show, numbers)[0]
+
+
+def season_standing(
+    conn: sqlite3.Connection, show: ShowIds, numbers: Collection[int]
+) -> tuple[dict[int, Refusal], set[int]]:
+    """The refusals of season_refusals and the seasons mediaman removed on its own and nobody downloaded again since, with each season
+    classified once."""
+    by_hand, evicted = _removals(conn, show, numbers)
+    refused: dict[int, Refusal] = dict.fromkeys(by_hand, "removed")
+    refused.update(dict.fromkeys(_leaving(conn, show) & set(numbers), "leaving"))
+    return refused, evicted
 
 
 def _leaving(conn: sqlite3.Connection, show: ShowIds, *, begun: bool = False) -> set[int]:
-    """The seasons scheduled for deletion or being deleted; with *begun* only the latter."""
+    """The seasons whose removal is lined up (an eviction about to begin) or under way; with
+    *begun* only the latter."""
     # rationale: the interpolated conditions are fixed strings; every value is bound
     scheduled = "" if begun else "sa.delete_status IS NULL OR sa.delete_status = 'pending' OR "
     rows = conn.execute(  # nosec B608
@@ -90,16 +99,35 @@ def _last_deletions(conn: sqlite3.Connection, show: ShowIds) -> dict[int | None,
     return {row[0]: row[1] for row in rows}
 
 
-def _removed(conn: sqlite3.Connection, show: ShowIds, numbers: Collection[int]) -> set[int]:
-    """The seasons mediaman deleted that nobody downloaded again since."""
+def _is_automatic(conn: sqlite3.Connection, audit_id: int) -> bool:
+    """Whether mediaman removed it on its own: an eviction, or a scheduled deletion, which
+    carries no actor and has no delete intent (an admin's has one, even where it is confirmed
+    later by the verifier, which writes no actor either)."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM audit_log a WHERE a.id = ? AND (a.action = 'evicted' OR"
+            " (a.action = 'deleted' AND a.actor IS NULL AND NOT EXISTS"
+            " (SELECT 1 FROM delete_intents di WHERE di.media_item_id = a.media_item_id)))",
+            (audit_id,),
+        ).fetchone()
+        is not None
+    )
+
+
+def _removals(
+    conn: sqlite3.Connection, show: ShowIds, numbers: Collection[int]
+) -> tuple[set[int], set[int]]:
+    """The seasons last removed by hand, and those last removed automatically, that nobody
+    downloaded again since."""
     latest = _last_deletions(conn, show)
     of_any = latest.get(None, 0)
-    return {
-        number
-        for number in numbers
-        if (audit_id := max(latest.get(number, 0), of_any))
-        and not _downloaded_since(conn, show, number, audit_id)
-    }
+    by_hand: set[int] = set()
+    automatic: set[int] = set()
+    for number in numbers:
+        audit_id = max(latest.get(number, 0), of_any)
+        if audit_id and not _downloaded_since(conn, show, number, audit_id):
+            (automatic if _is_automatic(conn, audit_id) else by_hand).add(number)
+    return by_hand, automatic
 
 
 def _downloaded_since(conn: sqlite3.Connection, show: ShowIds, number: int, audit_id: int) -> bool:
@@ -141,7 +169,7 @@ def record_season(
         conn.execute("BEGIN IMMEDIATE")
         if number in _leaving(conn, show, begun=True):
             return "leaving"
-        if not was_removed and _removed(conn, show, {number}):
+        if not was_removed and _removals(conn, show, {number})[0]:
             return "removed"
         latest = _last_deletions(conn, show)
         deleted = max(latest.get(number, 0), latest.get(None, 0))

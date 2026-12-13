@@ -54,6 +54,7 @@ def _mode(message: str, held: tuple[str, str, str] = _HELD) -> str:
         ("Not an upgrade for existing episode file(s)", m.NOT_UPGRADE),
         ("Not a Custom Format upgrade for existing movie file(s)", m.NOT_UPGRADE),
         ("Not enough free space", m.SETUP),
+        ("Not enough free space in /movies to import. Permission denied", m.SETUP),
         (
             "Import failed, path does not exist or is not accessible by Sonarr:"
             " /downloads/completed/comptv/x",
@@ -64,6 +65,16 @@ def _mode(message: str, held: tuple[str, str, str] = _HELD) -> str:
 )
 def test_each_message_sonarr_or_radarr_gives_is_read_as_its_mode(message, mode):
     assert _mode(message) == mode
+
+
+def test_an_import_held_for_space_waits_only_where_room_is_made_for_it():
+    release = "Some.Film.2020.1080p.BluRay.x264-GRP"
+    for message, mode in (
+        ("Not enough free space", m.WAITING),
+        ("Not enough free space in /movies to import. Permission denied", m.SETUP),
+    ):
+        record = {"title": release, "statusMessages": [{"title": release, "messages": [message]}]}
+        assert m.classify(*_HELD, attention_reason(record), room_made=True) == mode
 
 
 @pytest.mark.parametrize("state", ["failed", "failedPending"])
