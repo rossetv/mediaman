@@ -69,6 +69,13 @@ def test_the_line_names_what_runs_when_plex_does_not_answer():
     assert _run("plexDown").endswith("aren’t counted. Downloads are running.")
 
 
+def test_a_title_on_mediamans_own_player_is_someone_watching():
+    out = _run("ownPlayer")
+    assert out["say"] == "1 person is watching."
+    assert out["sub"] == "1 person watching"
+    assert "Heron Lake" in out["list"] and "mediaman player" in out["list"]
+
+
 def test_with_reduced_motion_numbers_change_at_once_and_nothing_slides_in():
     out = _run("reduced")
     assert out == {"arriving": False, "frames": 0, "down": "300\u00a0MB/s"}
