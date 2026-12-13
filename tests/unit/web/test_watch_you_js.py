@@ -118,11 +118,11 @@ def test_each_group_and_each_asset_loads_once_styles_then_scripts_in_order() -> 
     ]
 
 
-def test_with_reduced_motion_the_pane_is_put_away_after_its_fast_fade() -> None:
+def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     out = _run("hideTimer")
     assert 260 in out["full"]
-    assert 160 in out["calm"]
-    assert 260 not in out["calm"]
+    # a zero wait is not a timer worth listing; neither fade length is left
+    assert 260 not in out["calm"] and 160 not in out["calm"]
 
 
 def test_history_s_filters_go_in_h_with_only_its_own_keys() -> None:
