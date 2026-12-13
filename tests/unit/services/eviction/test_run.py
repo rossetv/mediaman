@@ -373,11 +373,11 @@ def _with_radarr(monkeypatch, radarr: _Radarr) -> _Radarr:
     return radarr
 
 
-def _asked_radarr_with_real_marks(conn, path: str) -> None:
+def _asked_radarr_with_real_marks(conn, path: str, key: str = "film") -> None:
     """Line up the film's eviction as Radarr accepted it: asked to delete, the files not yet gone."""
     from mediaman.scanner.repository.scheduled_actions import schedule_eviction
 
-    action_id = schedule_eviction(conn, "film", "keep_free:x", NOW.isoformat())
+    action_id = schedule_eviction(conn, key, "keep_free:x", NOW.isoformat())
     stat, folder = os.stat(path), os.stat(os.path.dirname(path))
     mark = [stat.st_ino, 0, folder.st_ino, stat.st_size]
     record = {"paths": [], "bytes": 0, "sizes": {}, "left": None, "arr": {path: mark}}
@@ -414,6 +414,74 @@ def test_a_left_over_eviction_radarr_took_is_kept_and_booked_once_its_files_go(
     day = conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days").fetchone()
     assert tuple(day) == (str(disk.root), 10 * GB)
     assert radarr.deleted == []
+
+
+def _evicted_bytes(conn) -> int:
+    return conn.execute("SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days").fetchone()[0]
+
+
+def test_left_over_evictions_whose_files_went_together_count_every_byte_towards_the_day(
+    conn, disk, monkeypatch
+):
+    _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 900 * GB
+    one = _movie(conn, disk, "one", days_untouched=900, radarr_id=7)
+    two = _movie(conn, disk, "two", days_untouched=900, radarr_id=8)
+    _asked_radarr_with_real_marks(conn, one, "one")
+    _asked_radarr_with_real_marks(conn, two, "two")
+    _pass(conn)
+    os.unlink(one)
+    os.unlink(two)
+
+    _pass(conn)
+    _pass(conn)
+
+    assert sorted(a[0] for a in _audits(conn, "evicted")) == ["one", "two"]
+    assert _evicted_bytes(conn) == 20 * GB
+
+
+def test_a_left_over_eviction_settled_at_startup_still_counts_once_towards_the_day(
+    conn, disk, monkeypatch
+):
+    from mediaman.scanner.deletions import recover_stuck_deletions
+
+    _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film)
+    os.unlink(film)
+
+    recover_stuck_deletions(conn, book=False)
+    _pass(conn)
+    _pass(conn)
+
+    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
+    assert _evicted_bytes(conn) == 10 * GB
+
+
+def test_a_left_over_eviction_settled_by_a_later_eviction_counts_in_the_same_pass(
+    conn, disk, monkeypatch
+):
+    _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 5 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _movie(conn, disk, "next", days_untouched=100, radarr_id=8)
+    _asked_radarr_with_real_marks(conn, film)
+    real_evict = run._Pass.evict
+
+    def evict(self, candidate, detail):
+        if os.path.exists(film):
+            os.unlink(film)
+        return real_evict(self, candidate, detail)
+
+    monkeypatch.setattr(run._Pass, "evict", evict)
+
+    _pass(conn)
+
+    assert _evicted_bytes(conn) == 20 * GB
+    _pass(conn)
+    assert sorted(a[0] for a in _audits(conn, "evicted")) == ["film", "next"]
+    assert _evicted_bytes(conn) == 20 * GB
 
 
 def test_a_left_over_eviction_radarr_still_holds_is_dropped_with_its_mark(conn, disk, monkeypatch):
