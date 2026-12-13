@@ -175,7 +175,6 @@ def test_what_waits_for_room_comes_at_once_where_nothing_moves() -> None:
     for line in (
         ".season-pick__why.fade-in",
         ".season-pick__out > .fade-in",
-        ".ttl__under > .fade-in",
     ):
         assert "animation-delay: var(--dur)" in _of(line)
         assert "animation-delay: 0s" in _of(line, "prefers-reduced-motion")
@@ -183,16 +182,21 @@ def test_what_waits_for_room_comes_at_once_where_nothing_moves() -> None:
     assert "opacity: 0" in _of(".ttl__error[inert]") and "opacity: 0" in _of(".ttl__note[inert]")
 
 
+def test_the_line_under_the_button_fades_in_its_place_without_waiting() -> None:
+    assert "animation-delay" not in _of(".ttl__under > .fade-in")
+    assert "animation-duration: var(--dur-fast)" in _of(".ttl__under > .fade-in")
+
+
 def test_the_line_under_the_button_comes_in_place_and_at_once_under_reduced_motion() -> None:
     assert "animation: none" in _of(".ttl__under > .fade-in", "prefers-reduced-motion")
 
 
-def test_the_seasons_button_is_as_wide_with_a_count_as_queued() -> None:
+def test_the_seasons_button_is_one_width_in_every_state() -> None:
     way = "".join(
         body for heads, body in _rules() if ".season-pick__go:is(.is-queued" in ", ".join(heads)
     )
     queued = re.search(r"min-width:\s*(\d+)px", way)
-    counted = re.search(r"min-width:\s*(\d+)px", _of(".season-pick__go.watch-btn--play"))
+    counted = re.search(r"min-width:\s*(\d+)px", _of(".season-pick__go"))
     assert queued and counted and queued.group(1) == counted.group(1)
 
 
