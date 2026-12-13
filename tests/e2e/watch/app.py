@@ -9,7 +9,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,10 +83,15 @@ class WatchApp:
         did: str | None = self._call("/_watch/step")["did"]
         return did
 
-    def download(self, title: str, stage: str, percent: int = 0) -> None:
+    def download(
+        self, title: str, stage: str, percent: int = 0, seasons: Sequence[int] | None = None
+    ) -> None:
         """Move a download of *title* (a film, or ``<show> · Season N``) to *stage*: queued,
-        downloading (with *percent*) or ready."""
-        self._call("/_watch/download", title=title, stage=stage, percent=percent)
+        downloading (with *percent*) or ready. Of a show named whole, only *seasons* move."""
+        params: dict[str, object] = {"title": title, "stage": stage, "percent": percent}
+        if seasons is not None:
+            params["seasons"] = ",".join(str(n) for n in seasons)
+        self._call("/_watch/download", **params)
 
     def play(self, title: str, user: str = "bob") -> None:
         """Have Plex report *user* playing *title* (a film, or ``<show> · Season N``), beside
