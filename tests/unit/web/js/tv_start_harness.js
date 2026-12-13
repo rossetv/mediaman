@@ -1,10 +1,11 @@
-// tv.js in tv_harness.js's fake TV: a stream that never starts.
+// tv.js in tv_harness.js's fake TV: a stream that never starts and a picture hls.js fails to decode.
 // Prints what the TV did.
 // Usage: node --expose-internals tv_start_harness.js <scenario> [arg]
 'use strict';
 const { tv, ready, film, SCREENS, OK, BACK } = require('./tv_harness');
 
 const STOP = 413;
+const HLS_ONLY = (type) => (/mpegurl/i.test(type) ? '' : 'probably');
 const buttonsOf = (t) => [...t.html().matchAll(/id="b\d">(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
 const asks = (t) => t.paths('ask').map((c) => c.body.what);
 
@@ -54,6 +55,46 @@ const SCENARIOS = {
     if (report) t.now = film({ state: 'failed', error: report.error || 'tv', url: null });
     await t.step(1500);
     return { gaveUp, error: report && report.error, says: t.says(), buttons: buttonsOf(t) };
+  },
+  // A converted film hls.js plays fails to decode, and again a moment later.
+  async mediaError() {
+    const t = tv({ kept: 'old', can: HLS_ONLY });
+    const made = [];
+    class Hls {
+      constructor(config) { this.config = config; this.on_ = {}; this.calls = []; made.push(this); }
+      on(e, fn) { this.on_[e] = fn; }
+      loadSource() {}
+      attachMedia(v) { v.attrs.src = 'blob:hls'; t.win.setTimeout(() => this.on_.parsed && this.on_.parsed('parsed', {}), 10); }
+      destroy() {}
+      recoverMediaError() { this.calls.push('recover@' + Math.round(this.config.startPosition)); }
+      swapAudioCodec() { this.calls.push('swap'); }
+      fail() { this.on_.error('error', { fatal: true, type: 'media' }); }
+    }
+    Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+    Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+    t.win.Hls = Hls;
+    t.win.MediaSource = { isTypeSupported: () => true };
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ start_s: 100, copied: null });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    const at = Math.round(t.video.time);
+    made[0].fail();
+    // Detached and attached again, the video is empty and paused till its metadata comes back.
+    t.video.paused = true;
+    t.video.calls.length = 0;
+    await t.step(1500);
+    t.video.fire('pause');
+    t.video.fire('loadedmetadata');
+    const resumed = t.video.calls.includes('play');
+    await t.step(1500);
+    made[0].fail();
+    await t.step(1500);
+    return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors };
   },
 };
 

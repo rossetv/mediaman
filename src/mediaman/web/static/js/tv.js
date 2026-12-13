@@ -1318,7 +1318,7 @@
     heldOut = false;
     landed();
     loaded = null;
-    ready = there = blocked = stalled = broken = reloadDue = false;
+    ready = there = blocked = stalled = broken = reloadDue = mending = false;
     overAt = null;
     if (hls) { hls.destroy(); hls = null; }
     if (video.getAttribute('src')) {
@@ -1333,6 +1333,7 @@
     loaded = play.play_id;
     place = from || 0;
     puts = 0;
+    mends = 0;
     begunThere = false;
     movedAt = loadedAt = now();
     countedAtLoad = counted;
@@ -1607,7 +1608,21 @@
       show();
       return;
     }
+    if (decoded && hls && mends < 2) { mend(from); return; }
     reloadSoon(from);
+  }
+  /* A picture hls.js could not decode is mended where it stands, as hls.js advises: its decoder
+     started anew, then again with its audio codec swapped. Attached anew, the video is paused. */
+  var mends = 0, mending = false;
+  function mend(from) {
+    mends += 1;
+    place = from;
+    there = false;
+    puts = 0;
+    mending = true;
+    hls.config.startPosition = from;
+    if (mends > 1) hls.swapAudioCodec();
+    hls.recoverMediaError();
   }
   function reloadSoon(from) {
     place = from;
@@ -1685,6 +1700,7 @@
     puts = 0;
     atPlace();
     readyPaused();
+    if (mending) { mending = false; if (wanted) go(); }
   });
   video.addEventListener('canplay', atPlace);
   video.addEventListener('seeked', atPlace);
@@ -1694,7 +1710,7 @@
   });
   video.addEventListener('pause', function () {
     // A browser pauses a stream that failed: nobody paused the film.
-    if (!loaded || !ready || video.ended || video.error || reloadDue || broken || overAt !== null) return;
+    if (!loaded || !ready || video.ended || video.error || reloadDue || broken || mending || overAt !== null) return;
     wanted = false;
     if (there) keepPlace(video.currentTime);
     show();
@@ -1782,7 +1798,7 @@
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
       // A minute played since the stream was last loaded anew forgives the breaks before it.
-      if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
+      if (counted - countedAtLoad > 60) { breaks = mends = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
