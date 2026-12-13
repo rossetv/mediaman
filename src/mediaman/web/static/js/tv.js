@@ -1360,7 +1360,8 @@
       fetchHls();
       return;
     }
-    var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
+    // What has played is let go of: a TV has little memory, and a step back stays within this.
+    var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30, backBufferLength: 30 });
     h.on(window.Hls.Events.ERROR, function (event, data) {
       if (h !== hls || !data.fatal) return;
       var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
