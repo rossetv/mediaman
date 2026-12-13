@@ -2722,6 +2722,16 @@ const scenarios = {
     await t.step(1200);
     return { over, out, other: t.style('pic').backgroundImage };
   },
+  async artAtTheScreensWidth() {
+    const t = await playing({ art_url: '/api/tv/device/art/a' });
+    t.win.TV = { api: { width: () => 1280 } };
+    t.now = { ...t.now, play_id: 'again', state: 'starting', url: null, art_url: '/api/tv/device/art/b' };
+    await t.step(1200);
+    const plain = t.style('pic').backgroundImage;
+    t.now = { ...t.now, art_url: '/api/tv/device/art/c?k=1' };
+    await t.step(1200);
+    return { plain, queried: t.style('pic').backgroundImage };
+  },
   async landsOff() {
     const t = tv({ kept: 'old' });
     t.video.land = 5;

@@ -2396,7 +2396,9 @@
   function dress() {
     var picture = document.getElementById('pic');
     if (picture) {
-      var url = 'url("' + encodeURI(play.art_url) + '")';
+      var wide = window.TV && window.TV.api && window.TV.api.width ? window.TV.api.width() : 0;
+      var art = play.art_url + (wide > 0 ? (play.art_url.indexOf('?') < 0 ? '?w=' : '&w=') + wide : '');
+      var url = 'url("' + encodeURI(art) + '")';
       if (dressed !== url) picture.style.backgroundImage = dressed = url;
     }
     if (shown !== 'play' && shown !== 'pause') return;
