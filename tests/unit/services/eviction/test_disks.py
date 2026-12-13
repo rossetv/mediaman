@@ -10,6 +10,7 @@ from collections import namedtuple
 
 import pytest
 
+from mediaman.core.audit import log_audit
 from mediaman.services.eviction import disks as disks_module
 from mediaman.services.eviction.disks import (
     LibraryDisk,
@@ -365,19 +366,55 @@ def test_an_empty_folder_with_titles_recorded_is_untrusted_with_no_other_library
     assert not disk.trusted and disk.reason == "the folder is empty"
 
 
-def test_a_folder_emptied_by_eviction_stays_trusted_when_a_title_sits_in_a_folder_named_alike(
+def test_a_folder_emptied_by_eviction_stays_trusted_while_its_evicted_rows_wait_for_a_scan(
     conn, folders, devices, tmp_path
 ):
     movies = folders("movies", 2000, 100)
     tv = folders("tv", 4000, 900)
     anime = folders("anime", 4000, 900, filled=False)
     devices.update({movies: 1, tv: 2, anime: 2, str(tmp_path): 2})
-    insert_media_item(conn, id="t", file_path=f"{anime}-old/Show/s01e01.mkv")
+    insert_media_item(
+        conn, id="gone", added_at="2026-01-01T00:00:00+00:00", file_path=f"{anime}/Show/s01.mkv"
+    )
+    log_audit(conn, "gone", "evicted", "to make room")
+    insert_media_item(conn, id="near", file_path=f"{anime}-old/Show/s01e01.mkv")
     _libraries(conn, ["1", "2", "3"], {"1": movies, "2": tv, "3": anime})
 
     disks = {min(d.folders): d for d in library_disks(conn)}
 
     assert disks[anime].trusted and disks[anime].folders == (anime, tv)
+
+
+def test_an_empty_folder_stays_untrusted_when_a_title_there_was_evicted_and_then_returned(
+    conn, folders
+):
+    tv = folders("tv", 4000, 900, filled=False)
+    insert_media_item(
+        conn, id="back", added_at="2026-01-01T00:00:00+00:00", file_path=f"{tv}/Show/s01.mkv"
+    )
+    log_audit(conn, "back", "evicted", "to make room")
+    conn.execute("UPDATE media_items SET added_at = '2999-01-01T00:00:00+00:00' WHERE id = 'back'")
+    conn.commit()
+    _libraries(conn, ["1"], {"1": tv})
+
+    (disk,) = library_disks(conn)
+
+    assert not disk.trusted
+
+
+def test_an_empty_library_reached_by_a_link_is_untrusted_when_titles_are_recorded_under_the_target(
+    conn, folders, tmp_path
+):
+    movies = folders("movies", 4000, 900)
+    real = folders("real", 4000, 900, filled=False)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    insert_media_item(conn, id="t", file_path=f"{real}/Show/s01e01.mkv")
+    _libraries(conn, ["1", "2"], {"1": movies, "2": str(link)})
+
+    disks = {d.folders[0]: d for d in library_disks(conn)}
+
+    assert not disks[str(link)].trusted and disks[movies].trusted
 
 
 def test_a_new_empty_library_with_no_titles_is_trusted_and_adds_no_disk(conn, folders):
