@@ -320,6 +320,7 @@ def test_old_results_waiting_on_a_slow_tmdb_never_brighten_as_they_go(
     assert page.errors == []
 
 
+@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick_answer(
     browser: Any, watch_app: WatchApp, viewport: str
