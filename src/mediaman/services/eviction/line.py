@@ -27,6 +27,7 @@ from mediaman.scanner.repository._protection import (
 )
 from mediaman.scanner.repository.media_items import read_history_unread
 from mediaman.scanner.repository.rekeyed import is_kept_under_another_key
+from mediaman.scanner.repository.scheduled_actions import fetch_arr_removals
 from mediaman.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.services.arr.swap import UNDER_WAY
 from mediaman.services.eviction.config import EvictionConfig, read_eviction_config
@@ -355,7 +356,10 @@ def line_for(
         f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
         disk.library_ids,
     ).fetchall()
-    rows = [r for r in rows if _on_disk(r, disk.folders)]
+    # A delete Radarr/Sonarr accepted waits to be booked when its files go; deleting again would
+    # book the title twice.
+    taken = {d.media_item_id for d in fetch_arr_removals(conn)}
+    rows = [r for r in rows if r["id"] not in taken and _on_disk(r, disk.folders)]
     if not rows:
         return []
     held: set[str] = set().union(*read_held(conn).values())
