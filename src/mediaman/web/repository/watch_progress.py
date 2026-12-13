@@ -400,6 +400,24 @@ def kept_place_by_tmdb_id(conn: sqlite3.Connection, username: str, tmdb_id: int)
     return None if row is None else float(row["position_s"])
 
 
+def set_aside_last_watch(
+    conn: sqlite3.Connection, tmdb_id: int
+) -> tuple[str, str, float | None] | None:
+    """When anybody last watched the film with TMDB id *tmdb_id* while it was away, who, and how
+    far they were (None where they had finished it), for a film back in the library whose
+    progress the scan has not given back yet; None where nobody had begun it."""
+    row = conn.execute(
+        "SELECT updated_at, username, position_s, watched FROM pruned_progress"
+        " WHERE tmdb_id = ? AND episode_path IS NULL AND season_number IS NULL"
+        " AND (position_s > 0 OR watched = 1) ORDER BY updated_at DESC LIMIT 1",
+        (tmdb_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    place = None if row["watched"] or row["position_s"] <= MIN_RESUME_SECONDS else row["position_s"]
+    return row["updated_at"], row["username"], None if place is None else float(place)
+
+
 def kept_show_places(
     conn: sqlite3.Connection, username: str, tvdb_id: int | None, tmdb_id: int | None
 ) -> dict[tuple[int, int], KeptProgress]:
