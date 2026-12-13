@@ -363,6 +363,11 @@ async function skipping(more, ms, media = null) {
   return t;
 }
 const at = (t) => Math.round(t.video.time);
+// The bubble's run of steps, in seconds: "+10 s", "−1:30".
+const runOf = (t) => {
+  const said = t.text('tipd'), sign = said[0] === '−' ? -1 : 1, body = said.slice(1);
+  return sign * (body.endsWith(' s') ? Number(body.slice(0, -2)) : body.split(':').reduce((a, b) => a * 60 + Number(b), 0));
+};
 const note = (t) => ({
   shown: t.node('sk').className === 'sk on',
   text: t.node('sk').innerHTML.replace(/<span class="sr">.*?<\/span>/, '').replace(/<span[^>]*><\/span>/, t.count.textContent).replace(/<[^>]+>/g, ''),
@@ -6506,13 +6511,15 @@ Object.assign(scenarios, {
   async strides() {
     const t = await playing({ duration_s: 9000, start_s: 4000 });
     t.video.duration = 9000;
-    // How far each press moved the film from where it was.
+    // How far each press moved where the film goes, as the bubble adds up the run.
     const steps = async (n, press) => {
       const out = [];
+      let sum = 0;
       for (let i = 0; i < n; i++) {
-        const at = t.video.time, from = t.video.sets.length;
         press(i);
-        out.push(t.video.sets.length > from ? Math.round(t.video.sets[t.video.sets.length - 1] - at) : 0);
+        const now = runOf(t);
+        out.push(now - (i ? sum : 0));
+        sum = now;
         await t.step(100);
       }
       return out;
@@ -7038,10 +7045,13 @@ Object.assign(PLAYER, {
     t.press(RIGHT);
     const first = { step: Math.round(t.video.sets[t.video.sets.length - 1] - from), ov: t.ov(), focus: t.held() };
     const sets = t.video.sets.length;
-    for (let i = 0; i < 20; i += 1) { await t.step(50); t.press(RIGHT, { repeat: true }); }
-    const all = t.video.sets.slice(sets - 1);
-    const held = { steps: t.video.sets.length - sets, focus: t.held(), sizes: [...new Set(all.slice(1).map((s, i) => Math.round(s - all[i])))] };
+    // Where the run goes, after each repeat.
+    const all = [runOf(t)];
+    for (let i = 0; i < 20; i += 1) { await t.step(50); t.press(RIGHT, { repeat: true }); if (runOf(t) !== all[all.length - 1]) all.push(runOf(t)); }
+    const held = { steps: all.length - 1, seeks: t.video.sets.length - sets, focus: t.held(), sizes: [...new Set(all.slice(1).map((s, i) => s - all[i]))] };
     await t.step(1000);
+    held.went = Math.round(t.video.sets[t.video.sets.length - 1] - from);
+    held.run = all[all.length - 1];
     const before = t.video.sets.length;
     t.press(LEFT);
     const shown = { seeks: t.video.sets.length - before, focus: t.held() };

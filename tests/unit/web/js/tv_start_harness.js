@@ -1,8 +1,8 @@
-// tv.js in tv_harness.js's fake TV: a stream that never starts and a picture hls.js fails to decode.
-// Prints what the TV did.
+// tv.js in tv_harness.js's fake TV: a stream that never starts, a picture hls.js fails to decode,
+// and a step back or on held down. Prints what the TV did.
 // Usage: node --expose-internals tv_start_harness.js <scenario> [arg]
 'use strict';
-const { tv, ready, film, SCREENS, OK, BACK } = require('./tv_harness');
+const { tv, ready, film, SCREENS, OK, RIGHT, BACK } = require('./tv_harness');
 
 const STOP = 413;
 const HLS_ONLY = (type) => (/mpegurl/i.test(type) ? '' : 'probably');
@@ -95,6 +95,29 @@ const SCENARIOS = {
     made[0].fail();
     await t.step(1500);
     return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors };
+  },
+  // Right held down for three seconds with the controls away, its repeats as a remote sends them.
+  async heldStep() {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film({ start_s: 600 });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(6000);
+    const from = Math.round(t.video.time);
+    const seeks = t.video.sets.length;
+    const shown = [];
+    t.key(RIGHT);
+    for (let i = 0; i < 30; i += 1) {
+      await t.step(100);
+      t.win.document.onkeydown({ keyCode: RIGHT, repeat: true, preventDefault() {} });
+      if (i % 10 === 9) shown.push(t.text('el'));
+    }
+    const whileHeld = t.video.sets.slice(seeks);
+    await t.step(1500);
+    return { from, whileHeld, after: t.video.sets.slice(seeks), shown, at: Math.round(t.video.time) };
   },
 };
 
