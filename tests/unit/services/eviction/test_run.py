@@ -1244,3 +1244,30 @@ def test_a_title_whose_links_cannot_be_read_when_its_turn_comes_is_not_evicted(
     _pass(conn)
 
     assert os.path.exists(film)
+
+
+def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_is_told_once(
+    conn, media, monkeypatch
+):
+    movies = media / "movies"
+    movies.mkdir()
+    (movies / "film.mkv").write_bytes(b"x")
+    tv = media / "tv"
+    tv.mkdir()
+    monkeypatch.undo()
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(media))
+    _incoming(monkeypatch)
+    insert_settings(conn, plex_libraries='["1", "2"]', keep_free_gb="0", eviction_mode="on")
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('disk_thresholds', ?, 'x')",
+        (json.dumps({"1": {"path": str(movies)}, "2": {"path": str(tv)}}),),
+    )
+    insert_media_item(conn, id="show", plex_rating_key="show", file_path=str(tv / "Show"))
+    conn.commit()
+
+    _pass(conn)
+    _pass(conn)
+
+    assert _notice(conn, str(tv))["kind"] == "untrusted"
+    assert _audits(conn, "eviction_stopped") == [(f"_disk:{tv}", "eviction_stopped", "untrusted")]
+    assert not [a for a in _audits(conn) if a[0] == "show"]

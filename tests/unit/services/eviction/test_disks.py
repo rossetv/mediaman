@@ -20,6 +20,7 @@ from mediaman.services.eviction.disks import (
     linked_titles,
 )
 from mediaman.services.infra.storage import disk_reads
+from tests.helpers.factories import insert_media_item
 
 _Usage = namedtuple("_Usage", "total used free")
 
@@ -105,6 +106,7 @@ def test_a_missing_or_empty_folder_is_untrusted_and_joins_no_disk(
     # Same reading as movies: the mount point an unplugged volume leaves on the main disk.
     unplugged = folders("external", 4000, 900, filled=False)
     gone = str(tmp_path / "gone")
+    insert_media_item(conn, id="t", file_path=f"{unplugged}/Show/s01e01.mkv")
     _libraries(conn, ["1", "2", "3"], {"1": movies, "2": unplugged, "3": gone})
 
     disks = {d.folders[0]: d for d in library_disks(conn)}
@@ -336,3 +338,53 @@ def test_an_empty_folder_on_a_disk_that_holds_files_stays_trusted_beside_another
     assert shared.trusted and shared.folders == (anime, tv)
     assert shared.disk_key == anime
     assert shared.name == str(tmp_path)
+
+
+def test_an_empty_mount_with_titles_still_recorded_is_untrusted_though_a_populated_library_shares_its_device(
+    conn, folders, devices, tmp_path
+):
+    movies = folders("movies", 4000, 900)
+    tv = folders("tv", 4000, 900, filled=False)
+    devices.update({movies: 1, tv: 1, str(tmp_path): 1})
+    insert_media_item(conn, id="t", file_path=f"{tv}/Show/s01e01.mkv")
+    _libraries(conn, ["1", "2"], {"1": movies, "2": tv})
+
+    disks = {d.folders[0]: d for d in library_disks(conn)}
+
+    assert disks[movies].trusted and disks[movies].folders == (movies,)
+    assert not disks[tv].trusted and disks[tv].reason == "the folder is empty"
+
+
+def test_an_empty_folder_with_titles_recorded_is_untrusted_with_no_other_library(conn, folders):
+    tv = folders("tv", 4000, 900, filled=False)
+    insert_media_item(conn, id="t", file_path=f"{tv}/Show/s01e01.mkv")
+    _libraries(conn, ["1"], {"1": tv})
+
+    (disk,) = library_disks(conn)
+
+    assert not disk.trusted and disk.reason == "the folder is empty"
+
+
+def test_a_folder_emptied_by_eviction_stays_trusted_when_a_title_sits_in_a_folder_named_alike(
+    conn, folders, devices, tmp_path
+):
+    movies = folders("movies", 2000, 100)
+    tv = folders("tv", 4000, 900)
+    anime = folders("anime", 4000, 900, filled=False)
+    devices.update({movies: 1, tv: 2, anime: 2, str(tmp_path): 2})
+    insert_media_item(conn, id="t", file_path=f"{anime}-old/Show/s01e01.mkv")
+    _libraries(conn, ["1", "2", "3"], {"1": movies, "2": tv, "3": anime})
+
+    disks = {min(d.folders): d for d in library_disks(conn)}
+
+    assert disks[anime].trusted and disks[anime].folders == (anime, tv)
+
+
+def test_a_new_empty_library_with_no_titles_is_trusted_and_adds_no_disk(conn, folders):
+    movies = folders("movies", 4000, 900)
+    new = folders("new", 4000, 900, filled=False)
+    _libraries(conn, ["1", "2"], {"1": movies, "2": new})
+
+    (disk,) = library_disks(conn)
+
+    assert disk.trusted and set(disk.folders) == {movies, new}

@@ -34,7 +34,6 @@ class _Reading(NamedTuple):
     device: int
     real: str
     empty: bool = False
-    parent_device: int = -1
 
 
 _reads: DiskReads[_Reading | str] = DiskReads(16)
@@ -170,12 +169,11 @@ def _read(folder: str) -> _Reading | str:
     try:
         usage = shutil.disk_usage(folder)
         device, real = _device(folder), os.path.realpath(folder)
-        parent = _device(os.path.dirname(os.path.normpath(folder))) if empty else -1
     except OSError:
         return "the disk cannot be read"
     if usage.total <= 0:
         return "the disk cannot be read"
-    return _Reading(usage.total, usage.free, device, real, empty, parent)
+    return _Reading(usage.total, usage.free, device, real, empty)
 
 
 def _mount_table() -> list[tuple[str, str, str]]:
@@ -228,30 +226,35 @@ def _usage(path: str) -> tuple[int, int]:
     return usage.total, usage.free
 
 
+def _has_titles(conn: sqlite3.Connection, folder: str) -> bool:
+    """Whether mediaman still records a title stored in *folder*."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM media_items WHERE file_path = ? OR substr(file_path, 1, ?) = ? LIMIT 1",
+            (folder, len(folder.rstrip("/")) + 1, folder.rstrip("/") + "/"),
+        ).fetchone()
+        is not None
+    )
+
+
 def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     """The disks the ticked libraries' folders are on, read now.
 
     Folders share an entry when they are on one device or mounted source and read alike;
     two drives of one size can hold the same free space, so the readings alone do not
-    join them. A folder that is missing, empty or cannot be read is an untrusted disk of
-    its own. A disk on a pooled filesystem is marked ``pooled``.
+    join them. A folder that is missing or cannot be read, or is empty while titles are still
+    recorded in it, is an untrusted disk of its own. A disk on a pooled filesystem is marked ``pooled``.
     """
     groups: list[tuple[_Reading, list[str]]] = []
     out: list[LibraryDisk] = []
     folders = _library_folders(conn)
     readings = _reads.read_all(sorted(folders), _read)
     table = _mount_table()
-    # An unplugged volume leaves its empty mount point behind, on the parent's device while
-    # the folders of the disks that are plugged in are on another.
-    others = {r.device for r in readings.values() if isinstance(r, _Reading) and not r.empty}
+    # Devices cannot tell an unplugged volume's empty mount point from a folder eviction
+    # emptied: the records can, for eviction removes a title's row and an unplugged drive's
+    # titles are still recorded.
     for folder, found in list(readings.items()):
-        if (
-            isinstance(found, _Reading)
-            and found.empty
-            and found.device == found.parent_device
-            and others
-            and found.device not in others
-        ):
+        if isinstance(found, _Reading) and found.empty and _has_titles(conn, folder):
             readings[folder] = "the folder is empty"
     for folder in sorted(folders):
         reading = readings[folder] or _NO_ANSWER
