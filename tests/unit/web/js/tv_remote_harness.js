@@ -2251,6 +2251,22 @@ const scenarios = {
     await settle();
     return { remote, other: seen() };
   },
+  // A card wider than the remote's column of controls, as a narrow remote has it: where it is put.
+  async cardInColumn() {
+    const p = await page({ sheet: true });
+    Object.assign(p.win, { innerWidth: 1440, innerHeight: 900 });
+    await p.open();
+    const btn = p.$('#tv-remote [data-play-on]');
+    btn.getBoundingClientRect = () => ({ left: 660, right: 780, top: 60, bottom: 100, width: 120, height: 40 });
+    btn.getClientRects = () => [1];
+    const card = p.$('#tv-remote [data-sheet]');
+    card.getBoundingClientRect = () => ({ left: 470, right: 830, top: 40, bottom: 760, width: 360, height: 720 });
+    card.getClientRects = () => [1];
+    p.win.getComputedStyle = (el) => Object.assign({ getPropertyValue: () => '' }, el === card ? { paddingLeft: '16px', paddingRight: '16px' } : {});
+    await p.press('#tv-remote [data-play-on]');
+    const sheet = p.$('.play-on');
+    return { left: sheet.style.left, width: sheet.style.width };
+  },
   // The sheet while Chrome looks for a Chromecast, once none has answered, and drawn again.
   async sheetNoCast() {
     const p = await page({ sheet: true });
