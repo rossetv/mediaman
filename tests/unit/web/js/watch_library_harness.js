@@ -440,6 +440,20 @@ const scenarios = {
     return out;
   },
 
+  async deleteWhilePlexUnreadable() {
+    const p = load();
+    const words = 'mediaman couldn’t check Plex. Delete it anyway?';
+    p.serve(ROWS.slice(1));
+    p.replies['post /api/media/m1/delete'] = () => (p.calls[p.calls.length - 1][2] && p.calls[p.calls.length - 1][2].even_if_playing
+      ? Promise.resolve({ ok: true })
+      : Promise.reject(new p.ctx.MM.api.APIError('playing', words, 409, null, { message: words, playing: true, plex_unreadable: true })));
+    let asked = 0;
+    p.ctx.UIFeedback.confirm = (o) => { p.confirms.push(o); asked += 1; return Promise.resolve(true); };
+    press(p, 'id:m1', 'delete');
+    await settle();
+    return { confirm: [p.confirms[1].title, p.confirms[1].body], calls: p.calls.map((c) => [c[1], c[2]]) };
+  },
+
   async deleteRefused() {
     const p = load();
     p.replies['post /api/media/m1/delete'] = () => Promise.reject(new Error('This item is kept'));

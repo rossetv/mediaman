@@ -600,10 +600,10 @@ def _snapshots(
 
 def _playing(
     conn: sqlite3.Connection, secret_key: str, found: list[tuple[str, MediaDeleteSnapshot]]
-) -> str | None:
-    """Why *found* waits for a second yes: the first of it plays now, on mediaman or on Plex,
-    or Plex could not say what plays there; None when nothing of it plays. Nothing plays on a
-    Plex that is not set up."""
+) -> tuple[str, bool] | None:
+    """Why *found* waits for a second yes, and whether that is only that Plex could not say
+    what plays: the first of it plays now, on mediaman or on Plex; None when nothing of it
+    plays. Nothing plays on a Plex that is not set up."""
     configured = plex_is_configured(conn)
     playing = playing_now(conn, lambda: plex_sessions(conn, secret_key) if configured else [])
     plays = next(
@@ -616,11 +616,12 @@ def _playing(
         None,
     )
     if plays is not None:
-        return f"{plays.title} is playing now. Delete it anyway?"
+        return f"{plays.title} is playing now. Delete it anyway?", False
     if not playing.readable:
         return (
             f"mediaman couldn’t check whether {found[0][1].title} is playing on Plex. "
-            "Delete it anyway?"
+            "Delete it anyway?",
+            True,
         )
     return None
 
@@ -705,7 +706,10 @@ def _delete_all(
         return found
     secret_key = request.app.state.config.secret_key
     if not body.even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
-        return respond_err("playing", status=409, message=why, playing=True)
+        message, unreadable = why
+        # "playing" stays for older clients; plex_unreadable says it is only unknown.
+        extra = {"plex_unreadable": True} if unreadable else {}
+        return respond_err("playing", status=409, message=message, playing=True, **extra)
 
     deleted: list[str] = []
     outcome: str | JSONResponse = ""
