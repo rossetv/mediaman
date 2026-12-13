@@ -1216,6 +1216,8 @@ def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
         assert len(gone) == 1
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
+        # A list still being fetched through the stand-in is let go, not failed, as the page closes.
+        page.unroute_all(behavior="ignoreErrors")
         page.context.close()
 
 
