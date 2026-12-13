@@ -1209,6 +1209,10 @@ const scenarios = {
     await p.search('orchard r');
     const out = { waiting: card('movie-1') === before[0], dimmed: p.doc.querySelector('.results-grid').getAttribute('aria-busy') };
     await p.answer('/api/watch/search?', { items: [{ ...LIB, ref: 'movie-4', title: 'Orchard Rise' }, LIB] });
+    // A moment for TMDB to answer too, the results there were stay as they were.
+    out.held = p.titles('.watch-card');
+    p.wait(300);
+    await settle();
     // TMDB has not answered: what it said before and still fits stays.
     out.early = [p.titles('.watch-card'), card('tmdb-movie-9') === before[1]];
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [{ ...TM, download_state: 'downloading', download_pct: 4 }] });
@@ -1494,6 +1498,160 @@ const scenarios = {
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
     out.late = [p.heads(), skeletons() > 0];
     return out;
+  },
+
+  // A typed search that finds nothing says so once: the second the library had to answer in, passing
+  // after it has, draws nothing again.
+  async nothingSaidOnce() {
+    const p = await ready(ADMIN);
+    p.type('quizzical');
+    p.wait(200);
+    await settle();
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    const said = p.doc.querySelector('.results-empty');
+    p.wait();
+    await settle();
+    return { said: !!said, kept: p.doc.querySelector('.results-empty') === said, count: p.doc.querySelectorAll('.results-empty').length };
+  },
+
+  // "No matches" comes in once the results it replaces have faded, never over them.
+  async nothingAfterTheResultsGo() {
+    const p = await ready(ADMIN);
+    await p.search('orchard');
+    await p.answer('/api/watch/search?', { items: [LIB] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+    withMotion(p);
+    const seen = [];
+    Node.prototype.animate = function (frames, opts) {
+      const a = { playState: 'running', cancel() {} };
+      seen.push({ node: this, opts: opts || {}, a });
+      return a;
+    };
+    try {
+      p.type('quizzical');
+      p.wait(200);
+      await settle();
+      await p.answer('/api/watch/search?', { items: [] });
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+      const fade = seen.filter((s) => s.node.classList.contains('is-leaving')).map((s) => s.opts.duration);
+      const rise = seen.filter((s) => s.node.classList.contains('results-page--none')).map((s) => [s.opts.delay || 0, s.opts.fill]);
+      return { fade, rise };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // Cards that glide to new places: neighbours that swap would pass through each other, so they leave
+  // and arrive in place; a row that moves along together slides.
+  async glideSwapAndShift() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const out = {};
+    for (const [name, before, after, moved] of [
+      ['swap', ['a', 'b', 'c'], ['a', 'c', 'b'], { b: 2, c: 1 }],
+      ['shift', ['a', 'b', 'c'], ['x', 'a', 'b', 'c'], { x: 0, a: 1, b: 2, c: 3 }],
+    ]) {
+      delete Node.prototype.animate;
+      p.ctx.matchMedia = () => ({ matches: true });
+      const host = p.doc.body.appendChild(p.doc.createElement('div'));
+      const root = host.appendChild(p.doc.createElement('div'));
+      const col = {};
+      before.forEach((k, i) => { col[k] = i; });
+      const row = (key) => ({
+        key, sig: key,
+        make: () => {
+          const n = p.doc.createElement('article');
+          n.className = 'watch-card';
+          n.textContent = key;
+          n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+          return n;
+        },
+      });
+      glide(root, before.map(row));
+      withMotion(p);
+      const seen = [];
+      Node.prototype.animate = function (frames, opts) {
+        seen.push({ key: this.textContent, frames, opts: opts || {}, ghost: !!this.closest('.results-ghosts') });
+        return { playState: 'running', cancel() {} };
+      };
+      glide(root, after.map(row), () => Object.assign(col, moved));
+      const dx = (s) => Math.abs(parseFloat((/translate\((-?[\d.]+)px/.exec(s.frames[0].transform || '') || [0, 0])[1]));
+      out[name] = {
+        slid: seen.filter((s) => !s.ghost && dx(s) > 100).map((s) => s.key).sort(),
+        left: host.querySelector('.results-ghosts').children.map((g) => g.textContent).sort(),
+        // An arrival waits for the copy fading where it lands.
+        waits: seen.filter((s) => !s.ghost && s.frames[0].opacity === 0).map((s) => [s.key, s.opts.delay > 0]).sort(),
+      };
+    }
+    delete Node.prototype.animate;
+    return out;
+  },
+
+  // A card that slides into the place of one that goes: the copy fading there goes the faster, before
+  // their words meet; one nothing passes over fades at its own pace.
+  async glideOverAFadingCopy() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const col = { a: 0, b: 1, c: 2, z: 4 };
+    const row = (key) => ({
+      key, sig: key,
+      make: () => {
+        const n = p.doc.createElement('article');
+        n.className = 'watch-card';
+        n.textContent = key;
+        n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+        return n;
+      },
+    });
+    glide(root, ['a', 'b', 'c', 'z'].map(row));
+    withMotion(p);
+    const fades = {};
+    Node.prototype.animate = function (frames) {
+      const a = { playState: 'running', playbackRate: 1, cancel() {} };
+      if (frames[1] && frames[1].opacity === 0) fades[this.textContent] = a;
+      return a;
+    };
+    try {
+      glide(root, [row('b'), row('c')], () => Object.assign(col, { b: 0, c: 1 }));
+      return { a: fades.a.playbackRate > 1, z: fades.z.playbackRate > 1 };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // A card gone and back in the next step, as when two answers land together, stays where it was:
+  // it does not fade out and rise again.
+  async glideGoneAndBack() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const col = { a: 0, g: 1 };
+    const row = (key) => ({
+      key, sig: key,
+      make: () => {
+        const n = p.doc.createElement('article');
+        n.className = 'watch-card';
+        n.textContent = key;
+        n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+        return n;
+      },
+    });
+    glide(root, [row('a'), row('g')]);
+    withMotion(p);
+    const rose = [];
+    Node.prototype.animate = function (frames) {
+      if (/translateY/.test(frames[0].transform || '')) rose.push(this.textContent);
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      glide(root, [row('a')]);
+      glide(root, [row('a'), row('g')]);
+      return { rose, left: root.parentNode.querySelector('.results-ghosts').children.length, shown: root.children.map((n) => n.textContent) };
+    } finally {
+      delete Node.prototype.animate;
+    }
   },
 
   // A heading whose card arrives with TMDB's answer stands where it is: it does not glide while the card appears in place.
@@ -1926,11 +2084,15 @@ const scenarios = {
     out.still = look(p);
     await p.search('mara el');
     await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara Elm' }] });
+    p.wait(300);
+    await settle();
     out.title = look(p);
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [], people: [] });
     await find(p, 'mara', [MARA], []);
     await p.search('zz');
     await p.answer('/api/watch/search?', { items: [] });
+    p.wait(300);
+    await settle();
     out.nobody = look(p);
     return out;
   },

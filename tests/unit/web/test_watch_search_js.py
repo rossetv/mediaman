@@ -308,6 +308,8 @@ def test_a_poster_both_searches_found_stays_and_one_whose_state_changed_is_drawn
     out = _run("kept")
     assert out["waiting"] is True
     assert out["dimmed"] == "true"
+    # The library's answer waits a moment for TMDB's, over the results there were.
+    assert out["held"] == ["Orchard Keepers", "Orchard Road"]
     # TMDB has not answered yet: what it said before and still fits is not taken away.
     assert out["early"] == [["Orchard Rise", "Orchard Keepers", "Orchard Road"], True]
     assert out["same"] is True
@@ -430,6 +432,33 @@ def test_a_library_that_never_answers_does_not_hold_back_what_tmdb_found() -> No
     assert out["held"] == [[], False]
     assert out["capped"] == [["Available to download"], False]
     assert out["late"] == [["In your library", "Available to download"], False]
+
+
+def test_no_matches_is_drawn_once_though_the_wait_for_the_library_runs_out_after_it() -> None:
+    assert _run("nothingSaidOnce") == {"said": True, "kept": True, "count": 1}
+
+
+def test_no_matches_comes_in_only_once_the_results_it_replaces_have_faded() -> None:
+    out = _run("nothingAfterTheResultsGo")
+    assert len(out["fade"]) == 1 and len(out["rise"]) == 1
+    delay, fill = out["rise"][0]
+    assert delay >= out["fade"][0]
+    assert fill == "backwards"
+
+
+def test_neighbours_that_swap_leave_and_arrive_in_place_and_a_row_moving_along_slides() -> None:
+    out = _run("glideSwapAndShift")
+    assert out["swap"] == {"slid": [], "left": ["b", "c"], "waits": [["b", True], ["c", True]]}
+    # Each slides one place along, and the one that arrives first lets the first leave its place.
+    assert out["shift"] == {"slid": ["a", "b", "c"], "left": [], "waits": [["x", True]]}
+
+
+def test_a_card_gone_from_where_another_slides_fades_before_their_words_meet() -> None:
+    assert _run("glideOverAFadingCopy") == {"a": True, "z": False}
+
+
+def test_a_card_gone_and_back_in_the_next_step_stays_where_it_was() -> None:
+    assert _run("glideGoneAndBack") == {"rose": [], "left": 0, "shown": ["a", "g"]}
 
 
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
