@@ -658,9 +658,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 /* Words that roll: the old above the new in a clip as tall as the words, which the roll gives back. */
 .space-roll { display: inline-block; overflow: hidden; vertical-align: top; max-width: 100%; }
 .space-roll__track, .space-roll__line { display: block; }
-/* Old titles and new, one over the other in the same place while the one fades out and the other in. */
-.space-swap { display: grid; flex: 1; }
-.space-swap > * { grid-area: 1 / 1; min-width: 0; }
+/* Old titles and new share the place under the heading, in the layer itself: a list moved plays its arrival again. */
+.space-layer.is-swap { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.space-layer.is-swap > :not(:first-child) { grid-area: 2 / 1; }
 .space-stat small > .space-roll { display: block; }
 .space-item .watch-keep { align-self: center; }
 .space-item .watch-keep::before { background-image: var(--g-chip-floor); }
@@ -761,6 +761,10 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
    tabs, its close button or Cleanup settings. */
 @media (max-width: 1099.98px) {
   html.has-space body .ui-toast-host { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); justify-content: flex-end; }
+}
+/* Too little page beside the panel to hold one: inside the panel, where its pane ends above it. */
+@media (min-width: 700px) and (max-width: 1099.98px) {
+  html.has-space body .ui-toast-host { left: auto; right: calc(max(12px, env(safe-area-inset-right, 0px)) + 20px); }
 }
 @media (max-width: 699.98px) {
   html.has-space body .ui-toast-host { bottom: calc(env(safe-area-inset-bottom, 0px) + 78px); }

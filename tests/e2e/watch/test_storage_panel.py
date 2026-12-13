@@ -19,9 +19,11 @@ pytestmark = pytest.mark.e2e
 PANEL = ".space.is-open .space__panel"
 
 
-def _open(browser: Any, app: WatchApp, viewport: str = "1280", reduced: bool = False) -> Any:
+def _open(
+    browser: Any, app: WatchApp, viewport: str = "1280", reduced: bool = False, clock: bool = True
+) -> Any:
     context = capture.new_context(
-        browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
+        browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced, clock=clock
     )
     page = context.new_page()
     errors: list[str] = []
@@ -283,7 +285,7 @@ def _record(page: Any, action: Any, sample: str, done: str, timeout_ms: int = 20
 
 # True while anything in the panel is still moving: a roll, a swap, a layer on its way out, or any
 # animation or transition that has an end and runs on the clock (not the scroll-driven fade).
-_BUSY = """!!document.querySelector('.space-roll, .space-swap, .space-fig.is-rolling')
+_BUSY = """!!document.querySelector('.space-roll, .space-layer.is-swap, .space-fig.is-rolling')
   || document.querySelectorAll('.space-stage > .space-layer').length > 1
   || document.querySelector('.space__panel').getAnimations({ subtree: true })
     .some(a => a.timeline instanceof DocumentTimeline && a.playState === 'running'
@@ -417,6 +419,109 @@ def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_cl
         page.context.close()
 
 
+# Each title row of the list with how much of it shows: its opacity times every one above it.
+_ROWS = """() => ({ busy: BUSY, rows: [...document.querySelectorAll('.space-stage .space-heavy__row')].map(r => {
+  let o = 1;
+  for (let e = r; e && !e.classList.contains('space-stage'); e = e.parentElement) o *= parseFloat(getComputedStyle(e).opacity);
+  return [r.querySelector('b').textContent, o];
+}) })""".replace("BUSY", _BUSY)
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_kind_change_fades_the_old_rows_out_once_and_brings_the_new_in_once(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    # The page's own clock: WebKit reads animations at a time out of step with a stand-in one.
+    page = _open(browser, watch_state, viewport, clock=False)
+    try:
+        _panel(page)
+        page.click(".space-cat[data-k='movie']")
+        page.wait_for_selector(".space-layer[data-layer='movie'] .space-heavy__row")
+        capture.settle(page)
+        old = {title for title, _ in page.evaluate(_ROWS)["rows"]}
+        rec = _record(
+            page,
+            lambda: page.click(".space-seg[data-k='tv']"),
+            _ROWS,
+            "rec => rec.some(f => f.busy) && !rec[rec.length - 1].busy",
+        )
+        runs: dict[str, list[float]] = {}
+        for frame in rec:
+            for title, seen in frame["rows"]:
+                runs.setdefault(title, []).append(seen)
+        new = set(runs) - old
+        assert old and new, (old, new)
+        # WebKit's computed opacity can read a few hundredths behind for the frame an animation
+        # ends in, while the animation's own time runs on; a row that comes twice drops to nothing.
+        slack = 0.15 if browser.browser_type.name == "webkit" else 1e-3
+        for title in old:
+            # From what it showed down to nothing: never a jump to nothing, never back up.
+            going = runs[title]
+            back_up = max(o - min(going[: i + 1]) for i, o in enumerate(going))
+            assert back_up <= slack, f"{title}: {going}"
+            assert any(0.05 < o < 0.95 for o in going), f"{title}: {going}"
+        for title in new:
+            coming = runs[title]
+            down = max(max(coming[: i + 1]) - o for i, o in enumerate(coming))
+            assert down <= slack, f"{title}: {coming}"
+            assert coming[-1] > 0.99, f"{title}: {coming}"
+    finally:
+        page.context.close()
+
+
+# Every figure in the clip that holds them, as much of its words as shows through it.
+_FIGS = """() => {
+  const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  const fig = document.querySelector('.space-fig');
+  const c = box(fig);
+  const shown = [...fig.children].filter(e => parseFloat(getComputedStyle(e).opacity) > 0.02).map(e => {
+    const r = box(e);
+    return [e.innerText.replace(/\\s+/g, ' ').trim(), Math.max(r[0], c[0]), Math.max(r[1], c[1]), Math.min(r[2], c[2]), Math.min(r[3], c[3])];
+  }).filter(r => r[3] - r[1] > 0.5 && r[4] - r[2] > 0.5);
+  return { busy: BUSY, shown };
+}""".replace("BUSY", _BUSY)
+
+
+@pytest.mark.parametrize("viewport", ["390", "768"])
+@pytest.mark.parametrize("gap", [1, 2, 4], ids=["next-frame", "two-frames", "four-frames"])
+def test_storage_kind_changes_close_together_never_print_two_figures_over_each_other(
+    browser: Any, watch_state: WatchApp, viewport: str, gap: int
+) -> None:
+    # The page's own clock: WebKit reads animations at a time out of step with a stand-in one.
+    page = _open(browser, watch_state, viewport, clock=False)
+    try:
+        _panel(page)
+        page.click(".space-cat[data-k='movie']")
+        page.wait_for_selector(".space-layer[data-layer='movie'] .space-heavy__row")
+        capture.settle(page)
+        twice = """async (gap) => {
+          document.querySelector(".space-seg[data-k='anime']").click();
+          for (let i = 0; i < gap; i++) await new Promise(r => requestAnimationFrame(r));
+          document.querySelector(".space-seg[data-k='tv']").click();
+        }"""
+        rec = _record(
+            page,
+            lambda: page.evaluate(twice, gap),
+            _FIGS,
+            "rec => rec.some(f => f.busy) && !rec[rec.length - 1].busy",
+        )
+        for frame in rec:
+            shown = frame["shown"]
+            # One going and one coming at most, and never two in the same pixels.
+            assert len(shown) <= 2, shown
+            for a, b in itertools.combinations(shown, 2):
+                wide = min(a[3], b[3]) - max(a[1], b[1])
+                high = min(a[4], b[4]) - max(a[2], b[2])
+                assert not (wide > 1 and high > 1), (a, b)
+        assert _text(page, ".space-fig__one.is-on .space-fig__n") == "716 GB TV Shows"
+        layer = ".space-layer:not(.is-off)"
+        assert _text(page, f"{layer} .space-back-line > span") == "Heaviest first"
+        assert _text(page, f"{layer} .space-all") == "See all 15 by size"
+        assert page.locator(".space-layer[data-layer='tv'] .space-heavy__row").count() > 0
+    finally:
+        page.context.close()
+
+
 def test_storage_keep_goes_from_its_dim_straight_into_the_collapse(
     browser: Any, watch_state: WatchApp
 ) -> None:
@@ -498,7 +603,7 @@ def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
             assert flips == [], flips
             page.click(".space-seg[data-k='tv']")
             assert page.evaluate(
-                "() => !document.querySelector('.space-swap') && document.querySelectorAll('.space-layer').length === 1"
+                "() => !document.querySelector('.space-layer.is-swap') && document.querySelectorAll('.space-layer').length === 1"
                 " && !!document.querySelector('.space-layer[data-layer=\"tv\"] .space-heavy')"
             )
     finally:
@@ -578,6 +683,36 @@ def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
             f".getBoundingClientRect().top - {pane}.getBoundingClientRect().top"
         )
         assert under >= 0
+    finally:
+        page.context.close()
+
+
+# The toast is clear of the panel, or sits wholly inside it between the end of the pane and the foot.
+_TOAST_CLEAR = """() => {
+  const r = q => document.querySelector(q).getBoundingClientRect();
+  const panel = r('.space__panel'), t = r('.ui-toast'), pane = r('.space-pane.is-on'), foot = r('.space__foot');
+  const clear = t.right <= panel.left || t.left >= panel.right || t.bottom <= panel.top || t.top >= panel.bottom;
+  const kept = t.left >= panel.left && t.right <= panel.right && pane.bottom <= t.top + 0.5 && t.bottom <= foot.top + 0.5;
+  return clear || kept;
+}"""
+
+
+@pytest.mark.parametrize("width", [390, 600, 768, 900, 1024, 1280, 1920])
+def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
+    browser: Any, watch_state: WatchApp, width: int
+) -> None:
+    page = _open(browser, watch_state, "390" if width == 390 else "1280")
+    try:
+        if width != 390:
+            page.set_viewport_size({"width": width, "height": 768 if width == 1024 else 1024})
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        page.click("#watch-keep-menu [data-days='7']")
+        page.wait_for_selector(".ui-toast__action")
+        capture.settle(page)
+        page.wait_for_function(_TOAST_CLEAR, timeout=5000)
     finally:
         page.context.close()
 

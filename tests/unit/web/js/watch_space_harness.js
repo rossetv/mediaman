@@ -518,7 +518,7 @@ function stage(p) {
   const shown = layers.filter((l) => !l.classList.contains('is-off'));
   const link = p.one('.space-stage .space-layer:not(.is-off) .space-all');
   return {
-    layers: layers.length, shown: shown.map((l) => l.getAttribute('data-layer')), swaps: p.all('.space-swap').length,
+    layers: layers.length, shown: shown.map((l) => l.getAttribute('data-layer')), swaps: p.all('.space-layer.is-swap').length,
     heavy: p.all('.space-stage .space-layer:not(.is-off) .space-heavy').length,
     link: link ? link.textContent : null,
     title: p.text('.space-stage .space-layer:not(.is-off) .space-back-line > span'),
@@ -554,6 +554,23 @@ scenarios.fastKindChanges = async () => {
   await settled(p);
   out.inBackIn = stage(p);
   return out;
+};
+
+/* Three kinds chosen one after another before any roll has ended: the figures in the clip each time. */
+scenarios.closeFigures = async () => {
+  motion = true;
+  const p = await page();
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="movie"]'));
+  await settled(p);
+  const figs = () => p.all('.space-fig > .space-fig__one').map((f) => f.textContent);
+  const seen = [];
+  for (const k of ['anime', 'tv', 'other']) {
+    await pick(p, k);
+    seen.push(figs());
+  }
+  await settled(p);
+  return { seen, end: figs() };
 };
 
 scenarios.countedFigure = async () => {

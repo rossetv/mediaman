@@ -1827,12 +1827,17 @@
       head.append(fresh);
       anim(fresh, [{ opacity: 0 }, { opacity: 1 }], dur(), { delay: 90, fill: 'backwards' });
     }
-    var holder = el('div', 'space-swap');
     var gone = toArray(cur.children).filter(function (c) { return c !== head; });
     var coming = toArray(next.children).filter(function (c) { return c !== neu; });
-    cur.append(holder);
-    gone.forEach(function (c) { c.inert = true; holder.append(c); });
-    coming.forEach(function (c) { holder.append(c); });
+    // What goes leaves from the opacity it shows now, its rows held where they are.
+    var from = gone.map(function (c) {
+      var o = getComputedStyle(c).opacity;
+      if (c.getAnimations) c.getAnimations({ subtree: true }).forEach(function (a) { if (a.effect && a.effect.target === c) a.cancel(); else a.pause(); });
+      return o;
+    });
+    gone.forEach(function (c) { c.inert = true; });
+    cur.classList.add('is-swap');
+    coming.forEach(function (c) { cur.append(c); });
     cur.setAttribute('data-layer', k);
     var left = gone.length + coming.length + (drop ? 1 : 0);
     // Every step below belongs to this change: once it has ended, or a newer one has taken over, what
@@ -1841,13 +1846,12 @@
       cur.__changeEnd = null;
       if (drop) drop.remove();
       gone.forEach(function (c) { c.remove(); });
-      coming.forEach(function (c) { cur.append(c); });
-      holder.remove();
+      cur.classList.remove('is-swap');
     }
     cur.__changeEnd = end;
     function one() { if (--left === 0 && cur.__changeEnd === end) end(); }
     if (drop) after(anim(drop, [{ opacity: 1 }, { opacity: 0 }], 90, { fill: 'forwards' }), one);
-    gone.forEach(function (c) { after(anim(c, [{ opacity: 1 }, { opacity: 0 }], 90, { easing: 'linear', fill: 'forwards' }), one); });
+    gone.forEach(function (c, i) { after(anim(c, [{ opacity: from[i] }, { opacity: 0 }], 90, { easing: 'linear', fill: 'forwards' }), one); });
     coming.forEach(function (c) { after(anim(c, [{ opacity: 0 }, { opacity: 1 }], dur(), { delay: 90, fill: 'backwards' }), one); });
   }
 
@@ -1895,19 +1899,31 @@
     if (to && document.activeElement && root.contains(document.activeElement)) to.focus({ preventScroll: true });
   }
 
-  /* The figure that goes travels up out of the clip as the one that comes travels up into it. */
+  /* The figure that goes travels up out of the clip as the one that comes travels up into it, right
+     under it. A roll that starts while one runs takes away the figure that was going at once and
+     goes on from where the one that was coming stands, so the clip never holds more than two. */
   function rollFigure(gone, coming, temp) {
+    var was = Z.roll;
+    var y = was ? new DOMMatrix(getComputedStyle(was.coming).transform).m42 : 0;
+    if (was) {
+      was.runs.forEach(function (r) { r.onfinish = r.oncancel = null; r.cancel(); });
+      if (was.temp && was.gone !== gone) was.gone.remove();
+      Z.roll = null;
+    }
+    var h = gone.offsetHeight;
     var opts = { duration: dur(), easing: core.token('--ease-out', 'ease-out') };
+    // A copy that is going stays where it ended until it is taken away, so it is never seen back in place.
+    var a = anim(gone, [{ transform: 'translateY(' + y + 'px)', opacity: 1 }, { transform: 'translateY(' + -h + 'px)', opacity: 1 }], opts.duration, temp ? Object.assign({ fill: 'forwards' }, opts) : opts);
+    var b = anim(coming, [{ transform: 'translateY(' + (y + h) + 'px)' }, { transform: 'none' }], opts.duration, opts);
+    if (!a && !b) { if (temp) gone.remove(); Z.fig.classList.remove('is-rolling'); return; }
+    var roll = Z.roll = { gone: gone, coming: coming, temp: temp, runs: [a, b] };
     var left = 2;
     function done() {
+      if (Z.roll !== roll || --left) return;
+      Z.roll = null;
       if (temp) gone.remove();
-      if (--left === 0 && --Z.rolling === 0) Z.fig.classList.remove('is-rolling');
+      Z.fig.classList.remove('is-rolling');
     }
-    Z.rolling = (Z.rolling || 0) + 1;
-    // A copy that is going stays where it ended until it is taken away, so it is never seen back in place.
-    var a = anim(gone, [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-100%)', opacity: 1 }], opts.duration, temp ? Object.assign({ fill: 'forwards' }, opts) : opts);
-    var b = anim(coming, [{ transform: 'translateY(100%)' }, { transform: 'none' }], opts.duration, opts);
-    if (!a && !b) { Z.rolling -= 1; if (temp) gone.remove(); return; }
     Z.fig.classList.add('is-rolling');
     after(a, done);
     after(b, done);
