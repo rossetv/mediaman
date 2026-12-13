@@ -219,6 +219,8 @@ def test_the_results_are_there_at_once_while_the_rows_leave_and_clearing_brings_
     out = _run("viewFade")
     assert out["during"] == ["browse,results", True]
     assert out["after"] == ["results", False]
+    # Cleared, the rows come back once the results have faded from over them.
+    assert out["leaving"] == ["", False]
     assert out["back"] == ["browse", False]
     # Cleared half-way: the timer that would have hidden the rows is off.
     assert out["quick"] == ["browse", False]
@@ -411,11 +413,7 @@ def test_a_typed_search_the_library_has_nothing_for_never_shows_a_heading_over_n
     out = _run("typedSearchOutsideTheLibrary")
     # Skeletons stand alone while the library is out, whichever answers first.
     assert out["tmdb"] == [[[], True], [[], True], [["Available to download"], False]]
-    assert out["lib"] == [
-        [[], True],
-        [["Available to download"], True],
-        [["Available to download"], False],
-    ]
+    assert out["lib"] == [[[], True], [[], True], [["Available to download"], False]]
 
 
 def test_a_typed_search_with_titles_in_both_sections_draws_the_library_first_in_either_order() -> (
@@ -455,6 +453,24 @@ def test_neighbours_that_swap_leave_and_arrive_in_place_and_a_row_moving_along_s
 
 def test_a_card_gone_from_where_another_slides_fades_before_their_words_meet() -> None:
     assert _run("glideOverAFadingCopy") == {"a": True, "z": False}
+
+
+def test_a_card_leaving_dimmed_results_fades_from_its_dim_and_what_arrives_comes_as_one_set() -> (
+    None
+):
+    out = _run("glideDimmedAndOneSet")
+    assert out["from"] <= 0.5
+    keys = [k for k, _ in out["rise"]]
+    delays = [d for _, d in out["rise"]]
+    assert keys == ["c", "d", "e"]
+    # c lands where b fades, so the whole set waits for it, and keeps its order.
+    assert delays[0] > 0 and delays == sorted(delays) and delays[1] > delays[0]
+
+
+def test_a_skeleton_rises_only_once_its_answer_is_late_and_a_redraw_does_not_hurry_it() -> None:
+    out = _run("glideLateStaysLate")
+    assert len(out["first"]) == 1 and out["first"][0] >= 100
+    assert out["again"] == 0
 
 
 def test_a_card_gone_and_back_in_the_next_step_stays_where_it_was() -> None:

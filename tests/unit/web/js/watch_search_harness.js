@@ -608,12 +608,15 @@ const scenarios = {
       out.after = state();
       p.type('');
       await settle();
+      out.leaving = state();
+      p.timers.filter((t) => t.on && t.ms === 140).forEach((t) => { t.on = false; t.fn(); });
       out.back = state();
       // Cleared before the rows are gone: nothing hides them later.
       p.type('orchard');
       p.type('');
       p.wait();
       await settle();
+      p.wait();
       out.quick = state();
       finish();
       await settle();
@@ -1616,6 +1619,68 @@ const scenarios = {
     try {
       glide(root, [row('b'), row('c')], () => Object.assign(col, { b: 0, c: 1 }));
       return { a: fades.a.playbackRate > 1, z: fades.z.playbackRate > 1 };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // Results dimmed while they wait: a card taken out of them fades from as dim as it shows, never
+  // brighter; what arrives comes as one set, in order, waiting as a whole where any of it must.
+  async glideDimmedAndOneSet() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const col = { a: 0, b: 1 };
+    const row = (key) => ({
+      key, sig: key,
+      make: () => {
+        const n = p.doc.createElement('article');
+        n.className = 'watch-card';
+        n.textContent = key;
+        n.getBoundingClientRect = () => ({ left: col[key] * 165, right: col[key] * 165 + 150, top: 0, bottom: 260, width: 150, height: 260 });
+        return n;
+      },
+    });
+    glide(root, [row('a'), row('b')]);
+    withMotion(p);
+    const look = p.ctx.getComputedStyle;
+    p.ctx.getComputedStyle = (n) => (n === root ? { ...look(n), opacity: '0.5' } : look(n));
+    const seen = [];
+    Node.prototype.animate = function (frames, opts) {
+      seen.push({ key: this.textContent, frames, opts: opts || {} });
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      // b goes from its place; c lands there, d and e where nothing was.
+      Object.assign(col, { c: 1, d: 2, e: 3 });
+      glide(root, [row('a'), row('c'), row('d'), row('e')]);
+      const fade = seen.find((s) => s.key === 'b');
+      const rise = seen.filter((s) => s.frames[0].opacity === 0).map((s) => [s.key, s.opts.delay]);
+      return { from: fade.frames[0].opacity, rise };
+    } finally {
+      delete Node.prototype.animate;
+      p.ctx.getComputedStyle = look;
+    }
+  },
+
+  // A skeleton rises only once the answer it stands for is late, and drawn again before then, as
+  // when the other answer comes, it still waits.
+  async glideLateStaysLate() {
+    const p = await ready(ADMIN);
+    const glide = p.ctx.MMWatch.search.glide;
+    const root = p.doc.body.appendChild(p.doc.createElement('div')).appendChild(p.doc.createElement('div'));
+    const row = { key: 's', make: () => { const n = p.doc.createElement('div'); n.className = 'watch-card watch-card--skel'; return n; }, late: true };
+    withMotion(p);
+    const seen = [];
+    Node.prototype.animate = function (frames, opts) {
+      seen.push({ frames, opts: opts || {} });
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      glide(root, [row]);
+      const first = seen.map((s) => s.opts.delay || 0);
+      glide(root, [row]);
+      return { first, again: seen.length - first.length };
     } finally {
       delete Node.prototype.animate;
     }
