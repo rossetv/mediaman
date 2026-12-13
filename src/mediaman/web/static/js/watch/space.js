@@ -587,7 +587,7 @@
     if (isOpen && host && host.children.length) {
       var h = host.getBoundingClientRect();
       var p = pane.parentNode.getBoundingClientRect();
-      if (h.height && h.left < p.right && h.right > p.left && h.top > p.top + p.height / 2 && h.bottom > p.top) room = Math.max(0, Math.ceil(p.bottom - h.top + 8));
+      if (h.height && h.left < p.right && h.right > p.left && h.bottom > p.top + p.height / 2) room = Math.max(0, Math.ceil(p.bottom - h.top + 8));
     }
     if (room === toastRoomNow) return;
     toastRoomNow = room;

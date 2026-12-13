@@ -99,8 +99,33 @@ def test_the_storage_panel_and_its_toasts_keep_clear_of_a_sideways_phone_s_notch
     nav_h = _nav_h(SIDEWAYS, False)
     for side in ("top", "right", "bottom"):
         assert _px(_last(side, panel), SIDEWAYS, nav_h=nav_h) >= max(12, SIDEWAYS[side])
-    toast = _of("html.has-space body .ui-toast-host", WIDE, space)
-    assert _px(_last("left", toast), SIDEWAYS) >= SIDEWAYS["left"]
+    host = "html.has-space body .ui-toast-host"
+    # Where the page beside the panel holds them, the toasts stand at its left, off the notch.
+    beside = _of(host, "(min-width: 1100px)", space)
+    assert _px(_last("left", beside), SIDEWAYS) >= SIDEWAYS["left"]
+    # Narrower, they stand inside the panel from its right, above its foot. The panel itself
+    # clears the left notch even at the narrowest width of that band.
+    band = "(min-width: 700px) and (max-width: 1099.98px)"
+    inside = _of(host, band, space)
+    assert "left" not in re.findall(r"(?<![\w-])([\w-]+):", inside)
+    right = _px(_last("right", panel), SIDEWAYS)
+    assert _px(_last("right", inside), SIDEWAYS) >= right >= SIDEWAYS["right"]
+    narrowest = 700
+    width = _px(_last("width", panel).replace("100vw", f"{narrowest}px"), SIDEWAYS)
+    panel_left = narrowest - right - width
+    assert panel_left >= SIDEWAYS["left"]
+    widest_toast = _px(
+        _last("max-width", _of(".ui-toast-host", sheet=CSS / "_ui_feedback.css")).replace(
+            "100vw", f"{narrowest}px"
+        ),
+        SIDEWAYS,
+    )
+    assert narrowest - _px(_last("right", inside), SIDEWAYS) - widest_toast >= panel_left
+    # Above the panel's foot at any height, so above the home indicator too.
+    panel_bottom = _px(_last("bottom", panel), SIDEWAYS)
+    bottoms = re.findall(r"(?<![\w-])bottom:\s*([^;]+)", inside)
+    assert len(bottoms) == 2
+    assert all(_px(b, SIDEWAYS) > panel_bottom >= SIDEWAYS["bottom"] for b in bottoms)
 
 
 SIDEWAYS_TALL = {"top": 62, "right": 62, "bottom": 21, "left": 62}

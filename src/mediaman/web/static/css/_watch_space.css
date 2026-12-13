@@ -101,7 +101,7 @@ html.has-space { overflow: hidden; }
 html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 /* It hangs over the rows below its Keep; closing, it goes at once, so its words never fade over theirs. */
 html.has-space .watch-keep-menu:not(.is-open) { transition: none; }
-@media (min-width: 700px) {
+@media (min-width: 1100px) {
   html.has-space body .ui-toast-host { right: auto; left: max(24px, env(safe-area-inset-left, 0px)); }
 }
 @media (max-width: 699.98px) {
@@ -762,9 +762,12 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 @media (max-width: 1099.98px) {
   html.has-space body .ui-toast-host { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); justify-content: flex-end; }
 }
-/* Too little page beside the panel to hold one: inside the panel, where its pane ends above it. */
+/* Too little page beside the panel to hold one: inside the panel, just above its foot, where its pane ends above it. */
 @media (min-width: 700px) and (max-width: 1099.98px) {
-  html.has-space body .ui-toast-host { left: auto; right: calc(max(12px, env(safe-area-inset-right, 0px)) + 20px); }
+  html.has-space body .ui-toast-host { right: calc(max(12px, env(safe-area-inset-right, 0px)) + 20px); bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 84px); }
+}
+@media (min-width: 700px) and (max-width: 1099.98px) and (max-height: 500px) {
+  html.has-space body .ui-toast-host { bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 74px); }
 }
 @media (max-width: 699.98px) {
   html.has-space body .ui-toast-host { bottom: calc(env(safe-area-inset-bottom, 0px) + 78px); }
