@@ -517,6 +517,30 @@ def test_a_scheduled_scan_ends_as_it_went(db_path, monkeypatch, summary, ended):
     assert tuple(conn.execute("SELECT status, error FROM scan_runs").fetchone()) == ended
 
 
+def test_the_scheduled_eviction_pass_takes_its_turn_after_a_sync_due_at_the_same_moment(
+    db_path, monkeypatch
+):
+    import threading
+
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.db import init_db
+    from mediaman.services.eviction import run
+
+    conn = init_db(str(db_path))
+    monkeypatch.setattr("mediaman.db.get_db", lambda: conn)
+    passes: list[bool] = []
+    monkeypatch.setattr(run, "_one_pass", lambda *a, **k: passes.append(True))
+    # The library sync has the lock when the pass comes, and lets go shortly after.
+    run.PASS_LOCK.acquire()
+    threading.Timer(0.05, run.PASS_LOCK.release).start()
+
+    scan_jobs._run_eviction_job("k")
+
+    assert passes == [True]
+    assert not run.PASS_LOCK.locked()
+    assert 0 < scan_jobs._EVICTION_WAITS_SECONDS < 60
+
+
 class TestJobFailureReleasesWriteLock:
     @pytest.mark.parametrize("job_name", ["_run_library_sync_job", "_run_scheduled_scan"])
     def test_failed_job_leaves_no_open_write_transaction(self, db_path, monkeypatch, job_name):
