@@ -21,6 +21,7 @@ from mediaman.scanner.repository.audit import (
 )
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
+from mediaman.services.eviction.playing import own_playing_keys
 from mediaman.services.plex_link import sync
 from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
 from mediaman.web.history_text import (
@@ -532,10 +533,11 @@ def _items(
         else []
     )
     facts = _eviction_facts(conn, entries, viewer.username, disks)
+    playing = own_playing_keys() if any(isinstance(e, repo.Play) for e in entries) else set()
     items = []
     for entry in entries:
         if isinstance(entry, repo.Play):
-            item, who = play_item(entry), whose[entry.ref]
+            item, who = play_item(entry, playing), whose[entry.ref]
         else:
             fact = facts.get(entry.id)
             kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mediaman.services.eviction.disks import LibraryDisk
@@ -401,6 +403,18 @@ def test_an_admin_having_a_disk_checked_again_is_an_eviction_event_of_that_disk(
     assert not {"Title", "Details"} & set(fields)
 
 
+def test_a_disk_mediaman_can_read_again_says_eviction_goes_on_there(client, conn):
+    insert_audit_log(
+        conn, media_item_id="_disk:/media/tv", action="eviction_resumed", detail="trusted"
+    )
+
+    [item] = _items(client, "action=evictions")
+
+    assert item["who"]["name"] != "admin"
+    assert "read again" in item["summary"]
+    assert "read again" in _fields(item)["Event"]
+
+
 def _view(conn, action, media_item_id, detail, *, raw=None, gb=11):
     audit_id = insert_audit_log(
         conn,
@@ -592,3 +606,19 @@ def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
 
     assert stopped["summary"] == "Free space did not rise after Dockside · Season 2 was evicted"
     assert _fields(stopped)["Why"] == stopped["summary"]
+
+
+@pytest.fixture
+def new_york(monkeypatch):
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_day_is_said_in_the_server_s_time_zone(new_york):
+    # 02:00 UTC on 2 June is still 1 June in New York.
+    facts = eviction_facts(EvictedFacts(last_watched="2026-06-02T02:00:00+00:00"), "")
+
+    assert facts.last_watched == "1 Jun 2026"

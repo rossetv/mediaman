@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.core.audit import log_audit, security_event
 from mediaman.scanner.repository.audit import AuditRow
+from mediaman.services.eviction import playing
 from mediaman.web.repository.history import (
     GROUPS,
     SYSTEM,
@@ -32,10 +33,19 @@ from mediaman.web.repository.history import (
 )
 from mediaman.web.routes._history_view import own_item, play_item
 from mediaman.web.routes.history import ACTION_BADGE_CLASS, SECURITY_EVENT_LABELS, _build_item
+from mediaman.web.routes.history import router as history_router
 from tests.helpers.factories import insert_audit_log, insert_media_item
 
 NOON = datetime(2026, 3, 1, 12, tzinfo=UTC)
 CREATED = (NOON - timedelta(days=30)).isoformat()
+
+
+class _Streams:
+    def __init__(self, *keys: str) -> None:
+        self._keys = frozenset(keys)
+
+    def playing_keys(self) -> frozenset[str]:
+        return self._keys
 
 
 def _at(minutes: float) -> str:
@@ -449,6 +459,32 @@ def test_a_film_played_here_and_told_by_plex_is_one_finished_line(db):
     (play,) = _read(db, "ana", Filters(action="plays")).entries
     assert play.finished
     assert len(play.parts) == 1
+
+
+def test_a_film_still_playing_here_is_not_said_to_have_stopped(db):
+    insert_media_item(db, id="mv", title="Dune")
+    _progress(db, "ana", "mv", 0, pos=1200)
+    (play,) = _read(db, "ana", Filters(action="plays")).entries
+
+    item = play_item(play, playing=frozenset({"mv"}))
+
+    assert "stopped" not in item["summary"]
+    assert "Stopped" not in [f["label"] for f in item["fields"]]
+    assert "stopped" in play_item(play)["summary"]
+
+
+def test_history_does_not_say_a_film_playing_on_mediaman_s_own_player_has_stopped(
+    db, app_factory, authed_client, monkeypatch
+):
+    insert_media_item(db, id="mv", title="Dune")
+    _progress(db, "ana", "mv", 0, pos=1200)
+    db.commit()
+    client = authed_client(app_factory(history_router, conn=db), db)
+    monkeypatch.setattr(playing, "_own_streams", lambda: _Streams("mv"))
+
+    (item,) = client.get("/api/history?action=plays").json()["items"]
+
+    assert "stopped" not in item["summary"]
 
 
 def test_a_film_left_half_way_says_how_far_and_how_long(db):
