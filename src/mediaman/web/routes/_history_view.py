@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -82,12 +82,13 @@ class EvictionFacts:
 
 
 def _day(moment: str, with_year: bool = True) -> str:
-    """The day of *moment* in UTC, as "9 December" or "9 Dec 2026"; empty when it is no moment."""
+    """The day of *moment* in the server's time zone, as "9 December" or "9 Dec 2026"; empty
+    when it is no moment."""
     try:
         at = datetime.fromisoformat(moment)
     except ValueError:
         return ""
-    at = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+    at = (at.replace(tzinfo=UTC) if at.tzinfo is None else at).astimezone()
     return f"{at.day} {at:%b %Y}" if with_year else f"{at.day} {at:%B}"
 
 
@@ -305,6 +306,8 @@ def _eviction_summary(
     if action == "deletions_called_off":
         return "Titles are now evicted only when a disk needs the room"
     if action == "eviction_resumed":
+        if detail == "trusted":
+            return "The disk can be read again, so eviction goes on there"
         return "Eviction goes on there from the next pass"
     if action == "eviction_stopped":
         return {
@@ -349,6 +352,8 @@ def _event_words(action: str, detail: str, action_label: str) -> str:
     if action in EVICTED_ACTIONS:
         lead = "Evicted" if action == "evicted" else "Would be evicted"
         return f"{lead} to make room" if detail.startswith("for:") else f"{lead} to keep space free"
+    if action == "eviction_resumed" and detail == "trusted":
+        return "Disk can be read again"
     return _EVENT_WORDS.get(action) or action_label[:1].upper() + action_label[1:]
 
 
@@ -716,8 +721,9 @@ def _duration(seconds: float) -> str:
     return " ".join(p for p in (f"{hours} h" if hours else "", f"{rest} min" if rest else "") if p)
 
 
-def play_item(play: Play) -> dict[str, object]:
-    """A sitting in the shape of an event's item."""
+def play_item(play: Play, playing: Collection[str] = frozenset()) -> dict[str, object]:
+    """A sitting in the shape of an event's item; one whose last film or episode is among the
+    rating keys *playing* has not stopped."""
     title = scrub_control(play.title)
     label = "finished" if play.finished else "started"
     parts = play.parts if play.media_type == "tv" else ()
@@ -749,10 +755,9 @@ def play_item(play: Play) -> dict[str, object]:
     if len(parts) == 1:
         summary = _part_label(parts[0])
     shown = f"{title} ({play.year})" if play.year else title
-    fields = [
-        _field("who", "Who", play.username),
-        _time_field(play.created_at, "Finished" if play.finished else "Stopped"),
-    ]
+    running = not play.finished and last is not None and last.rating_key in playing
+    moment = "Finished" if play.finished else "Playing" if running else "Stopped"
+    fields = [_field("who", "Who", play.username), _time_field(play.created_at, moment)]
     if play.started_at != play.created_at:
         fields.append(
             _time_field(play.started_at, "First episode ended", "first")
@@ -770,7 +775,7 @@ def play_item(play: Play) -> dict[str, object]:
         fields.append(_field("progress", "Progress", str(progress["text"])))
     if runtime:
         fields.append(_field("runtime", "Runtime", _duration(runtime)))
-    stopped_at = f"stopped at {progress['text']}" if progress else ""
+    stopped_at = f"stopped at {progress['text']}" if progress and not running else ""
     return {
         "id": play.ref,
         "media_item_id": "",
