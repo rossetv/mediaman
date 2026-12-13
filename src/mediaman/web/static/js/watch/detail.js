@@ -1118,8 +1118,9 @@
 
   function mountThumbs(main) {
     var ratings = window.MM.ratings;
-    if (!ratings || ratings.canRate(cur.ref) === false) return;
-    thumbs = ratings.mount(cur.ref);
+    var ref = cur.rateRef || cur.ref;
+    if (!ratings || ratings.canRate(ref) === false) return;
+    thumbs = ratings.mount(ref);
     toArray(thumbs.node.querySelectorAll('button')).forEach(function (b, i) {
       b.setAttribute('data-ttl-act', 'rate-' + ratings.LEVELS[i].level);
     });
@@ -1311,6 +1312,8 @@
         if (libraryRefOf(data.library_ref)) c.justAdded = true;
         else c.outOfLibrary = true;
         if (hashRef() === c.ref) readdress(data.library_ref);
+        // Rated still by its TMDB ref, which can always be rated: the library's may have no TMDB match yet.
+        if (/^tmdb-/.test(c.ref)) c.rateRef = c.ref;
         c.ref = data.library_ref;
         refresh();
         return;
@@ -1847,6 +1850,8 @@
     // Drawn again where it stands: what is still true stays in view, and the facts shown stay till they are read anew.
     var view = !fresh && !old && drawnFor === cur && body.firstElementChild ? viewNow() : null;
     var facts = view && cur.facts ? body.querySelector('.ttl-facts') : null;
+    var factsWere = view ? body.querySelector('.ttl-facts') : null;
+    var factsEased = factsWere && easedFor(factsWere);
     emptyBody();
     var lead = el('div', 'ttl__lead');
     var main = el('div', 'ttl__main');
@@ -1896,9 +1901,14 @@
     if (d.cast && d.cast.length) body.appendChild(cast.section(d.cast));
     if (facts) {
       body.querySelector('.ttl__lead').appendChild(facts);
+      easeOn(facts, factsEased);
       root.classList.add('ttl--admin');
-    } else if (hasFacts(cur)) renderFacts(false);
-    else root.classList.remove('ttl--admin');
+    } else if (hasFacts(cur)) {
+      renderFacts(false);
+      // New to a page drawn again where it stands, it eases in as the other parts that are new do.
+      if (view && !factsWere && !core.reduceMotion()) core.fadeIn(body.querySelector('.ttl-facts'));
+      else easeOn(body.querySelector('.ttl-facts'), factsEased);
+    } else root.classList.remove('ttl--admin');
     startSeasonLine(lineAt);
     var season = body.querySelector('.ttl__season');
     if (season) fitTexts(season);
@@ -1935,39 +1945,75 @@
     });
   }
 
-  /* The glides of nodes drawn again, each as far as it has still to go: what a glide has shown is in its box already,
-     and one not shown yet (it comes with the next frame) is not. */
+  /* The glides of nodes drawn again. A browser draws a glide's start as soon as it is asked for, before its first
+     frame, so what a glide has still to go is in the node's box already. */
   var glides = new WeakMap();
 
-  function glidePart(n, shown) {
+  /* How far *n* stands off its place by a glide of its own; one that leaves and arrives is off till it has left. */
+  function glidePart(n) {
     var g = glides.get(n);
     if (!g || !g.anim.effect || g.anim.playState === 'finished') return { x: 0, y: 0 };
-    if (g.anim.pending && shown) return { x: 0, y: 0 };
-    var p = g.anim.pending ? 0 : g.anim.effect.getComputedTiming().progress || 0;
-    return { x: g.dx * (1 - p), y: g.dy * (1 - p) };
+    var p = g.anim.effect.getComputedTiming().progress || 0;
+    var off = g.leave ? (p < g.leave ? 1 : 0) : 1 - p;
+    return { x: g.dx * off, y: g.dy * off };
   }
 
-  /* Where *n* stands, glide aside (*seen*: as it is seen, which counts the glide's start), as top, left and bottom. */
+  /* Where *n* stands (*seen*: as it is seen, glide and all), as top, left and bottom. */
   function placeOf(n, seen) {
     var r = n.getBoundingClientRect();
-    var off = glidePart(n, true);
-    var all = seen ? glidePart(n, false) : { x: 0, y: 0 };
-    return { top: r.top - off.y + all.y, left: r.left - off.x + all.x, bottom: r.bottom - off.y + all.y };
+    var off = seen ? piecesOff(n) : glidePart(n);
+    return { top: r.top - off.y, left: r.left - off.x, bottom: r.bottom - off.y };
   }
 
-  /* *n* slides from where it was seen to where it stands, once, taking on what a glide of its own had to go. */
+  /* The seasons picker's pieces slide on their own as the line under the actions comes or goes (partsBelow), so
+     it is seen where they are: off its box by as much as its head is. One leaving is held where its box is, and
+     its pieces slide on in it. */
+  function piecesOff(n) {
+    var g = glides.get(n);
+    if (g && g.leave && g.anim.playState !== 'finished') return { x: 0, y: 0 };
+    var head = n.classList.contains('ttl__askseasons') && n.querySelector('.season-pick__head');
+    var m = head && /^matrix\(([^)]+)\)$/.exec(getComputedStyle(head).transform || '');
+    var v = m ? m[1].split(',').map(parseFloat) : null;
+    return v ? { x: -v[4], y: -v[5] } : { x: 0, y: 0 };
+  }
+
+  /* *n* slides from where it was seen to where it stands, once; one moved further than half the screen leaves and
+     arrives instead, and one leaving goes on leaving from where it is in that. */
   function glide(n, was) {
     if (!n.animate || core.reduceMotion()) return;
     var now = placeOf(n, false);
     var dx = was.left - now.left;
     var dy = was.top - now.top;
     var g = glides.get(n);
+    var leftAt = g && g.leave && g.anim.playState !== 'finished' ? g.anim.currentTime : null;
     if (g) g.anim.cancel();
     glides.delete(n);
-    if (!dx && !dy) return;
+    if (leftAt !== null || Math.abs(dy) > root.clientHeight / 2) {
+      leaveAndArrive(n, dx, dy, leftAt);
+      return true;
+    }
+    if (!dx && !dy) return false;
     var anim = n.animate([{ transform: 'translate(' + dx + 'px, ' + dy + 'px)' }, { transform: 'none' }],
       { duration: core.tokenMs('--dur', 200), easing: core.token('--ease-out', 'ease-out') });
     glides.set(n, { anim: anim, dx: dx, dy: dy });
+    return false;
+  }
+
+  function leaveMs() { return core.tokenMs('--dur-fast', 150); }
+
+  /* *n* fades out where it was seen, *dx* and *dy* off, then in where it stands; from *at* ms into that. */
+  function leaveAndArrive(n, dx, dy, at) {
+    var out = leaveMs();
+    var all = out + core.tokenMs('--dur', 200);
+    var there = 'translate(' + dx + 'px, ' + dy + 'px)';
+    var anim = n.animate([
+      { transform: there, opacity: 1 },
+      { transform: there, opacity: 0, offset: out / all },
+      { transform: 'none', opacity: 0, offset: out / all },
+      { transform: 'none', opacity: 1 }
+    ], { duration: all, easing: 'linear' });
+    if (at) anim.currentTime = at;
+    glides.set(n, { anim: anim, dx: dx, dy: dy, leave: out / all });
   }
 
   /* Where each part stands now, and the one the view is on. */
@@ -1996,14 +2042,23 @@
     if (core.reduceMotion()) return;
     var top = root.getBoundingClientRect().top;
     var bottom = top + root.clientHeight;
+    var left = false;
+    var coming = [];
     nodes.forEach(function (n, i) {
       var was = v.rects[keys[i]];
       var r = placeOf(n, false);
       var shown = r.bottom > top && r.top < bottom;
       if (!was) {
-        if (shown) core.fadeIn(n);
-      } else if (shown || (was.bottom > top && was.top < bottom)) glide(n, was);
+        if (shown) coming.push(n);
+      } else if (shown || (was.bottom > top && was.top < bottom)) left = glide(n, was) || left;
     });
+    coming.forEach(core.fadeIn);
+    if (!left) return;
+    // What is new comes once what has left its place is gone, not over it: the facts box too, if it is new.
+    var facts = body.querySelector('.ttl-facts');
+    var factsEased = facts ? easedFor(facts) : null;
+    if (factsEased !== null && factsEased <= 0) coming.push(facts);
+    coming.forEach(function (n) { n.style.animationDelay = leaveMs() + 'ms'; });
   }
 
   var RATINGS = ['imdb', 'rt', 'tmdb', 'metascore'];
@@ -4855,21 +4910,41 @@
       // What stands below glides to its place if the box is not as tall as it was.
       var below = followers(lead).filter(function (n) { return n.getClientRects().length; });
       var was = below.map(function (n) { return placeOf(n, true); });
+      var eased = easedFor(old);
       old.replaceWith(aside);
       below.forEach(function (n, i) { glide(n, was[i]); });
+      easeOn(aside, eased);
     } else lead.appendChild(aside);
     root.classList.add('ttl--admin');
     if (fresh) {
-      var was = {};
-      if (old) toArray(old.querySelectorAll('dt')).forEach(function (dt) { was[dt.textContent] = dt.nextElementSibling.textContent; });
-      // What reads the same as it did stays as it is; the rest eases in.
-      (old ? toArray(aside.querySelectorAll('dd, .ttl-facts__foot')).filter(function (n) {
-        return n.tagName !== 'DD' || was[n.previousElementSibling.textContent] !== n.textContent;
-      }) : [aside]).forEach(function (n) { n.classList.add('is-swapping-in'); });
+      var had = {};
+      if (old) toArray(old.querySelectorAll('dt')).forEach(function (dt) { had[dt.textContent] = true; });
+      // A value that was shown reads its new words at once, as one that eased in would be blank at first; a row
+      // that was not there comes in whole, its label with it.
+      var coming = old ? toArray(dl.querySelectorAll('dt')).filter(function (dt) { return !had[dt.textContent]; })
+        .reduce(function (all, dt) { return all.concat([dt, dt.nextElementSibling]); }, []) : [aside];
+      if (old && foot && !old.querySelector('.ttl-facts__foot')) coming.push(foot);
+      coming.forEach(function (n) { n.classList.add('is-swapping-in'); });
     }
     if (key === 'facts-retry' && !cur.factsError) key = 'admin-keep';
     restoreFocus(key);
     handOnDialogs();
+  }
+
+  /* How far into easing in the facts box *box* on the page is, in ms, below 0 while it waits to; null when it is
+     not easing in. */
+  function easedFor(box) {
+    var easing = box.classList.contains('fade-in') && box.getAnimations ? box.getAnimations().filter(function (a) {
+      return a.playState === 'running';
+    })[0] : null;
+    return easing ? (easing.currentTime || 0) - (easing.effect ? easing.effect.getTiming().delay : 0) : null;
+  }
+
+  /* The facts box *box*, drawn in place of one *eased* ms into easing in, goes on from there, not from nothing. */
+  function easeOn(box, eased) {
+    if (eased === null || eased === undefined) return;
+    box.style.animationDelay = -eased + 'ms';
+    box.classList.add('fade-in');
   }
 
   /* What an admin sees in place of the facts, or under ones that may be old. */

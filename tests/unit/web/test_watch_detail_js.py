@@ -2539,17 +2539,33 @@ def test_of_facts_asked_twice_in_a_row_the_last_answer_is_drawn_whichever_lands_
     assert _evicted("factsOutOfOrder") == {"asked": 2, "size": "48.0 GB"}
 
 
-def test_facts_read_again_ease_in_only_the_rows_that_read_otherwise() -> None:
+def test_facts_read_again_show_a_changed_value_at_once_and_bring_a_new_row_in_whole() -> None:
+    # [value, label eases in, value eases in]: a value that eases in is blank at its start.
     assert _evicted("factsEaseWhatChanged") == {
-        "Size on disk": False,
-        "Added": False,
-        "Last watched": False,
-        "Keep": True,
+        "Size on disk": ["48.0 GB", False, False],
+        "Added": ["—", False, False],
+        "Last watched": ["Never", False, False],
+        "Cleanup": ["Reclaimable", True, True],
+        "Keep": ["Kept", False, False],
     }
 
 
 def test_the_facts_shown_stay_the_same_box_while_the_title_is_drawn_again() -> None:
     assert _evicted("factsStayWhileTheTitleIsDrawnAgain") == {"same": True, "rows": "14.2 GB"}
+
+
+def test_the_thumbs_stay_and_rate_by_tmdb_ref_once_listed_under_a_library_ref() -> None:
+    assert _evicted("thumbsStayAcrossTheRef") == {
+        "shown": True,
+        "rated": ["/api/watch/ratings/tmdb-movie-6001"],
+    }
+
+
+def test_a_part_moving_over_half_the_screen_fades_out_and_in_where_a_short_move_glides() -> None:
+    assert _evicted("longMovesLeaveAndArrive") == {
+        "short": {"from": ["translate(0px, -200px)", None], "faded": False, "to": ["none", None]},
+        "long": {"from": ["translate(0px, -1400px)", 1], "faded": True, "to": ["none", 1]},
+    }
 
 
 def test_a_film_back_before_the_scan_says_where_its_place_is_kept() -> None:
