@@ -1,0 +1,170 @@
+"""The page of an evicted title as its copy comes back, in Chromium and WebKit, sampled at every
+frame the browser draws from the download queued to Ready and two seconds on: no fact goes blank,
+nothing glides further than half the screen, the thumbs stay; under reduced motion nothing moves."""
+
+from __future__ import annotations
+
+import itertools
+import re
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = pytest.mark.e2e
+
+# Each test has a title of its own, so that none is brought back twice in one app.
+FILM = ("tmdb-movie-6006", "Tallow Hill", None)
+SHOW = ("tmdb-tv-17503", "Cobblestone Kings", None)
+RATED_SHOW = ("tmdb-tv-17509", "Northern Line", [1, 2])
+STILL_SHOW = ("tmdb-tv-17513", "Low Tide Radio", [1, 2, 3])
+
+# Every frame: the thumbs, each fact as [label, value, label's opacity, value's opacity], and each
+# part of the page's body as [name, top as seen, opacity, transform]. A part is seen where its
+# first piece is, as its pieces may slide on their own.
+_RECORD = """() => {
+  const frames = window.__frames = [];
+  const ttl = document.querySelector('.ttl');
+  const op = (n) => +getComputedStyle(n).opacity;
+  const top = (n) => ([...n.children].find((c) => c.getClientRects().length) || n)
+    .getBoundingClientRect().top;
+  (function frame() {
+    const rate = ttl.querySelector('.rate');
+    const body = ttl.querySelector('.ttl__body');
+    frames.push({
+      t: performance.now(),
+      h: ttl.clientHeight,
+      ready: !!ttl.querySelector('[data-ttl-act="primary"]')
+        && /^(Ready|Play)/.test(ttl.querySelector('[data-ttl-act="primary"]').textContent.trim()),
+      rate: !rate ? 'none' : rate.hidden || !rate.getClientRects().length ? 'hidden' : 'shown',
+      facts: [...ttl.querySelectorAll('.ttl-facts dt')].map((dt) =>
+        [dt.textContent, dt.nextElementSibling.textContent, op(dt), op(dt.nextElementSibling)]),
+      parts: body ? [...body.children].map((n) => [n.className.split(' ')[0],
+        top(n), op(n), getComputedStyle(n).transform]) : [],
+    });
+    requestAnimationFrame(frame);
+  })();
+}"""
+_TWO_SECONDS_ON = """() => {
+  const f = window.__frames, at = f.findIndex((x) => x.ready);
+  return at >= 0 && f[f.length - 1].t - f[at].t > 2000;
+}"""
+
+
+def _to_ready(
+    browser: Any,
+    app: WatchApp,
+    title: tuple[str, str, list[int] | None],
+    *,
+    reduced: bool = False,
+    asked_late: bool = False,
+) -> list[dict[str, Any]]:
+    """Every frame of *title*'s page from its Download pressed to Ready and two seconds on, in
+    a page at 1280 wide. *asked_late*: the home page's own rows learn of the title only after that."""
+    ref, name, seasons = title
+    context = capture.new_context(
+        browser, app.url, token=app.token("amy"), reduced=reduced, clock=False
+    )
+    page = context.new_page()
+    page.goto(f"{app.url}/watch#title={ref}")
+    page.wait_for_selector('.ttl [data-ttl-act="primary"]')
+    capture.settle(page)
+    # Ready only once the download asked for is the server's.
+    with page.expect_response(lambda r: r.request.method == "POST" and "download" in r.url):
+        page.click('.ttl [data-ttl-act="primary"]')
+    page.wait_for_function(
+        "() => /Queued/.test(document.querySelector('.ttl [data-ttl-act=\"primary\"]').textContent)"
+    )
+    app.download(name, "queued", seasons=seasons)
+    if asked_late:
+        page.route(
+            "**/api/watch/asked*", lambda route: (page.wait_for_timeout(8000), route.continue_())
+        )
+    page.evaluate(_RECORD)
+    app.download(name, "ready", seasons=seasons)
+    page.wait_for_function(_TWO_SECONDS_ON, timeout=20000)
+    frames: list[dict[str, Any]] = page.evaluate("() => window.__frames")
+    page.unroute_all(behavior="ignoreErrors")
+    context.close()
+    return frames
+
+
+def _shift(transform: str) -> float:
+    m = re.fullmatch(r"matrix\(([^)]+)\)", transform)
+    return float(m.group(1).split(",")[5]) if m else 0.0
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_a_fact_shown_at_ready_reads_its_new_value_with_no_blank_frame(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    frames = _to_ready(browser, watch_state, FILM)
+    blank = []
+    arriving_split = []
+    for was, now in itertools.pairwise(frames):
+        shown = {label: value for label, value, _, value_op in was["facts"] if value_op >= 0.99}
+        rows = {label for label, *_ in was["facts"]}
+        for label, value, label_op, value_op in now["facts"]:
+            if label in shown and value_op < 0.99:
+                blank.append((label, shown[label], value, value_op))
+            if label not in rows and abs(label_op - value_op) > 0.02:
+                arriving_split.append((label, label_op, value_op))
+    changed = {
+        label
+        for was, now in itertools.pairwise(frames)
+        for label, value, *_ in now["facts"]
+        if any(label == old and value != old_value for old, old_value, *_ in was["facts"])
+    }
+    assert changed, "no fact changed at Ready"
+    assert blank == []
+    assert arriving_split == []
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_a_part_moved_over_half_the_screen_at_ready_leaves_and_arrives_and_does_not_glide(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    frames = _to_ready(browser, watch_state, SHOW)
+    glided, jumped, left = [], [], set()
+    for was, now in itertools.pairwise(frames):
+        before = {name: (top, transform) for name, top, _, transform in was["parts"]}
+        for name, top, opacity, transform in now["parts"]:
+            if name not in before or abs(_shift(transform)) <= now["h"] / 2:
+                continue
+            seen_top, seen_transform = before[name]
+            # It leaves from where it stands, which a slide of the line above may have moved on
+            # by a line's height since the last frame drawn.
+            if abs(_shift(seen_transform)) <= now["h"] / 2 and abs(top - seen_top) > 48:
+                jumped.append((name, seen_top, top))
+            elif abs(top - seen_top) > 2 and opacity > 0.05:
+                glided.append((name, seen_top, top, opacity))
+            if opacity < 0.99:
+                left.add(name)
+    assert glided == []
+    assert jumped == []
+    assert "ttl__askseasons" in left
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_the_thumbs_stay_on_screen_through_ready(browser: Any, watch_state: WatchApp) -> None:
+    frames = _to_ready(browser, watch_state, RATED_SHOW, asked_late=True)
+    assert frames[0]["rate"] == "shown"
+    assert {f["rate"] for f in frames} == {"shown"}
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_under_reduced_motion_ready_changes_the_page_with_nothing_moving_or_fading(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    frames = _to_ready(browser, watch_state, STILL_SHOW, reduced=True)
+    moving = [
+        (name, opacity, transform)
+        for f in frames
+        for name, _, opacity, transform in f["parts"]
+        if opacity < 0.999 or transform not in ("none", "")
+    ]
+    fading = [row for f in frames for row in f["facts"] if min(row[2], row[3]) < 0.999]
+    assert any(f["ready"] for f in frames)
+    assert moving == [] and fading == []

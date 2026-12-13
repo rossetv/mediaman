@@ -215,6 +215,69 @@ const scenarios = {
     return { eased: !!pressed && pressed.classList.contains('fade-in'), kept: kept === pressed, said: p.text('[data-ttl-part="under"]') };
   },
 
+  // Back in the library under a ref the server cannot rate: the thumbs on show stay, and rate the title by its TMDB ref.
+  async thumbsStayAcrossTheRef() {
+    const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',
+      play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+    let reply = film('evicted', null);
+    const p = load({ clock: true, thumbs: true, routes: {
+      '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+      '/api/watch/title/movie-120': home,
+      '/api/watch/ratings?refs=tmdb-movie-6001': () => Promise.resolve({ ok: true, ratings: { 'tmdb-movie-6001': { level: null, rateable: true } } }),
+      '/api/watch/ratings?refs=movie-120': () => Promise.resolve({ ok: true, ratings: { 'movie-120': { level: null, rateable: false } } }) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
+    p.tick();
+    await settle();
+    p.tick();
+    await settle();
+    const rate = p.q('.rate');
+    const shown = !!rate && !rate.hidden;
+    if (shown) click(p.doc, p.q('[data-ttl-act="rate-1"]'));
+    return { shown, rated: p.posts.filter((x) => /\/ratings\//.test(x.url)).map((x) => x.url) };
+  },
+
+  // The page drawn again as it lands: a part that moves a little glides to its place; one that moves over
+  // half the screen fades out where it was and in where it lands.
+  async longMovesLeaveAndArrive() {
+    const result = {};
+    for (const [name, to] of [['short', 300], ['long', 1500]]) {
+      const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',
+        play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+      let reply = film('evicted', null);
+      const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+        '/api/watch/title/movie-120': home } });
+      const proto = p.doc.createElement('p').constructor.prototype;
+      const olds = new Set();
+      const frames = [];
+      proto.getBoundingClientRect = function () {
+        const top = this.classList.contains('ttl__castsec') ? (olds.has(this) ? 100 : to) : 0;
+        return { top, bottom: top + 20, left: 0, right: 20, width: 20, height: 20 };
+      };
+      proto.animate = function (keyframes) {
+        if (this.classList.contains('ttl__castsec')) frames.push(keyframes.map((k) => [k.transform, k.opacity === undefined ? null : k.opacity]));
+        return { cancel() {}, pending: true, playState: 'running', effect: { getComputedTiming: () => ({ progress: 0 }) } };
+      };
+      p.run();
+      p.ttl().clientHeight = 800;
+      p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+      await settle();
+      click(p.doc, p.q('[data-ttl-act="primary"]'));
+      await settle();
+      p.ttl().querySelectorAll('.ttl__castsec').forEach((n) => olds.add(n));
+      reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
+      p.tick();
+      await settle();
+      const kept = frames[0] || [];
+      result[name] = { from: kept[0] || null, faded: kept.some((k) => k[1] === 0), to: kept[kept.length - 1] || null };
+    }
+    return result;
+  },
+
   // A show in the library with Seasons 2 and 3 evicted: ticked, and brought back from the picker.
   async seasonsBack() {
     const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
@@ -413,12 +476,13 @@ const scenarios = {
     return { asked: count, size: p.q('.ttl-facts__list dd').textContent };
   },
 
-  // The facts read again: only the rows that read otherwise ease in; the rest stand as they were.
+  // The facts read again: a value that changed reads its new words at once, and a row that was not there comes in whole.
   async factsEaseWhatChanged() {
     const bare = Object.assign(film('evicted', null), { tagline: null, cast: [], genres: [] });
     let kept = null;
-    const facts = () => ({ size: '14.2 GB', size_bytes: 1, added: null, last_watched: null, last_watched_by_you: false, deletion: null, deletions: [],
-      keep: kept, cleanup: null, evicted: null, actions: { keep_wrapper: null, delete: null } });
+    let cleanup = null;
+    const facts = () => ({ size: kept ? '48.0 GB' : '14.2 GB', size_bytes: 1, added: null, last_watched: null, last_watched_by_you: false, deletion: null, deletions: [],
+      keep: kept, cleanup, evicted: null, actions: { keep_wrapper: null, delete: null } });
     const p = load({ admin: true, adminApi: {}, clock: true, routes: {
       '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(bare))),
       '/api/watch/admin/title/tmdb-movie-6001': () => Promise.resolve(facts()) } });
@@ -426,10 +490,13 @@ const scenarios = {
     p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
     await settle();
     kept = { state: 'kept', label: 'Kept' };
+    cleanup = { label: 'Reclaimable', sub: '' };
     p.tick();
     await settle();
     const rows = {};
-    p.ttl().querySelectorAll('.ttl-facts__list dd').forEach((dd) => { rows[dd.previousElementSibling.textContent] = dd.classList.contains('is-swapping-in'); });
+    p.ttl().querySelectorAll('.ttl-facts__list dd').forEach((dd) => {
+      rows[dd.previousElementSibling.textContent] = [dd.textContent, dd.previousElementSibling.classList.contains('is-swapping-in'), dd.classList.contains('is-swapping-in')];
+    });
     return rows;
   },
 
