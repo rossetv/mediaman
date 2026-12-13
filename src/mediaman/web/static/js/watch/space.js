@@ -1946,6 +1946,45 @@
     document.dispatchEvent(new CustomEvent('mm:watch-admin', { detail: { phase: phase, action: 'delete', id: String(id) }, bubbles: true }));
   }
 
+  var DELETE_PASSWORD = {
+    title: 'Confirm it’s you',
+    descText: 'Enter your mediaman password to go on deleting.',
+    confirmLabel: 'Confirm & delete',
+    confirmVariant: 'danger'
+  };
+
+  /* The password prompt or the second yes was turned down: nothing was deleted, and nothing is wrong. */
+  function backedOut(err) {
+    return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
+  }
+
+  /* One request deletes the title: the first of its seasons by the address, the rest in the body, so
+     a show counts once against the day's limits. A few deletes in a day ask for the password again,
+     and a title that plays now is deleted only after a second yes. */
+  function postDelete(ids) {
+    var url = '/api/media/' + encodeURIComponent(ids[0]) + '/delete';
+    var more = ids.slice(1).map(String);
+    function send(playing) {
+      var body = {};
+      if (more.length) body.seasons = more;
+      if (playing) body.even_if_playing = true;
+      var go = function () { return MM.api.post(url, more.length || playing ? body : undefined); };
+      return MM.reauth ? MM.reauth.run(go, DELETE_PASSWORD) : go();
+    }
+    return send(false).catch(function (err) {
+      if (!err || err.error !== 'playing') throw err;
+      return window.UIFeedback.confirm({
+        title: 'Playing now',
+        body: MM.api.messageOf(err, 'It is playing now. Delete it anyway?'),
+        confirmLabel: 'Delete anyway',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok) throw new MM.api.APIError('delete_declined', 'Declined', 0);
+        return send(true);
+      });
+    });
+  }
+
   /* An admin deletes a title from the list, after a yes: a show goes with all its seasons. Its row
      waits dimmed while it goes, then closes up; the figures follow. */
   function askDelete(k, item, slot) {
@@ -1963,21 +2002,9 @@
       var list = slot.parentNode;
       var to = slot.nextElementSibling || slot.previousElementSibling;
       var ids = item.media_ids.slice();
-      var done = [];
-      function next() {
-        if (!ids.length) return Promise.resolve();
-        var id = ids.shift();
-        adminSays('busy', id);
-        return MM.api.post('/api/media/' + encodeURIComponent(id) + '/delete').then(function () {
-          done.push(id);
-          adminSays('done', id);
-          return next();
-        }, function (err) {
-          adminSays('failed', id);
-          throw err;
-        });
-      }
-      next().then(function () {
+      ids.forEach(function (id) { adminSays('busy', id); });
+      postDelete(ids).then(function () {
+        ids.forEach(function (id) { adminSays('done', id); });
         forget(k, keyOf(item));
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
         if (slot.isConnected && !slot.__going) slotLeaves(slot);
@@ -1988,9 +2015,16 @@
         if (layer && drill === k) patchHeavy(layer, k);
         core.toast('Deleted ' + item.title + '.', { variant: 'success' });
       }, function (err) {
+        // The seasons the server deleted before it stopped are not to be asked again.
+        var gone = (err && err.data && err.data.deleted) || [];
+        ids.forEach(function (id) { adminSays(gone.indexOf(String(id)) >= 0 ? 'done' : 'failed', id); });
         slot.classList.remove('is-deleting');
         slot.removeAttribute('aria-busy');
-        if (done.length) forget(k, keyOf(item));
+        if (gone.length) forget(k, keyOf(item));
+        if (backedOut(err)) {
+          if (del && del.isConnected) del.focus({ preventScroll: true });
+          return;
+        }
         core.toast('Couldn’t delete ' + item.title + '. ' + MM.api.messageOf(err, 'Try again.'), { variant: 'error' });
         refreshQuietly();
       });
@@ -2312,7 +2346,7 @@
     var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes);
     (swap ? roll : say)(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
-      : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' more is held' : ' more is stopped')
+      : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
       : 'evicted if needed');
     st.free.box.classList.toggle('is-none', !!k);
     setStat(st.free, k ? null : s.free_bytes, swap);
