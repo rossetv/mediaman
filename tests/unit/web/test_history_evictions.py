@@ -158,11 +158,19 @@ def test_reaching_the_limit_says_what_waits(client, conn):
 @pytest.fixture
 def shared_disk(monkeypatch):
     """One disk holding /media/tv and /media/anime, keyed by the first of them."""
-    disk = LibraryDisk("/media/anime", ("1", "2"), ("/media/anime", "/media/tv"), 4000, 900, True)
+    disk = LibraryDisk(
+        "/media/anime",
+        ("1", "2"),
+        ("/media/anime", "/media/tv"),
+        4000,
+        900,
+        True,
+        label="TV & Anime",
+    )
     monkeypatch.setattr("mediaman.web.routes.history.library_disks", lambda conn: [disk])
 
 
-def test_a_disk_of_two_folders_is_named_by_their_parent_not_by_its_key(client, conn, shared_disk):
+def test_a_disk_is_named_by_what_it_holds_not_by_its_key(client, conn, shared_disk):
     insert_audit_log(
         conn,
         media_item_id="_disk:/media/anime",
@@ -173,8 +181,8 @@ def test_a_disk_of_two_folders_is_named_by_their_parent_not_by_its_key(client, c
 
     limit, evicted = sorted(_items(client), key=lambda i: i["action"] != "eviction_limit")
 
-    assert limit["line_title"] == "/media"
-    assert _fields(evicted)["Kept free"].endswith("on /media")
+    assert limit["line_title"] == "TV & Anime"
+    assert _fields(evicted)["Kept free"].endswith("on TV & Anime")
     assert "/media/anime" not in str(_items(client))
 
 
@@ -290,11 +298,11 @@ def test_an_eviction_says_where_it_was_watched_last_and_whether_it_can_come_back
 
     [item] = _items(client)
 
-    assert item["summary"] == f"To make room for Brightwater · 11 GB freed on {folder}"
+    assert item["summary"] == "To make room for Brightwater · 11 GB freed on tv"
     fields = _fields(item)
     assert fields["Last watched by anyone"] == "3 Dec 2024"
     assert fields["Can be downloaded again"] == "Yes: a copy was found on 10 Dec"
-    assert fields["Room was for"] == f"Brightwater on {folder}"
+    assert fields["Room was for"] == "Brightwater on tv"
     assert fields["Freed"] == "11 GB"
 
 
