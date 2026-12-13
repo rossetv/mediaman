@@ -77,6 +77,7 @@ from mediaman.web.repository.watch_progress import (
     WatchProgress,
     get_progress,
     kept_place,
+    kept_place_by_tmdb_id,
     show_progress,
 )
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -795,6 +796,10 @@ def _movie_title(
                 "progress_pct": None,
                 "minutes_left": None,
             }
+            # Back from an eviction before the scan gives their place back.
+            if progress is None and movie.tmdb_id:
+                place = kept_place_by_tmdb_id(conn, username, movie.tmdb_id)
+                out["kept_place"] = None if place is None else int(place)
     if client is not None and movie.tmdb_id:
         with contextlib.suppress(catalog.TmdbUnavailable):
             _apply_tmdb(out, request, conn, client, "movie", movie.tmdb_id)

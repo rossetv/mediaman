@@ -640,6 +640,17 @@ const scenarios = {
     out.errors = t.errors;
     return out;
   },
+  // Opened after it is back, before the scan gives the place back: the server says where it was left.
+  async freshKept() {
+    const t = await titled('movie-201', { ...back, play: { label: 'Play', href: '/watch/play/201' }, kept_place: 2460 });
+    const out = { look: t.look() };
+    t.answers.play = { ok: true, id: 1 };
+    t.hit('Resume');
+    await t.step(20);
+    out.plays = t.bodies('play');
+    out.errors = t.errors;
+    return out;
+  },
   async castUnderAButton() {
     const faces = [{ person_id: 7, name: 'Petra Lund', character: 'Juniper' }, { person_id: 8, name: 'Ansel Reed', character: 'The Stranger' }];
     const t = await titled('tmdb-movie-77', film('evicted', null, { cast: faces }));
@@ -859,6 +870,17 @@ def test_a_film_back_before_its_place_is_restored_still_resumes_where_it_was_lef
         {"rating_key": "201", "position_s": 2460, "confirm": False},
         {"rating_key": "201", "position_s": 0, "confirm": False},
     ]
+    assert out["errors"] == []
+
+
+def test_a_film_opened_back_before_its_place_is_restored_resumes_where_the_server_says(
+    evicted,
+) -> None:
+    out = evicted("freshKept")
+    assert (
+        out["look"]["buttons"][0].startswith("Resume") and out["look"]["buttons"][1] == "Start over"
+    )
+    assert out["plays"] == [{"rating_key": "201", "position_s": 2460, "confirm": False}]
     assert out["errors"] == []
 
 

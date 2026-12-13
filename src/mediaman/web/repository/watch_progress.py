@@ -382,6 +382,19 @@ def kept_place(conn: sqlite3.Connection, username: str, media_item_id: str) -> f
     return None if row is None else float(row["position_s"])
 
 
+def kept_place_by_tmdb_id(conn: sqlite3.Connection, username: str, tmdb_id: int) -> float | None:
+    """Where *username* left the film with TMDB id *tmdb_id* while it was away, in seconds, for
+    a film back in the library whose progress the scan has not given back yet; None where they
+    had not begun it, or had watched it."""
+    row = conn.execute(
+        "SELECT position_s FROM pruned_progress WHERE username = ? AND tmdb_id = ?"
+        " AND episode_path IS NULL AND season_number IS NULL"
+        " AND watched = 0 AND position_s > 0 ORDER BY updated_at DESC LIMIT 1",
+        (username, tmdb_id),
+    ).fetchone()
+    return None if row is None else float(row["position_s"])
+
+
 def get_progress(
     conn: sqlite3.Connection, username: str, rating_keys: Sequence[str]
 ) -> dict[str, WatchProgress]:
