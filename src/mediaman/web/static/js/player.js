@@ -5513,9 +5513,10 @@
   }
 
   /* A row of controls with no room for them all gives up the mute first, as the phone's own
-     buttons mute too, then shortens its pills, and last gives up the skips, as the bar seeks. */
+     buttons mute too, then shortens its pills, then reaches out to the screen's edges, and last
+     gives up the skips, as the bar seeks. */
   var controlRow = q('.player-controls');
-  var FITS = ['is-snug', 'is-tight', 'is-crowded'];
+  var FITS = ['is-snug', 'is-tight', 'is-to-edge', 'is-crowded'];
   function fitRow() {
     FITS.forEach(function (name) { controlRow.classList.remove(name); });
     for (var i = 0; i < FITS.length && controlRow.scrollWidth > controlRow.clientWidth; i++) controlRow.classList.add(FITS[i]);

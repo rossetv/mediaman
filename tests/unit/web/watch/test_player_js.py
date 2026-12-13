@@ -3914,12 +3914,14 @@ def test_a_full_row_of_controls_gives_up_the_mute_then_shortens_its_pills_then_d
     out = run(markup, "row_fit")
     # Not inside the observer's own call: a change there logs a ResizeObserver loop in WebKit.
     assert out["early"] == []
+    # Out to the screen's edges only where the shorter pills are not enough on their own.
     assert out["widths"] == [
         [],
         ["is-snug"],
         ["is-snug", "is-tight"],
-        ["is-snug", "is-tight", "is-crowded"],
-        ["is-snug", "is-tight", "is-crowded"],
+        ["is-snug", "is-tight", "is-to-edge"],
+        ["is-snug", "is-tight", "is-to-edge", "is-crowded"],
+        ["is-snug", "is-tight", "is-to-edge", "is-crowded"],
         [],
     ]
     # A control shown, hidden or relabelled is seen even where the row keeps its own size.
