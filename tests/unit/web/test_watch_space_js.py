@@ -236,3 +236,21 @@ def test_a_figure_that_a_count_wrote_is_rolled_over_even_to_what_it_said_before(
     out = _run("countedFigure")
     assert out["counted"] == "120 GB"
     assert out["stays"] == "116 GB"
+
+
+def test_a_kind_chosen_while_figures_roll_takes_the_going_one_away_so_two_never_go_at_once():
+    out = _run("closeFigures")
+    whole = "1.17 TBavailable of 1.6 TB"
+    for (coming, going), shown in zip(
+        [
+            ("128 GBAnime", "604 GBMovies"),
+            ("716 GBTV Shows", "128 GBAnime"),
+            ("145 GBOther", "716 GBTV Shows"),
+        ],
+        out["seen"],
+        strict=True,
+    ):
+        assert len(shown) == 3, shown
+        assert shown[0].startswith(whole)
+        assert shown[1].startswith(coming) and shown[2].startswith(going), shown
+    assert len(out["end"]) == 2 and out["end"][1].startswith("145 GBOther")
