@@ -13,7 +13,7 @@ import secrets
 import sqlite3
 import threading
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -1027,9 +1027,17 @@ def step(conn: sqlite3.Connection, world: World) -> str | None:
 
 
 def download(
-    conn: sqlite3.Connection, world: World, title: str, stage: str, percent: int = 0
+    conn: sqlite3.Connection,
+    world: World,
+    title: str,
+    stage: str,
+    percent: int = 0,
+    seasons: Sequence[int] | None = None,
 ) -> None:
     """Move a download of *title* (a film, or ``<show> · Season N``) to *stage*.
+
+    A show named whole moves the evicted seasons in *seasons*, as the page's request names
+    them in ``search_seasons``, or all of them when none are named.
 
     queued: Download again was pressed (its History line is written) and the service queued
     it. downloading: *percent* of it is fetched. ready: it is in the library again and the
@@ -1039,10 +1047,12 @@ def download(
 
     if stage not in DOWNLOAD_STEPS:
         raise ValueError(f"no download step {stage!r}; there are {', '.join(DOWNLOAD_STEPS)}")
-    seasons = [e.season for e in lib.EVICTIONS if e.show == title and e.season is not None]
-    if seasons:
-        # A show named whole: each of its evicted seasons goes the same way.
-        for n in seasons:
+    evicted_seasons = [e.season for e in lib.EVICTIONS if e.show == title and e.season is not None]
+    if evicted_seasons:
+        # A show named whole: each season asked for goes the same way.
+        for n in evicted_seasons:
+            if seasons is not None and n not in seasons:
+                continue
             download(conn, world, f"{title} · Season {n}", stage, percent)
         return
     evicted = next(

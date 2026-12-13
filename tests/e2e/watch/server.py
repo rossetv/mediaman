@@ -462,11 +462,12 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     def step() -> JSONResponse:
         return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
 
-    def download(title: str, stage: str, percent: int = 0) -> JSONResponse:
+    def download(title: str, stage: str, percent: int = 0, seasons: str = "") -> JSONResponse:
         from mediaman.services.watch_catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
-            states.download(conn, world, title, stage, percent)
+            asked = [int(n) for n in seasons.split(",")] if seasons else None
+            states.download(conn, world, title, stage, percent, asked)
             # Watch opens a title only by a number, as Plex's keys are.
             for (key,) in conn.execute(
                 "SELECT id FROM media_items WHERE id LIKE 'back-%'"

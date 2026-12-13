@@ -4,6 +4,7 @@ reduced motion. The screens have their own tests."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -345,5 +346,30 @@ def test_smoke_an_evicted_title_has_a_poster_and_two_different_genres(watch_app:
     for card in row:
         status, body = watch_app.get(card["poster_url"], who="amy")
         assert status == 200 and body, card["title"]
-    genres = _api(watch_app, "/api/watch/title/tmdb-movie-6001")["genres"]
+    # TMDB is asked with a short timeout and no retry: a busy machine answers the first read bare.
+    genres: list[str] = []
+    for _ in range(20):
+        genres = _api(watch_app, "/api/watch/title/tmdb-movie-6001")["genres"]
+        if genres:
+            break
+        time.sleep(0.5)
     assert len(set(genres)) == len(genres) == 2
+
+
+def test_smoke_a_download_of_one_of_two_evicted_seasons_leaves_the_other_evicted(
+    watch_app: WatchApp,
+) -> None:
+    watch_app.state("usual")
+    row = _api(watch_app, "/api/watch/library/library/row?type=evicted&limit=60")["items"]
+    ref = next(c["ref"] for c in row if c["title"] == "Northern Line")
+
+    def steps() -> dict[int, str | None]:
+        page = _api(watch_app, f"/api/watch/title/{ref}")
+        return {s["season"]: s["step"] for s in page["evicted_seasons"]}
+
+    seen = []
+    for stage, percent in (("queued", 0), ("downloading", 40), ("ready", 0)):
+        watch_app.download("Northern Line", stage, percent, seasons=[1])
+        seen.append(steps())
+    assert [s.get(2) for s in seen] == ["evicted"] * 3
+    assert [s.get(1) for s in seen][:2] == ["queued", "downloading"]
