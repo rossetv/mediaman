@@ -13,7 +13,7 @@ from mediaman.services.activity.sources import PlexSession
 from mediaman.services.eviction import run
 from mediaman.services.eviction.config import EvictionConfig
 from mediaman.services.eviction.copies import CopyResult
-from mediaman.services.eviction.disks import LibraryDisk
+from mediaman.services.eviction.disks import NO_ANSWER, LibraryDisk
 from mediaman.services.eviction.incoming import DiskIncoming, IncomingReport, Landing
 from mediaman.services.eviction.line import GB
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -397,6 +397,83 @@ def test_an_untrusted_disk_loses_nothing_and_is_told_once(conn, disk, monkeypatc
     assert _audits(conn, "eviction_stopped") == [
         (f"_disk:{disk.root}", "eviction_stopped", "untrusted")
     ]
+
+
+def test_a_disk_that_misses_one_deadline_loses_nothing_and_raises_no_alarm(conn, disk, monkeypatch):
+    film = _movie(conn, disk, "film", days_untouched=900)
+    asleep = LibraryDisk(str(disk.root), ("1",), (str(disk.root),), 0, 0, False, NO_ANSWER)
+    monkeypatch.setattr(run, "library_disks", lambda conn: [asleep])
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert _notice(conn, str(disk.root)) is None
+    assert _audits(conn, "eviction_stopped") == []
+
+
+def test_a_disk_that_does_not_answer_two_passes_running_is_told_once(conn, disk, monkeypatch):
+    film = _movie(conn, disk, "film", days_untouched=900)
+    asleep = LibraryDisk(str(disk.root), ("1",), (str(disk.root),), 0, 0, False, NO_ANSWER)
+    monkeypatch.setattr(run, "library_disks", lambda conn: [asleep])
+
+    _pass(conn)
+    _pass(conn)
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert _notice(conn, str(disk.root))["kind"] == "untrusted"
+    assert _audits(conn, "eviction_stopped") == [
+        (f"_disk:{disk.root}", "eviction_stopped", "untrusted")
+    ]
+
+
+def test_an_untrusted_folder_with_no_title_in_it_raises_no_alarm(conn, disk, monkeypatch):
+    empty = LibraryDisk(str(disk.root), ("1",), (str(disk.root),), 0, 0, False, "empty")
+    monkeypatch.setattr(run, "library_disks", lambda conn: [empty])
+
+    _pass(conn)
+    _pass(conn)
+
+    assert _notice(conn, str(disk.root)) is None
+    assert _audits(conn) == []
+
+
+def test_a_folder_trusted_again_says_eviction_goes_on_under_its_own_name(conn, disk, monkeypatch):
+    disk.base = 100 * GB
+    sub = disk.root / "anime"
+    sub.mkdir()
+    insert_media_item(conn, id="show", plex_rating_key="show", file_path=str(sub / "Show"))
+    alone = LibraryDisk(str(sub), ("4",), (str(sub),), 0, 0, False, "empty")
+    monkeypatch.setattr(run, "library_disks", lambda conn: [alone])
+    _pass(conn)
+    grouped = LibraryDisk(
+        str(disk.root), ("1", "4"), (str(disk.root), str(sub)), 1000 * GB, disk.base, True
+    )
+    monkeypatch.setattr(run, "library_disks", lambda conn: [grouped])
+
+    _pass(conn)
+    _pass(conn)
+
+    assert _notice(conn, str(sub)) is None
+    assert _audits(conn, "eviction_resumed") == [(f"_disk:{sub}", "eviction_resumed", "trusted")]
+
+
+def test_a_stopped_disk_stays_stopped_through_a_spell_it_cannot_be_trusted(conn, disk, monkeypatch):
+    disk.base = 0
+    disk.rises = False
+    _movie(conn, disk, "first", days_untouched=300)
+    second = _movie(conn, disk, "second", days_untouched=200)
+    _pass(conn)
+    unplugged = LibraryDisk(str(disk.root), ("1",), (str(disk.root),), 0, 0, False, "empty")
+    monkeypatch.setattr(run, "library_disks", lambda conn: [unplugged])
+    _pass(conn)
+    monkeypatch.setattr(run, "library_disks", lambda conn: [disk.library()])
+    disk.rises = True
+
+    _pass(conn)
+
+    assert os.path.exists(second)
+    assert _notice(conn, str(disk.root))["kind"] == "stopped"
 
 
 def test_a_disk_that_cannot_be_read_now_loses_nothing(conn, disk):
