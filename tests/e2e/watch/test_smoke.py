@@ -373,3 +373,20 @@ def test_smoke_a_download_of_one_of_two_evicted_seasons_leaves_the_other_evicted
         seen.append(steps())
     assert [s.get(2) for s in seen] == ["evicted"] * 3
     assert [s.get(1) for s in seen][:2] == ["queued", "downloading"]
+
+
+def test_smoke_a_search_outside_the_library_finds_a_title_of_two_words(
+    watch_app: WatchApp,
+) -> None:
+    watch_app.state("usual")
+    # The home page loads first; the app stops asking TMDB for a while after it fails twice.
+    _api(watch_app, "/api/watch/discover")
+    found = _api(watch_app, "/api/watch/search/tmdb?q=Tallow%20Hill")
+    assert "Tallow Hill" in [i["title"] for i in found["items"]]
+
+
+def test_smoke_the_home_page_discover_rows_answer_with_titles(watch_app: WatchApp) -> None:
+    watch_app.state("usual")
+    rows = _api(watch_app, "/api/watch/discover")["rows"]
+    assert rows
+    assert all(row["items"] for row in rows)
