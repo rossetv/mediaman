@@ -72,8 +72,9 @@
   /* Each person's own on a device several sign in on. */
   var ME = (document.getElementById('tv-mini') || { getAttribute: function () { return ''; } }).getAttribute('data-me');
   var HLS_WORKER = root.getAttribute('data-hls-worker') || null;
-  /* Seconds of played video kept behind the place, enough for a few skips back. */
-  var BACK_BUFFER_S = 30;
+  /* Seconds of played video kept behind the place: skips back and a chapter or so behind play
+     from it, and a laptop or phone has the memory for it. */
+  var BACK_BUFFER_S = 90;
   var QUALITY_KEY = 'mediaman.watch.quality' + (ME ? '.' + ME : '');
   var FAILED_KEY = 'mediaman.watch.failed';  // sorts of original this browser could not decode, as "sort@ms"
   var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000; // a browser is updated, and may decode it then
