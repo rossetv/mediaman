@@ -92,19 +92,14 @@
 @media (max-width: 699.98px) {
   .stx__nav, .stx__body { padding-right: 16px; padding-left: 16px; }
 }
-/* Reduced motion: the list and the section only fade, at the short duration. Important, as the
-   page-wide reduced-motion rule would otherwise cut the fade to nothing; the side going away
-   hides once its fade is done. */
+/* Reduced motion: nothing moves or fades; the list and the section swap at once. Important, to win
+   over the transitions above. */
 @media (prefers-reduced-motion: reduce) {
   .stx__nav, .stx__body, .stx.is-in > .stx__nav, .stx.is-in > .stx__body {
     transform: none !important;
-    transition-property: opacity, visibility !important;
-    transition-duration: var(--dur-fast), 0s !important;
-    transition-delay: 0s !important;
+    transition: none !important;
   }
-  .stx__body, .stx.is-in > .stx__nav { transition-delay: 0s, var(--dur-fast) !important; }
-  .stx-sec.is-arriving { animation-name: stx-sec-fade; animation-duration: var(--dur-fast) !important; }
-  @keyframes stx-sec-fade { from { opacity: 0; } }
+  .stx-sec.is-arriving { animation: none; }
 }
 
 /* A card is a group of compact rows: its words on the left, its control on the right. */
@@ -308,10 +303,9 @@
 .stx-save.is-partial #save-status { white-space: normal; line-height: 1.35; }
 .stx-save.is-error #save-status { color: var(--danger-text); }
 @media (prefers-reduced-motion: reduce) {
-  .stx-save { animation-name: fade-in-stx-save; animation-duration: var(--dur-fast) !important; }
-  .stx-save.is-leaving { animation-name: fade-out-stx-save; animation-duration: var(--dur-fast) !important; }
-  @keyframes fade-in-stx-save { from { opacity: 0; } }
-  @keyframes fade-out-stx-save { to { opacity: 0; } }
+  .stx-save { animation: none; }
+  .stx-save.is-error #save-status { animation: none; }
+  .stx-save.is-leaving { display: none; }
   /* Room for a refusal's two lines kept, so it wraps without the bar growing. */
   .stx-save #save-status { min-height: calc(2 * 1.35 * 1em); }
 }

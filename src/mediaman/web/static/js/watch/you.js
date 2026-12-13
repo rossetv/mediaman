@@ -39,7 +39,7 @@
   var HIDE_MS = 260; // the panel's slide (--dur-slow) and a frame
   var CALM_MS = 160; // its fade (--dur-fast) and a frame
   var STEP_MS = 250; // a step between views (--dur-slow)
-  var FADE_MS = 150; // --dur-fast
+  var FADE_MS = 150; // a view's fade over the wait for it (--dur-fast)
   var WAIT_MS = 150; // a group not yet in that comes within this is stepped to as one that was
   var GONE_MS = 90; // the title a step leaves is gone by then,
   var LAG_MS = 60; // and the new one starts this much after it, so the two are never both legible
@@ -368,13 +368,13 @@
     if (el.textContent === text) return;
     var was = el.textContent;
     el.textContent = text;
-    if (!dir || !el.animate || root.hidden) return;
+    if (!dir || !el.animate || root.hidden || calm.matches) return;
     var lag = ghost && was ? LAG_MS : 0;
     el.animate([{ opacity: 0, transform: nudge(dir * NUDGE_PX) }, { opacity: 1, transform: nudge(0) }], {
-      duration: (calm.matches ? FADE_MS : STEP_MS) - lag,
+      duration: STEP_MS - lag,
       delay: lag,
       fill: 'backwards',
-      easing: curve(calm.matches ? '--ease-out' : '--ease-push')
+      easing: curve('--ease-push')
     });
     if (!lag) return;
     Array.prototype.forEach.call(el.parentNode.querySelectorAll('.is-old'), function (n) { n.remove(); });
@@ -446,16 +446,15 @@
      a frame drawn in its place, whose left edge and fill move while its right side stays;
      Back keeps to the edge, the title to the middle, and *under*, the view the step's other one
      covers, travels with the edge, so no frame shows a view cut or the panel half empty. With reduced
-     motion nothing moves: the wide frame fades over the narrow one. */
+     motion the panel simply takes its new width. */
   function resize(w0, under, dir) {
     var w1 = panel.offsetWidth;
-    if (w0 === w1 || !dir || !panel.animate || root.hidden) return;
+    if (w0 === w1 || !dir || !panel.animate || root.hidden || calm.matches) return;
     root.classList.add('is-sizing');
     var W = panel.offsetWidth;
     var e0 = W - w0; // how far right of the box's left the frame's left edge is: at first,
     var e1 = W - w1; // and at the end
-    var still = calm.matches;
-    var how = { duration: still ? FADE_MS : STEP_MS, easing: curve(still ? '--ease-out' : '--ease-push'), fill: 'forwards' };
+    var how = { duration: STEP_MS, easing: curve('--ease-push'), fill: 'forwards' };
     var box = panel.getBoundingClientRect();
     function move(el, prop, from, to) {
       if (el) sizing.push(el.animate([prop(from), prop(to)], how));
@@ -468,31 +467,20 @@
       f.style.left = box.left + 'px';
       f.style.width = box.width + 'px';
       f.style.height = box.height + 'px';
-      move(f.querySelector('.you__frame-edge'), x, e, still ? e : e1);
+      move(f.querySelector('.you__frame-edge'), x, e, e1);
       // The fill slides under the glass's rounded clip, so its corners keep their shape and it keeps
       // to the edge on the compositor; the shadow, soft, can take a scale.
-      move(f.querySelector('.you__frame-fill'), x, e, still ? e : e1);
-      move(f.querySelector('.you__frame-shade'), function (v) { return { transform: 'scaleX(' + (W - v) / W + ')' }; }, e, still ? e : e1);
+      move(f.querySelector('.you__frame-fill'), x, e, e1);
+      move(f.querySelector('.you__frame-shade'), function (v) { return { transform: 'scaleX(' + (W - v) / W + ')' }; }, e, e1);
     }
     var old = root.querySelector('.you__title.is-old');
-    if (still) {
-      draw(frame(0), Math.max(e0, e1));
-      draw(frame(1), Math.min(e0, e1));
-      move(frame(1), function (o) { return { opacity: o }; }, w0 < w1 ? 0 : 1, w0 < w1 ? 1 : 0);
-      // A Back that fades out stays where it was; at the end position it would cross the title.
-      var backAt = backBtn.classList.contains('is-off') ? e0 : e1;
-      move(backBtn, by, backAt, backAt);
-      move(title, by, e1 / 2, e1 / 2);
-      move(old, by, e0 / 2, e0 / 2);
-    } else {
-      draw(frame(0), e0);
-      move(backBtn, by, e0, e1);
-      move(title, by, e0 / 2, e1 / 2);
-      move(old, by, e0 / 2, e1 / 2);
-      if (under) {
-        var left = under.offsetLeft;
-        move(under, function (e) { return { transform: 'translateX(' + (e - left) + 'px)' }; }, e0, e1);
-      }
+    draw(frame(0), e0);
+    move(backBtn, by, e0, e1);
+    move(title, by, e0 / 2, e1 / 2);
+    move(old, by, e0 / 2, e1 / 2);
+    if (under) {
+      var left = under.offsetLeft;
+      move(under, function (e) { return { transform: 'translateX(' + (e - left) + 'px)' }; }, e0, e1);
     }
     sizing[0].onfinish = endSizing;
   }
@@ -513,7 +501,7 @@
       root.classList.remove('is-loading');
       root.removeAttribute('data-wait');
     }
-    if (over && over.animate) {
+    if (over && over.animate && !calm.matches) {
       var how = { duration: FADE_MS, easing: curve('--ease-out') };
       var skeleton = root.querySelector('.you__wait');
       if (skeleton) skeleton.animate([{ opacity: 1 }, { opacity: 0 }], how);

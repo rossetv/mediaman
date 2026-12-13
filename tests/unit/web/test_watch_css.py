@@ -783,3 +783,13 @@ def test_a_sheet_closed_by_its_button_eases_out_like_any_exit_and_one_pulled_fol
 ):
     phone = _of(".ttl.is-leaving .ttl__sheet", "max-width: 699.98px", DETAIL)
     assert "animation-timing-function: var(--pull-ease, var(--ease-exit))" in phone
+
+
+def test_waiting_for_space_is_the_same_amber_on_the_home_strip_and_the_downloads_card() -> None:
+    css = Path(SHEET.parent / "_watch_downloading.css").read_text()
+    nav = (SHEET.parent / "_nav.css").read_text()
+    strip = re.search(r"\.dw\.is-looking \.dw__line \{([^}]*)\}", css)
+    card = re.search(r"\.dl-pop__line\.is-looking \{([^}]*)\}", nav)
+    assert strip and card
+    assert "color: var(--g-warning-text)" in strip[1]
+    assert "color: var(--g-warning-text)" in card[1]
