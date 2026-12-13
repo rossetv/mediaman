@@ -2241,13 +2241,14 @@
       // Its glass is whole early, so that what is under it never reads through the words.
       shape.animate([pillPaint, glassPaint(glass)], { duration: CARD_IN_MS * 0.2, easing: 'ease-out' }),
       ghost.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: CARD_IN_MS, fill: 'forwards' }),
+      // The words come once the glass has all but grown, so no line of them is seen cut.
       card.animate([
         { opacity: 0, transform: 'scale(.94)' },
-        { opacity: 0, transform: 'scale(.94)', offset: 0.1, easing: curve('--ease-out') || 'ease-out' },
-        { opacity: 1, transform: 'none', offset: 0.45 },
+        { opacity: 0, transform: 'scale(.94)', offset: 0.35, easing: curve('--ease-out') || 'ease-out' },
+        { opacity: 1, transform: 'none', offset: 0.5 },
         { opacity: 1, transform: 'none' },
       ], { duration: CARD_IN_MS }),
-      // The words come early, so they are cut to the glass as it grows, never past its edge.
+      // Cut to the glass as it grows all the same, never past its edge.
       card.animate([
         { clipPath: cutToPill(pr, fr) },
         { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' },
@@ -2323,7 +2324,8 @@
       shape.animate([glassPaint(glass), Object.assign(glassPaint(glass), { offset: 0.6 }),
         { backgroundColor: fillOf(g.pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) }],
       { duration: CARD_OUT_MS, fill: 'forwards' }),
-      card.animate([{ transform: 'none' }, { opacity: 0, transform: 'scale(.96)', offset: 0.35 }, { opacity: 0, transform: 'scale(.96)' }], { duration: CARD_OUT_MS, fill: 'forwards' }),
+      // The words are gone before the glass has shrunk enough to cut a line of them.
+      card.animate([{ transform: 'none' }, { opacity: 0, transform: 'scale(.96)', offset: 0.2 }, { opacity: 0, transform: 'scale(.96)' }], { duration: CARD_OUT_MS, fill: 'forwards' }),
       // As it opens: the words fade within the glass, never past its shrinking edge.
       card.animate([{ clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' }, { clipPath: cutToPill(pr, card.getBoundingClientRect()) }],
         { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),

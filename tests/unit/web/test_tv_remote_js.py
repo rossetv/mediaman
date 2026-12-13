@@ -1691,9 +1691,11 @@ def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_redu
     assert moves["opens"]["at"] == still["opens"]["at"] == ["475px", "54px", "340px"]
     pill = ["600px", "700px", "90px", "46px", "23px"]
     assert moves["opens"]["shape"] == [[pill, ["475px", "400px", "340px", "346px", "20px"]]]
-    # The words start cut to the pill and are whole by under half way.
+    # The words start cut to the pill and are whole by under half way, but are not seen until the
+    # glass has all but grown, which its spring has by a third of the way: no line is seen cut.
     assert moves["opens"]["clip"] == "inset(300.0px 125.0px 0.0px 125.0px round 23px)"
     assert moves["opens"]["readable"] <= 0.5
+    assert moves["opens"]["unseen"] >= 0.35
     assert moves["closes"]["shape"] == [pill]
     # Less motion: a fade, and nothing moves or grows.
     assert still["opens"] == {**still["opens"], "shape": None, "card": ["opacity"], "clip": None}

@@ -3880,6 +3880,7 @@ scenarios.cardGrows = async () => {
       card: runs(card).map((a) => Object.keys(a.frames[0]).sort().join()),
       clip: (runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [{}] }).frames[0].clipPath || null,
       readable: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 1).map((f) => f.offset)[0],
+      unseen: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop(),
     };
     await p.pass(500);
     await p.press('[data-po-close]');
