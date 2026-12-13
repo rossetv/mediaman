@@ -297,6 +297,7 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
                 .split(">", 1)[1]
                 .removesuffix("</MediaContainer>")
                 for e in gone
+                if _back_key(e) in world.returned
             )
             return base._answer(200, f"<MediaContainer>{seasons}</MediaContainer>", xml)
         if j is None:

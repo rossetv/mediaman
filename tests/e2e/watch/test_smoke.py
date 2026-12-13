@@ -139,7 +139,7 @@ def test_smoke_an_evicted_film_s_page_follows_its_way_back(watch_app: WatchApp) 
         steps.append(seen())
     assert steps == [
         (None, "evicted", False),
-        ("downloading", "queued", False),
+        ("queued", "queued", False),
         ("downloading", "downloading", False),
         # Back, the film is in the library: its page plays it, with no download left to follow.
         (None, None, True),
@@ -337,6 +337,7 @@ def test_smoke_a_returned_season_of_a_show_in_the_library_lists_with_its_kept_pl
     assert {e["number"]: e.get("kept_place") for e in episodes if e.get("kept_place")} == {
         3: 32 * 60
     }
+    assert next(e for e in episodes if e["number"] == 3)["watched"] is False
 
 
 def test_smoke_an_evicted_title_has_a_poster_and_two_different_genres(watch_app: WatchApp) -> None:
@@ -373,6 +374,45 @@ def test_smoke_a_download_of_one_of_two_evicted_seasons_leaves_the_other_evicted
         seen.append(steps())
     assert [s.get(2) for s in seen] == ["evicted"] * 3
     assert [s.get(1) for s in seen][:2] == ["queued", "downloading"]
+    held = _api(watch_app, f"/api/watch/title/{ref}")["library_ref"]
+    page = _api(watch_app, f"/api/watch/title/{held}")
+    assert [s["number"] for s in page["seasons"]] == [1]
+    assert [(s["season"], s["step"]) for s in page["evicted_seasons"]] == [(2, "evicted")]
+
+
+def test_smoke_a_show_can_have_three_evicted_seasons_and_still_be_one_title(
+    watch_app: WatchApp,
+) -> None:
+    watch_app.state("usual")
+    row = _api(watch_app, "/api/watch/library/library/row?type=evicted&limit=60")["items"]
+    assert len(row) == 14
+    ref = next(c["ref"] for c in row if c["title"] == "Low Tide Radio")
+    page = _api(watch_app, f"/api/watch/title/{ref}")
+    assert [s["season"] for s in page["evicted_seasons"]] == [1, 2, 3]
+
+
+def test_smoke_a_film_waiting_in_the_queue_reads_queued_on_its_page(watch_app: WatchApp) -> None:
+    watch_app.state("usual")
+    watch_app.download("Windward", "queued")
+    page = _api(watch_app, "/api/watch/title/tmdb-movie-6000")
+    assert (page["evicted"]["step"], page["download"]["state"]) == ("queued", "queued")
+
+
+def test_smoke_a_returned_film_keeps_its_last_watch_and_one_year(watch_app: WatchApp) -> None:
+    watch_app.state("usual")
+    before = _api(watch_app, "/api/watch/admin/title/tmdb-movie-6001")
+    watch_app.download("The Lantern Keepers", "ready")
+    key = _api(watch_app, "/api/watch/title/tmdb-movie-6001")["library_ref"]
+    page = _api(watch_app, f"/api/watch/title/{key}")
+    after = _api(watch_app, f"/api/watch/admin/title/{key}")
+    assert (after["last_watched"], after["last_watched_by_you"], after["last_watched_place"]) == (
+        before["last_watched"],
+        True,
+        41 * 60,
+    )
+    assert page["year"] == _api(watch_app, "/api/watch/title/tmdb-movie-6001")["year"] == 2019
+    home = _api(watch_app, "/api/watch/library/library/row?limit=60")["items"]
+    assert [c["subtitle"] for c in home if c["title"] == "The Lantern Keepers"] == ["Movie · 2019"]
 
 
 def test_smoke_a_search_outside_the_library_finds_a_title_of_two_words(
