@@ -3949,6 +3949,7 @@
     var key = focusKey();
     var before = actions.querySelector('[data-ttl-act="primary"]');
     var lines = toArray(under.children).map(function (n) { return n.className.split(' ')[0]; });
+    var room = under.offsetHeight;
     slideUnder(actions, under, function () {
       actions.textContent = '';
       var drawn = el('div');
@@ -3964,7 +3965,12 @@
     // One state takes the place of another at once: a fade would leave the spot empty between them.
     var after = actions.querySelector('[data-ttl-act="primary"]');
     if (after && !before) core.fadeIn(after);
-    toArray(under.children).forEach(function (n) { if (lines.indexOf(n.className.split(' ')[0]) < 0) core.fadeIn(n); });
+    var opened = under.offsetHeight > room;
+    toArray(under.children).forEach(function (n) {
+      if (lines.indexOf(n.className.split(' ')[0]) >= 0) return;
+      n.classList.toggle('is-after-room', opened);
+      core.fadeIn(n);
+    });
     restoreFocus(key);
   }
 
@@ -3975,7 +3981,7 @@
       return n.getAnimations && n.getAnimations().some(function (a) { return a.animationName === 'fade-in' && a.playState !== 'finished'; });
     });
     var keep = toArray(drawn.children).map(function (n) {
-      var same = old.filter(function (o) { return o.className.replace(' fade-in', '') === n.className && o.textContent === n.textContent; })[0];
+      var same = old.filter(function (o) { return o.className.replace(' is-after-room', '').replace(' fade-in', '') === n.className && o.textContent === n.textContent; })[0];
       if (same) old.splice(old.indexOf(same), 1);
       return same || n;
     });
