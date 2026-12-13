@@ -335,6 +335,12 @@ def test_no_page_has_a_style_in_its_markup_which_old_browsers_refuse() -> None:
     assert out["other"] == 'url("/api/tv/device/art/other")'
 
 
+def test_the_art_of_what_plays_is_asked_for_at_the_screens_width() -> None:
+    out = _run("artAtTheScreensWidth")
+    assert out["plain"] == 'url("/api/tv/device/art/b?w=1280")'
+    assert out["queried"] == 'url("/api/tv/device/art/c?k=1&w=1280")'
+
+
 def test_a_browser_that_lands_off_its_place_is_put_right_twice_and_then_left() -> None:
     # once as it loads, again once its length is known, and twice as it plays
     assert _run("landsOff") == {"sets": 4, "state": "playing", "at": True}
