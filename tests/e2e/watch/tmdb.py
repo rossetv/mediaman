@@ -29,6 +29,7 @@ _PEOPLE = (
     "Arlo Penrose",
 )
 _GENRES = ((18, "Drama"), (35, "Comedy"), (53, "Thriller"), (9648, "Mystery"), (10749, "Romance"))
+_TV_GENRES = (18, 35, 9648)
 _EPISODES = 8
 
 
@@ -96,9 +97,11 @@ def _credits(t: _Title) -> dict[str, object]:
 
 
 def _details(kind: str, t: _Title) -> dict[str, object]:
-    first = t.tmdb_id % len(_GENRES)
+    # TMDB's TV list has no Romance or Thriller, so a show never carries them.
+    options = _GENRES if kind == "movie" else tuple(g for g in _GENRES if g[0] in _TV_GENRES)
+    first = t.tmdb_id % len(options)
     genres = [
-        {"id": g, "name": n} for g, n in (_GENRES[first], _GENRES[(first + 1) % len(_GENRES)])
+        {"id": g, "name": n} for g, n in (options[first], options[(first + 1) % len(options)])
     ]
     common: dict[str, object] = {
         "id": t.tmdb_id,

@@ -403,13 +403,12 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
     lantern = next(k for k, e in enumerate(lib.EVICTIONS) if e.title == "The Lantern Keepers")
     conn.execute(
         "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
-        " watched, updated_at, seen_at, file_path, pruned_at, tmdb_id, tvdb_id) VALUES"
-        " ('amy', '1999', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+        " watched, updated_at, file_path, pruned_at, tmdb_id, tvdb_id) VALUES"
+        " ('amy', '1999', ?, ?, ?, 0, ?, ?, ?, ?, ?)",
         (
             evicted_key(lantern),
             position,
             duration,
-            _at(at).isoformat(),
             _at(at).isoformat(),
             f"{lib.MOVIES_DISK}/The Lantern Keepers/The Lantern Keepers.mkv",
             _at(lib.EVICTIONS[lantern].at).isoformat(),
@@ -421,13 +420,12 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
     season = f"{lib.TV_DISK}/The Long Coast/Season 02"
     conn.execute(
         "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
-        " watched, updated_at, seen_at, file_path, season_number, episode_path, episode_number,"
-        " pruned_at, tmdb_id, tvdb_id) VALUES ('amy', '1998', ?, ?, ?, 0, ?, ?, ?, 2, ?, ?, ?, ?, ?)",
+        " watched, updated_at, file_path, season_number, episode_path, episode_number,"
+        " pruned_at, tmdb_id, tvdb_id) VALUES ('amy', '1998', ?, ?, ?, 0, ?, ?, 2, ?, ?, ?, ?, ?)",
         (
             evicted_key(coast),
             position,
             duration,
-            _at(at).isoformat(),
             _at(at).isoformat(),
             season,
             f"{season}/Episode {episode:02d}.mkv",
@@ -1067,6 +1065,9 @@ def download(
     show, _, season = title.partition(" · Season ")
     tmdb, tvdb = title_ids(title)
     qid = 100 + zlib.crc32(title.encode()) % 900
+    # The year Plex and the made-up TMDB give a returned title.
+    first = next((x.year for x in lib.SHOWS if x.title == show), 2018)
+    year = first + int(season) - 1 if season else 2019
     _wanted(world, title, on_disk=stage == "ready")
     key = str(90000 + qid)
     if stage != "ready":
@@ -1112,7 +1113,7 @@ def download(
                 int(size * GB),
                 None if season else tmdb,
                 tvdb if season else None,
-                2020,
+                year,
             ),
         )
 

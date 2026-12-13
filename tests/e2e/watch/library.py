@@ -197,6 +197,9 @@ EVICTIONS = [
         f"keep_free:{MOVIES_DISK}",
         keep_free_recorded=False,
     ),
+    # Low Tide Radio went season by season: all three are evicted, the show is not in the library.
+    Eviction("Season 2", 17.5, "2026-11-20T08:00:30", f"keep_free:{TV_DISK}", "Low Tide Radio", 2),
+    Eviction("Season 3", 16.0, "2026-11-20T08:01:00", f"keep_free:{TV_DISK}", "Low Tide Radio", 3),
 ]
 # Deleted by hand by an admin: not evictions, so only History's Deletions shows them.
 DELETIONS = [
