@@ -278,10 +278,11 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
 
 
-def test_with_motion_reduced_the_veil_is_up_as_the_page_jumps_with_no_fade() -> None:
+def test_with_motion_reduced_the_veil_the_dimmed_head_and_the_pictures_change_at_once() -> None:
     reduced = "(prefers-reduced-motion: reduce)"
-    assert style(".tvt-page", "tv-title.css", reduced)["transition"] == "none"
-    assert style(".tvt-veil", "tv-title.css", reduced).get("transition") == "none"
+    pictures = (".tvt-art img", ".tvt-pic img", ".tvt-face img", ".tvt-card:before")
+    for jumps in (".tvt-page", ".tvt-veil", ".tvt-head > *", ".tvt-who", *pictures):
+        assert style(jumps, "tv-title.css", reduced).get("transition") == "none", jumps
 
 
 def test_words_that_change_in_place_never_fade_so_a_line_shows_on_every_frame() -> None:

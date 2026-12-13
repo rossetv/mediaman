@@ -236,10 +236,11 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
   .tvt-next { background: var(--g-focus); }
 }
 
-/* ── reduced motion: no growth, no slide, only short fades ── */
+/* ── reduced motion: no growth, no slide; what changes changes at once, and only a head arriving fades ── */
 
 @media (prefers-reduced-motion: reduce) {
-  .tvt-page, .tvt-track, .tvt-veil { -webkit-transition: none; transition: none; }
+  .tvt-page, .tvt-track, .tvt-veil, .tvt-head > *, .tvt-who { -webkit-transition: none; transition: none; }
+  .tvt-art img, .tvt-pic img, .tvt-face img, .tvt-card:before { -webkit-transition: none; transition: none; }
   .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }
