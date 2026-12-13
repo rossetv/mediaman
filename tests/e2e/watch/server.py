@@ -94,6 +94,10 @@ def _back(key: str) -> tuple[str, int | None, int] | None:
     return None
 
 
+def _library_show_keys() -> set[str]:
+    return {states.show_key(j) for j, _ in enumerate(lib.SHOWS)}
+
+
 def _plex_node(key: str) -> str | None:
     pics = f'thumb="/library/metadata/{key}/thumb/1" art="/library/metadata/{key}/art/1"'
     back = _back(key)
@@ -105,15 +109,21 @@ def _plex_node(key: str) -> str | None:
             '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part>'
             "</Media></Video></MediaContainer>"
         )
-    if back is not None and back[2] >= 0:
+    if back is not None:
         j, n = back[2], back[1]
-        section = 3 if lib.SHOWS[j].anime else 2
+        section = 3 if j >= 0 and lib.SHOWS[j].anime else 2
         return (
             f'<MediaContainer librarySectionID="{section}"><Directory type="season"'
-            f' ratingKey="{key}" parentRatingKey="{states.show_key(j)}" index="{n}"'
+            f' ratingKey="{key}" parentRatingKey="{states.back_show_key(back[0])}" index="{n}"'
             f' title="Season {n}" parentTitle="{_xml(back[0])}" leafCount="{states.EPISODES}"'
             f" {pics}/></MediaContainer>"
         )
+    for e in lib.EVICTIONS:
+        if e.show and key == states.back_show_key(e.show) and key not in _library_show_keys():
+            return (
+                f'<MediaContainer librarySectionID="2"><Directory type="show" ratingKey="{key}"'
+                f' title="{_xml(e.show)}" year="2019" summary="A show." {pics}/></MediaContainer>'
+            )
     for i, m in enumerate(lib.MOVIES):
         if states.movie_key(i) == key:
             return (
@@ -144,6 +154,18 @@ def _plex_node(key: str) -> str | None:
 
 def _episodes(season: str) -> str | None:
     """Plex's episodes of the season whose key is *season*, or None for no season's key."""
+    back = _back(season)
+    if back is not None and back[1] is not None:
+        show, n, _ = back
+        nodes = "".join(
+            f'<Video type="episode" ratingKey="{season}{e:02d}" parentRatingKey="{season}"'
+            f' grandparentRatingKey="{states.back_show_key(show)}" index="{e}" parentIndex="{n}"'
+            f' title="Episode {e}" summary="Episode {e} of {_xml(show)}." duration="2700000"'
+            f' originallyAvailableAt="2019-03-{e * 3:02d}"'
+            f' thumb="/library/metadata/{season}{e:02d}/thumb/1"/>'
+            for e in range(1, states.EPISODES + 1)
+        )
+        return f'<MediaContainer parentIndex="{n}">{nodes}</MediaContainer>'
     for j, s in enumerate(lib.SHOWS):
         for n in s.seasons:
             if states.season_key(j, n) != season:
@@ -240,6 +262,21 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
         return base._answer(200, _picture(path, *size), "image/jpeg")
     if parts[3:] == ["children"]:
         j = next((j for j, _ in enumerate(lib.SHOWS) if states.show_key(j) == key), None)
+        gone = [e for e in lib.EVICTIONS if e.show and states.back_show_key(e.show) == key]
+        if j is None and gone and key not in _library_show_keys():
+            seasons = "".join(
+                (
+                    _plex_node(
+                        str(_BACK_KEYS + 100 + zlib.crc32(f"{e.show} · {e.title}".encode()) % 900)
+                    )
+                    or ""
+                )
+                .removeprefix("<MediaContainer")
+                .split(">", 1)[1]
+                .removesuffix("</MediaContainer>")
+                for e in gone
+            )
+            return base._answer(200, f"<MediaContainer>{seasons}</MediaContainer>", xml)
         if j is None:
             episodes = _episodes(key)
             return base._answer(200, episodes, xml) if episodes else base._answer(404, "", xml)

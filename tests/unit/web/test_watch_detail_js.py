@@ -2440,3 +2440,35 @@ def test_evicted_seasons_are_marked_and_brought_back_from_the_picker() -> None:
     assert out["after"]["toasts"] == [
         "The Long Coast is queued to download again. You’ll get an email when it’s ready."
     ]
+
+
+def test_an_evicted_season_the_reply_lists_only_as_evicted_is_a_chip_that_can_be_picked() -> None:
+    out = _evicted("seasonOnlyEvicted")
+    assert out["chips"] == [
+        ["1", "In library", False],
+        ["2", "Evicted", True],
+        ["3", "In library", False],
+    ]
+    assert out["go"] == "Download 1 season"
+
+
+def test_a_show_with_every_season_evicted_does_not_say_none_are_picked() -> None:
+    out = _evicted("allEvictedSummary")
+    assert out["chips"] == [["1", "Evicted", True], ["2", "Evicted", True]]
+    assert out["summary"] == ""
+
+
+def test_download_again_never_leaves_the_buttons_place_empty() -> None:
+    out = _evicted("pressedSpot")
+    assert out["pressed"] == {"text": "Queued", "faded": False}
+    assert out["queued"] == {"text": "Queued", "faded": False}
+    assert out["downloading"]["faded"] is False
+
+
+def test_a_title_that_came_without_tmdb_details_is_read_again() -> None:
+    out = _evicted("detailsRetried")
+    assert (out["first"], out["then"]) == ("", "Some things come back.")
+
+
+def test_a_film_back_before_the_scan_says_where_its_place_is_kept() -> None:
+    assert "Your place is kept: 41 minutes in." in _evicted("keptOnOpen")["under"]

@@ -126,6 +126,16 @@ def show_key(j: int) -> str:
     return str(3000 + j)
 
 
+def back_show_key(show: str) -> str:
+    """The Plex key of *show* once a season of it is back: the library's own, or, for a show the
+    library holds none of (every season evicted), one made up after the library's."""
+    j = next((j for j, s in enumerate(lib.SHOWS) if s.title == show), None)
+    if j is not None:
+        return show_key(j)
+    gone = sorted({e.show for e in lib.EVICTIONS if e.show} - {s.title for s in lib.SHOWS})
+    return str(3500 + gone.index(show))
+
+
 def season_key(j: int, n: int) -> str:
     return str(4000 + j * 10 + n)
 
@@ -1001,6 +1011,12 @@ def download(
 
     if stage not in DOWNLOAD_STEPS:
         raise ValueError(f"no download step {stage!r}; there are {', '.join(DOWNLOAD_STEPS)}")
+    seasons = [e.season for e in lib.EVICTIONS if e.show == title and e.season is not None]
+    if seasons:
+        # A show named whole: each of its evicted seasons goes the same way.
+        for n in seasons:
+            download(conn, world, f"{title} · Season {n}", stage, percent)
+        return
     evicted = next(
         (
             e
@@ -1034,7 +1050,6 @@ def download(
         _put_queue(world, title, _queue_row(title, size, max(percent, 1) / 100, qid=qid))
         return
     _put_queue(world, title, None)
-    j = next((j for j, s in enumerate(lib.SHOWS) if s.title == show), None)
     # The number the Plex stub serves a returned title under.
     key = str(90000 + qid)
     with conn:
@@ -1050,7 +1065,7 @@ def download(
                 int(season) if season else None,
                 2 if season else 1,
                 key,
-                show_key(j) if season and j is not None else None,
+                back_show_key(show) if season else None,
                 world.now().isoformat(),
                 f"{lib.TV_DISK}/{show}/Season {season}" if season else f"{lib.MOVIES_DISK}/{title}",
                 int(size * GB),

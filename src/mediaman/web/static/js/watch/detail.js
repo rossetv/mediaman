@@ -24,6 +24,7 @@
   var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
   var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var POLL_MS = 5000;
+  var DETAIL_RETRY_MS = [3000, 8000, 20000]; // when a title that came without TMDB's details is read again
   /* A download that has not moved for this long is polled at POLL_SLOW_MS. */
   var POLL_BACKOFF_AFTER_MS = 120000;
   var POLL_SLOW_MS = 30000;
@@ -528,6 +529,7 @@
       ask: null,           // seasons asked for: { busy, text, bad, failed }
       asks: 0,
       pendingAsks: 0,
+      detailTries: 0,
       season: null,
       chosen: false,        // the person picked the season, or their link named it
       pressed: false,       // something has been pressed since it came
@@ -1148,6 +1150,25 @@
     if (data.download && data.download.answered === false && !c.askedLate) askLate(c);
     if (hasFacts(c)) loadFacts(c);
     if (pollable()) schedulePoll(0);
+    retryDetails(c);
+  }
+
+  /* TMDB gave nothing the first time (it was busy or down): no tagline, cast or genres. It is
+     asked again a few times, so that the page fills in as it answers. */
+  function lacksDetails(d) {
+    return !!d && !d.draft && d.tmdb_configured !== false && !(d.cast || []).length && !(d.genres || []).length && !d.tagline;
+  }
+
+  function retryDetails(c) {
+    clearTimeout(c.detailTimer);
+    var wait = DETAIL_RETRY_MS[c.detailTries || 0];
+    if (!wait || !lacksDetails(c.data)) return;
+    c.detailTimer = setTimeout(function () {
+      if (c !== cur || !isOpen || !lacksDetails(c.data)) return;
+      c.detailTries++;
+      refresh();
+      retryDetails(c);
+    }, wait);
   }
 
   /* A title drawn in full asks for nothing until it is open. */
@@ -2034,6 +2055,7 @@
         actions.classList.add('has-play-on');
       }
       if (d.play.progress_pct) under.appendChild(progressLine(d.play));
+      else if (d.kept_place) under.appendChild(placeLine(d.kept_place));
     } else if (!d.in_library || cur.justAdded) {
       downloadPart(actions, under);
     } else if (PLEX_SAYS[d.plex_error]) {
@@ -2502,9 +2524,17 @@
     return d.kind !== 'movie' && d.download && d.download.request && d.seasons && d.seasons.length;
   }
 
-  /* A show's seasons, those Plex has and those only TMDB knows, by number. */
+  /* A show's seasons, those Plex has and those only TMDB knows, by number; and an evicted one
+     that neither names, as it asks to be brought back, so that it is listed when TMDB gave none. */
   function allSeasons(d) {
-    return (d.seasons || []).concat(d.more_seasons || []).sort(function (a, b) { return a.number - b.number; });
+    var list = (d.seasons || []).concat(d.more_seasons || []);
+    (d.evicted_seasons || []).forEach(function (e) {
+      if (list.some(function (s) { return s.number === e.season; })) return;
+      e.stub = e.stub || { number: e.season, name: 'Season ' + e.season, episode_count: null, in_library: false, selected: false,
+        key: null, watched: false, summary: '', year: null, status: 'not_asked', asked: false, askable: true, refusal: null };
+      list.push(e.stub);
+    });
+    return list.sort(function (a, b) { return a.number - b.number; });
   }
 
   /* Whether a season can be ticked: with the Download button every one not here, until
@@ -3075,7 +3105,7 @@
       // Those on their way back say so on their chips and the button.
       part(seasons.filter(function (s) { return comes(s) && !evictedSeason(d, s); }).length, ' on the way');
     }
-    var said = parts.map(function (p) { return p.join(''); }).join(' · ') || (open.length ? 'No seasons picked' : '');
+    var said = parts.map(function (p) { return p.join(''); }).join(' · ') || (open.length && !picked.length ? 'No seasons picked' : '');
     if (summary.textContent !== said) {
       summary.textContent = parts.length ? '' : said;
       parts.forEach(function (p, i) {
@@ -3145,14 +3175,12 @@
     if (way && way.pct) go.style.setProperty('--got', String(way.pct / 100));
     else go.style.removeProperty('--got');
     if (go.textContent !== label) {
-      var counted = way && way.pct && /^Downloading/.test(go.textContent);
       go.textContent = '';
       if (way) go.appendChild(el('span', 'season-pick__fill')).setAttribute('aria-hidden', 'true');
       if (way && way.state === 'queued') go.appendChild(icon('i-clock'));
       else if (ask.busy) go.appendChild(el('span', 'btn-spinner')).setAttribute('aria-hidden', 'true');
       else if (!way) go.appendChild(icon(lost ? 'i-rotate-right' : 'i-download'));
       go.appendChild(document.createTextNode(label));
-      if (way && !counted) core.fadeIn(go);
     }
     if (way || ask.busy || (!n && !lost)) go.setAttribute('aria-disabled', 'true'); else go.removeAttribute('aria-disabled');
     var out = wrap.querySelector('.season-pick__out');
@@ -3635,7 +3663,6 @@
     if (!actions || !under) return;
     var key = focusKey();
     var before = actions.querySelector('[data-ttl-act="primary"]');
-    var beforeClass = before ? before.className : '';
     var lines = toArray(under.children).map(function (n) { return n.className.split(' ')[0]; });
     slideUnder(actions, under, function () {
       actions.textContent = '';
@@ -3648,8 +3675,9 @@
     // From Ready the facts of an evicted film say it is on disk, as the kind line does.
     if (cur.facts && cur.facts.evicted && cur.factsGone !== evictedNow(cur.data)) renderFacts(true);
     paintBack();
+    // One state takes the place of another at once: a fade would leave the spot empty between them.
     var after = actions.querySelector('[data-ttl-act="primary"]');
-    if (after && after.className !== beforeClass) core.fadeIn(after);
+    if (after && !before) core.fadeIn(after);
     toArray(under.children).forEach(function (n) { if (lines.indexOf(n.className.split(' ')[0]) < 0) core.fadeIn(n); });
     restoreFocus(key);
   }

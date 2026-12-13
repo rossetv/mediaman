@@ -184,6 +184,85 @@ const scenarios = {
     return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons),
       toasts: p.toasts.map((t) => t.message) } };
   },
+
+  // A show whose TMDB lookup failed: the reply names the evicted season only in evicted_seasons.
+  async seasonOnlyEvicted() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
+    const season = (number) => ({ number, name: 'Season ' + number, episode_count: 8, in_library: true, selected: number === 1, key: '30' + number,
+      watched: false, status: 'held', asked: true, askable: false, refusal: null });
+    const gone = { season: 2, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step: 'evicted', pct: null };
+    const show = base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
+      play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_request: ask, seasons_pending: false,
+      seasons: [season(1), season(3)], more_seasons: [], evicted_seasons: [gone], episodes: [] });
+    const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('show-300', { title: 'The Long Coast' });
+    await settle();
+    click(p.doc, p.q('.season-chip[data-season="2"]'));
+    return { chips: chipsOf(p), go: p.q('.season-pick__go').textContent };
+  },
+
+  // Every season evicted: both ticked, and the line under them does not say that none are picked.
+  async allEvictedSummary() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 17509, title: 'Northern Line' } };
+    const gone = (n) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step: 'evicted', pct: null });
+    const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
+      status: 'not_asked', asked: false, askable: true, refusal: null });
+    const show = base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: true, sonarr_tracked: true, seasons_request: ask,
+      seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone(1), gone(2)],
+      download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 17509, request: ask } });
+    const p = load({ routes: { '/api/watch/title/tmdb-tv-17509': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-tv-17509', { title: 'Northern Line' });
+    await settle();
+    return { chips: chipsOf(p), summary: p.text('.season-pick__summary') };
+  },
+
+  // Download again: the button's place never holds nothing, at the press nor when the reply lands.
+  async pressedSpot() {
+    let reply = film('evicted', null);
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const spot = () => { const n = p.q('[data-ttl-act="primary"]'); return n && { text: n.textContent.trim(), faded: n.classList.contains('fade-in') }; };
+    reply = film('queued', null);
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    const pressed = spot();
+    await settle();
+    const queued = spot();
+    reply = film('downloading', 40);
+    p.tick();
+    await settle();
+    return { pressed, queued, downloading: spot() };
+  },
+
+  // TMDB failed at first: the film comes without a tagline, cast or genres, and is read again.
+  async detailsRetried() {
+    const bare = Object.assign(film('evicted', null), { tagline: null, cast: [], genres: [] });
+    const full = Object.assign(film('evicted', null), { tagline: 'Some things come back.' });
+    let reply = bare;
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const first = p.text('[data-ttl-part="tagline"]');
+    reply = full;
+    p.tick();
+    await settle();
+    return { first, then: p.text('[data-ttl-part="tagline"]') };
+  },
+
+  // A film back in the library before the scan restores progress: its kept place, on a fresh open.
+  async keptOnOpen() {
+    const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120', kept_place: 2460,
+      play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } });
+    const p = load({ routes: { '/api/watch/title/movie-120': home } });
+    p.run();
+    p.ctx.MMWatch.detail.open('movie-120', { title: 'The Lantern Keepers' });
+    await settle();
+    return { under: p.text('[data-ttl-part="under"]') };
+  },
 };
 
 scenarios[process.argv[2]]().then((out) => {
