@@ -121,6 +121,7 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
     glass_foot = style(".ttl", DETAIL)["--ttl-glass-foot"]
     assert glass_foot == "linear-gradient(0deg, var(--g-opaque), transparent var(--ttl-foot))"
     heads = 0
+    carried = 0
     for _, sels, decls in rules(DETAIL):
         if ".ttl__head::before" in sels and "background" in decls:
             heads += 1
@@ -128,8 +129,16 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
                 "var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), "
             ), sels
         elif ".cry-shade > i > i" in sels and "background" in decls:
-            assert decls["background"].startswith("linear-gradient(0deg, transparent, "), sels
+            # What is carried over the page's hero fades into the glass as the page's does.
+            assert decls["background"].startswith(
+                "var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), "
+            ), sels
+            carried += 1
     assert heads >= 2
+    assert carried == 1
+    # The carried scrim fades out at the hero's foot over the same length as the page's.
+    scrim = style(".cry-shade > i::before", DETAIL)["mask-image"]
+    assert "transparent 100vh, #000 calc(100vh + var(--ttl-foot))" in scrim
 
 
 def test_close_on_a_title_keeps_its_x_at_rest_lit_and_pressed_over_a_white_picture() -> None:
