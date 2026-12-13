@@ -616,6 +616,16 @@ const scenarios = {
     out.errors = t.errors;
     return out;
   },
+  async castUnderAButton() {
+    const faces = [{ person_id: 7, name: 'Petra Lund', character: 'Juniper' }, { person_id: 8, name: 'Ansel Reed', character: 'The Stranger' }];
+    const t = await titled('tmdb-movie-77', film('evicted', null, { cast: faces }));
+    const top = t.appDoc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)).pop();
+    top.querySelector('.tvt-btns [data-f]').box = { left: 96, top: 580, width: 392, height: 84 };
+    top.querySelectorAll('.is-cast [data-f]').forEach((n, i) => { n.box = { left: 100 + i * 206, top: 760, width: 140, height: 200 }; });
+    t.key(DOWN);
+    await t.step(50);
+    return { focused: t.look().focused, errors: t.errors };
+  },
   // The returned row is saved but the library index is not rebuilt yet: no way back left to
   // show, and no Play either, so the screen keeps reading until the film is in the library.
   async indexing() {
@@ -704,7 +714,7 @@ def test_an_evicted_film_comes_back_by_one_press_queued_at_once_then_followed_to
     # A film comes back by Re-download, which anyone may ask for, never by a new request.
     assert out["sent"]["again"] == [{"title": "Lantern", "tmdb_id": 77}]
     assert out["sent"]["request"] == 0
-    assert "queued to download again" in out["sent"]["toast"]
+    assert out["sent"]["toast"] == ""
     down = out["downloading"]
     assert down["buttons"] == ["Downloading 40%"] and down["focused"] == "Downloading 40%"
     assert "scaleX(0.4)" in down["fill"] and down["kick"] == "Film · Evicted"
@@ -755,8 +765,8 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
     picker = out["picker"]
     assert picker["title"] == "Download again"
     assert picker["chips"] == ["Season 2 · Evicted", "Season 3 · Evicted"]
-    assert picker["focused"] == "Download again"
-    assert out["one"] == "Download again"
+    assert picker["focused"] == "Download 2 seasons again"
+    assert out["one"] == "Download 1 season again"
     asked = out["asked"]
     # Watched for again as well as searched for, as it was before it was evicted.
     assert asked["bodies"] == [
@@ -809,3 +819,8 @@ def test_a_film_on_its_way_back_waits_on_its_cast_and_says_the_place_is_kept(evi
     assert out["downloading"]["note"].startswith("Your place is kept.")
     assert out["back"]["focused"].startswith("Resume")
     assert out["errors"] == []
+
+
+def test_down_from_a_lone_button_lands_on_the_first_face_of_the_cast(evicted) -> None:
+    out = evicted("castUnderAButton")
+    assert "Petra Lund" in out["focused"] and out["errors"] == []

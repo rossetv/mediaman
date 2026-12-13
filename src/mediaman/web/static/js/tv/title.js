@@ -824,7 +824,6 @@
     TV.api.post('app/redownload', { title: String(body.title || title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
       s.asking = false;
       if (status === 200 && got.ok !== false) {
-        TV.toast(title + ' is queued to download again. You’ll get an email when it’s ready.');
         if (!s.gone) soon(s);
         return;
       }
@@ -1086,6 +1085,8 @@
     for (var i = 0; i < people.length && faces.length < 20; i++) if (people[i].person_id && people[i].name) faces.push(people[i]);
     if (!faces.length) return;
     var row = strip(s.page, low, 'Cast', 'is-cast');
+    // Down from a lone wide button would otherwise land on the face nearest its centre, the second.
+    row.track.mmRow.entry = function () { return row.track.querySelector('[data-f]'); };
     for (var j = 0; j < faces.length; j++) face(row.track, faces[j]);
     ready(row.track, 0);
   }
@@ -1168,7 +1169,7 @@
     var ask = null;
     var count = function () {
       var n = plural(chosen.length, 'season', 'seasons');
-      ask.textContent = !chosen.length ? 'Choose a season' : again ? 'Download again' : 'Ask for ' + n;
+      ask.textContent = !chosen.length ? 'Choose a season' : again ? 'Download ' + n + ' again' : 'Ask for ' + n;
       ask.classList[chosen.length ? 'remove' : 'add']('is-off');
       ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
     };
@@ -1225,9 +1226,7 @@
       s.asking = false;
       var said = askedOf(status, got, title);
       if (said && said.state) {
-        TV.toast(status === 200 && got.outcome !== 'already_asked'
-          ? title + isAre(numbers) + ' queued to download again. You’ll get an email when ' + (numbers.length === 1 ? 'it’s' : 'they’re') + ' ready.'
-          : said.words);
+        if (status !== 200 || got.outcome === 'already_asked') TV.toast(said.words);
         if (!s.gone) soon(s);
         return;
       }
