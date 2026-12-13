@@ -624,6 +624,24 @@ def test_plex_art_the_page_names_is_asked_for_at_the_screens_width(tv, home, app
     assert parse_qs(urlsplit(shown["art_url"]).query)["w"] == ["1280"]
 
 
+@pytest.mark.parametrize(
+    ("said", "scale"),
+    [("²", 1.0), ("9" * 50, 1.0), ("", 1.0), ("-1", 1.0), ("1280", 1280 / 1920)],
+)
+def test_the_screen_width_a_tv_says_is_read_only_as_up_to_five_ascii_digits(app, said, scale):
+    request = _Request(app)
+    request.headers = {"x-tv-width": said}
+    assert tv_app._scale(request) == pytest.approx(scale)
+
+
+@pytest.mark.parametrize(
+    ("asked", "width"), [("²", "300"), ("9" * 50, "300"), ("-1", "300"), ("600", "600")]
+)
+def test_a_picture_width_the_page_names_is_read_only_as_ascii_digits(tv, home, app, asked, width):
+    shown = tv_app._picture(_Request(app), _held(tv), f"/api/poster/101?w={asked}", named=False)
+    assert parse_qs(urlsplit(shown).query)["w"] == [width]
+
+
 def _plex_has_art(monkeypatch, tmp_path):
     monkeypatch.setattr(poster, "_get_cache_dir", lambda data_dir: tmp_path)
     monkeypatch.setattr(
