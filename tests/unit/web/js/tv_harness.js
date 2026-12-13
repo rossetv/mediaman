@@ -3916,11 +3916,13 @@ const scenarios = {
     const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
     const made = [];
     class Hls {
-      constructor() { this.on_ = {}; made.push(this); }
+      constructor(config) { this.config = config; this.on_ = {}; made.push(this); }
       on(e, fn) { this.on_[e] = fn; }
       loadSource() {}
       attachMedia(v) { v.attrs.src = 'blob:hls'; later(() => this.on_.parsed && this.on_.parsed('parsed', {})); }
       destroy() {}
+      recoverMediaError() {}
+      swapAudioCodec() {}
       fail(type) { this.on_.error('error', { fatal: true, type }); }
     }
     const later = (fn) => t.win.setTimeout(fn, 10);

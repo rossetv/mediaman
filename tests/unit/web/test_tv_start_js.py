@@ -1,4 +1,4 @@
-"""tv.js under node: a stream that never starts."""
+"""tv.js under node: a stream that never starts and a picture hls.js fails to decode."""
 
 from __future__ import annotations
 
@@ -38,3 +38,14 @@ def test_a_stream_that_never_starts_is_given_up_on_within_about_two_minutes() ->
     assert out["gaveUp"] is not None and out["gaveUp"] <= 125
     assert out["error"] == "not_coming"
     assert "didn&rsquo;t start" in out["says"] and out["buttons"] == ["Try again", "Back"]
+
+
+def test_a_decoding_error_is_mended_in_place_before_the_stream_is_loaded_anew() -> None:
+    out = _run("mediaError")
+    first, swap, second = out["calls"]
+    # The first is mended where it stood, the second with the audio codec swapped, as hls.js advises.
+    assert first == f"recover@{out['at']}" and swap == "swap"
+    assert second.startswith("recover@") and int(second.split("@")[1]) >= out["at"]
+    assert out["streams"] == 1 and out["asks"] == [] and out["errors"] == []
+    # Attached anew, the video is played on.
+    assert out["resumed"]
