@@ -2161,19 +2161,21 @@
   }
   function unlit(shadow) { return (shadow || 'none').replace(/rgba?\([^)]*\)/g, 'rgba(0, 0, 0, 0)'); }
 
-  /* Beside the middle of its pill, inside the remote's card where it fits there; from the pill's top
-     down (`down`), else from its foot up, unless there is more room under it than over it. */
+  /* Beside the middle of its pill, in the remote's column of controls, narrowed to it where it is
+     wider; from the pill's top down (`down`), else from its foot up, unless there is more room
+     under it than over it. */
   function placeCard(g) {
     var pr = g.pill.getBoundingClientRect();
     var sheet = els.sheet.getBoundingClientRect();
+    var pad = global.getComputedStyle ? global.getComputedStyle(els.sheet) : {};
+    var lo = sheet.left + (parseFloat(pad.paddingLeft) || 0);
+    var hi = sheet.right - (parseFloat(pad.paddingRight) || 0);
+    var width = Math.min(g.width, hi - lo);
     var s = g.card.style;
-    var inside = g.width <= sheet.width - 16;
-    var lo = inside ? sheet.left + 8 : 12;
-    var hi = inside ? sheet.right - 8 : global.innerWidth - 12;
     var over = pr.bottom - Math.max(12, sheet.top + 8);
     var under = global.innerHeight - pr.top - 12;
-    s.width = g.width + 'px';
-    s.left = Math.max(lo, Math.min(hi - g.width, pr.left + pr.width / 2 - g.width / 2)) + 'px';
+    s.width = width + 'px';
+    s.left = Math.max(lo, Math.min(hi - width, pr.left + pr.width / 2 - width / 2)) + 'px';
     s.maxHeight = '';
     var tall = g.card.offsetHeight || 0;
     var down = g.down || tall > over && under > over;

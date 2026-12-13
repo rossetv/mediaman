@@ -1677,6 +1677,11 @@ def test_a_pill_pressed_while_a_card_goes_back_opens_its_own_card_which_stays() 
     assert out["own"] == ["Chapters", 1]
 
 
+def test_a_card_wider_than_the_remote_s_column_is_narrowed_to_it_and_kept_in_it() -> None:
+    # The remote is 470 to 830 with 16 px either side of its controls: 486 to 814.
+    assert _run("cardInColumn") == {"left": "486px", "width": "328px"}
+
+
 def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_reduced_motion() -> (
     None
 ):
