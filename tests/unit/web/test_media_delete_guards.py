@@ -115,6 +115,7 @@ class TestPlayingNow:
         assert resp.status_code == 409
         assert resp.json()["error"] == "playing"
         assert resp.json()["playing"] is True
+        assert "plex_unreadable" not in resp.json()
         radarr.delete_movie.assert_not_called()
         assert _row_exists(conn, "m1")
 
@@ -152,6 +153,7 @@ class TestPlayingNow:
         assert first.status_code == 409
         assert first.json()["error"] == "playing"
         assert "couldn’t check" in first.json()["message"]
+        assert first.json()["plex_unreadable"] is True
         assert again.status_code == 200
         assert not _row_exists(conn, "m1")
 

@@ -1041,7 +1041,7 @@
     return send().catch(function (err) {
       if (!err || err.error !== 'playing') throw err;
       return window.UIFeedback.confirm({
-        title: 'Playing now',
+        title: err.data && err.data.plex_unreadable ? 'Couldn’t check Plex' : 'Playing now',
         body: MM.api.messageOf(err, 'It is playing now. Delete it anyway?'),
         confirmLabel: 'Delete anyway',
         confirmVariant: 'danger'

@@ -164,6 +164,15 @@ def test_a_title_that_plays_is_deleted_only_after_a_second_yes_sent_with_the_del
     assert "id:m1" in out["no"]["keys"]
 
 
+def test_a_delete_asked_again_because_plex_could_not_be_read_does_not_say_the_title_plays() -> None:
+    out = _run("deleteWhilePlexUnreadable")
+    assert out["confirm"] == [
+        "Couldn’t check Plex",
+        "mediaman couldn’t check Plex. Delete it anyway?",
+    ]
+    assert out["calls"][-1] == ["/api/media/m1/delete", {"even_if_playing": True}]
+
+
 def test_a_season_deleted_from_the_show_dialog_updates_only_that_show_s_card() -> None:
     out = _run("seasonDelete")
     assert (out["opened"], out["deletes"], out["closed"]) == (True, 1, True)
