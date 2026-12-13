@@ -289,6 +289,7 @@
       close(false);
     });
 
+    // Captured, so an open menu takes its Escape before a panel under it can.
     document.addEventListener('keydown', function (e) {
       if (!openTrigger) return;
       if (e.key === 'Escape') { e.preventDefault(); close(true); return; }
@@ -302,7 +303,7 @@
       else if (e.key === 'End') focusItem(list[list.length - 1]);
       else return;
       e.preventDefault();
-    });
+    }, true);
 
     var queued = false;
     function follow(e) {

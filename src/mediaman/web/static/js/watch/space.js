@@ -187,8 +187,8 @@
     if (a) a.onfinish = a.oncancel = fn; else fn();
   }
 
-  /* Words that change in place: the old fade where they stood while the new rise in, so there is
-     never an empty moment. *words* is a string or a node. */
+  /* Words that change in place: the old drop out fast as the new roll in together, so there is never
+     an empty moment and never two sets legible over each other. *words* is a string or a node. */
   function say(node, words) {
     if (!node) return;
     var want = typeof words === 'string' ? words : words.textContent;
@@ -213,8 +213,8 @@
     var now = node.getBoundingClientRect();
     Object.assign(ghost.style, { left: before.left - now.left + 'px', top: before.top - now.top + 'px' });
     node.append(ghost);
-    anim(inner, [{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], dur(), { delay: dur() * 0.3, fill: 'backwards' });
-    after(anim(ghost, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], dur() * 0.8, { fill: 'forwards' }), function () { ghost.remove(); });
+    anim(inner, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], dur() * 0.8, { easing: 'linear', fill: 'backwards' });
+    after(anim(ghost, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }], dur() * 0.8, { easing: 'ease-out', fill: 'forwards' }), function () { ghost.remove(); });
   }
 
   /* A size that counts from what it said to *bytes*. */
@@ -243,7 +243,7 @@
     var cs = getComputedStyle(node);
     node.style.overflow = 'hidden';
     after(node.animate([
-      { height: node.offsetHeight + 'px', minHeight: '0px', opacity: 1, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginTop: cs.marginTop, marginBottom: cs.marginBottom },
+      { height: node.offsetHeight + 'px', minHeight: '0px', opacity: cs.opacity, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginTop: cs.marginTop, marginBottom: cs.marginBottom },
       { opacity: 0, offset: 0.4 },
       { height: '0px', minHeight: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' }
     ], { duration: slow() + 150, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }), function () { node.remove(); if (done) done(); });
@@ -519,9 +519,8 @@
     refreshQuietly();
   }
 
-  /* A toast over the foot of the pane takes room there while it shows: the pane opens a space as
-     tall as the toast and rises by it, so what the toast would cover is above it, and falls back
-     as the toast goes. */
+  /* A toast over the foot of the pane takes room there while it shows: the pane ends above it, so
+     nothing is hidden behind it and nothing is scrolled, and grows back as the toast goes. */
   var toastBox = null;
   var toastRoomNow = 0;
 
@@ -531,22 +530,12 @@
     var room = 0;
     if (isOpen && host && host.children.length) {
       var h = host.getBoundingClientRect();
-      var p = pane.getBoundingClientRect();
-      if (h.height && h.left < p.right && h.right > p.left && h.bottom > p.top) room = Math.max(0, Math.ceil(p.bottom - h.top + 8));
+      var p = pane.parentNode.getBoundingClientRect();
+      if (h.height && h.left < p.right && h.right > p.left && h.top > p.top + p.height / 2 && h.bottom > p.top) room = Math.max(0, Math.ceil(p.bottom - h.top + 8));
     }
     if (room === toastRoomNow) return;
-    var from = pane.scrollTop;
-    var by = room - toastRoomNow;
     toastRoomNow = room;
     pane.parentNode.style.setProperty('--space-toast', room + 'px');
-    if (by < 0) return;
-    var ms = reduce() ? 0 : dur();
-    var t0 = performance.now();
-    (function rise(now) {
-      var k = ms ? Math.min(1, (now - t0) / ms) : 1;
-      pane.scrollTop = from + by * (1 - Math.pow(1 - k, 3));
-      if (now - t0 <= ms + 50) requestAnimationFrame(rise);
-    })(t0);
   }
 
   function watchToasts() {
@@ -1772,23 +1761,10 @@
     var figIn = k ? Z.figKind : Z.figAll;
     var figOut = k ? Z.figAll : Z.figKind;
     if (k && was && !quiet) {
-      // From one kind straight to another: the old words fade before the new come.
-      figIn.style.transitionDuration = '100ms';
-      figIn.style.transitionDelay = '0ms';
-      figIn.classList.remove('is-on');
-      setTimeout(function () {
-        if (drill !== k) return;
-        kindFigure(k);
-        figIn.style.transitionDuration = '';
-        figIn.classList.add('is-on');
-      }, reduce() ? 0 : 110);
+      // From one kind straight to another: the figure stays, its words roll to the new ones.
+      kindFigure(k, true);
     } else {
       if (k) kindFigure(k);
-      // The old words are gone before the new come: the two never print over each other.
-      figOut.style.transitionDelay = '0ms';
-      figOut.style.transitionDuration = '110ms';
-      figIn.style.transitionDuration = '';
-      figIn.style.transitionDelay = quiet || reduce() ? '0ms' : '110ms';
       figOut.classList.remove('is-on');
       figIn.classList.add('is-on');
     }
@@ -1804,13 +1780,15 @@
     if (to && document.activeElement && root.contains(document.activeElement)) to.focus({ preventScroll: true });
   }
 
-  function kindFigure(k) {
+  function kindFigure(k, roll) {
     Z.figKind.className = 'space-fig__one space-c--' + (k === 'movie' ? 'movies' : k) + (Z.figKind.classList.contains('is-on') ? ' is-on' : '');
     var kind = stats.storage.kinds[k];
-    Z.kindN.textContent = size(kind.size_bytes);
+    var line = k === 'other' ? 'Not part of any title · none of it is reclaimable' : subOf(k) + ' · ' + roomWords(k);
     Z.kindN.__bytes = kind.size_bytes;
-    Z.kindName.textContent = KINDS[k].name;
-    Z.kindLine.textContent = k === 'other' ? 'Not part of any title · none of it is reclaimable' : subOf(k) + ' · ' + roomWords(k);
+    [[Z.kindN, size(kind.size_bytes)], [Z.kindName, KINDS[k].name], [Z.kindLine, line]].forEach(function (x) {
+      if (roll) say(x[0], x[1]);
+      else if (x[0].__said !== x[1]) { x[0].textContent = x[1]; x[0].__said = x[1]; }
+    });
   }
 
   /* Pointing at Stays, Reclaimable or Free lights its part of every bar. On a touch screen a tap
@@ -1861,7 +1839,7 @@
     countTo(Z.avail, s.available_bytes);
     Z.of.textContent = 'available of ' + size(s.total_bytes);
     say(Z.figLine, figLine());
-    if (k && Z.figKind.classList.contains('is-on')) kindFigure(k);
+    if (k && Z.figKind.classList.contains('is-on')) kindFigure(k, swap);
     var none = k === 'other' || (!!kind && !kind.reclaimable_bytes);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
     var st = Z.stat;
