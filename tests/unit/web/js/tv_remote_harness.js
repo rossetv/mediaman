@@ -3881,6 +3881,10 @@ scenarios.cardGrows = async () => {
       clip: (runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [{}] }).frames[0].clipPath || null,
       readable: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 1).map((f) => f.offset)[0],
       unseen: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop(),
+      // Where the cut is first whole.
+      whole: ((runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [] }).frames
+        .map((f, n, all) => [f.offset === undefined ? n / (all.length - 1) : f.offset, f.clipPath])
+        .find(([, c]) => /^inset\(0px 0px 0px 0px/.test(c)) || [null])[0],
     };
     await p.pass(500);
     await p.press('[data-po-close]');
@@ -3888,6 +3892,9 @@ scenarios.cardGrows = async () => {
     const closes = {
       shape: back && runs(back).filter((a) => 'left' in a.frames[0]).map((a) => box(a.frames[a.frames.length - 1])),
       card: runs(card).map((a) => Object.keys(a.frames[a.frames.length - 1]).sort().join()),
+      // Where the words are gone, and where the glass starts back.
+      gone: (runs(card).find((a) => 'opacity' in a.frames[0]) || { frames: [] }).frames.filter((f) => f.opacity === 0).map((f) => f.offset)[0],
+      moves: back && runs(back).filter((a) => 'left' in a.frames[0]).map((a) => a.frames.filter((f) => f.left === a.frames[0].left).map((f) => f.offset || 0).pop())[0],
     };
     out[still ? 'still' : 'moves'] = { opens, closes };
   }

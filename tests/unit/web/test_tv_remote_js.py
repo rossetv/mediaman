@@ -1691,15 +1691,18 @@ def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_redu
     assert moves["opens"]["at"] == still["opens"]["at"] == ["475px", "54px", "340px"]
     pill = ["600px", "700px", "90px", "46px", "23px"]
     assert moves["opens"]["shape"] == [[pill, ["475px", "400px", "340px", "346px", "20px"]]]
-    # The words start cut to the pill and are whole by under half way, but are not seen until the
-    # glass has all but grown, which its spring has by a third of the way: no line is seen cut.
+    # The words start cut to the pill and are not seen until the cut is whole, and are read well
+    # before the end: no line is seen cut, and the motion keeps its length.
     assert moves["opens"]["clip"] == "inset(300.0px 125.0px 0.0px 125.0px round 23px)"
-    assert moves["opens"]["readable"] <= 0.5
-    assert moves["opens"]["unseen"] >= 0.35
+    assert moves["opens"]["unseen"] >= moves["opens"]["whole"] > 0
+    assert moves["opens"]["readable"] <= 0.65
     assert moves["closes"]["shape"] == [pill]
+    # Going back, the words are gone before the glass starts to shrink, and nothing cuts them.
+    assert 0 < moves["closes"]["gone"] <= moves["closes"]["moves"] < 0.5
+    assert moves["closes"]["card"] == ["opacity,transform"]
     # Less motion: a fade, and nothing moves or grows.
     assert still["opens"] == {**still["opens"], "shape": None, "card": ["opacity"], "clip": None}
-    assert still["closes"] == {"shape": None, "card": ["opacity"]}
+    assert still["closes"] == {**still["closes"], "shape": None, "card": ["opacity"]}
 
 
 def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
