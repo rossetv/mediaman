@@ -43,6 +43,18 @@ Semantics
   An admin unlock path (``POST /api/users/{id}/unlock``) lets a fellow
   admin clear the lock once they've reauthenticated.
 
+Guesses from many addresses
+---------------------------
+
+A lock per IP does not bound someone who has many addresses, so wrong
+passwords are also counted per username across all of them. After
+`_ACCOUNT_SLOW_AFTER` within `_DECAY_HOURS`, one login attempt per
+`_ACCOUNT_SLOW_SECONDS` goes on to the password check and the rest are
+refused as a wrong password is. This is never a lock: an address the
+account signed in from in the last `_KNOWN_CLIENT_DAYS` days is not
+slowed, so a stranger's guesses cannot keep the owner out. A sign-in
+does not clear the count; it ends with its window, or by admin unlock.
+
 Concurrency
 -----------
 
@@ -147,6 +159,29 @@ def login_ip_key(username: str, client_ip: str) -> str:
 def spelled_login_ip_key(username: str, client_ip: str) -> str:
     """Return the per-IP key exactly as *username* is spelled, as keys were once stored."""
     return f"{_LOGIN_IP_PREFIX}{_ip_bucket(client_ip)}{_NAMESPACE_MARK}{username}"
+
+
+_LOGIN_ACCOUNT_PREFIX = f"{_NAMESPACE_MARK}login-all:"
+
+#: Wrong passwords for one username within `_DECAY_HOURS`, from every
+#: address together, after which its login attempts are slowed.
+_ACCOUNT_SLOW_AFTER = 50
+
+#: Once slowed, the seconds from one attempt let through to the next.
+_ACCOUNT_SLOW_SECONDS = 30
+
+#: Days an address stays known to an account after a sign-in from it: past
+#: the longest session (90 days), so that who signs in as one ends is known.
+_KNOWN_CLIENT_DAYS = 180
+
+
+def login_account_key(username: str) -> str:
+    """Return the key of *username*'s failure counter across every IP.
+
+    Case-folded like `login_ip_key`. Its ``locked_until`` is no lock: it is
+    when the next slowed attempt may go on.
+    """
+    return f"{_LOGIN_ACCOUNT_PREFIX}{username.casefold()}"
 
 
 def _log_fields(key: str) -> tuple[str, str, str]:
@@ -479,6 +514,81 @@ def record_failure(conn: sqlite3.Connection, username: str) -> int | None:
     return minutes
 
 
+def _slowed(row: sqlite3.Row | None, now: datetime) -> bool:
+    """Whether the account-wide counter *row* slows its username's login attempts at *now*."""
+    if row is None or int(row["failure_count"] or 0) < _ACCOUNT_SLOW_AFTER:
+        return False
+    first_failure = _parse_iso(row["first_failure_at"])
+    return first_failure is not None and now - first_failure <= timedelta(hours=_DECAY_HOURS)
+
+
+def _signed_in_from(conn: sqlite3.Connection, username: str, client_ip: str) -> bool:
+    """Whether *username*'s account signed in from *client_ip* in the last `_KNOWN_CLIENT_DAYS`."""
+    from mediaman.core.audit import sign_in_addresses
+
+    since = now_utc() - timedelta(days=_KNOWN_CLIENT_DAYS)
+    bucket = _ip_bucket(client_ip)
+    return any(_ip_bucket(ip) == bucket for ip in sign_in_addresses(conn, username, since))
+
+
+def take_login_turn(conn: sqlite3.Connection, username: str, client_ip: str) -> bool:
+    """Return whether a login attempt on *username* from *client_ip* may check its password.
+
+    Always, until the username is slowed (see the module docstring) and
+    for an address its account signed in from. Otherwise only when
+    `_ACCOUNT_SLOW_SECONDS` have passed since the last attempt let
+    through, which this one then becomes. A refusal writes nothing, so
+    refused attempts never push the next turn back.
+    """
+    key = login_account_key(username)
+    now = now_utc()
+    row = conn.execute(
+        "SELECT failure_count, first_failure_at FROM login_failures WHERE username = ?", (key,)
+    ).fetchone()
+    if not _slowed(row, now) or _signed_in_from(conn, username, client_ip):
+        return True
+    # Read under the write lock, so that of attempts sent at once only one takes the turn.
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT locked_until FROM login_failures WHERE username = ?", (key,)
+        ).fetchone()
+        # A time that cannot be read holds nobody back: this must never become a lock.
+        next_turn = _parse_iso(row["locked_until"]) if row else None
+        if next_turn is not None and next_turn > now:
+            return False
+        conn.execute(
+            "UPDATE login_failures SET locked_until = ? WHERE username = ?",
+            ((now + timedelta(seconds=_ACCOUNT_SLOW_SECONDS)).isoformat(), key),
+        )
+    return True
+
+
+def record_account_failure(conn: sqlite3.Connection, username: str) -> None:
+    """Count a wrong login password for *username* towards the slowing of its attempts."""
+    key = login_account_key(username)
+    now = now_utc()
+    now_iso = now.isoformat()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _update_failure_row(conn, key, now_iso)
+        first_failure = _parse_iso(row["first_failure_at"])
+        if first_failure is None or now - first_failure > timedelta(hours=_DECAY_HOURS):
+            conn.execute(
+                "UPDATE login_failures "
+                "SET failure_count = 1, first_failure_at = ?, locked_until = NULL "
+                "WHERE username = ?",
+                (now_iso, key),
+            )
+        elif int(row["failure_count"]) == _ACCOUNT_SLOW_AFTER:
+            logger.warning(
+                "auth.account_slowed user=%s count=%d seconds=%d",
+                _sanitise_log_field(username),
+                _ACCOUNT_SLOW_AFTER,
+                _ACCOUNT_SLOW_SECONDS,
+            )
+
+
 _turns_guard = threading.Lock()
 _turns: dict[str, tuple[threading.Lock, int]] = {}
 
@@ -575,6 +685,8 @@ def prune_stale_failures(conn: sqlite3.Connection) -> int:
 def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
     """Clear the login (from every IP) and re-auth failure counters and locks for *username*.
 
+    The count that slows its login attempts goes with them.
+
     Returns True when there was an existing record to delete, False
     when *username* was already unlocked (or never existed). Callers
     can use the return value to decide whether to log a "no-op" event.
@@ -585,7 +697,7 @@ def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
     """
     if not username:
         return False
-    keys = [*_user_login_keys(conn, username), reauth_key(username)]
+    keys = [*_user_login_keys(conn, username), reauth_key(username), login_account_key(username)]
     cur = conn.executemany(
         "DELETE FROM login_failures WHERE username = ?",
         [(key,) for key in keys],

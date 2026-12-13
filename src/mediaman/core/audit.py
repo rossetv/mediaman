@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from datetime import datetime
 
 from mediaman.core.time import now_iso
 
@@ -142,6 +143,30 @@ def _format_security_body(actor: str, ip: str, detail: dict[str, object] | str |
     safe_ip = _strip_audit_field(ip or "-")
     prefix = f"actor={safe_actor} ip={safe_ip}"
     return f"{prefix} {detail_str}" if detail_str else prefix
+
+
+def sign_in_addresses(conn: sqlite3.Connection, username: str, since: datetime) -> list[str]:
+    """Return the address of each sign-in the account named *username* made from *since* on.
+
+    Read from the ``sec:login.success`` rows. A row older than the account, left by another
+    of the same name, is not its own.
+    """
+    # What `_format_security_body` wrote before the address: cut whole, so that a name holding
+    # `` ip=`` cannot pass for one.
+    prefix = f"actor={_strip_audit_field(username)} ip="
+    rows = conn.execute(
+        "SELECT al.detail FROM audit_log al JOIN admin_users u ON u.username = al.actor"
+        " WHERE u.username = ? AND al.action = 'sec:login.success' AND al.created_at >= ?"
+        " AND CASE WHEN al.actor_id IS NULL"
+        " THEN julianday(al.created_at) >= julianday(u.created_at) ELSE al.actor_id = u.id END",
+        (username, since.isoformat()),
+    ).fetchall()
+    addresses = (
+        row["detail"][len(prefix) :].partition(" ")[0]
+        for row in rows
+        if row["detail"].startswith(prefix)
+    )
+    return [address for address in addresses if address != "-"]
 
 
 def _insert_security_event(
