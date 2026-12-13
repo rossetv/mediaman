@@ -2434,9 +2434,10 @@
     }
     if (aimS !== null) land();
     if (countdownTimer !== null && !(byButton && overCreditsCard())) {
-      /* The video is over, or its credits play under the card: the countdown is what stops. */
+      /* The video is over, or its credits play under the card: the countdown stops, and Play
+         itself, as it says, plays the episode again. */
       hideUpnext();
-      return;
+      if (!byButton) return;
     }
     if (!byButton && upnextOpen()) return;
     if (swapping || (!hasPlayed && video.paused && !video.ended && root.classList.contains('is-loading'))) {
@@ -2568,7 +2569,7 @@
     var loading = wantPlaying && root.classList.contains('is-loading');
     /* New tracks are a pause in the picture, not in the play: only the spinner over it says so. */
     var busy = loading && !trackHold;
-    /* Ended is shown as such though the next episode counts down: a press there stops the count. */
+    /* Ended is shown as such though the next episode counts down: Play there stops the count and plays again. */
     var paused = shown(els.message) || (!loading && (video.ended || (video.paused && countdownTimer === null)));
     setName(els.play, paused ? 'Play' : 'Pause', 'Space');
     if (loading) els.play.setAttribute('aria-busy', 'true');
