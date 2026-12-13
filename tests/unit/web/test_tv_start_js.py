@@ -27,6 +27,12 @@ def test_back_or_stop_while_a_film_is_starting_stops_it(how) -> None:
     assert "is starting it" not in out["then"]
 
 
+def test_back_between_episodes_stops_the_play_while_the_next_one_is_starting() -> None:
+    out = _run("stopBetweenEpisodes")
+    assert "is starting it" in out["starting"]
+    assert out["asks"] == ["next", "stop"]
+
+
 def test_a_start_that_takes_long_offers_stop_and_ok_stops_it() -> None:
     out = _run("slowStart")
     assert out["early"]["buttons"] == []
