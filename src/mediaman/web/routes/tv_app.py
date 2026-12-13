@@ -179,6 +179,12 @@ def _scale(request: Request) -> float:
     return min(1.0, max(_LEAST_SCALE, int(width) / _STAGE_WIDTH))
 
 
+def _art(request: Request, held: repo.Tv, key: str, scale: float) -> str:
+    """This TV's address of a title's Plex backdrop, at the width its screen draws the stage."""
+    address = tv_viewer.img_url(request, held, "plex-art", key)
+    return f"{address}&w={round(_STAGE_WIDTH * scale)}"
+
+
 def _picture(
     request: Request,
     held: repo.Tv,
@@ -197,9 +203,9 @@ def _picture(
         kind = {None: "plex", "art": "plex-art"}.get(query.get("kind", [None])[0])
         if kind is None:
             return None
-        address = tv_viewer.img_url(request, held, kind, plex.group(1))
         if kind == "plex-art":
-            return address
+            return _art(request, held, plex.group(1), scale)
+        address = tv_viewer.img_url(request, held, kind, plex.group(1))
         asked = query.get("w", [""])[0]
         least = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
         # The web page's narrower width would blur on the TV's wider cards.
@@ -368,7 +374,7 @@ def _card(
         "kind": "show" if show else "movie",
         "poster": poster if isinstance(poster, str) else None,
         "backdrop": (
-            tv_viewer.img_url(request, held, "plex-art", ref.partition("-")[2])
+            _art(request, held, ref.partition("-")[2], _scale(request))
             if ref.startswith(("movie-", "show-"))
             else None
         ),
@@ -633,7 +639,7 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     kind, _, key = ref.partition("-")
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
-        extra["backdrop_url"] = tv_viewer.img_url(request, viewer.tv, "plex-art", key)
+        extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
     download = body.get("download")
     if isinstance(download, dict) and download.get("state"):
         # Said as Home's cards say it.
