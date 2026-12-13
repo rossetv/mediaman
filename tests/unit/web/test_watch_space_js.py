@@ -210,3 +210,29 @@ def test_a_title_an_admin_deleted_since_the_press_leaves_the_list_unannounced():
 
 def test_a_refused_download_again_puts_the_button_back_and_says_so():
     assert _run("againRefused") == {"button": "Download again", "toast": "error"}
+
+
+def test_however_fast_kinds_are_chosen_the_panel_ends_showing_the_last_one_with_its_link():
+    out = _run("fastKindChanges")
+    # Through a kind with no link (Other) and back to one with: the link is not lost to the fade.
+    assert out["abc"] == {
+        "layers": 1,
+        "shown": ["tv"],
+        "swaps": 0,
+        "heavy": 1,
+        "link": "See all 15 by size",
+        "title": "Heaviest first",
+        "fig": "716 GBTV Shows",
+    }
+    assert out["aba"]["link"] == "See all 35 by size"
+    assert out["aba"]["shown"] == ["movie"]
+    # Open, back and open again before anything has ended: one layer, the last kind's.
+    assert out["inBackIn"]["layers"] == 1
+    assert out["inBackIn"]["shown"] == ["tv"]
+    assert out["inBackIn"]["link"] == "See all 15 by size"
+
+
+def test_a_figure_that_a_count_wrote_is_rolled_over_even_to_what_it_said_before():
+    out = _run("countedFigure")
+    assert out["counted"] == "120 GB"
+    assert out["stays"] == "116 GB"

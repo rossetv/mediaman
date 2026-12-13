@@ -113,7 +113,7 @@ class Server {
     if (url === '/api/dashboard/evicted') return this.evicted;
     if (url === '/api/downloads') return this.downloads;
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
-    if (url.startsWith('/api/dashboard/heaviest')) return { kind: 'movie', titles: 35, items: [] };
+    if (url.startsWith('/api/dashboard/heaviest')) return { kind: 'movie', titles: url.includes('kind=tv') ? 15 : 35, items: [] };
     throw new Error('no route ' + url);
   }
   /* A kept title leaves its line and the figures; Undo puts it back. */
@@ -163,6 +163,17 @@ function markup() {
   ];
 }
 
+// With motion on, the page animates as a browser does, and an animation ends when the test says.
+let motion = false;
+const animations = [];
+Node.prototype.animate = function animate() {
+  const a = { done: false, onfinish: null, oncancel: null };
+  a.cancel = () => { if (!a.done) { a.done = true; if (a.oncancel) a.oncancel(); } };
+  a.finish = () => { if (!a.done) { a.done = true; if (a.onfinish) a.onfinish(); } };
+  animations.push(a);
+  return a;
+};
+
 async function page(setup = () => {}) {
   const doc = makeDocument();
   markup().forEach((m) => doc.body.appendChild(build(doc, m)));
@@ -199,7 +210,7 @@ async function page(setup = () => {}) {
     URLSearchParams,
     DOMMatrix: class { constructor() { this.m41 = 0; this.m42 = 0; this.a = 1; } },
     removeEventListener() {},
-    matchMedia: () => ({ matches: true }), // reduced motion: every change lands at once
+    matchMedia: (q) => ({ matches: !(motion && /reduced-motion/.test(q)) }), // reduced motion unless a scenario asks for motion
     requestAnimationFrame: (fn) => fn(performance.now() + 1e6), cancelAnimationFrame() {},
     innerHeight: 900, innerWidth: 1280,
     location: { pathname: '/', search: '', hash: '' },
@@ -237,6 +248,8 @@ async function page(setup = () => {}) {
     /* How long the timers still waiting wait. */
     waits: () => timers.filter((t) => t.fn).map((t) => t.ms),
     async run(ms) { timers.filter((t) => t.fn && t.ms <= ms).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
+    /* Every animation that is running comes to its end, as the time for it passing would. */
+    async finishAnimations() { animations.splice(0).forEach((a) => a.finish()); await settle(); },
     async refresh() { doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done' } }); await settle(); },
     text: (sel) => (one(sel) ? one(sel).textContent.replace(/ /g, ' ') : null),
     line: (key) => all('[data-line="' + key + '"] .space-item').filter((li) => !li.inert).map((li) => li.querySelector('.space-item__title').textContent.replace(/ /g, ' ')),
@@ -497,6 +510,69 @@ const scenarios = {
     await p.click(p.one('#space-evicted .space-item[data-id="14"] .space-go'));
     return { button: p.text('#space-evicted .space-item[data-id="14"] .space-go'), toast: p.last().opts.variant };
   },
+};
+
+/* The storage panel as it stands: how many layers there are, which one shows and what its header says. */
+function stage(p) {
+  const layers = p.all('.space-stage .space-layer');
+  const shown = layers.filter((l) => !l.classList.contains('is-off'));
+  const link = p.one('.space-stage .space-layer:not(.is-off) .space-all');
+  return {
+    layers: layers.length, shown: shown.map((l) => l.getAttribute('data-layer')), swaps: p.all('.space-swap').length,
+    heavy: p.all('.space-stage .space-layer:not(.is-off) .space-heavy').length,
+    link: link ? link.textContent : null,
+    title: p.text('.space-stage .space-layer:not(.is-off) .space-back-line > span'),
+    fig: p.text('.space-fig__one.is-on .space-fig__n'),
+  };
+}
+
+const pick = (p, k) => p.click(p.one('.space-seg[data-k="' + k + '"]'));
+
+async function settled(p) {
+  await p.finishAnimations();
+  await p.run(1000);
+  await p.finishAnimations();
+}
+
+scenarios.fastKindChanges = async () => {
+  motion = true;
+  const out = {};
+  for (const [name, path] of [['abc', ['other', 'tv']], ['aba', ['other', 'movie']]]) {
+    const p = await page();
+    await p.open();
+    await p.click(p.one('.space-cat[data-k="movie"]'));
+    await settled(p);
+    for (const k of path) await pick(p, k);
+    await settled(p);
+    out[name] = stage(p);
+  }
+  const p = await page();
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="movie"]'));
+  await p.click(p.one('.space-layer:not(.is-off) .space-back'));
+  await p.click(p.one('.space-cat[data-k="tv"]'));
+  await settled(p);
+  out.inBackIn = stage(p);
+  return out;
+};
+
+scenarios.countedFigure = async () => {
+  motion = true;
+  const p = await page();
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="movie"]'));
+  await settled(p);
+  // A refresh counts the open kind's Stays to a new amount ...
+  p.server.stats.storage.kinds.movie.reclaimable_bytes = 484 * GB;
+  await p.refresh();
+  await settled(p);
+  const counted = p.text('.space-stat[data-part="stays"] .space-count');
+  // ... and the next kind has the amount it showed before the count.
+  p.server.stats.storage.kinds.tv.reclaimable_bytes = 600 * GB;
+  await p.refresh();
+  await pick(p, 'tv');
+  await settled(p);
+  return { counted, stays: p.text('.space-stat[data-part="stays"] .space-count') };
 };
 
 const name = process.argv[2];
