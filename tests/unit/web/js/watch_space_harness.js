@@ -106,6 +106,8 @@ class Server {
     this.coming = []; // the evicted films and seasons on their way back, as /api/watch/again says them
     this.calls = [];
     this.fail = {}; // url part: { status, error }
+    this.heavy = {}; // kind: the heaviest titles it lists
+    this.deletes = []; // what each delete answers in turn: an error to refuse with, or nothing to go through
   }
   answer(url) {
     if (url === '/api/dashboard/stats') return this.stats;
@@ -113,7 +115,10 @@ class Server {
     if (url === '/api/dashboard/evicted') return this.evicted;
     if (url === '/api/downloads') return this.downloads;
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
-    if (url.startsWith('/api/dashboard/heaviest')) return { kind: 'movie', titles: url.includes('kind=tv') ? 15 : 35, items: [] };
+    if (url.startsWith('/api/dashboard/heaviest')) {
+      const k = /kind=(\w+)/.exec(url)[1];
+      return { kind: k, titles: url.includes('kind=tv') ? 15 : 35, items: this.heavy[k] || [] };
+    }
     throw new Error('no route ' + url);
   }
   /* A kept title leaves its line and the figures; Undo puts it back. */
@@ -133,6 +138,10 @@ class Server {
     const failing = Object.keys(this.fail).find((k) => url.includes(k));
     if (failing) return Promise.reject(Object.assign(new Error('refused'), this.fail[failing]));
     if (method === 'GET') return Promise.resolve(JSON.parse(JSON.stringify(this.answer(url))));
+    if (/^\/api\/media\/.+\/delete$/.test(url)) {
+      const refusal = this.deletes.shift();
+      return refusal ? Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal })) : Promise.resolve({ ok: true });
+    }
     const kept = /^\/api\/media\/(.+)\/(keep|unprotect)$/.exec(url);
     if (kept) this.keepOn(kept[1], kept[2] === 'keep');
     if (kept && kept[2] === 'keep') return Promise.resolve({ ok: true, keep: KEPT });
@@ -182,6 +191,8 @@ async function page(setup = () => {}) {
   const server = new Server();
   setup(server);
   const toasts = [];
+  const asked = [];
+  const answers = [];
   const timers = [];
   const ready = [];
   // The figures above are of this day: "today at 04:40" would turn into "yesterday" with the clock.
@@ -214,14 +225,19 @@ async function page(setup = () => {}) {
     requestAnimationFrame: (fn) => fn(performance.now() + 1e6), cancelAnimationFrame() {},
     innerHeight: 900, innerWidth: 1280,
     location: { pathname: '/', search: '', hash: '' },
-    UIFeedback: { toast: (message, opts) => { const t = { message, opts: opts || {} }; toasts.push(t); return t; }, dismiss() {}, dismissConfirm() {} },
+    UIFeedback: {
+      toast: (message, opts) => { const t = { message, opts: opts || {} }; toasts.push(t); return t; }, dismiss() {}, dismissConfirm() {},
+      // Each question is answered from `answers` in turn, yes when there is none left.
+      confirm: (opts) => { asked.push(opts); return Promise.resolve(answers.length ? answers.shift() : true); },
+    },
     addEventListener(type, fn) { if (type === 'load') ready.push(fn); },
   };
   ctx.window = ctx;
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   ctx.MM = { api: {
     get: (url) => server.request('GET', url), post: (url, body) => server.request('POST', url, body),
-    postForm: (url, body) => server.request('FORM', url, body), messageOf: (e, f) => f } };
+    postForm: (url, body) => server.request('FORM', url, body), messageOf: (e, f) => (e && e.message !== 'refused' ? e.message : f),
+    APIError: class extends Error { constructor(error, message, status) { super(message); this.error = error; this.status = status; } } } };
   doc.readyState = 'interactive';
   vm.createContext(ctx);
   ctx.navigator = { platform: 'Linux' };
@@ -239,7 +255,7 @@ async function page(setup = () => {}) {
   const one = (sel) => doc.querySelector(sel);
   const all = (sel) => doc.querySelectorAll(sel);
   const p = {
-    doc, server, toasts, $, one, all,
+    doc, ctx, server, toasts, asked, answers, $, one, all,
     async click(node) { click(doc, node); await settle(); },
     async open(name = 'storage') { await p.click($('meter')); if (name !== 'storage') await p.click($('space-tab-' + name)); },
     /* Let the timers that are due after *ms* run, as time passing would. */
@@ -591,6 +607,48 @@ scenarios.countedFigure = async () => {
   await settled(p);
   return { counted, stays: p.text('.space-stat[data-part="stays"] .space-count') };
 };
+
+/* Deleting a title from a kind's list, with the server's guards answering as they do. */
+const heavyItem = (id, title, over) => ({ media_item_id: id, ref: 'movie-' + id, title, kind: 'movie', size_bytes: 40 * GB, tag: 'reclaimable',
+  last_watched_at: null, poster_url: '', media_ids: [String(id)], seasons: 0, ...over });
+const REAUTH = { status: 403, error: 'reauth_required', data: { reauth_required: true }, message: 'Enter your password again.' };
+const PLAYING = { status: 409, error: 'playing', data: { playing: true }, message: 'Sundial is playing now. Delete it anyway?' };
+
+async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' }) {
+  const p = await page((s) => { s.heavy[kind] = items || [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')]; s.deletes = replies; });
+  const prompts = [];
+  if (reauth) {
+    p.ctx.MM.reauth = { run: (fn, words) => fn().catch((err) => {
+      if (!err.data || !err.data.reauth_required) throw err;
+      prompts.push(words);
+      if (reauth === 'cancel') throw new p.ctx.MM.api.APIError('reauth_cancelled', 'Cancelled', 0);
+      return fn();
+    }) };
+  }
+  p.answers.push(...(answer || []));
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="' + kind + '"]'));
+  await settled(p);
+  await p.click(p.one('.space-heavy__del'));
+  await settled(p);
+  await settled(p);
+  const rows = () => p.all('.space-layer:not(.is-off) .space-heavy__row b').map((b) => b.textContent);
+  return {
+    posts: p.posts().filter((c) => c[1].endsWith('/delete')), prompts, asked: p.asked.map((a) => [a.title, a.body, a.confirmLabel, a.confirmVariant]),
+    toasts: p.toasts.map((t) => t.message), rows: rows(), dimmed: p.all('.space-heavy__slot.is-deleting').length,
+  };
+}
+
+scenarios.deleteAsksForThePassword = () => deleting({ replies: [REAUTH] });
+scenarios.deleteWithNoPasswordPrompt = () => deleting({ replies: [], reauth: null });
+scenarios.deleteAsksAgainWhenPlaying = () => deleting({ replies: [PLAYING] });
+scenarios.deletePlayingDeclined = () => deleting({ replies: [PLAYING], answer: [true, false] });
+scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], reauth: 'cancel' });
+scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
+scenarios.deleteShowInOneRequest = () => deleting({ kind: 'tv', replies: [],
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
+scenarios.deleteShowPlaying = () => deleting({ kind: 'tv', replies: [PLAYING],
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
 
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
