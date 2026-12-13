@@ -71,6 +71,9 @@
   var AUTO_KBPS = 8000;
   /* Each person's own on a device several sign in on. */
   var ME = (document.getElementById('tv-mini') || { getAttribute: function () { return ''; } }).getAttribute('data-me');
+  var HLS_WORKER = root.getAttribute('data-hls-worker') || null;
+  /* Seconds of played video kept behind the place, enough for a few skips back. */
+  var BACK_BUFFER_S = 30;
   var QUALITY_KEY = 'mediaman.watch.quality' + (ME ? '.' + ME : '');
   var FAILED_KEY = 'mediaman.watch.failed';  // sorts of original this browser could not decode, as "sort@ms"
   var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000; // a browser is updated, and may decode it then
@@ -1901,9 +1904,13 @@
     playlistUrl = playlist;
     measured = false;
     var h = new Hls({
-      enableWorker: false,
+      /* The page's CSP allows no blob: worker, so hls.js is given its worker as a file of ours. */
+      enableWorker: !!HLS_WORKER,
+      workerPath: HLS_WORKER,
       startPosition: pos,
       maxBufferLength: 30,
+      /* What has played is let go of past this, not kept for the whole episode. */
+      backBufferLength: BACK_BUFFER_S,
       preferManagedMediaSource: true,
       xhrSetup: function (xhr, url) {
         if (!/\/seg\//.test(url)) return;

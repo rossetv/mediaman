@@ -101,6 +101,13 @@ def test_hls_loads_before_the_player_script():
     assert srcs.index("/static/vendor/hls/hls.min.js?v=") < srcs.index("/static/js/player.js?v=")
 
 
+def test_the_hls_worker_the_player_names_is_one_of_its_static_files():
+    _, page = _render(EPISODE)
+    worker = page.player()["data-hls-worker"] or ""
+    assert worker.startswith("/static/") and worker.endswith("?v=")
+    assert (TEMPLATES.parent / worker.removesuffix("?v=").removeprefix("/")).is_file()
+
+
 def test_the_ways_to_a_tv_load_before_the_player_and_googles_only_where_allowed():
     def scripts(**state):
         request = SimpleNamespace(state=SimpleNamespace(username="maren", **state))

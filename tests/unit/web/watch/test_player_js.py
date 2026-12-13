@@ -624,6 +624,14 @@ def test_a_stop_during_the_countdown_stays_at_the_end_and_never_replays(markup, 
     assert out["href"] == "/watch/play/1"
 
 
+def test_hls_js_runs_in_the_page_s_own_worker_file_and_lets_go_of_what_has_played(markup):
+    out = run(markup, "hls_config")
+    assert out["worker"] is True
+    assert out["path"] == out["named"]
+    assert out["path"].startswith("/static/")
+    assert 0 < out["backBuffer"] <= 60
+
+
 def test_after_the_countdown_only_play_itself_replays(markup):
     out = run(markup, "upnext_stops")
     assert (out["pictureReplays"], out["buttonReplays"]) == (0, 1)
