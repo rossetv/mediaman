@@ -48,6 +48,7 @@ from mediaman.services.arr.build import (
     build_radarr_from_db,
     build_sonarr_from_db,
 )
+from mediaman.services.arr.removal import ArrRefused, plan_movie, plan_season
 from mediaman.services.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.services.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.services.eviction.disks import (
@@ -466,8 +467,9 @@ class _Pass:
         One never begun is dropped, not carried out: whether its title may go is asked again
         of the disk, the line and what plays now. So is one whose files are all still on disk
         though Radarr/Sonarr was asked to delete them, when its title plays now or its disk no
-        longer needs the room. One that removed part of its title waits, kept, while its title
-        plays, and is finished by a later pass.
+        longer needs the room, and the service still holds them. One the service may have
+        taken is kept and not carried out again, for the files' going to be booked. One that removed part of
+        its title waits, kept, while its title plays, and is finished by a later pass.
         """
         conn = self.conn
         for action_id in fetch_eviction_ids(conn):
@@ -487,18 +489,77 @@ class _Pass:
             deletion = fetch_deletion(conn, action_id)
             plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
+                if self._arr_may_have_taken(deletion):
+                    continue
                 if plays or not self._needs_room(disk, report):
                     drop_eviction(conn, action_id)
                     conn.commit()
                     continue
             elif plays:
                 continue
+            arr_gone = {
+                path: mark[-1]
+                for path, mark in (deletion.arr_removal if deletion else {}).items()
+                if not os.path.lexists(path)
+            }
             result = self.execute({action_id})
             if result is None:
                 return
-            if result["reclaimed_bytes"] and disk is not None:
-                _count_evicted(conn, disk.disk_key, result["reclaimed_bytes"], self.now)
+            # What Radarr/Sonarr took after the pass that asked it is not in what this one freed.
+            after = fetch_deletion(conn, action_id)
+            freed = result["reclaimed_bytes"] + sum(
+                size
+                for path, size in arr_gone.items()
+                if after is None or path not in after.arr_removal
+            )
+            if freed and disk is not None:
+                _count_evicted(conn, disk.disk_key, freed, self.now)
                 conn.commit()
+
+    def _arr_may_have_taken(self, row: DeletionRow) -> bool:
+        """Whether a delete Radarr/Sonarr was asked for of *row* may have been taken: the
+        service no longer holds the title's files, or cannot be asked.
+
+        A delete it accepted takes the files whatever mediaman does after.
+        """
+        if not row.arr_removal:
+            return False
+        movie = row.media_type == "movie"
+        service = "Radarr" if movie else "Sonarr"
+        client = self.clients[service]
+        if client is None:
+            return service in self.unusable_arrs
+        # No write may be held through the request below.
+        self.conn.commit()
+        try:
+            plan = (
+                plan_movie(
+                    client,
+                    stored_id=row.radarr_id,
+                    tmdb_id=row.tmdb_id,
+                    tracked_files=row.tracked_files or [],
+                )
+                if movie
+                else plan_season(
+                    client,
+                    stored_id=row.sonarr_id,
+                    tvdb_id=row.tvdb_id,
+                    season=row.season_number,
+                    tracked_files=row.tracked_files or [],
+                )
+            )
+        except ArrRefused:
+            return False
+        # rationale: a service that cannot answer may have taken the delete; ask again next pass
+        except Exception:
+            logger.warning(
+                "eviction: %s could not be asked whether it took the delete of %r",
+                service,
+                row.title,
+                exc_info=True,
+            )
+            return True
+        return plan is None
 
     def _needs_room(self, disk: LibraryDisk | None, report: IncomingReport) -> bool:
         """Whether *disk* can be told to have less free than it needs, were every download
