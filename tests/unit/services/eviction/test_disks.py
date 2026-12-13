@@ -319,3 +319,20 @@ def test_links_on_a_mount_that_hangs_are_not_read_in_time_rather_than_none(monke
         assert linked_now("d", ["/hung/a.mkv"]) is None
     finally:
         release.set()
+
+
+def test_an_empty_folder_on_a_disk_that_holds_files_stays_trusted_beside_another_disk(
+    conn, folders, devices, tmp_path
+):
+    movies = folders("movies", 2000, 100)
+    tv = folders("tv", 4000, 900)
+    anime = folders("anime", 4000, 900, filled=False)
+    devices.update({movies: 1, tv: 2, anime: 2, str(tmp_path): 2})
+    _libraries(conn, ["1", "2", "3"], {"1": movies, "2": tv, "3": anime})
+
+    disks = {min(d.folders): d for d in library_disks(conn)}
+
+    shared = disks[anime]
+    assert shared.trusted and shared.folders == (anime, tv)
+    assert shared.disk_key == anime
+    assert shared.name == str(tmp_path)
