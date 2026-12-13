@@ -6,10 +6,11 @@ on:
   pull_request:
     branches: [main]
 
-# Cancel any in-flight run for the same branch/PR when a new one is triggered.
+# A new run cancels the one in flight for the same pull request. Runs on main queue instead:
+# one cancelled between pushing the image's tags and signing them would leave an unsigned image.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least-privilege default: jobs opt in to the permissions they need.
 permissions:
