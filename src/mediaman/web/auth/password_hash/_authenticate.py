@@ -35,7 +35,8 @@ def _short_circuit_authenticate(
     """Return a definite answer for the no-bcrypt fast paths.
 
     Returns ``False`` when the request is rejected without bcrypt
-    (empty username, or the username is locked from *client_ip*). Returns ``None`` when the
+    (empty username, the username is locked from *client_ip*, or its attempts are slowed and
+    this one must wait). Returns ``None`` when the
     caller must continue with the bcrypt verification path.
 
     The locked branch bumps `record_failure` so the escalation thresholds
@@ -49,6 +50,7 @@ def _short_circuit_authenticate(
         login_key,
         record_failure,
         spelled_login_ip_key,
+        take_login_turn,
     )
 
     # Reject empty usernames before touching bcrypt. Otherwise an
@@ -81,6 +83,16 @@ def _short_circuit_authenticate(
         )
         return False
 
+    # After the lock, so that an address locked out takes no turn from the others. Counted
+    # against no address: the password was not read.
+    if not take_login_turn(conn, username, client_ip):
+        logger.warning(
+            "auth.account_slowed user=%s ip=%s reason=slowdown_active",
+            _sanitise_log_field(username),
+            client_ip,
+        )
+        return False
+
     return None
 
 
@@ -108,8 +120,17 @@ def _verify_credentials_against_db(
     password: str,
     client_ip: str,
 ) -> bool:
-    """Run `verify_password` and update the login failure counter for *client_ip*."""
-    from mediaman.web.auth.login_lockout import login_ip_key, record_failure, record_success
+    """Run `verify_password` and update the login failure counters.
+
+    A wrong password counts for *client_ip* and for the username across every IP; a right one
+    clears the first and leaves the second, which is of other people's guesses.
+    """
+    from mediaman.web.auth.login_lockout import (
+        login_ip_key,
+        record_account_failure,
+        record_failure,
+        record_success,
+    )
 
     key = login_ip_key(username, client_ip)
     ok = verify_password(conn, username, password)
@@ -117,6 +138,7 @@ def _verify_credentials_against_db(
         record_success(conn, key)
     else:
         record_failure(conn, key)
+        record_account_failure(conn, username)
     return ok
 
 
@@ -131,12 +153,14 @@ def authenticate(
 
     The lockout counts failures per username and client IP (see
     `mediaman.web.auth.login_lockout`), so wrong guesses from one address
-    do not lock the user out from another.
+    do not lock the user out from another. Guesses from many addresses
+    are slowed per username instead, except from an address the account
+    signed in from.
 
     Always performs a bcrypt check — even for nonexistent users — to
     prevent timing-based username enumeration.
 
-    Two short-circuit paths skip the bcrypt cycle deliberately:
+    Three short-circuit paths skip the bcrypt cycle deliberately:
 
     * Empty username — there is no user to authenticate, and burning a
       bcrypt round per request would let an unauthenticated attacker
@@ -153,12 +177,15 @@ def authenticate(
       Without the continued counter bump the escalation-window logic in
       `mediaman.web.auth.login_lockout` cannot escalate to the 1-hour
       and 24-hour windows.
+    * Username slowed and this attempt not let through — saving the
+      bcrypt round is half the point of slowing. The count is kept by
+      the typed name, so a name with no account is refused the same way.
 
     The "constant-time" property is preserved across the *meaningful*
     branches: an attacker sending a real username gets the same
     bcrypt-cycle latency whether the user exists or not, since the
-    "user not found" path still burns a dummy bcrypt round. The empty
-    and locked paths are a different (and visible) latency, but the
+    "user not found" path still burns a dummy bcrypt round. The empty,
+    locked and slowed paths are a different (and visible) latency, but the
     information they leak — "you sent no username" or "this account is
     rate-limited" — is information the attacker already controls or
     can deduce from response volume anyway.

@@ -189,7 +189,7 @@ docker compose exec mediaman mediaman-create-user --role viewer
 docker compose exec mediaman mediaman-unlock-user maren
 ```
 
-The first line makes a viewer; leave out `--role viewer` for an admin. Five wrong passwords in a row from one address lock that name there for 15 minutes, ten for an hour and fifteen for 24 hours; the second line lifts that.
+The first line makes a viewer; leave out `--role viewer` for an admin. Five wrong passwords in a row from one address lock that name there for 15 minutes, ten for an hour and fifteen for 24 hours. Fifty wrong passwords for one name within 24 hours, from all addresses together, slow sign-in to that name to one try every 30 seconds; an address that name signed in from in the last 180 days is not slowed. The second line lifts both.
 
 ## Https and a reverse proxy
 
