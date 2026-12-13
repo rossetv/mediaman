@@ -66,7 +66,16 @@
 }
 
 /* A leaving toast is going: it takes no clicks while it fades. */
-.ui-toast.is-leaving { pointer-events: none; }
+.ui-toast.is-leaving {
+  pointer-events: none;
+  transition-duration: calc(var(--dur-fast) * .6), var(--dur);
+  transition-timing-function: linear, var(--ease-out);
+}
+/* One that comes while another goes waits for it to be gone: two toasts' words never overlap. */
+.ui-toast-host:has(.ui-toast.is-leaving) .ui-toast:not(.is-leaving) { transition-delay: calc(var(--dur-fast) * .6); }
+@media (prefers-reduced-motion: reduce) {
+  .ui-toast-host:has(.ui-toast.is-leaving) .ui-toast:not(.is-leaving) { transition-delay: 0s; }
+}
 
 /* Toast with an action (Undo): message left, button right. */
 .ui-toast--action {
