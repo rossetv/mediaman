@@ -183,6 +183,23 @@ def test_what_waits_for_room_comes_at_once_where_nothing_moves() -> None:
     assert "opacity: 0" in _of(".ttl__error[inert]") and "opacity: 0" in _of(".ttl__note[inert]")
 
 
+def test_the_line_under_the_button_comes_in_place_and_at_once_under_reduced_motion() -> None:
+    assert "animation: none" in _of(".ttl__under > .fade-in", "prefers-reduced-motion")
+
+
+def test_the_seasons_button_is_as_wide_with_a_count_as_queued() -> None:
+    way = "".join(
+        body for heads, body in _rules() if ".season-pick__go:is(.is-queued" in ", ".join(heads)
+    )
+    queued = re.search(r"min-width:\s*(\d+)px", way)
+    counted = re.search(r"min-width:\s*(\d+)px", _of(".season-pick__go.watch-btn--play"))
+    assert queued and counted and queued.group(1) == counted.group(1)
+
+
+def test_select_all_is_lit_only_while_it_has_something_to_do() -> None:
+    assert "color: var(--t3)" in _of('.season-pick__all[aria-disabled="true"]')
+
+
 def test_a_page_opened_over_a_playing_trailer_never_shows_its_own_picture_first() -> None:
     film = ".ttl.is-film:not(.is-melting) .ttl__hero > :is(.ttl__art, .ttl__fill)"
     rules = [body for selectors, body in _rules() if ", ".join(selectors) == film]

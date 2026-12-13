@@ -2458,6 +2458,62 @@ def test_a_show_with_every_season_evicted_does_not_say_none_are_picked() -> None
     assert out["summary"] == ""
 
 
+def test_back_in_the_library_ready_stands_as_long_as_on_a_card_before_play() -> None:
+    out = _evicted("readyThenPlay")
+    assert out["ready"] == "Ready"
+    assert out["play"] == "Resume"
+    assert out["under"] == "Your place is kept: 41 minutes in."
+
+
+def test_the_line_under_the_button_is_not_drawn_again_over_its_own_fade() -> None:
+    out = _evicted("noteKeepsEasing")
+    assert out["eased"] is True
+    assert out["kept"] is True
+    assert out["said"].startswith("Follow it in Downloads.")
+
+
+def test_the_picks_of_a_show_evicted_whole_say_what_one_press_does_and_what_stands_to_be_said() -> (
+    None
+):
+    out = _evicted("evictedPicks")
+    # Every season ticked: nothing left to select, and nothing under the chips to say.
+    assert (out["every"]["all"], out["every"]["none"], out["every"]["foot"]) == (
+        "true",
+        "false",
+        True,
+    )
+    assert (
+        out["every"]["note"]
+        == "One press downloads every season again, or pick the ones you want below."
+    )
+    assert (out["one"]["all"], out["one"]["note"]) == (
+        "false",
+        "One press downloads the season you picked.",
+    )
+    # Nothing ticked: the line says so, and Clear has nothing to do.
+    assert out["nothing"]["summary"] == "No seasons picked"
+    assert (out["nothing"]["none"], out["nothing"]["foot"]) == ("true", False)
+    assert out["nothing"]["note"] == "Pick the seasons you want below."
+    assert (out["again"]["all"], out["again"]["note"]) == ("true", out["every"]["note"])
+
+
+def test_after_a_press_the_summary_says_the_season_asked_is_on_the_way() -> None:
+    pressed = _evicted("evictedPicks")["pressed"]
+    assert (pressed["primary"], pressed["summary"]) == ("Queued", "1 season on the way")
+    assert _evicted("evictedPicks")["chips"] == [["1", "Evicted", True], ["2", "Queued", False]]
+
+
+def test_once_the_seasons_are_back_the_grey_pick_seasons_stays_where_the_queue_stood() -> None:
+    out = _evicted("seasonsBackReady")
+    assert out["queued"]["text"] == "Queued"
+    assert out["back"] == {
+        "hidden": False,
+        "text": "Pick seasons",
+        "disabled": "true",
+        "grey": True,
+    }
+
+
 def test_download_again_never_leaves_the_buttons_place_empty() -> None:
     out = _evicted("pressedSpot")
     assert out["pressed"] == {"text": "Queued", "faded": False}
