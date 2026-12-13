@@ -135,9 +135,9 @@ def _run_library_sync_job(secret_key: str) -> None:
             _rollback_quietly(db_conn)
 
 
-# A library sync is due at the same moment as a pass and takes seconds; the next pass is due
-# a minute on, so a pass waits less than that.
-_EVICTION_WAITS_SECONDS = 45.0
+# A library sync can be due at the same moment as every pass, so a pass waits for it, however
+# long a sync of a large library takes; only one pass runs or waits at a time.
+_EVICTION_WAITS_SECONDS = 600.0
 
 
 def _run_eviction_job(secret_key: str) -> None:
