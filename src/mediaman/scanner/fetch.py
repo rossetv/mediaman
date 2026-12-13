@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
@@ -135,11 +136,42 @@ class PlexFetcher:
             self._fetch_show_seasons(library_id, out, skipped)
         else:
             self._fetch_movies(library_id, out, skipped)
+        played = self._part_watched(library_id)
+        out = [
+            replace(f, watch_history=[*f.watch_history, {"viewed_at": at}])
+            if (at := played.get(f.item["plex_rating_key"]))
+            else f
+            for f in out
+        ]
         return FetchedLibrary(
             items=out,
             skipped_keys=frozenset(item["plex_rating_key"] for item in skipped),
             skipped_items=skipped,
         )
+
+    def _part_watched(self, library_id: str) -> dict[str, datetime]:
+        """When each title of the library part-watched on Plex was last played, by its key (a
+        season's for an episode); empty when Plex cannot list them.
+
+        A title someone is halfway through is not one nobody touches.
+        """
+        try:
+            deck = list(self._plex.server.library.sectionByID(int(library_id)).onDeck())
+        except (*_HISTORY_ERRORS, ValueError):
+            logger.warning("Plex could not list what is part-watched in library %s", library_id)
+            return {}
+        out: dict[str, datetime] = {}
+        for item in deck:
+            at = getattr(item, "lastViewedAt", None)
+            if not isinstance(at, datetime) or not (getattr(item, "viewOffset", 0) or 0) > 0:
+                continue
+            key = getattr(item, "parentRatingKey" if item.type == "episode" else "ratingKey", None)
+            if key is None:
+                continue
+            # plexapi gives a naive local time.
+            at = at.astimezone(UTC)
+            out[str(key)] = max(at, out.get(str(key), at))
+        return out
 
     def _fetch_show_seasons(
         self,
@@ -152,7 +184,7 @@ class PlexFetcher:
         lib_title = self._library_titles.get(library_id, "")
         default_anime = "anime" in lib_title
         for season in seasons:
-            media_type = "anime_season" if season.get("is_anime", default_anime) else "tv_season"
+            media_type = "anime_season" if default_anime or season.get("is_anime") else "tv_season"
             rating_key = season["plex_rating_key"]
             try:
                 watch_history = self._plex.get_season_watch_history(rating_key)
