@@ -392,7 +392,8 @@
 .player-pill:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .player-back:focus-visible,
 .player-start:focus-visible,
-.player-btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
+.player-btn:focus-visible,
+.player-rate-close:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
 .player-seek:focus-visible { outline: none; }
 .player-seek:focus-visible .player-seek-thumb { outline: 2px solid var(--g-focus); outline-offset: 3px; }
 .player-volume-slider:focus-visible { outline: none; }
