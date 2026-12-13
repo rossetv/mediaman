@@ -10,8 +10,10 @@ import pytest
 
 from mediaman.core.audit import log_audit
 from mediaman.db import init_db
+from mediaman.scanner.deletions import DeletionExecutor
 from mediaman.scanner.engine import ScanEngine
 from mediaman.scanner.repository._protection import follow_taken_keep
+from mediaman.scanner.repository.scheduled_actions import fetch_gone_library_ids
 from mediaman.web.repository.kept import delete_protections
 from tests.helpers.factories import (
     insert_admin_user,
@@ -129,17 +131,42 @@ class _GoneLibrary:
                 secret_key="test-key",
             )
             getattr(engine, run)()
+            if run == "run_scan":
+                self._delete(engine)
             self.freezer.tick(every)
+
+    def _delete(self, engine):
+        """Run the deletion pass over every due row, told what the scan found."""
+        gone = fetch_gone_library_ids(self.conn, self.libraries)
+        DeletionExecutor(conn=self.conn).execute(
+            unread_libraries=engine._left_out, gone_libraries=gone, arr_dates=engine._arr_cache
+        )
 
     def _scan_until_pruned(self):
         self._scan(2)
         assert not self.conn.execute("SELECT 1 FROM media_items WHERE id = '10'").fetchone()
 
     def _scan_until_due(self, *keys):
-        """Scan twice more, which schedules *keys*, then once their grace period is over."""
+        """Scan twice, schedule *keys*, then pass once their grace period is over."""
         self._scan(2)
+        self._schedule(*keys)
         assert self._scheduled() == set(keys)
         self._scan_past_grace()
+
+    def _schedule(self, *keys, grace=timedelta(days=14)):
+        """Line up *keys* for deletion once *grace* is over; one already lined up stays so."""
+        for key in set(keys) - self._scheduled():
+            assert self.conn.execute("SELECT 1 FROM media_items WHERE id = ?", (key,)).fetchone()
+            insert_scheduled_action(
+                self.conn,
+                media_item_id=key,
+                action="scheduled_deletion",
+                token=f"del-{key}",
+                token_used=False,
+                scheduled_at=datetime.now(UTC).isoformat(),
+                execute_at=(datetime.now(UTC) + grace).isoformat(),
+            )
+        self.conn.commit()
 
     def _scan_past_grace(self):
         self.freezer.tick(timedelta(days=15))
@@ -215,7 +242,8 @@ class TestFileOfATitleOfAGoneLibraryListedLaterAsAnother(_GoneLibrary):
         self.freezer.tick(timedelta(days=20))
         self._scan(1)
         assert shared.exists()
-        self._scan(1)
+        assert "20" not in self._scheduled()
+        self._schedule("20")
         self._scan_past_grace()
         assert not shared.exists()
 
@@ -226,6 +254,7 @@ class TestFileOfATitleOfAGoneLibraryListedLaterAsAnother(_GoneLibrary):
         self._scan_until_pruned()
         self._list("20", 2, other, [other, shared])
         self._scan(1)
+        self._schedule("20")
         scheduled = self.conn.execute(
             "SELECT id, action, execute_at FROM scheduled_actions WHERE media_item_id = '20'"
         ).fetchall()
@@ -285,8 +314,10 @@ class TestFileOfATitleOfAGoneLibraryListedLaterAsAnother(_GoneLibrary):
             "20", 4, self.folder, [episode], season_number=1, show_rating_key="s2", **_SEASON
         )
         self._scan(1)
+        self._schedule("20")
         self._list("21", 2, part, [part, film])
         self._scan(1)
+        self._schedule("21")
         # The folder was scheduled first, with a longer notice: it is due once the hold is over.
         self.conn.execute(
             "UPDATE scheduled_actions SET execute_at = ? WHERE media_item_id = '20'",
@@ -306,7 +337,7 @@ class TestFileOfATitleOfAGoneLibraryListedLaterAsAnother(_GoneLibrary):
         assert "21" not in self._scheduled()
 
         self._scan(1)
-        assert ("21" in self._scheduled()) is not watched
+        assert (film.exists(), part.exists(), episode.exists()) == (True, True, True)
 
     def test_a_folder_that_waited_with_such_a_title_is_scheduled_afresh_with_it(self):
         film, part, episode = self._file("film.mkv"), self._file("part.mkv"), self._file("E1.mkv")
@@ -501,6 +532,7 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
             self._list("30", 2, own, [own])
         self._list("20", 2, d, [d, lacks])
         self._scan(2)
+        self._schedule("20")
         self._unkeep("30")
 
         self._scan_past_grace()
@@ -523,6 +555,7 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
             self._list("30", 4, new.parent, [new], show_rating_key="s2", tmdb_id=7, **season)
         self._list("20", 4, two.parent, [two], season_number=2, show_rating_key="s3", **_SEASON)
         self._scan(2)
+        self._schedule("20")
         self._unkeep("s2")
 
         self._scan_past_grace()
@@ -540,6 +573,7 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
         self._list("30", 4, one.parent, [one], season_number=1, show_rating_key="s2", **_SEASON)
         self._list("20", 4, two.parent, [two], season_number=3, show_rating_key="s3", **_SEASON)
         self._scan(2)
+        self._schedule("20")
         self._unkeep("s2")
 
         self._scan_past_grace()
@@ -559,6 +593,7 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
         self._list("30", 2, a, [a])
         self._list("20", 2, b, [b])
         self._scan(2)
+        self._schedule("20")
         if ended == "removed by a person":
             with self.conn:
                 delete_protections(self.conn, "30")
@@ -573,6 +608,7 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
     ):
         b = self._listed_as_two()
         self._scan(2)
+        self._schedule("20")
         self.listed["2"][0]["plex_rating_key"] = "31"
         self._scan(1)
         assert not self.conn.execute("SELECT 1 FROM media_items WHERE id = '30'").fetchone()
@@ -584,11 +620,12 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
 
         assert b.exists() is not removed
 
-    def test_once_its_keep_ends_the_other_film_is_scheduled_afresh_and_only_then_deleted(self):
+    def test_once_its_keep_ends_the_held_deletion_is_cancelled_and_the_film_goes_when_lined_up_again(
+        self,
+    ):
         b = self._listed_as_two()
         self._scan_until_due("20")
         assert b.exists()
-        was_due = self._when_due("20")
 
         with self.conn:
             delete_protections(self.conn, "30")
@@ -596,8 +633,7 @@ class TestFilesOfAKeepATitleTook(_GoneLibrary):
         assert b.exists()
         assert "20" not in self._scheduled()
 
-        self._scan(1)
-        assert self._when_due("20") > was_due
+        self._schedule("20")
         assert b.exists()
         self._scan_past_grace()
         assert not b.exists()
@@ -762,7 +798,9 @@ class TestGoneLibraryAsShipped(_GoneLibrary):
             self._keep(action="snoozed", execute_at=(now + timedelta(days=30)).isoformat())
         self._list("20", 2, other, [other, shared])
 
-        self._scan(12, every=self._WEEK)
+        self._scan(1, every=self._WEEK)
+        self._schedule("20")
+        self._scan(11, every=self._WEEK)
 
         assert (own.exists(), shared.exists(), other.exists()) == (True, True, True)
         said = self._said("20")
@@ -792,7 +830,9 @@ class TestGoneLibraryAsShipped(_GoneLibrary):
         self._gone(film, [film])
         self._list("20", 2, copy, [copy], tmdb_id=7)
 
-        self._scan(8, every=self._WEEK)
+        self._scan(1, every=self._WEEK)
+        self._schedule("20")
+        self._scan(7, every=self._WEEK)
 
         assert copy.exists()
         assert len(self._said("20")) == 1
@@ -840,6 +880,7 @@ class TestTitlePrunedFromAListedLibraryAsShipped(_GoneLibrary):
         self._scan_until_pruned()
 
         self._scan(2)
+        self._schedule("20")
         self._scan_past_grace()
 
         assert episode.exists()
@@ -852,7 +893,7 @@ class TestTitlePrunedFromAListedLibraryAsShipped(_GoneLibrary):
 
         self._scan(1)
         assert film.exists()
-        self._scan(1)
+        self._schedule("20")
         self._scan_past_grace()
         assert not film.exists()
 
@@ -860,6 +901,7 @@ class TestTitlePrunedFromAListedLibraryAsShipped(_GoneLibrary):
     def test_a_keep_whose_files_cannot_be_read_holds_its_folder(self, stored):
         film = self._relisted("keep")
         self._scan(1)
+        self._schedule("20")
         with self.conn:
             self.conn.execute(
                 "UPDATE pruned_keeps SET tracked_files = ? WHERE action = 'held'", (stored,)
@@ -873,6 +915,7 @@ class TestTitlePrunedFromAListedLibraryAsShipped(_GoneLibrary):
     def test_a_keep_whose_owner_cannot_be_read_still_holds(self, stored):
         film = self._relisted("keep")
         self._scan(1)
+        self._schedule("20")
         with self.conn:
             self.conn.execute(
                 "UPDATE pruned_keeps SET given_to = ? WHERE action = 'held'", (stored,)
@@ -885,7 +928,7 @@ class TestTitlePrunedFromAListedLibraryAsShipped(_GoneLibrary):
     def test_a_late_watch_whose_files_cannot_be_read_holds_its_folder(self):
         film = self._relisted("watch", as_season=True)
         self._scan(1)
-        assert self._scheduled() == {"20"}
+        self._schedule("20")
         with self.conn:
             self.conn.execute("UPDATE pruned_watches SET tracked_files = '{bad'")
 
@@ -928,6 +971,7 @@ class TestTitlePrunedFromAListedLibraryAsShipped(_GoneLibrary):
             )
 
         self._scan(2)
+        self._schedule("40")
         self._scan_past_grace()
 
         assert not other.exists()

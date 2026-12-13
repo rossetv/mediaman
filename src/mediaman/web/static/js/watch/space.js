@@ -1,7 +1,8 @@
-/* Watch: the storage meter and its panel, for admins: what fills the disks, what
- * is scheduled for deletion, what went, and Scan now. Asked for once the page has
- * loaded, so a slow disk never holds it up. Needs watch/core.js, watch/address.js
- * and watch/keep.js; the way to All titles, watch/library.js.
+/* Watch: the storage meter and its panel, for admins. Titles are evicted only when a disk needs
+ * room, so the panel says what is available (the free space above what each disk keeps free, plus
+ * what is reclaimable), what would go first, and what went. Solid is what stays, hatched is
+ * reclaimable and an outline is free, on every bar. Needs watch/core.js, watch/address.js and
+ * watch/keep.js; the way to All titles, watch/library.js.
  */
 (function () {
   'use strict';
@@ -21,38 +22,51 @@
   var panes = {};
   TABS.forEach(function (k) { panes[k] = byId('space-' + k); });
   var foot = root.querySelector('.space__foot');
+  var rule = byId('space-rule');
   var ink = root.querySelector('.space__ink');
   var live = byId('space-live');
-  var scan = byId('space-scan');
 
-  var TYPES = {
-    movies: { name: 'Movies', unit: 'film', list: 'movie', cls: 'space-c--movies' },
+  var KINDS = {
+    movie: { name: 'Movies', unit: 'film', list: 'movies', cls: 'space-c--movies' },
     tv: { name: 'TV Shows', unit: 'show', list: 'tv', cls: 'space-c--tv' },
     anime: { name: 'Anime', unit: 'show', list: 'anime', cls: 'space-c--anime' },
-    other: { name: 'Other', cls: 'space-c--other' },
-    free: { name: 'Free', cls: 'space-c--free' }
+    other: { name: 'Other', cls: 'space-c--other' }
   };
-  var ORDER = ['movies', 'tv', 'anime', 'other', 'free'];
-  var LISTED = ['movies', 'tv', 'anime'];
+  var ORDER = ['movie', 'tv', 'anime', 'other'];
+  var LISTED = ['movie', 'tv', 'anime'];
+  var KIND_WORD = { movie: 'Movie', tv: 'TV', anime: 'Anime' };
+  var WHY = {
+    none_found: 'No copy found', hand_picked: 'Hand-picked copy', error: 'Couldn’t check',
+    later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
+    unchecked: 'Not checked yet'
+  };
+  var SHOW = 5; // rows of each disk's line
   var HEAVIEST = 8;
-  var NEARLY_FULL = 95;
-  var HOVER_MS = 110; // before the first segment opens
-  var NEXT_MS = 70; // from one segment to the next
-  var LEAVE_MS = 260; // after the pointer has left
   var INK_W = 100; // the width the tab's pill is scaled from
+  var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
+  var IDLE_MS = 15000; // and otherwise, while the panel is open
+  var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
+  var PLAY_MS = 1300; // from Ready to Play
+  var LEAVE_MS = 1400; // from Play to the row leaving the Evicted list
 
   var stats = null;
-  var scheduled = null; // the rows, once loaded
-  var deleted = null;
+  var recl = null; // the reclaimable line, once loaded
+  var evicted = null; // what went in the last 7 days
   var failed = {}; // what could not be loaded and is not known from before
-  var heavy = {}; // by type: { state: 'loading' | 'ok' | 'failed', items, total, unsized }
+  var heavy = {}; // by kind: { state: 'loading' | 'ok' | 'failed', items, titles }
   var heavyGen = 0;
 
   var isOpen = false;
   var tab = 'storage';
   var opener = null;
-  var act = null; // the type the bar shows, if any
-  var pinned = false;
+  var drill = null; // the kind the Storage tab has open, if any
+  var pinned = ''; // the part a tap lit: stays or free
+  var told = {}; // notices of the panel's own, by key: an answer to a press, or the end of making room
+  var making = {}; // the last making-room notice seen, by its key
+  var again = {}; // the evicted rows on their way back, by id
+  var newCount = 0; // evictions come since the Evicted tab was last looked at
+  var knownEvicted = null; // the evicted rows' ids already seen
+  var pollTimer = null;
 
   /* ── Small things ── */
 
@@ -61,53 +75,78 @@
     return node;
   }
 
+  function text(s) { return document.createTextNode(s); }
+
   function button(cls, label, fn) {
     var b = el('button', cls);
     b.type = 'button';
     if (label) b.append(el('span', '', label));
-    b.addEventListener('click', fn);
+    if (fn) b.addEventListener('click', fn);
     return b;
   }
 
   var plural = core.plural;
+  var GIB = 1024 * 1024 * 1024;
 
-  /* The server's "8.0 TB" as "8 TB". */
-  function trim(label) { return String(label).replace(/\.0 /, ' '); }
-
-  /* The server's format_bytes, for a sum it does not send. */
+  /* "1.17 TB", "445 GB", "20.5 GB": the meter's template writes sizes the same way. */
   function size(n) {
-    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return trim((i && n < 100 ? n.toFixed(1) : Math.round(n)) + ' ' + units[i]);
+    var gb = (n || 0) / GIB;
+    if (gb >= 1000) return (gb / 1024).toFixed(2).replace(/\.?0+$/, '') + ' TB';
+    if (gb >= 100) return Math.round(gb) + ' GB';
+    return (Math.round(gb * 10) / 10) + ' GB';
   }
 
-  /* What no scan has given a size yet takes some room all the same. */
-  function known(bytes, label) { return bytes ? trim(label) : 'Size not known'; }
+  /* A size that never breaks across lines. */
+  function nb(s) { return s.replace(/ /g, ' '); }
 
-  /* Before what scheduled titles add up to, when a scan has yet to size one of them. *state*: of those alone. */
-  function least(state) {
-    var lacks = scheduled ? scheduled.some(function (item) {
-      return !item.file_size_bytes && (!state || item.state === state);
-    }) : stats.scheduled.unsized_count > 0;
-    return lacks ? 'at least ' : '';
+  /* "Dockside · Season 2" keeps "Season 2" whole and never starts a line with its dot. */
+  function nbTitle(s) { return String(s).replace(/ · Season (\d+)/g, ' · Season $1'); }
+
+  function showOf(s) { return String(s).replace(/ · Season \d+$/, ''); }
+
+  var DAY = 86400000;
+
+  function daysSince(iso) { return Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / DAY)); }
+
+  /* "yesterday", "3 weeks ago", "14 months ago", "2 years ago". */
+  function ago(iso) {
+    var d = daysSince(iso);
+    if (d < 1) return 'today';
+    if (d === 1) return 'yesterday';
+    if (d < 7) return d + ' days ago';
+    if (d < 14) return 'last week';
+    if (d < 61) return Math.round(d / 7) + ' weeks ago';
+    var months = Math.round(d / 30.44);
+    if (months < 24) return months + ' months ago';
+    return Math.floor(d / 365.25) + ' years ago';
   }
 
-  function reclaimable(bytes, label, state) { return bytes ? least(state) + trim(label) + ' to reclaim' : 'size not known'; }
+  function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
 
-  /* The server's "330 days ago" as "11 months ago". */
-  function ago(label) {
-    var m = /^(\d+) days ago$/.exec(label || '');
-    if (!m) return label || '';
-    var days = Number(m[1]);
-    var by = days >= 365 ? [365, 'year'] : days >= 60 ? [30, 'month'] : days >= 14 ? [7, 'week'] : [1, 'day'];
-    return plural(Math.floor(days / by[0]), by[1]) + ' ago';
+  function clock(d) { return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  /* When a group of evictions happened: "Just now", "Today, 04:40", "Yesterday", "3 days ago", "8 December". */
+  function whenOf(iso) {
+    var at = new Date(iso);
+    var now = new Date();
+    if (now - at < 10 * 60000) return 'Just now';
+    if (sameDay(at, now)) return 'Today, ' + clock(at);
+    var y = new Date(now.getTime() - DAY);
+    if (sameDay(at, y)) return 'Yesterday';
+    var days = Math.round((new Date(now.toDateString()) - new Date(at.toDateString())) / DAY);
+    if (days < 4) return days + ' days ago';
+    return at.getDate() + ' ' + MONTHS[at.getMonth()];
   }
 
-  function withSeason(title, season) {
-    if (season === null || season === undefined) return title;
-    var name = season === 0 ? 'Specials' : 'Season ' + season;
-    return /(season\s*\d+|\bs\d+|specials)$/i.test(title) ? title : title + ' · ' + name;
+  /* "today at 04:40", "yesterday at 21:10", "on 8 December". */
+  function atOf(iso) {
+    var at = new Date(iso);
+    var now = new Date();
+    if (sameDay(at, now)) return 'today at ' + clock(at);
+    if (sameDay(at, new Date(now.getTime() - DAY))) return 'yesterday at ' + clock(at);
+    return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
   }
 
   function poster(url, item) {
@@ -124,8 +163,6 @@
     return box;
   }
 
-  function posterOf(item) { return poster(item.plex_rating_key ? '/api/poster/' + encodeURIComponent(item.plex_rating_key) : '', item); }
-
   function titleLink(node, ref, title) {
     if (!ref) return node;
     watch.address.name(ref, title);
@@ -135,11 +172,11 @@
     return node;
   }
 
-  var still = false; // while a drawing is only brought up to date
+  function reduce() { return core.reduceMotion(); }
 
-  function anim(node, frames, ms, fill) {
-    if (still || core.reduceMotion() || !node.animate) return null;
-    return node.animate(frames, { duration: ms, easing: core.token('--ease-out', 'ease-out'), fill: fill || 'none' });
+  function anim(node, frames, ms, opts) {
+    if (reduce() || !node || !node.animate) return null;
+    return node.animate(frames, Object.assign({ duration: ms, easing: core.token('--ease-out', 'ease-out') }, opts || {}));
   }
 
   function fast() { return core.tokenMs('--dur-fast', 150); }
@@ -150,18 +187,105 @@
     if (a) a.onfinish = a.oncancel = fn; else fn();
   }
 
-  /* Put *node* in *box* over what it holds, which fades from where it is. */
-  function swap(box, node, dx) {
-    toArray(box.children).forEach(function (old) {
-      if (old.inert) return;
-      old.inert = true;
-      var now = getComputedStyle(old);
-      after(anim(old, [{ opacity: now.opacity, transform: now.transform },
-        { opacity: 0, transform: 'translateX(' + (-dx || 0) + 'px)' }], fast(), 'forwards'),
-      function () { old.remove(); });
-    });
-    box.append(node);
-    anim(node, [{ opacity: 0, transform: 'translateX(' + (dx || 0) + 'px)' }, { opacity: 1, transform: 'none' }], dur());
+  /* Words that change in place: the old fade where they stood while the new rise in, so there is
+     never an empty moment. *words* is a string or a node. */
+  function say(node, words) {
+    if (!node) return;
+    var want = typeof words === 'string' ? words : words.textContent;
+    if (node.__said === want) return;
+    var had = node.__said !== undefined && node.textContent.trim() !== '';
+    node.__said = want;
+    var fresh = typeof words === 'string' ? text(words) : words;
+    if (!had || reduce() || !node.animate || !node.isConnected) {
+      node.textContent = '';
+      node.append(fresh);
+      return;
+    }
+    var before = node.getBoundingClientRect();
+    var ghost = el('span', 'space-ghost');
+    ghost.setAttribute('aria-hidden', 'true');
+    toArray(node.childNodes).forEach(function (c) { if (!c.classList || !c.classList.contains('space-ghost')) ghost.append(c); else c.remove(); });
+    var inner = el('span', 'space-in');
+    inner.append(fresh);
+    node.textContent = '';
+    node.append(inner);
+    if (getComputedStyle(node).position === 'static') node.style.position = 'relative';
+    var now = node.getBoundingClientRect();
+    Object.assign(ghost.style, { left: before.left - now.left + 'px', top: before.top - now.top + 'px' });
+    node.append(ghost);
+    anim(inner, [{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], dur(), { delay: dur() * 0.3, fill: 'backwards' });
+    after(anim(ghost, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], dur() * 0.8, { fill: 'forwards' }), function () { ghost.remove(); });
+  }
+
+  /* A size that counts from what it said to *bytes*. */
+  function countTo(node, bytes) {
+    if (!node) return;
+    var from = node.__bytes;
+    node.__bytes = bytes;
+    if (node.__run) cancelAnimationFrame(node.__run);
+    if (from === undefined || from === bytes || reduce()) { node.textContent = size(bytes); return; }
+    var t0 = performance.now();
+    var ms = 700;
+    var two = / TB$/.test(size(bytes)) && /\.\d\d /.test(size(bytes));
+    (function step(now) {
+      var k = Math.min(1, (now - t0) / ms);
+      var v = from + (bytes - from) * (1 - Math.pow(1 - k, 3));
+      // A figure that ends with two decimals keeps two while it runs, so it does not twitch.
+      node.textContent = k >= 1 ? size(bytes) : two && v / GIB >= 1000 ? (v / GIB / 1024).toFixed(2) + ' TB' : size(v);
+      node.__run = k < 1 ? requestAnimationFrame(step) : null;
+    })(t0);
+  }
+
+  /* *node* goes, and what is below closes up over its place. */
+  function collapse(node, done) {
+    node.inert = true;
+    if (reduce() || !node.animate) { node.remove(); if (done) done(); return; }
+    var cs = getComputedStyle(node);
+    node.style.overflow = 'hidden';
+    after(node.animate([
+      { height: node.offsetHeight + 'px', minHeight: '0px', opacity: 1, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginTop: cs.marginTop, marginBottom: cs.marginBottom },
+      { opacity: 0, offset: 0.4 },
+      { height: '0px', minHeight: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' }
+    ], { duration: slow() + 150, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' }), function () { node.remove(); if (done) done(); });
+  }
+
+  /* *node* comes, and what is below makes room for it as it grows. */
+  function growIn(node) {
+    if (reduce() || !node.animate) return;
+    var h = node.offsetHeight;
+    var cs = getComputedStyle(node);
+    node.style.overflow = 'hidden';
+    after(node.animate([
+      { height: '0px', opacity: 0, marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px' },
+      { height: h + 'px', opacity: 1, marginBottom: cs.marginBottom, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom }
+    ], { duration: slow() + 80, easing: core.token('--ease-out', 'ease-out') }), function () { node.style.overflow = ''; });
+  }
+
+  /* One block takes another's place; the height between them is eased, so nothing below jumps. */
+  function morph(old, neu) {
+    var h0 = old.offsetHeight;
+    old.replaceWith(neu);
+    if (reduce() || !neu.animate) return;
+    var h1 = neu.offsetHeight;
+    neu.style.overflow = 'hidden';
+    after(neu.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: slow() + 80, easing: core.token('--ease-out', 'ease-out') }),
+      function () { neu.style.overflow = ''; });
+    var inner = neu.querySelector(':scope > div');
+    anim(inner, [{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], dur(), { delay: 60, fill: 'backwards' });
+  }
+
+  /* A row goes: it is cut away from its foot up while the rows below slide over it. */
+  function rowGone(li, done) {
+    var list = li.parentNode;
+    li.inert = true;
+    if (reduce() || !li.animate) { li.remove(); if (done) done(); return; }
+    var rest = toArray(list.children).filter(function (x) { return x !== li && !x.classList.contains('is-gone'); });
+    var top = li.offsetTop;
+    var play = core.flip(rest);
+    li.style.top = top + 'px';
+    li.classList.add('is-gone');
+    play();
+    setTimeout(function () { li.remove(); if (done) done(); }, dur() + 120);
   }
 
   /* ── What the server knows ── */
@@ -171,7 +295,6 @@
      moves whenever a keep starts or ends, and refreshSeq with each refresh: an
      answer asked for before either moved is out of date. */
   var keepsInFlight = 0;
-  var keepSaved = false; // one of them was
   var keepGen = 0;
   var refreshSeq = 0;
   var refreshWaiting = false;
@@ -180,35 +303,34 @@
     return MM.api.get(url).then(function (data) { return { data: data }; }, function () { return { error: true }; });
   }
 
-  /* Ask again for everything that is, or will be, on show. Resolves true when
-     the page shows the server's latest, false when a newer refresh does; rejects
-     when it could not be had. */
+  /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
+     server's latest, false when a newer refresh does; rejects when it could not be had. */
   function refresh() {
     if (keepsInFlight > 0) { refreshWaiting = true; return Promise.resolve(false); }
     refreshWaiting = false;
     var seq = ++refreshSeq;
     var gen = keepGen;
-    var lists = isOpen || scheduled !== null;
+    var lists = isOpen;
     return Promise.all([
       get('/api/dashboard/stats'),
-      lists ? get('/api/dashboard/scheduled') : null,
-      lists ? get('/api/dashboard/deleted') : null
+      lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
+      lists ? get('/api/dashboard/evicted') : null
     ]).then(whenLanded).then(function (got) {
       if (seq !== refreshSeq) return false;
       if (gen !== keepGen) return refresh();
       failed.stats = got[0].error && !stats;
       if (got[0].data) stats = got[0].data;
       if (got[1]) {
-        failed.scheduled = got[1].error && !scheduled;
-        if (got[1].data) scheduled = got[1].data.items;
+        failed.recl = got[1].error && !recl;
+        if (got[1].data) recl = got[1].data;
       }
       if (got[2]) {
-        failed.deleted = got[2].error && !deleted;
-        if (got[2].data) deleted = got[2].data.items;
+        failed.evicted = got[2].error && !evicted;
+        if (got[2].data) evicted = got[2].data;
       }
       render();
-      if (got[1] && got[1].data) followPage();
       if (lists) loadHeavy();
+      schedule();
       if (got.some(function (g) { return g && g.error; })) throw new Error('refresh failed');
       return true;
     });
@@ -216,24 +338,33 @@
 
   function refreshQuietly() { refresh().catch(function () {}); }
 
-  /* The heaviest titles of each type that has any. The old list stands until
-     the new one comes. */
+  /* While open, the panel follows the server: often while room is made or a title comes back. */
+  function schedule() {
+    clearTimeout(pollTimer);
+    if (!isOpen) return;
+    var now = Date.now();
+    var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
+    var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
+      coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
+    pollTimer = setTimeout(function () {
+      if (coming.length) followDownloads();
+      refreshQuietly();
+    }, busy ? LIVE_MS : IDLE_MS);
+  }
+
+  /* The heaviest titles of each kind that has any. The old list stands until the new one comes. */
   function loadHeavy(only) {
     if (!stats) return;
     var gen = only ? heavyGen : ++heavyGen;
     LISTED.forEach(function (k) {
       if (only && k !== only) return;
-      if (!stats.storage.counts[k]) { delete heavy[k]; return; }
+      var kind = stats.storage.kinds[k];
+      if (!kind || !kind.titles) { delete heavy[k]; return; }
       if (!heavy[k] || heavy[k].state !== 'ok') heavy[k] = { state: 'loading' };
-      MM.api.get('/api/library?type=' + TYPES[k].list + '&sort=size_desc&per_page=' + HEAVIEST).then(whenLanded).then(function (data) {
+      MM.api.get('/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST).then(whenLanded).then(function (data) {
         if (gen !== heavyGen) return;
         var before = JSON.stringify(heavy[k].items);
-        heavy[k] = {
-          state: 'ok',
-          items: data.items,
-          total: data.total,
-          unsized: (data.stats && data.stats.no_size && data.stats.no_size[k]) || 0
-        };
+        heavy[k] = { state: 'ok', items: data.items, titles: data.titles };
         if (JSON.stringify(data.items) !== before) heavyCame(k);
       }, function () {
         if (gen !== heavyGen || heavy[k].state === 'ok') return;
@@ -245,42 +376,37 @@
 
   function render() {
     renderMeters();
-    renderRowLink();
-    renderCount();
     if (!isOpen) return;
-    footFor();
+    renderFoot();
     renderStorage();
-    renderScheduled();
-    renderDeleted();
+    renderReclaimable();
+    renderEvicted();
   }
 
-  /* Whether a scan would delete what is due. */
-  function deletes() { return !stats.deletions_off && !stats.dry_run; }
+  /* ── The figures ── */
 
-  function leaving() { return stats ? stats.scheduled.leaving : 0; }
+  function idle() { return !!stats.storage.would_be; }
 
-  /* The one disk whose threshold can be marked on the bar, as every library on it starts there. */
-  function markedDisk() {
-    var disks = stats.storage.disks;
-    return disks.length === 1 && disks[0].readable && disks[0].threshold_pct !== null ? disks[0] : null;
+  /* What is reclaimable and counts towards Available: none on a held disk, none in a trial run or with eviction off. */
+  function counted() { return idle() ? 0 : stats.storage.reclaimable_bytes; }
+
+  function heldDisks() { return stats.storage.disks.filter(function (d) { return d.held_by; }); }
+
+  function diskOf(key) { return stats.storage.disks.filter(function (d) { return d.key === key; })[0] || null; }
+
+  /* 'none', 'idle', 'stopped', 'limit' or 'room': what a kind's reclaimable is, as it stands. */
+  function roomKey(k) {
+    var kind = stats.storage.kinds[k];
+    if (k === 'other' || !kind || !kind.reclaimable_bytes && !held(kind)) return 'none';
+    if (idle()) return 'idle';
+    var h = held(kind);
+    return h === 'limit' ? 'limit' : h ? 'stopped' : 'room';
   }
 
-  function usedPct() {
-    var s = stats.storage;
-    return s.total_bytes ? s.used_bytes / s.total_bytes * 100 : 0;
-  }
-
-  /* 'bad', 'warn' or '', and what to say of it. One disk among several is named. */
-  function pressure() {
-    var pct = usedPct();
-    var disks = stats.storage.disks;
-    var over = disks.filter(function (d) { return d.over_threshold; });
-    var limit = '';
-    if (over.length) {
-      limit = 'above your ' + (over.length > 1 ? 'limits' : over[0].threshold_pct + '% limit');
-      if (disks.length > 1) limit += ' on ' + over.map(function (d) { return d.path; }).join(' and ');
-    }
-    return { level: pct >= NEARLY_FULL ? 'bad' : over.length ? 'warn' : '', limit: limit, pct: Math.round(pct) };
+  function held(kind) {
+    var by = null;
+    (kind.disks || []).forEach(function (key) { var d = diskOf(key); if (d && d.held_by) by = by || d.held_by; });
+    return by;
   }
 
   /* ── The meter ── */
@@ -290,102 +416,46 @@
 
   function meters() { return toArray(document.querySelectorAll('[data-space-open]')); }
 
+  function meterLabel() {
+    var s = stats.storage;
+    return 'Storage: ' + size(s.available_bytes) + ' available of ' + size(s.total_bytes) + ': ' +
+      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable';
+  }
+
   function renderMeters() {
-    var busy = scan.classList.contains('is-busy');
     toArray(document.querySelectorAll('.space-meter')).forEach(function (b) {
       if (!stats && !failed.stats) return;
       b.removeAttribute('aria-busy');
-      b.textContent = '';
-      b.className = 'space-meter' + (busy ? ' space-meter--scanning' : '');
-      if (busy) b.setAttribute('aria-busy', 'true');
-      if (!stats || !stats.storage.readable) {
+      var s = stats && stats.storage;
+      if (!s || !s.readable || !s.total_bytes) {
+        b.textContent = '';
+        b.className = 'space-meter';
         var unset = !!stats && stats.show_storage && noPaths();
-        var text = !stats || !stats.show_storage ? 'Storage' : unset ? 'Not set up' : 'Can’t read storage';
-        if (text !== 'Storage' || !stats) b.classList.add('space-meter--off');
-        var words = el('span', 'space-meter__free', text === 'Storage' ? text : unset ? text : 'Can’t read');
-        if (!unset && text !== 'Storage') words.append(el('span', 'space-meter__word', ' storage'));
-        add(b, MM.dom.icon('i-hard-drive'), words);
-        b.setAttribute('aria-label', !stats ? 'Storage, couldn’t be loaded' + leavingLabel()
-          : (text === 'Storage' ? text : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read') + marks(b) + leavingLabel());
+        var words = !stats || !stats.show_storage ? 'Storage' : unset ? 'Not set up' : 'Can’t read storage';
+        if (words !== 'Storage' || !stats) b.classList.add('space-meter--off');
+        var free = el('span', 'space-meter__free', words === 'Storage' ? words : unset ? words : 'Can’t read');
+        if (!unset && words !== 'Storage') free.append(el('span', 'space-meter__word', ' storage'));
+        add(b, MM.dom.icon('i-hard-drive'), free);
+        b.setAttribute('aria-label', !stats ? 'Storage, couldn’t be loaded'
+          : words === 'Storage' ? words : unset ? 'Storage, not set up' : 'Storage: the disks can’t be read');
         return;
       }
-      var s = stats.storage;
-      var p = pressure();
-      if (p.level) b.classList.add('space-meter--' + p.level);
-      var bar = el('span', 'space-meter__bar');
-      var fill = el('span', 'space-meter__fill');
-      fill.style.setProperty('--used', s.total_bytes ? s.used_bytes / s.total_bytes : 0);
-      bar.append(fill);
-      var free = el('span', 'space-meter__free', trim(s.free));
-      free.append(el('span', 'space-meter__word', ' free'));
-      add(b, bar, free);
-      b.setAttribute('aria-label', 'Storage: ' + trim(s.free) + ' free of ' + trim(s.total) +
-        (p.level === 'bad' ? ', nearly full' : '') + (p.limit ? ', ' + p.limit : '') +
-        marks(b) + leavingLabel());
-      if (leaving()) b.append(el('span', 'space-meter__leaving', leaving() + ' leaving'));
-    });
-  }
-
-  /* The marks of a missing folder, of paused deletions, of off deletions and of a dry run, and their words. */
-  function marks(b) {
-    var said = '';
-    var paused = pausedArr().length || stats.arr_unplaced;
-    if (stats.unavailable_roots.length || paused) {
-      b.append(MM.dom.icon('i-triangle-exclamation', 'space-meter__warn'));
-    }
-    if (stats.unavailable_roots.length) {
-      said += stats.unavailable_roots.length === 1 ? ', a folder is missing' : ', ' + stats.unavailable_roots.length + ' folders are missing';
-    }
-    if (paused) said += ', deletions are paused';
-    if (!deletes()) {
-      b.append(MM.dom.icon('i-circle-info', 'space-meter__info'));
-      said += stats.deletions_off ? ', deletions are off' : ', a dry run is on';
-    }
-    return said;
-  }
-
-  /* The services the last scan could not reach, but one whose key was saved again since: the next scan will. */
-  function pausedArr() {
-    var saved = stats.arr_key_saved || [];
-    return stats.arr_unreachable.filter(function (name) { return saved.indexOf(name) < 0; });
-  }
-
-  function leavingLabel() {
-    return (scan.classList.contains('is-busy') ? ', scanning' : '') + (leaving() ? '. ' + plural(leaving(), 'title') + ' scheduled for deletion' : '');
-  }
-
-  /* Beside Leaving soon's heading. */
-  function renderRowLink() {
-    var row = leavingRow();
-    var title = row && row.querySelector('.watch-row__title');
-    if (!title || !stats) return;
-    var link = row.querySelector('.space-row-link');
-    if (!leaving()) { if (link) link.remove(); return; }
-    if (!link) {
-      var head = title.closest('.watch-row__head');
-      if (!head) {
-        head = el('div', 'watch-row__head');
-        title.before(head);
-        head.append(title);
+      b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '');
+      var bar = b.querySelector('.space-meter__bar');
+      var count = b.querySelector('.space-meter__free > .space-count');
+      if (!bar || !count) {
+        b.textContent = '';
+        bar = add(el('span', 'space-meter__bar'), el('span', 'space-meter__held'), el('span', 'space-meter__fill'));
+        var words2 = el('span', 'space-meter__free');
+        count = el('span', 'space-count');
+        add(words2, count, el('span', 'space-meter__word', ' available'));
+        add(b, bar, words2);
       }
-      link = el('button', 'space-row-link');
-      link.type = 'button';
-      link.setAttribute('data-space-open', 'scheduled');
-      link.setAttribute('aria-haspopup', 'dialog');
-      link.setAttribute('aria-controls', 'space');
-      title.after(link);
-    }
-    link.textContent = '';
-    var freed = reclaimable(stats.scheduled.leaving_bytes, stats.scheduled.leaving_size, 'leaving');
-    add(link, document.createTextNode(plural(leaving(), 'title') + ' · ' + freed), MM.dom.icon('i-chevron-right'));
-    link.setAttribute('aria-label', 'Manage scheduled deletions: ' + plural(leaving(), 'title') + ', ' + freed);
-  }
-
-  function renderCount() {
-    var t = byId('space-tab-scheduled');
-    t.querySelector('.space-tab__count').textContent = leaving() || '';
-    t.setAttribute('aria-label', 'Scheduled for deletion' + (leaving() ? ', ' + plural(leaving(), 'title') : ''));
-    placeInk(false);
+      bar.firstChild.style.setProperty('--held', 1 - s.free_bytes / s.total_bytes);
+      bar.lastChild.style.setProperty('--used', Math.max(0, 1 - (s.free_bytes + counted()) / s.total_bytes));
+      countTo(count, s.available_bytes);
+      b.setAttribute('aria-label', meterLabel());
+    });
   }
 
   /* ── Opening and closing ── */
@@ -431,7 +501,7 @@
   function show(name, fresh, byKey) {
     clearTimeout(hideTimer);
     land();
-    watch.keep.closeMenu(false);
+    closeMenus();
     isOpen = true;
     root.hidden = false;
     root.inert = false;
@@ -440,20 +510,22 @@
     releasePage();
     holdPage();
     expanded(true);
+    if (fresh) {
+      drill = null;
+      pinned = '';
+      told = {};
+      making = {};
+      storageShape = '';
+    }
     setTab(name, false);
     loadingPanes();
-    if (fresh) {
-      act = null;
-      pinned = false;
-      drawn = '';
-    }
     render();
     void panel.offsetWidth; // start the entrance from the closed look
     root.classList.add('is-open');
     placeInk(false);
     // Safari rings whatever a script focuses after a press it gave no focus to.
     if (fresh) (byKey ? tabButton(tab) : panel).focus({ preventScroll: true });
-    if (name === 'storage' && !act) {
+    if (name === 'storage' && !drill) {
       toArray(panes.storage.querySelectorAll('.space-seg')).forEach(function (s, i) {
         anim(s, [{ opacity: 0, transform: 'scaleX(.6)' }, { opacity: 1, transform: 'none' }], dur() + i * 20);
       });
@@ -471,15 +543,14 @@
   function hide(under) {
     if (!isOpen) return;
     isOpen = false;
+    clearTimeout(pollTimer);
     stay();
     var active = document.activeElement;
     left = root.contains(active) ? { node: active, key: focusKey(active) } : null;
     land();
     // What it asks is of the panel: it must not outlive it, over a page that has the focus.
     window.UIFeedback.dismissConfirm();
-    clearTimeout(enterTimer);
-    clearTimeout(leaveTimer);
-    watch.keep.closeMenu(false);
+    closeMenus();
     root.classList.remove('is-open');
     root.classList.toggle('is-under', !!under);
     tellTab();
@@ -487,20 +558,23 @@
     releasePage();
     root.inert = true;
     expanded(false);
-    hideTimer = setTimeout(function () { root.hidden = true; }, core.reduceMotion() ? 0 : slow());
+    hideTimer = setTimeout(function () { root.hidden = true; }, reduce() ? 0 : slow());
     if (under) return;
     var to = opener && document.body.contains(opener) && opener.getClientRects().length ? opener
       : meters().filter(function (b) { return b.getClientRects().length; })[0];
     if (to) to.focus({ preventScroll: true });
   }
 
+  var HEADINGS = { reclaimable: 'Reclaimable', evicted: 'Evicted', activity: 'Activity' };
+
   watch.address.layer({
     name: 'storage',
-    depth: 40,
+    // Above Settings, which has a way to it.
+    depth: 47,
     hash: true,
-    heading: function (name) { return { scheduled: 'Scheduled', deleted: 'Deleted', activity: 'Activity' }[name] || 'Storage'; },
+    heading: function (name) { return HEADINGS[name] || 'Storage'; },
     read: function (here) {
-      var m = /^storage(?:-(scheduled|deleted|activity))?$/.exec(here.hash);
+      var m = /^storage(?:-(reclaimable|evicted|activity))?$/.exec(here.hash);
       return m && (!m[1] || panes[m[1]]) ? m[1] || 'storage' : null;
     },
     open: function (name, how) {
@@ -596,9 +670,7 @@
   function panelSpots() {
     if (tab !== 'storage') return [];
     var box = panes.storage.getBoundingClientRect();
-    return toArray(panes.storage.querySelectorAll('.space-layer:not([inert]) a.space-heavy__row')).filter(function (a) {
-      return !a.inert;
-    }).map(function (a) {
+    return toArray(panes.storage.querySelectorAll('.space-layer:not([inert]) a.space-heavy__row')).map(function (a) {
       return { ref: a.getAttribute('data-title-ref'), pic: a.querySelector('.space-mini'), name: a.querySelector('b') };
     }).filter(function (s) {
       var pic = s.pic.getBoundingClientRect();
@@ -641,7 +713,7 @@
 
   function arrive(from) {
     var flown = fly(from, gridSpots, gridNode());
-    if (core.reduceMotion()) return;
+    if (reduce()) return;
     gridCards().forEach(function (card) {
       if (flown.indexOf(card) >= 0 || !card.animate || card.getBoundingClientRect().top > window.innerHeight) return;
       card.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
@@ -653,7 +725,7 @@
      in *box*, which is itself still moving in. Returns the rows that were carried. */
   function fly(from, spots, box) {
     if (!box.animate) return [];
-    if (core.reduceMotion()) {
+    if (reduce()) {
       box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: fast() });
       return [];
     }
@@ -746,11 +818,18 @@
     else if (isOpen && e.target.closest('[data-space-close]')) closePanel();
   });
 
+  // Cleanup settings, or a notice's way to them: the panel gives way to Settings, which opens
+  // from the link as it does anywhere.
+  root.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="/settings"]');
+    if (a && isOpen) hide(true);
+  }, true);
+
   document.addEventListener('keydown', function (e) {
     if (!isOpen || e.key !== 'Escape' || e.defaultPrevented) return;
     if (watch.address.top() !== 'storage' || document.querySelector('.ui-confirm-overlay:not(.is-leaving)')) return;
     e.preventDefault();
-    if (tab === 'storage' && act) collapse();
+    if (tab === 'storage' && drill) openKind(null);
     else closePanel();
   });
 
@@ -797,11 +876,10 @@
     if (move) anim(ink, [{ transform: was }, { transform: to }], dur());
   }
 
-  /* The foot is Scan now's, or on Activity that tab's own: how fresh it is, and who sees it. */
+  /* The foot is the rule's, or on Activity that tab's own: how fresh it is, and who sees it. */
   function footFor() {
     var own = tab === 'activity';
     toArray(foot.children).forEach(function (n) { n.hidden = n.classList.contains('act-foot') ? !own : own; });
-    foot.hidden = !own && !stats && !!failed.stats;
   }
 
   /* Activity (watch/activity.js) draws itself while it is on show, and stops asking when it is not. */
@@ -825,6 +903,8 @@
       panes[k].inert = k !== name;
     });
     tab = name;
+    if (name === 'evicted') setCount(0);
+    closeMenus();
     footFor();
     placeInk(moved);
     if (focus) tabButton(name).focus({ preventScroll: true });
@@ -851,6 +931,39 @@
 
   window.addEventListener('resize', function () { if (isOpen) placeInk(false); });
 
+  /* The Evicted tab's count of evictions come since it was last looked at. */
+  function setCount(n) {
+    var c = tabButton('evicted') && tabButton('evicted').querySelector('.space-tab__count');
+    if (!c) return;
+    var more = n > newCount;
+    newCount = n;
+    c.textContent = n ? String(n) : '';
+    tabButton('evicted').setAttribute('aria-label', 'Evicted' + (n ? ', ' + plural(n, 'new title') : ''));
+    if (!more || reduce()) return;
+    c.classList.remove('is-pop');
+    void c.offsetWidth;
+    c.classList.add('is-pop');
+  }
+
+  /* ── The foot ── */
+
+  var RULES = {
+    idle: 'Evicts only when a disk needs room',
+    trial: 'Trial run: nothing is really evicted',
+    off: 'Automatic eviction is off',
+    waiting: 'A download is waiting for space'
+  };
+
+  function renderFoot() {
+    if (!stats) return;
+    var f = stats.foot || { state: 'idle' };
+    var words = f.state === 'stopped' ? 'Eviction stopped on ' + (f.name || f.disk)
+      : f.state === 'limit' ? 'Held by today’s limit on ' + (f.name || f.disk)
+      : RULES[f.state] || RULES.idle;
+    rule.setAttribute('data-rule', RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
+    say(rule.querySelector('.space__rule-say'), words);
+  }
+
   /* ── States every tab has ── */
 
   function skel(cls) { return el('span', 'skel ' + cls); }
@@ -868,12 +981,12 @@
     });
   }
 
-  function failure(text, retry) {
+  function failure(words, retry) {
     var s = el('div', 'space-say');
     s.setAttribute('role', 'alert');
-    var again = button('btn btn--secondary', 'Try again', retry);
-    again.prepend(MM.dom.icon('i-rotate-right'));
-    return add(s, el('b', '', text), el('span', '', 'Nothing has changed. Check the connection and try again.'), again);
+    var again2 = button('btn btn--secondary', 'Try again', retry);
+    again2.prepend(MM.dom.icon('i-rotate-right'));
+    return add(s, el('b', '', words), el('span', '', 'Nothing has changed. Check the connection and try again.'), again2);
   }
 
   function tryAgain(e) {
@@ -883,79 +996,20 @@
     refresh().then(done, done);
   }
 
-  function notices() {
-    var out = [];
-    if (stats.unavailable_roots.length) {
-      var warn = el('div', 'space-notice');
-      warn.setAttribute('role', 'alert');
-      var list = el('ul');
-      stats.unavailable_roots.forEach(function (r) {
-        add(list, add(el('li'), el('b', '', r.path), document.createTextNode(' is empty or not mounted: ' +
-          plural(r.waiting, 'scheduled deletion') + (r.waiting === 1 ? ' is waiting' : ' are waiting'))));
-      });
-      out.push(add(warn, MM.dom.icon('i-triangle-exclamation'), list));
-    }
-    var unread = stats.arr_key_unreadable || [];
-    var saved = stats.arr_key_saved || [];
-    var down = stats.arr_unreachable.filter(function (name) { return unread.indexOf(name) < 0 && saved.indexOf(name) < 0; });
-    if (down.length) {
-      var paused = el('div', 'space-notice');
-      paused.setAttribute('role', 'alert');
-      out.push(add(paused, MM.dom.icon('i-triangle-exclamation'),
-        el('p', '', 'Deletions are paused: ' + down.join(' and ') +
-          ' can’t be reached. The next scan will try again.')));
-    }
-    if (unread.length) {
-      var keyed = el('div', 'space-notice');
-      keyed.setAttribute('role', 'alert');
-      out.push(add(keyed, MM.dom.icon('i-triangle-exclamation'),
-        el('p', '', 'Deletions are paused: the saved ' + unread.join(' and ') + ' key can’t be read. Enter it again in Settings.')));
-    }
-    if (saved.length) {
-      var savedSay = el('div', 'space-notice space-notice--info');
-      savedSay.setAttribute('role', 'status');
-      out.push(add(savedSay, MM.dom.icon('i-circle-info'),
-        el('p', '', 'The ' + saved.join(' and ') + (saved.length === 1 ? ' key is saved. The next scan will use it.' : ' keys are saved. The next scan will use them.'))));
-    }
-    if (stats.arr_unplaced) {
-      var unplaced = el('div', 'space-notice');
-      unplaced.setAttribute('role', 'alert');
-      out.push(add(unplaced, MM.dom.icon('i-triangle-exclamation'),
-        el('p', '', 'TV deletions are paused: Sonarr didn’t list one series’ files. The next scan will try again.')));
-    }
-    if (stats.deletions_off) {
-      var info = el('div', 'space-notice space-notice--info');
-      info.setAttribute('role', 'status');
-      out.push(add(info, MM.dom.icon('i-circle-info'),
-        el('p', '', 'Deletions are off. To turn them on, set MEDIAMAN_DELETE_ROOTS in the server’s environment to the folders mediaman may delete from.')));
-    }
-    if (stats.dry_run) {
-      var dry = el('div', 'space-notice space-notice--info');
-      dry.setAttribute('role', 'status');
-      out.push(add(dry, MM.dom.icon('i-circle-info'),
-        el('p', '', 'Dry run is on: scans delete nothing until it is turned off.')));
-    }
-    return out;
-  }
-
-  function empty(icon, title, text, link) {
+  function empty(name, title, words, link) {
     var box = el('div', 'space-empty');
     box.tabIndex = -1;
-    add(box, MM.dom.icon(icon), el('b', '', title), el('p', '', text));
+    add(box, MM.dom.icon(name), el('b', '', title), el('p', '', words));
     if (link) {
-      var a = el('a', 'btn btn--secondary', 'Open Settings');
-      a.href = '/settings';
+      var a = el('a', 'btn btn--secondary', link[0]);
+      a.href = link[1];
       box.append(a);
     }
     return box;
   }
 
-  function connectPlex() {
-    return empty('i-plug', 'Connect Plex to get started', 'Add your Plex URL and token in Settings.', true);
-  }
-
-  /* Redraw a pane, its place and the focus in it kept: a control that went
-     hands the focus to *spare()*. */
+  /* Redraw a pane, its place and the focus in it kept: a control that went hands the focus to
+     *spare()*. */
   function redraw(pane, draw, spare) {
     var top = pane.scrollTop;
     var active = document.activeElement;
@@ -972,743 +1026,1189 @@
   function focusKey(node) {
     var k = node.getAttribute('data-k');
     if (k) return '.' + node.classList[0] + '[data-k="' + k + '"]';
+    var id = node.getAttribute('data-space-keep');
+    if (id) return '[data-space-keep="' + id + '"]';
     if (node.classList.contains('space-all')) return '.space-layer:not([inert]) .space-all';
     return node.classList.contains('space-back') ? '.space-layer:not([inert]) .space-back' : '';
   }
 
+  /* ── Notices ── */
+
+  function disk(n) { return diskOf(n.disk) || { free_bytes: 0, keep_free_bytes: 0, reclaimable_bytes: 0 }; }
+
+  /* What stays on the disk *key* and why: "34 films there are kept and 1 arrived today." */
+  function keptOn(key) {
+    var kept = 0;
+    var arrived = 0;
+    var units = {};
+    LISTED.forEach(function (k) {
+      var kind = stats.storage.kinds[k];
+      if (!kind || (kind.disks || []).indexOf(key) < 0) return;
+      kept += kind.kept || 0;
+      arrived += kind.arrived_today || 0;
+      units[KINDS[k].unit] = true;
+    });
+    var unit = Object.keys(units).length === 1 ? Object.keys(units)[0] : 'title';
+    if (!kept && !arrived) return '';
+    return (kept ? plural(kept, unit) + ' there ' + (kept === 1 ? 'is' : 'are') + ' kept' : '') +
+      (kept && arrived ? ' and ' : '') + (arrived ? (kept ? arrived : plural(arrived, unit)) + ' arrived today' : '') + '.';
+  }
+
+  function fitWords(n) {
+    var d = n.at || disk(n);
+    var above = Math.max(0, d.free_bytes - d.keep_free_bytes);
+    if (!above) return 'The ' + nb(size(d.free_bytes)) + ' free there is what the disk keeps free, so ' + nb(size(n.need_bytes)) + ' is evicted first.';
+    return 'Only ' + nb(size(above)) + ' of it fits above what the disk keeps free, so ' + nb(size(Math.max(0, n.need_bytes - above))) + ' is evicted first.';
+  }
+
+  function progressWords(n) {
+    return n.evicted ? 'Evicted ' + plural(n.evicted, 'title') + ' · ' + size(n.freed_bytes) + ' freed · ' + size(n.need_bytes) + ' needed'
+      : 'Evicting the longest untouched first.';
+  }
+
+  var SETTINGS = '/settings#setg-cleanup';
+
+  /* The libraries with no folder, by what they hold: "Your film library", "2 libraries". */
+  function noFolderWords(libs) {
+    var one = { movie: 'film', tv: 'TV', anime: 'anime' }, many = { movie: 'films', tv: 'TV', anime: 'anime' };
+    if (libs.length === 1) {
+      return libs[0].kind ? 'Your ' + one[libs[0].kind] + ' library has no folder set.' : 'A library has no folder set.';
+    }
+    var named = [], unknown = 0;
+    libs.forEach(function (l) {
+      if (!many[l.kind]) unknown++;
+      else if (named.indexOf(many[l.kind]) < 0) named.push(many[l.kind]);
+    });
+    if (named.length && unknown) named.push(unknown === 1 ? 'one more' : unknown + ' more');
+    var list = named.length > 1 ? named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1] : named[0];
+    return plural(libs.length, 'library', 'libraries') + ' have no folder set' + (list ? ': ' + list : '') + '.';
+  }
+
+  /* A notice as words: { look, icon, head, rest, more, act, turning }. */
+  function noticeOf(n, where) {
+    var title = n.title ? nbTitle(n.title) : '';
+    var d = n.name || n.disk;
+    switch (n.kind) {
+      case 'making_room':
+        return { look: 'info', icon: 'i-rotate-right', turning: true, head: 'Making room for ' + title + '.',
+          rest: ' It needs ' + nb(size(n.need_bytes)) + ' on ' + d + '. ' + fitWords(n), progress: n };
+      case 'waiting':
+        if (where === 'reclaimable') {
+          return { look: 'warn', icon: 'i-triangle-exclamation', head: title + ' is waiting for ' + nb(size(n.need_bytes)) + ' on ' + d + '.',
+            rest: ' Undo a keep, or delete something by hand, and it carries on by itself.' };
+        }
+        var w = disk(n);
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: title + ' is waiting for space.',
+          rest: ' It needs ' + nb(size(n.need_bytes)) + ' on ' + d + '. The ' + nb(size(w.free_bytes)) + ' free there is ' +
+            (w.free_bytes > w.keep_free_bytes ? 'barely more than' : 'no more than') + ' the ' + nb(size(w.keep_free_bytes)) +
+            ' the disk keeps free, and nothing there ' + (w.reclaimable_bytes ? 'can be evicted for it now.' : 'is reclaimable.'),
+          more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
+      case 'limit':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction on ' + d + ' is held by today’s limit.',
+          rest: title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
+            ' a day mediaman may evict from one disk, so nothing was evicted.'
+            : ' mediaman has evicted the ' + nb(n.allow_gb + ' GB') + ' it may from one disk today.',
+          more: 'It waits until you allow more:', act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };
+      case 'untrusted':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
+          rest: ' mediaman can’t trust the disk' + (n.reason ? ': ' + n.reason : '') + '.',
+          more: 'It looks again by itself, and carries on once the disk is right.' };
+      case 'stopped':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
+          rest: n.reason === 'no_rise' || !n.reason
+            ? ' Its free space did not rise after ' + (title || 'a title') + ' was evicted, so mediaman stopped there.'
+            : ' Something went wrong evicting ' + (title || 'a title') + ', so mediaman stopped there.',
+          more: 'A recycle bin or a snapshot may be holding the files.', act: ['check', 'Check the disk again'] };
+      case 'no_folder':
+        var lone = (n.libraries || []).length === 1;
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: noFolderWords(n.libraries || []),
+          rest: ' mediaman can’t tell which disk ' + (lone ? 'it is' : 'they are') + ' on, so nothing in ' + (lone ? 'it' : 'them') + ' is ever evicted to make room.',
+          link: ['Set a folder in Settings', '/settings#setg-libraries'] };
+      case 'cannot_tell':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
+          rest: n.detail ? ' ' + n.detail : '' };
+      case 'trial':
+        return { look: 'info', icon: 'i-circle-info', head: 'Trial run is on.',
+          rest: where === 'reclaimable' ? ' Nothing here is evicted. This is the order it would happen in.'
+            : ' Nothing is really evicted. The Evicted tab lists what would have been, so you can see the rule at work first.' };
+      case 'off':
+        if (where === 'reclaimable') {
+          return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
+            rest: ' Nothing here is evicted. This is the order it would happen in if it were on.' };
+        }
+        return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
+          rest: n.no_arr ? ' There is no Radarr or Sonarr set up, so an evicted title could not be downloaded again.'
+            : ' Nothing is evicted to make room, so a download that does not fit waits.',
+          more: n.no_arr ? 'You can still choose to evict, in Cleanup settings.' : '', link: ['Open Cleanup settings', SETTINGS] };
+      case 'no_arr':
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'There is no Radarr or Sonarr set up.',
+          rest: ' An evicted title could not be downloaded again, so nothing is evicted.', link: ['Open Cleanup settings', SETTINGS] };
+      case 'upgrade':
+        return { look: 'info', icon: 'i-circle-info', head: 'Cleanup works differently now.',
+          rest: ' Titles are no longer deleted on a date. They stay until a disk needs the room, and then the longest untouched are evicted first.',
+          more: (n.called_off ? plural(n.called_off, 'scheduled deletion') + (n.called_off === 1 ? ' was' : ' were') + ' called off. ' : '') + 'Kept titles are still kept.',
+          act: ['seen', 'Got it'] };
+    }
+    return null;
+  }
+
+  function noticeNode(key, w) {
+    var box = el('div', 'space-notice' + (w.look === 'info' ? ' space-notice--info' : w.look === 'ok' ? ' space-notice--ok' : ''));
+    box.setAttribute('role', w.look === 'warn' ? 'alert' : 'status');
+    box.setAttribute('data-key', key);
+    var body = el('div');
+    var first = el('p');
+    add(first, el('b', '', w.head), w.rest ? text(w.rest) : null);
+    body.append(first);
+    if (w.more) body.append(el('p', '', w.more));
+    if (w.progress) {
+      var sayLine = el('p', 'space-notice__say', progressWords(w.progress));
+      sayLine.__said = sayLine.textContent;
+      var bar = el('div', 'space-prog');
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-label', 'Room made so far');
+      var fill = el('i');
+      fill.style.setProperty('--p', Math.min(1, w.progress.freed_bytes / (w.progress.need_bytes || 1)));
+      bar.append(fill);
+      add(body, sayLine, bar);
+    }
+    if (w.act) {
+      var b = button('btn btn--sm btn--secondary', w.act[1]);
+      b.setAttribute('data-act', w.act[0]);
+      body.append(b);
+    }
+    if (w.link) {
+      var a = el('a', 'btn btn--sm btn--secondary', w.link[0]);
+      a.href = w.link[1];
+      body.append(a);
+    }
+    return add(box, MM.dom.icon(w.icon, w.turning ? 'is-turning' : ''), body);
+  }
+
+  function sigOf(w) { return [w.look, w.head, w.rest, w.more, w.act && w.act[1], w.link && w.link[0]].join('|'); }
+
+  /* The notices a tab shows, the panel's own in the place of the server's they answer. */
+  function noticesFor(where) {
+    var out = [];
+    var keys = {};
+    stats.notices.forEach(function (n) {
+      if ((n.tabs || ['storage']).indexOf(where) < 0) return;
+      var key = n.kind + ':' + (n.disk || '');
+      keys[key] = true;
+      if (n.kind === 'making_room') {
+        // What it set out to do is said as it was when it began; only the progress moves.
+        var first = making[key] ? making[key].first : Object.assign({}, n, { at: Object.assign({}, disk(n)) });
+        n = Object.assign({}, n, { need_bytes: first.need_bytes, at: first.at });
+        n.first = first;
+        making[key] = n;
+      }
+      if (told[key] === 'gone') return;
+      var w = told[key] || noticeOf(n, where);
+      if (w) out.push({ key: key, w: w, n: n });
+    });
+    // Making room that ended: what it did stays in its place.
+    Object.keys(making).forEach(function (key) {
+      if (keys[key]) return;
+      var m = making[key];
+      if (!told[key]) {
+        told[key] = { look: 'ok', icon: 'i-circle-check', head: 'Evicted ' + plural(m.evicted, 'title') + ', ' + size(m.freed_bytes) + ', for ' + nbTitle(m.title) + '.',
+          rest: ' It is importing now.', more: 'Nothing else was touched.', where: ['storage', 'reclaimable'] };
+      }
+    });
+    Object.keys(told).forEach(function (key) {
+      var t = told[key];
+      if (keys[key] || t === 'gone' || (t.where || ['storage']).indexOf(where) < 0) return;
+      out.push({ key: key, w: t });
+    });
+    return out;
+  }
+
+  /* Bring a tab's notices into line: a new one grows in, one that says something else takes the
+     old one's place, one that went closes up; making room's figures move in place. */
+  function syncNotices(box, where) {
+    var want = noticesFor(where);
+    var have = {};
+    toArray(box.children).forEach(function (n) { if (!n.inert) have[n.getAttribute('data-key')] = n; });
+    var wanted = {};
+    var prev = null;
+    want.forEach(function (x) {
+      wanted[x.key] = true;
+      var node = have[x.key];
+      var sig = sigOf(x.w);
+      if (!node) {
+        node = noticeNode(x.key, x.w);
+        node.__sig = sig;
+        box.insertBefore(node, prev ? prev.nextSibling : box.firstChild);
+        if (box.__drawn) growIn(node);
+      } else if (node.__sig !== sig) {
+        var neu = noticeNode(x.key, x.w);
+        neu.__sig = sig;
+        morph(node, neu);
+        node = neu;
+      } else if (x.w.progress) {
+        say(node.querySelector('.space-notice__say'), progressWords(x.w.progress));
+        node.querySelector('.space-prog > i').style.setProperty('--p', Math.min(1, x.w.progress.freed_bytes / (x.w.progress.need_bytes || 1)));
+      }
+      prev = node;
+    });
+    Object.keys(have).forEach(function (key) { if (!wanted[key]) collapse(have[key]); });
+    box.__drawn = true;
+  }
+
+  function notices(where) {
+    var box = el('div', 'space-notices');
+    box.setAttribute('data-where', where);
+    return box;
+  }
+
+  /* A notice's button: what it asks is done, and the notice says so in its place. */
+  function act(b) {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    var box = b.closest('.space-notice');
+    var key = box.getAttribute('data-key');
+    var what = b.getAttribute('data-act');
+    var n = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') === key; })[0];
+    b.setAttribute('aria-disabled', 'true');
+    b.setAttribute('aria-busy', 'true');
+    function done() { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
+    if (what === 'seen') {
+      told[key] = 'gone';
+      collapse(box);
+      MM.api.post('/api/eviction/upgrade-notice/seen').catch(function () {});
+      return;
+    }
+    if (!n) { done(); return; }
+    var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
+    MM.api.post(url, { disk_key: n.disk }).then(function (data) {
+      told[key] = what === 'allow'
+        ? { look: 'ok', icon: 'i-circle-check', head: 'Allowed ' + nb(data.allowed_gb + ' GB') + ' more today on ' + (n.name || n.disk) + '.',
+          rest: n.title ? ' ' + nbTitle(n.title) + ' carries on, and room is made for it as it arrives.' : '' }
+        : { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is fine again.', rest: ' Eviction carries on there.' };
+      live.textContent = told[key].head;
+      renderNotices();
+      refreshQuietly();
+    }, function (err) {
+      done();
+      if (err && err.status === 409) {
+        core.toast(what === 'allow' ? 'The daily limit is off, so nothing needs allowing.' : (n.name || n.disk) + ' is not stopped any more.', { variant: 'info' });
+        refreshQuietly();
+        return;
+      }
+      core.toast(err && err.status === 404 ? (n.name || n.disk) + ' is no longer one of the library’s disks.'
+        : MM.api.messageOf(err, what === 'allow' ? 'Couldn’t allow more. Try again.' : 'Couldn’t check the disk. Try again.'), { variant: 'error' });
+    });
+  }
+
+  root.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.space-notice [data-act]');
+    if (b) act(b);
+  });
+
+  function renderNotices() {
+    toArray(root.querySelectorAll('.space-notices')).forEach(function (box) { syncNotices(box, box.getAttribute('data-where')); });
+  }
+
   /* ── Storage ── */
 
+  var storageShape = ''; // what the drawing was built for; figures move within it
   var Z = {}; // the parts of the drawing
-  var drawn = ''; // what it was drawn from
-  var enterTimer = null;
-  var leaveTimer = null;
-  var kind = ''; // what the stage shows: cats, heavy, load, fail, say or wait
-
-  function bytesOf(k) {
-    var s = stats.storage;
-    return k === 'free' ? s.free_bytes : s[k + '_bytes'];
-  }
-
-  function labelOf(k) {
-    var s = stats.storage;
-    return trim(k === 'free' ? s.free : s[k + '_label']);
-  }
-
-  function pctOf(k) {
-    var s = stats.storage;
-    if (!s.readable || !s.total_bytes) return null;
-    // Types that add up to more than is used are drawn to fit it: their shares are not real.
-    if (k !== 'free' && s.movies_bytes + s.tv_bytes + s.anime_bytes > s.used_bytes) return null;
-    return k === 'free' ? Math.round(s.free_bytes / s.total_bytes * 1000) / 10 : s[k + '_pct'];
-  }
-
-  function count(k) { return stats.storage.counts[k] || 0; }
-
-  function none(k) { return !bytesOf(k) && !count(k); }
 
   function renderStorage() {
     var pane = panes.storage;
     if (!stats) {
-      if (!failed.stats || drawn === 'failed') return;
-      drawn = 'failed';
+      if (!failed.stats || storageShape === 'failed') return;
+      storageShape = 'failed';
       redraw(pane, function () { pane.append(failure('Couldn’t load storage.', tryAgain)); });
       return;
     }
-    // The labels, not the bytes: a download moves those all the time.
-    var now = JSON.stringify([stats, least('leaving')], function (key, value) { return /_bytes$/.test(key) ? undefined : value; });
-    if (now === drawn) return;
-    drawn = now;
-    redraw(pane, drawStorage);
+    var s = stats.storage;
+    var shape = JSON.stringify([stats.show_storage, s.readable, s.configured, ORDER.map(function (k) { return !!s.kinds[k]; }),
+      s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
+    if (shape !== storageShape) {
+      storageShape = shape;
+      redraw(pane, drawStorage);
+    } else if (Z.notes) {
+      syncNotices(Z.notes, 'storage');
+    }
+    figures();
   }
 
   function drawStorage() {
     var pane = panes.storage;
     var s = stats.storage;
-    clearTimeout(enterTimer);
-    clearTimeout(leaveTimer);
-    notices().forEach(function (n) { pane.append(n); });
-    if (!stats.show_storage) { pane.append(connectPlex()); act = null; return; }
-    var body = el('div', 'space-body');
+    Z = { segs: [] };
+    if (!stats.show_storage) {
+      pane.append(empty('i-plug', 'Connect Plex to get started', 'Add your Plex URL and token in Settings.', ['Open Settings', '/settings']));
+      return;
+    }
+    var body = Z.body = el('div', 'space-body');
     pane.append(body);
-    Z = { body: body, segs: [] };
+    Z.notes = notices('storage');
+    body.append(Z.notes);
+    syncNotices(Z.notes, 'storage');
     if (!s.readable) {
-      var say = el('div', 'space-say');
+      var sayBox = el('div', 'space-say');
       if (noPaths()) {
         var set = el('a', 'btn btn--secondary', 'Set library paths in Settings');
         set.href = '/settings#setg-libraries';
-        body.append(add(say, el('b', '', 'No library paths are set.'),
-          el('span', '', 'The library sizes below come from the last scan. Free space is unknown until a library path is set.'), set));
+        body.append(add(sayBox, el('b', '', 'No library paths are set.'),
+          el('span', '', 'Free space is unknown until a library path is set.'), set));
       } else {
-        var again = button('btn btn--secondary', 'Try again', tryAgain);
-        again.prepend(MM.dom.icon('i-rotate-right'));
-        body.append(add(say, el('b', '', 'Can’t read the disks right now.'),
-          el('span', '', 'The library sizes below come from the last scan. Free space is unknown until the disks answer.'), again));
+        var retry = button('btn btn--secondary', 'Try again', tryAgain);
+        retry.prepend(MM.dom.icon('i-rotate-right'));
+        body.append(add(sayBox, el('b', '', 'Can’t read the disks right now.'),
+          el('span', '', 'Free space is unknown until the disks answer.'), retry));
       }
-    } else {
-      Z.fig = el('div', 'space-fig');
-      Z.fig.setAttribute('aria-hidden', 'true');
-      body.append(Z.fig);
+      return;
     }
-    drawBar(body, s);
+    // The figure: the whole, or the kind that is open.
+    var fig = Z.fig = el('div', 'space-fig');
+    var all = Z.figAll = el('div', 'space-fig__one is-on');
+    var n = el('div', 'space-fig__n');
+    Z.avail = el('span', 'space-count');
+    Z.of = el('small');
+    add(n, Z.avail, Z.of);
+    Z.figLine = el('p', 'space-fig__line');
+    add(all, n, Z.figLine);
+    var one = Z.figKind = el('div', 'space-fig__one');
+    one.setAttribute('aria-hidden', 'true');
+    var n2 = el('div', 'space-fig__n');
+    Z.kindN = el('span', 'space-count');
+    Z.kindName = el('small');
+    add(n2, el('span', 'space-dot'), Z.kindN, Z.kindName);
+    Z.kindLine = el('p', 'space-fig__line');
+    add(one, n2, Z.kindLine);
+    add(body, add(fig, all, one));
+    drawBar(body);
+    body.append(drawStats());
     Z.stage = el('div', 'space-stage');
     Z.stage.id = 'space-stage';
     body.append(Z.stage);
-    body.addEventListener('pointerenter', function () { clearTimeout(leaveTimer); });
-    body.addEventListener('pointerleave', function (e) {
-      clearTimeout(enterTimer);
-      if (e.pointerType !== 'mouse' || pinned || !act) return;
-      leaveTimer = setTimeout(function () {
-        var f = document.activeElement;
-        if (!body.contains(f) || !f.matches(':focus-visible')) activate(null);
-      }, LEAVE_MS);
-    });
-    body.addEventListener('focusout', function (e) {
-      if (!pinned && act && e.relatedTarget && !body.contains(e.relatedTarget)) activate(null);
-    });
-    // What was open stays open, if it still has something to show.
-    var was = act && (s.readable || LISTED.indexOf(act) >= 0) && !none(act) ? act : null;
-    act = undefined;
-    kind = '';
-    if (!was) pinned = false;
-    still = true;
-    activate(was);
-    still = false;
+    var was = drill && (drill === 'other' || heavy[drill]) ? drill : null;
+    drill = null;
+    Z.stage.append(was ? kindLayer(was) : allLayer());
+    if (was) openKind(was, true);
   }
 
-  function drawBar(body, s) {
+  function drawBar(body) {
+    var s = stats.storage;
     var bar = Z.bar = el('div', 'space-bar');
     bar.setAttribute('role', 'group');
-    bar.setAttribute('aria-label', 'Disk space by type. Arrow keys move, Enter keeps it open.');
-    var shown = ORDER.filter(function (k) { return bytesOf(k) > 0 && (s.readable || LISTED.indexOf(k) >= 0); });
-    // Titles can add up to more than the disks say is used: their segments share what is.
-    var types = shown.filter(function (k) { return k !== 'free'; });
-    var sum = types.reduce(function (n, k) { return n + bytesOf(k); }, 0);
-    var scale = s.readable && sum ? s.used_bytes / sum : 1;
-    var rest = s.readable ? Math.max(0, s.total_bytes - s.used_bytes - s.free_bytes) : 0;
-    var full = s.readable ? s.total_bytes : sum;
-    // A flex factor below 1 in all would leave the bar part empty, so they are shares of 1000.
-    function share(bytes) { return full ? bytes / full * 1000 : 0; }
-    shown.forEach(function (k, i) {
-      var b = el('button', 'space-seg space-seg--' + k + ' ' + TYPES[k].cls +
-        (i === 0 ? ' space-seg--first' : '') + (i === shown.length - 1 && share(rest) < 1 ? ' space-seg--last' : ''));
-      b.type = 'button';
+    bar.setAttribute('aria-label', 'Disk space by kind');
+    var shown = ORDER.filter(function (k) { return s.kinds[k] && s.kinds[k].size_bytes > 0; });
+    shown.concat(['free']).forEach(function (k, i, list) {
+      var cls = 'space-seg space-seg--' + k + ' space-c--' + (k === 'movie' ? 'movies' : k) + (i === 0 ? ' space-seg--first' : '') + (i === list.length - 1 ? ' space-seg--last' : '');
+      var b;
+      if (k === 'free') {
+        // Free is only drawn: there is nothing behind it to open.
+        b = el('span', cls);
+        b.setAttribute('role', 'img');
+      } else {
+        b = el('button', cls);
+        b.type = 'button';
+        b.setAttribute('aria-controls', 'space-stage');
+        b.setAttribute('aria-expanded', 'false');
+        var room = el('i', 'space-seg__room space-hatch');
+        room.setAttribute('aria-hidden', 'true');
+        b.append(room);
+        b.addEventListener('click', function () { openKind(drill === k ? null : k); });
+      }
       b.setAttribute('data-k', k);
-      b.style.setProperty('--v', share(bytesOf(k) * (k === 'free' ? 1 : scale)));
-      b.tabIndex = i ? -1 : 0;
-      var pct = pctOf(k);
-      b.setAttribute('aria-label', TYPES[k].name + ', ' + labelOf(k) + (pct === null ? '' : ', ' + Math.round(pct) + ' per cent') +
-        (count(k) ? ', ' + plural(count(k), TYPES[k].unit) : ''));
-      b.setAttribute('aria-expanded', 'false');
-      b.setAttribute('aria-pressed', 'false');
-      b.setAttribute('aria-controls', 'space-stage');
-      b.addEventListener('pointerenter', function (e) {
-        if (e.pointerType !== 'mouse') return;
-        clearTimeout(leaveTimer);
-        clearTimeout(enterTimer);
-        if (!pinned) enterTimer = setTimeout(function () { activate(k); }, act ? NEXT_MS : HOVER_MS);
-      });
-      b.addEventListener('pointerleave', function () { clearTimeout(enterTimer); });
-      b.addEventListener('focus', function () {
-        if (!b.matches(':focus-visible')) return;
-        clearTimeout(leaveTimer);
-        activate(k);
-      });
-      b.addEventListener('click', function () {
-        clearTimeout(enterTimer);
-        stay();
-        pinned = !(pinned && act === k);
-        if (pinned) { activate(k); markPin(); } else activate(null);
-      });
       Z.segs.push(b);
       bar.append(b);
     });
-    if (share(rest) >= 1) {
-      var r = el('span', 'space-bar__rest');
-      r.style.setProperty('--v', share(rest));
-      bar.append(r);
-    }
-    bar.addEventListener('keydown', function (e) {
-      var i = Z.segs.indexOf(document.activeElement);
-      var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? Z.segs.length - 1 : -1;
-      if (i < 0 || to < 0 || to >= Z.segs.length) return;
-      e.preventDefault();
-      Z.segs[to].focus();
-    });
     body.append(bar);
-    var disk = s.readable ? markedDisk() : null;
-    if (!disk || !disk.threshold_shared) return;
-    var tick = el('span', 'space-tick');
-    tick.style.setProperty('--at', disk.threshold_pct + '%');
-    bar.append(tick);
-    var line = el('div', 'space-tick-label');
-    line.setAttribute('aria-hidden', 'true');
-    var words = el('span', '', 'Scans start at ' + disk.threshold_pct + '%');
-    // Beside the tick, on the side that has the room.
-    if (disk.threshold_pct >= 50) words.style.right = 100 - disk.threshold_pct + '%';
-    else words.style.left = disk.threshold_pct + '%';
-    line.append(words);
-    body.append(line);
   }
 
-  function segOf(k) { return Z.segs.filter(function (b) { return b.getAttribute('data-k') === k; })[0] || null; }
-
-  function markPin() {
-    Z.segs.forEach(function (b) { b.setAttribute('aria-pressed', pinned && b.getAttribute('data-k') === act ? 'true' : 'false'); });
-    var pin = Z.stage.querySelector('.space-layer:not([inert]) .space-pin');
-    var seg = segOf(act);
-    var keyed = seg && seg === document.activeElement && seg.matches(':focus-visible');
-    if (pin) pin.textContent = pinned ? 'Pinned' : keyed ? 'Press Enter to pin' : 'Click to pin';
-  }
-
-  function figure(k) {
-    var box = el('div');
-    var n = el('div', 'space-fig__n');
-    var s = stats.storage;
-    if (k) {
-      box.className = TYPES[k].cls;
-      add(n, el('span', 'space-dot'), document.createTextNode(labelOf(k)), el('small', '', TYPES[k].name));
-      var bits = [];
-      if (pctOf(k) !== null) bits.push(Math.round(pctOf(k)) + '% of the ' + (s.disks.length > 1 ? 'disks' : 'disk'));
-      if (count(k)) bits.push(plural(count(k), TYPES[k].unit));
-      return add(box, n, el('p', 'space-fig__line', bits.join(' · ')));
-    }
-    add(n, document.createTextNode(trim(s.free)), el('small', '', 'free of ' + trim(s.total)));
-    var p = pressure();
-    var readable = s.disks.filter(function (d) { return d.readable; }).length;
-    var text = p.level ? p.pct + '% full' + (readable > 1 ? ' overall' : '')
-      : trim(s.used) + ' used, ' + p.pct + '%' + (readable > 1 ? ' across ' + readable + ' disks' : '');
-    var unread = s.disks.length - readable;
-    // The warning first: what the line has no room for is cut at its end.
-    if (p.limit) text += ', ' + p.limit;
-    if (unread) text += ', ' + plural(unread, 'disk') + ' can’t be read';
-    return add(box, n, el('p', 'space-fig__line' + (p.level ? ' space-fig__line--' + p.level : ''), text));
-  }
-
-  /* Show type *k*, or all of them. */
-  function activate(k) {
-    if (k === act) { markPin(); return; }
-    var dx = act && k ? (ORDER.indexOf(k) > ORDER.indexOf(act) ? 12 : -12) : 0;
-    act = k;
-    Z.bar.classList.toggle('has-active', !!k);
-    Z.segs.forEach(function (b, i) {
-      var on = b.getAttribute('data-k') === k;
-      b.classList.toggle('is-active', on);
-      b.setAttribute('aria-expanded', on ? 'true' : 'false');
-      if (k && segOf(k)) b.tabIndex = on ? 0 : -1;
-      else if (!k && !Z.segs.some(function (o) { return o.tabIndex === 0; })) b.tabIndex = i ? -1 : 0;
-    });
-    if (Z.fig) swap(Z.fig, figure(k), dx);
-    stage(dx);
-    markPin();
-  }
-
-  function stage(dx) {
-    var k = act;
-    var got = k && heavy[k];
-    var next = !k ? 'cats' : k === 'other' || k === 'free' ? 'say'
-      : !got || got.state === 'loading' ? 'load' : got.state === 'failed' ? 'fail' : 'heavy';
-    if (next === 'heavy' && kind === 'heavy') { morph(k); return; }
-    kind = next;
-    var l = el('div', 'space-layer');
-    ({ cats: cats, heavy: heaviest, say: say, load: loading, fail: failing })[next](l, k);
-    swap(Z.stage, l, dx);
-    if (next === 'heavy') grow(l);
-  }
-
-  /* The heaviest titles of *k* came, or could not be had. */
-  function heavyCame(k) {
-    // Drawn anew when the panel is next opened.
-    if (!isOpen) drawn = '';
-    if (!isOpen || !Z.stage || !Z.stage.isConnected) return;
-    if (act === k) {
-      var back = Z.stage.querySelector('.space-layer:not([inert]) .space-back');
-      var was = document.activeElement;
-      var had = back && was && Z.stage.contains(was);
-      stage(0);
-      var now = document.activeElement;
-      if (had && (!Z.stage.contains(now) || now.closest('[inert]'))) {
-        // Drawn again with the list; a list that is all there has none.
-        var all = was.classList.contains('space-all') && Z.stage.querySelector('.space-layer:not([inert]) .space-all');
-        if (all) all.focus({ preventScroll: true });
-        else focusBack();
+  function drawStats() {
+    var box = el('div', 'space-stats');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'What the disks hold');
+    Z.stat = {};
+    [['stays', 'Stays', 'space-sw'], ['room', 'Reclaimable', 'space-sw space-hatch'], ['free', 'Free', 'space-sw space-sw--free']].forEach(function (p) {
+      var st = p[0] === 'room' ? el('button', 'space-stat') : el('div', 'space-stat');
+      if (p[0] === 'room') {
+        st.type = 'button';
+        st.setAttribute('aria-label', 'Reclaimable: see what would be evicted first');
       }
-    } else if (!act) {
-      peek(Z.stage.querySelector('.space-layer:not([inert]) .space-peek[data-k="' + k + '"]'), k);
+      st.setAttribute('data-part', p[0]);
+      var k = el('span', 'space-stat__k');
+      add(k, el('i', p[2]), text(p[1]));
+      var v = el('span', 'space-count');
+      var cap = el('small');
+      add(st, k, add(el('b'), v), cap);
+      if (p[0] === 'room') st.append(MM.dom.icon('i-chevron-right'));
+      Z.stat[p[0]] = { box: st, v: v, cap: cap };
+      box.append(st);
+    });
+    return box;
+  }
+
+  function figLine() {
+    var s = stats.storage;
+    if (stats.mode === 'off') return 'Only what is free now: with automatic eviction off, nothing is evicted.';
+    if (idle()) return 'Only what is free now: in a trial run, nothing is really evicted.';
+    if (!s.configured) return 'All of it is free space: give each library a folder in Settings and mediaman can tell what is reclaimable.';
+    var short = s.short_of_keep_free_bytes || 0;
+    var head = short
+      ? (s.above_keep_free_bytes ? nb(size(s.above_keep_free_bytes)) + ' free above what each disk keeps free, plus ' : '') +
+        nb(size(s.reclaimable_bytes)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' +
+        (s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes))) + ' free'
+      : nb(size(s.above_keep_free_bytes)) + ' free above what each disk keeps free, plus ' + nb(size(s.reclaimable_bytes)) + ' reclaimable';
+    var h = heldDisks();
+    if (!h.length) return head + '.';
+    var others = s.disks.length - h.length;
+    var paths = h.map(function (d) { return d.path; }).join(' and ');
+    var limit = h.every(function (d) { return d.held_by === 'limit'; });
+    return head + (others ? ' on the other ' + (others === 1 ? 'disk' : 'disks') : '') + '. ' + paths + (h.length === 1 ? ' does' : ' do') +
+      ' not count while eviction is ' + (limit ? 'held there by today’s limit.' : 'stopped there.');
+  }
+
+  function subOf(k) {
+    var kind = stats.storage.kinds[k];
+    if (k === 'other') return 'Not part of any title';
+    return plural(kind.titles || 0, KINDS[k].unit) + ' · ' + (kind.kept || 0) + ' kept';
+  }
+
+  function roomWords(k) {
+    var key = roomKey(k);
+    var kind = stats.storage.kinds[k];
+    if (key === 'none') return 'none reclaimable';
+    if (key === 'stopped') return 'eviction stopped';
+    if (key === 'limit') return 'held for today';
+    return size(kind.reclaimable_bytes) + (key === 'idle' ? ' would be reclaimable' : ' reclaimable');
+  }
+
+  function keepsFree() {
+    var keeps = stats.storage.disks.map(function (d) { return d.keep_free_bytes; });
+    if (idle()) return 'Nothing is held back now';
+    if (!keeps.length) return 'Ready to use';
+    var same = keeps.every(function (b) { return b === keeps[0]; });
+    return same ? (keeps.length > 1 ? 'Each disk keeps ' : 'The disk keeps ') + size(keeps[0]) + ' free' : 'Each disk keeps some free';
+  }
+
+  function allLayer() {
+    var s = stats.storage;
+    var l = el('div', 'space-layer');
+    l.setAttribute('data-layer', 'all');
+    var box = el('div', 'space-cats');
+    Z.cat = {};
+    ORDER.forEach(function (k) {
+      if (!s.kinds[k]) return;
+      var b = el('button', 'space-cat space-c--' + (k === 'movie' ? 'movies' : k));
+      b.type = 'button';
+      b.setAttribute('data-k', k);
+      var words = el('span');
+      var sub = el('small', '', subOf(k));
+      add(words, el('b', '', KINDS[k].name), sub);
+      var pics = el('span', 'space-peek');
+      pics.setAttribute('data-k', k);
+      var sz = el('span', 'space-cat__size');
+      var v = el('span', 'space-count');
+      var r = el('small', '', roomWords(k));
+      add(sz, v, r);
+      add(b, el('span', 'space-dot'), words, pics, sz, MM.dom.icon('i-chevron-right'));
+      b.addEventListener('click', function () { openKind(k); });
+      Z.cat[k] = { sub: sub, v: v, room: r };
+      if (LISTED.indexOf(k) >= 0) peek(pics, k);
+      box.append(b);
+    });
+    var free = el('div', 'space-cat space-c--free');
+    free.setAttribute('data-k', 'free');
+    var fw = el('span');
+    Z.freeSub = el('small', '', keepsFree());
+    add(fw, el('b', '', 'Free'), Z.freeSub);
+    var fs = el('span', 'space-cat__size');
+    Z.freeV = el('span', 'space-count');
+    Z.freePct = el('small');
+    add(fs, Z.freeV, Z.freePct);
+    add(free, el('span', 'space-dot'), fw, el('span', 'space-peek'), fs, el('span'));
+    box.append(free);
+    l.append(box);
+    if (s.disks.length) {
+      var list = el('ul', 'space-disks');
+      Z.disk = {};
+      s.disks.forEach(function (d) {
+        var li = el('li', 'space-disk');
+        li.setAttribute('data-disk', d.key);
+        var line = el('div', 'space-disk__line');
+        var path = el('span', 'space-disk__path', d.path);
+        path.title = d.path;
+        var words2 = el('span', 'space-disk__free');
+        add(line, path, words2);
+        var bar = el('div', 'space-disk__bar');
+        var st = el('i', 'space-disk__part space-disk__part--stays');
+        var rm = el('i', 'space-disk__part space-disk__part--room space-hatch');
+        add(bar, st, rm);
+        list.append(add(li, line, bar));
+        Z.disk[d.key] = { li: li, words: words2, stays: st, room: rm };
+      });
+      add(l, el('h3', 'space-sub', 'Disks'), list);
     }
-  }
-
-  function focusBack() {
-    var b = Z.stage.querySelector('.space-layer:not([inert]) .space-back');
-    if (b) b.focus({ preventScroll: true });
-  }
-
-  /* Back to all types, the focus on the segment that was open. */
-  function collapse() {
-    var seg = segOf(act);
-    var row = act;
-    stay();
-    pinned = false;
-    activate(null);
-    if (seg) {
-      // Focus by keyboard opens a segment: not the one just closed.
-      seg.focus({ preventScroll: true });
-      if (act) activate(null);
-      return;
+    if (stats.last_evicted) {
+      Z.after = el('span');
+      var more = el('button', 'space-after');
+      more.type = 'button';
+      add(more, MM.dom.icon('i-clock-regular'), Z.after, MM.dom.icon('i-chevron-right'));
+      more.addEventListener('click', function () { chooseTab('evicted', true); });
+      l.append(more);
     }
-    var cat = Z.stage.querySelector('.space-layer:not([inert]) .space-cat[data-k="' + row + '"]');
-    if (cat) cat.focus({ preventScroll: true });
+    return l;
   }
 
-  function backLine(l, text) {
-    var h = el('div', 'space-back-line');
-    var b = button('space-back', '', collapse);
-    b.append(MM.dom.icon('i-chevron-left'));
-    b.setAttribute('aria-label', 'Back to all space');
-    l.append(add(h, b, el('span', '', text), el('span', 'space-pin')));
-    return h;
+  function lastWords() {
+    var e = stats.last_evicted;
+    var why = e.for_title ? ', to make room for ' + e.for_title
+      : e.keep_free_disk ? ', to keep ' + (e.keep_free_bytes ? size(e.keep_free_bytes) + ' free' : 'space free') : '';
+    return 'Last evicted ' + atOf(e.at) + ': ' + e.title + why;
   }
 
   function peek(box, k) {
     var got = heavy[k];
     if (!box || box.firstChild || !got || got.state !== 'ok') return;
-    got.items.slice(0, 3).forEach(function (item) { box.append(posterOf(item)); });
+    got.items.slice(0, 3).forEach(function (item, i) {
+      var p = poster(item.poster_url, item);
+      p.setAttribute('data-tint', String(i));
+      box.append(p);
+    });
     anim(box, [{ opacity: 0 }, { opacity: 1 }], dur());
   }
 
-  function cats(l) {
-    var s = stats.storage;
-    var box = el('div', 'space-cats');
-    ORDER.forEach(function (k) {
-      if (!s.readable && LISTED.indexOf(k) < 0) return;
-      var nothing = LISTED.indexOf(k) >= 0 ? none(k) : !bytesOf(k);
-      var b = el('button', 'space-cat ' + TYPES[k].cls);
-      b.type = 'button';
-      b.setAttribute('data-k', k);
-      var text = el('span');
-      add(text, el('b', '', TYPES[k].name), el('small', '',
-        k === 'free' ? 'Ready to use' : k === 'other' ? 'Not part of any title'
-          : nothing ? 'No titles' : plural(count(k), TYPES[k].unit)));
-      var pics = el('span', 'space-peek');
-      pics.setAttribute('data-k', k);
-      var sz = el('span', 'space-cat__size', labelOf(k));
-      if (pctOf(k) !== null) sz.append(el('small', '', pctOf(k) + '%'));
-      add(b, el('span', 'space-dot'), text, pics, sz, MM.dom.icon('i-chevron-right'));
-      if (LISTED.indexOf(k) >= 0) peek(pics, k);
-      if (nothing) b.setAttribute('aria-disabled', 'true');
-      else {
-        b.addEventListener('click', function () {
-          pinned = true;
-          activate(k);
-          focusBack();
-        });
-        b.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') dim(k); });
-        b.addEventListener('pointerleave', function () { dim(null); });
-      }
-      box.append(b);
-    });
-    l.append(box);
-    if (s.readable && s.disks.length > 1) disks(l);
-    if (leaving() && s.readable) {
-      var more = button('space-after', plural(leaving(), 'scheduled title') + 
-        (!stats.scheduled.leaving_bytes ? ', size not known'
-          : (deletes() ? ' will' : ' would') + ' free ' + least('leaving') + trim(stats.scheduled.leaving_size)),
-        function () { chooseTab('scheduled', true); });
-      more.prepend(MM.dom.icon('i-clock-regular'));
-      more.append(MM.dom.icon('i-chevron-right'));
-      l.append(more);
+  /* The kind's heaviest titles came, or could not be had. */
+  function heavyCame(k) {
+    if (!isOpen || !Z.stage || !Z.stage.isConnected) return;
+    if (drill === k) {
+      var layer = Z.stage.querySelector('.space-layer:not(.is-off)');
+      var back = layer && layer.contains(document.activeElement);
+      swapLayer(kindLayer(k), 0);
+      if (back) focusBack();
+    } else if (!drill) {
+      peek(Z.stage.querySelector('.space-layer:not(.is-off) .space-peek[data-k="' + k + '"]'), k);
     }
   }
 
-  function dim(k) {
-    if (act) return;
-    Z.bar.classList.toggle('has-active', !!k);
-    Z.segs.forEach(function (b) { b.classList.toggle('is-active', b.getAttribute('data-k') === k); });
+  function focusBack() {
+    var b = Z.stage.querySelector('.space-layer:not(.is-off) .space-back');
+    if (b) b.focus({ preventScroll: true });
   }
 
-  function disks(l) {
-    var list = el('ul', 'space-disks');
-    stats.storage.disks.forEach(function (d) {
-      var li = el('li', 'space-disk' + (d.over_threshold ? ' space-disk--over' : ''));
-      var line = el('div', 'space-disk__line');
-      var path = el('span', 'space-disk__path', d.path);
-      path.title = d.path;
-      add(line, path, el('span', 'space-disk__free', !d.readable ? 'Can’t be read'
-        : trim(d.free) + ' free of ' + trim(d.total) + (d.over_threshold ? ' · above ' + d.threshold_pct + '%' : '')));
-      var bar = el('div', 'space-disk__bar');
-      if (d.readable) {
-        var fill = el('span', 'space-disk__fill');
-        fill.style.setProperty('--used', d.used_bytes / d.total_bytes);
-        bar.append(fill);
-      }
-      list.append(add(li, line, bar));
-    });
-    add(l, el('h3', 'space-sub', 'Disks'), list);
+  function backLine(l, words) {
+    var h = el('div', 'space-back-line');
+    var b = button('space-back', '', function () { openKind(null); });
+    b.append(MM.dom.icon('i-chevron-left'));
+    b.setAttribute('aria-label', 'Back to all space');
+    l.append(add(h, b, el('span', '', words)));
+    return h;
+  }
+
+  var TAGS = {
+    kept: ['Kept', 'space-tag--kept'], arrived_today: ['Arrived today', 'space-tag--kept'],
+    not_reclaimable: ['Not reclaimable', 'space-tag--not'], reclaimable: ['Reclaimable', 'space-tag--room']
+  };
+
+  function whyWords(code, kind) {
+    if (code === 'not_in_arr') return kind === 'movie' ? 'Not in Radarr' : 'Not in Sonarr';
+    return WHY[code] || (code === 'playing' ? 'Being watched now' : 'Can’t be downloaded again');
   }
 
   function heavyRow(k, item, max) {
     var a = item.ref ? titleLink(el('a', 'space-heavy__row'), item.ref, item.title) : el('div', 'space-heavy__row');
-    a.classList.add(TYPES[k].cls);
-    var text = el('span', 'space-heavy__text');
+    a.classList.add(KINDS[k].cls);
+    var words = el('span', 'space-heavy__text');
     var sub = el('small');
-    if (item.protected) add(sub, el('span', 'space-tag space-tag--kept', 'Kept'), document.createTextNode(' · '));
-    if (item.deletion_days !== null && item.deletion_days !== undefined) {
-      add(sub, el('span', 'space-tag space-tag--leaving', window.MM.dom.leavingShortText(item.deletion_days)), document.createTextNode(' · '));
-    }
+    var tag = TAGS[item.tag] || TAGS.reclaimable;
+    var stopped = item.tag === 'reclaimable' && (item.held || roomKey(k) === 'stopped' || roomKey(k) === 'limit');
+    add(sub, el('span', 'space-tag ' + tag[1], stopped ? 'Reclaimable, stopped' : tag[0]), text(' · '));
     var bits = [];
-    if (item.season_count) bits.push(plural(item.season_count, 'season'));
-    bits.push(item.last_watched ? 'Watched ' + ago(item.last_watched) : 'Never watched');
+    if (item.seasons) bits.push(plural(item.seasons, 'season'));
+    if (item.tag === 'arrived_today') bits.push('Stays at least a day');
+    else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
+    else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
     sub.append(bits.join(' · '));
     var line = el('span', 'space-line');
-    var fill = el('span', 'space-line__fill');
-    fill.style.setProperty('--share', max ? item.file_size_bytes / max : 0);
+    var fill = el('span', 'space-line__fill' + (item.tag === 'reclaimable' && !stopped ? ' space-hatch' : ''));
+    fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
     line.append(fill);
-    add(text, el('b', '', item.title), sub, line);
-    return add(a, posterOf(item), text, item.file_size_bytes
-      ? el('span', 'space-heavy__size', trim(item.file_size))
-      : el('span', 'space-heavy__size space-heavy__size--none', 'Not known'));
+    add(words, el('b', '', item.title), sub, line);
+    return add(a, poster(item.poster_url, item), words, el('span', 'space-heavy__size', size(item.size_bytes)));
   }
 
-  function heaviestOf(k) { return (heavy[k].items[0] || {}).file_size_bytes || 0; }
-
-  function heaviest(l, k) {
-    headLine(backLine(l, 'Heaviest first'), k);
-    var list = el('ol', 'space-heavy');
-    heavy[k].items.forEach(function (item) {
-      list.append(add(el('li', 'space-heavy__slot'), heavyRow(k, item, heaviestOf(k))));
-    });
-    add(l, list, el('div', 'space-heavy__notes'));
-    notes(l, k);
-  }
-
-  function headLine(h, k) {
-    var old = h.querySelector('.space-all');
-    if (old) old.remove();
-    var got = heavy[k] && heavy[k].state === 'ok' ? heavy[k] : null;
-    var total = got ? got.total : count(k);
-    if (total <= (got ? got.items.length : HEAVIEST)) return;
-    var all = el('a', 'space-all');
-    all.href = '/?all=library&type=' + k + '&sort=size';
-    h.append(add(all, document.createTextNode('See all ' + total + ' by size'), MM.dom.icon('i-chevron-right')));
-    if (going && going.href === all.href) all.setAttribute('aria-busy', 'true');
-  }
-
-  function notes(l, k) {
-    var box = l.querySelector('.space-heavy__notes');
-    box.textContent = '';
-    var n = heavy[k].unsized;
-    if (n) {
-      box.append(el('p', 'space-note', plural(n, TYPES[k].unit) + (n === 1 ? ' has' : ' have') +
-        ' no size yet. ' + (n === 1 ? 'It is' : 'They are') + ' ranked last until a scan reads ' + (n === 1 ? 'it.' : 'them.')));
-    }
-    if (heavy[k].total <= heavy[k].items.length) box.append(el('p', 'space-note', plural(heavy[k].total, TYPES[k].unit) + ' in all'));
-  }
-
-  function grow(l) {
-    toArray(l.querySelectorAll('.space-heavy__slot')).forEach(function (slot, i) {
-      anim(slot, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], dur() + i * 12);
-      var fill = slot.querySelector('.space-line__fill');
-      anim(fill, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(' + fill.style.getPropertyValue('--share') + ')' }], slow());
-    });
-  }
-
-  /* One list to the next: each slot keeps its place and its bar runs on from
-     where it was. A title in both moves to its new slot. */
-  function morph(k) {
-    var l = Z.stage.querySelector('.space-layer:not([inert])');
-    var list = l.querySelector('.space-heavy');
-    var items = heavy[k].items;
-    var max = heaviestOf(k);
-    var slots = toArray(list.children).filter(function (li) { return !li.inert; });
-    var bars = slots.map(function (li) { return scaleOf(li.lastElementChild.querySelector('.space-line__fill')); });
-    var active = document.activeElement;
-    var stays = {};
-    slots.forEach(function (li) {
-      var a = li.querySelector('a.space-heavy__row:not([inert])');
-      var ref = a && a.getAttribute('data-title-ref');
-      if (a && items.some(function (item) { return item.ref === ref; })) stays[ref] = a;
-    });
-    var play = core.flip(Object.keys(stays).map(function (ref) { return stays[ref]; }));
-    for (var i = 0; i < Math.max(slots.length, items.length); i++) {
-      var li = slots[i];
-      var row = items[i] && stays[items[i].ref];
-      toArray(li ? li.children : []).forEach(function (r) {
-        if (r.inert || stays[r.getAttribute('data-title-ref')] === r) return;
-        r.classList.add('is-old');
-        if (items[i]) fadeOut(r);
-      });
-      if (!items[i]) { fadeOut(li); continue; }
-      if (!li) { li = el('li', 'space-heavy__slot'); list.append(li); }
-      var fresh = heavyRow(k, items[i], max);
-      if (row) {
-        // Its poster stays: a new one would come only once it has loaded.
-        row.replaceChildren.apply(row, [row.firstElementChild].concat(toArray(fresh.children).slice(1)));
-      } else {
-        row = fresh;
-      }
-      if (row.parentNode !== li) li.append(row);
-      if (row === fresh) anim(row, [{ opacity: 0 }, { opacity: 1 }], dur());
-      var fill = row.querySelector('.space-line__fill');
-      anim(fill, [{ transform: 'scaleX(' + (bars[i] || 0) + ')' }, { transform: 'scaleX(' + fill.style.getPropertyValue('--share') + ')' }], slow());
-    }
-    if (active.isConnected && list.contains(active)) active.focus({ preventScroll: true });
-    play();
-    headLine(l.querySelector('.space-back-line'), k);
-    notes(l, k);
-  }
-
-  function scaleOf(node) {
-    var m = /^matrix\(([^,]+)/.exec(getComputedStyle(node).transform);
-    return m ? parseFloat(m[1]) : 1;
-  }
-
-  function fadeOut(node) {
-    node.inert = true;
-    after(anim(node, [{ opacity: getComputedStyle(node).opacity }, { opacity: 0 }], fast(), 'forwards'), function () { node.remove(); });
-  }
-
-  function say(l, k) {
-    backLine(l, k === 'free' ? 'Free space' : 'Other files');
-    var s = el('div', 'space-say');
+  function kindLayer(k) {
+    var l = el('div', 'space-layer');
+    l.setAttribute('data-layer', k);
     if (k === 'other') {
-      add(s, el('b', '', 'Nothing to list here'),
-        el('span', '', 'Space the disk uses that no title accounts for: unfinished downloads, extra versions, extras, and anything else stored on it.'));
-    } else if (leaving()) {
-      var sized = stats.scheduled.leaving_bytes;
-      add(s, el('b', '', !sized ? 'Scheduled titles have no size yet' : least('leaving').replace('a', 'A') + size(stats.storage.free_bytes + stats.scheduled.leaving_bytes) +
-          (deletes() ? ' once the scheduled titles go' : ' if the scheduled titles went')),
-        el('span', '', plural(leaving(), 'title') + ', ' + (sized ? least('leaving') + trim(stats.scheduled.leaving_size) : 'size not known') + '. Keep any you want to stay.'),
-        button('btn btn--secondary', 'See what is scheduled', function () { chooseTab('scheduled', true); }));
-    } else {
-      add(s, el('b', '', 'Nothing scheduled, so this stays as it is'), el('span', '', 'The next scan will look again.'));
+      backLine(l, 'Other');
+      var o = el('div', 'space-other');
+      add(o, el('b', '', size(stats.storage.kinds.other.size_bytes) + ' that belongs to no title'),
+        text('Extras, subtitles and files Plex does not list. mediaman never evicts these, so none of it is reclaimable.'));
+      l.append(o);
+      return l;
     }
-    l.append(s);
+    var got = heavy[k];
+    var h = backLine(l, 'Heaviest first');
+    var total = got && got.state === 'ok' ? got.titles : stats.storage.kinds[k].titles;
+    if (total > HEAVIEST) {
+      var all = el('a', 'space-all');
+      all.href = '/?all=library&type=' + KINDS[k].list + '&sort=size';
+      h.append(add(all, text('See all ' + total + ' by size'), MM.dom.icon('i-chevron-right')));
+      if (going && going.href === all.href) all.setAttribute('aria-busy', 'true');
+    }
+    if (!got || got.state === 'loading') {
+      var box = el('div', 'space-heavy');
+      box.setAttribute('aria-busy', 'true');
+      for (var i = 0; i < 7; i++) box.append(add(el('div', 'space-skel__heavy'), el('span', 'skel'), el('span', 'skel'), el('span', 'skel')));
+      box.append(el('span', 'sr-only', 'Loading titles'));
+      l.append(box);
+      return l;
+    }
+    if (got.state === 'failed') {
+      l.append(failure('Couldn’t load the titles.', function () {
+        heavy[k] = { state: 'loading' };
+        swapLayer(kindLayer(k), 0);
+        focusBack();
+        loadHeavy(k);
+      }));
+      return l;
+    }
+    var list = el('ol', 'space-heavy is-in');
+    var max = (got.items[0] || {}).size_bytes || 0;
+    got.items.forEach(function (item, i) {
+      var slot = el('li', 'space-heavy__slot');
+      slot.style.setProperty('--i', i);
+      list.append(add(slot, heavyRow(k, item, max)));
+    });
+    l.append(list);
+    return l;
   }
 
-  function loading(l, k) {
-    headLine(backLine(l, 'Heaviest first'), k);
-    var box = el('div', 'space-heavy');
-    box.setAttribute('aria-busy', 'true');
-    for (var i = 0; i < 7; i++) box.append(add(el('div', 'space-skel__heavy'), el('span', 'skel'), el('span', 'skel'), el('span', 'skel')));
-    box.append(el('span', 'sr-only', 'Loading titles'));
-    l.append(box);
+  /* The old layer goes first, then the new one comes: they never print over each other. */
+  function swapLayer(next, dx) {
+    var old = toArray(Z.stage.children).filter(function (x) { return !x.classList.contains('is-off'); });
+    next.style.setProperty('--dx', dx);
+    if (reduce() || !dx) {
+      old.forEach(function (o) { o.remove(); });
+      Z.stage.append(next);
+      return;
+    }
+    next.classList.add('is-off');
+    Z.stage.append(next);
+    void next.offsetWidth;
+    next.style.transitionDelay = '110ms';
+    next.classList.remove('is-off');
+    setTimeout(function () { next.style.transitionDelay = ''; }, 500);
+    old.forEach(function (o) {
+      o.style.setProperty('--dx', -dx);
+      o.style.transitionDuration = '120ms';
+      o.classList.add('is-off');
+      o.inert = true;
+      setTimeout(function () { o.remove(); }, 200);
+    });
   }
 
-  function failing(l, k) {
-    headLine(backLine(l, 'Heaviest first'), k);
-    l.append(failure('Couldn’t load the titles.', function () {
-      heavy[k] = { state: 'loading' };
-      stage(0);
-      focusBack();
-      loadHeavy(k);
-    }));
+  /* One kind opened: the bar keeps only it, the figures speak of it, and its heaviest titles
+     come. *k* null: back to all of it. *quiet*: drawn as it was, nothing moves. */
+  function openKind(k, quiet) {
+    if (!Z.body || (k === drill && !quiet)) return;
+    var was = drill;
+    drill = k;
+    stay();
+    Z.bar.classList.toggle('has-active', !!k);
+    Z.segs.forEach(function (b) {
+      var on = b.getAttribute('data-k') === k;
+      b.classList.toggle('is-active', on);
+      if (b.tagName === 'BUTTON') b.setAttribute('aria-expanded', on ? 'true' : 'false');
+    });
+    var figIn = k ? Z.figKind : Z.figAll;
+    var figOut = k ? Z.figAll : Z.figKind;
+    if (k && was && !quiet) {
+      // From one kind straight to another: the old words fade before the new come.
+      figIn.style.transitionDuration = '100ms';
+      figIn.style.transitionDelay = '0ms';
+      figIn.classList.remove('is-on');
+      setTimeout(function () {
+        if (drill !== k) return;
+        kindFigure(k);
+        figIn.style.transitionDuration = '';
+        figIn.classList.add('is-on');
+      }, reduce() ? 0 : 110);
+    } else {
+      if (k) kindFigure(k);
+      // The old words are gone before the new come: the two never print over each other.
+      figOut.style.transitionDelay = '0ms';
+      figOut.style.transitionDuration = '110ms';
+      figIn.style.transitionDuration = '';
+      figIn.style.transitionDelay = quiet || reduce() ? '0ms' : '110ms';
+      figOut.classList.remove('is-on');
+      figIn.classList.add('is-on');
+    }
+    figOut.setAttribute('aria-hidden', 'true');
+    figIn.setAttribute('aria-hidden', 'false');
+    if (!quiet) swapLayer(k ? kindLayer(k) : allLayer(), k ? 1 : -1);
+    figures(true);
+    if (quiet) return;
+    // The figure at the top is the subject: bring it back into view.
+    if (panes.storage.scrollTop > 0) panes.storage.scrollTo({ top: 0, behavior: reduce() ? 'auto' : 'smooth' });
+    var to = k ? Z.stage.querySelector('.space-layer:not(.is-off) .space-back')
+      : Z.stage.querySelector('.space-layer:not(.is-off) .space-cat[data-k="' + was + '"]');
+    if (to && document.activeElement && root.contains(document.activeElement)) to.focus({ preventScroll: true });
   }
 
-  /* ── Scheduled ── */
+  function kindFigure(k) {
+    Z.figKind.className = 'space-fig__one space-c--' + (k === 'movie' ? 'movies' : k) + (Z.figKind.classList.contains('is-on') ? ' is-on' : '');
+    var kind = stats.storage.kinds[k];
+    Z.kindN.textContent = size(kind.size_bytes);
+    Z.kindN.__bytes = kind.size_bytes;
+    Z.kindName.textContent = KINDS[k].name;
+    Z.kindLine.textContent = k === 'other' ? 'Not part of any title · none of it is reclaimable' : subOf(k) + ' · ' + roomWords(k);
+  }
 
-  function listHead(title, sub, action) {
-    var h = el('div', 'space-list-head');
+  /* Pointing at Stays, Reclaimable or Free lights its part of every bar. On a touch screen a tap
+     on Stays or Free lights it, and a second tap puts it out. */
+  function lightPart(part) {
+    if (!Z.body) return;
+    if (part) Z.body.setAttribute('data-show', part); else Z.body.removeAttribute('data-show');
+    toArray(Z.body.querySelectorAll('.space-stat')).forEach(function (st) { st.classList.toggle('is-shown', st.getAttribute('data-part') === part); });
+  }
+
+  panes.storage.addEventListener('pointerover', function (e) {
+    if (e.pointerType === 'touch') return;
+    var st = e.target.closest('.space-stat');
+    if (st) lightPart(st.getAttribute('data-part'));
+  });
+  panes.storage.addEventListener('pointerout', function (e) {
+    if (e.pointerType === 'touch') return;
+    var st = e.target.closest('.space-stat');
+    if (st && !st.contains(e.relatedTarget)) lightPart(pinned);
+  });
+  panes.storage.addEventListener('focusin', function (e) { var st = e.target.closest('.space-stat'); if (st) lightPart(st.getAttribute('data-part')); });
+  panes.storage.addEventListener('focusout', function (e) { if (e.target.closest('.space-stat')) lightPart(pinned); });
+  panes.storage.addEventListener('click', function (e) {
+    var st = e.target.closest('.space-stat');
+    if (st && st.tagName === 'BUTTON') {
+      if (st.classList.contains('is-none')) return;
+      pinned = '';
+      lightPart('');
+      chooseTab('reclaimable', false);
+      return;
+    }
+    if (st) {
+      var part = st.getAttribute('data-part');
+      pinned = pinned === part ? '' : part;
+      lightPart(pinned);
+      return;
+    }
+    if (pinned && !e.target.closest('.space-stats')) { pinned = ''; lightPart(''); }
+  });
+
+  /* Every figure, brought to what the server says; a size that changes counts to it. *swap*: a new
+     subject (a kind opened or closed) rather than a new amount. */
+  function figures(swap) {
+    if (!Z.body || !Z.stat) return;
+    var s = stats.storage;
+    var k = drill;
+    var kind = k ? s.kinds[k] : null;
+    countTo(Z.avail, s.available_bytes);
+    Z.of.textContent = 'available of ' + size(s.total_bytes);
+    say(Z.figLine, figLine());
+    if (k && Z.figKind.classList.contains('is-on')) kindFigure(k);
+    var none = k === 'other' || (!!kind && !kind.reclaimable_bytes);
+    var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
+    var st = Z.stat;
+    setStat(st.stays, k ? kind.size_bytes - room : s.stays_bytes, swap);
+    st.stays.cap.textContent = k === 'other' ? 'never evicted' : 'won’t be evicted';
+    st.room.box.classList.toggle('is-none', none);
+    st.room.box.classList.toggle('is-dim', !none && (idle() || (!k && heldDisks().length > 0)));
+    setStat(st.room, none ? null : room, swap);
+    var h = heldDisks();
+    var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes);
+    say(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
+      : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
+      : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' more is held' : ' more is stopped')
+      : 'evicted if needed');
+    st.free.box.classList.toggle('is-none', !!k);
+    setStat(st.free, k ? null : s.free_bytes, swap);
+    st.free.cap.textContent = k ? 'not part of it' : 'empty now';
+    // The bar: each kind's share, its hatched part what is reclaimable.
+    var total = s.total_bytes || 1;
+    Z.segs.forEach(function (b) {
+      var key = b.getAttribute('data-k');
+      if (key === 'free') {
+        b.style.setProperty('--v', s.free_bytes / total * 1000);
+        b.setAttribute('aria-label', 'Free: ' + size(s.free_bytes));
+        return;
+      }
+      var kd = s.kinds[key];
+      b.style.setProperty('--v', kd.size_bytes / total * 1000);
+      b.style.setProperty('--part', kd.size_bytes ? (kd.reclaimable_bytes || 0) / kd.size_bytes : 0);
+      b.setAttribute('aria-label', KINDS[key].name + ': ' + size(kd.size_bytes) + (kd.reclaimable_bytes ? ', ' + size(kd.reclaimable_bytes) + ' reclaimable' : ''));
+    });
+    if (Z.cat) {
+      Object.keys(Z.cat).forEach(function (key) {
+        var c = Z.cat[key];
+        if (!c.v.isConnected) return;
+        countTo(c.v, s.kinds[key].size_bytes);
+        say(c.sub, subOf(key));
+        say(c.room, roomWords(key));
+      });
+    }
+    if (Z.freeV && Z.freeV.isConnected) {
+      countTo(Z.freeV, s.free_bytes);
+      Z.freePct.textContent = (s.free_bytes / total * 100).toFixed(1) + '%';
+      say(Z.freeSub, keepsFree());
+    }
+    if (Z.disk) {
+      s.disks.forEach(function (d) {
+        var z = Z.disk[d.key];
+        if (!z || !z.li.isConnected) return;
+        var r = idle() || d.held_by ? 0 : d.reclaimable_bytes;
+        z.li.classList.toggle('space-disk--held', !!d.held_by && d.held_by !== 'limit');
+        z.stays.style.setProperty('--w', Math.max(0, 1 - (d.free_bytes + r) / (d.total_bytes || 1)));
+        z.room.style.setProperty('--w', r / (d.total_bytes || 1));
+        say(z.words, diskWords(d, true));
+      });
+    }
+    if (Z.after && Z.after.isConnected && stats.last_evicted) say(Z.after, lastWords());
+  }
+
+  function setStat(st, bytes, swap) {
+    if (bytes === null) {
+      st.v.textContent = '—';
+      st.v.__bytes = undefined;
+      return;
+    }
+    if (swap && st.v.__bytes !== undefined && st.v.__bytes !== bytes) {
+      // A new subject, not a new amount: swapped with a short fade, not counted.
+      st.v.textContent = size(bytes);
+      st.v.__bytes = bytes;
+      anim(st.v, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], 300);
+      return;
+    }
+    if (st.v.__bytes === undefined && st.v.textContent === '—') {
+      st.v.__bytes = bytes;
+      st.v.textContent = size(bytes);
+      if (swap) anim(st.v, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], 300);
+      return;
+    }
+    countTo(st.v, bytes);
+  }
+
+  /* A disk's line, the same on the Storage and Reclaimable tabs: free first, then reclaimable. *strong*: the figure stands out. */
+  function diskWords(d, strong) {
+    var box = el('span');
+    var line = size(d.free_bytes) + ' free';
+    if (d.held_by === 'limit') return line + ' · eviction held for today';
+    if (d.held_by) return line + ' · eviction stopped';
+    if (!d.reclaimable_bytes) return line + ' · nothing reclaimable';
+    if (idle()) return line + ' · ' + size(d.reclaimable_bytes) + ' would be reclaimable';
+    add(box, text(line + ' · '), el(strong ? 'b' : 'span', '', size(d.reclaimable_bytes)), text(' reclaimable'));
+    return box;
+  }
+
+  /* ── Reclaimable: each disk's line, the longest untouched first ── */
+
+  var reclShape = '';
+
+  function renderReclaimable() {
+    var pane = panes.reclaimable;
+    if (!stats || !recl) {
+      if (!(failed.stats || failed.recl) || reclShape === 'failed') return;
+      reclShape = 'failed';
+      redraw(pane, function () { pane.append(failure('Couldn’t load what is reclaimable.', tryAgain)); });
+      return;
+    }
+    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, !!d.items.length]; }), recl.not_reclaimable.length > 0, stats.mode]);
+    if (shape !== reclShape) {
+      reclShape = shape;
+      redraw(pane, drawReclaimable, function () { return pane.querySelector('.space-list-head__title'); });
+      return;
+    }
+    syncNotices(pane.querySelector('.space-notices'), 'reclaimable');
+    reclHead();
+    recl.disks.forEach(function (d) { syncLine(d); });
+  }
+
+  function reclHead() {
+    var pane = panes.reclaimable;
+    var small = pane.querySelector('.space-list-head small');
+    if (!small) return;
+    var c = small.querySelector('.space-count');
+    countTo(c, recl.summary.bytes);
+    say(small.querySelector('[data-n]'), String(recl.summary.titles));
+    small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first';
+  }
+
+  function drawReclaimable() {
+    var pane = panes.reclaimable;
+    var box = notices('reclaimable');
+    pane.append(box);
+    syncNotices(box, 'reclaimable');
+    var head = el('div', 'space-list-head');
     var words = el('div');
-    var t = el('h2', 'space-list-head__title', title);
+    var t = el('h2', 'space-list-head__title', 'Reclaimable');
     t.tabIndex = -1;
-    return add(h, add(words, t, el('small', '', sub)), action);
+    var small = el('small');
+    var n = el('span', '', String(recl.summary.titles));
+    n.setAttribute('data-n', '');
+    var c = el('span', 'space-count', size(recl.summary.bytes));
+    c.__bytes = recl.summary.bytes;
+    add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
+    pane.append(add(head, add(words, t, small)));
+    var check = { all: 'Checked ahead: each of these can be downloaded again.',
+      some: 'Checked ahead: these can be downloaded again; the rest are checked before any goes.',
+      none: 'Each is checked for a copy to download again before it goes.' }[recl.copy_check];
+    if (check && stats.mode !== 'off') pane.append(add(el('p', 'space-sure'), MM.dom.icon(recl.copy_check === 'all' ? 'i-circle-check' : 'i-circle-info'), text(check)));
+    recl.disks.forEach(function (d) {
+      var sub = el('h3', 'space-sub', d.path);
+      var dl = el('small', idle() ? 'is-idle' : '');
+      dl.setAttribute('data-dline', d.key);
+      var full = diskOf(d.key) || d;
+      add(dl, diskWords(Object.assign({}, full, { reclaimable_bytes: full.reclaimable_bytes }), false));
+      dl.__said = dl.textContent;
+      sub.append(dl);
+      pane.append(sub);
+      if (!d.items.length) {
+        pane.append(el('p', 'space-note', 'Nothing here is reclaimable: what is left is kept, being watched or arrived today.'));
+        return;
+      }
+      var list = el('ul', 'space-list');
+      list.setAttribute('data-line', d.key);
+      pane.append(list);
+      var more = el('div', 'space-more-line');
+      var a = el('a', 'space-more');
+      a.href = '/?all=library&sort=next';
+      add(a, el('span'), MM.dom.icon('i-chevron-right'));
+      more.append(a);
+      pane.append(more);
+      syncLine(d, true);
+    });
+    if (recl.not_reclaimable.length) {
+      var hs = el('h3', 'space-sub', 'Not reclaimable');
+      hs.append(el('small', '', 'skipped: these could not be downloaded again as they are'));
+      var list2 = el('ul', 'space-list');
+      recl.not_reclaimable.forEach(function (it) { list2.append(hardRow(it)); });
+      add(pane, hs, list2);
+    }
   }
 
-  function scheduledLine() {
-    var s = stats.scheduled;
-    var more = [];
-    if (s.overdue) more.push(s.overdue + ' overdue');
-    if (s.deleting) more.push(s.deleting + ' being deleted');
-    // The figure is the one the storage row gives, of what is leaving; with none leaving, of what is left.
-    var freed = s.leaving ? reclaimable(s.leaving_bytes, s.leaving_size, 'leaving') : reclaimable(s.total_bytes, s.total_size);
-    return (s.leaving || !more.length ? [plural(s.leaving, 'title')] : []).concat(more).join(', ') + ' · ' + freed;
+  /* What a row in the line says of when it was last touched. */
+  function whenWords(it) {
+    if (it.after_season !== null && it.after_season !== undefined) return 'Goes after season ' + it.after_season;
+    if (it.last_watched_at) return 'Watched ' + ago(it.last_watched_at);
+    return 'Never watched' + (it.added_at ? ' · added ' + ago(it.added_at) : '');
   }
 
-  var KINDS = { movie: 'Movie', anime: 'Anime', anime_season: 'Anime' };
-
-  function whenOf(item) { return item.state === 'deleting' ? 'Being deleted now' : item.countdown; }
-
-  function scheduledRow(item) {
+  function lineRow(it) {
     var li = el('li', 'space-item');
-    li.setAttribute('data-id', item.media_item_id);
-    var name = withSeason(item.title, item.season_number);
-    var text = el('div', 'space-item__text');
-    var when = el('small', 'space-item__when' + (item.state !== 'leaving' || (item.days_left !== null && item.days_left <= 1) ? ' space-item__when--soon' : ''));
-    add(when, MM.dom.icon('i-clock-regular'), el('span', '', whenOf(item)));
-    var meta = [KINDS[item.media_type] || 'TV', known(item.file_size_bytes, item.file_size)];
-    if (item.added_ago) meta.push('Added ' + ago(item.added_ago));
-    add(text, titleLink(el(item.ref ? 'a' : 'span', 'space-item__title', name), item.ref, item.title),
-      whenOf(item) ? when : null, el('small', '', meta.join(' · ')));
+    li.setAttribute('data-id', it.media_item_id);
+    var name = it.title;
+    var words = el('div', 'space-item__text');
+    var when = el('small', 'space-item__when');
+    var w = el('span', '', whenWords(it));
+    add(when, MM.dom.icon('i-clock-regular'), w);
+    add(words, titleLink(el(it.ref ? 'a' : 'span', 'space-item__title', nbTitle(name)), it.ref, it.show_title || name), when,
+      el('small', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
     var keep = el('button', 'watch-keep');
     keep.type = 'button';
-    keep.setAttribute('data-watch-keep', item.media_item_id);
-    if (item.state !== 'leaving') keep.setAttribute('data-keep-late', '');
+    keep.setAttribute('data-space-keep', it.media_item_id);
     keep.setAttribute('aria-haspopup', 'menu');
     keep.setAttribute('aria-expanded', 'false');
-    keep.setAttribute('aria-label', 'Keep ' + name.replace(' · ', ', '));
+    keep.setAttribute('aria-label', 'Keep ' + name);
     add(keep, el('span', '', 'Keep'), MM.dom.icon('i-chevron-down', 'watch-keep__chev'));
-    if (watch.keep.isBusy(item.media_item_id)) {
+    if (keeping[it.media_item_id]) {
       keep.setAttribute('aria-disabled', 'true');
       keep.setAttribute('aria-busy', 'true');
     }
-    return add(li, posterOf(item), text, keep);
+    return add(li, poster(it.poster_url, it), words, keep);
   }
 
-  var scheduledHead = '';
-
-  function renderScheduled() {
-    var pane = panes.scheduled;
-    if (!stats || !scheduled) {
-      if (!(failed.stats || failed.scheduled) || scheduledHead === 'failed') return;
-      scheduledHead = 'failed';
-      redraw(pane, function () { pane.append(failure('Couldn’t load what is scheduled.', tryAgain)); });
-      return;
-    }
-    var list = pane.querySelector('.space-list');
-    if (!list || !scheduled.length) {
-      var key = JSON.stringify([scheduled.length, stats.unavailable_roots, stats.arr_unreachable, stats.arr_key_unreadable, stats.arr_key_saved, stats.arr_unplaced, stats.deletions_off, stats.dry_run, stats.plex_configured]);
-      if (!scheduled.length && key === scheduledHead) return;
-      scheduledHead = key;
-      redraw(pane, drawScheduled, function () { return pane.querySelector('.space-empty'); });
-      return;
-    }
-    noticesOf(pane);
-    pane.querySelector('.space-list-head small').textContent = scheduledLine();
-    updateList(list);
+  function hardRow(it) {
+    var li = el('li', 'space-item');
+    li.setAttribute('data-id', it.media_item_id);
+    var words = el('div', 'space-item__text');
+    var when = el('small', 'space-item__when');
+    var w = el('span');
+    add(w, el('span', 'space-tag space-tag--not', it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason, it.kind)));
+    if (it.copy_found_at || it.reason === 'none_found') w.append(text(' · Checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at)));
+    add(when, MM.dom.icon('i-lock'), w);
+    var name = it.title;
+    add(words, titleLink(el(it.ref ? 'a' : 'span', 'space-item__title', nbTitle(name)), it.ref, it.show_title || name), when,
+      el('small', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
+    return add(li, poster(it.poster_url, it), words, el('span', 'space-quiet', 'Skipped'));
   }
 
-  function drawScheduled() {
-    var pane = panes.scheduled;
-    noticesOf(pane);
-    if (!scheduled.length) {
-      pane.append(stats.plex_configured
-        ? empty('i-circle-check-regular', 'Nothing scheduled for deletion', 'Library is healthy. The next scan will look again.')
-        : connectPlex());
-      return;
-    }
-    var clear = el('button', 'btn btn--sm btn--secondary space-clear', 'Clear schedule');
-    clear.type = 'button';
-    clear.addEventListener('click', function () { clearScheduled(clear); });
-    var list = el('ul', 'space-list');
-    scheduled.forEach(function (item) { list.append(scheduledRow(item)); });
-    add(pane, listHead('Scheduled for deletion', scheduledLine(), clear), list);
-  }
+  function makingOn(key) { return stats.notices.some(function (n) { return n.kind === 'making_room' && n.disk === key; }); }
 
-  /* The notices at the top of a pane, changed only when they say something else. */
-  function noticesOf(pane) {
-    var fresh = notices();
-    var old = toArray(pane.querySelectorAll('.space-notice'));
-    if (old.map(textOf).join('|') === fresh.map(textOf).join('|')) return;
-    old.forEach(function (n) { n.remove(); });
-    fresh.reverse().forEach(function (n) { pane.prepend(n); });
-  }
-
-  function textOf(node) { return node.textContent; }
-
-  function liveRows(list) { return toArray(list.querySelectorAll('.space-item')).filter(function (li) { return !li.inert; }); }
-
-  /* Bring the rows into line with the list: those that stay slide, one that
-     goes fades where it stands, one that comes eases in. */
-  function updateList(list) {
-    var rows = liveRows(list);
-    var byKey = {};
-    rows.forEach(function (li) { byKey[li.getAttribute('data-id')] = li; });
-    var active = document.activeElement;
-    var place = list.contains(active) ? rows.indexOf(active.closest('.space-item')) : -1;
-    var listed = {};
-    scheduled.forEach(function (item) { listed[item.media_item_id] = true; });
-    function stays(li) { return listed[li.getAttribute('data-id')]; }
-    var play = core.flip(rows.filter(stays));
-    var box = list.getBoundingClientRect();
-    var gone = rows.filter(function (li) { return !stays(li); }).map(function (li) {
-      return { li: li, top: li.getBoundingClientRect().top - box.top };
-    });
-    gone.forEach(function (g) {
-      g.li.inert = true;
-      if (core.reduceMotion() || !g.li.animate) { g.li.remove(); return; }
-      g.li.classList.add('is-gone');
-      g.li.style.top = g.top + 'px';
-      after(anim(g.li, [{ opacity: 1 }, { opacity: 0 }], fast(), 'forwards'), function () { g.li.remove(); });
-    });
-    scheduled.forEach(function (item) {
-      var li = byKey[item.media_item_id];
-      var fresh = scheduledRow(item);
-      if (li && !li.inert) {
-        // Only its words can have changed: the button, and the focus on it, stay.
-        var words = li.querySelector('.space-item__text');
-        var now = fresh.querySelector('.space-item__text');
-        if (!words.isEqualNode(now)) words.replaceWith(now);
-        li.querySelector('.watch-keep').toggleAttribute('data-keep-late', item.state !== 'leaving');
-      } else {
-        li = fresh;
-        byKey[item.media_item_id] = li;
-        list.append(li);
-        anim(li, [{ opacity: 0, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }], dur());
-      }
-    });
-    // In the server's order, moving only what is out of place: a moved node loses the focus.
+  /* Bring one disk's line into line with the server: a row that went is cut away as the rows below
+     slide up, one that comes rises in at the foot; the front is marked Next, or Evicting now while
+     room is made there. *first*: drawn now, nothing moves. */
+  function syncLine(d, first) {
+    var list = panes.reclaimable.querySelector('[data-line="' + CSS.escape(d.key) + '"]');
+    if (!list) return;
+    var items = d.items.slice(0, SHOW);
+    var have = {};
+    var rows = toArray(list.children).filter(function (li) { return !li.inert; });
+    rows.forEach(function (li) { have[li.getAttribute('data-id')] = li; });
+    var want = {};
+    items.forEach(function (it) { want[it.media_item_id] = true; });
+    rows.forEach(function (li) { if (!want[li.getAttribute('data-id')]) rowGone(li); });
     var at = null;
-    scheduled.forEach(function (item) {
-      var li = byKey[item.media_item_id];
+    items.forEach(function (it) {
+      var li = have[it.media_item_id];
+      if (!li) {
+        li = lineRow(it);
+        if (!first) li.classList.add('is-new');
+      }
       var next = at ? at.nextElementSibling : list.firstElementChild;
       while (next && next.inert) next = next.nextElementSibling;
       if (next !== li) list.insertBefore(li, next);
       at = li;
     });
-    play();
-    if (place >= 0 && rows[place].inert) {
-      var left = liveRows(list);
-      var to = left[Math.min(place, left.length - 1)];
-      if (!to) return;
-      var button = to.querySelector('.watch-keep');
-      button.focus({ preventScroll: true });
-      // keep.js brings the next one into view itself.
-      if (!watch.keep.isBusy(rows[place].getAttribute('data-id'))) {
-        button.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
-      }
+    markFront(list, makingOn(d.key), first);
+    var more = list.nextElementSibling;
+    if (more && more.classList.contains('space-more-line')) {
+      var shown = {};
+      items.forEach(function (it) { shown[it.show_title || it.title] = true; });
+      var m = Math.max(0, d.titles - Object.keys(shown).length);
+      more.hidden = !m;
+      if (m) say(more.querySelector('.space-more > span'), 'and ' + m + ' more');
+    }
+    var dl = panes.reclaimable.querySelector('[data-dline="' + CSS.escape(d.key) + '"]');
+    if (dl && !first) {
+      var full = diskOf(d.key) || d;
+      dl.classList.toggle('is-idle', idle());
+      say(dl, diskWords(full, false));
     }
   }
 
-  function shiftLeaving(by, bytes) {
-    var s = stats.scheduled;
-    s.total += by;
-    s.leaving += by;
-    s.leaving_bytes += by * bytes;
-    s.total_bytes += by * bytes;
-    s.leaving_size = size(s.leaving_bytes);
-    s.total_size = size(s.total_bytes);
+  function markFront(list, evicting, first) {
+    var rows = toArray(list.children).filter(function (li) { return !li.inert; });
+    rows.forEach(function (li, i) {
+      var w = li.querySelector('.space-item__when > span');
+      var tag = w.querySelector('.space-next');
+      var front = i === 0;
+      li.classList.toggle('is-leaving', front && evicting);
+      if (front && evicting) {
+        if (tag) tag.remove();
+        if (!li.__evicting) { li.__evicting = w.textContent; say(w, 'Evicting now'); }
+        return;
+      }
+      if (front && !tag) {
+        tag = el('i', 'space-next', 'Next');
+        w.prepend(tag);
+        if (!first) anim(tag, [{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'none' }], dur());
+      } else if (!front && tag) tag.remove();
+    });
   }
 
-  /* keep.js: the title *id* is kept. Off the list, until an Undo. */
+  /* keep.js: the title *id* is kept. Off its line, until an Undo. */
   function kept(id, trigger) {
-    if (!scheduled || !stats) return null;
-    var i = scheduled.map(function (item) { return item.media_item_id; }).indexOf(id);
-    if (i < 0) return null;
-    var item = scheduled[i];
-    var here = isOpen && panes.scheduled.contains(trigger);
-    var mine = item.state === 'leaving';
-    scheduled = scheduled.slice(0, i).concat(scheduled.slice(i + 1));
-    if (mine) shiftLeaving(-1, item.file_size_bytes);
+    if (!recl || !stats) return null;
+    var found = null;
+    recl.disks.forEach(function (d) {
+      d.items.forEach(function (it, i) { if (it.media_item_id === id) found = { d: d, i: i, it: it }; });
+    });
+    if (!found) return null;
+    var it = found.it;
+    var d = found.d;
+    var whole = !d.items.some(function (x) { return x !== it && (x.show_title || x.title) === (it.show_title || it.title); });
+    var shift = function (by) {
+      var s = stats.storage;
+      var kind = s.kinds[it.kind];
+      var dk = diskOf(d.key);
+      var bytes = by * it.size_bytes;
+      recl.summary.bytes += bytes;
+      d.reclaimable_bytes += bytes;
+      if (whole) { recl.summary.titles += by; d.titles += by; }
+      if (dk) { dk.reclaimable_bytes += bytes; dk.evictable_bytes += bytes; }
+      if (kind) { kind.reclaimable_bytes += bytes; if (whole) { kind.kept -= by; kind.reclaimable_titles += by; } }
+      if (!dk || !dk.held_by) {
+        s.reclaimable_bytes += bytes;
+        s.evictable_bytes += bytes;
+        if (!idle()) s.available_bytes += bytes;
+        s.stays_bytes -= bytes;
+      }
+    };
+    var here = isOpen && panes.reclaimable.contains(trigger);
+    d.items.splice(found.i, 1);
+    shift(-1);
     render();
     var focus = null;
     if (here) {
-      var rows = liveRows(panes.scheduled);
-      var next = rows[Math.min(i, rows.length - 1)];
-      focus = next ? next.querySelector('.watch-keep') : panes.scheduled.querySelector('.space-empty');
+      var list = panes.reclaimable.querySelector('[data-line="' + CSS.escape(d.key) + '"]');
+      var rows = list ? toArray(list.children).filter(function (li) { return !li.inert; }) : [];
+      var next = rows[Math.min(found.i, rows.length - 1)];
+      focus = next ? next.querySelector('.watch-keep') : panes.reclaimable.querySelector('.space-list-head__title');
     }
     return {
       focus: focus,
       undo: function () {
-        var there = scheduled.some(function (other) { return other.media_item_id === id; });
-        if (!there) {
-          scheduled = scheduled.slice(0, i).concat([item], scheduled.slice(i));
-          if (mine) shiftLeaving(1, item.file_size_bytes);
+        if (!d.items.some(function (x) { return x.media_item_id === id; })) {
+          d.items.splice(found.i, 0, it);
+          shift(1);
           render();
         }
-        if (!isOpen || tab !== 'scheduled') return null;
-        var li = liveRows(panes.scheduled).filter(function (row) { return row.getAttribute('data-id') === id; })[0];
-        return li ? li.querySelector('.watch-keep') : null;
+        if (!isOpen || tab !== 'reclaimable') return null;
+        return panes.reclaimable.querySelector('[data-space-keep="' + id + '"]');
       }
     };
+  }
+
+  /* The line's own Keep: an admin's keep of any title on disk, which Undo takes off again. */
+  var keeping = {}; // the titles whose Keep or Undo is on its way, by id
+
+  function busy(id, on) {
+    if (on) keeping[id] = true; else delete keeping[id];
+    toArray(panes.reclaimable.querySelectorAll('[data-space-keep="' + id + '"]')).forEach(function (b) {
+      if (on) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-busy', 'true'); }
+      else { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
+    });
+    keepsInFlight += on ? 1 : -1;
+    keepGen += 1;
+    if (!on && keepsInFlight === 0) refreshQuietly();
+  }
+
+  function focusLost(trigger) {
+    var active = document.activeElement;
+    return !active || active === document.body || active === trigger || (menu && menu.contains(active)) || !document.body.contains(active);
+  }
+
+  function keepIt(trigger, days) {
+    var id = trigger.getAttribute('data-space-keep');
+    if (keeping[id]) return;
+    var name = trigger.getAttribute('aria-label').replace(/^Keep /, '');
+    var span = days === 'forever' ? 'forever' : 'for ' + days + ' days';
+    busy(id, true);
+    MM.api.postForm('/api/media/' + encodeURIComponent(id) + '/keep', { duration: days === 'forever' ? 'forever' : days + ' days', read_action: 'none' }).then(function (data) {
+      var moveFocus = focusLost(trigger);
+      var done = kept(id, trigger);
+      var made = data && data.keep;
+      if (moveFocus && done && done.focus) done.focus.focus({ preventScroll: true });
+      core.toast('Kept ' + name + ' ' + span + '. It will not be evicted.', {
+        variant: 'success',
+        dialog: panel,
+        action: done && made ? { label: 'Undo', onClick: function () { undoKeep(id, name, done, made); } } : null
+      });
+      busy(id, false);
+    }, function (err) {
+      core.toast(MM.api.messageOf(err, 'Couldn’t keep ' + name + '. Try again.'), { variant: 'error' });
+      busy(id, false);
+    });
+  }
+
+  /* Undo takes off only the keep made here, *made*: one somebody else has made since stays. */
+  function undoKeep(id, name, done, made) {
+    if (keeping[id]) return;
+    var back = done.undo();
+    if (back) back.focus({ preventScroll: true });
+    busy(id, true);
+    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
+      core.toast('Keep undone for ' + name + '.', { variant: 'info' });
+      busy(id, false);
+    }, function (err) {
+      kept(id, null);
+      core.toast(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), { variant: 'error' });
+      busy(id, false);
+    });
   }
 
   watch.keep.joinPanel({
@@ -1717,398 +2217,414 @@
     settled: function (saved) {
       keepsInFlight -= 1;
       keepGen += 1;
-      keepSaved = keepSaved || saved;
       if (keepsInFlight > 0) return;
-      if (keepSaved) tellScheduled();
-      if (keepSaved || refreshWaiting) refreshQuietly();
-      keepSaved = false;
+      if (saved || refreshWaiting) refreshQuietly();
     }
   });
 
-  /* ── The page behind ── */
+  /* ── Evicted: newest first, each group headed by when and what the room was for ── */
 
-  /* watch/library.js: what is scheduled has changed. */
-  function tellScheduled() { document.dispatchEvent(new CustomEvent('mm:watch-scheduled', { bubbles: true })); }
+  var evictedShape = '';
 
-  /* Not those on their way out, of the row (is-kept) or of an open grid. */
-  function liveCards(row) {
-    return toArray(row.querySelectorAll('.watch-card[data-keep-id]')).filter(function (card) {
-      return !card.classList.contains('is-kept') && !card.inert;
-    });
+  function groupKey(g) { return g.day + '|' + (g.for_title || '') + '|' + (g.keep_free_disk || ''); }
+
+  function renderEvicted() {
+    var pane = panes.evicted;
+    if (!stats || !evicted) {
+      if (!(failed.stats || failed.evicted) || evictedShape === 'failed') return;
+      evictedShape = 'failed';
+      redraw(pane, function () { pane.append(failure('Couldn’t load what was evicted.', tryAgain)); });
+      return;
+    }
+    countNew();
+    var shape = JSON.stringify([stats.mode, evicted.trial, !!(evicted.groups.length || Object.keys(again).length)]);
+    if (shape !== evictedShape) {
+      evictedShape = shape;
+      redraw(pane, drawEvicted, function () { return pane.querySelector('.space-list-head__title, .space-empty'); });
+      return;
+    }
+    syncEvicted(false);
   }
 
-  /* The Leaving soon row; one whose last card went is on its way out. */
-  function leavingRow() {
-    return toArray(document.querySelectorAll('.watch-row[data-watch-leaving-row]')).filter(function (row) { return liveCards(row).length; })[0] || null;
-  }
-
-  function idOf(card) { return card.getAttribute('data-keep-id'); }
-
-  /* Bring the rows into line with what is scheduled: a card that is not any
-     more leaves, its Keep would fail; one that is new is read from the
-     server's page. */
-  function followPage() {
+  /* Evictions come since the tab was last looked at are counted on it. */
+  function countNew() {
     var ids = {};
-    var wanted = scheduled.filter(function (item) { return item.state === 'leaving'; });
-    wanted.forEach(function (item) { ids[item.media_item_id] = true; });
-    var stale = [];
-    toArray(document.querySelectorAll('[data-watch-leaving-row]')).forEach(function (row) {
-      stale = stale.concat(liveCards(row).filter(function (card) { return !ids[idOf(card)]; }));
-    });
-    // The one with the focus last, so that the focus goes to one that stays.
-    var active = document.activeElement;
-    stale.sort(function (a, b) { return a.contains(active) - b.contains(active); });
-    stale.forEach(function (card) {
-      var had = card.contains(active);
-      var shown = card.getClientRects().length > 0;
-      var to = watch.keep.fromRow(card, card.closest('[data-watch-leaving-row]'), shown, '[data-watch-keep]').focus;
-      if (had && to) core.focusSoftly(to);
-    });
-    toArray(document.querySelectorAll('.watch-card[data-leaving-id]')).forEach(function (card) { watch.keep.seasonsLeaving(card, ids); });
-    toArray(document.querySelectorAll('.watch-card[data-keep-id]')).forEach(function (card) {
-      var badge = card.querySelector('.watch-badge--leaving');
-      if (!badge || ids[idOf(card)] || card.closest('[data-watch-leaving-row]')) return;
-      after(anim(badge, [{ opacity: 1 }, { opacity: 0 }], fast(), 'forwards'), function () { badge.remove(); });
-    });
-    var row = leavingRow();
-    var here = {};
-    if (row) liveCards(row).forEach(function (card) { here[idOf(card)] = true; });
-    if (wanted.every(function (item) { return here[item.media_item_id]; })) return;
-    var seq = refreshSeq;
-    var gen = keepGen;
-    fetch('/', { credentials: 'same-origin', headers: { Accept: 'text/html' } }).then(function (resp) {
-      if (!resp.ok || resp.redirected) throw new Error('page ' + resp.status);
-      return resp.text();
-    }).then(function (html) {
-      if (seq !== refreshSeq || gen !== keepGen) return;
-      var now = new DOMParser().parseFromString(html, 'text/html').querySelector('.watch-row[data-watch-leaving-row]');
-      if (now) enterLeaving(now);
-    }).catch(function () {
-      // The panel's list has them; the row does on the next load.
-    });
-  }
-
-  /* The cards of the server's row that the page lacks, in their places, or the row itself. */
-  function enterLeaving(now) {
-    var row = leavingRow();
-    if (!row) {
-      var rows = document.querySelector('.watch-rows');
-      if (!rows) return;
-      row = core.copy(now);
-      var next = null;
-      for (var n = now.nextElementSibling; n && !next; n = n.nextElementSibling) {
-        var id = n.getAttribute('data-row-id');
-        next = n.id ? byId(n.id) : id && rows.querySelector('.watch-row[data-row-id="' + id + '"]');
-      }
-      rows.insertBefore(row, next || null);
-      watch.rows.init(row.querySelector('.watch-row__viewport'));
-      watch.expand.row(row);
-      renderRowLink();
-      if (row.getClientRects().length) watch.keep.growIn(row, false);
-      toGrid(liveCards(row));
-      return;
+    evicted.groups.forEach(function (g) { g.items.forEach(function (it) { ids[it.id] = true; }); });
+    if (knownEvicted) {
+      var fresh = Object.keys(ids).filter(function (id) { return !knownEvicted[id]; }).length;
+      if (fresh && !(isOpen && tab === 'evicted')) setCount(newCount + fresh);
     }
-    var scroller = row.querySelector('.watch-row__scroll');
-    var before = null;
-    var fresh = [];
-    liveCards(now).reverse().forEach(function (card) {
-      var mine = liveCards(row).filter(function (c) { return idOf(c) === idOf(card); })[0];
-      if (!mine) {
-        mine = core.copy(card);
-        scroller.insertBefore(mine, before);
-        fresh.push(mine);
-        if (mine.getClientRects().length) watch.keep.growCard(mine, row);
+    knownEvicted = ids;
+  }
+
+  function evictedHead() {
+    if (evicted.trial) return 'Trial run: nothing was evicted. These would have been.';
+    var rows = allRows();
+    if (!rows.length) return 'Nothing in the last ' + evicted.days + ' days';
+    var bytes = rows.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0);
+    return plural(rows.length, 'title') + ' in the last ' + evicted.days + ' days · ' + size(bytes);
+  }
+
+  /* The rows to show: the server's, and those on their way back it no longer lists. */
+  function groupsShown() {
+    // A title that is back is not evicted any more, whatever an answer asked for earlier says.
+    var back = function (it) { var a = again[String(it.id)]; return a && a.gone; };
+    var groups = evicted.groups.map(function (g) { return Object.assign({}, g, { items: g.items.filter(function (it) { return !back(it); }) }); });
+    Object.keys(again).forEach(function (id) {
+      var a = again[id];
+      if (a.gone) return;
+      var g = groups.filter(function (x) { return groupKey(x) === a.group; })[0];
+      if (!g) {
+        g = Object.assign({}, a.groupData, { items: [] });
+        groups.push(g);
+        groups.sort(function (x, y) { return Date.parse(y.at) - Date.parse(x.at); });
       }
-      before = mine;
-    });
-    toGrid(fresh);
-  }
-
-  /* Cards new in the row, in its grid too if that is open. */
-  function toGrid(cards) {
-    if (watch.grid && watch.grid.bring) cards.forEach(function (card) { watch.grid.bring(card); });
-  }
-
-  async function clearScheduled(b) {
-    if (b.getAttribute('aria-disabled') === 'true') return;
-    // Safari gives a pressed button no focus, and the dialog hands the focus back to what had it.
-    if (document.activeElement !== b) b.focus({ preventScroll: true });
-    var proceed = await window.UIFeedback.confirm({
-      title: 'Clear the schedule?',
-      body: 'Nothing is deleted now. Items will be re-evaluated on the next scan and may be rescheduled.',
-      confirmLabel: 'Clear schedule'
-    });
-    if (!proceed) return;
-    // aria-disabled, not disabled, so the focus the dialog hands back stays on the button.
-    b.setAttribute('aria-disabled', 'true');
-    b.setAttribute('aria-busy', 'true');
-    MM.api.post('/api/scan/clear-scheduled').then(function (data) {
-      var text = 'Cleared ' + plural(data.cleared, 'scheduled deletion');
-      if (data.already_deleting) {
-        text += '; ' + data.already_deleting + (data.already_deleting === 1 ? ' was' : ' were') + ' already being deleted';
+      if (!g.items.some(function (it) { return String(it.id) === id; })) {
+        g.items.push(a.item);
+        g.items.sort(function (x, y) { return Date.parse(y.at) - Date.parse(x.at); });
       }
-      core.toast(text, { variant: 'success', duration: data.already_deleting ? 8000 : undefined });
-      tellScheduled();
-      return refresh().catch(function () {
-        window.UIFeedback.error('Cleared, but the list couldn’t update. Refresh the page to see it.');
-      });
-    }, function (err) {
-      window.UIFeedback.error('Couldn’t clear scheduled deletions. ' + MM.api.messageOf(err, 'Try again.'));
-    }).then(function () {
-      b.removeAttribute('aria-disabled');
-      b.removeAttribute('aria-busy');
     });
+    return groups.filter(function (g) { return g.items.length; });
   }
 
-  /* ── Deleted ── */
+  function allRows() { return groupsShown().reduce(function (out, g) { return out.concat(g.items); }, []); }
 
-  var deletedFrom = '';
-
-  function renderDeleted() {
-    var pane = panes.deleted;
-    if (!deleted || !stats) {
-      if (!(failed.stats || failed.deleted) || deletedFrom === 'failed') return;
-      deletedFrom = 'failed';
-      redraw(pane, function () { pane.append(failure('Couldn’t load what was deleted.', tryAgain)); });
-      return;
-    }
-    var now = JSON.stringify([deleted, stats.reclaimed_total]);
-    if (now === deletedFrom) return;
-    deletedFrom = now;
-    redraw(pane, drawDeleted, function () { return pane.querySelector('.space-list-head__title, .space-empty'); });
-  }
-
-  function drawDeleted() {
-    var pane = panes.deleted;
-    if (!deleted.length) {
-      pane.append(empty('i-clock-rotate-left', 'No deletion history yet', 'When mediaman reclaims space, you’ll see it here.'));
-      return;
-    }
+  function drawEvicted() {
+    var pane = panes.evicted;
+    var head = el('div', 'space-list-head');
+    var words = el('div');
+    var t = el('h2', 'space-list-head__title', evicted.trial ? 'Would have been evicted' : 'Evicted');
+    t.tabIndex = -1;
+    var small = el('small', '', evictedHead());
+    small.__said = small.textContent;
+    small.setAttribute('data-evicted-head', '');
     var more = el('a', 'space-more', 'Full history');
     more.href = '/history';
     more.append(MM.dom.icon('i-chevron-right'));
-    pane.append(listHead('Recently deleted',
-      stats.reclaimed_total_bytes ? trim(stats.reclaimed_total) + ' reclaimed in total' : '', more));
-    var list = el('ul', 'space-list');
-    deleted.forEach(function (item) {
-      var name = withSeason(item.title, item.redownload && item.redownload.season_number);
-      var li = el('li', 'space-item space-item--deleted');
-      var text = el('div', 'space-item__text');
-      add(text, el('span', 'space-item__title', name), el('small', '', ('Deleted ' + ago(item.deleted_ago)).trim()),
-        el('small', '', item.reclaimed === '0 B' ? 'Size not known' : 'Freed ' + trim(item.reclaimed)));
-      add(li, poster(item.poster_url, item), text);
-      // Only a stored identity with the id the route needs can be had again.
-      if (item.redownload) li.append(redoButton(item, name));
-      list.append(li);
-    });
-    pane.append(list);
+    pane.append(add(head, add(words, t, small), more));
+    if (stats.mode === 'off' && !evicted.groups.length) {
+      pane.append(empty('i-eject', 'Nothing has been evicted', 'Automatic eviction is off, so nothing is evicted to make room.'));
+      return;
+    }
+    syncEvicted(true);
   }
 
-  var redone = {}; // what each Re-download button says after a press, by row: it outlives a redraw
+  function groupWords(g) {
+    var why = g.for_title ? 'for ' + g.for_title
+      : g.keep_free_disk ? 'to keep ' + (g.keep_free_bytes ? size(g.keep_free_bytes) + ' free' : 'space free') + ' on ' + g.keep_free_disk : '';
+    if (evicted.trial) why = why.replace(/^for /, 'would have made way for ').replace('to keep', 'would have kept');
+    return why;
+  }
 
-  function redoButton(item, name) {
-    var b = el('button', 'btn btn--sm btn--secondary space-redo', 'Re-download');
+  function groupHead(g) {
+    var h = el('h3', 'space-group');
+    h.setAttribute('data-group-head', groupKey(g));
+    var s = el('span');
+    add(s, el('b', '', whenOf(g.at)), text(groupWords(g) ? ' · ' + nbTitle(groupWords(g)) : ''));
+    var sz = el('small', '', size(g.items.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0)));
+    return add(h, s, sz);
+  }
+
+  function lastLine(it) {
+    if (it.minutes_in) return 'Your place is kept: ' + plural(it.minutes_in, 'minute') + ' in';
+    if (it.last_watched_at) return (it.kind === 'movie' ? 'Last watched ' : 'Show last watched ') + ago(it.last_watched_at);
+    return '';
+  }
+
+  function evictedRow(it) {
+    var li = el('li', 'space-item space-item--evicted');
+    li.setAttribute('data-id', String(it.id));
+    var name = it.title;
+    var mini = poster(it.poster_url, it);
+    var words = el('div', 'space-item__text');
+    var when = el('small', 'space-item__when');
+    when.append(el('span', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
+    add(words, el('span', 'space-item__title', nbTitle(name)), when, lastLine(it) ? el('small', '', lastLine(it)) : null);
+    add(li, mini, words);
+    if (evicted.trial) {
+      li.classList.remove('space-item--evicted');
+      li.append(el('span', 'space-quiet', 'Still here'));
+      return li;
+    }
+    art(mini);
+    if (!it.redownload) return li;
+    var b = el('button', 'btn btn--sm btn--secondary space-redo space-go');
     b.type = 'button';
-    b.setAttribute('data-k', String(item.id));
-    b.setAttribute('aria-label', 'Re-download ' + name);
-    b.addEventListener('click', function () { redownload(item, name, b); });
-    if (redone[item.id]) paintRedo(b, name, redone[item.id]);
-    return b;
+    b.setAttribute('aria-label', 'Download ' + name + ' again');
+    var fill = el('i', 'space-go__fill');
+    fill.setAttribute('aria-hidden', 'true');
+    var sayIt = el('span', 'space-go__say');
+    add(sayIt, MM.dom.icon('i-download'), el('span', '', 'Download again'));
+    sayIt.__said = sayIt.textContent;
+    add(b, fill, sayIt);
+    li.append(b);
+    var a = again[String(it.id)];
+    if (a) paintGo(li, a, true);
+    return li;
   }
 
-  function paintRedo(b, name, state) {
-    b.textContent = '';
-    b.classList.toggle('is-success', state === 'queued');
-    b.classList.toggle('is-error', state !== 'queued' && state !== 'adding');
-    // aria-disabled, not disabled, so a focused button keeps the focus.
-    if (state === 'queued' || state === 'adding') b.setAttribute('aria-disabled', 'true');
-    else b.removeAttribute('aria-disabled');
-    if (state === 'queued') add(b, MM.dom.icon('i-check'), document.createTextNode('Queued'));
-    else b.append(state === 'adding' ? 'Adding…' : state);
-    b.setAttribute('aria-label', state === 'queued' ? name + ' queued'
-      : state === 'adding' ? 'Adding ' + name : state + '. Re-download ' + name);
-  }
-
-  /* Re-download a deleted item with the ids stored when it was deleted. */
-  function redownload(item, name, b) {
-    if (b.getAttribute('aria-disabled') === 'true') return;
-    function become(state) {
-      redone[item.id] = state;
-      var now = panes.deleted.querySelector('.space-redo[data-k="' + item.id + '"]');
-      if (now) paintRedo(now, name, state);
+  /* A picture drained of colour, with a copy over it that rises as --got goes to 1. */
+  function art(box) {
+    box.classList.add('space-art');
+    var img = box.querySelector('img');
+    if (img && !box.querySelector('.space-art__fill')) {
+      var top = img.cloneNode(false);
+      top.classList.add('space-art__fill');
+      top.setAttribute('aria-hidden', 'true');
+      img.after(top);
     }
-    become('adding');
-    MM.api.post('/api/media/redownload', item.redownload).then(function () {
-      become('queued');
-      live.textContent = name + ' queued';
-    }, function (err) {
-      var msg = MM.api.messageOf(err, '');
-      become(msg && msg.length < 30 ? msg : 'Failed');
-      window.UIFeedback.error('Couldn’t re-download. ' + MM.api.messageOf(err, 'Try again.'));
-    });
+    box.style.setProperty('--got', 0);
   }
 
-  /* ── Scan now ── */
-
-  /* Delays after a failed status poll, then every 10 s. Polls give up after
-     POLL_MAX_FAILS in a row or POLL_MAX_MS of unbroken failure; a request that
-     hangs is dropped and counts as one. */
-  var POLL_MS = 3000;
-  var POLL_RETRY_MS = [2000, 4000, 8000, 10000];
-  var POLL_MAX_FAILS = 5;
-  var POLL_MAX_MS = 10 * 60 * 1000;
-  var POLL_TIMEOUT_MS = 10000;
-  var DONE_MS = 2000; // how long the button says Scan complete
-  var STATUS_LINGER_MS = 5000;
-  var IDLE = 'A scan looks for titles to clear';
-
-  var scanStatus = byId('space-scan-status');
-  var scanStart = 0;
-  var lingerTimer = null;
-  var clock = null; // while the seconds run
-
-  function scanLabel(text, icon) {
-    scan.querySelector('.space__scan-label').textContent = text;
-    MM.dom.setIcon(scan.querySelector('.ico'), icon || 'i-rotate-right');
-  }
-
-  /* Not a live region: its running clock would be read out. */
-  function scanSays(text, cls) {
-    clearTimeout(lingerTimer);
-    scanStatus.textContent = text;
-    scanStatus.className = 'space__scan-status' + (cls ? ' space__scan-status--' + cls : '');
-  }
-
-  function elapsed() {
-    var sec = Math.floor((Date.now() - scanStart) / 1000);
-    return sec < 60 ? sec + 's' : Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
-  }
-
-  /* A scan's end, where nobody sees the words beside the button. */
-  function tellClosed(text, variant) {
-    if (!isOpen) core.toast(text, { variant: variant });
-  }
-
-  function runClock() {
-    if (clock) return;
-    clock = setInterval(function () { scanSays('Scanning libraries, ' + elapsed()); }, 1000);
-  }
-
-  function scanBusy(on) {
-    if (!on) {
-      clearInterval(clock);
-      clock = null;
-    }
-    scan.classList.toggle('is-busy', on);
-    renderMeters();
-  }
-
-  function scanStopped(reason, opts) {
-    scanBusy(false);
-    scan.removeAttribute('aria-disabled');
-    scanLabel(opts.retry ? 'Retry scan' : 'Scan now');
-    scan.classList.toggle('is-error', !!opts.retry);
-    scanSays(reason + (opts.settings ? '. ' : ''), opts.retry ? 'error' : '');
-    if (opts.settings) {
-      var a = el('a', '', 'Open Settings');
-      a.href = '/settings';
-      scanStatus.append(a);
-    }
-    live.textContent = reason;
-    tellClosed(reason, opts.retry ? 'error' : undefined);
-  }
-
-  /* *reason*: what the scan left out, if anything; that stays until the next one. */
-  function scanDone(reason) {
-    var left = reason ? String(reason).replace(/\.$/, '').split(/; (?=Plex library ')/) : [];
-    var more = left.length > 1 ? ', and ' + (left.length - 1) + ' more, see ' : '';
-    var start = 'Finished in ' + elapsed() + (reason ? '. ' + left[0] : '') + more;
-    var took = start + (more ? 'History' : '');
-    function says(after) {
-      scanSays(more ? start : took + after, reason ? '' : 'ok');
-      if (!more) return;
-      var a = el('a', '', 'History');
-      a.href = '/history';
-      scanStatus.append(a, after);
-    }
-    var look = reason ? '' : 'success';
-    scanBusy(false);
-    scan.classList.add('is-success');
-    scanLabel('Scan complete', 'i-check');
-    says('');
-    var said = 'Scan ' + took.replace('F', 'f');
-    live.textContent = said;
-    tellScheduled();
-    refresh().then(function () {
-      tellClosed(said, look);
-      if (!reason) lingerTimer = setTimeout(function () { scanSays(IDLE); }, STATUS_LINGER_MS);
-    }, function () {
-      var late = '. Refresh the page to see the results.';
-      tellClosed(said + late, look);
-      says(late);
-    }).then(function () {
-      setTimeout(function () {
-        scan.classList.remove('is-success');
-        scan.removeAttribute('aria-disabled');
-        scanLabel('Scan now');
-      }, DONE_MS);
-    });
-  }
-
-  function pollScan() {
-    var fails = 0;
-    var firstFail = 0;
-    function check() {
-      var ctrl = new AbortController();
-      var abort = setTimeout(function () { ctrl.abort(); }, POLL_TIMEOUT_MS);
-      MM.api.get('/api/scan/status', { signal: ctrl.signal }).then(function (data) {
-        fails = 0;
-        firstFail = 0;
-        if (data.running) {
-          // The scan may have begun before this click: count from its own start.
-          if (typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
-          runClock();
-          setTimeout(check, POLL_MS);
-        } else if (data.status === 'skipped') {
-          scanStopped(!data.reason ? 'Scan skipped' : 'Scan skipped: ' +
-            (data.reason === 'Plex not configured' ? 'Plex is not set up' : data.reason), { settings: true });
-        } else if (data.status === 'error') {
-          scanStopped('Scan failed: ' + (data.reason || 'unknown error'), { retry: true });
-        } else {
-          scanDone(data.reason);
+  /* Bring the groups and their rows into line: a new eviction rises in at the head of its group, a
+     group that is new comes with it, one whose last row went closes up. */
+  function syncEvicted(first) {
+    var pane = panes.evicted;
+    var groups = groupsShown();
+    say(pane.querySelector('[data-evicted-head]'), evictedHead());
+    var heads = {};
+    toArray(pane.querySelectorAll('.space-group')).forEach(function (h) { if (!h.inert) heads[h.getAttribute('data-group-head')] = h; });
+    var wanted = {};
+    var prevList = pane.querySelector('.space-list-head');
+    var play = core.flip(toArray(pane.querySelectorAll('.space-item:not(.is-gone), .space-group')));
+    var moved = false;
+    groups.forEach(function (g) {
+      var key = groupKey(g);
+      wanted[key] = true;
+      var h = heads[key];
+      var list;
+      if (!h) {
+        h = groupHead(g);
+        list = el('ul', 'space-list');
+        list.setAttribute('data-group', key);
+        if (!first) h.classList.add('is-new');
+        prevList.after(h);
+        h.after(list);
+        moved = true;
+      } else {
+        list = h.nextElementSibling;
+        h.querySelector('small').textContent = size(g.items.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0));
+        h.querySelector('b').textContent = whenOf(g.at);
+      }
+      var have = {};
+      toArray(list.children).forEach(function (li) { if (!li.inert) have[li.getAttribute('data-id')] = li; });
+      var want = {};
+      g.items.forEach(function (it) { want[String(it.id)] = true; });
+      Object.keys(have).forEach(function (id) { if (!want[id]) collapse(have[id]); });
+      var at = null;
+      g.items.forEach(function (it) {
+        var id = String(it.id);
+        var li = have[id];
+        if (!li) {
+          li = evictedRow(it);
+          if (!first) { li.classList.add('is-new'); moved = true; }
         }
-      }).catch(function () {
-        fails += 1;
-        if (!firstFail) firstFail = Date.now();
-        if (fails >= POLL_MAX_FAILS || Date.now() - firstFail >= POLL_MAX_MS) {
-          scanStopped('Lost track of the scan. Refresh to check its status.', { retry: true });
-          return;
-        }
-        setTimeout(check, POLL_RETRY_MS[Math.min(fails, POLL_RETRY_MS.length) - 1]);
-      }).finally(function () { clearTimeout(abort); });
-    }
-    setTimeout(check, POLL_MS);
+        var next = at ? at.nextElementSibling : list.firstElementChild;
+        while (next && next.inert) next = next.nextElementSibling;
+        if (next !== li) list.insertBefore(li, next);
+        at = li;
+      });
+      prevList = list;
+    });
+    Object.keys(heads).forEach(function (key) {
+      if (wanted[key]) return;
+      var list = heads[key].nextElementSibling;
+      collapse(heads[key]);
+      if (list) collapse(list);
+    });
+    if (moved && !first) play();
   }
 
-  scan.addEventListener('click', function () {
-    if (scan.getAttribute('aria-disabled') === 'true') return;
-    scan.setAttribute('aria-disabled', 'true');
-    scan.classList.remove('is-error', 'is-success');
-    scanBusy(true);
-    scanLabel('Scanning');
-    scanStart = Date.now();
-    scanSays('Starting scan…');
-    live.textContent = 'Scanning libraries';
-    MM.api.post('/api/scan/trigger').then(function (data) {
-      var running = data.status === 'already_running';
-      if (running && typeof data.elapsed_seconds === 'number') scanStart = Date.now() - data.elapsed_seconds * 1000;
-      scanSays(running ? 'Scan already in progress' : 'Scanning libraries');
-      if (!running) runClock();
-      pollScan();
+  /* ── Download again: Evicted → Queued → Downloading N% → Ready → Play ── */
+
+  function rowOf(id) { return panes.evicted.querySelector('.space-item[data-id="' + id + '"]'); }
+
+  function paintGo(li, a, now) {
+    var b = li && li.querySelector('.space-go');
+    if (!b) return;
+    b.classList.remove('is-queued', 'is-downloading', 'is-ready', 'is-play');
+    // Almost ready: the file is in and the library does not list it yet; it looks as a download that is whole.
+    b.classList.add('is-' + (a.step === 'arriving' ? 'downloading' : a.step));
+    b.setAttribute('aria-disabled', a.step === 'play' ? 'false' : 'true');
+    var name = a.item.title;
+    var words = a.step === 'queued' ? 'Queued' : a.step === 'downloading' ? 'Downloading ' + a.pct + '%'
+      : a.step === 'arriving' ? 'Almost ready' : a.step === 'ready' ? 'Ready' : 'Play';
+    b.setAttribute('aria-label', a.step === 'play' ? 'Play ' + name : name + ': ' + words);
+    if (a.step === 'downloading') b.style.setProperty('--got', a.pct / 100);
+    else if (a.step === 'arriving') b.style.setProperty('--got', 1);
+    else b.style.removeProperty('--got');
+    var s = b.querySelector('.space-go__say');
+    var node = el('span', 'space-go__say-in');
+    var name2 = { queued: 'i-clock', arriving: 'i-clock', ready: 'i-check', play: 'i-play' }[a.step];
+    if (name2) node.append(MM.dom.icon(name2));
+    if (a.step === 'downloading') {
+      add(node, text('Downloading '), el('span', 'space-go__pct', a.pct + '%'));
+    } else node.append(text(words));
+    var pct = s.querySelector('.space-go__pct');
+    if (a.step === 'downloading' && pct && s.__said && s.__said.indexOf('Downloading') === 0) {
+      pct.textContent = a.pct + '%';
+      s.__said = 'Downloading ' + a.pct + '%';
+    } else if (now) {
+      s.textContent = '';
+      toArray(node.childNodes).forEach(function (c) { s.append(c); });
+      s.__said = words;
+    } else {
+      sayGo(s, node, words);
+    }
+    var mini = li.querySelector('.space-art');
+    if (mini) {
+      var got = a.step === 'downloading' ? a.pct / 100 : a.step === 'ready' || a.step === 'play' ? 1 : 0;
+      mini.classList.toggle('is-settling', a.step === 'ready');
+      mini.classList.toggle('is-back', got >= 1);
+      mini.style.setProperty('--got', got);
+    }
+  }
+
+  /* The button's words cross-fade, keeping the button's own size. */
+  function sayGo(s, node, words) {
+    if (s.__said === words) return;
+    s.__said = words;
+    var inner = el('span', 'space-go__say');
+    toArray(node.childNodes).forEach(function (c) { inner.append(c); });
+    var old = toArray(s.childNodes);
+    if (reduce() || !s.animate) {
+      s.textContent = '';
+      toArray(inner.childNodes).forEach(function (c) { s.append(c); });
+      return;
+    }
+    var ghost = el('span', 'space-go__say space-ghost');
+    ghost.setAttribute('aria-hidden', 'true');
+    old.forEach(function (c) { if (c.classList && c.classList.contains('space-ghost')) c.remove(); else ghost.append(c); });
+    s.textContent = '';
+    toArray(inner.childNodes).forEach(function (c) { s.append(c); });
+    var b = s.parentNode;
+    Object.assign(ghost.style, { left: '0', right: '0', top: '0', bottom: '0' });
+    b.append(ghost);
+    anim(s, [{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], dur(), { delay: dur() * 0.3, fill: 'backwards' });
+    after(anim(ghost, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], dur() * 0.8, { fill: 'forwards' }), function () { ghost.remove(); });
+  }
+
+  function findGroup(id) {
+    var out = null;
+    evicted.groups.forEach(function (g) { g.items.forEach(function (it) { if (String(it.id) === id) out = { g: g, it: it }; }); });
+    return out;
+  }
+
+  function goAgain(b) {
+    var li = b.closest('.space-item');
+    var id = li.getAttribute('data-id');
+    var a = again[id];
+    if (a && a.step === 'play') { play(a); return; }
+    if (a) return;
+    var found = findGroup(id);
+    if (!found || !found.it.redownload) return;
+    var groupData = Object.assign({}, found.g, { items: [] });
+    a = again[id] = { item: found.it, group: groupKey(found.g), groupData: groupData, step: 'queued', pct: 0, since: Date.now() };
+    var name = found.it.title;
+    paintGo(li, a);
+    core.toast(name + ' is queued to download again. You’ll get an email when it’s ready.', { variant: 'success' });
+    MM.api.post('/api/media/redownload', found.it.redownload).then(function () {
+      a.asked = true;
+      schedule();
     }, function (err) {
-      scanStopped('Couldn’t start the scan. ' + MM.api.messageOf(err, 'Try again.'), { retry: true });
+      delete again[id];
+      var row = rowOf(id);
+      if (row) {
+        var fresh = evictedRow(found.it);
+        row.replaceWith(fresh);
+      }
+      core.toast(MM.api.messageOf(err, 'Couldn’t ask for ' + name + ' again. Try again.'), { variant: 'error' });
     });
+  }
+
+  panes.evicted.addEventListener('click', function (e) {
+    var b = e.target.closest('.space-go');
+    if (b) goAgain(b);
   });
+
+  /* Asks the server after each title on its way back, all in one: a film by its TMDB id, a
+     season by its show's TVDB id. */
+  function againUrl(ids) {
+    var movie = [], tvdb = [];
+    ids.forEach(function (id) {
+      var r = again[id].item.redownload;
+      if (r.tvdb_id) { if (tvdb.indexOf(r.tvdb_id) < 0) tvdb.push(r.tvdb_id); }
+      else if (r.tmdb_id && movie.indexOf(r.tmdb_id) < 0) movie.push(r.tmdb_id);
+    });
+    var q = [];
+    if (movie.length) q.push('movie=' + movie.join(','));
+    if (tvdb.length) q.push('tvdb=' + tvdb.join(','));
+    return '/api/watch/again?' + q.join('&');
+  }
+
+  /* The server names the titles still evicted, each with its step: one it no longer names is
+     back, and one an admin has deleted since is gone. A download gone is not, as it may have gone without being imported. The downloads say
+     how far one has come. */
+  function followDownloads() {
+    var ids = Object.keys(again).filter(function (id) { return again[id].asked && !again[id].done; });
+    if (!ids.length) return;
+    var downloads = MM.api.get('/api/downloads').then(function (data) { return [data.hero].concat(data.queue || []).filter(Boolean); }, function () { return []; });
+    Promise.all([MM.api.get(againUrl(ids)), downloads]).then(function (got) {
+      ids.forEach(function (id) {
+        var a = again[id];
+        var r = a.item.redownload;
+        var left = (got[0].titles || []).filter(function (t) {
+          return r.tvdb_id ? t.tvdb_id === r.tvdb_id && t.season === r.season_number : t.season === null && t.tmdb_id === r.tmdb_id;
+        })[0];
+        if (!left || left.step === 'ready') { step(id, 'ready'); return; }
+        // Deleted by an admin since, it is not coming back nor evicted: its row leaves, unannounced.
+        if (left.step === 'gone') { a.done = true; backOnDisk(id); return; }
+        var d = got[1].filter(function (x) {
+          return r.tmdb_id ? x.tmdb_id === r.tmdb_id : (x.media_type === 'series' || x.media_type === 'tv') && x.title === showOf(r.title);
+        })[0];
+        if (d) a.ref = d.title_ref || a.ref;
+        if (d && d.state === 'downloading' && d.progress >= 1) step(id, 'downloading', Math.min(100, Math.round(d.progress)));
+        else if (left.step === 'downloading') step(id, 'downloading', Math.min(100, left.pct || 1));
+        else if (left.step === 'arriving') step(id, 'arriving');
+      });
+    }, function () {});
+  }
+
+  function step(id, to, pct) {
+    var a = again[id];
+    if (!a || a.done || (to === a.step && pct === a.pct)) return;
+    a.step = to;
+    a.pct = pct || 0;
+    paintGo(rowOf(id), a);
+    if (to !== 'ready') return;
+    a.done = true;
+    var name = a.item.title;
+    core.toast(name + ' is ready to watch.', { variant: 'success' });
+    live.textContent = name + ' is ready to watch.';
+    setTimeout(function () {
+      a.step = 'play';
+      paintGo(rowOf(id), a);
+      // It is back, so no longer evicted: after a beat on Play its row leaves, and its group with it.
+      setTimeout(function () { backOnDisk(id); }, LEAVE_MS);
+    }, PLAY_MS);
+  }
+
+  function backOnDisk(id) {
+    var a = again[id];
+    if (!a || a.gone) return;
+    a.gone = true;
+    var li = rowOf(id);
+    if (li && li.contains(document.activeElement)) panes.evicted.querySelector('.space-list-head__title').focus({ preventScroll: true });
+    if (evicted) evicted.groups.forEach(function (g) { g.items = g.items.filter(function (it) { return String(it.id) !== id; }); });
+    if (isOpen) syncEvicted(false);
+  }
+
+  function play(a) {
+    var r = a.item.redownload;
+    var ref = a.ref || (r.tmdb_id ? 'tmdb-movie-' + r.tmdb_id : '');
+    var link = el('a');
+    if (ref) titleLink(link, ref, a.item.title);
+    else link.href = '/?q=' + encodeURIComponent(showOf(r.title));
+    link.hidden = true;
+    root.append(link);
+    link.click();
+    link.remove();
+  }
 
   /* ── The rest of the page ── */
 
@@ -2123,6 +2639,17 @@
     forever.setAttribute('data-days', 'forever');
     menu.append(forever);
     document.body.append(menu);
+  }
+  var spaceMenu = menu ? watch.keep.menu(menu, {
+    trigger: '[data-space-keep]',
+    canOpen: function (t) { return !keeping[t.getAttribute('data-space-keep')]; },
+    choose: function (t, item) { keepIt(t, item.getAttribute('data-days')); },
+    spare: function () { return panes.reclaimable.querySelector('.space-list-head__title'); }
+  }) : null;
+
+  function closeMenus() {
+    watch.keep.closeMenu(false);
+    if (spaceMenu) spaceMenu.close(false);
   }
 
   /* A keep or a delete in the list or a title's details changes the figures. */

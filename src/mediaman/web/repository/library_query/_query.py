@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import timedelta
 
+from mediaman.core.evicted import NOT_EVICTED as NOT_EVICTED
 from mediaman.core.library_selected import LIBRARY_SELECTED
 from mediaman.core.removed_files import FILES_GONE
-from mediaman.core.time import now_iso, now_utc
+from mediaman.core.time import now_iso
 from mediaman.scanner.repository import fetch_kept_show_keys, fetch_protected_media_ids
-from mediaman.scanner.runner import get_day_setting
 from mediaman.web.repository.library_query._display import Keep, _shape_rows, lapse_key
 from mediaman.web.repository.library_query._match import TitleSearch
 
@@ -30,7 +29,7 @@ VALID_SORTS = {
     "deletion_asc",
     "deletion_desc",
 }
-VALID_TYPES = {"movie", "tv", "anime", "kept", "stale"}
+VALID_TYPES = {"movie", "tv", "anime", "kept"}
 
 # Joins the ids of a show row's seasons; a unit separator never occurs in an id.
 _ITEM_ID_SEP = "\x1f"
@@ -64,7 +63,7 @@ def _build_where_clause(
     True when the caller requested the "kept" virtual type (handled as a
     post-CTE filter rather than a media_type column match).
     """
-    where_clauses: list[str] = []
+    where_clauses: list[str] = [NOT_EVICTED]
     params: list[object] = []
 
     if q:
@@ -74,16 +73,6 @@ def _build_where_clause(
     kept_filter = False
     if media_type == "kept":
         kept_filter = True
-    elif media_type == "stale":
-        _min_age = get_day_setting(conn, "min_age_days", default=30)
-        _inactivity = get_day_setting(conn, "inactivity_days", default=30)
-        _now = now_utc()
-        age_cutoff = (_now - timedelta(days=_min_age)).isoformat()
-        watch_cutoff = (_now - timedelta(days=_inactivity)).isoformat()
-        where_clauses.append("added_at < ?")
-        params.append(age_cutoff)
-        where_clauses.append("(last_watched_at IS NULL OR last_watched_at < ?)")
-        params.append(watch_cutoff)
     elif media_type and media_type in VALID_TYPES:
         _TYPE_MAP = {
             "movie": ("movie",),
@@ -95,7 +84,7 @@ def _build_where_clause(
         where_clauses.append(f"media_type IN ({placeholders})")
         params.extend(db_types)
 
-    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    where_sql = "WHERE " + " AND ".join(where_clauses)
     return where_sql, params, kept_filter
 
 
@@ -116,8 +105,8 @@ _SHOW_KEPT_SQL = """EXISTS(
             )"""
 
 
-# The soonest pending deletion of a media item, by the rule of
-# watch_library.pending_deletions; NULL when none is scheduled.
+# The soonest pending deletion of a media item that is neither begun nor already removed, in
+# the scanned libraries; NULL when none is lined up.
 _ITEM_DELETION_SQL = f"""(
                 SELECT MIN(sa.execute_at) FROM scheduled_actions sa
                 JOIN media_items mi ON mi.id = sa.media_item_id

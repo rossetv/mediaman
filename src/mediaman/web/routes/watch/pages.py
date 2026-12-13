@@ -52,8 +52,6 @@ from mediaman.services.media_meta.plex_watch import (
     is_in_libraries,
 )
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.scheduled_actions import parse_execute_at
-from mediaman.services.scheduled_actions.days_left import days_left
 from mediaman.services.search_taste import search_taste
 from mediaman.services.tv.players import get_players
 from mediaman.web.auth.middleware import resolve_page_session
@@ -81,6 +79,7 @@ from mediaman.web.routes.poster.title_art import title_art
 from mediaman.web.routes.watch import all_titles, list_page, ratings_warm
 from mediaman.web.routes.watch.card_marks import scored, title_key, tmdb_ref
 from mediaman.web.routes.watch.library_order import library_page
+from mediaman.web.routes.watch.title_seasons import ARR_WAIT_S
 
 router = APIRouter()
 
@@ -299,39 +298,6 @@ def progress_fields(progress: WatchProgress) -> tuple[int | None, int | None]:
     return pct, left
 
 
-def leaving_info(pending: lib.PendingDeletion | None, now: datetime) -> dict[str, Any] | None:
-    if pending is None:
-        return None
-    execute_at = parse_execute_at(pending.execute_at, default=now)
-    return {"days": days_left(execute_at, now), "keep_id": pending.media_item_id}
-
-
-def seasons_leaving(
-    pending: Sequence[lib.PendingDeletion], now: datetime
-) -> dict[str, list[dict[str, Any]]]:
-    """By show key, the seasons of the show that are leaving, soonest first as *pending* is."""
-    found: dict[str, list[dict[str, Any]]] = {}
-    for p in pending:
-        info = leaving_info(p, now)
-        if info is not None and p.show_key is not None and p.season_number is not None:
-            season = {"season": p.season_number, "days": info["days"], "id": info["keep_id"]}
-            found.setdefault(p.show_key, []).append(season)
-    return found
-
-
-def season_fields(seasons: list[dict[str, Any]] | None) -> dict[str, Any]:
-    """What a show's card says of its leaving seasons: the first, the item whose Keep ends it,
-    and them all, for the next one once that is kept."""
-    if not seasons:
-        return {}
-    first = seasons[0]
-    return {
-        "leaving_season": first["season"],
-        "leaving_id": first["id"],
-        "leaving_seasons": seasons,
-    }
-
-
 def card(
     kind: str,
     title: str,
@@ -342,19 +308,14 @@ def card(
     progress_pct: int | None = None,
     minutes_left: int | None = None,
     watched: bool = False,
-    leaving: dict[str, Any] | None = None,
-    season_leaving: list[dict[str, Any]] | None = None,
     mark: tuple[str, str] | None = None,
     dismiss_ref: str | None = None,
     title_fields: Mapping[str, object] | None = None,
     ref: str | None = None,
 ) -> dict[str, Any]:
-    """One card; *mark* is the (kind, key) its Watched toggle marks, *season_leaving* the
-    seasons of a show that are leaving, which the card says and offers no Keep of,
-    *title_fields* is ``_title_fields`` of the film or show, and *ref* the title a card that
-    opens one (not one that plays) opens."""
-    if season_leaving:
-        leaving = {"days": season_leaving[0]["days"], "keep_id": None}
+    """One card; *mark* is the (kind, key) its Watched toggle marks, *title_fields* is
+    ``_title_fields`` of the film or show, and *ref* the title a card that opens one (not one
+    that plays) opens."""
     mark_kind, mark_key = mark or (None, None)
     return {
         "kind": kind,
@@ -372,9 +333,6 @@ def card(
         # Whom the person watches it with: Continue watching alone says so.
         "together": None,
         **(title_fields or {"tmdb_ref": None, "level": None}),
-        "leaving_days": leaving["days"] if leaving else None,
-        "keep_id": leaving["keep_id"] if leaving else None,
-        **season_fields(season_leaving),
     }
 
 
@@ -400,7 +358,6 @@ def movie_card(
     movie: lib.LibraryMovie,
     *,
     watched: bool = False,
-    leaving: dict[str, Any] | None = None,
     progress_pct: int | None = None,
     title_fields: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
@@ -411,7 +368,6 @@ def movie_card(
         poster_url(movie.key),
         title_path(f"movie-{movie.key}", movie.title, year=movie.year),
         watched=watched,
-        leaving=leaving,
         progress_pct=progress_pct,
         mark=("movie", movie.key),
         title_fields=title_fields,
@@ -431,7 +387,6 @@ def show_subtitle(show: lib.LibraryShow, seen: lib.ShowSeen | None = None) -> st
 def show_card(
     show: lib.LibraryShow,
     seen: lib.ShowSeen | None = None,
-    season_leaving: list[dict[str, Any]] | None = None,
     title_fields: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """A show's card; *seen* is how much of it this person has seen."""
@@ -442,7 +397,6 @@ def show_card(
         poster_url(show.key),
         title_path(f"show-{show.key}", show.title),
         watched=seen is not None and seen.watched,
-        season_leaving=season_leaving,
         mark=("show", show.key),
         title_fields=title_fields,
         ref=f"show-{show.key}",
@@ -454,36 +408,27 @@ def show_cards(
     username: str,
     libraries: list[str],
     shows: list[lib.LibraryShow],
-    pending: list[lib.PendingDeletion],
-    now: datetime,
     marks: seen_titles.PersonMarks,
 ) -> list[dict[str, Any]]:
-    """Show cards marked with what this person has seen of each and any season leaving."""
+    """Show cards marked with what this person has seen of each."""
     seen = lib.show_seen(conn, username, libraries)
-    leaving = seasons_leaving(pending, now)
-    return [
-        show_card(s, seen.get(s.key), leaving.get(s.key), _title_fields(marks, s)) for s in shows
-    ]
+    return [show_card(s, seen.get(s.key), _title_fields(marks, s)) for s in shows]
 
 
 def movie_cards(
     conn: sqlite3.Connection,
     username: str,
     movies: list[lib.LibraryMovie],
-    pending: list[lib.PendingDeletion],
-    now: datetime,
     marks: seen_titles.PersonMarks,
     covered: set[str],
 ) -> list[dict[str, Any]]:
-    """Movie cards marked with this person's Watched state and any scheduled deletion; *covered*
-    is the films their marks of titles cover."""
+    """Movie cards marked with this person's Watched state; *covered* is the films their marks
+    of titles cover."""
     progress = get_progress(conn, username, [m.key for m in movies])
-    leaving = {p.media_item_id: leaving_info(p, now) for p in pending if p.season_number is None}
     return [
         movie_card(
             m,
             watched=is_seen(progress, m.key) or m.key in covered,
-            leaving=leaving.get(m.key),
             progress_pct=(
                 progress_fields(progress[m.key])[0] if resumable(progress.get(m.key)) else None
             ),
@@ -503,15 +448,14 @@ def title_cards(
     """The cards of library *titles*, in their order."""
     movies = [t for t in titles if isinstance(t, lib.LibraryMovie)]
     shows = [t for t in titles if isinstance(t, lib.LibraryShow)]
-    pending = lib.pending_deletions(conn, libraries)
     marks = seen_titles.person_marks(conn, username)
     cards: dict[lib.LibraryMovie | lib.LibraryShow, dict[str, Any]] = {}
     if movies:
         covered = seen_titles.seen_films(conn, username, libraries)
-        films = movie_cards(conn, username, movies, pending, now, marks, covered)
+        films = movie_cards(conn, username, movies, marks, covered)
         cards.update(zip(movies, films, strict=True))
     if shows:
-        held = show_cards(conn, username, libraries, shows, pending, now, marks)
+        held = show_cards(conn, username, libraries, shows, marks)
         cards.update(zip(shows, held, strict=True))
     scored(conn, list(cards.values()))
     return [cards[title] for title in titles]
@@ -953,48 +897,6 @@ def _mark_banner(banner: dict[str, Any], of: dict[str, Any]) -> None:
     banner.update({k: of[k] for k in copied})
 
 
-def _leaving_card(
-    pending: lib.PendingDeletion,
-    now: datetime,
-    films: Mapping[str, lib.LibraryMovie],
-    shows: Mapping[str, lib.LibraryShow],
-    seen_films: set[str],
-    seen_shows: Mapping[str, lib.ShowSeen],
-    marks: seen_titles.PersonMarks,
-) -> dict[str, Any]:
-    leaving = leaving_info(pending, now)
-    if pending.season_number is None:
-        key = pending.media_item_id
-        film = films.get(key)
-        return card(
-            "movie",
-            pending.title,
-            movie_subtitle(film) if film else "Movie",
-            poster_url(key),
-            title_path(f"movie-{key}", pending.title, year=film.year if film else None),
-            watched=key in seen_films,
-            leaving=leaving,
-            mark=("movie", key),
-            title_fields=_title_fields(marks, film),
-            ref=f"movie-{key}",
-        )
-    show_key = pending.show_key or pending.media_item_id
-    show = seen_shows.get(show_key)
-    season = show.seasons.get(pending.season_number) if show else None
-    return card(
-        "season",
-        pending.title,
-        f"Season {pending.season_number}",
-        poster_url(show_key),
-        title_path(f"show-{show_key}", pending.title, season=pending.season_number),
-        watched=season is not None and season.watched,
-        leaving=leaving,
-        mark=("season", pending.media_item_id),
-        title_fields=_title_fields(marks, shows.get(show_key)),
-        ref=f"show-{show_key}",
-    )
-
-
 def _row(row_id: str, title: str, items: list[dict[str, Any]]) -> dict[str, Any]:
     """A row; *row_id* names it in ?all=."""
     return {
@@ -1053,7 +955,7 @@ def _row_grid(
     """The row *row* opened as a grid, in the order *sort* asks for if it has that one: its first
     cards, and for one that pages (with *entries*, whose cards *cards_of* makes) where they end."""
     items: list[dict[str, Any]] = row["items"]
-    order: lib.RowOrder = "az" if sort == "az" and row["id"] != "leaving" else "added"
+    order: lib.RowOrder = "az" if sort == "az" else "added"
     end = None
     total = len(items)
     if entries is not None:
@@ -1120,11 +1022,9 @@ def watch_shell(
 
     movies = lib.newest_first(lib.library_movies(conn, libraries))
     shows = lib.newest_first(lib.library_shows(conn, libraries))
-    pending = lib.pending_deletions(conn, libraries)
     marks = seen_titles.person_marks(conn, username)
     covered = seen_titles.seen_films(conn, username, libraries)
     seen_shows = lib.show_seen(conn, username, libraries)
-    going = seasons_leaving(pending, now)
     cards: dict[tuple[str, str], dict[str, Any]] = {}
 
     def cards_of(titles: Sequence[lib.LibraryMovie | lib.LibraryShow]) -> list[dict[str, Any]]:
@@ -1135,15 +1035,13 @@ def watch_shell(
         new_movies = [t for t in new if isinstance(t, lib.LibraryMovie)]
         built = zip(
             new_movies,
-            movie_cards(conn, username, new_movies, pending, now, marks, covered),
+            movie_cards(conn, username, new_movies, marks, covered),
             strict=True,
         )
         cards.update({("movie", m.key): c for m, c in built})
         cards.update(
             {
-                ("show", t.key): show_card(
-                    t, seen_shows.get(t.key), going.get(t.key), _title_fields(marks, t)
-                )
+                ("show", t.key): show_card(t, seen_shows.get(t.key), _title_fields(marks, t))
                 for t in new
                 if isinstance(t, lib.LibraryShow)
             }
@@ -1161,11 +1059,7 @@ def watch_shell(
     # A page that gets this far does not wait for a read it did not use.
     plex.drop_reads()
     plex.check_reachable()
-    seen_films = seen_movies(conn, username) | covered
-    leaving_row = [
-        _leaving_card(p, now, films, by_key, seen_films, seen_shows, marks) for p in pending
-    ]
-    scored(conn, [*continue_row, *leaving_row])
+    scored(conn, continue_row)
 
     titles: list[lib.LibraryMovie | lib.LibraryShow] = [*movies, *shows]
     newest = lib.newest_first(titles)
@@ -1206,7 +1100,6 @@ def watch_shell(
     }
     rows = [
         _row("continue", "Continue watching", continue_row),
-        _row("leaving", "Leaving soon", leaving_row),
         _paged_row(
             "Recently added", "recent", recent, cards_of(recent[:ROW_PAGE_SIZE]), library=False
         ),
@@ -1258,6 +1151,11 @@ def watch_shell(
                         shows,
                         admin=is_admin,
                         seen=all_titles.seen_of(seen_movies(conn, username) | covered, seen_shows),
+                        arr=catalog.arr_view(
+                            conn, request.app.state.config.secret_key, wait_s=ARR_WAIT_S
+                        )
+                        if type_ == "evicted"
+                        else None,
                     ),
                     lambda refs: dict(zip(refs, cards_of([by_ref[r] for r in refs]), strict=True)),
                     type_=type_,
@@ -1546,6 +1444,8 @@ def movie_page(request: Request, key: str) -> Response:
         raise HTTPException(status_code=404)
     _username, conn = resolved
     movie = lib.find_movie(conn, lib.scanned_library_ids(conn), key)
+    if movie is None and (evicted := lib.evicted_film(conn, key)):
+        return RedirectResponse(title_path(evicted[0], evicted[1]), status_code=301)
     title, year = (movie.title, movie.year) if movie else ("", None)
     return RedirectResponse(title_path(f"movie-{key}", title, year=year), status_code=301)
 
@@ -1609,7 +1509,6 @@ def play_page(
         raise HTTPException(status_code=404)
 
     origin = safe_origin(origin)
-    now = now_utc()
     next_episode: dict[str, str] | None = None
     next_state = "end"
     show_href: str | None = None
@@ -1617,7 +1516,6 @@ def play_page(
     if item.type == "movie":
         if lib.find_movie(conn, libraries, rating_key) is None:
             raise HTTPException(status_code=404)
-        pending = lib.pending_deletion(conn, libraries, rating_key)
         title, subtitle = item.title, (str(item.year) if item.year else None)
         back_href = title_path(f"movie-{rating_key}", item.title, year=item.year)
     else:
@@ -1625,12 +1523,6 @@ def play_page(
         listed = lib.find_show(conn, libraries, show_key)
         if listed is None:
             raise HTTPException(status_code=404)
-        season_id = (
-            lib.season_item_id(conn, libraries, show_key, item.parent_index)
-            if item.parent_index is not None
-            else None
-        )
-        pending = lib.pending_deletion(conn, libraries, season_id) if season_id else None
         title = item.grandparent_title or listed.title
         subtitle = f"{episode_label(item.parent_index, item.index)} · {item.title}"
         show_href = back_href = title_path(f"show-{show_key}", title, season=item.parent_index)
@@ -1658,9 +1550,6 @@ def play_page(
     )
     # Where the title plays somewhere else it is gone on with from there, however far that is.
     place_s = progress.position_s if progress is not None and progress.played else None
-    leaving = leaving_info(pending, now)
-    if leaving is not None and pending is not None and pending.season_number is not None:
-        leaving["season"] = pending.season_number
     return _render(
         request,
         "watch_player.html",
@@ -1681,7 +1570,6 @@ def play_page(
             "next": next_episode,
             "next_state": next_state,
             "show_href": show_href,
-            "leaving": leaving,
         },
     )
 

@@ -21,12 +21,13 @@ from mediaman.scanner.phases.upsert import upsert_item
 from mediaman.services.arr.base import SearchUnanswered
 from mediaman.services.arr.spec import SONARR_SPEC
 from mediaman.services.downloads.notifications import record_download_notification
+from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.mail.newsletter.subscribers import _mint_deleted_tokens
-from mediaman.services.mail.newsletter.summary import _load_deleted_items
+from mediaman.services.mail.newsletter.subscribers import _mint_evicted_tokens
+from mediaman.services.mail.newsletter.weekly import load_evicted_items
 from mediaman.services.media_meta._plex_types import _season_to_item
 from mediaman.web.repository.library_api import snapshot_media_for_delete
-from mediaman.web.routes.dashboard._data import _fetch_recently_deleted
+from mediaman.web.routes.dashboard._lists import evicted_list
 from mediaman.web.routes.download import (
     reset_download_caches,
     reset_download_limiters,
@@ -69,8 +70,8 @@ def _record_deletion(conn, number, tmdb_id, tvdb_id):
     audit_id = insert_audit_log(
         conn,
         media_item_id=f"gone{number}",
-        action="deleted",
-        detail="Deleted: Fargo",
+        action="evicted",
+        detail="Evicted: Fargo",
         created_at=now_utc() - timedelta(days=1),
     )
     record_deleted_media(
@@ -109,8 +110,8 @@ def _scan_and_delete_season(conn, guids):
 
 
 def _cards(conn, secret_key):
-    cards = _load_deleted_items(conn, secret_key, "http://mediaman.local", now_utc())
-    _mint_deleted_tokens(
+    cards = load_evicted_items(conn, secret_key, "http://mediaman.local", now_utc())
+    _mint_evicted_tokens(
         cards, email="a@example.com", base_url="http://mediaman.local", secret_key=secret_key
     )
     return {c["season_number"]: urlsplit(c["redownload_url"]).path for c in cards}
@@ -360,7 +361,8 @@ class TestScannedSeason:
         assert _post(client, link, sonarr).status_code == 200
 
         assert set(_cards(conn, secret_key)) == {1}
-        left = [i["redownload"] for i in _fetch_recently_deleted(conn, secret_key)]
+        panel = evicted_list(conn, secret_key, read_eviction_config(conn), "alex")
+        left = [i["redownload"] for g in panel["groups"] for i in g["items"]]
         assert [r["season_number"] for r in left] == [1]
 
     def test_a_season_recorded_without_one_gets_it_from_its_tvdb_id(self, client, secret_key):

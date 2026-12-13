@@ -7,12 +7,11 @@ from pathlib import Path
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.core.delete_root_state import write_delete_root_state
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.web.routes.dashboard import router as dashboard_router
 from mediaman.web.routes.watch import list_page
 from mediaman.web.routes.watch import pages as watch_pages
-from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 
 _TEMPLATE_DIR = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "templates"
 _CONNECT = "Connect Plex to get started"
@@ -64,19 +63,6 @@ def _plex(conn, url="http://plex:32400", token="tok"):
     insert_settings(conn, plex_token=token, encrypted=1)
 
 
-def _schedule(conn):
-    insert_media_item(
-        conn,
-        id="m1",
-        title="Still Scheduled",
-        media_type="movie",
-        plex_rating_key="rk1",
-        file_path="/f",
-        file_size_bytes=1,
-    )
-    insert_scheduled_action(conn, media_item_id="m1")
-
-
 class TestPlexIsConfigured:
     def test_needs_both_url_and_token_without_decrypting(self, conn):
         assert not plex_is_configured(conn)
@@ -118,12 +104,14 @@ class TestStoragePanel:
         got = stats()
         assert (got["plex_configured"], got["show_storage"]) == (True, True)
 
-    def test_scheduled_rows_and_the_missing_folder_show_without_plex(self, get, stats, conn):
-        _schedule(conn)
-        write_delete_root_state(conn, {"/media/movies": 1})
-        assert stats()["unavailable_roots"] == [{"path": "/media/movies", "waiting": 1}]
-        items = get("/api/dashboard/scheduled").json()["items"]
-        assert [i["title"] for i in items] == ["Still Scheduled"]
+    def test_unset_plex_still_serves_the_storage_figures_and_the_reclaimable_list(
+        self, get, stats, conn
+    ):
+        insert_media_item(conn, id="m1", title="Still Here", media_type="movie", file_size_bytes=5)
+        got = stats()
+        assert got["plex_configured"] is False
+        assert {"storage", "notices", "foot"} <= set(got)
+        assert "disks" in get("/api/dashboard/reclaimable").json()
 
 
 class TestAllTitles:

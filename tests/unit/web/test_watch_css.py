@@ -40,17 +40,40 @@ def _background(selector: str) -> str:
     return re.split(r"--badge-bg:|background:", _of(selector), maxsplit=1)[1].split(";")[0].strip()
 
 
-def test_a_leaving_badge_is_dark_and_turns_red_only_when_it_leaves_now() -> None:
+BROWSE = SHEET.with_name("_watch_browse.css")
+
+
+def test_an_evicted_mark_is_dark_enough_for_its_white_words_and_has_an_edge_in_forced_colours() -> (
+    None
+):
     dark = re.fullmatch(
         r"color-mix\(in srgb, var\(--scrim\) (\d+)%, transparent\)",
-        _background(".watch-badge--leaving"),
+        _of(".watch-badge--evicted", sheet=BROWSE).split("background:")[1].split(";")[0].strip(),
     )
     # White on black this dense over a white poster is 4.5:1 from 55%.
     assert dark and int(dark.group(1)) >= 55
-    red = _background(".watch-badge--leaving-now")
-    assert "var(--danger)" in red and "transparent" not in red
-    css = SHEET.read_text(encoding="utf-8")
-    assert css.index(".watch-badge--leaving-now {") > css.index(".watch-badge--leaving {")
+    assert "background: Canvas" in _of(".watch-badge--evicted", FORCED)
+
+
+def test_an_evicted_picture_is_drained_until_it_is_back_and_its_colour_rises_with_what_came() -> (
+    None
+):
+    drained = ".watch-art > img:not(.watch-art__fill)"
+    assert "saturate(" in _of(drained, sheet=BROWSE)
+    assert "filter: none" in _of(".watch-art.is-back > img:not(.watch-art__fill)", sheet=BROWSE)
+    assert "var(--got)" in _of(".watch-art > .watch-art__fill", sheet=BROWSE)
+
+
+def test_with_reduced_motion_the_way_back_changes_at_once() -> None:
+    still = _of(".watch-again", "prefers-reduced-motion", BROWSE) + _of(
+        ".watch-art.is-settling", "prefers-reduced-motion", BROWSE
+    )
+    assert still.count("transition: none") == 2
+    assert "transition: none" in _of(".watch-again__fill", "prefers-reduced-motion", BROWSE)
+
+
+def test_next_to_go_gives_each_card_s_line_the_whole_width() -> None:
+    assert "display: none" in _of('#watch-all[data-sort="next"] .card-tools', sheet=BROWSE)
 
 
 @pytest.mark.parametrize(
@@ -120,15 +143,6 @@ def test_forced_colours_give_a_hero_whose_art_they_hide_no_room_kept_for_the_art
             assert style(hidden, sheet, FORCED)["display"] == "none", hidden
         for hero, room in rooms.items():
             assert style(hero, sheet, FORCED)["min-height"] == room, hero
-
-
-def test_a_leaving_badge_has_an_edge_in_forced_colours() -> None:
-    # Round its words, inside the window that would cut it off, and not over the poster's width.
-    for pill in (".watch-badge__short", ".watch-badge__tiny::after", ".watch-badge__least::after"):
-        drawn = _of(pill, FORCED)
-        assert "outline: 1px solid CanvasText" in drawn and "outline-offset: -1px" in drawn
-        assert "background: Canvas" in drawn
-    assert not _of(".watch-badge--leaving", FORCED)
 
 
 def test_a_watched_badge_is_its_icon_alone_on_the_narrowest_phones_and_still_says_the_word() -> (
@@ -239,7 +253,7 @@ def test_on_a_touch_screen_the_open_levels_stand_over_every_other_card_s_buttons
     lifted = _z(".watch-card.is-lifted", FINGER)
     assert lifted > max(_z(".card-tools"), _z(".card-over"))
     # And under nothing of the row's heading, which reaches down over the posters.
-    heading = ".watch-row.has-lifted > .watch-row__head :is(.row-open, .space-row-link)::after"
+    heading = ".watch-row.has-lifted > .watch-row__head .row-open::after"
     assert "pointer-events: none" in _of(heading, FINGER, CARDS)
 
 
@@ -380,9 +394,7 @@ def test_the_levels_are_solid_over_a_poster_on_the_page_and_on_a_title_s_sheet()
 
 
 TOUCH = "(max-width: 599.98px), (pointer: coarse)"
-NARROW = "(max-width: 359.98px)"
 HEADING_LINE = 18  # the smallest a heading's line is, in WebKit
-LINK_LINE = 18  # of 13px text
 
 
 def _reach(selector: str, media: str) -> tuple[int, int]:
@@ -391,32 +403,11 @@ def _reach(selector: str, media: str) -> tuple[int, int]:
     return -int(inset[0].removesuffix("px")), -int(inset[-1].removesuffix("px"))
 
 
-@pytest.mark.parametrize(
-    ("link", "line"),
-    [
-        (".watch-row__title > .row-open[href]", HEADING_LINE),
-        (".watch-row__head > .space-row-link", LINK_LINE),
-    ],
-)
-def test_a_rows_heading_and_its_link_take_44px_to_tap_over_the_posters_of_their_row(
-    link: str, line: int
-) -> None:
-    assert sum(_reach(f"{link}::after", TOUCH)) + line >= 44
+def test_a_rows_heading_takes_44px_to_tap_over_the_posters_of_its_row() -> None:
+    link = ".watch-row__title > .row-open[href]"
+    assert sum(_reach(f"{link}::after", TOUCH)) + HEADING_LINE >= 44
     # Positioned later, the posters' own box would take the lower part.
     assert "z-index: 1" in _of(link, TOUCH)
-
-
-def test_a_heading_and_the_link_under_it_take_44px_each_on_the_narrowest_phones() -> None:
-    head = ".watch-row__head:has(> .space-row-link)"
-    heading = _reach(f"{head} > .watch-row__title > .row-open[href]::after", NARROW)
-    link = _reach(".watch-row__head > .space-row-link::after", NARROW)
-    assert sum(heading) + HEADING_LINE >= 44
-    assert sum(link) + LINK_LINE >= 44
-    # Neither over the other: 2px are between the two lines.
-    assert heading[1] + link[0] <= 2
-    # And little of the posters.
-    room = int(re.findall(r"margin-bottom: (\d+)px", _of(head, NARROW))[0])
-    assert link[1] - room <= 8
 
 
 def test_a_rows_heading_leaves_the_more_of_the_row_above_its_44px() -> None:
@@ -429,15 +420,6 @@ def test_the_words_of_see_all_keep_their_colour_under_the_pointer_in_forced_colo
     for state in ("", ":hover", ":active"):
         rules = _of(f".row-open[href]{state} .row-open__cue", FORCED, browse)
         assert "color: LinkText" in rules
-
-
-def test_the_badges_under_a_leaving_one_stand_in_line_with_it() -> None:
-    browse = SHEET.with_name("_watch_browse.css")
-    under = ".watch-card__poster > .watch-badge--leaving ~ .watch-badge:not(.watch-badge--leaving)"
-    for media in (None, "(max-width: 599.98px)"):
-        left = re.findall(r"left: \d+px", _of(".watch-badge--leaving", media))
-        assert left and re.findall(r"left: \d+px", _of(under, media, browse)) == left
-    assert "right: auto" in _of(under, sheet=browse)
 
 
 def test_a_category_tile_s_drawing_takes_the_system_colour_in_forced_colours() -> None:

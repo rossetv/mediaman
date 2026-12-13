@@ -1,366 +1,250 @@
+"""What the storage meter and the panel's Storage tab show, and the notices over them.
+
+Figures come from `mediaman.services.eviction.line`, so the meter, the panel, Settings and
+self-care all say the same Available. Reads of the database live in
+`mediaman.web.repository.dashboard`.
+"""
+
 from __future__ import annotations
 
+import logging
+import sqlite3
 import threading
 import time
-from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import datetime
-from typing import TYPE_CHECKING, cast
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
 
-if TYPE_CHECKING:
-    import sqlite3
-
-from mediaman.core.delete_root_state import STATE_KEY
-from mediaman.core.deleted_media import (
-    DeletedMedia,
-    fetch_deleted_media,
-    redownload_tokens,
-    was_redownloaded_after,
+from mediaman.core.format import format_bytes
+from mediaman.services.activity import SAMPLER
+from mediaman.services.activity.sources import PlexSession
+from mediaman.services.eviction.config import (
+    EvictionConfig,
+    arr_is_configured,
+    read_eviction_config,
 )
-from mediaman.core.format import (
-    days_ago,
-    format_bytes,
-    media_type_badge,
-    normalise_media_type,
-    relative_day_label,
-    rk_from_audit_detail,
-    title_from_audit_detail,
+from mediaman.services.eviction.disks import (
+    LibraryDisk,
+    disk_name,
+    libraries_without_folder,
+    library_disks,
 )
-from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.scanner.arr_dates import read_held, read_unplaced, read_unreachable
-from mediaman.scanner.repository import read_delete_allowed_roots_setting, read_setting
-from mediaman.scanner.runner import read_disk_threshold
-from mediaman.services.infra import (
-    get_aggregate_disk_usage,
-    get_disk_usage_for_paths,
-    get_setting,
-    is_same_disk,
-)
+from mediaman.services.eviction.line import GB, KINDS, Candidate, DiskFigures, Storage, available
+from mediaman.services.eviction.playing import playing_now
+from mediaman.services.infra import get_aggregate_disk_usage
 from mediaman.services.infra import get_media_path as _get_media_path
-from mediaman.services.infra.storage.disk_reads import library_disk_reads, media_root_reads
-from mediaman.services.scheduled_actions.days_left import days_left
-from mediaman.web.models import ACTION_SCHEDULED_DELETION
+from mediaman.services.infra.settings_reader import plex_is_configured
+from mediaman.services.infra.storage.disk_reads import media_root_reads
 from mediaman.web.repository.dashboard import (
-    fetch_deleted_audit_batch,
+    NoticeRow,
+    fetch_deletions_called_off,
+    fetch_evicted_progress,
+    fetch_last_evicted,
     fetch_media_type_sizes,
-    fetch_redownload_audit_rows,
-    fetch_scheduled_deletions,
+    fetch_notices,
+    read_meta,
+    sum_reclaimed_bytes,
 )
-from mediaman.web.repository.library_query import count_titles, title_ref
-from mediaman.web.repository.watch_library import pending_deletions, scanned_library_ids
 
-# Bounded scan size so the Deleted tab doesn't degenerate into a
-# long table walk on a heavy audit_log. 5 batches × 50 rows = 250
-# candidates is enough headroom for any realistic mix of re-downloaded
-# and orphan-titled deletions.
-_RECENT_DELETED_BATCH = 50
-_RECENT_DELETED_MAX_BATCHES = 5
+logger = logging.getLogger(__name__)
 
-# Cache window for the disk-usage stat. statvfs() is cheap but a busy
-# page on a slow filesystem could still spend tens of milliseconds
-# per render hitting it; 30s is well below the granularity at which a
-# user notices stale "free space" numbers.
+# Cache window for the disk-usage stat of the media folder, read only where no library folder
+# is set. statvfs() is cheap but a busy page on a slow filesystem could still spend tens of
+# milliseconds per render hitting it; 30s is well below the granularity at which a user
+# notices stale "free space" numbers.
 _DISK_USAGE_CACHE_TTL_SECONDS = 30.0
 _disk_usage_cache: dict[str, tuple[float, dict[str, int]]] = {}
 _disk_usage_cache_lock = threading.Lock()
 
+# A reading of what plays on Plex this young stands in for a new one: the figures only
+# estimate, and the evictor reads the sessions itself when it removes anything.
+_SESSIONS_FRESH_SECONDS = 30.0
+# Free space under these shares of the disks' whole size is called low and nearly out.
+_LOW_SHARE = 0.10
+_NEARLY_OUT_SHARE = 0.05
 
-def _days_until(execute_at: datetime | None, now: datetime) -> str:
-    """Return 'Deletes in N days', or '' without a date."""
-    if execute_at is None:
-        return ""
-    return relative_day_label(
-        execute_at,
-        now=now,
-        today="Deletes today",
-        tomorrow="Deletes tomorrow",
-        future=lambda days: f"Deletes in {days} days",
-    )
-
-
-def _due_label(
-    deletions_off: bool,
-    dry_run: bool,
-    unreachable: str | None,
-    held_by: str | None,
-    unplaced: bool,
-    waiting_folder: str | None,
-    leaving: bool,
-) -> str:
-    """Say why a deletion whose date has passed is still to come."""
-    if deletions_off:
-        return "Due, but deletions are off"
-    if dry_run:
-        return "Due, but dry run is on"
-    if unreachable:
-        return f"Due, but {unreachable} can’t be reached"
-    if held_by == "Radarr":
-        return "Held: Radarr has no file date"
-    if held_by == "Sonarr":
-        return "Held: Sonarr didn’t list its files"
-    if unplaced:
-        return "Due, but TV deletions are paused"
-    if waiting_folder:
-        return "Due, but a folder was missing"
-    return "Leaving any day" if leaving else "Due at the next scan"
+KIND_ROWS = (*KINDS, "other")
+# What each notice is shown over; a notice about one disk is shown on the Storage tab alone.
+_BOTH_TABS = ("storage", "reclaimable")
+_NOTICE_TABS = {
+    "making_room": _BOTH_TABS,
+    "waiting": _BOTH_TABS,
+    "trial": _BOTH_TABS,
+    "off": _BOTH_TABS,
+}
 
 
-def _waiting_folders(conn: sqlite3.Connection) -> dict[int, str]:
-    """Return the folder the last deletion pass found missing or empty, by the row it holds back."""
-    state = get_setting(conn, STATE_KEY)
-    items = state.get("items") if isinstance(state, dict) else None
-    if not isinstance(items, dict):
-        return {}
-    return {
-        row_id: folder
-        for folder, ids in items.items()
-        if isinstance(ids, list)
-        for row_id in ids
-        if type(row_id) is int
-    }
+def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequence[PlexSession]]:
+    """Reads what plays on Plex from the activity sampler's latest reading."""
+
+    def read() -> Sequence[PlexSession]:
+        reading = SAMPLER.read(conn, secret_key, max_age=_SESSIONS_FRESH_SECONDS)
+        if reading.sources.get("plex") == "down":
+            raise OSError("Plex did not answer")
+        return reading.sessions
+
+    return read
 
 
-def _fetch_scheduled(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    rows = fetch_scheduled_deletions(conn, ACTION_SCHEDULED_DELETION)
-    now = now_utc()
-    # Watch's own rule, so the count of these is always the length of its Leaving soon row.
-    leaving = {p.action_id for p in pending_deletions(conn, scanned_library_ids(conn))}
+def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig) -> Storage:
+    """Every library disk's figures and line, read now."""
+    # Downloads under way are not read from Radarr and Sonarr: this estimates, and they are
+    # read fresh at the moment anything is evicted.
+    return available(conn, playing=playing_now(conn, _sessions(conn, secret_key)), cfg=cfg)
 
-    waiting = _waiting_folders(conn)
-    deletions_off = not read_delete_allowed_roots_setting(conn, quiet=True)
-    dry_run = read_setting(conn, "dry_run") == "true"
-    unreachable = read_unreachable(conn)
-    held = read_held(conn)
-    unplaced = read_unplaced(conn)
 
-    items = []
-    for row in rows:
-        media_type = row.media_type
-        badge_class, type_label = media_type_badge(media_type)
-        is_movie = normalise_media_type(media_type) == "movie"
-        if not is_movie and row.season_number:
-            type_label = f"{type_label} · S{row.season_number}"
-        execute_at = parse_iso_utc(row.execute_at)
-        state = "leaving" if row.sa_id in leaving else "deleting" if row.deleting else "overdue"
-        service = "Radarr" if is_movie else "Sonarr"
+def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
+    """What holds eviction on the disk: untrusted, stopped, limit, making_room, waiting or ok."""
+    kind = notice.kind if notice else None
+    if not figures.disk.trusted:
+        return "untrusted"
+    if kind == "stopped":
+        return "stopped"
+    if figures.held_by == "limit" or kind == "limit":
+        return "limit"
+    return kind if kind in ("making_room", "waiting") else "ok"
 
-        items.append(
-            {
-                "sa_id": row.sa_id,
-                "media_item_id": row.media_item_id,
-                "title": row.title,
-                "plex_rating_key": row.plex_rating_key,
-                "badge_class": badge_class,
-                "media_type": media_type,
-                "type_label": type_label,
-                "ref": (
-                    title_ref("movie", row.media_item_id)
-                    if is_movie
-                    else title_ref("show", row.show_rating_key)
+
+def disk_states(st: Storage, notices: Iterable[NoticeRow]) -> dict[str, str]:
+    """The state of each disk, by its key."""
+    by_disk = {n.disk_key: n for n in notices}
+    return {d.disk.disk_key: _disk_state(d, by_disk.get(d.disk.disk_key)) for d in st.disks}
+
+
+@dataclass
+class _Title:
+    """The seasons of a show, or the one film, on the library disks."""
+
+    key: str
+    kind: str
+    members: list[Candidate] = field(default_factory=list)
+
+    @property
+    def tag(self) -> str:
+        """Kept, reclaimable, arrived_today or not_reclaimable, whichever comes first."""
+        statuses = {c.status for c in self.members}
+        if "kept" in statuses:
+            return "kept"
+        if any(c.evictable for c in self.members):
+            return "reclaimable"
+        return "arrived_today" if "arrived_today" in statuses else "not_reclaimable"
+
+
+def titles_of(st: Storage) -> list[_Title]:
+    """Each title on the library disks once, a show with all its seasons."""
+    found: dict[str, _Title] = {}
+    for disk in st.disks:
+        for c in disk.line:
+            key = c.show_rating_key or c.media_item_id
+            found.setdefault(key, _Title(key, c.kind)).members.append(c)
+    return list(found.values())
+
+
+def _kind_figures(st: Storage, titles: list[_Title], states: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for kind in KIND_ROWS:
+        figures = st.by_kind[kind]
+        row: dict[str, Any] = {
+            "size_bytes": figures.size_bytes,
+            "size": format_bytes(figures.size_bytes),
+            "reclaimable_bytes": figures.reclaimable_bytes,
+            "reclaimable": format_bytes(figures.reclaimable_bytes),
+        }
+        if kind != "other":
+            of_kind = [t for t in titles if t.kind == kind]
+            row.update(
+                titles=len(of_kind),
+                kept=sum(t.tag == "kept" for t in of_kind),
+                reclaimable_titles=sum(t.tag == "reclaimable" for t in of_kind),
+                arrived_today=sum(t.tag == "arrived_today" for t in of_kind),
+                not_reclaimable=sum(t.tag == "not_reclaimable" for t in of_kind),
+                disks=sorted(
+                    {d.disk.disk_key for d in st.disks if any(c.kind == kind for c in d.line)}
                 ),
-                "season_number": None if is_movie else row.season_number,
-                "countdown": (
-                    _due_label(
-                        deletions_off,
-                        dry_run,
-                        service if service in unreachable else None,
-                        service if row.media_item_id in held[service] else None,
-                        unplaced and not is_movie,
-                        waiting.get(row.sa_id),
-                        state == "leaving",
-                    )
-                    if state == "overdue" or (execute_at is not None and execute_at < now)
-                    else _days_until(execute_at, now)
-                ),
-                "days_left": days_left(execute_at, now) if execute_at else None,
-                "state": state,
-                "waiting_folder": waiting.get(row.sa_id),
-                "added_ago": days_ago(row.added_at),
-                "file_size": format_bytes(row.file_size_bytes),
-                "file_size_bytes": row.file_size_bytes,
-            }
-        )
-    return items
-
-
-def _scheduled_summary(items: list[dict[str, object]]) -> dict[str, object]:
-    """Return the counts and sizes of _fetch_scheduled's *items*, by their state."""
-
-    def total_bytes(rows: list[dict[str, object]]) -> int:
-        return sum(cast(int, item["file_size_bytes"]) for item in rows)
-
-    leaving = [item for item in items if item["state"] == "leaving"]
-    return {
-        "total": len(items),
-        "total_bytes": total_bytes(items),
-        "total_size": format_bytes(total_bytes(items)),
-        "leaving": len(leaving),
-        "leaving_bytes": total_bytes(leaving),
-        "leaving_size": format_bytes(total_bytes(leaving)),
-        # Leaving rows no scan has sized yet: leaving_bytes is at least what it says.
-        "unsized_count": sum(not item["file_size_bytes"] for item in leaving),
-        "overdue": sum(item["state"] == "overdue" for item in items),
-        "deleting": sum(item["state"] == "deleting" for item in items),
-    }
-
-
-def _build_redownload_index(
-    conn: sqlite3.Connection,
-) -> dict[str, str]:
-    """Return ``by_title_lower`` mapping of re-download timestamps.
-
-    The audit_log ``media_item_id`` column carries different content
-    depending on the action:
-
-    * ``deleted`` rows: a stable UUID matching ``media_items.id``.
-    * ``re_downloaded`` rows: a stable ``tmdb:<id>`` / ``tvdb:<id>`` token, matched against
-      the deleted item's stored ids (``tvdb:<id>:s<season>`` for a season; an older bare
-      ``tvdb:<id>`` matches the whole series).
-    * ``downloaded`` rows: the resolved title, lower-cased for matching.
-
-    Title matches stay lower-cased so "Dune" matches "dune".
-    """
-    by_title_lower: dict[str, str] = {}
-    rows = fetch_redownload_audit_rows(conn)
-    for rd in rows:
-        raw = rd.media_item_id
-        ts = rd.created_at
-        key = raw.lower()
-        if not key:
-            continue
-        prev_t = by_title_lower.get(key)
-        if prev_t is None or ts > prev_t:
-            by_title_lower[key] = ts
-    return by_title_lower
-
-
-def _redownload_payload(stored: DeletedMedia | None, title: str) -> dict[str, object] | None:
-    """Return the re-download request body, or ``None`` when the stored row lacks the id."""
-    if stored is None:
-        return None
-    if stored.media_type == "movie":
-        if stored.tmdb_id:
-            return {"title": title, "tmdb_id": stored.tmdb_id}
-        return None
-    if stored.tvdb_id and stored.season_number is not None:
-        return {"title": title, "tvdb_id": stored.tvdb_id, "season_number": stored.season_number}
-    return None
-
-
-def _fetch_recently_deleted(conn: sqlite3.Connection, secret_key: str) -> list[dict[str, object]]:
-    """Return up to 10 recent deleted audit_log entries, skipping ones with a newer
-    re-download. Pages through audit_log in batches up to a hard cap so the filtering cannot
-    leave the result short.
-    """
-    from mediaman.web.routes.dashboard._poster_fanout import _fill_tmdb_posters
-
-    by_title_lower = _build_redownload_index(conn)
-
-    items: list[dict[str, object]] = []
-    titles_needing_poster: list[tuple[int, str]] = []
-    seen_ids: set[int] = set()
-
-    for batch in range(_RECENT_DELETED_MAX_BATCHES):
-        offset = batch * _RECENT_DELETED_BATCH
-        rows = fetch_deleted_audit_batch(conn, limit=_RECENT_DELETED_BATCH, offset=offset)
-
-        if not rows:
-            break
-
-        stored_by_audit = fetch_deleted_media(conn, [r.audit_id for r in rows])
-
-        for row in rows:
-            if row.audit_id in seen_ids:
-                continue
-            seen_ids.add(row.audit_id)
-
-            stored = stored_by_audit.get(row.audit_id)
-            title = row.title or (stored.title if stored else None)
-            if not title:
-                title = title_from_audit_detail(row.detail)
-            if was_redownloaded_after(
-                row.created_at,
-                [title.lower(), *redownload_tokens(stored)],
-                by_title_lower,
-            ):
-                continue
-
-            # The library row is gone once its title is deleted, so the stored type is the one left.
-            media_type = row.media_type or (stored.media_type if stored else None)
-            rk = row.plex_rating_key or rk_from_audit_detail(row.detail)
-            # Drawn at most 44 CSS px wide, in the Storage page's list.
-            poster_url = f"/api/poster/{rk}?w=100" if rk else ""
-            idx = len(items)
-            items.append(
-                {
-                    "id": row.audit_id,
-                    "media_item_id": row.media_item_id,
-                    "title": title,
-                    "media_type": media_type or "",
-                    "kind": "movie" if normalise_media_type(media_type) == "movie" else "show",
-                    "poster_url": poster_url,
-                    "deleted_ago": days_ago(row.created_at),
-                    "reclaimed": format_bytes(row.space_reclaimed_bytes),
-                    "redownload": _redownload_payload(stored, title),
-                }
             )
-            if not poster_url:
-                titles_needing_poster.append((idx, title))
-            if len(items) >= 10:
-                break
-
-        if len(items) >= 10:
-            break
-
-    # Fall back to TMDB poster for items without a Plex rating key
-    if titles_needing_poster:
-        _fill_tmdb_posters(conn, items, titles_needing_poster, secret_key)
-
-    return items
+        out[kind] = row
+    return out
 
 
-def _library_folders(
-    conn: sqlite3.Connection,
-) -> tuple[list[tuple[str, str, int | None]], set[str]]:
-    """Return ``(library id, folder, threshold)`` of each library with a folder in Settings.
-
-    With them, the ids of the libraries the scanner leaves out, as it cannot
-    read their threshold.
-
-    ``disk_thresholds`` is a JSON dict keyed by Plex library id, each value
-    an object with a ``path`` (e.g. ``{"1": {"path": "/media/movies", ...}}``).
-    These paths are the authoritative set of mount points the libraries live
-    on — a movies drive and a TV drive may be entirely separate disks not
-    reachable from a single base directory.  The threshold is ``None`` where the
-    scanner would read none.  Returns no folder when the setting
-    is missing or malformed so the caller can fall back to the media root.
-    """
-    thresholds = get_setting(conn, "disk_thresholds")
-    if not isinstance(thresholds, dict):
-        return [], set()
-    folders: list[tuple[str, str, int | None]] = []
-    left_out: set[str] = set()
-    for library, cfg in thresholds.items():
-        limit = None
-        try:
-            limit = read_disk_threshold(cfg)
-        except ValueError:
-            left_out.add(library)
-        path = cfg.get("path") if isinstance(cfg, dict) else None
-        if isinstance(path, str) and path:
-            folders.append((library, path, limit.percent if limit else None))
-    return folders, left_out
+def _disk_figures(d: DiskFigures, state: str) -> dict[str, Any]:
+    keep = d.keep_free_bytes
+    return {
+        "key": d.disk.disk_key,
+        "path": d.disk.name,
+        "folders": list(d.disk.folders),
+        "readable": d.disk.trusted,
+        "reason": d.disk.reason,
+        "state": state,
+        "held_by": d.held_by,
+        "total_bytes": d.total_bytes,
+        "free_bytes": d.free_bytes,
+        "keep_free_bytes": keep,
+        "above_keep_free_bytes": d.free_bytes if d.would_be else max(d.free_bytes - keep, 0),
+        "reclaimable_bytes": d.reclaimable_bytes,
+        # What would go if eviction ran: the reclaimable figure is none while the disk is held.
+        "evictable_bytes": sum(c.size_bytes for c in d.line if c.evictable),
+        "available_bytes": d.available_bytes,
+        "stays_bytes": d.stays_bytes,
+        "other_bytes": d.other_bytes,
+    }
 
 
-def _some_disk(usage: dict[str, int]) -> dict[str, int]:
-    """Return *usage*; raise OSError when it is of no disk, so that it counts as a failed read."""
-    if not usage["total_bytes"]:
-        raise OSError("no disk could be read")
-    return usage
+def _level(st: Storage, states: Iterable[str]) -> str:
+    """The meter's warning: bad when eviction is stopped or what is available is nearly out,
+    warn when a download waits or it runs low."""
+    held = set(states)
+    if held & {"untrusted", "stopped"}:
+        return "bad"
+    share = st.available_bytes / st.total_bytes if st.total_bytes else 1.0
+    if share < _NEARLY_OUT_SHARE:
+        return "bad"
+    if share < _LOW_SHARE or "waiting" in held or "limit" in held:
+        return "warn"
+    return ""
+
+
+def _figures_of(st: Storage, titles: list[_Title], states: dict[str, str]) -> dict[str, Any]:
+    disks = [_disk_figures(d, states[d.disk.disk_key]) for d in st.disks]
+    readable = any(d["readable"] and d["total_bytes"] for d in disks)
+    out: dict[str, Any] = {
+        "configured": True,
+        "readable": readable,
+        "level": _level(st, states.values()) if readable else "",
+        "would_be": st.would_be,
+        "total_bytes": st.total_bytes,
+        "total": format_bytes(st.total_bytes),
+        "free_bytes": st.free_bytes,
+        "free": format_bytes(st.free_bytes),
+        "keep_free_bytes": st.keep_free_bytes,
+        "above_keep_free_bytes": sum(d["above_keep_free_bytes"] for d in disks),
+        # What free space below keep-free takes off the sum, so the parts add up to available.
+        "short_of_keep_free_bytes": max(
+            sum(d["above_keep_free_bytes"] for d in disks)
+            + st.reclaimable_bytes
+            - st.available_bytes,
+            0,
+        )
+        if not st.would_be
+        else 0,
+        "reclaimable_bytes": st.reclaimable_bytes,
+        "reclaimable": format_bytes(st.reclaimable_bytes),
+        "evictable_bytes": sum(d["evictable_bytes"] for d in disks),
+        "available_bytes": st.available_bytes,
+        "available": format_bytes(st.available_bytes),
+        "stays_bytes": st.stays_bytes,
+        "stays": format_bytes(st.stays_bytes),
+        "other_bytes": st.other_bytes,
+        "disks": disks,
+        "kinds": _kind_figures(st, titles, states),
+    }
+    return out
 
 
 def _read_media_root(base_path: str) -> dict[str, int]:
-    return _some_disk(get_aggregate_disk_usage(base_path))
+    usage = get_aggregate_disk_usage(base_path)
+    if not usage["total_bytes"]:
+        raise OSError("no disk could be read")
+    return usage
 
 
 def _cached_disk_usage(base_path: str) -> dict[str, int]:
@@ -382,154 +266,245 @@ def _cached_disk_usage(base_path: str) -> dict[str, int]:
     return fresh
 
 
-@dataclass(frozen=True)
-class _Disk:
-    folders: list[str]  # the library folders on it
-    usage: dict[str, int] | None  # None when it could not be read
+def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The figures of the whole media folder, for a setup with no folder set per library.
 
-
-_disks_cache: dict[tuple[str, ...], tuple[float, list[_Disk]]] = {}
-
-
-def _read_usage(path: str) -> dict[str, int]:
-    """Return the usage of the disk behind *path*; raise OSError when it cannot be read."""
-    return _some_disk(get_disk_usage_for_paths([path]))
-
-
-def _read_disks(paths: Iterable[str]) -> list[_Disk]:
-    """Return one entry per device behind *paths*, and one per path that cannot be read."""
-    disks: list[_Disk] = []
-    for path, usage in library_disk_reads.read_all(paths, _read_usage).items():
-        for disk in disks:
-            if (
-                usage
-                and disk.usage
-                and is_same_disk(
-                    disk.usage["total_bytes"],
-                    disk.usage["free_bytes"],
-                    usage["total_bytes"],
-                    usage["free_bytes"],
-                )
-            ):
-                disk.folders.append(path)
-                break
-        else:
-            disks.append(_Disk([path], usage))
-    return disks
-
-
-def _cached_disks(paths: list[str]) -> list[_Disk]:
-    """Return _read_disks(paths), cached for 30s once every path has been read."""
-    now = time.monotonic()
-    key = tuple(paths)
-    with _disk_usage_cache_lock:
-        entry = _disks_cache.get(key)
-        if entry is not None and now - entry[0] < _DISK_USAGE_CACHE_TTL_SECONDS:
-            return entry[1]
-    fresh = _read_disks(paths)
-    if all(disk.usage for disk in fresh):
-        with _disk_usage_cache_lock:
-            _disks_cache[key] = (now, fresh)
-    return fresh
-
-
-def _fetch_disks(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    """Return the devices the library folders set in Settings are on, with their thresholds.
-
-    Only a library ticked in Settings whose threshold can be read is scanned, so only its
-    threshold counts.
+    Nothing is known of its disks, so nothing is evicted there: all that is free is available.
     """
-    folders, left_out = _library_folders(conn)
-    ticked = set(scanned_library_ids(conn)) - left_out
-    # A ticked library with no folder is scanned whatever its disk, which nothing here knows.
-    all_placed = ticked <= {library for library, _, _ in folders}
-    result: list[dict[str, object]] = []
-    for disk in _cached_disks(list(dict.fromkeys(path for _, path, _ in folders))):
-        thresholds = [
-            threshold
-            for library, path, threshold in folders
-            if library in ticked and path in disk.folders
-        ]
-        lowest = min((t for t in thresholds if t is not None), default=None)
-        usage = disk.usage or {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
-        used_pct = usage["used_bytes"] / usage["total_bytes"] * 100 if disk.usage else 0.0
-        result.append(
-            {
-                "path": disk.folders[0],
-                "readable": disk.usage is not None,
-                **usage,
-                "total": format_bytes(usage["total_bytes"]),
-                "free": format_bytes(usage["free_bytes"]),
-                "used_pct": round(used_pct, 1),
-                "threshold_pct": lowest,
-                "threshold_shared": lowest is not None
-                and all_placed
-                and all(t == lowest for t in thresholds),
-                "over_threshold": lowest is not None
-                and disk.usage is not None
-                and used_pct >= lowest,
-            }
-        )
-    return result
-
-
-def _fetch_storage_stats(conn: sqlite3.Connection) -> dict[str, object]:
-    """Return storage stats for the storage panel. Disk usage spans every configured
-    library drive; falls back to the media root when none can be read, and to zeroes on a
-    filesystem error. ``readable`` is False for a fallback from drives that are set.
-    """
-    disks = _fetch_disks(conn)
-    disk_read = any(disk["readable"] for disk in disks)
-    if disk_read:
-        total, used, free = (
-            sum(cast(int, disk[key]) for disk in disks)
-            for key in ("total_bytes", "used_bytes", "free_bytes")
-        )
-    else:
-        try:
-            usage = _cached_disk_usage(_get_media_path())
-            total, used, free = usage["total_bytes"], usage["used_bytes"], usage["free_bytes"]
-        except (OSError, KeyError):
-            total = used = free = 0
-
-    # Per-type breakdown from DB
-    type_rows = fetch_media_type_sizes(conn)
-
-    type_sizes = {row.media_type: row.total for row in type_rows}
-    movies_bytes = type_sizes.get("movie", 0)
-    tv_bytes = (
-        type_sizes.get("tv_season", 0) + type_sizes.get("tv", 0) + type_sizes.get("season", 0)
-    )
-    anime_bytes = type_sizes.get("anime_season", 0) + type_sizes.get("anime", 0)
-    known_bytes = movies_bytes + tv_bytes + anime_bytes
-    other_bytes = max(0, used - known_bytes) if used else 0
-
-    # The sizes also count titles on a disk that could not be read, and extra copies.
-    fit = min(1.0, used / known_bytes) if known_bytes else 1.0
-
-    def pct(val: int) -> float:
-        return round(val * fit / total * 100, 1) if total else 0.0
-
+    try:
+        usage = _cached_disk_usage(_get_media_path())
+        total, used, free = usage["total_bytes"], usage["used_bytes"], usage["free_bytes"]
+        readable = True
+    except (OSError, KeyError):
+        total = used = free = 0
+        readable = False
+    sizes = fetch_media_type_sizes(conn)
+    held = {
+        "movie": sizes.get("movie", 0),
+        "tv": sum(sizes.get(t, 0) for t in ("tv_season", "tv", "season")),
+        "anime": sum(sizes.get(t, 0) for t in ("anime_season", "anime")),
+    }
+    # The sizes also count titles the disk may no longer hold: they never add up to more than it does.
+    fit = min(1.0, used / sum(held.values())) if used and sum(held.values()) else 1.0
+    sized = {k: int(v * fit) for k, v in held.items()}
+    sized["other"] = max(0, used - sum(sized.values())) if used else 0
     return {
-        "used": format_bytes(used),
-        "total": format_bytes(total),
+        "configured": False,
+        "readable": readable,
+        "level": "",
+        "would_be": True,
         "total_bytes": total,
-        "free": format_bytes(free),
-        "used_bytes": used,
+        "total": format_bytes(total),
         "free_bytes": free,
-        "readable": disk_read if disks else total > 0,
-        "counts": count_titles(conn),
-        "disks": disks,
-        "movies_bytes": movies_bytes,
-        "tv_bytes": tv_bytes,
-        "anime_bytes": anime_bytes,
-        "other_bytes": other_bytes,
-        "movies_label": format_bytes(movies_bytes),
-        "tv_label": format_bytes(tv_bytes),
-        "anime_label": format_bytes(anime_bytes),
-        "other_label": format_bytes(other_bytes),
-        "movies_pct": pct(movies_bytes),
-        "tv_pct": pct(tv_bytes),
-        "anime_pct": pct(anime_bytes),
-        "other_pct": pct(other_bytes),
+        "free": format_bytes(free),
+        "keep_free_bytes": 0,
+        "above_keep_free_bytes": free,
+        "short_of_keep_free_bytes": 0,
+        "reclaimable_bytes": 0,
+        "reclaimable": format_bytes(0),
+        "evictable_bytes": 0,
+        "available_bytes": free,
+        "available": format_bytes(free),
+        "stays_bytes": used,
+        "stays": format_bytes(used),
+        "other_bytes": sized["other"],
+        "disks": [],
+        "kinds": {
+            kind: {
+                "size_bytes": n,
+                "size": format_bytes(n),
+                "reclaimable_bytes": 0,
+                "reclaimable": format_bytes(0),
+                **(
+                    {}
+                    if kind == "other"
+                    else {
+                        "titles": 0,
+                        "kept": 0,
+                        "reclaimable_titles": 0,
+                        "arrived_today": 0,
+                        "not_reclaimable": 0,
+                        "disks": [],
+                    }
+                ),
+            }
+            for kind, n in sized.items()
+        },
+    }
+
+
+def _show_storage(storage: dict[str, Any], plex_configured: bool) -> bool:
+    """Without Plex the storage card is hidden only when it has nothing to show."""
+    return plex_configured or bool(
+        storage["total_bytes"] or any(k["size_bytes"] for k in storage["kinds"].values())
+    )
+
+
+def _notice_dict(kind: str, **fields: Any) -> dict[str, Any]:
+    return {"kind": kind, "tabs": list(_NOTICE_TABS.get(kind, ("storage",))), **fields}
+
+
+def _disk_notices(
+    conn: sqlite3.Connection, st: Storage, cfg: EvictionConfig, notices: Sequence[NoticeRow]
+) -> list[dict[str, Any]]:
+    by_disk = {n.disk_key: n for n in notices}
+    out: list[dict[str, Any]] = []
+    for d in st.disks:
+        key = d.disk.disk_key
+        state = _disk_state(d, by_disk.get(key))
+        n = by_disk.get(key)
+        need = n.need_bytes if n else None
+        title = n.for_title if n else None
+        if state == "untrusted":
+            out.append(
+                _notice_dict(
+                    "untrusted", disk=key, reason=d.disk.reason or (n.detail if n else None)
+                )
+            )
+        elif state == "stopped" and n:
+            out.append(_notice_dict("stopped", disk=key, title=title, reason=n.detail))
+        elif state == "limit":
+            out.append(
+                _notice_dict(
+                    "limit",
+                    disk=key,
+                    title=title,
+                    need_bytes=need,
+                    allow_bytes=cfg.daily_limit_gb * GB,
+                    allow_gb=cfg.daily_limit_gb,
+                )
+            )
+        elif state == "waiting" and n:
+            out.append(_notice_dict("waiting", disk=key, title=title, need_bytes=need))
+        elif state == "making_room" and n:
+            count, freed = fetch_evicted_progress(conn, n.detail or "", n.updated_at or "")
+            out.append(
+                _notice_dict(
+                    "making_room",
+                    disk=key,
+                    title=title,
+                    need_bytes=need,
+                    evicted=count,
+                    freed_bytes=freed,
+                    since=n.updated_at,
+                )
+            )
+    names = {d.disk.disk_key: d.disk.name for d in st.disks}
+    return [{**n, "name": names[n["disk"]]} for n in out]
+
+
+def _notices(
+    conn: sqlite3.Connection,
+    st: Storage | None,
+    cfg: EvictionConfig,
+    rows: Sequence[NoticeRow],
+) -> list[dict[str, Any]]:
+    out = _disk_notices(conn, st, cfg, rows) if st else []
+    if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
+        out.append(_notice_dict("no_folder", libraries=libraries))
+    for n in rows:
+        if n.kind == "cannot_tell":
+            out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
+    has_arr = arr_is_configured(conn)
+    if cfg.mode == "trial":
+        out.append(_notice_dict("trial"))
+    elif cfg.mode == "off":
+        out.append(_notice_dict("off", no_arr=not has_arr))
+    if not has_arr and cfg.mode != "off":
+        out.append(_notice_dict("no_arr"))
+    if read_meta(conn, "upgrade_notice") == "pending":
+        out.append(_notice_dict("upgrade", called_off=fetch_deletions_called_off(conn)))
+    return out
+
+
+def _foot(cfg: EvictionConfig, states: dict[str, str], names: dict[str, str]) -> dict[str, Any]:
+    """What the panel's foot says first: trial, off, a disk stopped or held, a download waiting, else idle."""
+    if cfg.mode in ("trial", "off"):
+        return {"state": cfg.mode, "disk": None}
+    for wanted, name in (
+        (("untrusted", "stopped"), "stopped"),
+        (("limit",), "limit"),
+        (("waiting",), "waiting"),
+    ):
+        for key, state in states.items():
+            if state in wanted:
+                return {"state": name, "disk": key, "name": names[key]}
+    return {"state": "idle", "disk": None}
+
+
+def title_name(title: str, season_number: int | None, show_title: str | None = None) -> str:
+    """A film's title, or a season's as "Show · Season 2"."""
+    if season_number is None:
+        return title
+    show = show_title or title
+    return f"{show} · " + ("Specials" if season_number == 0 else f"Season {season_number}")
+
+
+def eviction_reason(detail: str | None, disks: Sequence[LibraryDisk] = ()) -> dict[str, str | None]:
+    """What the room was for, from an ``evicted`` audit detail: a title it was made for, or a disk
+    it keeps free."""
+    detail = detail or ""
+    return {
+        "for_title": detail[4:] if detail.startswith("for:") else None,
+        "keep_free_disk": disk_name(detail[10:], disks)
+        if detail.startswith("keep_free:")
+        else None,
+    }
+
+
+def kept_free(conn: sqlite3.Connection, audit_ids: list[int]) -> dict[int, int]:
+    """The keep-free amount each eviction was made under; older rows did not record it."""
+    out: dict[int, int] = {}
+    for start in range(0, len(audit_ids), 500):
+        chunk = audit_ids[start : start + 500]
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        rows = conn.execute(  # nosec B608
+            "SELECT audit_id, keep_free_bytes FROM eviction_facts"
+            f" WHERE keep_free_bytes IS NOT NULL AND audit_id IN ({','.join('?' * len(chunk))})",
+            chunk,
+        )
+        out.update({r["audit_id"]: r["keep_free_bytes"] for r in rows})
+    return out
+
+
+def _last_evicted(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    row = fetch_last_evicted(conn)
+    if row is None:
+        return None
+    return {
+        "title": title_name(row.title, row.season_number),
+        "at": row.created_at,
+        "size_bytes": row.space_bytes,
+        "keep_free_bytes": kept_free(conn, [row.audit_id]).get(row.audit_id),
+        **eviction_reason(
+            row.detail, library_disks(conn) if (row.detail or "").startswith("keep_free:") else ()
+        ),
+    }
+
+
+def space_stats(conn: sqlite3.Connection, secret_key: str) -> dict[str, object]:
+    """What the storage panel and the meter that opens it show."""
+    cfg = read_eviction_config(conn)
+    rows = fetch_notices(conn)
+    plex_configured = plex_is_configured(conn)
+    st = read_storage(conn, secret_key, cfg)
+    if st.disks:
+        states = disk_states(st, rows)
+        storage = _figures_of(st, titles_of(st), states)
+        notices = _notices(conn, st, cfg, rows)
+    else:
+        states = {}
+        storage = _media_root_figures(conn)
+        notices = _notices(conn, None, cfg, rows)
+    reclaimed = sum_reclaimed_bytes(conn)
+    return {
+        "mode": cfg.mode,
+        "storage": storage,
+        "notices": notices,
+        "foot": _foot(cfg, states, {d.disk.disk_key: d.disk.name for d in st.disks}),
+        "last_evicted": _last_evicted(conn),
+        "reclaimed_total_bytes": reclaimed,
+        "reclaimed_total": format_bytes(reclaimed),
+        "plex_configured": plex_configured,
+        "show_storage": _show_storage(storage, plex_configured),
     }

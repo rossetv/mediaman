@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.audit import log_audit
+from mediaman.core.deleted_media import record_deleted_media
+from mediaman.services.arr.state import build_radarr_cache, build_sonarr_cache
+from mediaman.services.watch_catalog import ArrView
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import library_query
@@ -22,7 +27,7 @@ from tests.helpers.factories import (
 from tests.unit.web.watch.list.conftest import ROW, tick_library
 
 NOW = datetime.now(UTC)
-_ADMIN_SORTS = ("size", "small", "seen", "stalest", "leaving")
+_ADMIN_SORTS = ("size", "small", "seen", "stalest", "next")
 
 
 def _movie(conn, key, title, *, days=1, size=1_000, watched=None, library=1):
@@ -95,7 +100,6 @@ def _names(items):
         ("tv", ["Dunmarrow"]),
         ("anime", ["Embers"]),
         ("kept", ["Brightwater"]),
-        ("stale", ["Brightwater", "Dunmarrow", "Embers"]),
     ],
 )
 def test_each_filter_has_its_titles_and_the_bar_counts_them(titled, read, type_, names):
@@ -125,7 +129,6 @@ def test_not_watched_goes_by_the_person_s_own_marks(titled, read, conn):
         ("small", ["Copperline", "Forgotten Reel", "The Amber Garden", "Brightwater"]),
         ("seen", ["The Amber Garden", "Copperline", "Brightwater", "Forgotten Reel"]),
         ("stalest", ["Brightwater", "Forgotten Reel", "Copperline", "The Amber Garden"]),
-        ("leaving", ["Copperline", "The Amber Garden", "Brightwater", "Forgotten Reel"]),
         ("az", ["The Amber Garden", "Brightwater", "Copperline", "Forgotten Reel"]),
     ],
 )
@@ -146,15 +149,43 @@ def test_the_line_under_a_poster_says_what_the_order_goes_by(titled, cards):
     assert said("size")["Brightwater"] == ("8.4 GB · Kept", None)
     assert said("stalest")["Brightwater"] == ("Never watched", "bad")
     assert said("seen")["The Amber Garden"] == ("Watched 3 days ago", None)
-    assert said("leaving")["Brightwater"] == ("Kept", None)
-    assert said("leaving")["The Amber Garden"] == ("Not scheduled", None)
     assert said("added")["The Amber Garden"] == ("Movie · 2024", None)
 
 
-def test_the_bar_says_the_disk_and_what_leaves_of_the_filter(titled, read):
-    assert read("type=movies")["fact"] == "15.8 GB on disk · 1 leaving in the next 14 days"
-    assert read("type=kept")["fact"] == "8.4 GB on disk · 0 leaving in the next 14 days"
-    assert read("type=stale")["fact"].endswith(" · 30+ days, unwatched")
+def test_the_bar_says_the_disk_and_how_much_of_it_is_reclaimable(titled, read, monkeypatch):
+    assert read("type=movies")["fact"] == "15.8 GB on disk"
+    monkeypatch.setattr(
+        all_titles, "_line", lambda _conn: ({"id:103": NOW.isoformat()}, {"id:103": 1024**3})
+    )
+    assert read("type=movies")["fact"] == "15.8 GB on disk · 1.0 GB of it reclaimable"
+    assert "never evicted" in read("type=kept")["fact"]
+
+
+def test_stale_and_the_leaving_order_are_gone(titled, client):
+    assert client.get(f"{ROW}?type=stale").status_code == 400
+    assert client.get(f"{ROW}?sort=leaving").status_code == 422
+
+
+def test_next_to_go_is_the_eviction_line_with_how_long_each_was_untouched(
+    titled, read, monkeypatch
+):
+    line = {
+        "id:103": (NOW - timedelta(days=800)).isoformat(),
+        "id:101": (NOW - timedelta(days=20)).isoformat(),
+        "show:500": (NOW - timedelta(days=200)).isoformat(),
+    }
+    monkeypatch.setattr(all_titles, "_line", lambda _conn: (line, {}))
+
+    got = read("sort=next")
+
+    said = [(c["title"], c["subtitle"]) for c in got["items"]]
+    assert said == [
+        ("Copperline", "Untouched 2 years"),
+        ("Dunmarrow", "Never watched"),
+        ("The Amber Garden", "Untouched 2 weeks"),
+    ]
+    assert got["total"] == 3
+    assert "Kept titles are not in it" in got["fact"]
 
 
 @pytest.fixture
@@ -179,29 +210,19 @@ def part_stale(conn):
     conn.commit()
 
 
-def test_stale_goes_by_what_of_a_show_is_stale_and_every_other_filter_by_all_of_it(
-    part_stale, read
-):
+def test_a_show_is_the_size_of_all_its_seasons(part_stale, read):
     def sizes(query):
         return [(c["title"], c["subtitle"]) for c in read(query)["items"]]
 
-    stale = read("type=stale")
-    assert stale["fact"].startswith("10.0 GB on disk")
-    largest = [("Large", "5.0 GB"), ("Harrow", "3.0 GB"), ("Small", "2.0 GB")]
-    assert sizes("type=stale&sort=size") == largest
-    assert sizes("type=stale&sort=small") == largest[::-1]
-    (harrow,) = [c for c in stale["items"] if c["title"] == "Harrow"]
-    assert harrow["admin"]["facts"].startswith("3.0 GB · ")
-    # What can be done of it is still of the whole show.
+    (harrow,) = [c for c in read("type=tv")["items"] if c["title"] == "Harrow"]
     assert (harrow["admin"]["seasons"], harrow["admin"]["delete"]) == (3, {"show_rk": "700"})
-    assert sizes("type=stale&sort=size&only=show:700") == [("Harrow", "3.0 GB")]
     assert read()["fact"].startswith("28.0 GB on disk")
     assert sizes("type=tv&sort=size") == [("Harrow", "21.0 GB")]
 
 
 def test_shows_with_no_key_are_each_a_title_of_their_own(conn, read):
     _season(conn, "41", "", "Larkrise")
-    # Its stale season is not the one with the lowest id.
+    # Its newest season is not the one with the lowest id.
     insert_media_item(
         conn,
         id="40",
@@ -221,8 +242,6 @@ def test_shows_with_no_key_are_each_a_title_of_their_own(conn, read):
     cards = read("sort=az")["items"]
 
     assert [(c["key"], c["admin"]["seasons"]) for c in cards] == [("id:40", 2), ("id:51", 1)]
-    stale = read("type=stale&sort=az")
-    assert ([c["key"] for c in stale["items"]], stale["total"]) == (["id:40", "id:51"], 2)
     assert [c["key"] for c in read("only=id:51")["items"]] == ["id:51"]
 
 
@@ -244,7 +263,7 @@ def test_a_viewer_gets_what_watch_holds_and_nothing_of_an_admin_s(titled, viewer
 
     assert "Forgotten Reel" not in _names(got["items"])
     assert (got["fact"], got["total"]) == (None, 5)
-    assert set(got["counts"]) == {"", "movies", "tv", "anime", "unseen"}
+    assert set(got["counts"]) == {"", "movies", "tv", "anime", "unseen", "evicted"}
     for card in got["items"]:
         assert not {"admin", "tone"} & set(card)
         assert "GB" not in card["subtitle"]
@@ -252,7 +271,7 @@ def test_a_viewer_gets_what_watch_holds_and_nothing_of_an_admin_s(titled, viewer
 
 @pytest.mark.parametrize(
     "query",
-    [*(f"sort={s}" for s in _ADMIN_SORTS), "type=kept", "type=stale", "type=kept&only=id:102"],
+    [*(f"sort={s}" for s in _ADMIN_SORTS), "type=kept", "type=kept&only=id:102"],
 )
 def test_a_viewer_is_refused_an_admin_s_filters_and_orders(titled, viewer, query):
     assert viewer.get(f"{ROW}?{query}").status_code == 403
@@ -266,10 +285,17 @@ def test_a_viewer_s_link_to_an_admin_s_filter_and_order_shows_the_usual_one(
     client = TestClient(app)
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "ivo"))
 
-    ctx = client.get("/?all=library&type=stale&sort=size").json()
+    ctx = client.get("/?all=library&type=kept&sort=next").json()
 
     assert (ctx["grid"]["type"], ctx["grid"]["sort"], ctx["grid"]["fact"]) == ("", "added", None)
-    assert [t[0] for t in ctx["library_types"]] == ["", "movies", "tv", "anime", "unseen"]
+    assert [t[0] for t in ctx["library_types"]] == [
+        "",
+        "movies",
+        "tv",
+        "anime",
+        "unseen",
+        "evicted",
+    ]
     assert all("admin" not in card for card in ctx["grid"]["items"])
 
 
@@ -347,3 +373,180 @@ def test_the_all_titles_page_reads_what_a_person_has_seen_once(
 
     assert client.get("/?all=library").status_code == 200
     assert reads == {"shows": 1, "films": 1}
+
+
+def _evict(conn, key, title, *, action="evicted", tmdb_id=None, tvdb_id=None, season=None):
+    audit_id = log_audit(conn, key, action, "keep_free:/media/movies", space_bytes=20 << 30)
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="movie" if season is None else "tv_season",
+        tmdb_id=tmdb_id,
+        tvdb_id=tvdb_id,
+        season_number=season,
+        title=title,
+    )
+    conn.commit()
+
+
+def test_anyone_sees_what_was_evicted_with_what_download_again_posts(titled, viewer, conn):
+    _evict(conn, "70", "Windward", tmdb_id=44)
+    _evict(conn, "71", "Hand Picked", action="deleted", tmdb_id=45)
+    _evict(conn, "72", "Northern Line", tmdb_id=9, tvdb_id=90, season=1)
+    _evict(conn, "73", "Northern Line", tmdb_id=9, tvdb_id=90, season=2)
+
+    got = viewer.get(f"{ROW}?type=evicted").json()
+
+    said = [(c["title"], c["subtitle"]) for c in got["items"]]
+    assert said == [("Northern Line", "S1–2 · Today"), ("Windward", "Today")]
+    assert (got["total"], got["counts"]["evicted"]) == (2, 2)
+    assert "Anyone can download one again" in got["fact"]
+    show, film = got["items"]
+    assert film["evicted"]["step"] == "evicted"
+    # A viewer is never shown a disk.
+    assert film["evicted"]["for"] == "To make room"
+    assert film["evicted"]["request"] == {
+        "url": "/api/media/redownload",
+        "body": {"title": "Windward", "tmdb_id": 44},
+    }
+    assert show["evicted"]["seasons"] == [1, 2]
+    assert show["evicted"]["request"]["body"]["search_seasons"] == [1, 2]
+    assert show["href"] == "/show/northern-line-tmdb9"
+
+
+def test_an_admin_is_told_which_disk_an_eviction_kept_free(titled, read, conn):
+    _evict(conn, "70", "Windward", tmdb_id=44)
+
+    (film,) = read("type=evicted")["items"]
+
+    assert film["evicted"]["for"] == "To keep 20 GB free on /media/movies"
+
+
+class _Arr:
+    """Radarr's word on a film: its download state and percent."""
+
+    def __init__(self, state, pct=None):
+        self.answer = (state, pct)
+        self.caches = {}
+
+    def state(self, _kind, _tmdb_id):
+        return self.answer
+
+    def show_seasons(self, *_args):
+        return None
+
+
+@pytest.mark.parametrize(
+    ("state", "pct", "step"),
+    [(None, None, "evicted"), ("queued", 0, "queued"), ("downloading", 40, "downloading"),
+     ("in_library", None, "arriving")],
+)  # fmt: skip
+def test_an_evicted_card_says_how_far_it_is_on_its_way_back(
+    titled, viewer, conn, monkeypatch, state, pct, step
+):
+    _evict(conn, "70", "Windward", tmdb_id=44)
+    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: _Arr(state, pct))
+
+    (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert (card["evicted"]["step"], card["evicted"]["pct"]) == (step, pct if pct else None)
+
+
+def test_a_film_evicted_before_the_next_scan_is_no_longer_on_disk(titled, read, viewer, conn):
+    before = read("type=movies")
+    _evict(conn, "101", "The Amber Garden", tmdb_id=101)
+
+    after = read("type=movies")
+
+    assert "The Amber Garden" not in _names(after["items"])
+    assert (after["counts"]["movies"], after["counts"][""]) == (
+        before["counts"]["movies"] - 1,
+        before["counts"][""] - 1,
+    )
+    assert after["fact"].startswith("11.2 GB on disk")
+    assert library_query.count_titles(conn)["movies"] == 3
+    movies = viewer.get("/api/watch/library/movies/row").json()["items"]
+    assert "The Amber Garden" not in _names(movies)
+    assert _names(viewer.get(f"{ROW}?type=evicted").json()["items"]) == ["The Amber Garden"]
+
+
+def test_a_film_back_under_its_old_key_after_its_eviction_is_on_disk_again(titled, read, conn):
+    _evict(conn, "101", "The Amber Garden", tmdb_id=101)
+    conn.execute("UPDATE media_items SET added_at = '2999-01-01T00:00:00+00:00' WHERE id = '101'")
+    conn.commit()
+
+    assert "The Amber Garden" in _names(read("type=movies")["items"])
+
+
+def _sonarr_view(*, downloading: bool) -> ArrView:
+    """Sonarr tracking Northern Line (TMDB 9, TVDB 90): Season 2 on disk, Season 1 not, and
+    with *downloading* coming in, 40% done."""
+    held = {"episodeFileCount": 8, "episodeCount": 8, "totalEpisodeCount": 8}
+    gone = {"episodeFileCount": 0, "episodeCount": 8, "totalEpisodeCount": 8}
+    series = {
+        "id": 5,
+        "title": "Northern Line",
+        "tmdbId": 9,
+        "tvdbId": 90,
+        "monitored": True,
+        "seasons": [
+            {"seasonNumber": 1, "monitored": True, "statistics": gone},
+            {"seasonNumber": 2, "monitored": True, "statistics": held},
+        ],
+    }
+    caches: Any = {**build_radarr_cache(None), **build_sonarr_cache(None)}
+    caches["sonarr_series"] = {9: series}
+    if downloading:
+        caches["sonarr_queue_tmdb_ids"] = {9}
+        caches["sonarr_queue_progress"] = {9: 40}
+    queue = {(5, 1): "downloading"} if downloading else {}
+    return ArrView(caches, frozenset({"radarr", "sonarr"}), season_queue=queue)
+
+
+def test_a_season_evicted_under_its_tvdb_id_alone_has_a_way_back_through_sonarr(
+    titled, viewer, conn, monkeypatch
+):
+    _evict(conn, "72", "Northern Line", tvdb_id=90, season=1)
+    view = _sonarr_view(downloading=False)
+    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+
+    (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert card["evicted"]["request"] == {
+        "url": "/api/search/download",
+        "body": {
+            "media_type": "tv",
+            "tmdb_id": 9,
+            "title": "Northern Line",
+            "monitored_seasons": [1],
+            "search_seasons": [1],
+        },
+        "tvdb_id": 90,
+    }
+    assert card["href"] == "/show/northern-line-tmdb9"
+
+
+def test_a_season_on_its_way_back_says_how_far_its_download_is(titled, viewer, conn, monkeypatch):
+    _evict(conn, "72", "Northern Line", tvdb_id=90, season=1)
+    view = _sonarr_view(downloading=True)
+    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: view)
+
+    (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert (card["evicted"]["step"], card["evicted"]["pct"]) == ("downloading", 40)
+
+
+def test_a_season_of_a_show_the_library_still_holds_comes_back_by_the_show_s_tmdb_id(
+    titled, viewer, conn, monkeypatch
+):
+    _season(conn, "502", "500", "Dunmarrow", number=2)
+    conn.execute("UPDATE media_items SET tvdb_id = 90, tmdb_id = 9 WHERE show_rating_key = '500'")
+    _evict(conn, "72", "Dunmarrow", tvdb_id=90, season=3)
+    empty = ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+    monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: empty)
+
+    (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert card["ref"] == "show-500"
+    assert card["evicted"]["request"]["body"]["tmdb_id"] == 9
+    assert card["evicted"]["request"]["body"]["search_seasons"] == [3]

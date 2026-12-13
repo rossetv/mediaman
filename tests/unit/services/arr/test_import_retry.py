@@ -665,6 +665,26 @@ def test_a_download_stuck_on_sonarrs_own_setup_is_left_for_an_admin(arrs, messag
     assert arrs.states() == {"Alone": "needs_attention"}
 
 
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_a_download_held_for_space_is_never_replaced_whether_or_not_room_is_made(arrs, mode):
+    arrs.conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('eviction_mode', ?, 'x')",
+        (f'"{mode}"',),
+    )
+    arrs.conn.commit()
+    _season_stuck(arrs, 10)
+    for record in arrs.queues["sonarr"]:
+        record["statusMessages"] = [
+            {"title": "Alone.S13.1080p", "messages": ["Not enough free space"]}
+        ]
+    arrs.poll()
+    _hourly(arrs, 3)
+
+    assert arrs.changes() == []
+    plans = arrs.conn.execute("SELECT fix_plan, next_try_at FROM arr_import_retries").fetchall()
+    assert [tuple(p) for p in plans] == [("", None)]
+
+
 def test_records_of_a_season_that_import_or_wait_are_spared_beside_a_stuck_one(arrs):
     arrs.queues["sonarr"] = [
         _stuck_episode(10, 1, download="a"),
@@ -2019,3 +2039,36 @@ def test_only_a_download_that_brings_nothing_while_not_paused_is_replaced_as_sta
         arrs.poll(timedelta(hours=1))
 
     assert [c[2] for c in arrs.changes() if c[0] == "DELETE"] == ["/api/v3/queue/20"]
+
+
+@pytest.mark.parametrize(
+    ("folder", "mode"),
+    [("/media/movies/Dune (2021)", "waiting"), ("/downloads/Dune (2021)", "setup"), ("", "setup")],
+    ids=["on_a_library_disk", "elsewhere", "folder_unknown"],
+)
+def test_a_film_held_for_space_waits_only_where_room_is_made_for_its_folder(
+    tmp_path, monkeypatch, folder, mode
+):
+    from mediaman.services.arr import import_retry
+    from mediaman.services.eviction.disks import LibraryDisk
+
+    conn = init_db(str(tmp_path / "m.db"))
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('eviction_mode', '\"on\"', 'x')"
+    )
+    disk = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 1000, 10, True)
+    monkeypatch.setattr(import_retry, "library_disks", lambda conn: [disk])
+    card = {
+        "kind": "movie",
+        "movie_id": 1,
+        "queue_id": 5,
+        "status": "completed",
+        "tracked_state": "importPending",
+        "tracked_status": "warning",
+        "attention": "Not enough free space",
+        "title_folder": folder,
+    }
+
+    ((_, unit),) = import_retry._units([card], room_made=import_retry._room_made(conn))
+
+    assert unit.mode == mode

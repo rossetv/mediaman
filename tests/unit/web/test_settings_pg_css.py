@@ -150,7 +150,7 @@ def test_dots_bars_and_the_current_choice_show_in_forced_colours() -> None:
     for dot in (".setg-pg .conn-dot", ".stx-save__dot", ".setg-pg .chip-dot"):
         assert "forced-color-adjust: none" in rules[dot]
         assert "solid CanvasText" in rules[dot]
-    for bar in (".ov-storage .bar span", ".dt-bar span"):
+    for bar in (".ov-storage .bar span", ".set-now__bar > i"):
         assert "forced-color-adjust: none" in rules[f".setg-pg {bar}"]
     assert "background: Highlight" in rules[".stx-link[aria-current]"]
 

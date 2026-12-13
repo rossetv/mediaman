@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import shutil
 import sqlite3
 import threading
 from collections.abc import Collection, Mapping
@@ -70,7 +69,6 @@ def get_day_setting(conn: sqlite3.Connection, key: str, *, default: int) -> int:
 SCAN_SKIPPED_NO_PLEX = "Plex not configured"
 SCAN_SKIPPED_PLEX_UNREACHABLE = "Plex couldn’t be reached"
 SCAN_FAILED_NO_LIBRARY = "no library could be read from Plex"
-SCAN_FAILED_DISK_LIMITS = "no library was scanned: check the disk limits in Settings"
 SCAN_FAILED_PLEX_UNREACHABLE = (
     "couldn’t reach Plex — check the Plex URL in Settings and that the server is running"
 )
@@ -80,7 +78,6 @@ SCAN_FAILED_SETTINGS_UNREADABLE = "saved settings couldn’t be read — check t
 SCAN_FAILURE_REASONS = frozenset(
     {
         SCAN_FAILED_NO_LIBRARY,
-        SCAN_FAILED_DISK_LIMITS,
         SCAN_FAILED_PLEX_UNREACHABLE,
         SCAN_FAILED_PLEX_REFUSED,
         SCAN_FAILED_SETTINGS_UNREADABLE,
@@ -129,12 +126,8 @@ class ScanSummary(TypedDict, total=False):
     keys are:
 
     * ``scanned`` — total items examined across all libraries.
-    * ``scheduled`` — items newly scheduled for deletion.
-    * ``skipped`` — items that were protected, already scheduled, or ineligible.
     * ``errors`` — items that raised an unexpected exception.
     * ``removed`` — orphaned DB rows whose Plex key no longer exists.
-    * ``deleted`` — items deleted from disk this run.
-    * ``reclaimed_bytes`` — bytes freed by deletions.
     * ``skipped_reason`` — set alone when the scan did not run at all.
     * ``left_out`` — why each library Plex was not read for was left out, by its id;
       absent from what run_scan_from_db returns.
@@ -147,12 +140,8 @@ class ScanSummary(TypedDict, total=False):
     """
 
     scanned: int
-    scheduled: int
-    skipped: int
     errors: int
     removed: int
-    deleted: int
-    reclaimed_bytes: int
     skipped_reason: str
     left_out: dict[str, str]
     left_out_notes: list[str]
@@ -186,11 +175,9 @@ logger = logging.getLogger(__name__)
 
 # Audit rows about a Plex library rather than an item carry this prefix and its id.
 _LIBRARY_AUDIT_ID = "_library:"
-# Settings keys holding which libraries the last scan to check the disks left out, and which
-# the last scan could not read from Plex: the reason of each by its id.
-_LEFT_OUT_KEY = "libraries_left_out"
+# Settings key holding which libraries the last scan could not read from Plex: the reason of
+# each by its id.
 _UNREAD_KEY = "libraries_unread"
-_DISK_LIMIT_UNREADABLE = "its disk limit in Settings cannot be read"
 
 
 # Module-level Plex client cache. Rebuilding PlexClient on every
@@ -249,9 +236,9 @@ class DiskThreshold(NamedTuple):
 
 
 def read_disk_threshold(cfg: object) -> DiskThreshold | None:
-    """Return a library's entry of ``disk_thresholds``, or None when it is always scanned.
+    """Return a library's entry of ``disk_thresholds``, or None when it has no limit.
 
-    Raises ValueError when the entry cannot be read: such a library is not scanned.
+    Raises ValueError when the entry cannot be read.
     """
     if not cfg:
         return None
@@ -270,78 +257,6 @@ def read_disk_threshold(cfg: object) -> DiskThreshold | None:
     if not isinstance(path, str) or "\0" in path:
         raise ValueError("not a path")
     return DiskThreshold(path, percent)
-
-
-def _filter_libraries_by_disk(
-    conn: sqlite3.Connection,
-    lib_ids: list[str],
-    lib_titles: dict[str, str],
-    *,
-    ignore_usage: bool = False,
-) -> tuple[list[str], list[str]]:
-    """Return the libraries to scan, and those left out because their threshold cannot be read.
-
-    Neither holds one whose disk usage is below its threshold, unless *ignore_usage*. A library with
-    no threshold, a threshold of 0, or any OSError from ``get_disk_usage`` is
-    scanned (fail open); a disk that cannot be read is told in the history. One whose threshold cannot be read is left out:
-    scanning it may schedule what the threshold was set to keep.
-    """
-    raw = repository.read_setting(conn, "disk_thresholds")
-    if not raw:
-        return lib_ids, []
-
-    try:
-        thresholds = json.loads(raw)
-    except json.JSONDecodeError:
-        thresholds = raw
-    if not thresholds:
-        return lib_ids, []
-    if not isinstance(thresholds, dict):
-        logger.warning("disk_thresholds setting is not a JSON object — scanning no libraries")
-        return [], list(lib_ids)
-
-    filtered: list[str] = []
-    left_out: list[str] = []
-    for lib_id in lib_ids:
-        title = lib_titles.get(lib_id, lib_id)
-        try:
-            limit = read_disk_threshold(thresholds.get(lib_id))
-        except ValueError:
-            logger.warning(
-                "Invalid disk threshold %r for library '%s' — not scanning it",
-                thresholds.get(lib_id),
-                title,
-            )
-            left_out.append(lib_id)
-            continue
-        if limit is None or ignore_usage:
-            filtered.append(lib_id)
-            continue
-        try:
-            usage = shutil.disk_usage(limit.path)
-        except OSError:
-            logger.warning("Disk check failed for library '%s' — scanning anyway", title)
-            log_audit(
-                conn,
-                _LIBRARY_AUDIT_ID + lib_id,
-                "library_disk_unread",
-                f"Plex library '{title}' was scanned anyway: couldn’t read the disk at {limit.path}",
-            )
-            filtered.append(lib_id)
-            continue
-
-        current_pct = (usage.used / usage.total * 100) if usage.total > 0 else 0
-        if current_pct >= limit.percent:
-            filtered.append(lib_id)
-        else:
-            logger.info(
-                "Skipped library '%s' — disk at %.1f%%, threshold %d%%",
-                title,
-                current_pct,
-                limit.percent,
-            )
-
-    return filtered, left_out
 
 
 def _left_out_note(lib_id: str, reason: str, lib_titles: Mapping[str, str]) -> str:
@@ -391,30 +306,19 @@ def _say_what_was_left_out(
     summary: ScanSummary,
     lib_ids: Collection[str],
     lib_titles: Mapping[str, str],
-    unreadable_limits: Mapping[str, str],
-    ticked: Collection[str],
 ) -> ScanSummary:
     """Audit the libraries a scan of *lib_ids* could not read from Plex, and name them in its summary.
 
-    *unreadable_limits*, whose disk limit could not be read, are named too. The
-    scan failed if it read none: of those it was to scan that Plex lists, or of
-    any, where Plex lists none of the *ticked* ones. With none to scan that Plex
-    lists it failed only for a disk limit that cannot be read: the others are
-    below theirs.
+    The scan failed if it read none.
     """
     left_out = summary.pop("left_out", {})
     _audit_left_out(conn, _UNREAD_KEY, left_out, lib_titles)
-    noted = {**unreadable_limits, **left_out}
-    if not noted:
+    if not left_out:
         return summary
     summary["left_out_notes"] = [
-        _left_out_note(lib_id, reason, lib_titles) for lib_id, reason in noted.items()
+        _left_out_note(lib_id, reason, lib_titles) for lib_id, reason in left_out.items()
     ]
-    listed = [lib_id for lib_id in ticked if lib_id in lib_titles]
-    if listed and not any(lib_id in lib_titles for lib_id in lib_ids):
-        if unreadable_limits:
-            summary["failed_reason"] = SCAN_FAILED_DISK_LIMITS
-    elif left_out.keys() >= set(lib_ids):
+    if left_out.keys() >= set(lib_ids):
         summary["failed_reason"] = SCAN_FAILED_NO_LIBRARY
     return summary
 
@@ -462,8 +366,8 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
     if the required ``plex_url`` / ``plex_token`` settings are absent
     **or** if the configured Plex URL fails the SSRF guard at use-time.
 
-    The caller is responsible for any filtering or further configuration
-    (disk thresholds, *arr clients, etc.) before constructing a ScanEngine.
+    The caller is responsible for any further configuration (*arr clients,
+    etc.) before constructing a ScanEngine.
 
     PlexClient construction is delegated to
     mediaman.services.arr.build.build_plex_from_db to avoid
@@ -496,14 +400,13 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
     return PlexClientBundle(plex, lib_ids, lib_types, lib_titles)
 
 
-def run_scan_from_db(
-    conn: sqlite3.Connection, secret_key: str, *, skip_disk_check: bool = False
-) -> ScanSummary:
+def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
     """Build a ScanEngine from DB settings and execute a full scan.
 
     Reads all required configuration from the ``settings`` table — Plex URL/
-    token, library IDs, threshold values, and optional Sonarr/Radarr URLs —
-    then constructs the relevant clients and runs the scan.
+    token, library IDs and optional Sonarr/Radarr URLs — then constructs the
+    relevant clients and runs the scan. The scan stores what Plex lists and
+    does its weekly follow-ups; it schedules and removes no title.
 
     Returns the summary dict from ScanEngine.run_scan, or an empty
     dict carrying only ``skipped_reason`` if the minimum required settings
@@ -511,10 +414,7 @@ def run_scan_from_db(
 
     Args:
         conn: Open SQLite connection with row_factory set to sqlite3.Row.
-        secret_key: Application secret used for decrypting stored tokens and
-            signing HMAC keep tokens.
-        skip_disk_check: When True, scan a library however little of its disk is used. One
-            whose threshold cannot be read is read, but nothing of it is scheduled or deleted.
+        secret_key: Application secret used for decrypting stored tokens.
     """
     from mediaman.scanner.engine import ScanEngine
 
@@ -536,49 +436,29 @@ def run_scan_from_db(
         logger.warning("Scan skipped — Plex client could not be built")
         return {"skipped_reason": SCAN_SKIPPED_PLEX_UNREACHABLE}
     plex, lib_ids, lib_types, lib_titles = result
-    ticked = lib_ids
 
-    # One Plex does not list is left out by the scan, however full its disk is.
-    listed = [lib_id for lib_id in lib_ids if lib_id in lib_types]
-    unlisted = [lib_id for lib_id in lib_ids if lib_id not in lib_types]
-    to_scan, left_out = _filter_libraries_by_disk(
-        conn, listed, lib_titles, ignore_usage=skip_disk_check
-    )
-    unreadable_limits = dict.fromkeys(left_out, _DISK_LIMIT_UNREADABLE)
-    _audit_left_out(conn, _LEFT_OUT_KEY, unreadable_limits, lib_titles)
-    lib_ids = to_scan + unlisted
+    from mediaman.services.eviction.run import PASS_LOCK
+
+    # The rows it works from are not claimed, so an eviction pass must not work from them too.
+    with PASS_LOCK:
+        _unmonitor_deleted(conn, secret_key)
 
     sonarr_client = _build_sonarr(conn, secret_key)
     radarr_client = _build_radarr(conn, secret_key)
     clients = {"Radarr": radarr_client, "Sonarr": sonarr_client}
 
-    min_age = get_day_setting(conn, "min_age_days", default=DAY_SETTING_DEFAULTS["min_age_days"])
-    inactivity = get_day_setting(
-        conn, "inactivity_days", default=DAY_SETTING_DEFAULTS["inactivity_days"]
-    )
-    grace = get_day_setting(conn, "grace_days", default=DAY_SETTING_DEFAULTS["grace_days"])
-    dry_run = repository.read_setting(conn, "dry_run") == "true"
-
     engine = ScanEngine(
         conn=conn,
         plex_client=plex,
-        # A scan started by hand still reads them: what is there may keep what is due elsewhere.
-        library_ids=[*lib_ids, *left_out] if skip_disk_check else lib_ids,
+        library_ids=lib_ids,
         library_types=lib_types,
         library_titles=lib_titles,
         secret_key=secret_key,
-        min_age_days=min_age,
-        inactivity_days=inactivity,
-        grace_days=grace,
-        dry_run=dry_run,
         sonarr_client=sonarr_client,
         radarr_client=radarr_client,
         unusable_arrs=_unreadable_keys(conn, secret_key, clients),
-        unreadable_limits=left_out,
     )
-    return _say_what_was_left_out(
-        conn, engine.run_scan(), lib_ids, lib_titles, unreadable_limits, ticked
-    )
+    return _say_what_was_left_out(conn, engine.run_scan(), lib_ids, lib_titles)
 
 
 def _unreadable_keys(
@@ -602,8 +482,6 @@ def _unreadable_keys(
 
 def _unmonitor_deleted(conn: sqlite3.Connection, secret_key: str) -> None:
     """Tell Radarr/Sonarr of the deletions a run that died did not get to tell them of."""
-    if repository.read_setting(conn, "dry_run") == "true":
-        return
     if not has_pending_unmonitors(conn):
         return
     from mediaman.scanner.deletions import ArrTurn, rescan_deleted, unmonitor_deleted
@@ -644,36 +522,48 @@ def _link_arr_ids(conn: sqlite3.Connection, secret_key: str) -> None:
         logger.exception("Linking titles to Radarr/Sonarr failed — sync unaffected")
 
 
-def run_library_sync(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
-    """Sync library from Plex without running deletion evaluation.
+class SyncBusy(Exception):
+    """An eviction pass or a scan holds the library, and the caller would not wait."""
+
+
+def run_library_sync(
+    conn: sqlite3.Connection, secret_key: str, *, wait: bool = True
+) -> ScanSummary:
+    """Sync library from Plex without the weekly scan's follow-ups.
 
     A lightweight operation that updates media_items from Plex. No
-    eligibility checks, no deletions, no newsletter. Designed to run
+    newsletter, no picks. Designed to run
     frequently (every N minutes) to keep the library current.
+
+    It drops titles Plex no longer lists, so it waits for an eviction pass to end, and none
+    begins while it runs. With *wait* off it raises `SyncBusy` instead of waiting, for a
+    person's press that must answer.
     """
     from mediaman.scanner.engine import ScanEngine
+    from mediaman.services.eviction.run import PASS_LOCK
 
-    _unmonitor_deleted(conn, secret_key)
-    bundle = _build_plex_client(conn, secret_key)
-    if bundle is None:
-        logger.debug("Library sync skipped — Plex not configured")
-        return {}
-    plex, lib_ids, lib_types, lib_titles = bundle
+    if not PASS_LOCK.acquire(blocking=wait):
+        raise SyncBusy
+    try:
+        _unmonitor_deleted(conn, secret_key)
+        bundle = _build_plex_client(conn, secret_key)
+        if bundle is None:
+            logger.debug("Library sync skipped — Plex not configured")
+            return {}
+        plex, lib_ids, lib_types, lib_titles = bundle
 
-    engine = ScanEngine(
-        conn=conn,
-        plex_client=plex,
-        library_ids=lib_ids,
-        library_types=lib_types,
-        library_titles=lib_titles,
-        secret_key=secret_key,
-        min_age_days=0,
-        inactivity_days=0,
-        grace_days=0,
-        dry_run=True,
-    )
-    result = engine.sync_library()
-    _link_arr_ids(conn, secret_key)
+        engine = ScanEngine(
+            conn=conn,
+            plex_client=plex,
+            library_ids=lib_ids,
+            library_types=lib_types,
+            library_titles=lib_titles,
+            secret_key=secret_key,
+        )
+        result = engine.sync_library()
+        _link_arr_ids(conn, secret_key)
+    finally:
+        PASS_LOCK.release()
 
     # Check for completed downloads and notify requester by email
     try:

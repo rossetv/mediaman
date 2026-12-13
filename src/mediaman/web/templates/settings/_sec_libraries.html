@@ -1,23 +1,23 @@
-{# Libraries & Paths — Plex library toggles + per-library disk thresholds.
+{# Libraries & Paths — Plex library toggles + the folder each library lives in.
    Pills and path cards are rendered client-side once /api/plex/libraries
    and /api/settings/disk-usage return. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-libraries", "Libraries & Paths", "Which Plex libraries to scan, their filesystem paths, and disk thresholds") %}
+{% call c.setg_block("setg-libraries", "Libraries & Paths", "Which Plex libraries mediaman looks after, and where their files are") %}
 
   {% set lib_actions %}
     <span class="sub lib-pill-count" id="lib-pill-count">—</span>
   {% endset %}
-  {% call c.setg_card(title="Libraries to scan",
-                         sub="Choose the libraries to include in weekly scans. Unselected libraries are ignored.",
+  {% call c.setg_card(title="Libraries",
+                         sub="Choose the libraries mediaman looks after. Unselected libraries are left alone: nothing in them is ever evicted.",
                          header_actions=lib_actions, pad=True) %}
-    <div class="lib-pills" id="plex-library-pills" role="group" aria-label="Libraries to scan">
+    <div class="lib-pills" id="plex-library-pills" role="group" aria-label="Libraries">
       <span class="fld-sub">Loading libraries…</span>
     </div>
   {% endcall %}
 
-  {% call c.setg_card(title="Paths & disk thresholds",
-                         sub="Filesystem path mediaman uses to measure disk usage — must match what Plex sees. Scheduled scans take a library with a path and a threshold only while its disk is that full, and any other chosen library always. Scan now takes a library however full its disk is, but leaves out one whose saved limit cannot be read.",
+  {% call c.setg_card(title="Paths",
+                         sub="The folder each library lives in, as mediaman sees it — it must match what Plex sees. It tells mediaman which disk a library is on: libraries on one disk share one line of what is evicted next. A library with no folder is never evicted from.",
                          pad=True) %}
     <div id="disk-threshold-rows">
       <div class="fld-sub">Loading…</div>

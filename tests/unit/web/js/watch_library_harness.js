@@ -62,7 +62,7 @@ function item(r) {
   return {
     key: keyOf(r), title: r.title, subtitle: r.sub || 'Movie', href: r.unheld ? null : '/watch/movie/' + r.id, ref: r.ref, watched: !!r.watched,
     admin: { id: r.id, is_tv: !!r.showRk, show_rk: r.showRk || '', has_rk: !!r.showRk, show_title: r.title, title: r.title,
-      kept: !!r.kept, deletion: !!r.deletion, keep: r.keep || null, seasons: r.seasons || null, has_keeps: !!r.kept,
+      kept: !!r.kept, keep: r.keep || null, seasons: r.seasons || null, has_keeps: !!r.kept,
       delete: r.kept ? null : several ? { show_rk: r.showRk } : { show_rk: '', id: r.id, kind: 'movie', size: '22.1 GB' },
       unkeep: !r.kept ? null : several ? 'dialog' : 'item', facts: '22.1 GB' },
   };
@@ -75,7 +75,7 @@ const keepChanged = () => Promise.reject(Object.assign(new Error('changed'), { e
 const serverError = () => Promise.reject(Object.assign(new Error('no'), { status: 500 }));
 
 const ROWS = [
-  { id: 'm1', title: 'Copperline', deletion: true },
+  { id: 'm1', title: 'Copperline' },
   { id: 'm2', title: 'Saltmarsh' },
   { id: 's1', title: 'Night Shift', showRk: '77' },
   { id: 'm3', title: 'Glass Harbour', kept: true, keep: MADE },
@@ -236,12 +236,11 @@ const FOREVER = { action: 'protected_forever', execute_at: null, kept_at: '2026-
 const OWN_FOREVER = Object.assign({}, FOREVER, { kept_at: '2026-11-01T12:00:00+00:00' });
 const readOf = (k) => k && { action: k.action, execute_at: k.execute_at, kept_at: k.kept_at || null };
 const until = (days) => ({ action: 'snoozed', execute_at: new Date(Date.UTC(2026, 10, 24 + days)).toISOString(), days, label: 'Kept for ' + days + ' more days' });
-const leaves = (days) => ({ execute_at: until(days).execute_at, days });
 /* Seasons numbered from 1: each a keep, what is left of it, or nothing. */
 const seasonsOf = (...each) => each.map((s, i) => Object.assign(
-  { id: 's' + (i + 1), season_number: i + 1, kept: !!(s && s.keep), keep: null, leaving: null }, s));
-/* Season 1 kept forever, Season 2 leaves in 3 days and Season 3 in 5. */
-const LEAVING = seasonsOf({ keep: FOREVER }, { leaving: leaves(3) }, { leaving: leaves(5) });
+  { id: 's' + (i + 1), season_number: i + 1, kept: !!(s && s.keep), keep: null }, s));
+/* Season 1 kept forever, Seasons 2 and 3 not kept. */
+const SEASONS = seasonsOf({ keep: FOREVER }, null, null);
 
 /* The dialog, opened as the title page does (*seasonId*: the season its line names, '' when
    none; undefined opens it from its card). */
@@ -253,7 +252,7 @@ async function keepDialog({ seasons, showKept, seasonId, duration }) {
   if (seasonId === undefined) press(p, 'show:77', 'keep', duration || '30 days');
   else {
     p.ctx.MMWatch.admin.keep({ id: 's1', is_tv: true, show_rk: '77', has_rk: true, show_title: 'Night Shift',
-      kept: false, deletion: true, season_id: seasonId }, duration || '30 days');
+      kept: false, season_id: seasonId }, duration || '30 days');
   }
   await settle();
   const list = p.doc.getElementById('keep-season-list');
@@ -294,43 +293,9 @@ const scenarios = {
     const plain = p.ctx.MMWatch.search.card;
     p.ctx.MMWatch.search.card = (it) => { const c = plain(it); c.appendChild(eye(true)); return c; };
     p.serve(ROWS);
-    p.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: 'm1' } });
     await settle();
     return [own.getAttribute('aria-pressed'), own.getAttribute('title')];
-  },
-
-  async keepScheduled() {
-    const p = load();
-    const kept = ROWS.map((r) => (r.id === 'm1' ? Object.assign({}, r, { kept: true }) : r));
-    p.serve(kept, { fact: 'after' });
-    press(p, 'id:m1', 'keep', '30 days');
-    await settle();
-    const toast = p.toasts[0];
-    const out = {
-      call: p.calls[0],
-      toast: toast.message,
-      undo: toast.undo,
-      kept: keptNow(p, 'id:m1'),
-      fact: p.bar.fact,
-    };
-    toast.action.onClick();
-    await settle();
-    out.undoCall = p.calls[1];
-    out.afterUndo = p.toasts[1].message;
-    return out;
-  },
-
-  async keepNotToUndo() {
-    const late = () => Promise.resolve({ ok: true, undo: false });
-    const film = load();
-    film.serve(ROWS);
-    film.replies['post /api/watch/keep'] = late;
-    press(film, 'id:m1', 'keep', '30 days');
-    await settle();
-    const season = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
-    season.replies['post /api/watch/keep'] = late;
-    await season.confirm();
-    return [film, season].map((p) => ({ told: p.toasts[0].message, undo: !!p.toasts[0].action }));
   },
 
   async keepUnscheduled() {
@@ -354,7 +319,7 @@ const scenarios = {
   async keepTwice() {
     const p = load();
     const reply = deferred();
-    p.replies['post /api/watch/keep'] = () => reply.promise;
+    p.replies['postForm /api/media/m1/keep'] = () => reply.promise;
     p.serve(ROWS);
     press(p, 'id:m1', 'keep', '30 days');
     press(p, 'id:m1', 'keep', '30 days');
@@ -365,7 +330,7 @@ const scenarios = {
 
   async keepFails() {
     const p = load();
-    p.replies['post /api/watch/keep'] = () => Promise.reject(new Error('Too many keep operations'));
+    p.replies['postForm /api/media/m1/keep'] = () => Promise.reject(new Error('Too many keep operations'));
     press(p, 'id:m1', 'keep', '30 days');
     await settle();
     return { errors: p.errors, reads: p.reads, toasts: p.toasts.length };
@@ -375,7 +340,7 @@ const scenarios = {
   async keepRefused() {
     const busy = () => Promise.reject(Object.assign(new Error('You’ve reached today’s limit. Try again tomorrow.'), { status: 429 }));
     const keep = load();
-    keep.replies['post /api/watch/keep'] = busy;
+    keep.replies['postForm /api/media/m1/keep'] = busy;
     press(keep, 'id:m1', 'keep', '30 days');
     await settle();
     const unkeep = load();
@@ -595,7 +560,7 @@ const scenarios = {
   },
 
   async keepLeavingSeason() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     const ticked = p.ticked();
     await p.confirm();
     const out = { ticked, sent: p.sent(), told: p.told() };
@@ -606,9 +571,9 @@ const scenarios = {
   },
 
   async keepNothingPicked() {
-    const none = seasonsOf(null, null, { leaving: leaves(5) });
+    const none = seasonsOf(null, null, null);
     const out = {};
-    for (const [name, opts] of [['other', { seasonId: '', seasons: none }], ['kept', { seasonId: '', seasons: LEAVING }]]) {
+    for (const [name, opts] of [['other', { seasonId: '', seasons: none }], ['kept', { seasonId: '', seasons: SEASONS }]]) {
       const p = await keepDialog(opts);
       out[name] = { ticked: p.ticked() };
       await p.confirm();
@@ -634,19 +599,8 @@ const scenarios = {
     return { kept: await go(true, kept), none: await go(false, seasonsOf(null, null)), since: await go(false, kept) };
   },
 
-  async keepFromList() {
-    const p = await keepDialog({ seasons: LEAVING });
-    const leavingOnes = p.doc.getElementById('keep-season-list').querySelectorAll('.keep-season-details').map((n) => /leaves in (\d+) days/.exec(n.textContent)).map((m) => m && m[1]);
-    const ticked = p.ticked();
-    const several = await keepDialog({ seasons: seasonsOf(null, null) });
-    const movedOn = await keepDialog({ seasons: seasonsOf(null, { leaving: leaves(9) }, { leaving: leaves(4) }) });
-    const past = await keepDialog({ seasons: seasonsOf({ leaving: leaves(-3) }) });
-    const tomorrow = await keepDialog({ seasons: seasonsOf({ leaving: leaves(1) }) });
-    return { tomorrow: tomorrow.doc.querySelector('.keep-season-details').textContent, ticked, leavingOnes, nothingLeaves: several.ticked(), soonest: movedOn.ticked(), past: past.doc.querySelector('.keep-season-details').textContent };
-  },
-
   async keepChanged() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     p.tick('s3', false);
     const only = { s1: !!p.set('s1'), s2: !!p.set('s2'), all: !!p.set('all') };
     click(p.doc, p.doc.querySelectorAll('.keep-dur-btn').find((b) => b.dataset.dur === '90 days'));
@@ -654,7 +608,7 @@ const scenarios = {
     click(p.doc, p.set('s1'));
     const pressed = p.set('s1').getAttribute('aria-pressed');
     await p.confirm();
-    const back = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const back = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     click(back.doc, back.set('s1'));
     back.tick('s1', false);
     back.tick('s1', true);
@@ -663,7 +617,7 @@ const scenarios = {
   },
 
   async keepRemoved() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     p.tick('s1', false);
     await p.confirm();
     const only = await keepDialog({ seasons: seasonsOf({ keep: FOREVER }, { keep: until(5) }), seasonId: '' });
@@ -673,7 +627,7 @@ const scenarios = {
   },
 
   async keepWholeShow() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     p.tick('all', true);
     const ticked = p.ticked();
     await p.confirm();
@@ -705,29 +659,29 @@ const scenarios = {
   },
 
   async keepPartFails() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     p.tick('s2', true);
-    p.replies['post /api/watch/keep'] = () => (p.calls[p.calls.length - 1][2].media_item_id === 's2' ? Promise.reject(new Error('no')) : Promise.resolve({ ok: true }));
-    p.reload(seasonsOf({ keep: FOREVER }, { leaving: leaves(3) }, { keep: until(30) }));
+    p.replies['postForm /api/media/s2/keep'] = () => Promise.reject(new Error('no'));
+    p.reload(seasonsOf({ keep: FOREVER }, null, { keep: until(30) }));
     await p.confirm();
     const out = { errors: p.errors, ticked: p.ticked(), focus: p.doc.activeElement.id, open: p.doc.getElementById('keep-dialog-overlay').classList.contains('active') };
     const before = p.sent().length;
-    delete p.replies['post /api/watch/keep'];
+    delete p.replies['postForm /api/media/s2/keep'];
     await p.confirm();
     out.again = p.sent().slice(before);
     return out;
   },
 
   async keepUndoRetired() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     await p.confirm();
-    p.reload(seasonsOf({ keep: FOREVER }, { leaving: leaves(3) }, { keep: until(30) }));
+    p.reload(seasonsOf({ keep: FOREVER }, null, { keep: until(30) }));
     press(p, 'show:77', 'keep', '30 days');
     await settle();
     p.tick('s2', false);
     p.tick('s3', false);
     await p.confirm();
-    const always = await keepDialog({ seasons: LEAVING, seasonId: 's3', duration: 'forever' });
+    const always = await keepDialog({ seasons: SEASONS, seasonId: 's3', duration: 'forever' });
     await always.confirm();
     const plain = await keepDialog({ seasons: seasonsOf(null, null), seasonId: '', duration: 'forever' });
     plain.tick('s2', true);
@@ -766,7 +720,7 @@ const scenarios = {
   },
 
   async keepChangedMeanwhile() {
-    const now = seasonsOf({ keep: FOREVER }, null, { leaving: leaves(5) });
+    const now = seasonsOf({ keep: FOREVER }, null, null);
     const run = async (opts, url, act) => {
       const p = await keepDialog(opts);
       act(p);
@@ -776,18 +730,11 @@ const scenarios = {
       return { sent: p.posts().length, errors: p.errors, phases: p.phases, told: p.told(), ...p.state() };
     };
     const out = {
-      season: await run({ seasons: seasonsOf({ keep: until(5) }, null, { leaving: leaves(5) }), seasonId: 's2' }, 'postForm /api/media/s2/keep', (p) => p.tick('s1', false)),
+      season: await run({ seasons: seasonsOf({ keep: until(5) }, null, null), seasonId: 's2' }, 'postForm /api/media/s2/keep', (p) => p.tick('s1', false)),
       all: await run({ seasons: seasonsOf(null, null, null), seasonId: '' }, 'post /api/show/77/keep', (p) => p.tick('all', true)),
       end: await run({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), seasonId: '' }, 'post /api/show/77/remove', (p) => p.tick('s3', false)),
       drop: await run({ seasons: seasonsOf({ keep: until(5) }, { keep: until(5) }, null), seasonId: '' }, 'post /api/media/s1/unprotect', (p) => p.tick('s1', false)),
     };
-    for (const status of [404, 409]) {
-      const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
-      p.replies['post /api/watch/keep'] = () => Promise.reject(Object.assign(new Error('gone'), { status }));
-      p.reload(now);
-      await p.confirm();
-      out['watch' + status] = { errors: p.errors, phases: p.phases, ticked: p.ticked() };
-    }
     const rm = await keepDialog({ showKept: FOREVER, seasons: seasonsOf({ keep: FOREVER }, null, null), seasonId: '' });
     rm.replies['post /api/show/77/remove'] = keepChanged;
     rm.reload(now);
@@ -852,7 +799,7 @@ const scenarios = {
     p.toasts[0].action.onClick();
     await settle();
     out.undone = read('m2');
-    p.replies['post /api/watch/keep'] = () => Promise.resolve({ ok: true, keep: MADE });
+    p.replies['postForm /api/media/m1/keep'] = () => Promise.resolve({ ok: true, keep: MADE });
     press(p, 'id:m1', 'keep', '30 days');
     await settle();
     out.scheduled = read('m1');
@@ -867,7 +814,7 @@ const scenarios = {
     const run = async (p) => {
       const phases = [];
       p.doc.addEventListener('mm:watch-admin', (e) => phases.push(e.detail.phase));
-      p.replies['post /api/watch/unkeep'] = late;
+      ['m1', 's3'].forEach((id) => { p.replies['post /api/media/' + id + '/unprotect'] = late; });
       p.toasts[0].action.onClick();
       await settle();
       return phases;
@@ -876,7 +823,7 @@ const scenarios = {
     film.serve(ROWS);
     press(film, 'id:m1', 'keep', '30 days');
     await settle();
-    const season = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const season = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     await season.confirm();
     return { film: await run(film), season: await run(season) };
   },
@@ -895,14 +842,12 @@ const scenarios = {
         kept: keptNow(p, 'id:' + id), read: adminOf(p, 'id:' + id).keep };
     };
     const keep = (id) => (p) => press(p, 'id:' + id, 'keep', '30 days');
-    const now = ROWS.map((r) => (r.id === 'm2' || r.kept ? r : Object.assign({}, r, { kept: true, deletion: false })))
+    const now = ROWS.map((r) => (r.id === 'm2' || r.kept ? r : Object.assign({}, r, { kept: true })))
       .map((r) => (r.kept ? Object.assign({}, r, { keep: readOf(FOREVER) }) : r));
-    const gone = () => Promise.reject(Object.assign(new Error('gone'), { status: 404 }));
     return {
       forever: readOf(FOREVER),
       keep: await run('m3', ['postForm /api/media/m3/keep', keepChanged], keep('m3'), now),
       remove: await run('m3', ['post /api/media/m3/unprotect', keepChanged], (p) => press(p, 'id:m3', 'unkeep'), now),
-      scheduled: await run('m1', ['post /api/watch/keep', gone], keep('m1'), now),
       keptWithNoKeep: await run('m3', ['post /api/media/m3/unprotect', keepChanged], (p) => press(p, 'id:m3', 'unkeep'), now,
         ROWS.map((r) => Object.assign({}, r, { keep: null }))),
       unread: await run('m2', ['postForm /api/media/m2/keep', keepChanged], keep('m2'), null),
@@ -1195,21 +1140,7 @@ const scenarios = {
     const gone = async (rows) => { closed.serve(rows); await closed.ctx.MMWatch.admin.confirmDelete('42', 'Dune'); await settle(); return link(closed); };
     const one = await gone(ROWS.slice(3));
     const none = await gone([]);
-    closed.serve(ROWS);
-    closed.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
-    await settle();
-    const scanned = link(closed);
-    // One asked for before a change answers after it.
-    const late = start({ closed: true });
-    const wait = deferred();
-    late.serve(ROWS, {}, wait);
-    late.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
-    late.serve(ROWS.slice(2));
-    late.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
-    await settle();
-    wait.resolve();
-    await settle();
-    return { open, opens, one, none, scanned, late: link(late), heard: closed.heard };
+    return { open, opens, one, none, heard: closed.heard };
   },
 
   async detailCalls() {
@@ -1226,14 +1157,6 @@ const scenarios = {
     await p.ctx.MMWatch.admin.keep(film, '7 days');
     await p.ctx.MMWatch.admin.removeKeep(film);
     return p.calls;
-  },
-
-  async keepForeverScheduled() {
-    const p = load();
-    p.serve(ROWS);
-    press(p, 'id:m1', 'keep', 'forever');
-    await settle();
-    return { call: p.calls[0], toast: p.toasts[0].message, undo: p.toasts[0].undo };
   },
 
   async removeKeepRetiresUndo() {
@@ -1284,7 +1207,7 @@ const scenarios = {
   async keepBusyThenFails() {
     const p = load();
     const reply = deferred();
-    p.replies['post /api/watch/keep'] = () => reply.promise;
+    p.replies['postForm /api/media/m1/keep'] = () => reply.promise;
     press(p, 'id:m1', 'keep', '30 days');
     const busy = look(p, 'id:m1');
     reply.reject(new Error('Too many keep operations'));
@@ -1315,7 +1238,7 @@ const scenarios = {
 
   // The read that fails after a keep of some of a show's seasons says nothing of the others.
   async showKeepThenReadFails() {
-    const p = await keepDialog({ seasons: LEAVING, seasonId: 's3' });
+    const p = await keepDialog({ seasons: SEASONS, seasonId: 's3' });
     p.failReads();
     await p.confirm();
     return { kept: keptNow(p, 'show:77'), del: adminOf(p, 'show:77').delete, busy: look(p, 'show:77').busy };
@@ -1460,92 +1383,6 @@ const scenarios = {
     };
   },
 
-  // Each card that stands is read again for a schedule; one changed meanwhile keeps what it says.
-  async scheduledBeforeAChange() {
-    const p = load();
-    const wait = deferred();
-    p.serve(ROWS, {}, wait);
-    p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-scheduled', {}));
-    p.serve(ROWS.map((r) => (r.id === 'm2' ? { ...r, kept: true } : r)));
-    press(p, 'id:m2', 'keep', 'forever');
-    await settle();
-    const before = keptNow(p, 'id:m2');
-    wait.resolve();
-    await settle();
-    return [before, keptNow(p, 'id:m2')];
-  },
-
-  // Asked for before what is scheduled changes, in once the cards were read again for it.
-  async readBeforeASchedule() {
-    const schedule = (p) => p.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
-    const keptRows = ROWS.map((r) => (r.id === 'm2' ? { ...r, kept: true } : r));
-    /* What *asks* starts is answered as it was; *lands* puts it in, and the reads that follow are told. */
-    const go = async (asks, lands, opts, now) => {
-      const p = load(opts);
-      const wait = deferred();
-      p.serve(ROWS, {}, wait);
-      const asked = asks(p);
-      p.serve(now || keptRows);
-      schedule(p);
-      await settle();
-      const n = p.reads.length;
-      wait.resolve();
-      const got = await asked;
-      const draw = (cards) => { const all = p.doc.querySelector('.watch-all'); all.replaceChildren(); cards.forEach((c) => all.appendChild(c)); };
-      await lands(p, got, draw);
-      await settle();
-      return { reads: p.reads.slice(n).map((u) => u.slice(u.indexOf('?'))), kept: p.row('id:m2') && keptNow(p, 'id:m2') };
-    };
-    const choose = (p) => p.source.sort.choose('size', '');
-    const set = (p, got, draw) => { draw(got.cards); got.placed(); };
-    const timers = [];
-    const fire = () => timers.splice(0).forEach((fn) => fn());
-    return {
-      sorted: await go(choose, set),
-      // One the filter no longer has is read by itself.
-      gone: await go(choose, set, {}, keptRows.filter((r) => r.id !== 'm2')),
-      page: await go((p) => p.source.fetchPage('c'), (_p, got, draw) => { draw(got.cards); got.placed(); fire(); }, { timers }),
-      opened: await go((p) => {
-        let ready = null;
-        p.ctx.MMWatch.expand.library = (_sort, _type, how) => { ready = how.ready; };
-        p.ctx.MMWatch.grid.shows = () => null; // the schedule changes before it opens
-        p.ctx.MMWatch.library.open('/watch?all=library', { leave() {}, arrive() {}, fail() {} });
-        return { read: () => ready };
-      }, async (p, got, draw) => {
-        await settle();
-        p.ctx.MMWatch.grid.shows = () => ({ sort: 'added', filter: '' });
-        draw(p.make({ sort: 'added', type: '', ready: got.read(), cards: () => [] }).cards);
-        fire();
-      }, { timers }),
-      // A title being read by itself then is read once more, and is not left busy.
-      alone: await (async () => {
-        const p = load();
-        const wait = deferred();
-        p.serve(ROWS, {}, wait);
-        ['busy', 'done'].forEach((phase) => p.doc.dispatchEvent(new p.ctx.CustomEvent('mm:watch-admin', { detail: { phase, action: 'keep', id: 'm2', showRk: '' } })));
-        p.serve(keptRows);
-        schedule(p);
-        await settle();
-        wait.resolve();
-        await settle();
-        return { reads: p.reads.map((u) => u.slice(u.indexOf('?'))), kept: keptNow(p, 'id:m2'), busy: look(p, 'id:m2').busy };
-      })(),
-      // Each walk of its own schedule, and no more.
-      twice: await (async () => {
-        const p = load();
-        const wait = deferred();
-        p.serve(ROWS, { fact: 'old' }, wait);
-        schedule(p);
-        p.serve(keptRows, { fact: 'new' });
-        schedule(p);
-        await settle();
-        wait.resolve();
-        await settle();
-        return { reads: p.reads.length, kept: keptNow(p, 'id:m2'), fact: p.bar.fact };
-      })(),
-    };
-  },
-
   // Two changes of one title, each read again after it; the first read lands last.
   async readsOutOfOrder() {
     const p = load();
@@ -1601,21 +1438,6 @@ const scenarios = {
       // Its card a screen or more out of sight in a big grid, with a mouse, which hides its buttons.
       far: await go((p) => { p.doc.mouse = true; p.row('id:m2').classList.add('is-far'); }),
     };
-  },
-
-  // What is scheduled changed somewhere else: every card that stands here follows, in place.
-  async scheduledChanged() {
-    const p = load();
-    more(p, 'id:m1').focus();
-    const card = p.row('id:m1');
-    p.serve(ROWS.map((r) => ({ ...r, sub: 'now ' + r.id })), { fact: 'fresh' });
-    p.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
-    await settle();
-    const q = load({ closed: true });
-    q.doc.dispatchEvent({ type: 'mm:watch-scheduled' });
-    await settle();
-    return { subs: p.rowKeys().map((k) => p.row(k).querySelector('.watch-card__sub').textContent), same: p.row('id:m1') === card,
-      focus: p.doc.activeElement === more(p, 'id:m1'), fact: p.bar.fact, closed: q.reads.length };
   },
 
   // A mark of one's own: the counts follow, the cards are left to what draws the mark.

@@ -145,6 +145,21 @@ def _add_library_sync_job(
     )
 
 
+def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], None]) -> None:
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    scheduler.add_job(
+        evict_fn,
+        trigger=IntervalTrigger(minutes=1),
+        id="eviction",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        # A pass that comes late is of no use: the next one is due within the minute.
+        misfire_grace_time=60,
+    )
+
+
 def _register_scan_jobs(
     scheduler: BackgroundScheduler,
     *,
@@ -167,6 +182,24 @@ def _register_scan_jobs(
     )
     if sync_fn and sync_interval_minutes > 0:
         _add_library_sync_job(scheduler, sync_fn, sync_interval_minutes)
+
+
+_SYNC_AHEAD_EVERY = timedelta(minutes=2)
+_synced_ahead_at: datetime | None = None
+
+
+def bring_library_sync_forward() -> bool:
+    """Run the next library sync now rather than at its turn, as at most one a couple of minutes:
+    a title back on disk shows in the library once it has run. False when none was brought forward."""
+    global _synced_ahead_at
+    now = datetime.now(UTC)
+    with _scheduler_lock:
+        job = _scheduler.get_job("library_sync") if _scheduler is not None else None
+        if job is None or (_synced_ahead_at and now - _synced_ahead_at < _SYNC_AHEAD_EVERY):
+            return False
+        job.modify(next_run_time=now)
+        _synced_ahead_at = now
+    return True
 
 
 def reschedule_scan_jobs(
@@ -341,6 +374,7 @@ def start_scheduler(
     sync_interval_minutes: int = 30,
     secret_key: str,
     ratings_fn: RatingsFn | None = None,
+    evict_fn: Callable[[], None] | None = None,
 ) -> BackgroundScheduler:
     """Start a background scheduler with weekly scan and optional library sync.
 
@@ -356,6 +390,7 @@ def start_scheduler(
             API keys; forwarded to trigger_pending_searches.
         ratings_fn: Optional job run every 10 minutes with a job DB connection and
             whether the scheduler has stopped; it fills the ratings cache.
+        evict_fn: Optional zero-argument callable run every minute: the evictor's pass.
 
     Returns:
         The running BackgroundScheduler instance.
@@ -392,6 +427,8 @@ def start_scheduler(
             sync_interval_minutes=sync_interval_minutes,
         )
         _register_maintenance_jobs(_scheduler, secret_key=secret_key, ratings_fn=ratings_fn)
+        if evict_fn is not None:
+            _add_eviction_job(_scheduler, evict_fn)
         _scheduler.start()
         return _scheduler
 

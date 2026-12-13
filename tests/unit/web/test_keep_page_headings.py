@@ -1,4 +1,4 @@
-"""The keep page's error and expired states head their message with an h1."""
+"""The keep page heads its message with an h1, a genuine link's with its title."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ class TestKeepPageHeadings:
         assert re.search(r"<title>\s*Link does not work", text)
         assert "This link has run out" not in text
 
-    def test_expired_link_without_a_poster_is_headed_by_its_title_and_says_expired(self, conn):
+    def test_a_link_without_a_poster_is_headed_by_its_title_and_keeps_nothing(self, conn):
         insert_media_item(conn, id="mi1", title="Test", plex_rating_key="", file_path="/f")
         execute_at = (datetime.now(UTC) - timedelta(days=1)).isoformat()
         action_id = insert_scheduled_action(
@@ -51,8 +51,8 @@ class TestKeepPageHeadings:
         text = self._client(conn).get(f"/keep/{token}").text
 
         assert re.search(r"<h1[^>]*>\s*Test\s*</h1>", text)
-        assert "This link has run out." in text and "<img" not in text
-        assert re.search(r"<title>\s*Expired", text)
+        assert "This link no longer keeps anything" in text and "<img" not in text
+        assert re.search(r"<title>\s*Keep · Test", text)
 
     def test_error_state_has_an_h1(self, conn):
         resp = self._client(conn).post(
@@ -63,7 +63,7 @@ class TestKeepPageHeadings:
 
         assert re.search(r"<h1[^>]*>\s*This link does not work any more\s*</h1>", resp.text)
 
-    def test_expired_state_with_an_item_keeps_a_single_h1(self, conn):
+    def test_a_page_with_its_title_has_a_single_h1(self, conn):
         insert_media_item(conn, id="mi1", title="Test", plex_rating_key="rk1", file_path="/f")
         execute_at = (datetime.now(UTC) - timedelta(days=1)).isoformat()
         action_id = insert_scheduled_action(
@@ -74,7 +74,7 @@ class TestKeepPageHeadings:
         resp = self._client(conn).get(f"/keep/{token}")
 
         assert resp.text.count("<h1") == 1
-        assert "This link has run out." in resp.text
+        assert "This link no longer keeps anything" in resp.text
 
 
 class TestKeepPageMessages:
@@ -87,7 +87,7 @@ class TestKeepPageMessages:
         assert "It may have run out, or part of it may be missing." in text
         assert "The time this was kept for" not in text
 
-    def test_really_expired_row_keeps_the_protection_window_sentence(self, conn):
+    def test_a_genuine_link_says_nothing_leaves_on_a_date_any_more(self, conn):
         insert_media_item(conn, id="mi1", title="Test", plex_rating_key="rk1", file_path="/f")
         execute_at = (datetime.now(UTC) - timedelta(days=1)).isoformat()
         action_id = insert_scheduled_action(
@@ -97,7 +97,8 @@ class TestKeepPageMessages:
 
         text = self._client(conn).get(f"/keep/{token}").text
 
-        assert "The time this was kept for is over." in text
+        assert "Nothing is deleted on a date any more" in text
+        assert "anyone can download it again" in text
 
     def _active_page(self, conn, **item):
         insert_media_item(conn, id="mi1", title="Test", file_path="/f", **item)

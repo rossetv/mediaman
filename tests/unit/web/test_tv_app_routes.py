@@ -616,21 +616,22 @@ def test_a_library_title_without_a_tmdb_backdrop_gets_plexs(tv, home, library):
 # ── keep ──
 
 
-def test_a_keep_from_the_tv_is_the_chosen_persons_and_is_logged(tv, home, library, conn):
+def test_a_viewer_chosen_on_the_tv_is_told_only_an_admin_keeps(tv, home, library, conn):
     insert_scheduled_action(
         conn, media_item_id="101", execute_at=(now_utc() + timedelta(days=3)).isoformat()
     )
     conn.commit()
-    resp = tv.post("app/keep", {"media_item_id": "101", "days": 7})
-    assert resp.status_code == 200, resp.text
-    # A viewer is told the keep was made, not what an admin is told of it.
-    assert "keep" not in resp.json()
-    (detail,) = conn.execute(
-        "SELECT detail FROM audit_log WHERE action = 'sec:tv.app.keep' AND actor = 'amy'"
-    ).fetchone()
-    assert "Glasshouse" in detail
-    assert tv.post("app/unkeep", {"media_item_id": "101"}).status_code == 200
-    assert _err(tv.post("app/unkeep", {"media_item_id": "101"})) == (409, "too_late")
+
+    for path, body in (
+        ("app/keep", {"media_item_id": "101", "days": 7}),
+        ("app/unkeep", {"media_item_id": "101"}),
+    ):
+        resp = tv.post(path, body)
+        assert resp.status_code == 403, resp.text
+        assert "admin" in resp.json()["message"]
+    (action,) = conn.execute("SELECT action FROM scheduled_actions").fetchone()
+    assert action == "scheduled_deletion"
+    assert not conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:tv.app.keep'").fetchone()
 
 
 @pytest.mark.parametrize(

@@ -418,6 +418,10 @@ def test_the_page_is_marked_while_a_view_with_a_saving_foot_shows_and_not_after(
     assert _run("formFoot") == {"hub": False, "form": True, "back": False, "closed": False}
 
 
+def test_the_page_is_marked_while_the_pane_is_open_and_only_then() -> None:
+    assert _run("openMark") == {"before": False, "shown": True, "closed": False}
+
+
 def test_the_page_is_not_marked_while_another_group_loads_or_after_it_fails() -> None:
     assert _run("formFootWait") == {
         "form": True,

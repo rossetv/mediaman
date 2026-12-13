@@ -1,54 +1,25 @@
-"""Newsletter subject line size formatting."""
+"""The subject names what is new."""
 
 from __future__ import annotations
 
 from mediaman.services.mail.newsletter.render import _build_subject
 
 
-def _items(*sizes: int) -> list:
-    return [{"file_size_bytes": n} for n in sizes]
+def _new(*titles: str) -> list:
+    return [{"title": t} for t in titles]
 
 
-def test_zero_bytes_leaves_the_size_out():
-    subject = _build_subject(_items(0), dry_run=False)
-    assert "reclaim" not in subject
-    assert " B" not in subject
-    assert subject == "Mediaman Weekly Report — 1 item scheduled"
+def test_one_new_title_is_named():
+    assert _build_subject(_new("Glasswater"), 0, trial=False) == "New this week: Glasswater"
 
 
-def test_below_one_mb_reads_in_kb():
-    assert "500 KB to reclaim" in _build_subject(_items(512000), dry_run=False)
+def test_more_new_titles_are_counted_after_the_first():
+    assert _build_subject(_new("A", "B", "C"), 3, trial=False) == "New this week: A and 5 more"
 
 
-def test_tiny_size_is_at_least_one_kb():
-    assert "1 KB to reclaim" in _build_subject(_items(10), dry_run=False)
+def test_a_week_with_nothing_new_has_a_plain_subject():
+    assert _build_subject([], 0, trial=False) == "This week on mediaman"
 
 
-def test_one_mb_and_above_keeps_mb_format():
-    assert "1 MB to reclaim" in _build_subject(_items(1 << 20), dry_run=False)
-
-
-def test_1023_bytes_reads_as_one_kb():
-    assert "1 KB to reclaim" in _build_subject(_items(1023), dry_run=False)
-
-
-def test_size_that_rounds_to_1024_kb_reads_as_one_mb():
-    subject = _build_subject(_items((1 << 20) - 1), dry_run=False)
-    assert "1 MB to reclaim" in subject
-    assert "1024" not in subject
-
-
-def test_size_that_rounds_to_1024_mb_reads_as_one_gb():
-    subject = _build_subject(_items((1 << 30) - 1), dry_run=False)
-    assert "1.0 GB to reclaim" in subject
-    assert "1024" not in subject
-
-
-def test_gb_value_keeps_one_decimal():
-    assert "2.5 GB to reclaim" in _build_subject(_items(int(2.5 * (1 << 30))), dry_run=False)
-
-
-def test_size_that_rounds_to_1024_gb_reads_as_one_tb():
-    subject = _build_subject(_items((1 << 40) - 1), dry_run=False)
-    assert "1.0 TB to reclaim" in subject
-    assert "1024" not in subject
+def test_a_trial_run_is_marked_in_the_subject():
+    assert _build_subject(_new("A"), 0, trial=True) == "[Trial run] New this week: A"

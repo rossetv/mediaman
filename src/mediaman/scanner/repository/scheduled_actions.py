@@ -18,7 +18,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,10 +32,8 @@ from mediaman.db import is_scan_running
 from mediaman.scanner.repository._protection import (
     cleanup_expired_show_snoozes,
     cleanup_expired_snoozes,
-    fetch_already_scheduled_media_ids,
     fetch_kept_show_keys,
     fetch_protected_media_ids,
-    has_expired_snooze,
     is_already_scheduled,
     is_protected,
     is_show_kept,
@@ -61,6 +59,7 @@ __all__ = [
     "audit_lost_removals",
     "await_rescan",
     "book_deletion",
+    "book_finished_deletions",
     "book_removed_files",
     "book_removed_files_where",
     "claim_due_deletion",
@@ -73,9 +72,10 @@ __all__ = [
     "delete_actions_for_media_items",
     "delete_scheduled_action",
     "delete_show_scheduled_deletions",
-    "fetch_already_scheduled_media_ids",
+    "drop_unstarted_eviction",
     "fetch_deletion",
     "fetch_due_deletions_under",
+    "fetch_eviction_ids",
     "fetch_gone_library_ids",
     "fetch_kept_show_keys",
     "fetch_media_held_outside_pass",
@@ -88,8 +88,8 @@ __all__ = [
     "fetch_tracked_paths_in_folders",
     "fetch_unbooked_media_ids",
     "finish_unmonitor",
+    "forget_finished_evictions",
     "forget_unremoved_files",
-    "has_expired_snooze",
     "has_pending_unmonitors",
     "is_already_scheduled",
     "is_claimed_deletion",
@@ -104,6 +104,7 @@ __all__ = [
     "record_removed_files",
     "restore_keeps",
     "save_pruned_keeps",
+    "schedule_eviction",
     "take_pruned_keeps",
     "tracked_paths",
     "was_audited_since",
@@ -684,10 +685,12 @@ def audit_lost_removals(
 ) -> None:
     """Run audit_lost_removal for each row the fixed condition *where* drops.
 
-    One being removed is left out while a scan runs: its pass tells what it
-    took. With none running, the pass that began the removal died.
+    One being removed is left out while a scan runs or an eviction pass holds the lock: its
+    pass tells what it took. With none running, the pass that began the removal died.
     """
-    claimed = "0" if is_scan_running(conn) else "1"
+    from mediaman.services.eviction.run import PASS_LOCK
+
+    claimed = "0" if is_scan_running(conn) or PASS_LOCK.locked() else "1"
     # rationale: the interpolated fragments are fixed strings; every value is bound
     rows = conn.execute(  # nosec B608
         f"SELECT {_DELETION_COLUMNS} FROM scheduled_actions sa "
@@ -704,12 +707,94 @@ def delete_scheduled_action(conn: sqlite3.Connection, action_id: int) -> None:
     conn.execute("DELETE FROM scheduled_actions WHERE id = ?", (action_id,))
 
 
+# eviction_meta key of a deletion row lined up by the evictor; its value names what the room is for.
+_EVICTION_KEY = "evicting:"
+
+
+def schedule_eviction(
+    conn: sqlite3.Connection, media_item_id: str, detail: str, now_iso: str
+) -> int:
+    """Line up the title's removal as an eviction due now; return its row's id.
+
+    An active deletion of the title, such as one an earlier eviction left part done,
+    is taken rather than a second one added beside it. Its removal is booked as
+    ``evicted`` with *detail*, what the room is for. Does not commit.
+    """
+    found = conn.execute(
+        "SELECT id FROM scheduled_actions WHERE media_item_id = ? AND action = ? "
+        "AND token_used = 0 AND (delete_status IS NULL OR delete_status = 'pending')",
+        (media_item_id, DELETION_ACTION),
+    ).fetchone()
+    if found is None:
+        cursor = conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at) "
+            "VALUES (?, ?, ?, ?)",
+            (media_item_id, DELETION_ACTION, now_iso, now_iso),
+        )
+        action_id = int(cursor.lastrowid or 0)
+    else:
+        action_id = int(found["id"])
+        conn.execute(
+            "UPDATE scheduled_actions SET execute_at = ? "
+            "WHERE id = ? AND (execute_at IS NULL OR execute_at > ?)",
+            (now_iso, action_id, now_iso),
+        )
+    conn.execute(
+        "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+        (f"{_EVICTION_KEY}{action_id}", detail),
+    )
+    return action_id
+
+
+def drop_unstarted_eviction(conn: sqlite3.Connection, action_id: int) -> None:
+    """Drop the eviction row if its removal took nothing and left it pending.
+
+    One that removed part of the title's files stays, so the next eviction of the
+    title finishes it. Does not commit.
+    """
+    conn.execute(
+        "DELETE FROM scheduled_actions WHERE id = ? AND action = ? "
+        "AND delete_status = 'pending' AND removed_files IS NULL",
+        (action_id, DELETION_ACTION),
+    )
+
+
+def fetch_eviction_ids(conn: sqlite3.Connection) -> list[int]:
+    """Return the ids of the deletion rows the evictor lined up that are still there."""
+    rows = conn.execute(
+        "SELECT sa.id FROM scheduled_actions sa JOIN eviction_meta m ON m.key = ? || sa.id "
+        "WHERE sa.action = ?",
+        (_EVICTION_KEY, DELETION_ACTION),
+    ).fetchall()
+    return [int(row["id"]) for row in rows]
+
+
+def forget_finished_evictions(conn: sqlite3.Connection) -> None:
+    """Drop what the evictor noted of deletion rows that are gone. Does not commit."""
+    conn.execute(
+        "DELETE FROM eviction_meta WHERE key LIKE ? AND CAST(substr(key, ?) AS INTEGER) "
+        "NOT IN (SELECT id FROM scheduled_actions)",
+        (f"{_EVICTION_KEY}%", len(_EVICTION_KEY) + 1),
+    )
+
+
+def _evicted_for(conn: sqlite3.Connection, action_id: int) -> str | None:
+    row = conn.execute(
+        "SELECT value FROM eviction_meta WHERE key = ?", (f"{_EVICTION_KEY}{action_id}",)
+    ).fetchone()
+    return None if row is None else str(row["value"])
+
+
 def _audit_removal(
     conn: sqlite3.Connection, row: DeletionRow, label: str, space_bytes: int | None
 ) -> int:
-    rk = row.plex_rating_key
-    detail = f"{label}: {row.title}" + (f" [rk:{rk}]" if rk else "")
-    audit_id = log_audit(conn, row.media_item_id, "deleted", detail, space_bytes=space_bytes)
+    evicted_for = _evicted_for(conn, row.id)
+    if evicted_for is not None:
+        action, detail = "evicted", evicted_for
+    else:
+        rk = row.plex_rating_key
+        action, detail = "deleted", f"{label}: {row.title}" + (f" [rk:{rk}]" if rk else "")
+    audit_id = log_audit(conn, row.media_item_id, action, detail, space_bytes=space_bytes)
     record_deleted_media(
         conn,
         audit_id,
@@ -731,6 +816,8 @@ def book_deletion(
     unmonitor: bool = False,
 ) -> None:
     """Write the ``deleted`` audit entry with its identity row and drop the action row.
+
+    A row the evictor lined up is booked ``evicted`` instead, with what the room was for.
 
     With *unmonitor*, also leave a mark that Radarr/Sonarr is still to be told,
     which outlives the process. Does not commit: the caller's commit covers
@@ -1071,6 +1158,7 @@ def clear_pending_deletions(
     *,
     audit_actor: str | None = None,
     audit_ip: str = "",
+    then: Callable[[sqlite3.Connection, ClearedDeletions], None] | None = None,
 ) -> ClearedDeletions:
     """Delete every pending ``scheduled_deletion`` row in one transaction.
 
@@ -1094,6 +1182,9 @@ def clear_pending_deletions(
     commits without the other). The waiting count is read by
     count_pending_deletions so the count is independently
     callable.
+
+    *then*, when given, is called with what was found inside that same transaction, so what
+    it writes commits with the delete or not at all.
     """
     with conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1129,4 +1220,27 @@ def clear_pending_deletions(
                 ip=audit_ip,
                 detail={"count": cleared, "already_deleting": already_deleting},
             )
+        if then is not None:
+            then(conn, ClearedDeletions(cleared, already_deleting))
     return ClearedDeletions(cleared, already_deleting)
+
+
+def book_finished_deletions(conn: sqlite3.Connection) -> int:
+    """Book every unclaimed deletion that has removed all its files; return how many.
+
+    Each is booked as an ordinary deletion and left for Radarr/Sonarr to be told. One
+    the removal is running now is left to it, or to recovery.
+    """
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        finished = [
+            row
+            for row, claimed in _fetch_unbooked(conn)
+            if row.action == DELETION_ACTION and not claimed and is_fully_removed(row)
+        ]
+        for row in finished:
+            audit_lost_removal(conn, row, booked=True)
+            book_deletion(
+                conn, row, "Deleted (recovered)", row.removed_bytes or None, unmonitor=True
+            )
+    return len(finished)

@@ -15,7 +15,6 @@ from mediaman.web.routes.library_api import delete, redownload
 from mediaman.web.routes.recommended import api as recommended
 from mediaman.web.routes.search import detail
 from mediaman.web.routes.search import download as search_download
-from mediaman.web.routes.watch import browse_api
 
 _WAIT = "That’s a lot at once. Wait a minute, then try again."
 
@@ -68,8 +67,6 @@ _FILM = {"media_type": "movie", "tmdb_id": 1, "title": "Salt"}
             "/api/media/m1/keep",
             {"data": {"duration": "7 days"}},
         ),
-        (browse_api, "_KEEP_LIMITER", "actor", "POST", "/api/watch/keep", {"json": {}}),
-        (browse_api, "_KEEP_LIMITER", "actor", "POST", "/api/watch/unkeep", {"json": {}}),
         (
             search_download,
             "_DOWNLOAD_ADMIN_LIMITER",

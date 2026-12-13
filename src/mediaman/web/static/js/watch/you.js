@@ -564,6 +564,7 @@
     void panel.offsetWidth;
     root.classList.add('is-open');
     letPageGo = window.MM.dom.holdPage();
+    document.documentElement.classList.add('has-you');
     navSheet();
     window.MM.inertPage.hold(root, function () {
       return ['watch-browse', 'watch-results', 'watch-all'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
@@ -611,7 +612,7 @@
     var was = path;
     path = null;
     root.classList.remove('is-open', 'is-loading');
-    document.documentElement.classList.remove('has-you-form');
+    document.documentElement.classList.remove('has-you', 'has-you-form');
     navSheet();
     window.MM.inertPage.release(root);
     if (letPageGo) letPageGo();

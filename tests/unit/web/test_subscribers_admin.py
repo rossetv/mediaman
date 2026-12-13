@@ -12,13 +12,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.time import now_utc
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
 from mediaman.services.mail.newsletter import SendResult
 from mediaman.web.auth.password_hash import create_user
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_subscriber
+from tests.helpers.factories import insert_media_item, insert_subscriber
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
 # fixtures rather than adopting the shared ``app_factory`` / ``authed_client``
@@ -334,8 +335,9 @@ class TestSendNewsletterOutcome:
             )
         conn.commit()
         if with_content:
-            insert_media_item(conn, id="mi1", title="Movie", plex_rating_key="rk1")
-            insert_scheduled_action(conn, media_item_id="mi1", token="tok1")
+            insert_media_item(
+                conn, id="mi1", title="Movie", plex_rating_key="rk1", added_at=now_utc()
+            )
 
     @staticmethod
     def _send(client, recipients, mailgun=None):

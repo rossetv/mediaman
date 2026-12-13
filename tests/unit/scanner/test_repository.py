@@ -2,8 +2,8 @@
 
 Covers: upsert_media_item, update_last_watched, count_items_in_libraries,
 fetch_ids_in_libraries, delete_media_items, is_protected, is_already_scheduled,
-has_expired_snooze, is_show_kept, cleanup_expired_show_snoozes,
-read_delete_allowed_roots_setting, cleanup_expired_snoozes, schedule_deletion.
+is_show_kept, cleanup_expired_show_snoozes,
+read_delete_allowed_roots_setting, cleanup_expired_snoozes.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import pytest
 
 from mediaman.db import init_db
 from mediaman.scanner import repository
-from mediaman.scanner.phases.upsert import schedule_deletion
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
 
 
@@ -418,22 +417,6 @@ class TestIsAlreadyScheduled:
         assert repository.is_already_scheduled(conn, "m1") is False
 
 
-class TestHasExpiredSnooze:
-    def test_consumed_snooze_returns_true(self, conn):
-        _insert_item(conn)
-        _insert_action(conn, action="snoozed", token="sn", token_used=1)
-        assert repository.has_expired_snooze(conn, "m1") is True
-
-    def test_active_snooze_returns_false(self, conn):
-        _insert_item(conn)
-        _insert_action(conn, action="snoozed", token="sn", token_used=0)
-        assert repository.has_expired_snooze(conn, "m1") is False
-
-    def test_no_snooze_returns_false(self, conn):
-        _insert_item(conn)
-        assert repository.has_expired_snooze(conn, "m1") is False
-
-
 class TestIsShowKept:
     def test_none_rating_key_returns_false(self, conn):
         assert repository.is_show_kept(conn, None) is False
@@ -628,13 +611,8 @@ class TestCleanupExpiredSnoozes:
         )
 
     def test_expired_consumed_snooze_still_marks_reentry_on_next_scan(self, conn):
-        """The cleanup sweep must NOT delete an expired *consumed*
-        (``token_used = 1``) snooze. That row is the sole re-entry signal
-        read by ``has_expired_snooze``; deleting it would silently make
-        re-entry detection never fire for any item whose snooze lapsed
-        more than one deletion-pass ago. An unconsumed expired snooze is
-        still swept.
-        """
+        """The cleanup sweep keeps an expired *consumed* (``token_used = 1``)
+        snooze and sweeps an unconsumed one."""
         _insert_item(conn)
         past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
         # The consumed keep-token row that records "the user once snoozed this".
@@ -654,8 +632,6 @@ class TestCleanupExpiredSnoozes:
             conn.execute("SELECT id FROM scheduled_actions WHERE token='sn-unused'").fetchone()
             is None
         )
-        # The re-entry signal still fires on the next scan.
-        assert repository.has_expired_snooze(conn, "m1") is True
 
 
 class TestCleanupExpiredShowSnoozes:
@@ -721,60 +697,6 @@ class TestUpdateLastWatchedMonotonic:
         repository.update_last_watched(conn, "m1", [{"viewed_at": recent}])
         row = conn.execute("SELECT last_watched_at FROM media_items WHERE id='m1'").fetchone()
         assert "2024-06-01" in row["last_watched_at"]
-
-
-class TestScheduleDeletionRace:
-    def test_returns_scheduled_on_success(self, conn):
-        _insert_item(conn)
-        result = schedule_deletion(
-            conn,
-            media_id="m1",
-            is_reentry=False,
-            grace_days=14,
-            secret_key="0123456789abcdef" * 4,
-        )
-        assert result == "scheduled"
-        assert (
-            conn.execute(
-                "SELECT id FROM scheduled_actions "
-                "WHERE media_item_id='m1' AND action='scheduled_deletion'"
-            ).fetchone()
-            is not None
-        )
-
-    def test_returns_skipped_on_concurrent_active_deletion(self, conn):
-        """A second concurrent run lining up the same item must not raise.
-
-        The migration-25 partial unique index enforces "one active
-        pending deletion per item" — a sibling worker that lost the race
-        should observe the existing row and skip cleanly, not bubble
-        IntegrityError up to the caller.
-        """
-        _insert_item(conn)
-        first = schedule_deletion(
-            conn,
-            media_id="m1",
-            is_reentry=False,
-            grace_days=14,
-            secret_key="0123456789abcdef" * 4,
-        )
-        assert first == "scheduled"
-        # Second call hits the partial unique index — must report skipped.
-        second = schedule_deletion(
-            conn,
-            media_id="m1",
-            is_reentry=False,
-            grace_days=14,
-            secret_key="0123456789abcdef" * 4,
-        )
-        assert second == "skipped"
-        # Only one active row remains.
-        rows = conn.execute(
-            "SELECT id FROM scheduled_actions "
-            "WHERE media_item_id='m1' AND action='scheduled_deletion' "
-            "AND token_used=0 AND (delete_status IS NULL OR delete_status='pending')"
-        ).fetchall()
-        assert len(rows) == 1
 
 
 class TestDeleteMediaItemsAtomic:
@@ -871,10 +793,8 @@ class TestCountPendingDeletions:
 
 
 class TestBatchedGuardSetParity:
-    """The batched ``fetch_protected_media_ids`` /
-    ``fetch_already_scheduled_media_ids`` set builders must return EXACTLY
-    the ids for which the per-item ``is_protected`` / ``is_already_scheduled``
-    predicates return True — the protection decision must be identical
+    """The batched ``fetch_protected_media_ids`` set builder must return EXACTLY
+    the ids for which the per-item ``is_protected`` predicate returns True — the protection decision must be identical
     before and after the N+1 fix.
     """
 
@@ -908,27 +828,10 @@ class TestBatchedGuardSetParity:
         # Sanity: exactly protected_forever + active snooze.
         assert batched == {"prot", "snoozed"}
 
-    def test_already_scheduled_set_matches_per_item(self, conn):
-        media_ids = self._seed_mixed_population(conn)
-        batched = repository.fetch_already_scheduled_media_ids(conn, media_ids)
-        per_item = {mid for mid in media_ids if repository.is_already_scheduled(conn, mid)}
-        assert batched == per_item
-        assert batched == {"sched"}
-
-    def test_used_token_scheduled_deletion_not_in_set(self, conn):
-        """A consumed ``scheduled_deletion`` token must be excluded — matches
-        ``is_already_scheduled``'s ``token_used = 0`` predicate."""
-        _insert_item(conn, media_id="used")
-        _insert_action(conn, media_id="used", action="scheduled_deletion", token="ut", token_used=1)
-        batched = repository.fetch_already_scheduled_media_ids(conn, ["used"])
-        assert batched == set()
-        assert repository.is_already_scheduled(conn, "used") is False
-
     def test_empty_media_ids_returns_empty_sets(self, conn):
         assert (
             repository.fetch_protected_media_ids(conn, [], datetime.now(UTC).isoformat()) == set()
         )
-        assert repository.fetch_already_scheduled_media_ids(conn, []) == set()
 
     def test_chunking_above_500_preserves_membership(self, conn):
         """The 500-id chunk loop must not drop or duplicate ids — seed 600

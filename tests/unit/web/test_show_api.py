@@ -213,7 +213,7 @@ class TestShowRemoveAPI:
 
 
 class TestWhatTheSeasonsReplySaysOfEach:
-    def test_each_season_says_how_it_is_kept_and_when_it_leaves(self, authed_client, app):
+    def test_each_season_says_how_it_is_kept_and_none_leaves(self, authed_client, app):
         conn = app.state.db
         insert_settings(conn, plex_libraries='["2"]')
         for number in (1, 2, 3, 4):
@@ -243,9 +243,8 @@ class TestWhatTheSeasonsReplySaysOfEach:
         assert (first["keep"]["days"], first["keep"]["label"]) == (None, "Kept forever")
         assert second["keep"]["execute_at"] == in_days(20)
         assert (second["keep"]["days"], second["keep"]["label"]) == (20, "Kept for 20 more days")
-        assert third["leaving"] == {"execute_at": in_days(5), "days": 5}
         assert (third["keep"], fourth["keep"]) == (None, None)
-        assert (first["leaving"], second["leaving"], fourth["leaving"]) == (None, None, None)
+        assert [s["leaving"] for s in body["seasons"]] == [None] * 4
 
     def test_the_days_of_a_show_keep_never_say_less_than_it_lasts(self, authed_client, app):
         conn = app.state.db

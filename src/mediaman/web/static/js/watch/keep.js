@@ -1,5 +1,5 @@
-/* Watch: the Keep menu, Keep and Undo, and the motion of a kept card leaving
- * its row. Needs watch/core.js.
+/* Watch: the menus that open under a button, an admin's Keep and Undo, and the
+ * motion of a card or a row leaving the page. Needs watch/core.js.
  */
 (function () {
   'use strict';
@@ -14,9 +14,7 @@
   var clearArea = core.clearArea;
   var focusSoftly = core.focusSoftly;
 
-  var KEEP_URL = '/api/watch/keep';
   var FOREVER = 'forever';
-  var UNKEEP_URL = '/api/watch/unkeep';
   var EXIT_FALLBACK_MS = 400; // past the slowest motion token, for a transition that never runs
 
   /* How a card leaves its row (sideways) or a row leaves the page
@@ -136,12 +134,6 @@
       if (spot.after[i].parentNode === spot.parent) next = spot.after[i];
     }
     spot.parent.insertBefore(spot.node, next);
-  }
-
-  function takeOut(node) {
-    var spot = spotOf(node);
-    node.remove();
-    return spot;
   }
 
   function noop() {}
@@ -348,91 +340,6 @@
     });
   }
 
-  /* The seasons a show's card says are leaving, soonest first. */
-  function leavingSeasons(card) {
-    return JSON.parse(card.getAttribute('data-leaving-seasons') || '[]');
-  }
-
-  var seasonStates = new WeakMap(); // of a show's card: the seasons that leave no more, and the badges it has had
-
-  function seasonState(card) {
-    var state = seasonStates.get(card);
-    if (state) return state;
-    var own = card.getAttribute('data-leaving-id');
-    var badge = card.querySelector('.watch-badge--leaving');
-    state = { gone: {}, badges: {}, host: badge && badge.parentNode, before: badge && badge.nextSibling };
-    if (badge) state.badges[own] = badge;
-    // A copy of a card: what comes before its badge's season was kept on that one.
-    leavingSeasons(card).some(function (s) {
-      if (badge && s.id === own) return true;
-      state.gone[s.id] = true;
-      return false;
-    });
-    seasonStates.set(card, state);
-    return state;
-  }
-
-  var fades = new WeakMap(); // of a badge on its way out
-
-  function stopFade(badge) {
-    var out = fades.get(badge);
-    fades.delete(badge);
-    badge.removeAttribute('data-going');
-    if (out) out.cancel();
-  }
-
-  /* Take a badge off in a fade, over the one that takes its place. */
-  function fadeAway(badge) {
-    if (reduceMotion() || !badge.animate) { badge.remove(); return; }
-    badge.setAttribute('data-going', '');
-    var out = badge.animate([{ opacity: 1 }, { opacity: 0 }], { duration: tokenMs('--dur', 200), easing: token('--ease-out', 'ease-out'), fill: 'forwards' });
-    fades.set(badge, out);
-    out.onfinish = function () {
-      if (fades.get(badge) !== out) return;
-      stopFade(badge);
-      badge.remove();
-    };
-  }
-
-  /* Have the badge of a show's card be of the first season that still leaves. Says whether it changed. */
-  function saySeason(card, state) {
-    var next = leavingSeasons(card).filter(function (s) { return !state.gone[s.id]; })[0];
-    var badge = card.querySelector('.watch-badge--leaving:not([data-going])');
-    var search = window.MMWatch.search;
-    var node = next && (state.badges[next.id] ||
-      (search && search.leavingBadge({ leaving_days: next.days, leaving_season: next.season })));
-    if (node && node === badge && card.getAttribute('data-leaving-id') === next.id) return false;
-    card.setAttribute('data-leaving-id', next ? next.id : '');
-    if (badge && badge !== node) fadeAway(badge);
-    if (!node) return !!badge;
-    state.badges[next.id] = node;
-    var host = state.host || card.querySelector('.watch-card__poster');
-    if (host) host.insertBefore(node, state.before && state.before.parentNode === host ? state.before : null);
-    stopFade(node);
-    if (!reduceMotion()) core.fadeIn(node);
-    return true;
-  }
-
-  function seasonGone(card, id, gone) {
-    var state = seasonState(card);
-    if (gone) state.gone[id] = true; else delete state.gone[id];
-    return saySeason(card, state);
-  }
-
-  /* Bring the badge of a show's card into line with the ids that are leaving. */
-  function seasonsLeaving(card, ids) {
-    var state = seasonState(card);
-    state.gone = {};
-    leavingSeasons(card).forEach(function (s) { if (!ids[s.id]) state.gone[s.id] = true; });
-    saySeason(card, state);
-  }
-
-  function cardsFor(id) {
-    return toArray(document.querySelectorAll('.watch-card[data-keep-id], .watch-card[data-leaving-id]')).filter(function (c) {
-      return (c.getAttribute('data-keep-id') === id || leavingSeasons(c).some(function (s) { return s.id === id; })) && !c.classList.contains('is-kept');
-    });
-  }
-
   /* One Keep or Undo at a time per title, whichever button it came from. The
      buttons stay focusable (aria-disabled, not disabled) so focus never drops. */
   function setBusy(id, on) {
@@ -471,7 +378,7 @@
     return other('nextElementSibling') || other('previousElementSibling') || core.spareFocus();
   }
 
-  /* A kept Leaving soon card waits on the cancel of its own collapse. The one
+  /* A card taken out of its row waits on the cancel of its own collapse. The one
      that emptied its row stays in it (holdsRow), and the row waits on its
      spot and the cancel of its collapse, until an Undo brings it back. */
   var keptCards = new WeakMap();
@@ -558,18 +465,9 @@
     };
   }
 
-  /* Put a kept card back, and scroll its row to it if it is out of sight there. */
-  function backInRow(row, card, undo) {
-    var marks = window.MMWatch.marks;
-    if (!marks || !row.classList.contains('watch-row')) return undo(); // not in a grid
-    var back = null;
-    marks.showInRow(row, card, function () { back = undo(); });
-    return back;
-  }
-
   function span(days) { return days === FOREVER ? FOREVER : 'for ' + days + ' days'; }
 
-  /* The storage panel, which lists what is scheduled:
+  /* The storage panel, which lists what can be kept:
      kept(id, trigger) takes a title off its list, as { undo, focus } or null;
      started() and settled(saved) go round each request. */
   var panel = null;
@@ -586,37 +484,6 @@
       undos.push(listed.undo);
       focus = listed.focus;
     }
-
-    // The card the Keep was pressed in comes first, so focus stays there; an open
-    // grid's, the rows hidden behind it, last, so an Undo has it back before the row's.
-    var own = trigger && trigger.closest('.watch-card');
-    function rank(card) { return card.closest('.watch-grid') ? 1 : card === own ? -1 : 0; }
-    cardsFor(id).sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (card) {
-      var shown = card.getClientRects().length > 0;
-      var row = card.closest('[data-watch-leaving-row]');
-      if (row) {
-        var taken = keepFromRow(card, row, shown, '[data-watch-keep]');
-        undos.push(function () { return backInRow(row, card, taken.undo); });
-        if (!focus && shown) focus = taken.focus;
-        return;
-      }
-      if (card.hasAttribute('data-leaving-id')) {
-        if (seasonGone(card, id, true) && !focus && shown) focus = card.querySelector('.watch-card__link');
-        undos.push(function () { seasonGone(card, id, false); return null; });
-        return;
-      }
-      // Anywhere else the card stays, without its leaving badge or Keep.
-      var spots = toArray(card.querySelectorAll('.watch-badge--leaving, [data-watch-keep]')).map(takeOut);
-      if (!focus && shown && spots.length) focus = card.querySelector('.watch-card__link');
-      undos.push(function () {
-        var back = null;
-        spots.forEach(function (s) {
-          putBack(s);
-          if (s.node.hasAttribute('data-watch-keep')) back = s.node;
-        });
-        return back;
-      });
-    });
 
     return {
       focus: focus,
@@ -642,18 +509,14 @@
     return label ? label.replace(/^Keep /, '') : '';
   }
 
-  /* Watch's own Keep, forever too, can be undone. A title whose day has come
-     (data-keep-late) goes by the admins' route, which has no Undo. */
-  function canUndo(trigger) {
-    return !trigger.hasAttribute('data-keep-late');
-  }
+  /* An admin's keep of a title that had none; its Undo removes the keep it made. */
+  function keepPath(id, what) { return '/api/media/' + encodeURIComponent(id) + '/' + what; }
 
-  function send(id, days, undoable) {
-    if (undoable) return MM.api.post(KEEP_URL, { media_item_id: id, days: days });
+  function send(id, days) {
     var form = { duration: days === FOREVER ? FOREVER : days + ' days' };
     // A Keep shows on a title with no keep; one made meanwhile must not be shortened.
     if (days !== FOREVER) form.read_action = 'none';
-    return MM.api.postForm('/api/media/' + encodeURIComponent(id) + '/keep', form);
+    return MM.api.postForm(keepPath(id, 'keep'), form);
   }
 
   /* The toast of each title's last Keep or Undo, taken away as a later change starts:
@@ -699,10 +562,9 @@
     var id = trigger.getAttribute('data-watch-keep');
     if (busy[id]) return;
     var name = titleOf(trigger);
-    var undoable = canUndo(trigger);
     var dialog = trigger.closest('.space__panel, #ttl');
     started(id);
-    send(id, days, undoable).then(function (data) {
+    send(id, days).then(function (data) {
       var moveFocus = focusLost(trigger);
       var done = applyKept(id, days, trigger);
       if (moveFocus && done.focus) moveTo(done.focus);
@@ -712,7 +574,7 @@
         tell(id, 'Kept ' + (name || 'this') + ' ' + span(days) + '.', {
           variant: 'success',
           dialog: dialog,
-          action: undoable && !(data && data.undo === false) ? { label: 'Undo', onClick: function () { undoKeep(id, days, done, name); } } : null
+          action: data && data.keep ? { label: 'Undo', onClick: function () { undoKeep(id, days, done, name, data.keep); } } : null
         });
       }
       settled(id, true);
@@ -724,10 +586,10 @@
 
   /* Undo puts the title back at once and asks the server after; if the
      server says no, the Keep stands and is taken off the page again. */
-  function undoKeep(id, days, done, name) {
+  function undoKeep(id, days, done, name, made) {
     // The toast is gone already, so an Undo pressed mid-way waits its turn.
     if (busy[id]) {
-      afterBusy[id] = function () { undoKeep(id, days, done, name); };
+      afterBusy[id] = function () { undoKeep(id, days, done, name, made); };
       return;
     }
     var back = done.undo();
@@ -737,7 +599,7 @@
                  (active.closest && active.closest('.ui-toast')))) {
       moveTo(back);
     }
-    MM.api.post(UNKEEP_URL, { media_item_id: id }).then(function () {
+    MM.api.post(keepPath(id, 'unprotect'), { read: made }).then(function () {
       tell(id, 'Keep undone' + (name ? ' for ' + name : '') + '.', { variant: 'info' });
       settled(id, true);
     }).catch(function (err) {
@@ -768,7 +630,6 @@
     foldAway: foldAway,
     growIn: growIn,
     growCard: growCard,
-    seasonsLeaving: seasonsLeaving,
     menuTrigger: function () { return keepMenu && keepMenu.trigger(); },
     closeMenu: function (refocus) { if (keepMenu) keepMenu.close(refocus); },
     isBusy: function (id) { return !!busy[id]; },

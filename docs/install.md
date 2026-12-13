@@ -5,7 +5,7 @@
 - [Connect your services](#connect-your-services)
 - [People](#people)
 - [Https and a reverse proxy](#https-and-a-reverse-proxy)
-- [Deletion](#deletion)
+- [Eviction](#eviction)
 - [TVs](#tvs)
 - [The AI, and what it is sent](#the-ai-and-what-it-is-sent)
 - [Backup, update, roll back](#backup-update-roll-back)
@@ -17,7 +17,7 @@
 
 Docker with Compose on an amd64 or arm64 machine, and a Plex Media Server that mediaman can reach, with its token. Everything else is optional:
 
-![mediaman needs Plex; Radarr, Sonarr, NZBGet, Mailgun, TMDB, OMDb and OpenAI are optional. It keeps its database in /data and deletes from the media mount.](images/connections.svg)
+![mediaman needs Plex; Radarr, Sonarr, NZBGet, Mailgun, TMDB, OMDb and OpenAI are optional. It keeps its database in /data and evicts from the media mount.](images/connections.svg)
 
 ## Start it
 
@@ -141,7 +141,7 @@ In Settings, under Integrations, fill in a service, save, and press Test.
 |---|---|---|
 | Plex | URL, token | The library, the video and what was watched. Needed. |
 | TMDB | API Read Token | Search past your library, trending and popular rows, title pages, collections |
-| Radarr, Sonarr | URL, API key | Asking for films and shows, and deleting them by hand |
+| Radarr, Sonarr | URL, API key | Asking for films and shows, downloading evicted ones again, checking a copy can still be found, and deleting by hand |
 | NZBGet | URL, user, password | How far a download has got |
 | OpenAI | API key | Picks, and asking in your own words |
 | OMDb | API key | Ratings |
@@ -180,7 +180,7 @@ Then `docker compose up -d`. mediaman trusts only what is in that file, so witho
 
 In Settings, under Users & Access, press Add user. New people choose their own password when they first sign in.
 
-A viewer can watch, search, ask for films and shows, see downloads and picks, and keep a title that is leaving for 7, 30 or 90 days. Their History shows what they did themselves. An admin can do everything: settings, storage, keeping for good, deleting, cancelling downloads, and everyone's History.
+A viewer can watch, search, ask for films and shows, see downloads and picks, and download an evicted title again. Their History shows what they did themselves. An admin can do everything: settings, storage, keeping a title for 7, 30 or 90 days or for good, deleting, cancelling downloads, and everyone's History.
 
 From the command line:
 
@@ -240,25 +240,42 @@ openssl s_client -connect mediaman.example.com:443 -groups X25519MLKEM768 </dev/
 
 It says `Negotiated TLS1.3 group: X25519MLKEM768`. Chrome shows the key exchange too: in DevTools, open Privacy and security and choose the site. Only the key exchange changes: the certificate stays RSA or ECDSA, so this keeps what is sent private, and does not change how the server proves who it is.
 
-## Deletion
+## Eviction
 
-Scheduled deletion is off until you name the folders it may delete from.
+mediaman keeps your disks full of media and makes room only when a disk needs it: a download is arriving and the disk would be left with less than it keeps free. It then evicts titles, the longest untouched first, and stops as soon as there is room. It never evicts a kept title, one being watched or one that arrived today, and by default only titles Radarr or Sonarr can find a copy of again. Anyone can download an evicted title again, with one press.
 
-![The weekly scan queues a film nobody has watched, with a grace period. If Mailgun, a Base URL and a subscriber are set, the email offers Keep. Not kept, it is deleted only inside MEDIAMAN_DELETE_ROOTS. Delete on Watch goes through Radarr or Sonarr and does not check the roots.](images/how-it-works.svg)
+![A download needs room. mediaman lines up the titles that could go, longest untouched first. If they cover it, it evicts only what is needed, inside MEDIAMAN_DELETE_ROOTS, and the download goes on. If not, nothing is evicted and the download waits. Anyone can download an evicted title again. Delete on Watch goes through Radarr or Sonarr and does not check the roots.](images/how-it-works.svg)
 
-What counts as unwatched, and how long a title then has, is under Cleanup Rules. To see what would go before anything does, do this before you name any folder, since with folders named Scan now deletes what is due: press the storage meter on Watch, then Scan now, and look at its Scheduled tab.
-
-To turn it on, add your library folders as the container sees them, separated by `:`, and start mediaman again with `docker compose up -d`. The media mount must be writable by uid 1000.
+Eviction is off until you name the folders it may delete from. Add your library folders as the container sees them, separated by `:`, and start mediaman again with `docker compose up -d`. The media mount must be writable by uid 1000.
 
 ```yaml
       MEDIAMAN_DELETE_ROOTS: /media/movies:/media/tv
 ```
 
-The next scan then deletes everything past its grace period, whether or not an email went out about it. Emails need Mailgun, a Base URL readers can reach and a subscriber, added under Newsletter.
+`/`, `/media`, `/data`, `/mnt`, `/srv`, `/home` and the system's own folders are refused as roots, and one refused root stops all eviction.
 
-`/`, `/media`, `/data`, `/mnt`, `/srv`, `/home` and the system's own folders are refused as roots, and one refused root stops every scheduled deletion.
+Each library also needs its folder, under Libraries & Paths in Settings. A library with no folder is never evicted from, so a setup upgraded without folders set evicts nothing.
 
-Delete, pressed by an admin, asks Radarr or Sonarr to delete the files, and does not look at the roots.
+To see what it would do first, set Automatic eviction to Trial run, under Cleanup in Settings. It evicts nothing and records what it would have, in History and in the storage panel's Reclaimable tab. Off does nothing. Changing these asks for your password.
+
+| Setting, under Cleanup | Default | What it does |
+|---|---|---|
+| Automatic eviction | On | On, Trial run or Off |
+| Keep free on each disk | 20 GB | What a disk keeps free, plus room for what is arriving |
+| Most to evict in a day | 250 GB | Per disk. A download that needs more waits, and an admin can press Allow more today in the storage panel. Can be switched off. |
+| Only evict what can be downloaded again | On | Skips a title Radarr or Sonarr cannot find a copy of, or that has a hand-picked copy. Off, and cannot be turned on, with no Radarr or Sonarr. |
+
+How it fits your disks:
+
+- **Downloads on a disk of their own:** room is made on the library disk once a download is complete and waiting to import.
+- **Downloads on the library's disk:** room is made as soon as the download starts moving, with allowance for unpacking. NZBGet and the others do not say where a download is written, so mediaman learns this from where earlier downloads were imported. Until one has been, it cannot tell, evicts nothing for that download and only the keep-free amount protects the disk.
+- **One disk:** libraries on the same disk share one line and one keep-free amount.
+- **Several library disks:** each disk has its own line and keeps its own free space.
+- **No Radarr or Sonarr:** a disk is kept at its free amount, judged on its real free space every minute. An evicted title cannot be downloaded again from mediaman, so Automatic eviction starts Off until you turn it on.
+
+When a download cannot be covered, nothing is evicted for it: it waits, and its card says Waiting for space. The same happens when mediaman cannot tell which disk a download will land on, or cannot trust a disk, for example an unplugged drive. Admins are told in the storage panel, opened from the meter on Watch.
+
+Only admins keep a title, for 7, 30 or 90 days or for good. Delete, pressed by an admin, asks Radarr or Sonarr to delete the files, and does not look at the roots.
 
 ## TVs
 
@@ -360,7 +377,7 @@ To change the key, for example because someone else may have seen `.env`, keep t
 
    It names the settings it changed. It changes all of them or none, and you can run it again. Until it has run, the log warns that settings are still under the old key.
 
-5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, download links 14 days, and Keep links a day past the deletion. If your grace period is longer than 180 days, wait that long and a day.
+5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, and download links 14 days.
 
 If you forget, the old key stops opening links on its own 181 days after mediaman first started with it, and the log asks you to remove it. What you entered in Settings still reads with it after that, so you are never locked out of Settings.
 
@@ -407,7 +424,7 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 | `MEDIAMAN_SECRET_KEY_FILE` | none | A file that holds the key, in place of `MEDIAMAN_SECRET_KEY`: see [The key in a file](#the-key-in-a-file). Setting both stops the start. |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS` | none | The old key, only while you [change the key](#change-the-key). It must be as strong, and not the same. |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` | none | A file that holds the old key, in place of `MEDIAMAN_SECRET_KEY_PREVIOUS`. Setting both stops the start. |
-| `MEDIAMAN_DELETE_ROOTS` | none: no scheduled deletion | Folders scheduled deletion may delete from, separated by `:` |
+| `MEDIAMAN_DELETE_ROOTS` | none: nothing is evicted | Folders eviction may delete from, separated by `:` |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |
 | `REQUESTS_CA_BUNDLE` | the public CAs in the image | A file of the CAs mediaman trusts for https to your services and the internet; see [Https to your services](#https-to-your-services) |
@@ -420,6 +437,8 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 - In the browser there is no choice of audio or subtitles: what Plex has saved for the title is used, and a chosen subtitle is drawn into the picture.
 - Quality is Automatic, Original for plain H.264 up to 1080p and 20 Mbps with no subtitle chosen, or a step from 1080p down to 480p.
 - mediaman runs as one process; a worker count above 1 stops the start.
+- On a disk shared with downloads, a very fast download can fill the disk before room is made, since it checks every minute. NZBGet then pauses its queue until you resume it.
+- Without Radarr or Sonarr, an evicted title cannot be downloaded again from mediaman.
 
 ## When something is wrong
 
@@ -430,7 +449,7 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 | Signing in brings the sign-in page back | The cookie needs https: see [Sign in](#sign-in) |
 | Every request is refused | `MEDIAMAN_ALLOWED_HOSTS` does not hold the name you use |
 | `/readyz` answers 503 | The key is not the one of this database, or the scheduler has not started |
-| Nothing is deleted | `MEDIAMAN_DELETE_ROOTS` is not set, or one of its folders is refused; the log says which |
+| Nothing is evicted | `MEDIAMAN_DELETE_ROOTS` is not set; no library has a folder under Libraries & Paths; or one of its folders is refused (the log says which); or Automatic eviction is Off or on Trial run; or no title can be downloaded again |
 | The video stalls behind a proxy | It buffers: see [Https](#https-and-a-reverse-proxy) |
 | One person's wrong passwords stop every device signing in, and the log says every client comes from one address | All devices arrive as that address. If it is your proxy, put it in `MEDIAMAN_TRUSTED_PROXIES`; with no proxy, and mediaman in a container on a bridge network, run it with `network_mode: host` |
 

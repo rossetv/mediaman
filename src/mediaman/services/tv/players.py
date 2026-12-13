@@ -936,6 +936,13 @@ class Players:
         with self._lock:
             return self._tv(token_hash).play is not None
 
+    def playing_keys(self) -> frozenset[str]:
+        """The rating keys of what every TV has playing, as of now."""
+        with self._lock:
+            for tv in self._tvs.values():
+                self._settle(tv)
+            return frozenset(tv.play.rating_key for tv in self._tvs.values() if tv.play is not None)
+
     def plays(self, token_hash: str, rating_key: str) -> bool:
         with self._lock:
             play = self._tv(token_hash).play

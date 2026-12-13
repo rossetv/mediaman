@@ -157,13 +157,12 @@
     toArray(root.querySelectorAll('.watch-card')).forEach(letGo);
   }
 
-  /* Of a poster's badges Leaving is the first and Watched the last, which is how CSS tells what
-     stands under what: one that has come out of its place is put there. */
+  /* Of a poster's badges Watched is the last, which is how CSS tells what stands under what: one
+     that has come out of its place is put there. */
   function order(badge) {
     var poster = badge.closest('.watch-card__poster');
-    var first = badge.matches('.watch-badge--leaving');
-    if (!poster || !(first || badge.matches('.watch-badge--state, .watch-badge--new'))) return;
-    var after = toArray(poster.querySelectorAll(first ? '.watch-badge' : '.watch-badge--watched')).filter(function (b) { return b !== badge; })[0];
+    if (!poster || !badge.matches('.watch-badge--state, .watch-badge--evicted, .watch-badge--new')) return;
+    var after = toArray(poster.querySelectorAll('.watch-badge--watched')).filter(function (b) { return b !== badge; })[0];
     var all = toArray(poster.children);
     if (after && all.indexOf(after) < all.indexOf(badge)) poster.insertBefore(badge, after);
   }

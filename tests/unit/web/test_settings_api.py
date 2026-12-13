@@ -368,6 +368,10 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "min_age_days": 30,
         "inactivity_days": 60,
         "grace_days": 7,
+        "eviction_mode": "trial",
+        "keep_free_gb": 40,
+        "daily_limit_gb": 100,
+        "daily_limit_on": False,
         "dry_run": True,
         "suggestions_enabled": False,
         "openai_model": "gpt-6-luna",
@@ -494,28 +498,17 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         data = self._put_and_get(app_factory, authed_client, conn, payload)
         assert data.get("disk_thresholds") == payload["disk_thresholds"]
 
-    def test_put_refuses_a_threshold_whose_disk_cannot_be_read(
-        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    def test_put_stores_a_folder_whose_disk_cannot_be_read_yet(
+        self, app_factory, authed_client, conn, tmp_path
     ):
-        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        """A folder not mounted yet is saved: eviction leaves its disk alone until it can be read."""
         gone = str(tmp_path / "gone")
         client = _client(app_factory, authed_client, conn)
+        sent = {"1": {"path": gone, "threshold": 0}}
+        assert client.put("/api/settings", json={"disk_thresholds": sent}).status_code == 200
+        assert client.get("/api/settings").json()["disk_thresholds"] == sent
 
-        resp = client.put(
-            "/api/settings",
-            json={"disk_thresholds": {"1": {"path": gone, "threshold": 80}}, "grace_days": 20},
-        )
-
-        assert resp.status_code == 422
-        [refused] = resp.json()["detail"]
-        assert refused["loc"] == ["body", "dt-path-1"]
-        assert gone in refused["text"]
-        stored = client.get("/api/settings").json()
-        assert not stored.get("disk_thresholds") and stored.get("grace_days") != 20
-        ok = {"1": {"path": str(tmp_path), "threshold": 80}}
-        assert client.put("/api/settings", json={"disk_thresholds": ok}).status_code == 200
-
-    def test_put_saves_what_has_no_limit_to_read_and_what_does_not_send_one(
+    def test_put_saves_what_has_no_folder_to_read_and_what_does_not_send_one(
         self, app_factory, authed_client, conn, tmp_path, monkeypatch
     ):
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
@@ -524,7 +517,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         client = _client(app_factory, authed_client, conn)
 
         assert client.put("/api/settings", json={"grace_days": 20}).status_code == 200
-        empty = {"2": {"path": "", "threshold": 0}, "3": {"path": gone, "threshold": 0}}
+        empty = {"2": {"path": "", "threshold": 0}, "3": {"threshold": 0}}
         assert client.put("/api/settings", json={"disk_thresholds": empty}).status_code == 200
         assert client.get("/api/settings").json()["grace_days"] == 20
 
@@ -550,42 +543,32 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         assert put({}) == both
         assert put(None, grace_days=20) == both
 
+    def test_a_library_folder_that_cannot_be_read_is_refused_and_not_saved(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+        (tmp_path / "movies").mkdir()
+        client = _client(app_factory, authed_client, conn)
+        typo = str(tmp_path / "movies-typo")
+
+        resp = client.put("/api/settings", json={"disk_thresholds": {"1": {"path": typo}}})
+
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["error"] == "disk_path_unreadable"
+        assert body["detail"][0]["loc"] == ["body", "dt-path-1"]
+        assert typo in body["message"]
+        assert client.get("/api/settings").json().get("disk_thresholds") in ({}, None)
+        good = {"1": {"path": str(tmp_path / "movies")}}
+        assert client.put("/api/settings", json={"disk_thresholds": good}).status_code == 200
+
     def test_put_that_clears_nothing_leaves_unreadable_thresholds_alone(
         self, app_factory, authed_client, conn
     ):
-        """The scanner scans no library while they cannot be read."""
+        """No folder is read while they cannot be read: clearing nothing does not mend them."""
         insert_settings(conn, disk_thresholds="[1]", plex_libraries='["1"]')
         put = self._put_thresholds(_client(app_factory, authed_client, conn))
         assert put({"1": None}) == [1]
-
-    @pytest.mark.parametrize("stored", ['"odd"', "[1]", "true", "not json"])
-    @pytest.mark.parametrize(
-        ("sent", "others"),
-        [
-            ({"1": {"path": "/a", "threshold": 80}}, {}),
-            ({"1": {"path": "/a", "threshold": 80}, "2": {"path": "/b", "threshold": 0}}, {}),
-            ({"1": {"path": "/a", "threshold": 80}, "2": {"path": " ", "threshold": 80}}, {}),
-            ({"1": {"path": "/a", "threshold": 80}, "2": None}, {}),
-            # the selection as this same save leaves it
-            (
-                {"1": {"path": "/a", "threshold": 80}, "2": {"path": "/b", "threshold": 70}},
-                {"plex_libraries": ["1", "2", "3"], "plex_libraries_base": ["1", "2"]},
-            ),
-        ],
-    )
-    def test_put_refuses_to_mend_unreadable_thresholds_for_some_of_the_libraries(
-        self, app_factory, authed_client, conn, stored, sent, others
-    ):
-        """No library is scanned while they cannot be read; mended, one with no limit always is."""
-        insert_settings(conn, plex_libraries='["1", "2"]', disk_thresholds=stored, grace_days="30")
-        client = _client(app_factory, authed_client, conn)
-        before = client.get("/api/settings").json()
-        resp = client.put(
-            "/api/settings", json={"disk_thresholds": sent, "grace_days": 20, **others}
-        )
-        assert resp.status_code == 409
-        assert "disk thresholds" in resp.json()["message"]
-        assert client.get("/api/settings").json() == before
 
     @pytest.mark.parametrize(
         ("selected", "others"),
@@ -598,7 +581,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
             ),
         ],
     )
-    def test_put_mends_unreadable_thresholds_with_a_limit_for_every_library(
+    def test_put_mends_unreadable_thresholds_with_the_folders_sent(
         self, app_factory, authed_client, conn, selected, others
     ):
         insert_settings(conn, plex_libraries=selected, disk_thresholds='"odd"')
@@ -1538,62 +1521,94 @@ class TestAiLimits:
         assert "ai_questions_per_day" in row["detail"]
 
 
-class TestSettingsPageDayValues:
-    def test_page_shows_the_clamped_day_values_the_scanner_uses(
-        self, app_factory, authed_client, conn, templates_stub
+class TestCleanupSettings:
+    """Cleanup's switch, reserve, daily limit and check: password-gated, and the check needs an *arr."""
+
+    def _put(self, client, **body):
+        return client.put("/api/settings", json=body)
+
+    def test_a_change_asks_for_the_password(self, app_factory, authed_client, conn):
+        client = _client(app_factory, authed_client, conn, with_reauth=False)
+        for body in (
+            {"eviction_mode": "off"},
+            {"keep_free_gb": 30},
+            {"daily_limit_gb": 500},
+            {"daily_limit_on": False},
+            {"evict_only_recoverable": False},
+        ):
+            resp = self._put(client, **body)
+            assert resp.status_code == 403 and resp.json()["reauth_required"] is True, body
+
+    def test_values_outside_their_range_are_refused(self, app_factory, authed_client, conn):
+        client = _client(app_factory, authed_client, conn)
+        for body in (
+            {"eviction_mode": "sometimes"},
+            {"keep_free_gb": 0},
+            {"keep_free_gb": 1001},
+            {"daily_limit_gb": 9},
+            {"daily_limit_gb": 10001},
+        ):
+            assert self._put(client, **body).status_code == 422, body
+
+    def test_the_check_cannot_be_turned_on_with_no_radarr_or_sonarr(
+        self, app_factory, authed_client, conn
     ):
-        insert_settings(conn, min_age_days="0", inactivity_days="9999", grace_days="500")
-        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
-        client = authed_client(app, conn)
+        client = _client(app_factory, authed_client, conn)
 
-        shown = client.get("/settings?pane=1").json()["settings"]
+        resp = self._put(client, evict_only_recoverable=True, keep_free_gb=30)
 
-        assert (shown["min_age_days"], shown["inactivity_days"], shown["grace_days"]) == (
-            1,
-            365,
-            90,
+        assert resp.status_code == 422
+        [refused] = resp.json()["detail"]
+        assert refused["loc"] == ["body", "evict_only_recoverable"]
+        assert resp.json()["error"] == "arr_not_configured"
+        # nothing of the refused save is kept
+        assert "keep_free_gb" not in client.get("/api/settings").json()
+        # turning it off, or leaving it alone, is no business of Radarr's
+        assert self._put(client, evict_only_recoverable=False).status_code == 200
+
+    def test_a_url_with_no_key_is_no_arr(self, app_factory, authed_client, conn):
+        insert_settings(conn, radarr_url="http://radarr:7878", sonarr_api_key="enc", encrypted=1)
+        client = _client(app_factory, authed_client, conn)
+        assert self._put(client, evict_only_recoverable=True).status_code == 422
+
+    def test_the_check_can_be_turned_on_once_an_arr_is_set_up(
+        self, app_factory, authed_client, conn, secret_key
+    ):
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(
+            conn,
+            radarr_api_key=encrypt_value("key", secret_key, conn=conn, aad=b"radarr_api_key"),
+            encrypted=1,
         )
+        client = _client(app_factory, authed_client, conn)
+        assert self._put(client, evict_only_recoverable=True).status_code == 200
+        # a mask or a blank in the same save keeps what is stored
+        both = self._put(client, evict_only_recoverable=True, radarr_api_key="****")
+        assert both.status_code == 200 and "evict_only_recoverable" in both.json()["written"]
 
-    def test_page_shows_the_scanner_default_for_an_unreadable_day_value(
-        self, app_factory, authed_client, conn, templates_stub
-    ):
-        insert_settings(conn, min_age_days="abc", inactivity_days="", grace_days="x")
-        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
-        client = authed_client(app, conn)
-
-        shown = client.get("/settings?pane=1").json()["settings"]
-
-        assert (shown["min_age_days"], shown["inactivity_days"], shown["grace_days"]) == (
-            30,
-            30,
-            14,
+    def test_the_arr_the_same_save_sets_up_counts(self, app_factory, authed_client, conn):
+        client = _client(app_factory, authed_client, conn)
+        resp = self._put(
+            client,
+            evict_only_recoverable=True,
+            sonarr_url="http://sonarr:8989",
+            sonarr_api_key="a-new-key",
         )
+        assert resp.status_code == 200, resp.json()
 
-    def test_page_shows_the_scanner_defaults_when_no_day_rows_are_stored(
-        self, app_factory, authed_client, conn, templates_stub
+    def test_the_arr_the_same_save_removes_does_not_count(
+        self, app_factory, authed_client, conn, secret_key
     ):
-        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
-        client = authed_client(app, conn)
-
-        shown = client.get("/settings?pane=1").json()["settings"]
-
-        assert (shown["min_age_days"], shown["inactivity_days"], shown["grace_days"]) == (
-            30,
-            30,
-            14,
+        insert_settings(conn, radarr_url="http://radarr:7878")
+        insert_settings(
+            conn,
+            radarr_api_key=encrypt_value("key", secret_key, conn=conn, aad=b"radarr_api_key"),
+            encrypted=1,
         )
-
-    def test_page_leaves_stored_day_rows_untouched(
-        self, app_factory, authed_client, conn, templates_stub
-    ):
-        insert_settings(conn, min_age_days="0")
-        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
-        authed_client(app, conn).get("/settings?pane=1")
-
-        stored = conn.execute(
-            "SELECT value FROM settings WHERE key=?", ("min_age_days",)
-        ).fetchone()[0]
-        assert stored == "0"
+        client = _client(app_factory, authed_client, conn)
+        for removal in ({"radarr_api_key": "__CLEAR__"}, {"radarr_url": ""}):
+            resp = self._put(client, evict_only_recoverable=True, **removal)
+            assert resp.status_code == 422, removal
 
 
 class TestSettingsTestResultCache:

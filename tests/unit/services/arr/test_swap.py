@@ -264,6 +264,39 @@ def test_without_room_for_the_copy_nothing_is_imported(conn, radarr):
     assert radarr.old.exists()
 
 
+def test_room_is_judged_by_what_is_available_not_by_what_is_free(conn, radarr, monkeypatch):
+    seen = []
+
+    def available(conn, secret_key, paths, **kwargs):
+        seen.append(paths)
+        return GIB // 2
+
+    monkeypatch.setattr(swap, "available_on", available)
+    radarr.free = 100 * GIB
+
+    after = _swapped(conn)
+
+    assert after.step == "retry" and "room" in after.reason
+    assert not any(d[0] == "import" for d in radarr.done)
+    assert str(radarr.old.parent) in seen[0]
+
+
+def test_room_the_evictor_would_make_counts_though_little_is_free(conn, radarr, monkeypatch):
+    monkeypatch.setattr(swap, "available_on", lambda *a, **k: 100 * GIB)
+    radarr.free = 1
+
+    assert _swapped(conn).step == "done"
+
+
+def test_where_the_disk_is_on_no_library_the_services_free_space_is_judged(
+    conn, radarr, monkeypatch
+):
+    monkeypatch.setattr(swap, "available_on", lambda *a, **k: None)
+    radarr.free = GIB + GIB // 2
+
+    assert _swapped(conn).step == "retry"
+
+
 def _no_link(src, dst):
     raise OSError(18, "Invalid cross-device link")
 

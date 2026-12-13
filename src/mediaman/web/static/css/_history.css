@@ -307,8 +307,10 @@
 .hx-act--keep { background: #a05a00; }
 .hx-act--bad,
 .hx-act--del { background: var(--danger-solid); }
-.hx-l1 { display: block; font-size: 15px; overflow-wrap: anywhere; }
-.hx-l2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--t3); }
+/* Waiting is never red: its mark is as calm as an eviction's. */
+.hx-act--wait { background: color-mix(in srgb, var(--t1) 30%, var(--s3)); }
+.hx-l1 { display: block; font-size: 15px; overflow-wrap: anywhere; text-wrap: pretty; }
+.hx-l2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--t3); text-wrap: pretty; }
 /* What a fault needs is said whole. */
 .hx-l2.is-bad { color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
 /* Faint enough that the white word on it holds over a white page; fainter still on a lit row or an

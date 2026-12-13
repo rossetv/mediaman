@@ -9,10 +9,7 @@ keyboard-accessible table sort.
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
 from pathlib import Path
-
-from mediaman.web.routes.keep import _lengths
 
 REPO = Path(__file__).resolve().parents[3]
 TEMPLATES = REPO / "src/mediaman/web/templates"
@@ -135,20 +132,11 @@ def test_a_refused_password_announces_its_reason_and_each_item_of_it():
     assert "{% if bad %}, not met{% endif %}" in parts
 
 
-def test_keep_page_does_not_offer_forever_button():
-    """POST /keep/{token} returns 400 for ``duration=forever``
-    (forever-keep is admin-only and lives on a dedicated authenticated
-    endpoint). Showing the button anyway gave admins a button that
-    always failed; remove it."""
+def test_keep_page_offers_nothing_to_press():
+    """An old keep link keeps nothing, so its page offers no keep, forever or other."""
     keep = _tpl("keep.html")
-    # The button is absent.
-    assert "snooze-forever" not in keep
+    assert "<form" not in keep and "<button" not in keep
     assert 'value="forever"' not in keep
-    # And the admin-only label is gone.
-    assert 'Keep <span class="duration">forever</span>' not in keep
-    # The lengths come from the route, which leaves it out.
-    now = datetime(2026, 11, 25, 12, tzinfo=UTC)
-    assert "forever" not in [length["duration"] for length in _lengths(now, now)]
 
 
 def test_settings_save_status_is_a_live_region():
@@ -156,13 +144,11 @@ def test_settings_save_status_is_a_live_region():
     assert 'id="save-status" role="status"' in _tpl("panes/_settings.html")
 
 
-def test_disk_threshold_inputs_name_their_library():
-    """The JS-built path and threshold inputs have no visible <label>, so each
-    needs an aria-label that says which library it belongs to."""
+def test_disk_folder_inputs_name_their_library():
+    """The JS-built folder input has no visible <label>, so it needs an aria-label
+    that says which library it belongs to."""
     js = (REPO / "src/mediaman/web/static/js/settings/disk_thresholds.js").read_text("utf-8")
     assert "pathInput.setAttribute('aria-label', 'Filesystem path, ' + lib.title)" in js
-    assert "thrInput.setAttribute('aria-label'" in js
-    assert "lib.title" in js.split("thrInput.setAttribute('aria-label'")[1].split("\n")[0]
 
 
 def test_savebar_ignores_the_add_subscriber_row():

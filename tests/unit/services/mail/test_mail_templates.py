@@ -14,18 +14,88 @@ from jinja2 import Environment, FileSystemLoader
 from mediaman.app_factory import _STATIC_DIR
 from mediaman.services.mail.newsletter.render import _TEMPLATE_DIR
 from tests.unit.services.mail.test_download_ready_email import _render as _ready
-from tests.unit.services.mail.test_newsletter_template import _contrast, _full_context
 
 _HEX = r"#[0-9a-f]{6}"
 _PAGE = ("#ffffff", "#f2f2f4")  # the card, and the page around it
 _ENV = Environment(loader=FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=True)
 
 
+def _luminance(hex_colour: str) -> float:
+    def channel(i: int) -> float:
+        c = int(hex_colour[i : i + 2], 16) / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+
+
+def _contrast(one: str, other: str) -> float:
+    light, dark = sorted([_luminance(one), _luminance(other)], reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def _pick(title: str, category: str, **more: object) -> dict:
+    return {
+        "id": 1,
+        "title": title,
+        "media_type": "movie",
+        "category": category,
+        "reason": "A reason.",
+        "poster_url": "https://example/p.jpg",
+        "rating": 7.5,
+        **more,
+    }
+
+
 def _newsletter(pictures: bool = True) -> str:
-    ctx = _full_context(dry_run=True)
-    ctx["this_week_items"][0]["download_state"] = "queued"
+    ctx: dict = {
+        "report_date": "12 December",
+        "preheader": "Preview.",
+        "base_url": "https://example",
+        "dashboard_url": "https://example",
+        "unsubscribe_url": "https://example/unsubscribe",
+        "trial": True,
+        "new_items": [
+            {
+                "title": "Fresh",
+                "media_type": "movie",
+                "poster_url": "https://example/n.jpg",
+                "watch_url": "https://example/movie/fresh",
+            }
+        ],
+        "more_new": 2,
+        "this_week_items": [
+            _pick("Mine", "personal", download_state="queued"),
+            _pick("Theirs", "trending", download_url="https://example/download/t"),
+        ],
+        "unlisted_picks": 1,
+        "coming_items": [
+            {"title": "Soon", "line": "Movie", "when": "18 Dec", "poster_url": "https://e/c.jpg"}
+        ],
+        "evicted_items": [
+            {
+                "title": "Gone",
+                "kind": "TV · Season 2",
+                "evicted_on": "today",
+                "poster_url": "https://example/e.jpg",
+                "redownload_url": "https://example/download/r",
+            }
+        ],
+        "unlisted_evicted": 1,
+        "storage": {
+            "free": "45 GB",
+            "reclaimable": "1.16 TB",
+            "total": "1.6 TB",
+            "rword": "would be reclaimable",
+            "note": [],
+            "parts": [
+                ("Stays", 25.0, "#0071e3", "sty"),
+                ("Reclaimable", 72.0, "#a8cbf3", "rec"),
+                ("Free", 3.0, "#ffffff", "fre"),
+            ],
+        },
+    }
     if not pictures:
-        for group in ("scheduled_items", "deleted_items", "this_week_items"):
+        for group in ("new_items", "coming_items", "evicted_items", "this_week_items"):
             for item in ctx[group]:
                 item["poster_url"] = ""
     return _ENV.get_template("newsletter.html").render(**ctx)
@@ -231,3 +301,22 @@ def test_the_name_is_drawn_small_beside_the_date_and_in_the_app_s_proportions(
 
     assert 0 < width <= 110
     assert width / height == pytest.approx(4210 / 970, rel=0.01)  # the app's wordmark box
+
+
+def test_each_more_link_opens_the_list_it_counts_in_the_app() -> None:
+    from urllib.parse import parse_qs, urlsplit
+
+    from mediaman.web.routes.watch.all_titles import known_type
+
+    html = _newsletter()
+    links = {
+        text.split(" in mediaman")[0].split()[-1]: href
+        for href, text in re.findall(r'<a class="link" href="([^"]+)"[^>]*>(and [^<]+)</a>', html)
+    }
+
+    assert links["titles"] == "https://example/all/recent"
+    assert links["pick"] == "https://example/all/recommended"
+    evicted = urlsplit(links["title"])
+    assert evicted.path == "/all/library"
+    # A viewer, too, is shown the Evicted filter of All titles.
+    assert known_type(parse_qs(evicted.query)["type"][0], admin=False) == "evicted"

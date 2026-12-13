@@ -10,6 +10,9 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const { Node, makeDocument, build, click, settle } = require('./fake_dom');
 
 
+/* The keep an admin's Keep answers it made, which its Undo removes. */
+const MADE = { action: 'snoozed', execute_at: '2026-12-24T12:00:00+00:00', kept_at: '2026-11-24T12:00:00+00:00' };
+
 function load(opts = {}) {
   const doc = makeDocument();
   const toasts = [];
@@ -27,7 +30,7 @@ function load(opts = {}) {
     location: { pathname: '/watch/show/3000', search: '?season=1', reload() {} },
     history: { pushState() {} },
     UIFeedback: { toast: (message, opts) => { const t = { message, opts }; toasts.push(t); return t; }, dismiss: (t) => { t.dismissed = true; } },
-    MM: { api: { post: () => Promise.resolve({}), get: () => Promise.resolve({ items: [] }), messageOf: (_e, f) => f } },
+    MM: { api: { post: () => Promise.resolve({}), postForm: () => Promise.resolve({ ok: true, keep: MADE }), get: () => Promise.resolve({ items: [] }), messageOf: (_e, f) => f } },
     addEventListener() {},
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
   };
@@ -39,103 +42,34 @@ function load(opts = {}) {
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx)) };
 }
 
-/* The Watch page's Leaving soon row, with the shared Keep menu. */
-function leavingRowPage(doc) {
-  const card = (id, title) => ['article', { class: 'watch-card', 'data-keep-id': id },
+/* A page of two titles with an admin's Keep each, and the shared Keep menu. */
+function keepPage(doc) {
+  const card = (id, title) => ['article', { class: 'watch-card' },
     ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-card__poster' }, title]],
     ['button', { class: 'watch-keep', 'data-watch-keep': id, 'aria-label': 'Keep ' + title }, 'Keep']];
   return build(doc, ['div', { class: 'watch-page', id: 'watch-page' },
     ['div', { class: 'watch-rows' },
-      ['section', { class: 'watch-row', 'data-watch-leaving-row': '' },
+      ['section', { class: 'watch-row' },
         ['div', { class: 'watch-row__scroll' }, card('1100', 'Leaving Film'), card('1101', 'Northbound')]]],
     ['div', { class: 'watch-keep-menu', id: 'watch-keep-menu', hidden: '' },
       ['button', { class: 'watch-keep-menu__item', 'data-days': '7' }, '7 days']]]);
 }
 
 const scenarios = {
-  // The card an Undo puts back in a row, and where the row is scrolled for it.
-  async undoneCardShown() {
-    const go = async (left, grid) => {
-      const page = load();
-      const body = leavingRowPage(page.doc);
-      page.doc.body.appendChild(body);
-      if (grid) body.querySelector('.watch-row').className = 'watch-all__body';
-      page.run();
-      const scroller = page.doc.querySelector('.watch-row__scroll');
-      const by = [];
-      scroller.getBoundingClientRect = () => ({ top: 0, bottom: 20, left: 0, right: 390, width: 390, height: 20 });
-      scroller.scrollBy = (to) => by.push([to.left, to.behavior]);
-      const first = page.doc.querySelector('.watch-card');
-      first.getBoundingClientRect = () => ({ top: 0, bottom: 20, left, right: left, width: 0, height: 20 });
-      page.doc.activeElement = page.doc.body;
-      click(page.doc, first.querySelector('[data-watch-keep]'));
-      click(page.doc, page.doc.querySelector('#watch-keep-menu [data-days]'));
-      await settle();
-      const focused = [];
-      first.querySelector('[data-watch-keep]').focus = function (o) { focused.push(!!(o && o.preventScroll)); };
-      page.toasts[0].opts.action.onClick();
-      const out = { back: scroller.children[0] === first, by, focused, snap: scroller.style.scrollSnapType || '' };
-      page.timers.forEach((fn) => fn());
-      return { ...out, after: scroller.style.scrollSnapType || '' };
-    };
-    return { off: await go(-128), inView: await go(20), grid: await go(-128, true) };
-  },
-
-  // The badge of a show's card goes with the Keep of its season, and is back with an Undo.
-  async seasonKept() {
+  // A Keep and its Undo go by the admin's routes: the keep made, then that keep removed.
+  async keepRoutes() {
     const page = load();
-    page.doc.body.appendChild(leavingRowPage(page.doc));
-    page.doc.body.appendChild(build(page.doc, ['article', { class: 'watch-card', 'data-leaving-id': '1100', 'data-leaving-seasons': '[{"id":"1100"}]' },
-      ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-badge--leaving' }, 'S2']]]));
-    page.doc.body.appendChild(build(page.doc, ['article', { class: 'watch-card', 'data-leaving-id': '1100',
-      'data-leaving-seasons': JSON.stringify([{ id: '1100', season: 1, days: 2 }, { id: '1101', season: 2, days: 5 }]) },
-      ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-card__poster' }, ['span', { class: 'watch-badge--leaving' }, 'S1']]]]));
+    page.doc.body.appendChild(keepPage(page.doc));
     page.run();
-    page.ctx.MMWatch.search = { leavingBadge: (item) => build(page.doc, ['span', { class: 'watch-badge--leaving' }, 'S' + item.leaving_season + ' in ' + item.leaving_days]) };
-    const badges = () => page.doc.querySelectorAll('[data-leaving-id] .watch-badge--leaving').map((n) => n.textContent);
-    click(page.doc, page.doc.querySelector('.watch-row [data-watch-keep]'));
+    const calls = [];
+    page.ctx.MM.api.postForm = (url, body) => { calls.push(['postForm', url, body]); return Promise.resolve({ ok: true, keep: MADE }); };
+    page.ctx.MM.api.post = (url, body) => { calls.push(['post', url, body]); return Promise.resolve({ ok: true }); };
+    click(page.doc, page.doc.querySelector('.watch-card [data-watch-keep]'));
     click(page.doc, page.doc.querySelector('#watch-keep-menu [data-days]'));
     await settle();
-    const kept = badges();
     page.toasts[0].opts.action.onClick();
     await settle();
-    return [kept, badges()];
-  },
-
-  // The badge of a kept season, and the one that takes its place, as they change over.
-  async seasonFades() {
-    const go = async (still) => {
-      const page = load({ motion: !still });
-      page.doc.body.appendChild(leavingRowPage(page.doc));
-      const runs = [];
-      const badge = (text) => {
-        const node = build(page.doc, ['span', { class: 'watch-badge--leaving' }, text]);
-        node.animate = (frames, opts) => { const run = { frames, opts, cancel() { run.cancelled = true; } }; runs.push(run); return run; };
-        return node;
-      };
-      const card = build(page.doc, ['article', { class: 'watch-card', 'data-leaving-id': '1100',
-        'data-leaving-seasons': JSON.stringify([{ id: '1100', season: 1, days: 2 }, { id: '1101', season: 2, days: 5 }]) },
-        ['a', { class: 'watch-card__link' }, ['span', { class: 'watch-card__poster' }]]]);
-      card.querySelector('.watch-card__poster').appendChild(badge('S1'));
-      page.doc.body.appendChild(card);
-      page.run();
-      page.ctx.MMWatch.search = { leavingBadge: (item) => badge('S' + item.leaving_season) };
-      const badges = () => card.querySelectorAll('.watch-badge--leaving').map((n) => [n.textContent, n.hasAttribute('data-going'), n.classList.contains('fade-in')]);
-      click(page.doc, page.doc.querySelector('.watch-row [data-watch-keep]'));
-      click(page.doc, page.doc.querySelector('#watch-keep-menu [data-days]'));
-      await settle();
-      const during = badges();
-      if (!runs.length) return { during };
-      const out = runs[0];
-      page.toasts[0].opts.action.onClick();
-      await settle();
-      const undone = badges();
-      out.onfinish(); // the fade the Undo took back
-      const after = badges();
-      runs[1].onfinish();
-      return { during, frames: out.frames, undone, cancelled: !!out.cancelled, after, end: badges() };
-    };
-    return { moving: await go(false), still: await go(true) };
+    return calls;
   },
 
   // The dialog a Keep's toast says it came from, so that Ctrl+Z reaches its Undo.
@@ -144,7 +78,7 @@ const scenarios = {
       const page = load();
       page.doc.body.appendChild(build(page.doc, ['div', { class: 'ttl', id: 'ttl' }, ['p', {},
         ['button', { class: 'watch-keep', 'data-watch-keep': '9', 'aria-label': 'Keep Dune' }, 'Keep']]]));
-      page.doc.body.appendChild(leavingRowPage(page.doc));
+      page.doc.body.appendChild(keepPage(page.doc));
       if (where !== 'page') page.doc.documentElement.classList.add('has-ttl');
       page.run();
       click(page.doc, page.doc.querySelector(where === 'details' ? '#ttl [data-watch-keep]' : '.watch-card [data-watch-keep]'));
@@ -159,7 +93,7 @@ const scenarios = {
   // A finished Keep, a finished Undo and a Keep refused, as they are announced.
   async keepsTold() {
     const page = load();
-    page.doc.body.appendChild(leavingRowPage(page.doc));
+    page.doc.body.appendChild(keepPage(page.doc));
     page.run();
     const keepFirst = async () => {
       click(page.doc, page.doc.querySelector('.watch-card [data-watch-keep]'));
@@ -172,7 +106,7 @@ const scenarios = {
     page.toasts[0].opts.action.onClick();
     await settle();
     out.undone = page.told.slice();
-    page.ctx.MM.api.post = () => Promise.reject(new Error('no'));
+    page.ctx.MM.api.postForm = () => Promise.reject(new Error('no'));
     await keepFirst();
     out.refused = page.told.length;
     return out;
@@ -181,7 +115,7 @@ const scenarios = {
   // Keep one of two seasons of a show, its button named as the server names it.
   async keptSeason() {
     const page = load();
-    page.doc.body.appendChild(leavingRowPage(page.doc));
+    page.doc.body.appendChild(keepPage(page.doc));
     const card = page.doc.querySelector('.watch-card');
     card.querySelector('.watch-card__link').appendChild(build(page.doc, ['span', { class: 'watch-card__sub' }, 'Season 2']));
     card.querySelector('[data-watch-keep]').setAttribute('aria-label', 'Keep Glass Coast, Season 2');
@@ -192,13 +126,13 @@ const scenarios = {
     return page.toasts.map((t) => t.message);
   },
 
-  // Keep the first card of the Leaving soon row, with motion on.
+  // A card taken out of its row, with motion on.
   async cardExit() {
     const page = load({ motion: true });
     const tokens = { '--dur-fast': '150ms', '--dur': '200ms', '--dur-slow': '.25s' };
     page.ctx.getComputedStyle = () => ({ getPropertyValue: (n) => tokens[n] || '', display: 'block' });
     const anims = [];
-    page.doc.body.appendChild(leavingRowPage(page.doc));
+    page.doc.body.appendChild(keepPage(page.doc));
     Node.prototype.animate = function (frames, timing) {
       const anim = { node: this, frames, timing, cancel() {} };
       anims.push(anim);
@@ -206,9 +140,7 @@ const scenarios = {
     };
     page.run();
     const card = page.doc.querySelector('.watch-card');
-    click(page.doc, card.querySelector('[data-watch-keep]'));
-    click(page.doc, page.doc.querySelector('#watch-keep-menu [data-days]'));
-    await settle();
+    page.ctx.MMWatch.keep.fromRow(card, card.closest('.watch-row'), true, '.watch-card__link');
     const exit = anims.find((a) => a.node === card);
     const at = (prop, test) => exit.frames.filter((f) => prop in f && test(f[prop])).map((f) => f.offset);
     return {
@@ -248,7 +180,7 @@ const scenarios = {
   // The toasts still there: after an undo, after the next keep of that title and one of another, and once each is changed elsewhere.
   async oneToast() {
     const page = load();
-    page.doc.body.appendChild(leavingRowPage(page.doc));
+    page.doc.body.appendChild(keepPage(page.doc));
     page.run();
     const left = () => page.toasts.filter((t) => !t.dismissed).map((t) => t.message);
     const out = [];
@@ -276,19 +208,19 @@ const scenarios = {
   // The toasts still there after a keep in the admin's menus, and as the card's keep of that title and of another starts.
   async oneToastAcross() {
     const page = load();
-    page.doc.body.appendChild(leavingRowPage(page.doc));
+    page.doc.body.appendChild(keepPage(page.doc));
     page.doc.dispatchEvent = (e) => (page.doc.listeners[e.type] || []).forEach((fn) => fn(e));
     page.run();
     vm.runInContext(fs.readFileSync(path.join(JS, 'watch/admin.js'), 'utf8'), page.ctx);
     const left = () => page.toasts.filter((t) => !t.dismissed).map((t) => t.message);
     const out = [];
     const start = (id) => {
-      page.ctx.MM.api.post = () => new Promise(() => {});
+      page.ctx.MM.api.postForm = () => new Promise(() => {});
       click(page.doc, page.doc.querySelectorAll('[data-watch-keep]').find((b) => b.getAttribute('data-watch-keep') === id));
       click(page.doc, page.doc.querySelector('#watch-keep-menu [data-days]'));
       out.push(left());
     };
-    await page.ctx.MMWatch.admin.keep({ id: '1100', title: 'Leaving Film', deletion: true }, '30 days');
+    await page.ctx.MMWatch.admin.keep({ id: '1100', title: 'Leaving Film' }, '30 days');
     start('1101');
     start('1100');
     return out;
@@ -297,7 +229,7 @@ const scenarios = {
   // A change of a whole show, announced with its seasons, takes away the toast of each.
   async showChanged() {
     const page = load();
-    page.doc.body.appendChild(leavingRowPage(page.doc));
+    page.doc.body.appendChild(keepPage(page.doc));
     page.run();
     for (const id of ['1100', '1101']) {
       click(page.doc, page.doc.querySelectorAll('[data-watch-keep]').find((b) => b.getAttribute('data-watch-keep') === id));

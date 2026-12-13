@@ -597,6 +597,31 @@ const scenarios = {
       { ...tv({ finished: true, runtime_text: '46 min', episodes: [{}, {}], summary: 'S1E2 to E3' }), id: 'w:4' }] });
     return { subs: h.root.querySelectorAll('.hx-l2').map((l) => l.textContent), bars: h.root.querySelectorAll('.hx-bar i').map((b) => b.style.width) };
   },
+  // What each line of an eviction says, the mark on its picture and whether it can be narrowed to its title.
+  evictionLines: () => {
+    const sys = { actor: null, avatar: null, is_security: false };
+    let n = 20;
+    const disk = (action, detail, more) => item(n++, { ...sys, action, media_item_id: '_disk:/media/tv', detail, ...more });
+    const rows = [
+      item(1, { ...sys, action: 'evicted', action_label: 'evicted', line_title: 'Dockside · Season 2', detail: 'for:Brightwater', summary: 'To make room for Brightwater · 11 GB freed' }),
+      item(2, { ...sys, action: 'evicted_trial', line_title: 'Windward', detail: 'keep_free:/media/movies', summary: 'To keep 20 GB free on /media/movies · 20 GB would be freed' }),
+      disk('eviction_stopped', 'no_rise', { line_title: '/media/tv', summary: 'Free space did not rise after a title was evicted' }),
+      disk('eviction_waiting', 'for:Paper Lanterns', { line_title: 'Paper Lanterns', summary: 'Not enough can be evicted on /media/tv to make room for it' }),
+      disk('eviction_waiting', 'keep_free:/media/tv', { line_title: '/media/tv', summary: 'Not enough can be evicted there to keep 20 GB free' }),
+      disk('eviction_limit', 'for:Paper Lanterns', { line_title: '/media/tv', summary: 'Making room for Paper Lanterns waits until tomorrow, or until an admin allows more' }),
+      disk('eviction_allowed', 'allowed:268435456000', { actor: 'ana', avatar: '/a/1', line_title: '250 GB more', summary: '' }),
+      disk('eviction_resumed', 'check_again', { actor: 'ana', avatar: '/a/1', line_title: '/media/tv', summary: 'Eviction goes on there from the next pass' }),
+      item(8, { ...sys, action: 'deletions_called_off', media_item_id: '_upgrade', detail: '15', line_title: '15 scheduled deletions', summary: 'Titles are now evicted only when a disk needs the room' }),
+      item(9, { action: 're_downloaded', action_label: 're-downloaded', line_title: 'Copper Lane', summary: 'It was evicted on 9 December' }),
+    ];
+    const h = open({ items: rows, total: rows.length });
+    return h.root.querySelectorAll('.hist').map((r) => ({
+      line: r.querySelector('.hx-l1').textContent,
+      sub: (r.querySelector('.hx-l2') || { textContent: '' }).textContent,
+      mark: r.querySelector('.hx-act').className.replace('hx-act hx-act--', ''),
+      narrow: !!r.querySelector('[data-title]'),
+    }));
+  },
   ownLine: () => open({ admin: false, items: [item(1), item(2, { action: 'sec:login.success', is_security: true, summary: '' })] }).root.querySelectorAll('.hx-l1').map((l) => l.textContent),
   marks: () => {
     const h = open({ search: '?q=FILM', filters: { q: 'FILM' }, items: [item(1, { line_title: '<b>a Film</b> & film' })] });

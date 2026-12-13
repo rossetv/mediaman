@@ -14,6 +14,11 @@
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var ADMIN_FIX = 'Won’t finish until an admin sorts it out';
+  // A viewer is told no disk, only that it carries on by itself.
+  var SPACE = {
+    waiting: ['Waiting for space', 'It carries on by itself once there is room. An admin has been told.'],
+    making_room: ['Making room', 'A moment: older titles are being evicted']
+  };
 
   var list = null;
   var admin = false;
@@ -63,6 +68,18 @@
     return run ? 'S' + season + ' E' + nums[0] + '–' + nums[nums.length - 1] : eps.length + ' episodes';
   }
 
+  /* The words of what waits for room: a season is waited for as a whole, so it is named so. */
+  function spaceOf(item) {
+    return Object.prototype.hasOwnProperty.call(SPACE, item.space) ? SPACE[item.space] : null;
+  }
+
+  function seasonOf(item) {
+    var seasons = {};
+    (item.episodes || []).forEach(function (e) { var m = /S(\d+)\s*E/i.exec(String(e.label || '')); if (m) seasons[Number(m[1])] = true; });
+    var each = Object.keys(seasons);
+    return each.length === 1 ? 'Season ' + each[0] : '';
+  }
+
   /* The colour a person's initials have on their avatar (_avatar.html), for the dot by their name. */
   function hue(name) {
     var abc = 'abcdefghijklmnopqrstuvwxyz0123456789._-@';
@@ -93,6 +110,8 @@
       if (admin) return ['attention', item.attention || LABEL.needs_attention, item.fixing || item.attention_hint || item.stopped || ''];
       return ['attention', item.fixing || ADMIN_FIX, ''];
     }
+    var space = spaceOf(item);
+    if (space) return ['importing', space[0], admin ? item.attention_hint || '' : space[1], '', true];
     if (importing(item)) return ['importing', 'Moving into your library', ''];
     if (state === 'downloading') {
       var time = typeof item.minutes_left === 'number' ? window.MM.downloading.left(item.minutes_left) : '';
@@ -158,14 +177,14 @@
     var text = link.appendChild(el('span', 'dl-pop__text'));
     var top = text.appendChild(el('span', 'dl-pop__top'));
     var name = top.appendChild(el('span', 'dl-pop__name', item.title || 'A download'));
-    var eps = episodesOf(item);
+    var eps = spaceOf(item) ? seasonOf(item) : episodesOf(item);
     if (eps) name.appendChild(el('span', 'dl-pop__ep', eps));
     if (say[3]) top.appendChild(el('span', 'dl-pop__pct', say[3]));
     text.appendChild(el('span', 'dl-pop__line' + (say[4] ? ' is-looking' : say[0] === 'attention' ? ' is-alert' : say[0] === 'ready' ? ' is-ready' : ''), say[1]));
     if (say[2]) text.appendChild(el('span', 'dl-pop__hint', say[2]));
     var who = admin ? askedOf(item) : null;
     if (who) text.appendChild(who);
-    if (say[0] === 'downloading' || say[0] === 'importing') {
+    if (say[0] === 'downloading' || (say[0] === 'importing' && !spaceOf(item))) {
       var bar = text.appendChild(el('span', 'dl-pop__bar' + (say[0] === 'importing' ? ' is-importing' : '')));
       bar.appendChild(el('i')).style.width = (say[0] === 'importing' ? 100 : Math.max(0, Math.min(100, item.progress || 0))) + '%';
     }
@@ -343,7 +362,7 @@
         return {
           key: i.key, title: i.title, state: i.state, progress: i.percent, minutes_left: i.minutes_left,
           poster_url: i.poster_url, small_poster_url: i.small_poster_url, title_ref: i.ref, mine: i.mine, line: i.line,
-          kind: i.kind, fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
+          kind: i.kind, space: i.space, fixing: i.fixing, attention: i.attention, attention_hint: i.attention_hint, href: i.href, playable: i.playable
         };
       })
     };

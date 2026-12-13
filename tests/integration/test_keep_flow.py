@@ -1,4 +1,5 @@
-"""Integration test for the keep/snooze flow."""
+"""Integration test for the keep link of an email sent before eviction: verified, and keeping
+nothing."""
 
 from __future__ import annotations
 
@@ -138,21 +139,19 @@ class TestKeepSignatureEnforcement:
         app = app_factory(keep_router, conn=conn, state_extras=_templates_state())
         client = TestClient(app)
 
-        # GET: forged token must render the "expired" page (state=expired),
-        # not the "active" page with item details.
+        # GET: a forged token names no title.
         r = client.get(f"/keep/{forged}")
         assert r.status_code == 200
-        # "expired" template branch has no item card; "active" would render title.
-        assert "Test" not in r.text or "expired" in r.text.lower()
+        assert "This link does not work any more" in r.text
+        assert "Forged" not in r.text
 
-        # POST: forged token must return 400 (invalid_or_expired) and must NOT
-        # flip the genuine row's token_used flag.
+        # POST: nothing is flipped.
         r = client.post(
             f"/keep/{forged}",
             data={"duration": "30 days"},
             follow_redirects=False,
         )
-        assert r.status_code == 400
+        assert r.status_code == 410
         row = conn.execute(
             "SELECT token_used FROM scheduled_actions WHERE id = ?", (forged_action_id,)
         ).fetchone()
@@ -201,14 +200,16 @@ class TestKeepSignatureEnforcement:
             data={"duration": "30 days"},
             follow_redirects=False,
         )
-        assert r.status_code == 400
+        assert r.status_code == 410
         row = conn.execute(
             "SELECT token_used FROM scheduled_actions WHERE id = ?", (mismatch_action_id,)
         ).fetchone()
         assert row["token_used"] == 0
 
-    def test_valid_signature_accepted(self, app_factory, conn, db_path, secret_key, monkeypatch):
-        """End-to-end: a properly signed token flows through keep_submit."""
+    def test_valid_signature_names_its_title_and_keeps_nothing(
+        self, app_factory, conn, db_path, secret_key, monkeypatch
+    ):
+        """End-to-end: a properly signed token's page names its title; its post changes nothing."""
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", secret_key)
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(db_path.parent))
 
@@ -217,10 +218,11 @@ class TestKeepSignatureEnforcement:
         app = app_factory(keep_router, conn=conn, state_extras=_templates_state())
         client = TestClient(app)
 
+        page = client.get(f"/keep/{real_token}").text
+        assert "Test" in page and "This link no longer keeps anything" in page
         r = client.post(f"/keep/{real_token}", data={"duration": "30 days"}, follow_redirects=False)
-        assert r.status_code in (302, 303)
+        assert r.status_code == 410
         row = conn.execute(
             "SELECT token_used, action FROM scheduled_actions WHERE id = ?", (seed_action_id,)
         ).fetchone()
-        assert row["token_used"] == 1
-        assert row["action"] == "snoozed"
+        assert (row["token_used"], row["action"]) == (0, "scheduled_deletion")

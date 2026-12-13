@@ -39,11 +39,54 @@
 .setg-pg .ov-card .ov-foot { margin-top: auto; padding-top: 18px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .setg-pg .ov-card .ov-foot .btn { max-width: 100%; white-space: normal; }
 
+/* The three textures, here and in the Right now bar: solid stays, hatched is reclaimable,
+   and free is an empty track with only its edge drawn. */
+.setg-pg {
+  --set-free-line: color-mix(in srgb, var(--t1) 40%, transparent);
+  --set-stays: color-mix(in srgb, var(--t1) 72%, transparent);
+  --set-other: #6c6c72;
+}
+.setg-pg .ov-hatch, .setg-pg .set-now__bar .is-hatch {
+  --hc: var(--c, var(--set-stays));
+  background-color: color-mix(in srgb, var(--hc) 20%, transparent);
+  background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
+}
 .setg-pg .ov-storage .bar {
   height: 14px; border-radius: var(--r-pill); overflow: hidden;
-  background: var(--s3); display: flex; margin: 22px 0 14px;
+  background: transparent; box-shadow: inset 0 0 0 1px var(--set-free-line);
+  display: flex; margin: 22px 0 14px;
 }
 .setg-pg .ov-storage .bar span { display: block; height: 100%; }
+.setg-pg .ov-storage .ov-key[hidden] { display: none; }
+.setg-pg .ov-storage .ov-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
+.setg-pg .ov-storage .ov-key span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.setg-pg .ov-storage .ov-key b { color: var(--t2); font-weight: 600; }
+.setg-pg .ov-sw { flex: none; width: 16px; height: 9px; border-radius: 2.5px; background: var(--set-stays); }
+.setg-pg .ov-sw--hatch {
+  --hc: var(--set-stays);
+  background-color: color-mix(in srgb, var(--hc) 20%, transparent);
+  background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
+}
+.setg-pg .ov-sw--free { background: transparent; box-shadow: inset 0 0 0 1.5px var(--set-free-line); }
+
+/* Cleanup's "Right now": the same figures in a strip above the settings that govern them. */
+.setg-pg .set-now {
+  display: flex; flex-direction: column; gap: 9px; margin: 0 0 14px; padding: 13px 16px 12px;
+  border-radius: var(--r-lg); background: var(--s2); font-size: 13px; line-height: 1.45; color: var(--t2);
+}
+.setg-pg .set-now p { margin: 0; text-wrap: pretty; }
+.setg-pg .set-now b { font-weight: 600; color: var(--t1); }
+.setg-pg .set-now :is(a, button) { color: var(--accent-text); white-space: nowrap; }
+.setg-pg .set-now button { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.setg-pg .set-now__bar {
+  display: flex; gap: 2px; height: 8px; border-radius: var(--r-pill); overflow: hidden;
+  background: transparent; box-shadow: inset 0 0 0 1px var(--set-free-line);
+}
+.setg-pg .set-now__bar > i { flex: 0 0 var(--w); border-radius: 2px; background: var(--set-stays); }
+.setg-pg .set-now__bar > i.is-hatch { background-color: color-mix(in srgb, var(--hc) 20%, transparent); }
+/* What would be, not what is: the hatch is lighter. */
+.setg-pg .set-now.is-idle .set-now__bar > i.is-hatch { opacity: .4; }
+.setg-pg .set-now.is-loading { opacity: .6; }
 /* Columns set by the card's width alone, so the figures arriving never re-wrap the legend. */
 .setg-pg .ov-storage .chips {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 8px 20px;
@@ -290,47 +333,14 @@
   font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums;
   color: var(--t1); letter-spacing: -.02em; line-height: 1;
 }
-.setg-pg .dt-head .dt-usage .pct.warn { color: var(--warning); }
-.setg-pg .dt-head .dt-usage .pct.crit { color: var(--danger-text); }
+.setg-pg .dt-body .fld-sub.is-bad { color: var(--danger-text); }
 .setg-pg .dt-head .dt-usage .bytes { font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
-.setg-pg .dt-bar { height: 4px; background: var(--s3); position: relative; overflow: hidden; }
-.setg-pg .dt-bar .fill { position: absolute; top: 0; left: 0; bottom: 0; background: var(--accent); transition: width var(--dur-slow) var(--ease-out); }
-.setg-pg .dt-bar .fill.warn { background: var(--warning); }
-.setg-pg .dt-bar .fill.crit { background: var(--danger); }
-.setg-pg .dt-bar .thresh-mark {
-  position: absolute; top: -3px; bottom: -3px; width: 2px;
-  background: var(--t3); opacity: .55;
-}
 .setg-pg .dt-body {
   display: grid; gap: 18px;
-  grid-template-columns: 1fr 220px;
   padding: 18px 20px;
-  align-items: start;
 }
-@media (max-width: 680px) { .setg-pg .dt-body { grid-template-columns: 1fr; } }
-/* The path's mono is a smaller size: both boxes are as tall on one line height. */
+/* The path's mono is a smaller size: its box is as tall as the others on one line height. */
 .setg-pg .dt-body .inp { line-height: 20px; }
-.setg-pg .dt-body .thresh-field { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.setg-pg .dt-body .thresh-field .inp {
-  max-width: 64px; width: 64px; min-width: 0;
-  text-align: right; font-variant-numeric: tabular-nums; flex: 0 0 auto;
-}
-.setg-pg .dt-body .thresh-field .unit { font-size: 13px; color: var(--t3); white-space: nowrap; flex-shrink: 0; }
-.setg-pg .dt-foot {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--hair);
-  background: var(--s2);
-  font-size: 12px; color: var(--t3);
-}
-.setg-pg .dt-foot .ok   { color: color-mix(in srgb, var(--success) 70%, var(--t1)); }
-.setg-pg .dt-foot .ok::before   { content: "●"; margin-right: 6px; }
-.setg-pg .dt-foot .warn { color: var(--warning); }
-.setg-pg .dt-foot .warn::before { content: "▲"; margin-right: 6px; font-size: 10px; }
-.setg-pg .dt-foot .crit { color: var(--danger-text); }
-.setg-pg .dt-foot .crit::before { content: "●"; margin-right: 6px; }
-.setg-pg .dt-foot .untested { color: var(--t3); }
-.setg-pg .dt-foot .untested::before { content: "○"; margin-right: 6px; }
 
 .setg-pg .sub-list { display: flex; flex-direction: column; gap: 6px; }
 .setg-pg .sub-row {

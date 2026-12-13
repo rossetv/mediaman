@@ -895,7 +895,8 @@ def test_every_ring_the_side_panels_draw_stands_3_to_1_off_their_glass_over_a_wh
 
 @pytest.mark.parametrize("kind", ["movies", "tv", "anime", "other", "free"])
 def test_each_kind_s_mark_in_the_space_key_stands_3_to_1_off_the_panel_s_glass(kind: str) -> None:
-    scope = style(".space__panel", SPACE)
+    # The panel inherits what the sheet sets on :root.
+    scope = {**style(":root", SPACE), **style(".space__panel", SPACE)}
     glass = _side_glass()
     fill = _over(_colour(style(f".space-c--{kind}", SPACE)["--c"], scope), glass)
     mark = fill

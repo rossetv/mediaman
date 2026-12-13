@@ -32,13 +32,14 @@
   };
   // What only an admin is told of a title: id, name and the name on the button.
   var ADMIN = [['size', 'Largest'], ['small', 'Smallest'], ['stalest', 'Longest unwatched by anyone', 'Longest unwatched'],
-    ['seen', 'Last watched by anyone', 'Last watched'], ['leaving', 'Leaving soonest']];
+    ['seen', 'Last watched by anyone', 'Last watched'], ['next', 'Next to go']];
   var IN_LIBRARY = ['movies', 'tv', 'anime']; // the rows whose grid is All titles with that filter
-  var TYPES = IN_LIBRARY.concat('unseen');
-  var ADMIN_TYPES = ['kept', 'stale'];
+  var TYPES = IN_LIBRARY.concat('unseen', 'evicted');
+  var ADMIN_TYPES = ['kept'];
+  // Evicted comes newest first, whatever the order chosen.
+  var FIXED = { evicted: 'Most recent' };
   var EMPTY = {
-    'continue': { title: 'Nothing in Continue watching', text: 'What you start shows up here.' },
-    leaving: { title: 'Nothing is leaving soon' }
+    'continue': { title: 'Nothing in Continue watching', text: 'What you start shows up here.' }
   };
   var OTHERS = { all: null, view: null, q: null, genre: null, type: null, where: null, decade: null, person: null, page: null, per_page: null, sort: null };
   var OFFER_SCREENS = 2.6; // of the same row, less OFFER_LESS px, before its grid is offered
@@ -289,6 +290,7 @@
     var first = sortOf(id, null);
     return Object.assign({
       value: value,
+      fixed: id === 'library' ? FIXED : null,
       options: sortsOf(id).map(function (s) { return { id: s[0], label: s[1], short: s[2], admin: ADMIN.indexOf(s) >= 0 }; }),
       chosen: function (to, type) { address.replace('grid', address.url(id === 'library' ? ofLibrary(to, type) : { sort: to === first ? null : to })); }
     }, sort);
@@ -316,8 +318,6 @@
       back: function () { address.back('grid'); },
       instant: how.instant, again: how.again, still: how.still, fromSearch: how.fromSearch
     }, made, { sort: withSort(id, made.sort, sort) }));
-    // A card kept or dismissed in there leaves it as it leaves the row.
-    document.querySelector('.watch-all__body').toggleAttribute('data-watch-leaving-row', id === 'leaving');
     if (section) setTimeout(function () { withdraw(section); }, core.tokenMs('--dur-fast', 150));
     return placed;
   }

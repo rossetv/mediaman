@@ -310,7 +310,7 @@ def _submit_movie(
             conn,
             body.title,
             "downloaded",
-            f"Added '{body.title}' to Radarr by {actor}",
+            f"Added '{body.title}' to Radarr by {actor} [tmdb:{body.tmdb_id}]",
             actor=actor,
         )
     return JSONResponse({"ok": True, "message": f"Asked for {body.title}"})

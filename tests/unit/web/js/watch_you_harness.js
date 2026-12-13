@@ -778,6 +778,19 @@ scenarios.formFoot = async () => {
   return { hub, form, back, closed: marked() };
 };
 
+// The page is marked while the pane is open, so what opens over it can stand over it.
+scenarios.openMark = async () => {
+  const p = open('/');
+  const marked = () => p.doc.documentElement.classList.contains('has-you');
+  const before = marked();
+  p.you.go('profile');
+  await p.settle();
+  const shown = marked();
+  p.you.close();
+  await p.settle();
+  return { before, shown, closed: marked() };
+};
+
 // A group on its way leaves no form on show, nor does one that fails to come.
 scenarios.formFootWait = async () => {
   const p = open('/', { hold: true, server: (page) => (page === '/history' ? { status: 500 } : null) });

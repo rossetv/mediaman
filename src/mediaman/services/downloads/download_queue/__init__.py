@@ -428,6 +428,7 @@ def build_downloads_response(
     """
     from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
     from mediaman.services.downloads.download_format import select_hero
+    from mediaman.services.downloads.download_format._space import mark_space
 
     global _last_hero
 
@@ -531,6 +532,7 @@ def build_downloads_response(
 
     upcoming = cast(list[dict[str, object]], upcoming_items)
     outage = _outage_line(unreachable, refused)
+    mark_space(conn, [*([hero] if hero else []), *queue])
     return {
         "hero": hero,
         "queue": queue,

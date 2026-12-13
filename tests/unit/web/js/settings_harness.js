@@ -51,7 +51,7 @@ function matches(el, selector) {
 class El {
   constructor(tag, doc) {
     this.tagName = tag.toUpperCase(); this.doc = doc; this.children = []; this.parentNode = null;
-    this.attrs = {}; this.style = {}; this.listeners = {}; this.dataset = {};
+    this.attrs = {}; this.style = { vars: {}, setProperty(k, v) { this.vars[k] = v; }, getPropertyValue(k) { return this.vars[k] || ''; } }; this.listeners = {}; this.dataset = {};
     this.className = ''; this._text = ''; this.id = ''; this.hidden = false; this.disabled = false;
     this.value = ''; this.defaultValue = ''; this.checked = false; this.type = '';
     this.offsetHeight = 40;
@@ -230,7 +230,7 @@ async function openLibraries(answer, opts) {
   const rows = h.add('div', { id: 'disk-threshold-rows' }, page);
   const field = h.add('input', { id: 'base_url', value: 'a', type: 'text' }, page);
   const days = {};
-  ['min_age_days', 'inactivity_days', 'grace_days'].forEach((id) => { days[id] = h.add('input', { id, value: '14', type: 'number' }, page); });
+  ['keep_free_gb'].forEach((id) => { days[id] = h.add('input', { id, value: '14', type: 'number' }, page); });
   h.add('input', { id: 'plex_token', value: opts.noSecret ? '' : '****', type: 'password' }, page);
   const plexUrl = h.add('input', { id: 'plex_url', value: 'http://plex', type: 'text' }, page);
   h.add('button', { className: 'inp-reveal' }, page).setAttribute('data-reveal-target', 'plex_token');
@@ -241,7 +241,7 @@ async function openLibraries(answer, opts) {
   const save = h.add('button', { id: 'btn-save', textContent: 'Save Settings' }, bar);
   const p = { h, page, saveBtn: save, discardBtn: discard, rows, field, days, bar, status, sent: [], toasts: [], said: [], reply: () => Promise.resolve({ status: 'saved' }), stored: () => Promise.reject({}) };
   h.ctx.MM.api = {
-    get: (u) => (u === '/api/plex/libraries' ? answer() : u === '/api/settings' ? p.stored() : Promise.reject({})),
+    get: (u) => (u === '/api/plex/libraries' ? answer() : u === '/api/settings' ? p.stored() : u.indexOf('/api/settings/disk-usage?path=') === 0 && opts.usage ? opts.usage(decodeURIComponent(u.split('=')[1])) : Promise.reject({})),
     put: (u, b) => { p.sent.push(JSON.parse(JSON.stringify(b))); return p.reply(b); },
     messageOf: (e, words) => words,
   };
@@ -259,10 +259,10 @@ async function openLibraries(answer, opts) {
     card, input, plexUrl, pillsEl: pills,
     on: () => bar.classList.contains('on'),
     says: () => ({ msg: msg.textContent, status: status.textContent, button: save.textContent, partial: bar.classList.contains('is-partial') }),
-    type: (id, path, threshold) => { input(id, 'path').value = path; input(id, 'threshold').value = threshold; input(id, 'path').fire('input'); },
+    type: (id, path) => { input(id, 'path').value = path; input(id, 'path').fire('input'); },
     edit: (v) => { field.value = v; field.fire('input'); },
-    day: (v, id) => { const el = days[id || 'grace_days']; el.value = v; el.fire('input'); },
-    shows: (id) => card(id) && [input(id, 'path').value, String(input(id, 'threshold').value)],
+    day: (v, id) => { const el = days[id || 'keep_free_gb']; el.value = v; el.fire('input'); },
+    shows: (id) => card(id) && input(id, 'path').value,
     pills: () => pills.children.filter((c) => c.classList.contains('on')).map((c) => c.dataset.libId),
     pill: (id) => pills.querySelector('[data-lib-id="' + id + '"]').fire('click'),
     press: () => save.fire('click'),
@@ -774,7 +774,7 @@ const scenarios = {
     const input = (id, value, more) => h.add('input', Object.assign({ id, value, type: 'text' }, more), page);
     const url = input('base_url', 'http://a');
     input('plex_token', '****');
-    const days = input('grace_days', '14');
+    const days = input('keep_free_gb', '14');
     const model = h.add('select', { id: 'openai_model', value: 'default' }, page);
     h.add('option', { value: 'default' }, model);
     h.add('option', { value: 'other' }, model);
@@ -2035,7 +2035,7 @@ const scenarios = {
     return { sent, bases, unsaved, discarded: Array.from(m.diskThresholds.getSelectedLibs()) };
   },
 
-  // A library's path and threshold outlive every redraw of the rows, and only what the person cleared is sent as cleared.
+  // A library's folder outlives every redraw of the rows, and only what the person cleared is sent as cleared.
   async diskRows() {
     const libs = () => Promise.resolve({ libraries: [1, 2, 3].map((id) => ({ id, title: 'L' + id })) });
     const open = async (answer, thresholds) => {
@@ -2063,11 +2063,8 @@ const scenarios = {
       const field = (id, f) => rows.querySelector('[data-lib-id="' + id + '"]').querySelector('[data-field="' + f + '"]');
       return {
         h, sent, rows, reply: (f) => { reply = f; },
-        type: (id, path, threshold) => {
-          field(id, 'path').value = path; field(id, 'threshold').value = threshold;
-          field(id, 'path').fire('input');
-        },
-        shows: (id) => [field(id, 'path').value, String(field(id, 'threshold').value)],
+        type: (id, path) => { field(id, 'path').value = path; field(id, 'path').fire('input'); },
+        shows: (id) => field(id, 'path').value,
         pill: (id) => h.doc.getElementById('plex-library-pills').querySelector('[data-lib-id="' + id + '"]').fire('click'),
         save: async () => { save.fire('click'); await h.flush(); h.drain(); return sent[sent.length - 1]; },
         discard: async () => { discard.fire('click'); await h.flush(); },
@@ -2076,12 +2073,12 @@ const scenarios = {
     const out = {};
     let p = await open(libs, { 3: { path: '/c', threshold: 70 } });
     await p.h.flush();
-    p.type(1, '/a', '80');
+    p.type(1, '/a');
     out.firstSave = await p.save();
     p.pill(2);
     out.afterAnotherPill = p.shows(1);
     out.afterAnotherPillSave = await p.save();
-    p.type(2, '/b', '60');
+    p.type(2, '/b');
     p.pill(3);
     out.typedBeforeSaving = p.shows(2);
     p.pill(2);
@@ -2091,16 +2088,16 @@ const scenarios = {
     out.deselectedSave = await p.save();
     p.pill(1);
     out.restored = p.shows(1);
-    p.type(1, '', '0');
+    p.type(1, '');
     out.clearedSave = await p.save();
     // Discard goes back to what was last saved, a library that was typed over included
-    p.type(2, '/typed', '10');
+    p.type(2, '/typed');
     p.pill(1);
     await p.discard();
     out.discarded = [p.shows(1), p.shows(2)];
     out.discardedSave = await p.save();
     // a refused save loses nothing, and the next one sends it
-    p.type(2, '/new', '50');
+    p.type(2, '/new');
     p.reply(() => Promise.reject({ status: 500, data: {} }));
     await p.save();
     p.pill(1);
@@ -2125,12 +2122,122 @@ const scenarios = {
     return out;
   },
 
+  // A changed folder goes with the threshold stored for it, which nothing reads.
+  async keptThreshold() {
+    const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: { 1: { path: '/a', threshold: 80 } } });
+    p.type(1, '/new');
+    return (await p.save()).disk_thresholds;
+  },
+
+  // The Cleanup settings are saved as changed; the day's limit field follows its switch, and a switch with nothing to ask is shut.
+  async evictionSave() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    const save = h.add('button', { id: 'btn-save' }, bar);
+    const mode = h.add('select', { id: 'eviction_mode', value: 'on' }, page);
+    ['on', 'trial', 'off'].forEach((value) => h.add('option', { value }, mode));
+    const keep = h.add('input', { id: 'keep_free_gb', value: '20', type: 'number' }, page);
+    const limit = h.add('input', { id: 'daily_limit_gb', value: '250', type: 'number' }, page);
+    const hidden = (id, value) => h.add('input', { id, value, type: 'hidden' }, page);
+    const limitOn = hidden('daily_limit_on', 'true');
+    const recoverable = hidden('evict_only_recoverable', 'false');
+    const tog = (target, on, more) => {
+      const node = h.add('span', { className: on ? 'tog on' : 'tog' }, page);
+      node.setAttribute('data-toggle', ''); node.setAttribute('data-target', target);
+      Object.entries(more || {}).forEach(([k, v]) => node.setAttribute(k, v));
+      return node;
+    };
+    const limitTog = tog('daily_limit_on', true, { 'data-enables': 'daily_limit_gb' });
+    const shut = tog('evict_only_recoverable', false, { 'aria-disabled': 'true' });
+    const sent = [];
+    h.ctx.MM.api = { put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    ['savebar', 'general', 'toggles'].forEach((f) => h.load('settings/' + f + '.js'));
+    h.ctx.innerHeight = 800; h.ctx.scrollY = 0;
+    h.ctx.MM.settings.toggles.init();
+    h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
+    const press = async () => { save.fire('click'); await h.flush(); h.drain(); return sent[sent.length - 1]; };
+    const edit = (el, v) => { el.value = v; el.fire('input'); };
+    const out = {};
+    mode.value = 'trial'; mode.fire('change');
+    edit(keep, '30');
+    out.edited = await press();
+    limitTog.fire('click');
+    out.switchedOff = { disabled: limit.disabled, value: limitOn.value, sent: await press() };
+    limitTog.fire('click');
+    out.switchedOn = { disabled: limit.disabled, value: limitOn.value };
+    shut.fire('click');
+    out.shut = { on: shut.classList.contains('on'), value: recoverable.value };
+    return out;
+  },
+
+  // Only what can be downloaded again follows whether Radarr or Sonarr is entered on the page, and the words with it.
+  async recoverableNeedsArr() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const field = (id, value) => h.add('input', { id, value, type: 'text' }, page);
+    const radarr = { url: field('radarr_url', 'http://r'), key: field('radarr_api_key', '****') };
+    field('sonarr_url', ''); field('sonarr_api_key', '');
+    const row = (words, tag, props) => {
+      const box = h.add('div', { className: 'setg-row' }, page);
+      const sub = h.add('div', { className: 'setg-row-sub', textContent: words + ' saved' }, box);
+      const control = h.add(tag, props, box);
+      control.setAttribute('data-sub-arr', words + ' with an arr');
+      control.setAttribute('data-sub-noarr', words + ' without');
+      return [sub, control];
+    };
+    const [modeSub] = row('mode', 'select', { id: 'eviction_mode' });
+    const input = h.add('input', { id: 'evict_only_recoverable', value: 'true', type: 'hidden' }, page);
+    const [togSub, tog] = row('check', 'span', { className: 'tog on' });
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'evict_only_recoverable');
+    let dirty = 0;
+    h.ctx.MM.api = { get: () => Promise.reject({}) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => { dirty += 1; } } };
+    h.load('core/dom.js'); h.load('settings/overview.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await h.flush();
+    const look = () => ({ disabled: tog.getAttribute('aria-disabled'), on: tog.classList.contains('on'), value: input.value, dirty, words: [modeSub.textContent, togSub.textContent] });
+    const out = { start: look() };
+    radarr.key.value = '';
+    radarr.key.fire('input');
+    out.removed = look();
+    radarr.key.value = 'new';
+    radarr.key.fire('input');
+    out.entered = look();
+    return out;
+  },
+
+
+  // Each library card says which libraries share its disk, from how the disks read.
+  async sharedDisks() {
+    const reading = (total, free) => Promise.resolve({ total_bytes: total, free_bytes: free, used_bytes: total - free, usage_pct: 50 });
+    const usage = (path) => {
+      if (path === '/gone') return Promise.reject({ error: 'not_found' });
+      // /c is as big as the others but a very different amount is free: another disk
+      return path === '/c' ? reading(1000, 100) : reading(1000, path === '/b' ? 500.4 : 500);
+    };
+    const p = await openLibraries(plexLists(1, 2, 3, 4), {
+      selectedLibs: ['1', '2', '3', '4'], usage,
+      diskThresholds: { 1: { path: '/a' }, 2: { path: '/b' }, 3: { path: '/c' } },
+    });
+    await p.h.flush();
+    const note = (id) => p.card(id).querySelector('[data-role="note"]').textContent;
+    const out = { notes: [1, 2, 3, 4].map(note) };
+    p.type(1, '/gone');
+    p.input(1, 'path').fire('blur');
+    await p.h.flush();
+    out.gone = note(1);
+    out.afterGone = note(2);
+    return out;
+  },
+
   // What is stored may be no object of libraries at all, and the page still edits and saves.
   async strayThresholds() {
     const out = {};
     for (const stray of ['odd', 5, true]) {
       const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: stray });
-      p.type(1, '/a', '80');
+      p.type(1, '/a');
       p.edit('b');
       out[String(stray)] = await p.save();
     }
@@ -2154,15 +2261,14 @@ const scenarios = {
     return { shown, unsaved, next: await p.save() };
   },
 
-  // Unreadable thresholds: the refusal is shown, and a selected library that Plex lacks can be taken out.
+  // Thresholds stored as no object: a refused save is shown, and the next one stores the folder.
   async mendThresholds() {
-    const p = await openLibraries(plexLists(1), { selectedLibs: ['1', '9'], diskThresholds: 'odd' });
+    const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: 'odd' });
     p.reply = () => Promise.reject({ status: 409, data: { error: 'x', message: 'why it was refused' } });
     p.type(1, '/a', '80');
     await p.save();
     const refused = { on: p.on(), says: p.status.textContent };
     p.reply = () => Promise.resolve({ status: 'saved' });
-    p.pill(9);
     return { refused, sent: await p.save(), on: p.on() };
   },
 
@@ -2256,12 +2362,12 @@ const scenarios = {
 
   // A save pressed after one with no answer: what each put-back or kept edit does, by what the server has.
   async undo() {
-    const limit = (threshold) => ({ path: '/a', threshold });
+    const limit = (path) => ({ path, threshold: 80 });
     const start = async (opts, lost) => {
       const p = await openLibraries(plexLists(1, 2, 3, 4), Object.assign({ selectedLibs: ['4'], diskThresholds: {} }, opts));
       const set = (server) => { p.stored = () => Promise.resolve(Object.assign({ plex_libraries: ['4'], disk_thresholds: {} }, server)); };
       const lose = async () => { p.reply = () => Promise.reject({ status: 0 }); await p.save(); p.reply = () => Promise.resolve({ status: 'saved' }); p.sent.length = 0; };
-      const look = () => ({ sent: p.sent.slice(), pills: p.pills().sort(), limit: p.shows(1), days: ['min_age_days', 'inactivity_days', 'grace_days'].map((id) => p.days[id].value), url: p.field.value, told: p.told(), on: p.on() });
+      const look = () => ({ sent: p.sent.slice(), pills: p.pills().sort(), limit: p.shows(1), days: [p.days.keep_free_gb.value], url: p.field.value, told: p.told(), on: p.on() });
       lost(p);
       await lose();
       return Object.assign(p, { set, lose, look });
@@ -2276,39 +2382,37 @@ const scenarios = {
     const day = (v) => (p) => p.day(v);
     const each = (...acts) => (p) => acts.forEach((f) => f(p));
     const pill = (id) => (p) => p.pill(id);
-    const type = (path, n) => (p) => p.type(1, path, n);
+    const type = (path) => (p) => p.type(1, path);
     const out = {};
 
     // another page has set it since
     const one = { selectedLibs: ['1'] };
     out.otherLibrary = await run({ selectedLibs: ['3', '4'] }, pill(3), pill(3), {});
-    out.otherLimit = await run(one, type('/a', '80'), type('', '0'), { plex_libraries: ['1'], disk_thresholds: { 1: limit(90) } });
-    out.otherHigher = await run(Object.assign({ diskThresholds: { 1: limit(80) } }, one), type('/a', '85'), each(type('/a', '80'), (p) => p.edit('b')), { plex_libraries: ['1'], disk_thresholds: { 1: limit(95) } });
-    out.otherDays = await run({}, day('3'), day('14'), { grace_days: 30 });
-    // also to a less safe value than the one put back
-    out.otherLowerDays = await run({}, day('3'), day('14'), { grace_days: 10 });
+    out.otherPath = await run(one, type('/a'), type(''), { plex_libraries: ['1'], disk_thresholds: { 1: limit('/b') } });
+    out.otherHigher = await run(Object.assign({ diskThresholds: { 1: limit('/a') } }, one), type('/c'), each(type('/a'), (p) => p.edit('b')), { plex_libraries: ['1'], disk_thresholds: { 1: limit('/d') } });
+    out.otherDays = await run({}, day('30'), day('14'), { keep_free_gb: 3 });
+    // also to a value that evicts more than the one put back
+    out.otherLowerDays = await run({}, day('30'), day('14'), { keep_free_gb: 40 });
     out.otherAddress = await run({}, (p) => p.edit('b'), (p) => p.edit('a'), { base_url: 'c' });
 
     // the save never arrived
-    const all = each(day('20'), (p) => p.edit('b'), pill(3), type('/a', '85'));
-    const back = each(day('14'), (p) => p.edit('a'), pill(3), type('/a', '80'));
-    const opts = { selectedLibs: ['1'], diskThresholds: { 1: limit(80) } };
-    out.notStored = await run(opts, all, back, { grace_days: 14, base_url: 'a', plex_libraries: ['1'], disk_thresholds: { 1: limit(80) } });
+    const all = each(day('20'), (p) => p.edit('b'), pill(3), type('/b'));
+    const back = each(day('14'), (p) => p.edit('a'), pill(3), type('/a'));
+    const opts = { selectedLibs: ['1'], diskThresholds: { 1: limit('/a') } };
+    out.notStored = await run(opts, all, back, { keep_free_gb: 14, base_url: 'a', plex_libraries: ['1'], disk_thresholds: { 1: limit('/a') } });
 
-    // it did, and the undo lets no more be deleted
-    out.undone = await run(opts, each(day('3'), (p) => p.edit('b'), pill(3), type('/a', '50')), back, { grace_days: 3, base_url: 'b', plex_libraries: ['1', '3', '4'], disk_thresholds: { 1: limit(50) } });
+    // it did, and the undo lets no more be evicted
+    out.undone = await run(opts, each(day('30'), (p) => p.edit('b'), pill(3), type('/b')), back, { keep_free_gb: 30, base_url: 'b', plex_libraries: ['1', '3', '4'], disk_thresholds: { 1: limit('/b') } });
 
-    // it did, and the undo would let more be deleted
-    const safer = each(day('30'), (p) => p.day('30', 'min_age_days'), (p) => p.day('30', 'inactivity_days'), pill(3), type('/a', '85'));
-    const looser = each(day('14'), (p) => p.day('14', 'min_age_days'), (p) => p.day('14', 'inactivity_days'), pill(3), type('/a', '80'));
-    out.safer = await run({ selectedLibs: ['1', '3'], diskThresholds: { 1: limit(80) } }, safer, looser, { grace_days: 30, min_age_days: 30, inactivity_days: 30, plex_libraries: ['1'], disk_thresholds: { 1: limit(85) } });
-    const toBlank = { plex_libraries: ['1'], disk_thresholds: { 1: limit(80) } };
-    out.toBlank = await run(one, type('/a', '80'), type('', '0'), toBlank);
-    out.toNoPath = await run({ selectedLibs: ['1'], diskThresholds: { 1: { path: '', threshold: 90 } } }, type('/a', '80'), type('', '90'), toBlank);
-    out.unreadable = await run({ selectedLibs: ['1'], diskThresholds: 'odd' }, type('/a', '80'), type('', '0'), toBlank);
+    // it did, and the undo would let more be evicted
+    const lower = each(day('5'), pill(3));
+    const higher = each(day('14'), pill(3));
+    out.lessRoom = await run({ selectedLibs: ['1', '3'], diskThresholds: { 1: limit('/a') } }, lower, higher, { keep_free_gb: 5, plex_libraries: ['1'], disk_thresholds: { 1: limit('/a') } });
+    // a folder given back to a library lets its disk be evicted from again
+    out.refolder = await run(opts, type(''), type('/a'), { plex_libraries: ['1'], disk_thresholds: { 1: limit('') } });
 
     // not put back: an ordinary edit, whatever the server has
-    out.kept = await run(opts, all, () => {}, { grace_days: 30, base_url: 'c', plex_libraries: ['1', '4'], disk_thresholds: { 1: limit(95) } });
+    out.kept = await run(opts, all, () => {}, { keep_free_gb: 30, base_url: 'c', plex_libraries: ['1', '4'], disk_thresholds: { 1: limit('/c') } });
 
     // what the person changes of what was shown is an ordinary edit again
     let p = await start({ selectedLibs: ['3', '4'] }, pill(3));
@@ -2318,8 +2422,8 @@ const scenarios = {
     out.chosenAgain = await p.save();
 
     // and so is one to the value there was before, also after the rest was refused
-    p = await start({}, day('3'));
-    p.day('14'); p.edit('b'); p.set({ grace_days: 30 });
+    p = await start({}, day('30'));
+    p.day('14'); p.edit('b'); p.set({ keep_free_gb: 40 });
     p.reply = () => Promise.reject({ status: 422, data: {} });
     await p.save();
     p.day('14'); p.edit('a');
@@ -2339,28 +2443,28 @@ const scenarios = {
     })();
 
     // an undo that is lost too is no less an undo
-    p = await start({}, day('3'));
-    p.day('14'); p.set({ grace_days: 3 });
+    p = await start({}, day('30'));
+    p.day('14'); p.set({ keep_free_gb: 30 });
     await p.lose();
-    p.set({ grace_days: 30 });
+    p.set({ keep_free_gb: 40 });
     await p.save();
     out.undoLost = p.look();
 
     // the server cannot be asked
-    p = await start({}, day('3'));
+    p = await start({}, day('30'));
     p.day('14');
     p.stored = () => Promise.reject({ status: 0 });
     await p.save();
     out.unknown = Object.assign(p.look(), { error: p.bar.classList.contains('is-error'), says: p.status.textContent });
 
     // what is typed while it is asked waits for the next save
-    p = await start(one, day('3'));
+    p = await start(one, day('30'));
     let tell;
     p.day('14'); p.edit('b');
     p.stored = () => new Promise((r) => { tell = r; });
     p.press();
-    p.type(1, '/mid ', '0'); p.edit('typing');
-    tell({ grace_days: 30, plex_libraries: ['1', '2'], disk_thresholds: {} });
+    p.type(1, '/mid '); p.edit('typing');
+    tell({ keep_free_gb: 40, plex_libraries: ['1', '2'], disk_thresholds: {} });
     await p.h.flush();
     out.meanwhile = p.look();
     return out;
@@ -2374,7 +2478,7 @@ const scenarios = {
       p.reply = () => Promise.reject({ status: 0 });
       p.edit('b');
       p.pill(2);
-      p.type(1, '/a', '80');
+      p.type(1, '/a');
       await p.save();
       p.look = () => ({ on: p.on(), field: p.field.value, pills: p.pills(), limit: p.shows(1), toasts: p.toasts.length, puts: p.sent.length });
       return p;
@@ -2432,65 +2536,6 @@ const scenarios = {
     return out;
   },
 
-  // A library whose stored limit cannot be read, with a server that answers as the real one: every save
-  // with the libraries and thresholds it then has.
-  async unreadableLimit() {
-    const open = async (entry) => {
-      const stored = { 1: entry || { path: '/a', threshold: '9x' } };
-      const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: JSON.parse(JSON.stringify(stored)) });
-      p.reply = (b) => {
-        Object.entries(b.disk_thresholds || {}).forEach(([id, cfg]) => {
-          if (cfg.path || cfg.threshold) stored[id] = cfg; else delete stored[id];
-        });
-        return Promise.resolve({ status: 'saved', plex_libraries: ['1'], disk_thresholds: JSON.parse(JSON.stringify(stored)) });
-      };
-      const key = (f, value, inputType, data) => { p.input(1, f).value = value; p.input(1, f).fire('input', { inputType, data }); };
-      const state = () => p.card(1).all().find((e) => e.dataset.role === 'state').textContent;
-      const look = () => ({ on: p.on(), says: state(), shows: p.shows(1) });
-      return Object.assign(p, { key, look, over: () => { p.key('threshold', '9', 'insertText', '9'); }, change: (f) => { p.input(1, f).fire('change'); p.input(1, f).fire('blur'); } });
-    };
-    const out = {};
-    let p = await open();
-    out.start = p.look();
-    p.over();
-    await p.h.flush();
-    out.over = p.look();
-    out.sent = await p.save();
-    out.saved = p.look();
-
-    p = await open();
-    p.key('threshold', '', 'deleteContentBackward');
-    p.key('threshold', '9', 'historyUndo');
-    out.undone = p.look();
-    p.over();
-    p.key('threshold', '', 'deleteContentBackward');
-    p.change('threshold');
-    out.blank = p.look();
-    p.key('threshold', '0', 'insertText', '0');
-    p.change('threshold');
-    out.zero = p.look();
-
-    p = await open();
-    p.key('path', '/new', 'insertText', 'w');
-    p.change('path');
-    out.draft = p.look();
-    p.edit('b');
-    out.otherSent = await p.save();
-    out.kept = p.look();
-    p.over();
-    out.entered = p.look();
-    out.enteredSent = await p.save();
-    out.stored = p.look();
-    // an ordinary limit from now on
-    p.key('threshold', '50', 'insertText', '0');
-    out.edited = await p.save();
-    p.key('path', '', 'deleteContentBackward');
-    p.key('threshold', '', 'deleteContentBackward');
-    out.cleared = await p.save();
-    out.end = p.look();
-    return out;
-  },
-
   // What the bar says from a save's answer until it has gone.
   async savedWords() {
     const p = await openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: {} });
@@ -2517,7 +2562,7 @@ const scenarios = {
       p.reply = () => Promise.reject({ status: 0 });
       await p.save();
       p.day('14');
-      p.stored = () => Promise.resolve({ grace_days: 30, plex_libraries: ['1'], disk_thresholds: {} });
+      p.stored = () => Promise.resolve({ keep_free_gb: 30, plex_libraries: ['1'], disk_thresholds: {} });
       p.reply = () => Promise.resolve({ status: 'saved' });
       return p;
     };
@@ -2548,7 +2593,7 @@ const scenarios = {
     p.saveBtn.focus();
     p.saveBtn.fire('click', { detail: 0 });
     await p.h.flush();
-    out.focusAtAnswer = p.h.doc.activeElement === p.days.grace_days;
+    out.focusAtAnswer = p.h.doc.activeElement === p.days.keep_free_gb;
     p.edit('b');
     out.early = { on: p.on(), status: p.says().status, told: p.toasts.slice() };
     p.edit('c');
@@ -3157,29 +3202,65 @@ const scenarios = {
       open, closing, closed: { hidden: body.hidden, expanded: fold.getAttribute('aria-expanded') },
     };
   },
-  // The storage legend, with and without anything outside the libraries.
-  async storageLegend() {
-    const legend = async (otherBytes, bytes) => {
+  // Overview's storage and Cleanup's Right now strip, from the figures the dashboard gives.
+  async storageFigures() {
+    // Figures are bytes only: the page writes the sizes itself, as the storage panel does. The server's
+    // own strings are made unlike them to show they are not used.
+    const G = 1 << 30;
+    const kind = (size, reclaimable) => ({ size_bytes: size * G, size: 'server', reclaimable_bytes: reclaimable * G, reclaimable: 'server' });
+    const figures = (over) => Object.assign({
+      configured: true, readable: true, would_be: false,
+      total_bytes: 1000 * G, total: 'server', free_bytes: 45 * G, free: 'server', above_keep_free_bytes: 5 * G,
+      short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
+      reclaimable_bytes: 300 * G, reclaimable: 'server', available_bytes: 305 * G, available: 'server',
+      stays_bytes: 655 * G, stays: 'server',
+      kinds: {
+        movie: kind(400, 200),
+        tv: kind(200, 100),
+        anime: kind(0, 0),
+        other: kind(0, 0),
+      },
+    }, over);
+    const asked = [];
+    const draw = async (data) => {
       const h = build();
-      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big'].forEach((id) => h.add('div', { id }));
-      const storage = {
-        used: '3 TB', total: '8 TB', free: '5 TB', total_bytes: 8,
-        movies_label: '2 TB', movies_pct: 25, tv_label: '1 TB', tv_pct: 12.5, anime_label: '0 B', anime_pct: 0,
-        other_bytes: otherBytes, other_label: otherBytes ? '10 GB' : '0 B', other_pct: otherBytes ? 0.1 : 0,
-        ...bytes,
-      };
-      h.ctx.MM.api = { get: () => Promise.resolve({ storage }) };
-      h.load('settings/overview.js');
-      h.ctx.MM.settings.overview.init({ diskThresholds: { movies: 80 } });
+      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+      h.add('div', { id: 'set-now' });
+      h.add('div', { id: 'ov-storage-key' });
+      ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].forEach((id) => h.add('span', { id, textContent: '—' }));
+      h.ctx.MM.api = { get: (u) => { asked.push(u); return data ? Promise.resolve(data) : Promise.reject({}); } };
+      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+      h.ctx.MM.settings.overview.init({ boot: {} });
       await h.flush();
-      return h.doc.getElementById('ov-storage-chips').children.map((c) => c.textContent);
+      const $ = (id) => h.doc.getElementById(id);
+      return {
+        big: $('ov-storage-big').textContent,
+        chips: $('ov-storage-chips').children.map((c) => c.textContent),
+        segments: $('ov-storage-bar').children.map((c) => [c.className, c.style.flex]),
+        key: ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].map((id) => $(id).textContent),
+        note: $('ov-storage-note').textContent,
+        words: $('set-now-words').textContent,
+        strip: $('set-now-bar').children.map((c) => [c.className, c.style.getPropertyValue('--w')]),
+        idle: $('set-now').classList.contains('is-idle'),
+      };
     };
-    const counted = { used_bytes: 3, movies_bytes: 2, tv_bytes: 1, anime_bytes: 0 };
+    const stats = (storage, mode) => ({ mode: mode || 'on', storage });
     return {
-      none: await legend(0), some: await legend(10),
-      counted: await legend(0, counted), overCounted: await legend(0, { ...counted, tv_bytes: 4 }),
+      on: await draw(stats(figures())),
+      trial: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'trial')),
+      // free space under keep-free: the parts say what makes up the figure
+      short: await draw(stats(figures({ above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30) }))),
+      other: await draw(stats(figures({ kinds: { ...figures().kinds, other: kind(145, 0) } }))),
+      // no library has a folder: the media folder's figures, with nothing reclaimable
+      folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
+      none: await draw(stats({ configured: false, readable: false })),
+      unreadable: await draw(stats({ configured: true, readable: false })),
+      failed: await draw(null),
+      asked: [...new Set(asked)],
     };
   },
+
+
 };
 
 scenarios[process.argv[2]]().then((out) => console.log(JSON.stringify(out)));

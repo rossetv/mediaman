@@ -2,6 +2,10 @@
    admins. Desktop: a panel at the right. Below 700px: a bottom sheet. Motion is
    transform and opacity only, and nothing that opens moves what is below it. */
 
+/* One texture says it on every bar, swatch and meter: solid stays, hatched is reclaimable, and free
+   is an empty track with only an outline. */
+:root { --space-free-line: color-mix(in srgb, var(--t1) 40%, transparent); }
+
 /* ── The meter ── */
 
 .space-meter {
@@ -33,78 +37,61 @@
 .space-meter:active { transform: scale(.97); }
 /* Its ring lies on the bar's island, inside its edge, so it takes the glass's ring colour. */
 .space-meter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
-/* As wide as the bar and the figure it stands in for ("8.2 TB free", 5.15em), so the bar does not
-   shift as they come. */
-.space-meter__skel { width: calc(52px + 10px + 5.15em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
+/* As wide as the bar and the figure it stands in for ("1.17 TB available", 8.1em), so the bar does
+   not shift as they come. */
+.space-meter__skel { width: calc(52px + 10px + 8.1em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
 .space-meter__bar {
+  position: relative;
   flex: none;
   width: 52px;
   height: 6px;
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--t1) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--space-free-line);
   overflow: hidden;
   transition: transform var(--dur-open) var(--ease-spring);
 }
+/* Too small for a hatch: what is reclaimable is the lighter run between what stays and what is free. */
+.space-meter__held,
 .space-meter__fill {
-  display: block;
-  height: 100%;
+  position: absolute;
+  inset: 0;
   border-radius: inherit;
-  background: color-mix(in srgb, var(--t1) 82%, transparent);
-  transform: scaleX(var(--used, 0));
   transform-origin: 0 50%;
-  transition: filter var(--dur) var(--ease-out);
+  transition: transform var(--dur-draw) var(--ease-out), filter var(--dur) var(--ease-out);
 }
+.space-meter__held { background: color-mix(in srgb, var(--t1) 30%, transparent); transform: scaleX(var(--held, 0)); }
+.space-meter__fill { background: color-mix(in srgb, var(--t1) 82%, transparent); transform: scaleX(var(--used, 0)); }
 .space-meter > .ico { font-size: 14px; transition: transform var(--dur-open) var(--ease-spring); }
-.space-meter__leaving { color: var(--t3); }
-.space-meter__leaving::before { content: "·"; margin-right: 10px; }
 .space-meter--warn .space-meter__fill { background: var(--orange); }
 .space-meter--warn .space-meter__free { color: color-mix(in srgb, var(--orange) 65%, var(--t1)); }
 .space-meter--bad .space-meter__fill { background: var(--danger); }
 .space-meter--bad .space-meter__free { color: var(--danger-text); }
 .space-meter--off .space-meter__free,
 .space-meter--off > .ico { color: var(--t3); }
-.space-meter > .ico.space-meter__warn { color: var(--warning); }
-.space-meter--scanning > :is(.space-meter__bar, .ico:first-child) { animation: loading-pulse 1.6s ease-in-out infinite; }
-@media (max-width: 1919.98px) { .space-meter__leaving { display: none; } }
 @media (max-width: 699.98px) {
   .space-meter { flex: 0 1 auto; min-width: 44px; padding: 0 8px; gap: 8px; }
   .space-meter .space-meter__free { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .space-meter > .ico { flex: none; }
   .space-meter .space-meter__bar { flex-shrink: 99; width: 36px; min-width: 18px; } /* it gives way before the words */
-  .space-meter .space-meter__skel { width: calc(36px + 8px + 6.5em); }
+  .space-meter .space-meter__skel { width: calc(36px + 8px + 4.6em); }
 }
-/* Without room "1.2 TB free" is "1.2 TB", and then the bar alone; never a figure cut short. */
-.wbar.is-snug .space-meter__word { display: none; }
-.wbar.is-tight .space-meter > :is(.space-meter__free, .space-meter__leaving) { display: none; }
+/* Without room the little bar goes first, so "1.17 TB available" still reads whole; only with
+   less room again is it the bar alone. Never a figure cut short. */
+.wbar.is-snug .space-meter .space-meter__bar { display: none; }
+.wbar.is-tight .space-meter .space-meter__bar { display: block; }
+/* A phone has no more room for the figure's words beside the downloads and the profile button, so
+   its snug bar spends less on spacing and on the name; the figure itself keeps its size. */
+@media (max-width: 699.98px) {
+  .wbar.is-snug { gap: 4px; }
+  .wbar.is-snug .brand { font-size: 18px; padding-inline: 10px; }
+  .wbar.is-snug .nav-end { gap: 2px; }
+  .wbar.is-snug .space-meter { padding: 0 5px; margin-left: 0; }
+}
+.wbar.is-tight .space-meter > .space-meter__free { display: none; }
 .wbar.is-tight .space-meter { min-width: 44px; }
 @media (max-width: 339.98px) {
   .space-meter { gap: 6px; padding: 0 6px; }
   .space-meter .space-meter__bar { width: 28px; }
-}
-
-/* Beside Leaving soon's heading: how much, and the way to Scheduled. */
-.space-row-link {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  color: var(--t3);
-  white-space: nowrap;
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.space-row-link::after { content: ""; position: absolute; inset: -12px -10px; } /* 44px to tap */
-@media (hover: hover) {
-  .space-row-link:hover { color: var(--t1); }
-}
-.space-row-link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; border-radius: var(--r-xxs); }
-.space-row-link > .ico { font-size: 9px; transition: transform var(--dur) var(--ease-out); }
-@media (hover: hover) {
-  .space-row-link:hover > .ico { transform: translateX(2px); }
-}
-.watch-row__head:has(> .space-row-link) { align-items: baseline; }
-@media (max-width: 599.98px) {
-  .watch-row__head:has(> .space-row-link) { flex-wrap: wrap; gap: 2px 12px; }
 }
 
 /* ── The panel ── */
@@ -120,6 +107,9 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 }
 
 .space { position: fixed; inset: 0; z-index: var(--z-modal-backdrop); }
+/* Opened from Settings, it stands over Settings; its Keep menu over it. */
+html.has-you .space { z-index: calc(var(--z-modal) + 2); }
+html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 /* On its way out under what opened over it. */
 .space.is-under { z-index: calc(var(--z-modal-backdrop) - 1); }
 /* A plain dim, light enough that the panel's glass has the page to show. */
@@ -197,7 +187,11 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 }
 .space-tab[aria-selected="true"] { font-weight: 600; }
 .space-tab:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
-.space-tab__count { margin-left: 5px; font-weight: 500; color: var(--t3); font-variant-numeric: tabular-nums; }
+/* Up by the word and out of the flow, so the tabs beside it never move when a count comes. */
+.space-tab:has(> .space-tab__count) { position: relative; }
+.space-tab__count { position: absolute; top: 5px; right: 2px; font-size: 10.5px; font-weight: 500; line-height: 1; color: var(--t3); font-variant-numeric: tabular-nums; }
+.space-tab__count.is-pop { animation: space-pop .36s var(--ease-out); }
+@keyframes space-pop { 40% { transform: scale(1.35); color: var(--t1); } }
 .space-tab__count:empty { display: none; }
 .space__close {
   flex: none;
@@ -245,15 +239,14 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 /* Where it cannot follow the scroll, the fade stays (at the end of this sheet, after the pane's
    other paddings). */
 .space__foot { flex: none; display: flex; align-items: center; gap: 12px; min-height: 65px; padding: 12px 14px 12px 20px; border-top: 1px solid var(--hair); }
-.space__scan-status { flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; }
-.space__scan-status--ok { color: var(--success); }
-.space__scan-status--error { color: var(--danger-text); }
-.space__scan-status a { position: relative; color: var(--accent-text); }
-.space__scan-status a::after { content: ""; position: absolute; inset: -15px -6px; }
-.space__scan { min-width: 10.5em; }
-.space__scan[aria-disabled="true"] { opacity: 1; cursor: default; }
-.space__scan.is-busy { background: var(--rgba-accent-bg); color: var(--accent-text); }
-.space__scan.is-busy > .ico { animation: spin 1s linear infinite; }
+/* The foot: the rule as it stands, and the way to its settings. */
+.space__rule { flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--t3); text-wrap: pretty; }
+.space__rule-dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--success); vertical-align: 1px; transition: background-color var(--dur) var(--ease-out); }
+.space__rule[data-rule="trial"] .space__rule-dot,
+.space__rule:is([data-rule="limit"], [data-rule="waiting"]) .space__rule-dot { background: var(--warning); }
+.space__rule[data-rule="off"] .space__rule-dot { background: var(--t4); }
+.space__rule[data-rule="stopped"] .space__rule-dot { background: var(--danger); }
+.space__settings { flex: none; }
 
 /* A focus target that is not a control: an empty list, when the last row goes. */
 .space-pane :is(.space-empty, .space-list-head__title):focus { outline: none; }
@@ -275,18 +268,30 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-notice ul { list-style: none; min-width: 0; display: grid; gap: 4px; }
 .space-notice b { font-weight: 600; overflow-wrap: anywhere; }
 .space-notice--info { background: var(--s3); color: var(--t2); }
+.space-notice--ok { background: color-mix(in srgb, var(--success) 11%, transparent); color: color-mix(in srgb, var(--success) 45%, var(--t1)); }
+.space-notice > div { flex: 1; min-width: 0; }
+.space-notice p { text-wrap: pretty; }
+.space-notice p + p { margin-top: 2px; opacity: .86; }
+.space-notice .btn { margin-top: 9px; }
+.space-notice > .ico.is-turning { animation: spin 1s linear infinite; }
+/* How far making room has got. */
+.space-prog { height: 4px; margin-top: 9px; border-radius: var(--r-pill); background: color-mix(in srgb, currentColor 20%, transparent); overflow: hidden; }
+.space-prog > i { display: block; height: 100%; border-radius: inherit; background: currentColor; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
 
 /* ── Storage ── */
 
 .space-c--movies { --c: var(--orange); }
 .space-c--tv { --c: var(--accent); }
 .space-c--anime { --c: var(--purple); }
-.space-c--other { --c: var(--grey); }
+/* Darker than the Stays swatch, so the two never read as one, and no darker, so it holds 3:1 on the glass. */
+.space-c--other { --c: #86868c; }
 .space-c--free { --c: #48484d; }
 
 .space-body { display: flex; flex-direction: column; flex: 1; }
 .space-fig { flex: none; display: grid; min-height: 74px; margin-bottom: 6px; pointer-events: none; }
 .space-fig > * { grid-area: 1 / 1; min-width: 0; }
+.space-fig > .space-fig__one { transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+.space-fig > .space-fig__one:not(.is-on) { opacity: 0; transform: translateY(4px); }
 .space-fig__n {
   display: flex;
   flex-wrap: wrap;
@@ -302,17 +307,14 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 }
 .space-fig__n small { font-size: 17px; font-weight: 500; letter-spacing: -.01em; color: var(--t2); }
 .space-fig__n .space-dot { align-self: center; width: 11px; height: 11px; }
-.space-fig__line { margin-top: 5px; font-size: 13px; color: var(--t3); }
-.space-fig__line:is(.space-fig__line--warn, .space-fig__line--bad) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.space-fig__line--warn { color: color-mix(in srgb, var(--orange) 65%, var(--t1)); }
-.space-fig__line--bad { color: var(--danger-text); }
+.space-fig__line { margin-top: 5px; font-size: 13px; color: var(--t3); text-wrap: pretty; }
 .space-dot { display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 /* Free is the grey of the glass over a white page: it is drawn with an edge, in its key and in the bar. */
 .space-c--free .space-dot,
-.space-seg--free::before { box-shadow: inset 0 0 0 1.5px var(--t3); }
+.space-seg--free::before { box-shadow: inset 0 0 0 1.5px var(--space-free-line); }
 
 .space-bar { position: relative; flex: none; display: flex; align-items: center; gap: 3px; height: 60px; margin: 0 -2px; }
-.space-seg { position: relative; flex: var(--v) 1 0; min-width: 12px; height: 60px; border-radius: var(--r-sm); }
+.space-seg { position: relative; flex: var(--v) 1 0; min-width: 12px; height: 60px; border-radius: var(--r-sm); transition: flex-grow var(--dur-draw) var(--ease-out); }
 .space-seg:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -6px; border-radius: var(--r-sm); }
 /* 22px tall at rest, grown by --k from its middle: resized rather than scaled, so Free's edge and
    the round ends keep their width instead of stretching. */
@@ -320,36 +322,82 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
   content: "";
   position: absolute;
   inset: calc(50% - 11px * var(--k, 1)) 0;
+  right: calc(var(--part, 0) * 100%);
   border-radius: 1px;
   background: var(--c);
-  transition: inset var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
+  transition: top var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out), right var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+/* A kind's solid run stays; its hatched run, at the end, is reclaimable. */
+.space-seg > .space-seg__room {
+  position: absolute;
+  top: calc(50% - 11px * var(--k, 1));
+  bottom: calc(50% - 11px * var(--k, 1));
+  right: 0;
+  width: calc(var(--part, 0) * 100%);
+  border-radius: 1px;
+  pointer-events: none;
+  transition: top var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out), width var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+.space-hatch {
+  --hc: var(--c, color-mix(in srgb, var(--t1) 72%, transparent));
+  background-color: color-mix(in srgb, var(--hc) 20%, transparent);
+  background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
 }
 /* Only the bar's two outer ends are round; every corner between parts is nearly square. */
 .space-seg--first::before { border-start-start-radius: 11px; border-end-start-radius: 11px; }
 .space-seg--last::before { border-start-end-radius: 11px; border-end-end-radius: 11px; }
-.space-bar.has-active .space-seg::before { --k: .72; opacity: .28; }
-.space-bar.has-active .space-seg.is-active::before { --k: 1.5; opacity: 1; }
-.space-bar:not(.has-active) .space-seg:active::before { --k: 1.2; }
-/* What the filesystem keeps back: neither used nor free. */
-.space-bar__rest { flex: var(--v) 1 0; height: 22px; border-radius: 1px 11px 11px 1px; background: var(--rgba-overlay-sm); }
-.space-tick {
-  position: absolute;
-  inset-block: 8px;
-  left: var(--at);
-  width: 2px;
-  margin-left: -1px;
-  border-radius: 2px;
-  background: var(--t1);
-  opacity: .75;
-  pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out);
-}
-.space-bar.has-active .space-tick { opacity: .2; }
-.space-tick-label { position: relative; flex: none; height: 17px; margin-top: -4px; font-size: 11px; color: var(--t3); }
-.space-tick-label > span { position: absolute; white-space: nowrap; }
+.space-bar.has-active .space-seg::before,
+.space-bar.has-active .space-seg > .space-seg__room { --k: .72; opacity: .28; }
+.space-bar.has-active .space-seg.is-active::before,
+.space-bar.has-active .space-seg.is-active > .space-seg__room { --k: 1.5; opacity: 1; }
+.space-bar:not(.has-active) .space-seg:active::before,
+.space-bar:not(.has-active) .space-seg:active > .space-seg__room { --k: 1.2; }
+.space-seg--free::before { background: transparent; }
 
+/* Stays, Reclaimable, Free: the bar's key and its three figures in one. Pointing at one lights its
+   part of every bar. */
+.space-stats { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 2px 0 4px; border-radius: var(--r-lg); background: var(--s2); }
+.space-stat { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 10px 12px 11px; text-align: left; border-radius: var(--r-lg); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.space-stat + .space-stat::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 1px; background: var(--hair); }
+.space-stat__k { display: flex; align-items: center; gap: 7px; font-size: 12px; line-height: 1.5; color: var(--t2); white-space: nowrap; }
+.space-stat b { font-size: 17px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.space-stat small { display: block; overflow: hidden; font-size: 11.5px; line-height: 1.35; color: var(--t3); white-space: nowrap; text-overflow: ellipsis; }
+.space-stat > .ico { position: absolute; top: calc(50% - 5px); right: 11px; font-size: 10px; color: var(--t4); transition: transform var(--dur) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+@media (hover: hover) {
+  button.space-stat:hover { background: var(--s3); }
+  button.space-stat:hover > .ico { color: var(--t2); transform: translateX(2px); }
+}
+@media (max-width: 479.98px) {
+  .space-stat { padding-inline: 10px; }
+  .space-stat > .ico { right: 7px; }
+  /* On a phone a caption wraps rather than being cut. */
+  .space-stat small { white-space: normal; text-overflow: clip; text-wrap: balance; }
+}
+.space-stat.is-none b, .space-stat.is-none small,
+.space-stat.is-dim b, .space-stat.is-dim small { color: var(--t3); }
+.space-stat.is-none b, .space-stat.is-none small { color: var(--t4); }
+.space-stat.is-none > .ico { visibility: hidden; }
+.space-sw { flex: none; width: 16px; height: 9px; border-radius: 2.5px; }
+.space-sw:not(.space-hatch, .space-sw--free) { background: color-mix(in srgb, var(--t1) 72%, transparent); }
+.space-sw--free { box-shadow: inset 0 0 0 1.5px var(--space-free-line); }
+.space-body[data-show="room"] .space-seg::before,
+.space-body[data-show="free"] .space-seg:not(.space-seg--free)::before,
+.space-body[data-show="free"] .space-seg > .space-seg__room,
+.space-body[data-show="stays"] .space-seg > .space-seg__room,
+.space-body[data-show="stays"] .space-seg--free::before { opacity: .22; }
+.space-body[data-show="room"] .space-seg > .space-seg__room,
+.space-body[data-show="stays"] .space-seg:not(.space-seg--free)::before,
+.space-body[data-show="free"] .space-seg--free::before { --k: 1.36; }
+.space-body[data-show="room"] .space-disk__part--stays,
+.space-body[data-show="free"] .space-disk__part,
+.space-body[data-show="stays"] .space-disk__part--room { opacity: .25; }
+.space-body[data-show] .space-stat:not(.is-shown) { opacity: .5; }
+.space-count { font-variant-numeric: tabular-nums; }
 .space-stage { position: relative; flex: 1 0 auto; display: grid; min-height: 560px; }
-.space-layer { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; }
+.space-layer { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-push); }
+/* The old layer goes first, then the new one comes: they never print over each other. */
+.space-layer.is-off { opacity: 0; transform: translateX(calc(18px * var(--dx, 1))); pointer-events: none; }
 .space-cats { display: flex; flex-direction: column; margin: 8px -10px 0; }
 .space-cat {
   display: grid;
@@ -369,7 +417,8 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-cat:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-lg); }
 .space-cat b { display: block; font-size: 15px; font-weight: 500; line-height: 1.3; }
 .space-cat small { display: block; font-size: 12px; color: var(--t3); }
-.space-cat__size { text-align: right; font-size: 15px; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.space-cat__size { min-width: 122px; text-align: right; font-size: 15px; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.space-cat__size small { font-variant-numeric: tabular-nums; }
 .space-cat > .ico { font-size: 10px; color: var(--t4); }
 .space-cat[aria-disabled="true"] { cursor: default; }
 @media (hover: hover) {
@@ -392,10 +441,14 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-disk__line { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; }
 .space-disk__path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space-disk__free { color: var(--t3); white-space: nowrap; }
-.space-disk__bar { height: 6px; margin-top: 8px; border-radius: var(--r-pill); background: var(--rgba-overlay-lg); overflow: hidden; }
-.space-disk__fill { display: block; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--t1) 70%, transparent); transform: scaleX(var(--used)); transform-origin: 0 50%; }
-.space-disk--over .space-disk__fill { background: var(--danger); }
-.space-disk--over .space-disk__free { color: var(--danger-text); }
+.space-disk__bar { display: flex; gap: 2px; height: 8px; margin-top: 8px; border-radius: var(--r-pill); box-shadow: inset 0 0 0 1px var(--space-free-line); overflow: hidden; }
+.space-disk__part { flex: 0 0 calc(var(--w, 0) * 100%); min-width: 0; height: 100%; border-radius: 2px; transition: flex-basis var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out), background-color var(--dur) var(--ease-out); }
+.space-disk__part--stays { background: color-mix(in srgb, var(--t1) 72%, transparent); }
+/* No kind's colour here, so the hatch is drawn stronger to hold against the track. */
+.space-disk__part--room.space-hatch { --hc: color-mix(in srgb, var(--t1) 88%, transparent); background-color: color-mix(in srgb, var(--t1) 16%, transparent); background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.6px, transparent 2.6px, transparent 4.4px, var(--hc) 5.4px); }
+.space-disk--held .space-disk__part--stays { background: var(--danger); }
+.space-disk__free b { font-weight: 500; color: var(--t1); }
+.space-disk__free.is-idle, .space-sub small.is-idle { color: var(--t3); }
 
 .space-after {
   display: flex;
@@ -466,13 +519,20 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-heavy__text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space-heavy__text b { font-size: 14px; font-weight: 500; line-height: 1.3; }
 .space-heavy__text small { font-size: 12px; color: var(--t3); }
+.space-heavy.is-in .space-heavy__slot { animation: space-rise var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 28ms); }
+@keyframes space-rise { from { opacity: 0; transform: translateY(6px); } }
 .space-heavy__size { align-self: start; padding-top: 3px; text-align: right; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .space-heavy__size--none { font-size: 12px; color: var(--t3); }
 .space-line { display: block; height: 4px; margin-top: 6px; border-radius: var(--r-pill); background: var(--hair); overflow: hidden; }
-.space-line__fill { display: block; height: 100%; border-radius: inherit; background: var(--c); transform: scaleX(var(--share)); transform-origin: 0 50%; }
+.space-line__fill { display: block; height: 100%; border-radius: inherit; background: var(--c); transform: scaleX(var(--share)); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
+.space-line__fill.space-hatch { background-color: color-mix(in srgb, var(--c) 26%, transparent); }
 .space-tag { font-weight: 500; }
 .space-tag--kept { color: color-mix(in srgb, var(--success) 70%, var(--t1)); }
-.space-tag--leaving { color: color-mix(in srgb, var(--orange) 70%, var(--t1)); }
+.space-tag--room { color: var(--t2); }
+.space-tag--not { color: color-mix(in srgb, var(--orange) 70%, var(--t1)); }
+/* Other: what it is, and that none of it is ever evicted. */
+.space-other { max-width: 400px; padding: 14px 0 6px; font-size: 14px; line-height: 1.5; color: var(--t2); text-wrap: pretty; }
+.space-other b { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; color: var(--t1); }
 .space-note { padding: 6px 0; font-size: 12px; color: var(--t3); }
 
 .space-mini { position: relative; display: block; flex: none; width: 36px; height: 54px; border-radius: 5px; background: var(--s3); outline: 1px solid var(--hair); outline-offset: -1px; overflow: hidden; }
@@ -493,7 +553,7 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-skel__heavy > .skel { height: 11px; border-radius: var(--r-pill); }
 .space-skel__heavy > .skel:first-child { height: 54px; border-radius: 5px; }
 
-/* ── Scheduled and Deleted ── */
+/* ── Reclaimable and Evicted ── */
 
 .space-list-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 4px; }
 .space-list-head > div { flex: 1; min-width: 0; }
@@ -533,12 +593,68 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 .space-item small { display: block; margin-top: 2px; font-size: 12px; color: var(--t3); }
 .space-item small.space-item__when { display: flex; align-items: center; gap: 5px; color: var(--t2); }
 .space-item__when > .ico { flex: none; font-size: 11px; }
-.space-item small.space-item__when--soon { color: color-mix(in srgb, var(--orange) 70%, var(--t1)); }
+.space-item__when > span { text-wrap: pretty; }
+.space-item__title { padding-block: 13px; margin-block: -13px; }
+.space-next { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: var(--r-pill); background: var(--s3); font-size: 11px; font-style: normal; font-weight: 600; color: var(--t2); white-space: nowrap; vertical-align: 1px; }
+.space-item .space-mini > img { transition: filter var(--dur-slow) var(--ease-out); }
+/* The front of the line while room is made: it is the one going now. */
+.space-item.is-leaving .space-mini > img { filter: saturate(.35) brightness(.75); }
+.space-item.is-leaving .space-item__when { color: var(--g-warning-text); }
+.space-item.is-leaving .space-item__title { color: var(--t2); }
+.space-item.is-leaving .watch-keep { visibility: hidden; }
+.space-item.is-new, .space-group.is-new { animation: space-arrive var(--dur-draw) var(--ease-out) both; }
+@keyframes space-arrive { from { opacity: 0; transform: translateY(-10px); } }
+.space-quiet { font-size: 12px; color: var(--t3); white-space: nowrap; }
+.space-list + .space-sub { margin-top: 26px; }
+.space-sub > small { margin-left: 8px; font-weight: 400; color: var(--t3); }
+.space-sub + .space-list { margin-top: 0; }
+.space-more-line { display: flex; justify-content: flex-end; padding: 10px 0 2px; }
+.space-more-line[hidden] { display: none; }
+.space-more { padding-block: 13px; margin-block: -13px; }
+.space-sure { display: flex; align-items: center; gap: 7px; padding: 0 0 4px; font-size: 12px; color: color-mix(in srgb, var(--success) 55%, var(--t1)); }
+.space-sure > .ico { flex: none; font-size: 13px; }
+
+/* What an evicted title's list is headed by: when, and what the room was for. */
+.space-group { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 0; padding-bottom: 4px; font-size: 13px; line-height: 1.4; color: var(--t2); }
+.space-list-head + .space-group { margin-top: 12px; }
+.space-group > span { flex: 1; min-width: 0; text-wrap: pretty; }
+.space-group b { font-weight: 600; color: var(--t1); }
+.space-group small { flex: none; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.space-group + .space-list { margin-top: 0; }
+.space-item--evicted small.space-item__when { color: var(--t3); }
+
+/* An evicted title keeps its picture, drained of colour; as it downloads again the colour rises
+   back from the foot (--got). */
+@property --got { syntax: "<number>"; inherits: true; initial-value: 0; }
+.space-art > img:not(.space-art__fill) { filter: saturate(.35) brightness(.75); transition: filter var(--dur-slow) var(--ease-out); }
+.space-art > .space-art__fill {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: linear-gradient(to top, #000 calc(var(--got) * 114% - 14%), transparent calc(var(--got) * 114%));
+  mask-image: linear-gradient(to top, #000 calc(var(--got) * 114% - 14%), transparent calc(var(--got) * 114%));
+}
+.space-art.is-back > img:not(.space-art__fill) { filter: none; }
+.space-art.is-settling { transition: --got var(--dur-draw) var(--ease-out); }
+
+/* Download again: one button that tells the whole way back, in the colours of the app's own
+   download steps. Every step keeps its size, room for its widest words ("Downloading 100%"). */
+.space-go { position: relative; isolation: isolate; overflow: hidden; box-sizing: border-box; height: 34px; min-height: 34px; min-width: 150px; justify-content: center; padding-inline: 12px; font-variant-numeric: tabular-nums; transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out); }
+.space-go[aria-disabled="true"] { opacity: 1; cursor: default; }
+.space-go > .space-go__fill { position: absolute; inset: 0; z-index: -1; background: var(--rgba-accent-bg-hover); transform: scaleX(var(--got, 0)); transform-origin: 0 50%; opacity: 0; transition: opacity var(--dur) var(--ease-out); }
+.space-go.is-downloading > .space-go__fill { opacity: 1; }
+.space-go.is-queued { background-color: var(--rgba-warning-bg); color: var(--warning); border-color: transparent; }
+.space-go.is-downloading { background-color: var(--rgba-accent-bg); color: var(--accent-text); border-color: transparent; }
+.space-go:is(.is-ready, .is-play) { background-color: var(--rgba-success-bg); color: var(--success); border-color: transparent; }
+.space-go:is(.is-queued, .is-downloading, .is-ready, .is-play)::before { opacity: 0; }
+.space-go .ico { flex: none; font-size: 11px; }
+.space-go__say { display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1; white-space: nowrap; }
+@media (max-width: 479.98px) { .space-go { min-width: 146px; padding-inline: 10px; font-size: 13px; } }
+
+/* Words that change in place: the old fade where they stood while the new rise in. */
+.space-ghost { position: absolute; pointer-events: none; white-space: nowrap; }
+.space-in { display: inline-block; }
 .space-item .watch-keep { align-self: center; }
 .space-item .watch-keep::before { background-image: var(--g-chip-floor); }
-.space-item--deleted .space-mini > img { filter: saturate(.35) brightness(.75); }
-.space-redo { min-width: 112px; }
-.space-redo.is-success { opacity: 1; }
 .space-more {
   position: relative;
   display: inline-flex;
@@ -626,6 +742,20 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
   .space-tab { padding: 0 7px; font-size: 13px; }
 }
 
+/* While the sheet is open on a phone or a tablet, toasts sit just above its foot: never over its
+   tabs, its close button or Cleanup settings. */
+@media (max-width: 1099.98px) {
+  html.has-space body .ui-toast-host { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); justify-content: flex-end; }
+}
+@media (max-width: 699.98px) {
+  html.has-space body .ui-toast-host { bottom: calc(env(safe-area-inset-bottom, 0px) + 78px); }
+}
+/* A small text link is 44px tall to a finger, without growing. */
+@media (pointer: coarse) {
+  .space-item__title { position: relative; }
+  a.space-item__title::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 44px; transform: translateY(-50%); }
+}
+
 /* The titles on their way between the panel and All titles. */
 .space-flight { position: fixed; inset: 0; z-index: calc(var(--z-modal) + 1); overflow: hidden; pointer-events: none; }
 .space-flight__it { position: absolute; transform-origin: 0 0; will-change: transform; }
@@ -637,8 +767,15 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 @media (prefers-reduced-motion: reduce) {
   .space__panel,
   .space-pane { transform: none; }
-  .space-meter--scanning > :is(.space-meter__bar, .ico:first-child),
-  .space__scan.is-busy > .ico { animation: loading-pulse 1.6s ease-in-out infinite !important; }
+  .space-meter__held, .space-meter__fill, .space-disk__part, .space-seg, .space-seg::before, .space-seg > .space-seg__room,
+  .space-prog > i, .space-line__fill, .space-art.is-settling, .space-art > img:not(.space-art__fill), .space-item .space-mini > img,
+  .space-go, .space-go > .space-go__fill, .space-stat, .space-stat > .ico, .space-cat, .space__rule-dot { transition: none; }
+  .space-item.is-new, .space-group.is-new, .space-tab__count.is-pop, .space-heavy.is-in .space-heavy__slot,
+  .space-notice > .ico.is-turning { animation: none; }
+  /* What still changes only fades where it stands. */
+  .space-layer, .space-fig > .space-fig__one { transition: opacity var(--dur) linear; }
+  .space-layer.is-off, .space-fig > .space-fig__one:not(.is-on) { transform: none; }
+  .ui-toast-host .ui-toast { transform: none !important; }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
   .space-meter:hover .space-meter__bar,
@@ -651,13 +788,12 @@ html.has-space .watch-keep-menu { z-index: calc(var(--z-modal) + 1); }
 
 /* Forced colours take the fills that carry the sizes; these keep theirs. */
 @media (forced-colors: active) {
-  .space-meter__bar, .space-meter__fill, .space-seg::before, .space-bar__rest, .space-tick, .space-dot,
-  .space-disk__bar, .space-disk__fill, .space-line, .space-line__fill { forced-color-adjust: none; }
+  .space-meter__bar, .space-meter__fill, .space-meter__held, .space-seg::before, .space-dot, .space-hatch, .space-sw,
+  .space-disk__bar, .space-disk__part, .space-line, .space-line__fill { forced-color-adjust: none; }
   .space-meter__bar, .space-disk__bar, .space-line { outline: 1px solid CanvasText; }
-  .space-meter__fill, .space-disk__fill { background: Highlight; }
+  .space-meter__fill, .space-disk__part--stays { background: Highlight; }
   .space-seg::before { outline: 1px solid CanvasText; }
   .space-seg--free::before { background: Canvas; }
-  .space-tick { background: CanvasText; }
   .space-tab[aria-selected="true"] { text-decoration: underline; text-underline-offset: 4px; }
   .space__ink { display: none; }
   .space-notice { border: 1px solid CanvasText; }

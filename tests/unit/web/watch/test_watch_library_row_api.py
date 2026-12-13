@@ -93,7 +93,7 @@ def test_the_pages_of_a_row_are_the_watch_pages_row(client, kind, title):
     assert _page(client, kind)["total"] == len(rows[title])
 
 
-def test_a_show_says_its_leaving_season_in_its_row_and_in_a_search(client, conn):
+def test_a_show_with_a_deletion_on_a_season_says_nothing_of_leaving(client, conn):
     insert_scheduled_action(
         conn, media_item_id="501", execute_at=(now_utc() + timedelta(days=2, hours=1)).isoformat()
     )
@@ -102,9 +102,8 @@ def test_a_show_says_its_leaving_season_in_its_row_and_in_a_search(client, conn)
     [found] = client.get("/api/watch/search", params={"q": "coast"}).json()["items"]
 
     for card in (show, found):
-        said = [card[k] for k in ("leaving_season", "leaving_id", "keep_id")]
-        assert said == [1, "501", None]
-        assert card["leaving_days"] is not None
+        assert not {"leaving_days", "keep_id"} & card.keys()
+        assert "leaving_season" not in card and "leaving_id" not in card
 
 
 def test_the_watch_pages_cursor_goes_on_where_its_first_page_ends(client, monkeypatch):

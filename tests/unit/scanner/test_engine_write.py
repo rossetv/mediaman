@@ -1,4 +1,4 @@
-"""Tests for scan engine write-phase behaviour (dry_run suppression, added_at resolution)."""
+"""Tests for scan engine write-phase behaviour: what a scan writes and what a failure leaves."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import requests
 from mediaman.db import init_db
 from mediaman.scanner import _scan_library, engine, repository
 from mediaman.scanner.arr_link import link_arr_ids
-from mediaman.scanner.deletions import DeletionExecutor
 from mediaman.scanner.engine import ScanEngine
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.mail.newsletter import NewsletterConfigError
@@ -36,10 +35,8 @@ def mock_plex():
     return client
 
 
-class TestRunScanDryRun:
-    """``dry_run`` must skip *every* mutating side-effect of a
-    full scan, not just the on-disk rm.
-    """
+class TestAScanSchedulesAndDeletesNothing:
+    """The weekly scan stores what Plex lists and does its follow-ups; it removes no title."""
 
     def _stale_movie(self, key="100", days_old=60):
         now = datetime.now(UTC)
@@ -52,272 +49,100 @@ class TestRunScanDryRun:
             "poster_path": None,
         }
 
-    def test_dry_run_does_not_write_schedule_deletion(self, conn, mock_plex, freezer):
-        """A stale movie that would normally schedule deletion must NOT
-        write a ``scheduled_actions`` row when ``dry_run=True``.
-        """
-        mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
-        mock_plex.get_watch_history.return_value = []
-
+    def _scan(self, conn, plex):
         with (
-            patch("mediaman.scanner.engine._send_newsletter") as mock_news,
-            patch("mediaman.scanner.engine._refresh_recommendations") as mock_recs,
+            patch("mediaman.scanner.engine._send_newsletter") as news,
+            patch("mediaman.scanner.engine._refresh_recommendations"),
         ):
-            engine = ScanEngine(
+            result = ScanEngine(
                 conn=conn,
-                plex_client=mock_plex,
+                plex_client=plex,
                 library_ids=["1"],
                 library_types={"1": "movie"},
                 secret_key="k",
-                min_age_days=30,
-                inactivity_days=30,
-                dry_run=True,
-            )
-            result = engine.run_scan()
+            ).run_scan()
+        return result, news
 
-        assert result["scheduled"] == 1, "summary still reports the would-be schedule"
-        # No scheduled_actions row written.
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM scheduled_actions WHERE action='scheduled_deletion'"
-            ).fetchone()[0]
-            == 0
-        )
-        # No audit_log entry from schedule_deletion either.
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM audit_log WHERE action='scheduled_deletion'"
-            ).fetchone()[0]
-            == 0
-        )
-        # Newsletter and recommendations refresh must be skipped.
-        mock_news.assert_not_called()
-        mock_recs.assert_not_called()
+    def test_an_old_unwatched_title_is_stored_and_not_scheduled(self, conn, mock_plex, freezer):
+        mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
 
-    def test_dry_run_does_not_remove_orphans(self, conn, mock_plex, freezer):
-        """Pre-existing media_items that are no longer in Plex must NOT
-        be deleted in dry_run mode.
-        """
-        # Seed 50 prior items so the orphan-guard ratio check would
-        # otherwise pass once Plex returns nothing.
+        result, _ = self._scan(conn, mock_plex)
+
+        assert result["scanned"] == 1
+        assert conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+
+    def test_a_deletion_already_due_is_not_carried_out(self, conn, mock_plex, freezer):
+        insert_media_item(
+            conn,
+            id="100",
+            title="Due",
+            plex_rating_key="100",
+            plex_library_id=1,
+            file_path="/media/movies/Stale 100",
+            file_size_bytes=1,
+        )
+        insert_scheduled_action(
+            conn,
+            media_item_id="100",
+            action="scheduled_deletion",
+            token="t",
+            execute_at=(datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+            token_used=False,
+        )
+        mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
+
+        with patch("mediaman.scanner.deletions.delete_tracked_files") as removed:
+            self._scan(conn, mock_plex)
+
+        removed.assert_not_called()
+        assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+        assert conn.execute("SELECT 1 FROM media_items WHERE id = '100'").fetchone()
+
+    def test_a_keep_with_no_end_date_is_left_alone(self, conn, mock_plex, freezer):
+        insert_media_item(
+            conn, id="100", title="Kept", plex_rating_key="100", plex_library_id=1, file_path="/k"
+        )
+        insert_scheduled_action(
+            conn,
+            media_item_id="100",
+            action="protected_forever",
+            token="t",
+            execute_at=None,
+            token_used=True,
+        )
+        mock_plex.get_movie_items.return_value = [self._stale_movie("100")]
+
+        self._scan(conn, mock_plex)
+
+        row = conn.execute("SELECT action, execute_at FROM scheduled_actions").fetchone()
+        assert (row["action"], row["execute_at"]) == ("protected_forever", None)
+
+    def test_orphans_are_still_removed(self, conn, mock_plex, freezer):
         for i in range(50):
             insert_media_item(
                 conn,
                 id=f"orphan-{i}",
                 title=f"Title {i}",
                 plex_rating_key=f"orphan-{i}",
+                plex_library_id=1,
                 added_at="2026-01-01",
                 file_path=f"/media/{i}",
                 file_size_bytes=1,
             )
-
-        # Plex returns one current item — without the dry_run guard,
-        # the other 49 would be eligible for orphan removal.
-        mock_plex.get_movie_items.return_value = [self._stale_movie("orphan-0", days_old=5)]
-        mock_plex.get_watch_history.return_value = []
-
-        with (
-            patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
-        ):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=["1"],
-                library_types={"1": "movie"},
-                secret_key="k",
-                dry_run=True,
-            )
-            result = engine.run_scan()
-
-        assert result["removed"] == 0
-        # Original 50 items still present (the upsert may have updated
-        # one row to match the Plex item, but no DELETE ran).
-        assert conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0] == 50
-
-    def test_dry_run_does_not_send_newsletter(self, conn, mock_plex):
-        """The mailer must not be invoked in dry_run mode."""
-        with (
-            patch("mediaman.scanner.engine._send_newsletter") as mock_news,
-            patch("mediaman.scanner.engine._refresh_recommendations"),
-        ):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="k",
-                dry_run=True,
-            )
-            engine.run_scan()
-
-        mock_news.assert_not_called()
-
-    def test_dry_run_does_not_clean_up_expired_snoozes(self, conn, mock_plex, freezer):
-        """An expired snooze must not be deleted in dry_run mode —
-        cleanup is a write that ``run_scan`` (via ``execute_deletions``)
-        would normally perform but must be suppressed under a true
-        preview.
-        """
-        now = datetime.now(UTC)
-        past = (now - timedelta(seconds=1)).isoformat()
-        # Seed a media item + expired snooze.
-        insert_media_item(
-            conn,
-            id="m1",
-            title="Snoozed",
-            plex_rating_key="m1",
-            added_at=now,
-            file_path="/m1",
-            file_size_bytes=0,
-        )
-        insert_scheduled_action(
-            conn, media_item_id="m1", action="snoozed", execute_at=past, token="tok-snz"
-        )
-
-        with (
-            patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
-        ):
-            engine = ScanEngine(
-                conn=conn,
-                plex_client=mock_plex,
-                library_ids=[],
-                library_types={},
-                secret_key="k",
-                dry_run=True,
-            )
-            engine.run_scan()
-
-        # The expired snooze row must still exist.
-        row = conn.execute(
-            "SELECT id FROM scheduled_actions WHERE media_item_id='m1' AND action='snoozed'"
-        ).fetchone()
-        assert row is not None
-
-
-class TestResolveAddedAt:
-    """``_resolve_added_at`` must prefer Arr date,
-    then Plex ``added_at``, and otherwise fall straight to ``now`` — it must
-    NOT consult ``updated_at`` (a metadata-refresh marker), so the eligibility
-    clock agrees with the stored ``media_items.added_at``. An unparseable Arr
-    date must fall through, not be substituted with ``now()``.
-    """
-
-    def test_prefers_added_at_over_updated_at(self, conn, mock_plex, freezer):
-        """When Plex ``updated_at`` was reset (e.g. subtitle download)
-        but ``added_at`` is from years ago, eligibility must be measured
-        against ``added_at``, not the recent metadata-refresh marker.
-        """
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=[],
-            library_types={},
-            secret_key="k",
-        )
-        old_added = datetime.now(UTC) - timedelta(days=400)
-        recent_updated = datetime.now(UTC) - timedelta(hours=1)
-        item = {
-            "file_path": "/media/movies/Foo",
-            "added_at": old_added,
-            "updated_at": recent_updated,
-        }
-        resolved = engine._resolve_added_at(item)
-        # Should be old_added (not recent_updated)
-        assert abs((resolved - old_added).total_seconds()) < 2
-
-    def test_unparseable_arr_date_falls_through_to_added_at(self, conn, mock_plex, freezer):
-        """A bad Arr cache value used to be silently replaced by
-        ``datetime.now(UTC)`` and gave the item permanent protection.
-        It must now fall through to ``added_at`` so eligibility is
-        evaluated normally.
-        """
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=[],
-            library_types={},
-            secret_key="k",
-        )
-        # Pre-populate the cache so ensure_loaded() is a no-op and
-        # never fires Radarr/Sonarr fetches.
-        bad_path = "/media/movies/Bar"
-        engine._arr_cache._dates = {"media/movies/Bar": "not-a-date"}  # type: ignore[attr-defined]
-        engine._arr_cache._loaded = True  # type: ignore[attr-defined]
-        old_added = datetime.now(UTC) - timedelta(days=400)
-        item = {"file_path": bad_path, "added_at": old_added}
-        resolved = engine._resolve_added_at(item)
-        assert abs((resolved - old_added).total_seconds()) < 2
-
-    def test_missing_added_at_does_not_fall_back_to_updated_at(self, conn, mock_plex, freezer):
-        """With no Arr date and no ``added_at``, ``updated_at`` must be
-        ignored entirely and the clock falls straight to ``now`` — so a
-        subtitle/poster refresh can never keep an item permanently young, and
-        the eligibility clock matches the ``now``-stored ``media_items.added_at``.
-        """
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=[],
-            library_types={},
-            secret_key="k",
-        )
-        recent_updated = datetime.now(UTC) - timedelta(hours=1)
-        item = {
-            "file_path": "/media/movies/NoAdded",
-            "updated_at": recent_updated,
-        }
-        resolved = engine._resolve_added_at(item)
-        # Falls to now (frozen), NOT to the recent updated_at marker. If
-        # updated_at were still wired in, resolved would equal recent_updated.
-        assert abs((resolved - datetime.now(UTC)).total_seconds()) < 2
-        assert abs((resolved - recent_updated).total_seconds()) > 3000
-
-
-class TestTheArrDateNeverBringsADeletionForward:
-    """A Radarr/Sonarr date counts only when it is later than Plex's: never sooner."""
-
-    def _resolve(
-        self, conn, mock_plex, arr_date, plex_added, plex_path="/data/movies/F (2020)/F.mkv"
-    ):
-        radarr = MagicMock()
-        radarr.get_movies.return_value = [
-            {
-                "path": "/movies/F (2020)",
-                "movieFile": {"path": "/movies/F (2020)/F.mkv", "dateAdded": arr_date},
-            }
+        mock_plex.get_movie_items.return_value = [
+            self._stale_movie(f"orphan-{i}") for i in range(45)
         ]
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=mock_plex,
-            library_ids=[],
-            library_types={},
-            secret_key="k",
-            radarr_client=radarr,
-        )
-        item = {"file_path": plex_path, "added_at": plex_added}
-        return engine._resolve_added_at(item)
 
-    def test_an_arr_date_older_than_plexs_is_not_taken(self, conn, mock_plex):
-        plex_added = datetime(2026, 11, 1, tzinfo=UTC)
-        assert self._resolve(conn, mock_plex, "2025-01-01T00:00:00Z", plex_added) == plex_added
+        result, _ = self._scan(conn, mock_plex)
 
-    def test_an_arr_date_newer_than_plexs_is_taken(self, conn, mock_plex):
-        plex_added = datetime(2025, 1, 1, tzinfo=UTC)
-        resolved = self._resolve(conn, mock_plex, "2026-11-01T00:00:00Z", plex_added)
-        assert resolved == datetime(2026, 11, 1, tzinfo=UTC)
+        assert result["removed"] == 5
 
-    def test_without_a_plex_date_the_arr_date_stands(self, conn, mock_plex, freezer):
-        resolved = self._resolve(conn, mock_plex, "2025-01-01T00:00:00Z", None)
-        assert resolved == datetime(2025, 1, 1, tzinfo=UTC)
+    def test_the_newsletter_is_sent(self, conn, mock_plex):
+        _, news = self._scan(conn, mock_plex)
 
-    def test_without_a_plex_date_a_date_matched_only_on_the_path_tail_is_not_taken(
-        self, conn, mock_plex, freezer
-    ):
-        plex_path = "/Volumes/HDD14/media/movies/F (2020)/F.mkv"
-        resolved = self._resolve(conn, mock_plex, "2020-01-01T00:00:00Z", None, plex_path)
-        assert resolved == datetime.now(UTC)
+        news.assert_called_once()
 
 
 class TestAnUnreachableServiceIsRecorded:
@@ -376,8 +201,6 @@ class TestATitleHeldForItsArrDate:
                 library_ids=["1"],
                 library_types={"1": "movie"},
                 secret_key="k",
-                min_age_days=30,
-                inactivity_days=30,
                 radarr_client=radarr,
             ).run_scan()
 
@@ -392,7 +215,7 @@ class TestATitleHeldForItsArrDate:
         with caplog.at_level("INFO", logger="mediaman.scanner"):
             self._scan(conn, mock_plex, radarr)
 
-        lines = [r.getMessage() for r in caplog.records if "held from deletion" in r.getMessage()]
+        lines = [r.getMessage() for r in caplog.records if "held from eviction" in r.getMessage()]
         assert len(lines) == 1
         assert "Held Film" in lines[0] and "Wanted Film" not in lines[0]
         assert read_held(conn) == {"Radarr": {"100"}, "Sonarr": set()}
@@ -500,7 +323,6 @@ class TestArrIdsAndTrackedFiles:
             library_ids=["1"],
             library_types={"1": "movie"},
             secret_key="k",
-            dry_run=True,
         ).sync_library()
         link_arr_ids(conn, radarr_client=radarr, sonarr_client=None)
         assert self._row(conn, "100")["radarr_id"] == 7
@@ -537,7 +359,6 @@ class TestArrIdsAndTrackedFiles:
             library_ids=["1"],
             library_types={"1": "movie"},
             secret_key="k",
-            dry_run=True,
         ).sync_library()
         row = self._row(conn, "100")
         assert (row["radarr_id"], row["sonarr_id"]) == (7, 3)
@@ -556,7 +377,6 @@ class TestArrIdsAndTrackedFiles:
             library_ids=["1"],
             library_types={"1": "movie"},
             secret_key="k",
-            dry_run=True,
         ).sync_library()
 
         assert library_movies(conn) == {603: "movie-100"}
@@ -574,7 +394,9 @@ class TestArrIdsAndTrackedFiles:
         mock_plex.get_movie_items.return_value = [self._movie()]
 
         with (
-            patch.object(ScanEngine, "_record_deletion_outcome", side_effect=RuntimeError("boom")),
+            patch.object(
+                ScanEngine, "_cleanup_orphans_per_library", side_effect=RuntimeError("boom")
+            ),
             pytest.raises(RuntimeError, match="boom"),
         ):
             self._scan(conn, mock_plex, "movie")
@@ -598,7 +420,6 @@ class TestArrIdsAndTrackedFiles:
             library_ids=["1"],
             library_types={"1": "movie"},
             secret_key="k",
-            dry_run=True,
         )
         with (
             patch.object(ScanEngine, "_sync_phase_write", write_then_fail),
@@ -660,7 +481,6 @@ class TestArrIdsAndTrackedFiles:
             library_ids=["1"],
             library_types={"1": "movie"},
             secret_key="k",
-            dry_run=True,
         )
 
         with (
@@ -680,7 +500,6 @@ class TestArrIdsAndTrackedFiles:
             library_ids=["1"],
             library_types={"1": "movie"},
             secret_key="k",
-            dry_run=True,
         )
         broken = MagicMock(wraps=conn)
         broken.rollback.side_effect = sqlite3.OperationalError("disk I/O error")
@@ -726,8 +545,6 @@ class TestPostScanFollowupsAreBestEffort:
                 library_ids=["1"],
                 library_types={"1": "movie"},
                 secret_key="k",
-                min_age_days=30,
-                inactivity_days=30,
             )
             result = engine.run_scan()
 
@@ -747,125 +564,10 @@ class TestPostScanFollowupsAreBestEffort:
                 library_ids=["1"],
                 library_types={"1": "movie"},
                 secret_key="k",
-                min_age_days=30,
-                inactivity_days=30,
             )
             engine.run_scan()
 
         mock_news.assert_called_once()
-
-
-class TestAScanKeepsTheRecordOfADeletionThatFailsMidway:
-    """Once the deletion phase has begun a failure rolls nothing back: the file is gone
-    from disk and recovery books it only from the record the deletion wrote."""
-
-    @staticmethod
-    def _scan(conn, items):
-        plex = MagicMock()
-        plex.get_movie_items.return_value = items
-        plex.get_watch_history.return_value = []
-        with (
-            patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
-        ):
-            return ScanEngine(
-                conn=conn,
-                plex_client=plex,
-                library_ids=["1"],
-                library_types={"1": "movie"},
-                secret_key="k",
-            ).run_scan()
-
-    @staticmethod
-    def _item(key, path, size):
-        return {
-            "plex_rating_key": key,
-            "title": f"T{key}",
-            "added_at": datetime.now(UTC) - timedelta(days=60),
-            "file_path": path,
-            "file_size_bytes": size,
-            "poster_path": None,
-            "tmdb_id": 600,
-            "tracked_files": [{"path": path, "size": size}],
-        }
-
-    def _fail_a_deletion_at(self, conn, tmp_path, monkeypatch, step, plex_lists_it):
-        root = tmp_path / "media"
-        (root / "Film").mkdir(parents=True)
-        (root / "Other").mkdir()
-        film = root / "Film" / "film.mkv"
-        film.write_bytes(b"data" * 10)
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
-        others = []
-        for i in range(20):
-            (root / "Other" / f"{i}.mkv").write_bytes(b"x")
-            others.append(self._item(f"x{i}", str(root / "Other" / f"{i}.mkv"), 1))
-        movie = self._item("m1", str(film), 40)
-        insert_media_item(
-            conn,
-            id="m1",
-            title="Tm1",
-            plex_rating_key="m1",
-            plex_library_id=1,
-            file_path=str(film),
-            file_size_bytes=40,
-        )
-        conn.execute(
-            "UPDATE media_items SET tracked_files = ? WHERE id = 'm1'",
-            (json.dumps(movie["tracked_files"]),),
-        )
-        conn.commit()
-        insert_scheduled_action(
-            conn,
-            media_item_id="m1",
-            action="scheduled_deletion",
-            token="t",
-            execute_at=(datetime.now(UTC) - timedelta(hours=1)).isoformat(),
-            token_used=False,
-        )
-        real = getattr(DeletionExecutor, step)
-
-        def then_fail(executor, *args, **kwargs):
-            real(executor, *args, **kwargs)
-            raise sqlite3.OperationalError("database or disk is full")
-
-        with (
-            patch.object(DeletionExecutor, step, then_fail),
-            pytest.raises(sqlite3.OperationalError),
-        ):
-            self._scan(conn, [movie, *others])
-        assert not film.exists()
-        # What the manual scan does next on the same connection.
-        conn.execute("UPDATE settings SET value = value WHERE key = 'none'")
-        conn.commit()
-        return [movie, *others] if plex_lists_it else others
-
-    @staticmethod
-    def _deleted_audits(conn):
-        return conn.execute("SELECT 1 FROM audit_log WHERE action = 'deleted'").fetchall()
-
-    def test_the_removal_record_survives_a_failure_right_after_it_is_written(
-        self, conn, tmp_path, monkeypatch
-    ):
-        items = self._fail_a_deletion_at(conn, tmp_path, monkeypatch, "_record_removal", True)
-
-        row = conn.execute(
-            "SELECT removed_files FROM scheduled_actions WHERE media_item_id = 'm1'"
-        ).fetchone()
-        assert row is not None and row["removed_files"] is not None
-        for _ in range(2):
-            self._scan(conn, items)
-        assert self._deleted_audits(conn)
-
-    def test_the_deleted_booking_survives_a_failure_right_after_the_deletion_settles(
-        self, conn, tmp_path, monkeypatch
-    ):
-        items = self._fail_a_deletion_at(conn, tmp_path, monkeypatch, "_settle", False)
-
-        assert self._deleted_audits(conn)
-        for _ in range(2):
-            self._scan(conn, items)
-        assert self._deleted_audits(conn)
 
 
 class TestAWriteByAnotherConnection:
@@ -888,7 +590,6 @@ class TestAWriteByAnotherConnection:
             library_ids=list(types or ["1"]),
             library_types=types or {"1": "movie"},
             secret_key="test-key",
-            dry_run=True,
         )
 
     @staticmethod

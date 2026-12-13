@@ -32,8 +32,7 @@
      data-back-href="{{ back_href }}"
      data-next='{{ next|tojson }}'
      data-next-state="{{ next_state or '' }}"
-     data-show-href="{{ show_href or '' }}"
-     data-leaving='{{ leaving|tojson }}'>
+     data-show-href="{{ show_href or '' }}">
 
   <video class="player-video" playsinline webkit-playsinline preload="auto"></video>
   {# The last frame, held over the video while a new stream takes its place. #}
@@ -56,22 +55,6 @@
     <div class="player-titles" data-slot="titles" aria-live="polite">
       <h1 class="player-title">{{ item.title }}</h1>
       {% if item.subtitle %}<p class="player-subtitle">{{ item.subtitle }}</p>{% endif %}
-    </div>
-    <div class="player-slot" data-slot="keep">
-    {% if leaving %}
-    <div class="player-menu-wrap player-keep" data-keep>
-      <button type="button" class="player-pill player-keep-btn" data-menu-trigger
-              aria-haspopup="menu" aria-expanded="false">
-        {% if leaving.days < 0 %}Leaving any day{% elif leaving.days == 0 %}Leaving today{% elif leaving.days == 1 %}Leaving in 1 day{% else %}Leaving in {{ leaving.days }} days{% endif %}
-        · Keep <span aria-hidden="true">▾</span>
-      </button>
-      <div class="player-menu player-menu--down" role="menu" hidden>
-        {% for days in [7, 30, 90] %}
-        <button type="button" class="player-menu-item" role="menuitem" data-keep-days="{{ days }}">Keep for {{ days }} days</button>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
     </div>
     {# Audio & subtitles (watch/tracks.js) stand here on a phone held upright, where the row is full. #}
     <div class="player-menu-wrap player-av-wrap" data-tracks-top hidden></div>

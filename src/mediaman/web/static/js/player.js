@@ -18,7 +18,6 @@
  *   POST /api/watch/progress          {stream_id, position_s, played_s} → {loud}
  *   POST /api/watch/stream/<id>/stop  {position_s, played_s} or nothing to save (a beacon,
  *                                     or a fetch where the next episode waits for it)
- *   POST /api/watch/keep              {media_item_id, days}
  *   POST /api/watch/ratings/ask/<key>  (in the last credits or at the end, the place saved:
  *                                     whether to ask for a rating)
  *   POST /api/cast/stream             {rating_key, quality, audio, subtitle, page, asked_s} → {stream_id,
@@ -87,7 +86,6 @@
   var NUDGE_MS = 1500;
   var AUTOPLAY_KEY = 'mediaman.watch.autoplay';
   var COUNTDOWN_S = 10;
-  var DAY_MS = 24 * 60 * 60 * 1000;
   /* "Are you still watching?": after this many episodes that began by
      themselves, or this long without a sign of anybody. */
   var SITTING_KEY = 'mediaman.watch.sitting';
@@ -292,7 +290,6 @@
   var next;
   var nextUnknown;           // Plex could not say whether an episode follows
   var nextPending;           // the page left what follows to be asked for apart
-  var leaving;
   var backHref;
   var cameFrom;              // the page the history's last entry holds, when it opened the player
   var showHref;
@@ -307,7 +304,6 @@
     originalWhy = null;
     originalFailed = null;
     copiedKind = null;
-    leaving = readJSON(el, 'data-leaving');
     backHref = el.getAttribute('data-back-href') || '/';
     showHref = el.getAttribute('data-show-href') || '';
     startS = parseFloat(el.getAttribute('data-start-s')) || 0;
@@ -3422,7 +3418,6 @@
     var opened = openTrigger();
     if (!opened) return;
     opened.setAttribute('aria-expanded', 'false');
-    document.documentElement.classList.remove('has-player-keep-open');
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
   }
@@ -3462,8 +3457,6 @@
     closeMenus();
     if (open) return;
     trigger.setAttribute('aria-expanded', 'true');
-    // For the toasts, which make way for Keep's open menu (_ui_feedback.css).
-    document.documentElement.classList.toggle('has-player-keep-open', !!trigger.closest('.player-keep'));
     var menu = trigger.parentNode.querySelector('.player-menu');
     show(menu);
     keepInside(menu);
@@ -3592,79 +3585,6 @@
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
   }
   window.addEventListener('resize', function () { clearOfToasts(true); });
-
-  /* ---- keep ----------------------------------------------------------- */
-
-  function setupKeep() {
-    var keep = q('[data-keep]');
-    if (!keep || !leaving) return;
-    var keepId = leaving.keep_id;
-    var keepTitle = item.title && leaving.season != null ? item.title + ', Season ' + leaving.season : item.title;
-    var keeping = false;
-    var keepTrigger = keep.querySelector('[data-menu-trigger]');
-    var undoing = false;
-
-    /* Put the pill back at once; if the server refuses, the keep stands. */
-    var undoKeep = function (done, original, days) {
-      if (undoing) return;
-      undoing = true;
-      MM.api.post('/api/watch/unkeep', { media_item_id: keepId }).then(function () {
-        var active = document.activeElement;
-        var moveFocus = !active || active === document.body || done.contains(active) ||
-          (active.closest && active.closest('.ui-toast'));
-        keep.textContent = '';
-        keep.appendChild(original);
-        keeping = false;
-        keepTrigger.setAttribute('aria-busy', 'false');
-        /* The next episode may have taken over, and the pill gone with this one. */
-        if (moveFocus) (root.contains(keepTrigger) ? keepTrigger : els.play).focus();
-        undoing = false;
-        if (window.UIFeedback) window.UIFeedback.toast('Keep undone' + (keepTitle ? ' for ' + keepTitle : '') + '.', { variant: 'info' });
-      }).catch(function (err) {
-        undoing = false;
-        var msg = MM.api.messageOf(err, 'Couldn’t undo. It stays kept for ' + days + ' days.');
-        if (window.UIFeedback) window.UIFeedback.error(msg);
-      });
-    };
-
-    keep.querySelectorAll('[data-keep-days]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        if (keeping) return;
-        keeping = true;
-        keepTrigger.setAttribute('aria-busy', 'true');
-        var days = parseInt(btn.getAttribute('data-keep-days'), 10);
-        closeMenus(true);
-        MM.api.post('/api/watch/keep', { media_item_id: keepId, days: days })
-          .then(function (data) {
-            var hadFocus = keep.contains(document.activeElement);
-            /* Cut off from the page it could not play its exit out. */
-            hide(keep.querySelector('.player-menu'));
-            var original = document.createDocumentFragment();
-            while (keep.firstChild) original.appendChild(keep.firstChild);
-            var done = document.createElement('span');
-            done.className = 'player-pill';
-            done.textContent = 'Kept for ' + days + ' days';
-            keep.appendChild(done);
-            if (hadFocus) { done.tabIndex = -1; done.focus(); }
-            if (window.UIFeedback) {
-              var until = new Date(Date.now() + days * DAY_MS)
-                .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-              window.UIFeedback.toast('Kept until ' + until, {
-                variant: 'success',
-                action: data.undo === false ? undefined
-                  : { label: 'Undo', onClick: function () { undoKeep(done, original, days); } }
-              });
-            }
-          })
-          .catch(function (err) {
-            keeping = false;
-            keepTrigger.setAttribute('aria-busy', 'false');
-            var msg = MM.api.messageOf(err, "Couldn’t keep this. Try again.");
-            if (window.UIFeedback) window.UIFeedback.error(msg);
-          });
-      });
-    });
-  }
 
   /* ---- full screen ---------------------------------------------------- */
 
@@ -4213,8 +4133,7 @@
       good = choice();
       autoTop = rowFor('auto').id;
     }
-    ['titles', 'keep', 'next', 'upnext'].forEach(function (name) { fillSlot(el, name); });
-    setupKeep();
+    ['titles', 'next', 'upnext'].forEach(function (name) { fillSlot(el, name); });
     setupNext();
     root.querySelectorAll('[data-back]').forEach(function (a) { a.setAttribute('href', backHref); });
     els.seek.setAttribute('aria-valuemax', String(Math.round(item.duration_s || 0)));
@@ -6427,7 +6346,6 @@
 
   startSitting();
   noteOrigin();
-  setupKeep();
   setupNext();
   askNext();
   showMedia();

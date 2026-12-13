@@ -17,7 +17,7 @@ def _run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_a_kept_card_closes_its_slot_while_it_fades_without_squashing_its_content() -> None:
+def test_a_card_taken_out_closes_its_slot_while_it_fades_without_squashing_its_content() -> None:
     out = _run("cardExit")
     # The whole exit fits --dur-slow (250ms); the slot starts closing at 0.6 of it.
     assert out["duration"] == 250
@@ -82,34 +82,6 @@ def test_a_finished_keep_and_a_finished_undo_are_announced() -> None:
     assert _run("keepsTold") == {"early": 0, "kept": [kept], "undone": [kept, kept], "refused": 2}
 
 
-def test_a_kept_season_gives_its_badge_up_to_the_next_that_leaves_until_an_undo() -> None:
-    assert _run("seasonKept") == [["S2 in 5"], ["S2", "S1"]]
-
-
-def test_a_seasons_badge_fades_as_the_next_takes_its_place_and_an_undo_takes_the_fade_back() -> (
-    None
-):
-    out = _run("seasonFades")
-    moving = out["moving"]
-    assert sorted(moving["during"]) == [["S1", True, False], ["S2", False, True]]
-    assert moving["frames"] == [{"opacity": 1}, {"opacity": 0}]
-    back = [["S1", False, True], ["S2", True, True]]
-    assert (sorted(moving["undone"]), moving["cancelled"]) == (back, True)
-    assert sorted(moving["after"]) == back
-    assert moving["end"] == [["S1", False, True]]
-    assert out["still"]["during"] == [["S2", False, False]]
-
-
-def test_the_row_scrolls_to_the_card_an_undo_puts_back_out_of_sight() -> None:
-    out = _run("undoneCardShown")
-    # The row does not snap back to the card it stood on, and the focus does not scroll it too.
-    shown = {"back": True, "focused": [True], "snap": "none", "after": ""}
-    assert out["off"] == {**shown, "by": [[-128, "auto"]]}
-    assert out["inView"] == {**shown, "by": []}
-    assert out["grid"]["back"] is True
-    assert (out["grid"]["by"], out["grid"]["snap"]) == ([], "")
-
-
 def test_ctrl_z_reaches_the_undo_of_a_keep_made_in_details() -> None:
     assert _run("toastDialog") == {"details": "ttl", "page": None}
 
@@ -140,4 +112,16 @@ def test_only_the_last_keep_or_undo_of_a_title_has_a_toast() -> None:
         ["Kept Leaving Film for 7 days.", "Kept Northbound for 7 days."],
         # a change of it made elsewhere starts
         ["Kept Northbound for 7 days."],
+    ]
+
+
+def test_a_keep_and_its_undo_go_by_the_admin_s_routes() -> None:
+    made = {
+        "action": "snoozed",
+        "execute_at": "2026-12-24T12:00:00+00:00",
+        "kept_at": "2026-11-24T12:00:00+00:00",
+    }
+    assert _run("keepRoutes") == [
+        ["postForm", "/api/media/1100/keep", {"duration": "7 days", "read_action": "none"}],
+        ["post", "/api/media/1100/unprotect", {"read": made}],
     ]

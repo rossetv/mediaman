@@ -400,7 +400,7 @@ def _rows_above(
     now: datetime,
 ) -> frozenset[str]:
     """The names, as ``_keys`` gives them, of the titles on the first page of each row of
-    Watch: Continue watching, Leaving soon, Recently added, the library's rows, what the
+    Watch: Continue watching, Recently added, the library's rows, what the
     person asked for and the discover rows, as far as they are cached: TMDB is not asked. The
     Recommended row's are added with the picks."""
     keys: set[str] = set()
@@ -426,11 +426,6 @@ def _rows_above(
         progress = entry.progress
         show = progress.show_rating_key
         library(f"show-{show}" if show is not None else f"movie-{progress.rating_key}")
-    for pending in lib.pending_deletions(conn, libraries):
-        if pending.season_number is None:
-            library(f"movie-{pending.media_item_id}")
-        elif pending.show_key is not None:
-            library(f"show-{pending.show_key}")
     for request in asked.requests_of(conn, username):
         if request.kind is not None and request.tmdb_id:
             keys.add(f"{request.kind}:{request.tmdb_id}")

@@ -1,0 +1,303 @@
+"""The disks the libraries live on: how full each is, and whether it can be trusted."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import stat
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from mediaman.services.infra.settings_reader import get_setting
+from mediaman.services.infra.storage.disk_reads import DiskReads
+from mediaman.services.infra.storage.disk_usage import is_same_disk
+
+logger = logging.getLogger(__name__)
+
+# A mount that hangs must not hold the evictor: each read has a deadline, and a path
+# whose read is stuck is not read again until it ends.
+_usage_reads: DiskReads[tuple[int, int]] = DiskReads(4)
+_NO_ANSWER = "the disk does not answer"
+MOUNTS = "/proc/mounts"
+# Filesystems that spread one folder over several drives, so where a new file lands is
+# the pool's choice ("fuse." prefixes are dropped before the lookup).
+_POOLS = frozenset({"mergerfs", "shfs", "unionfs", "unionfs-fuse", "aufs", "mhddfs"})
+
+
+class _Reading(NamedTuple):
+    total: int
+    free: int
+    device: int
+    real: str
+    empty: bool = False
+    parent_device: int = -1
+
+
+_reads: DiskReads[_Reading | str] = DiskReads(16)
+
+
+# Whether a title's files have other links, as last read, with what the answer was read for:
+# the answer holds until the title's files or its last scan change.
+_links: dict[str, tuple[object, bool]] = {}
+_link_reads: DiskReads[bool] = DiskReads(4)
+
+
+def _has_links(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
+
+
+def _any_linked(paths: Sequence[str]) -> bool:
+    return any(_has_links(p) for p in paths)
+
+
+def linked_titles(
+    disk_key: str, titles: Mapping[str, tuple[Sequence[str], object]]
+) -> dict[str, bool | None]:
+    """Whether each title's files have other links, as ``{id: linked}``; None for one not read in
+    time. *titles* maps an id to its file paths and a stamp that changes when they may have.
+
+    The unread titles of a disk are read together under one deadline, and what a read that runs
+    late finds is kept for the next pass, so a hung mount costs a pass nothing but those titles.
+    """
+    stale = {
+        key: paths
+        for key, (paths, stamp) in titles.items()
+        if _links.get(key, (None, False))[0] != (tuple(paths), stamp)
+    }
+    if stale:
+
+        def read(_: str) -> bool:
+            for key, paths in stale.items():
+                _links[key] = ((tuple(paths), titles[key][1]), _any_linked(paths))
+            return True
+
+        _link_reads.read(disk_key, read)
+    return {
+        key: found[1] if (found := _links.get(key)) and found[0] == (tuple(paths), stamp) else None
+        for key, (paths, stamp) in titles.items()
+    }
+
+
+def linked_now(disk_key: str, paths: Sequence[str]) -> bool | None:
+    """Whether any of *paths* has other links, read afresh within a deadline; None when it is
+    not read in time."""
+    return _link_reads.read(f"{disk_key}\0now", lambda _: _any_linked(paths))
+
+
+@dataclass(frozen=True)
+class LibraryDisk:
+    """One disk holding library folders.
+
+    ``disk_key`` is the first of its folders in sorted order, so it holds while the
+    libraries on the disk do. An untrusted disk has a folder of its own, no bytes, and a
+    ``reason``; nothing on it may be removed.
+    """
+
+    disk_key: str
+    library_ids: tuple[str, ...]
+    folders: tuple[str, ...]
+    total_bytes: int
+    free_bytes: int
+    trusted: bool
+    reason: str | None = None
+    pooled: bool = False
+
+    @property
+    def name(self) -> str:
+        """What the disk is called: the parent its folders share, else its one folder."""
+        return os.path.commonpath(self.folders) if len(self.folders) > 1 else self.disk_key
+
+
+def _library_folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Each folder of a library ticked in Settings, with the ids of the libraries in it."""
+    ticked = get_setting(conn, "plex_libraries", default=[])
+    thresholds = get_setting(conn, "disk_thresholds", default={})
+    if not isinstance(ticked, list) or not isinstance(thresholds, dict):
+        return {}
+    wanted = {str(lib) for lib in ticked}
+    folders: dict[str, list[str]] = {}
+    for lib, cfg in thresholds.items():
+        path = cfg.get("path") if isinstance(cfg, dict) else None
+        if str(lib) in wanted and isinstance(path, str) and path.strip():
+            folders.setdefault(os.path.normpath(path.strip()), []).append(str(lib))
+    return folders
+
+
+def _device(folder: str) -> int:
+    return os.stat(folder).st_dev
+
+
+def libraries_without_folder(conn: sqlite3.Connection) -> list[dict[str, str | None]]:
+    """The ticked libraries with no folder set, which nothing is evicted from: each one's id
+    and the kind of title it mostly holds ("movie", "tv" or "anime"; None while it holds none)."""
+    ticked = get_setting(conn, "plex_libraries", default=[])
+    if not isinstance(ticked, list):
+        return []
+    with_folder = {lib for ids in _library_folders(conn).values() for lib in ids}
+    out: list[dict[str, str | None]] = []
+    for lib in (str(lib) for lib in ticked):
+        if lib in with_folder:
+            continue
+        row = conn.execute(
+            "SELECT media_type FROM media_items WHERE plex_library_id = ? "
+            "GROUP BY media_type ORDER BY COUNT(*) DESC LIMIT 1",
+            (lib,),
+        ).fetchone()
+        kind = str(row[0]) if row else None
+        if kind is not None and kind != "movie":
+            kind = "anime" if kind.startswith("anime") else "tv"
+        out.append({"id": lib, "kind": kind})
+    return out
+
+
+def _read(folder: str) -> _Reading | str:
+    """The disk behind *folder*, or why it cannot be trusted."""
+    if not os.path.isdir(folder):
+        return "the folder is missing"
+    try:
+        with os.scandir(folder) as entries:
+            empty = next(entries, None) is None
+    except OSError:
+        return "the folder cannot be read"
+    try:
+        usage = shutil.disk_usage(folder)
+        device, real = _device(folder), os.path.realpath(folder)
+        parent = _device(os.path.dirname(os.path.normpath(folder))) if empty else -1
+    except OSError:
+        return "the disk cannot be read"
+    if usage.total <= 0:
+        return "the disk cannot be read"
+    return _Reading(usage.total, usage.free, device, real, empty, parent)
+
+
+def _mount_table() -> list[tuple[str, str, str]]:
+    """``(source, mount point, type)`` of each mount; empty where there is no table to read."""
+    try:
+        with open(MOUNTS, encoding="utf-8", errors="replace") as table:
+            lines = table.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) >= 3:
+            source, point, kind = (_unescaped(f) for f in fields[:3])
+            out.append((source, os.path.normpath(point), kind))
+    return out
+
+
+def _unescaped(field: str) -> str:
+    """*field* with the table's octal escapes (``\\040`` for a space) put back."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def _mount_of(real: str, table: list[tuple[str, str, str]]) -> tuple[str, str] | None:
+    """``(source, type)`` of the mount with the longest point above *real*."""
+    above = [(len(point), source, kind) for source, point, kind in table if _under(real, point)]
+    if not above:
+        return None
+    _, source, kind = max(above)
+    return source, kind
+
+
+def _pooled(kind: str) -> bool:
+    return kind.removeprefix("fuse.") in _POOLS
+
+
+def _one_disk(a: _Reading, b: _Reading, table: list[tuple[str, str, str]]) -> bool:
+    """Whether two readings are of one disk: they read alike and are on one device, or on
+    one mounted source (btrfs subvolumes show one filesystem under several device ids)."""
+    if not is_same_disk(a.total, a.free, b.total, b.free):
+        return False
+    if a.device == b.device:
+        return True
+    mount_a, mount_b = _mount_of(a.real, table), _mount_of(b.real, table)
+    return mount_a is not None and mount_b is not None and mount_a[0] == mount_b[0]
+
+
+def _usage(path: str) -> tuple[int, int]:
+    usage = shutil.disk_usage(path)
+    return usage.total, usage.free
+
+
+def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
+    """The disks the ticked libraries' folders are on, read now.
+
+    Folders share an entry when they are on one device or mounted source and read alike;
+    two drives of one size can hold the same free space, so the readings alone do not
+    join them. A folder that is missing, empty or cannot be read is an untrusted disk of
+    its own. A disk on a pooled filesystem is marked ``pooled``.
+    """
+    groups: list[tuple[_Reading, list[str]]] = []
+    out: list[LibraryDisk] = []
+    folders = _library_folders(conn)
+    readings = _reads.read_all(sorted(folders), _read)
+    table = _mount_table()
+    # An unplugged volume leaves its empty mount point behind, on the parent's device while
+    # the folders of the disks that are plugged in are on another.
+    others = {r.device for r in readings.values() if isinstance(r, _Reading) and not r.empty}
+    for folder, found in list(readings.items()):
+        if (
+            isinstance(found, _Reading)
+            and found.empty
+            and found.device == found.parent_device
+            and others - {found.device}
+        ):
+            readings[folder] = "the folder is empty"
+    for folder in sorted(folders):
+        reading = readings[folder] or _NO_ANSWER
+        if isinstance(reading, str):
+            logger.info("Library folder %s is not trusted: %s", folder, reading)
+            out.append(LibraryDisk(folder, tuple(folders[folder]), (folder,), 0, 0, False, reading))
+            continue
+        for first, members in groups:
+            if _one_disk(first, reading, table):
+                members.append(folder)
+                break
+        else:
+            groups.append((reading, [folder]))
+    for first, members in groups:
+        libs = tuple(lib for folder in members for lib in folders[folder])
+        mount = _mount_of(first.real, table)
+        pooled = mount is not None and _pooled(mount[1])
+        out.append(
+            LibraryDisk(
+                members[0], libs, tuple(members), first.total, first.free, True, pooled=pooled
+            )
+        )
+    return sorted(out, key=lambda disk: disk.disk_key)
+
+
+def _under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def disk_name(disk_key: str, disks: Sequence[LibraryDisk]) -> str:
+    """What to call the disk of *disk_key* to a person; the key itself once the disk is gone."""
+    return next((d.name for d in disks if d.disk_key == disk_key), disk_key)
+
+
+def disk_of_path(path: str, disks: list[LibraryDisk]) -> LibraryDisk | None:
+    """The disk holding *path*: the one with the deepest folder above it, else the one
+    trusted disk its reading matches. None when no disk, or more than one, could be it."""
+    path = os.path.normpath(path)
+    above = [(len(f), disk) for disk in disks for f in disk.folders if _under(path, f)]
+    if above:
+        return max(above, key=lambda pair: pair[0])[1]
+    usage = _usage_reads.read(path, _usage)
+    if usage is None:
+        return None
+    matches = [
+        disk
+        for disk in disks
+        if disk.trusted and is_same_disk(disk.total_bytes, disk.free_bytes, *usage)
+    ]
+    return matches[0] if len(matches) == 1 else None

@@ -317,3 +317,55 @@ def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     html = env.get_template("settings/_sec_newsletter.html").render()
     assert html.index('id="btn-cancel-newsletter"') < html.index('id="btn-confirm-newsletter"')
+
+
+def _cleanup(**settings: object) -> str:
+    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    return env.get_template("settings/_sec_cleanup.html").render(settings=settings)
+
+
+def _tag(html: str, element: str, **attrs: str) -> str:
+    for tag in re.findall(rf"<{element}\b[^>]*>", html):
+        if all(f'{name}="{value}"' in tag for name, value in attrs.items()):
+            return tag
+    raise AssertionError(f"no <{element}> with {attrs}")
+
+
+def test_cleanup_offers_the_stored_choices_and_the_defaults_for_the_rest() -> None:
+    html = _cleanup(eviction_mode="trial", keep_free_gb=30)
+    selected = re.search(r'<option value="(\w+)" selected>', html)
+    assert selected and selected.group(1) == "trial"
+    assert 'value="30"' in _tag(html, "input", id="keep_free_gb")
+    assert 'value="250"' in _tag(html, "input", id="daily_limit_gb")
+    assert "disabled" not in _tag(html, "input", id="daily_limit_gb")
+    assert 'value="true"' in _tag(html, "input", id="daily_limit_on")
+    # a mode nothing knows is the default one
+    assert '<option value="on" selected>' in _cleanup(eviction_mode="soon")
+
+
+def test_cleanup_shuts_the_daily_limit_field_while_its_switch_is_off() -> None:
+    html = _cleanup(daily_limit_on=False, daily_limit_gb=400)
+    assert "disabled" in _tag(html, "input", id="daily_limit_gb")
+    assert 'value="false"' in _tag(html, "input", id="daily_limit_on")
+    assert "tog on" not in _tag(html, "span", **{"data-target": "daily_limit_on"})
+
+
+def test_the_check_is_off_and_shut_with_no_radarr_or_sonarr_whatever_is_stored() -> None:
+    html = _cleanup(evict_only_recoverable=True)
+    switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
+    assert 'aria-disabled="true"' in switch and "tog on" not in switch
+    assert 'value="false"' in _tag(html, "input", id="evict_only_recoverable")
+    assert "Radarr and Sonarr are not set up" in html
+
+
+def test_the_check_is_on_by_default_once_an_arr_is_set_up() -> None:
+    html = _cleanup(sonarr_url="http://sonarr:8989", sonarr_api_key="****")
+    switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
+    assert "tog on" in switch and "aria-disabled" not in switch
+    assert 'value="true"' in _tag(html, "input", id="evict_only_recoverable")
+    # a URL with no key is no way to ask
+    assert "tog on" not in _tag(
+        _cleanup(sonarr_url="http://sonarr:8989"),
+        "span",
+        **{"data-target": "evict_only_recoverable"},
+    )

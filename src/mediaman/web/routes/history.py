@@ -19,10 +19,15 @@ from mediaman.scanner.repository.audit import (
     count_audit_rows,
     fetch_security_audit_rows,
 )
+from mediaman.services.eviction.config import read_eviction_config
+from mediaman.services.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
 from mediaman.services.plex_link import sync
 from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
 from mediaman.web.history_text import (
     DELETE_ROOT_PREFIX,
+    DISK_PREFIX,
+    EVICTED_ACTIONS,
+    EVICTION_DISK_ACTIONS,
     LIBRARY_ACTIONS,
     event_title,
     hide_emails,
@@ -35,7 +40,10 @@ from mediaman.web.repository import history as repo
 from mediaman.web.repository.avatars import avatar_url
 from mediaman.web.responses import respond_err
 from mediaman.web.routes._history_view import (
+    EvictionFacts,
     describe,
+    eviction_facts,
+    eviction_object,
     own_item,
     play_item,
     shown_name,
@@ -73,6 +81,7 @@ _GROUP_LABELS = {
     repo.PLAYS: "Plays",
     "downloads": "Downloads",
     "keeps": "Keeps",
+    "evictions": "Evictions",
     "deletions": "Deletions",
     "sign_ins": "Sign-ins",
     "people": "People",
@@ -134,6 +143,14 @@ ACTION_BADGE_CLASS = {
     "delete_unlisted": "badge-action-scanned",
     "library_left_out": "badge-action-deleted",
     "library_disk_unread": "badge-action-deleted",
+    "evicted": "badge-action-deleted",
+    "evicted_trial": "badge-action-scanned",
+    "eviction_stopped": "badge-action-deleted",
+    "eviction_waiting": "badge-action-scanned",
+    "eviction_limit": "badge-action-scanned",
+    "eviction_resumed": "badge-action-protected",
+    "eviction_allowed": "badge-action-protected",
+    "deletions_called_off": "badge-action-protected",
 }
 
 ACTION_LABELS = {
@@ -163,6 +180,14 @@ ACTION_LABELS = {
     "delete_incomplete": "delete incomplete",
     "delete_folders_failed": "folder cleanup failed",
     "re_downloaded": "re-downloaded",
+    "evicted": "evicted",
+    "evicted_trial": "would have been evicted",
+    "eviction_stopped": "eviction stopped",
+    "eviction_waiting": "waiting for space",
+    "eviction_limit": "limit reached",
+    "eviction_allowed": "allowed",
+    "eviction_resumed": "checked again",
+    "deletions_called_off": "called off",
     "import_retried": "blocklisted and searched again for",
     "import_renamed": "renamed files so it could import",
     "import_imported": "imported by hand",
@@ -247,7 +272,9 @@ def _security_detail(detail: str | None, actor: str | None) -> str:
     return " from ".join(p for p in (who, ip) if p)
 
 
-def _build_item(r: AuditRow) -> dict[str, object]:
+def _build_item(
+    r: AuditRow, keep_free_gb: int | None = None, facts: EvictionFacts | None = None
+) -> dict[str, object]:
     action = r.action
     is_security = isinstance(action, str) and action.startswith("sec:")
 
@@ -271,6 +298,8 @@ def _build_item(r: AuditRow) -> dict[str, object]:
         elif action in LIBRARY_ACTIONS and (library := _LEFT_OUT_RE.match(r.detail or "")):
             title = redact_text(scrub_control(library.group(1)))
             line_title = hide_emails(title)
+        elif obj := eviction_object(action, r.media_item_id, scrub_control(r.detail)):
+            title = line_title = obj
         action_label = ACTION_LABELS.get(action, action)
         if action == "delete_awaiting_scan":
             waits = (label for words, label in _WAIT_LABELS if words in (r.detail or ""))
@@ -290,6 +319,8 @@ def _build_item(r: AuditRow) -> dict[str, object]:
         media_item_id=r.media_item_id,
         plex_rating_key=r.plex_rating_key,
         space_impact=space_impact,
+        keep_free_gb=keep_free_gb,
+        facts=facts,
     )
     return {
         "id": r.id,
@@ -430,17 +461,84 @@ def _person(who: repo.Who, avatars: dict[str, str | None]) -> dict[str, object]:
     }
 
 
+def _keep_free_gb(conn: sqlite3.Connection, entries: Sequence[repo.Entry]) -> int | None:
+    """The room mediaman keeps free on a disk now, for a line of *entries* that says what it was
+    kept for and was written before the room kept then was recorded with it."""
+    named = EVICTED_ACTIONS + EVICTION_DISK_ACTIONS
+    if any(not isinstance(e, repo.Play) and e.action in named for e in entries):
+        return read_eviction_config(conn).keep_free_gb
+    return None
+
+
+def _in_disk_names(entry: AuditRow, disks: Sequence[LibraryDisk]) -> AuditRow:
+    """*entry* with the disk key its text carries replaced by the disk's name."""
+    media_id, detail = entry.media_item_id, entry.detail
+    if media_id.startswith(DISK_PREFIX):
+        media_id = DISK_PREFIX + disk_name(media_id[len(DISK_PREFIX) :], disks)
+    if detail and detail.startswith("keep_free:"):
+        detail = "keep_free:" + disk_name(detail[len("keep_free:") :], disks)
+    return replace(entry, media_item_id=media_id, detail=detail)
+
+
+def _eviction_facts(
+    conn: sqlite3.Connection,
+    entries: Sequence[repo.Entry],
+    username: str,
+    disks: Sequence[LibraryDisk],
+) -> dict[int, EvictionFacts]:
+    """What the records hold beside each evicted title's event and each download that waited,
+    with where *username* had got to in an evicted title, and when a title that was downloaded
+    again had been evicted."""
+    rows = [e for e in entries if not isinstance(e, repo.Play)]
+    out: dict[int, EvictionFacts] = {}
+    evicted = [e for e in rows if e.action in EVICTED_ACTIONS]
+    waited = [e for e in rows if e.action in ("eviction_waiting", "eviction_limit")]
+    recorded = {
+        audit_id: replace(r, disk_key=disk_name(r.disk_key, disks)) if r.disk_key else r
+        for audit_id, r in repo.recorded_facts(conn, [e.id for e in evicted + waited]).items()
+    }
+    if evicted:
+        media_ids = [e.media_item_id for e in evicted]
+        held = repo.evicted_facts(conn, media_ids)
+        places = repo.own_places(conn, media_ids, username)
+        for e in evicted:
+            fact, disk = held[e.media_item_id], ""
+            # A disk named in the event's text, or recorded with it, needs no looking up.
+            if fact.path and e.id not in recorded and (e.detail or "").startswith("for:"):
+                found = disk_of_path(fact.path, list(disks))
+                disk = found.name if found else ""
+            out[e.id] = eviction_facts(fact, disk, recorded.get(e.id), places.get(e.media_item_id))
+    for e in waited:
+        if e.id in recorded:
+            out[e.id] = eviction_facts(None, "", recorded[e.id])
+    for e in rows:
+        if e.action == "re_downloaded" and (at := repo.evicted_before(conn, e.id, e.media_item_id)):
+            out[e.id] = EvictionFacts(evicted_at=at)
+    return out
+
+
 def _items(
     conn: sqlite3.Connection, viewer: repo.Viewer, entries: Sequence[repo.Entry]
 ) -> list[dict[str, object]]:
     avatars = _avatars(conn, viewer)
     whose = repo.whose(conn, entries)
+    keep_free_gb = _keep_free_gb(conn, entries)
+    named = EVICTED_ACTIONS + EVICTION_DISK_ACTIONS
+    disks = (
+        library_disks(conn)
+        if any(not isinstance(e, repo.Play) and e.action in named for e in entries)
+        else []
+    )
+    facts = _eviction_facts(conn, entries, viewer.username, disks)
     items = []
     for entry in entries:
         if isinstance(entry, repo.Play):
             item, who = play_item(entry), whose[entry.ref]
         else:
-            item, who = _build_item(entry), whose[entry.id]
+            fact = facts.get(entry.id)
+            kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb
+            item = _build_item(_in_disk_names(entry, disks), kept, fact)
+            who = whose[entry.id]
             if not viewer.is_admin:
                 item = own_item(item, viewer.username)
         avatar = avatars.get(who.name) if who.kind == "account" else None

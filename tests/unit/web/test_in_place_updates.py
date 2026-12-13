@@ -28,11 +28,11 @@ def _blocks(name: str, selector: str) -> list[str]:
     ]
 
 
-class TestScanStatusAndToastPlacement:
-    def test_scan_status_takes_the_room_that_is_left_so_it_cannot_move_the_button(self):
-        status = " ".join(_blocks("_watch_space.css", ".space__scan-status"))
-        assert "flex: 1" in status and "min-width: 0" in status
-        assert "min-width" in " ".join(_blocks("_watch_space.css", ".space__scan"))
+class TestRuleLineAndToastPlacement:
+    def test_the_rule_line_takes_the_room_that_is_left_so_it_cannot_move_the_settings_button(self):
+        rule = " ".join(_blocks("_watch_space.css", ".space__rule"))
+        assert "flex: 1" in rule and "min-width: 0" in rule
+        assert "flex: none" in " ".join(_blocks("_watch_space.css", ".space__settings"))
 
     def test_desktop_toasts_sit_at_the_bottom_clear_of_page_header_controls(self):
         css = (_CSS / "_ui_feedback.css").read_text(encoding="utf-8")

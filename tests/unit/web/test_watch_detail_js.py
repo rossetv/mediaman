@@ -673,7 +673,7 @@ def test_season_chips_count_the_picked_seasons_and_send_them() -> None:
         ["3", "true", "true"],
     ]
     assert out["initial"]["primary"]["text"] == "Download 2 seasons"
-    assert "1 season already in library" in out["initial"]["summary"]
+    assert "1 season in library" in out["initial"]["summary"]
     assert out["cleared"]["primary"] == {
         "text": "Pick seasons",
         "cls": "btn btn--lg btn--primary ttl__download",
@@ -704,14 +704,14 @@ def test_every_show_lists_its_seasons_with_the_state_of_each() -> None:
 
 def test_a_season_that_is_refused_says_why_and_cannot_be_asked_for() -> None:
     refused = _run("seasonStates")["refused"]
-    assert [c[1:] for c in refused["chips"]] == [
-        ["Leaving soon", False],
+    assert [c[1:] for c in refused["chips"][1:]] == [
         ["Deleted", False],
         ["Can’t be asked for yet", False],
         ["Downloads are off", False],
     ]
-    for word in ("Keep", "bring back", "list", "Ask an admin"):
+    for word in ("bring back", "list", "Ask an admin"):
         assert word in refused["why"]
+    assert "Keep" not in refused["why"]
     assert (refused["go"], refused["posts"]) == (True, 0)
 
 
@@ -741,7 +741,6 @@ def test_a_refused_season_offers_no_retry_and_one_that_failed_does() -> None:
     taken = out["taken"]
     assert (taken["chip"][1], taken["retry"]) == ("Asked for", True)
     assert "Season 4 is asked for." in taken["said"] and "ouldn" not in taken["said"]
-    assert out["unread"] == ["4", "Leaving soon", False]
     assert out["failed"]["retry"] is True
     assert "Sonarr did not answer." in out["failed"]["said"]
 
@@ -766,13 +765,13 @@ def test_what_another_request_is_said_to_ask_for_is_said_no_longer_than_it_is_so
 
 
 def test_a_download_refused_season_by_season_says_so_of_each() -> None:
-    assert _run("seasonsUnsure")["each"] == {
+    each = _run("seasonsUnsure")["each"]
+    assert {k: v for k, v in each.items() if k != "chip"} == {
         "said": "Season 1 is leaving.",
         "retry": False,
         "top": None,
         "primary": "Already added",
         "toasts": 0,
-        "chip": "Leaving soon",
     }
 
 
@@ -873,7 +872,7 @@ def test_what_is_to_be_asked_for_says_when_it_comes_and_what_starts_with_it() ->
 
 
 def test_a_season_that_is_refused_shows_the_lock_whatever_is_here_of_it() -> None:
-    assert _run("seasonsLocked") == [["none", "i-lock"], ["none", "i-lock"]]
+    assert _run("seasonsLocked")[1] == ["none", "i-lock"]
 
 
 def test_no_season_names_sonarr() -> None:
@@ -940,8 +939,8 @@ def test_a_film_that_cannot_be_downloaded_says_it_is_not_in_the_library_as_a_lin
 def test_the_lines_under_the_actions_of_how_a_title_stands_are_of_one_kind() -> None:
     show = _run("nothingToPress")["show"]
     kinds = [("ttl__status" in cls.split(), has_icon) for cls, has_icon, _ in show["statuses"]]
-    assert kinds == [(True, True), (True, True)]
-    assert "reach Plex" in show["statuses"][0][2] and "leaves" in show["statuses"][1][2]
+    assert kinds == [(True, True)]
+    assert "reach Plex" in show["statuses"][0][2]
 
 
 def test_a_title_plex_no_longer_has_offers_no_watched_mark_which_plex_would_refuse() -> None:
@@ -967,7 +966,6 @@ def test_a_season_pill_swaps_the_episodes_in_place_and_keeps_focus() -> None:
     assert (out["replaced"], out["pressed"], out["focusOnPill"]) == (True, "true", True)
     assert out["resume"]["text"] == "Resume S2 · E4"
     assert out["progress"] is True
-    assert out["keep"] == "3010"
 
 
 def test_an_episode_says_what_it_is_about_when_it_aired_and_what_was_seen_of_it() -> None:
@@ -1060,17 +1058,10 @@ def test_the_places_of_an_admin_s_facts_and_of_the_progress_are_held_while_a_tit
     assert {who: out[who] for who in places} == places
 
 
-def test_a_leaving_show_holds_the_places_of_its_own_wider_words() -> None:
-    leaving = _run("loadingPlaces")["leaving"]
-    assert leaving["film"] == ["Leaving", 0, "200px"]
-    assert leaving["show"] == ["Season 1 leaves", 1, "234px"]
-
-
 def test_a_title_its_card_says_is_in_the_library_loads_as_one() -> None:
-    held, not_held, leaving, admins = _run("loadingPlaces")["trending"]
-    # The admin's facts, the buttons, a Keep of the viewer's own, the line that says it leaves.
-    assert (held, not_held) == ([5, 3, 0, 0], [0, 2, 0, 0])
-    assert (leaving, admins) == ([0, 4, 1, 1], [5, 3, 0, 1])
+    held, not_held, viewer = _run("loadingPlaces")["trending"]
+    # The admin's facts and the buttons.
+    assert (held, not_held, viewer) == ([5, 3], [0, 2], [0, 3])
 
 
 def test_rows_to_come_stand_in_until_a_season_loads_or_fails() -> None:
@@ -1100,26 +1091,10 @@ def test_undo_in_a_toast_puts_focus_on_keep() -> None:
     assert _run("undoInToast") == {"pressed": "admin-keep", "reloaded": "admin-keep"}
 
 
-def test_undo_of_a_keep_puts_focus_on_the_keep_button_that_comes_back() -> None:
-    out = _run("undoKeepFocus")
-    assert out["waits"] == ["primary", "keep"]
-    assert out["movedOn"] == ["primary", "trailer"]
-
-
 def test_a_shorter_season_leaves_its_pill_where_it_was_pressed() -> None:
     out = _run("shorterSeason")
     assert out["1"] == {"scroll": 530, "room": "30px"}
     assert out["2"] == {"scroll": 530, "room": ""}
-
-
-def test_a_season_whose_leaving_line_goes_or_comes_leaves_its_pill_where_it_was_pressed() -> None:
-    out = _run("leavingLineGoes")
-    for at in ("0", "25", "300"):
-        # The line stays, naming the season that leaves with no Keep: nothing is scrolled.
-        assert out[at]["gone"] == {"moved": 0, "line": True, "scroll": int(at)}
-        assert out[at]["loaded"] == 0
-        assert (out[at]["back"]["moved"], out[at]["back"]["line"]) == (0, True)
-        assert out[at]["room"] == 0
 
 
 def test_the_seasons_are_one_line_that_shows_the_picked_one() -> None:
@@ -1135,7 +1110,8 @@ def test_a_viewer_never_asks_for_admin_facts() -> None:
     out = _run("viewerNoAdmin")
     assert not any("/admin/" in g for g in out["gets"])
     assert out["facts"] is False
-    assert out["keep"] is True
+    # A viewer has no Keep.
+    assert out["keep"] is False
 
 
 def test_the_season_delete_of_a_title_page_is_given_how_many_seasons_there_are() -> None:
@@ -1177,8 +1153,9 @@ def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions(
     assert "/api/watch/admin/title/movie-120" in out["gets"]
     facts = out["facts"]
     assert facts[facts.index("Size on disk") + 1] == "16.2 GB"
-    assert facts[facts.index("Last watched by anyone") + 1] == "Never"
-    assert facts[facts.index("Deletion") + 1].startswith("27 Nov 2026")
+    assert facts[facts.index("Last watched") + 1] == "Never"
+    # Nothing leaves on a date any more.
+    assert "Deletion" not in facts
     assert facts[facts.index("Keep") + 1] == "Not kept"
     assert out["rowKeep"] is False
     assert out["menuOpen"] is True
@@ -1194,7 +1171,7 @@ def test_an_admin_sees_the_facts_and_keeps_or_deletes_through_the_admin_actions(
 
 def test_the_admin_s_facts_have_their_place_before_they_come_and_say_so_when_they_fail() -> None:
     out = _run("factsLate")
-    labels = ["Size on disk", "Added", "Last watched by anyone", "Deletion", "Keep"]
+    labels = ["Size on disk", "Added", "Last watched", "Keep"]
     known = {
         "columns": True,
         "labels": labels,
@@ -1202,7 +1179,9 @@ def test_the_admin_s_facts_have_their_place_before_they_come_and_say_so_when_the
         "buttons": ["admin-keep", "admin-delete"],
         "error": None,
     }
-    assert out["pending"] == {**known, "busy": True, "buttons": []}
+    # Its place is held for the Cleanup row the server sends, which this reply leaves out.
+    pending = ["Size on disk", "Added", "Last watched", "Cleanup", "Keep"]
+    assert out["pending"] == {**known, "labels": pending, "busy": True, "buttons": []}
     assert out["known"] == known
     failed = {**known, "labels": [], "buttons": ["facts-retry"], "error": "alert"}
     assert out["failed"] == failed
@@ -1219,7 +1198,6 @@ def test_a_title_that_arrives_moves_neither_its_name_nor_its_buttons() -> None:
     held = {"tagline": "held", "first": "ttl__actions"}
     for run in (out["tagline"], out["without"]):
         assert (run["loading"], run["loaded"]) == (held, held)
-        assert "Leaving in 3 days" in run["leaving"]
         # An empty tagline gives its place to the meta line, so one that is to come is drawn.
         assert run["bars"] == [1, 0]
 
@@ -1233,8 +1211,9 @@ def test_deleting_a_title_opened_from_its_card_moves_focus_to_a_neighbour_withou
     assert (out["only"]["focus"], out["only"]["preventScroll"]) == ("watch-search", True)
 
 
-def test_without_the_admin_actions_an_admin_keeps_through_the_shared_keep() -> None:
-    assert _run("adminWithoutApi") == {"facts": True, "foot": False, "keep": True}
+def test_without_the_admin_actions_an_admin_has_the_facts_and_no_keep() -> None:
+    # And has no Keep of a viewer's.
+    assert _run("adminWithoutApi") == {"facts": True, "foot": False, "keep": False}
 
 
 def test_share_says_copied_with_one_timer_then_goes_back() -> None:
@@ -1377,28 +1356,6 @@ def test_a_late_season_does_not_take_over_from_what_the_person_began() -> None:
         assert out[case]["focusKept"] is True
 
 
-def test_keep_is_of_the_season_on_show_and_a_late_one_never_changes_it() -> None:
-    out = _run("openOnSlowSeason")
-    assert out["appears"]["arrived"]["keep"] is None
-    assert out["appears"]["came"]["keep"] == "Keep Brightwater, Season 1"
-    for case in ("otherKeep", "failed"):
-        assert out[case]["came"]["on"] == ["Season 2"]
-        assert out[case]["came"]["keep"] == "Keep Brightwater, Season 2"
-
-
-def test_an_admin_s_late_season_that_leaves_takes_over_and_keep_is_of_it() -> None:
-    admin = _run("openOnSlowSeason")["admin"]
-    assert (admin["arrived"]["on"], admin["came"]["on"]) == (["Season 2"], ["Season 1"])
-    assert admin["kept"] == "3010"
-
-
-def test_a_late_season_does_not_take_over_under_an_open_keep_menu() -> None:
-    out = _run("openOnSlowSeason")
-    assert out["adminMenu"]["came"] == out["adminMenu"]["arrived"]
-    assert (out["adminMenu"]["menuOpen"], out["adminMenu"]["kept"]) == (True, "")
-    assert out["keepMenu"]["came"] == out["keepMenu"]["arrived"]
-
-
 def test_a_link_to_a_shows_episodes_opens_it_at_them_unless_the_person_has_moved_on() -> None:
     out = _run("openAtEpisodes")
     assert out["show"] == {"to": 876, "focus": "Episodes", "hash": "#title=show-300"}
@@ -1535,7 +1492,7 @@ def test_a_season_marked_watched_stays_on_show_under_the_pointer_and_only_play_m
         "on": ["1"],
         "eps": ["Ep 11, watched"],
         "play": "Play S2 · E1",
-        "leaving": True,
+        "leaving": False,
         "pressed": "true",
     }
     assert (out["moved"], out["focus"]) == (0, True)
@@ -1592,88 +1549,8 @@ def _keeps(shown: list) -> list:
     return [*shown[:2], shown[2] and shown[2].split(" Keep")[0]]
 
 
-def test_a_title_opened_from_a_leaving_season_keeps_that_season_and_no_other() -> None:
-    out = _run("leavingSeasons")
-    assert _keeps(out["second"]) == SECOND
-    assert _keeps(out["third"]) == THIRD
-    assert out["gone"] == [None, None, None]
-
-
-def test_a_title_opened_otherwise_says_of_the_season_on_show_what_it_says_once_that_is_picked() -> (
-    None
-):
-    out = _run("leavingSeasons")
-    assert out["plain"] == out["pickedOther"] == [None, None, "Season 3 leaves in 2 days."]
-    assert _keeps(out["plainOnLeaving"]) == SECOND
-
-
-def test_the_season_picked_in_the_list_is_the_one_kept() -> None:
-    out = _run("leavingSeasons")
-    assert _keeps(out["picked"]) == SECOND
-    assert out["focus"] == "pill-2"
-    assert out["pickedOther"][:2] == [None, None]
-
-
-def test_a_season_picked_that_does_not_leave_names_the_one_that_does_with_no_keep() -> None:
-    assert _run("leavingSeasons")["pickedOther"][2] == "Season 3 leaves in 2 days."
-
-
-def test_a_films_keep_names_no_season() -> None:
-    out = _run("leavingSeasons")
-    assert _keeps(out["film"]) == ["120", "Keep Glass Harbour", "Leaving in 3 days."]
-
-
-def test_a_title_past_its_date_leaves_any_day_in_its_line_and_in_the_admins_facts() -> None:
-    assert _run("leavingSeasons")["past"].startswith("Leaving any day. Keep it")
-    facts = _run("factsPastTheDate")
-    assert facts["film"] == "20 Nov 2026Leaving any day"
-    assert facts["season"] == "20 Nov 2026Season 1, leaving any day"
-
-
-def test_an_admins_keep_and_deletion_date_are_of_the_season_the_title_names() -> None:
-    out = _run("leavingSeasonsAdmin")
-    third, second, none = out["rows"]
-    assert third.startswith("9 Dec")
-    assert third.endswith("Season 3, in 9 days")
-    assert second.startswith("2 Dec")
-    assert second.endswith("Season 2, in 2 days")
-    assert none == second
-    assert out["calls"] == [
-        ["keep", "3030", "30 days"],
-        ["keep", "3020", "30 days"],
-        ["keep", "", "30 days"],
-    ]
-
-
-def test_an_admins_open_keep_menu_closes_when_another_season_comes_in() -> None:
-    out = _run("leavingSeasonsAdmin")
-    assert out["menuAfter"] == {"open": False, "focus": "admin-keep", "live": True}
-
-
 def test_removing_the_keep_of_a_show_asks_which_and_takes_no_season_of_its_own() -> None:
     assert _run("leavingSeasonsAdmin")["removed"] == [["keep", "", None]]
-
-
-def test_an_open_keep_menu_closes_when_the_actions_are_for_another_season() -> None:
-    out = _run("keepMenuAcrossSeasons")
-    assert out["2"] == {
-        "before": True,
-        "after": False,
-        "focus": "keep",
-        "live": True,
-        "label": "Keep Brightwater, Season 2",
-        "posts": [],
-    }
-    assert (out["1"]["after"], out["1"]["live"], out["1"]["posts"]) == (False, True, [])
-
-
-def test_a_keep_undone_elsewhere_shows_on_the_open_title() -> None:
-    out = _run("keptElsewhere")
-    assert out["before"] == [None, False]
-    assert out["undone"] == ["3010", True]
-    assert out["other"] == ["3010", True]
-    assert out["drawnAgain"] is False
-    assert out["askedWhenClosed"] == 0
 
 
 def test_the_director_leads_to_their_titles_and_back() -> None:
@@ -2042,23 +1919,6 @@ def test_a_trailer_shows_a_named_loading_mark_until_its_player_speaks_or_it_give
 
 def test_a_title_s_page_brings_its_cards_up_to_what_it_learns_of_it_not_to_its_preview() -> None:
     assert _run("arrivalPaints") == {"drawn": [], "opened": [["movie/120", True]]}
-
-
-def test_on_a_phone_an_admin_s_leaving_line_takes_them_to_the_keep_below() -> None:
-    out = _run("leavingToKeep")
-    words = "Leaving in 3 days. Keep it to stop the deletion."
-    assert out["phone"] == {
-        "words": words,
-        "link": "Keep it to stop the deletion",
-        "focus": "admin-keep",
-    }
-    # A phone on its side stacks the page too, so it is a link there as well.
-    assert out["sideways"] == out["phone"]
-    assert out["wide"]["link"] is None and out["viewer"]["link"] is None
-    assert out["wide"]["words"] == words
-    # Before the Keep has come there is nowhere to take the focus.
-    assert out["waiting"]["link"] == "Keep it to stop the deletion"
-    assert out["waiting"]["focus"] != "admin-keep"
 
 
 def test_a_title_s_page_takes_its_rating_from_the_server_each_time_it_loads() -> None:
@@ -2459,3 +2319,122 @@ def test_a_card_poster_loading_late_does_not_settle_the_title_before_its_own_pic
     out = _run("growStandInLoadsLate")
     assert out["waiting"] is None
     assert out["come"] is not None
+
+
+EVICTED = Path(__file__).parent / "js" / "watch_detail_evicted_harness.js"
+
+
+def _evicted(scenario: str) -> dict:
+    result = run_node(EVICTED, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_an_evicted_film_says_so_drained_and_offers_download_again() -> None:
+    opened = _evicted("filmWayBack")["opened"]
+    assert (opened["kind"], opened["primary"], opened["drained"]) == (
+        "Movie · Evicted",
+        "Download again",
+        True,
+    )
+    assert (
+        opened["under"]
+        == "Its space went to Quiet Engines yesterday. One press downloads it again."
+    )
+
+
+def test_download_again_goes_queued_at_once_then_downloading_with_the_colour_rising() -> None:
+    out = _evicted("filmWayBack")
+    queued, downloading = out["queued"], out["downloading"]
+    assert (queued["primary"], queued["posted"]) == ("Queued", ["/api/media/redownload"])
+    assert queued["toasts"] == [
+        "The Lantern Keepers is queued to download again. You’ll get an email when it’s ready."
+    ]
+    assert (downloading["primary"], downloading["got"], downloading["kind"]) == (
+        "Downloading 40%",
+        "0.4",
+        "Movie · Evicted",
+    )
+
+
+def test_back_from_an_eviction_it_says_ready_in_full_colour_and_tells_the_page() -> None:
+    ready = _evicted("filmWayBack")["ready"]
+    assert (ready["primary"], ready["kind"], ready["drained"]) == ("Ready", "Movie", False)
+    assert ready["toasts"][-1] == "The Lantern Keepers is ready to watch."
+    assert ready["events"][-1] == "in_library"
+
+
+def test_a_library_film_evicted_since_opens_as_its_tmdb_title_never_as_in_the_library() -> None:
+    out = _evicted("evictedSince")
+    assert out["events"].count("in_library") == 0
+    assert (out["primary"], out["kind"], out["hash"]) == (
+        "Download again",
+        "Movie · Evicted",
+        "#title=tmdb-movie-6001",
+    )
+    assert out["admin"] is False
+
+
+def test_an_admin_sees_what_an_evicted_film_was_evicted_for() -> None:
+    out = _evicted("adminFacts")
+    facts = out["facts"]
+    assert facts[facts.index("Size when evicted") + 1] == "14.2 GB"
+    assert facts[facts.index("Evicted") + 1].startswith("Yesterday")
+    assert "room for Quiet Engines" in facts
+    assert "Cleanup" not in facts
+    assert "/api/watch/admin/title/tmdb-movie-6001" in out["gets"]
+
+
+def test_from_ready_an_admin_sees_the_film_on_disk_staying_at_least_a_day() -> None:
+    ready = _evicted("adminFacts")["ready"]
+    assert ready[ready.index("Size on disk") + 1] == "14.2 GB"
+    assert ready[ready.index("Cleanup") + 1] == "Stays at least a daydownloaded again today"
+    assert "Evicted" not in ready
+
+
+def test_a_show_evicted_whole_keeps_its_way_back_through_downloading_to_ready() -> None:
+    out = _evicted("showWayBack")
+    assert out["opened"]["primary"] == "Download again"
+    assert out["queued"]["primary"] == "Queued"
+    downloading = out["downloading"]
+    assert (downloading["primary"], downloading["kind"], downloading["got"]) == (
+        "Downloading 55%",
+        "TV series · Evicted",
+        "0.55",
+    )
+    ready = out["ready"]
+    assert (ready["primary"], ready["kind"]) == ("Ready", "TV series")
+    assert ready["toasts"][-1] == "Cobblestone Kings is ready to watch."
+
+
+def test_an_admin_sees_a_library_film_is_reclaimable_only_when_its_disk_needs_room() -> None:
+    facts = _evicted("libraryCleanup")["facts"]
+    assert facts[facts.index("Cleanup") + 1] == "Reclaimableonly if its disk needs room"
+    assert facts.index("Cleanup") < facts.index("Keep")
+
+
+def test_back_from_an_eviction_the_place_is_kept_and_it_plays_here_only() -> None:
+    out = _evicted("placeKept")
+    assert out["under"] == "Your place is kept: 41 minutes in."
+    assert out["playOn"] is False
+
+
+def test_evicted_seasons_are_marked_and_brought_back_from_the_picker() -> None:
+    out = _evicted("seasonsBack")
+    assert out["opened"]["kind"] == "TV series · 2 seasons evicted"
+    assert out["opened"]["chips"] == [
+        ["1", "In library", False],
+        ["2", "Evicted", True],
+        ["3", "Evicted", True],
+    ]
+    assert out["picked"] == {"go": "Download again", "white": True}
+    # Queued at once on the press, on the button and then on the season's chip.
+    assert out["pressed"] == {"go": "Queued", "queued": True}
+    assert (out["after"]["go"], out["after"]["chip"], out["after"]["posted"]) == (
+        "Queued",
+        ["2", "Queued", False],
+        [[2]],
+    )
+    assert out["after"]["toasts"] == [
+        "The Long Coast is queued to download again. You’ll get an email when it’s ready."
+    ]

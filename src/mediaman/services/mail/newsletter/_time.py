@@ -1,4 +1,4 @@
-"""Tiny time-helper shared by schedule and summary."""
+"""Tiny time-helper for the newsletter loaders."""
 
 from __future__ import annotations
 

@@ -85,11 +85,10 @@ function markup() {
       ['section', { class: 'space__panel', role: 'dialog' },
         ['div', { class: 'space__grab' }],
         ['div', { class: 'space__head' },
-          ['div', { class: 'space__tabs' }, ['span', { class: 'space__ink' }], tab('storage'), tab('scheduled'), tab('deleted'), tab('activity')],
+          ['div', { class: 'space__tabs' }, ['span', { class: 'space__ink' }], tab('storage'), tab('reclaimable'), tab('evicted'), tab('activity')],
           ['button', { class: 'space__close', 'data-space-close': '', id: 'close' }]],
-        ['div', { class: 'space__panes' }, pane('storage'), pane('scheduled'), pane('deleted'), pane('activity')],
-        ['footer', { class: 'space__foot' }, ['p', { id: 'space-scan-status', class: 'space__scan-status' }],
-          ['button', { id: 'space-scan', class: 'btn space__scan' }],
+        ['div', { class: 'space__panes' }, pane('storage'), pane('reclaimable'), pane('evicted'), pane('activity')],
+        ['footer', { class: 'space__foot' }, ['p', { id: 'space-rule', class: 'space__rule' }, ['span', { class: 'space__rule-say' }]],
           ['div', { class: 'act-foot' }, ['p', { class: 'act-foot__live' }, ['span', { class: 'act-foot__say' }, 'Updated live']]]]],
       ['p', { id: 'space-live' }]],
   ];
@@ -210,7 +209,7 @@ const scenarios = {
     await p.tick();
     await p.tick();
     const away = p.asked.filter((u) => u === '/api/activity').length;
-    const foot = { act: p.one('.act-foot').hidden, scan: p.$('space-scan').hidden };
+    const foot = { act: p.one('.act-foot').hidden, rule: p.$('space-rule').hidden };
     return { before, opened, ticked, away, foot, say: p.text('.act-say') };
   },
 

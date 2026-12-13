@@ -35,6 +35,9 @@ function page(markup, files) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  const focus = ctx.MM.dom;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'dom.js'), 'utf8'), ctx);
+  Object.assign(ctx.MM.dom, focus);
   // Every section's notes come from settings/rows.js.
   new Set(['rows', ...files]).forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, 'settings', f + '.js'), 'utf8'), ctx));
   const id = (x) => doc.getElementById(x);
@@ -69,10 +72,10 @@ async function libraries(opts, usage, answer) {
     pill: (n) => p.doc.querySelector('.lib-pill[data-lib-id="' + n + '"]'),
     pills: () => p.id('plex-library-pills').textContent,
     rows: () => p.id('disk-threshold-rows').textContent,
-    says: (n) => card(n).querySelector('[data-role="state"]').textContent,
-    type: async (n, folder, percent) => {
+    says: (n) => card(n).querySelector('[data-role="note"]').textContent,
+    pct: (n) => card(n).querySelector('[data-role="pct"]').textContent,
+    type: async (n, folder) => {
       input(n, 'path').value = folder; p.fire(input(n, 'path'), 'input'); p.fire(input(n, 'path'), 'blur');
-      input(n, 'threshold').value = percent; p.fire(input(n, 'threshold'), 'input'); p.fire(input(n, 'threshold'), 'change');
       await settle();
     },
   });
@@ -93,64 +96,22 @@ const scenarios = {
     return out;
   },
 
-  // What the card of library 1 says for each stored entry, or undefined for no entry.
-  async stored(entries) {
-    const out = [];
-    for (const entry of JSON.parse(entries)) {
-      const p = await libraries({ diskThresholds: entry === null ? {} : { 1: entry } });
-      out.push(p.says(1));
-    }
-    return out;
-  },
-
-  // What the cards say for each whole stored setting.
-  async wholes(settings) {
-    const out = [];
-    for (const diskThresholds of JSON.parse(settings)) out.push((await libraries({ diskThresholds })).says(1));
-    return out;
-  },
-
-  async typing() {
-    const p = await libraries({ diskThresholds: { 1: { path: '/a', threshold: 80 } } });
-    const out = { limited: p.says(1) };
-    await p.type(1, '', 80);
-    out.noPath = p.says(1);
-    await p.type(1, '/a', 95);
-    out.below = p.says(1);
-    await p.type(1, '/a', 0);
-    out.noLimit = p.says(1);
-    return out;
-  },
-
-  async mended() {
-    const p = await libraries({ selectedLibs: ['1', '2'], diskThresholds: 'odd' });
-    const out = { before: [p.says(1), p.says(2)] };
-    await p.type(1, '/a', 80);
-    await p.type(2, '/b', 0);
-    out.typed = [p.says(1), p.says(2)];
-    const stored = { 1: { path: '/a', threshold: 80 }, 2: { path: '/b', threshold: 0 } };
-    p.disk.show(p.disk.fromServer({ plex_libraries: ['1', '2'], disk_thresholds: stored }));
-    await settle();
-    out.saved = [p.says(1), p.says(2)];
-    return out;
-  },
-
   // A read that comes back after the folder was changed says nothing about the new one.
   async lateRead() {
     const reads = {};
-    const p = await libraries({ diskThresholds: { 1: { path: '/slow', threshold: 80 } } },
+    const p = await libraries({ diskThresholds: { 1: { path: '/slow' } } },
       (folder) => new Promise((done) => { reads[folder] = done; }));
-    await p.type(1, '/quick', 80);
-    reads['/quick']({ usage_pct: 10 });
+    await p.type(1, '/quick');
+    reads['/quick']({ usage_pct: 10, used_bytes: 1, total_bytes: 10, free_bytes: 9 });
     await settle();
-    reads['/slow']({ usage_pct: 99 });
+    reads['/slow']({ usage_pct: 99, used_bytes: 9, total_bytes: 10, free_bytes: 1 });
     await settle();
-    return p.says(1);
+    return p.pct(1);
   },
 
   // What a card says for each answer to the read of its folder.
   async unreadDisk() {
-    const says = async (error, message, status) => (await libraries({ diskThresholds: { 1: { path: '/a', threshold: 80 } } },
+    const says = async (error, message, status) => (await libraries({ diskThresholds: { 1: { path: '/a' } } },
       () => refused(error, message, status))).says(1);
     return {
       missing: await says('not_found', 'Folder not found.', 404),
@@ -158,72 +119,6 @@ const scenarios = {
       slow: await says('fetch_failed', 'Failed to read disk usage.', 400),
       lost: await says('network_error', 'No connection.', 0),
     };
-  },
-
-  // Typing the shown values again over an entry the scanner cannot read.
-  async retyped(entry, folder, percent) {
-    const p = await libraries({ diskThresholds: { 1: JSON.parse(entry) } });
-    const saved = p.disk.state();
-    const look = () => {
-      const now = p.disk.state();
-      return {
-        says: p.says(1), changes: p.disk.changes(saved.disk, now.disk),
-        sameThing: JSON.stringify(p.disk.things(saved)) === JSON.stringify(p.disk.things(now)),
-      };
-    };
-    const out = { untouched: look() };
-    await p.type(1, folder, percent);
-    out.typedSays = p.says(1);
-    out.typed = look();
-    p.disk.show(saved);
-    await settle();
-    out.shownAgain = look();
-    await p.type(1, folder, percent);
-    p.disk.state();
-    p.disk.restore(saved);
-    await settle();
-    out.discarded = look();
-    return out;
-  },
-
-  // What each run of edits leaves: [field, value, how, text put in], as the browser tells them; 'redraw'
-  // for the rows being drawn again, 'elsewhere' for a save's answer, 'checked' for the server telling what it
-  // has before one, 'mendedElsewhere' for one
-  // that finds a limit another page has stored.
-  async edits(entry, runs) {
-    const out = [];
-    for (const run of JSON.parse(runs)) {
-      const p = await libraries({ diskThresholds: { 1: JSON.parse(entry) } });
-      let base = p.disk.state();
-      for (const step of run) {
-        if (step === 'redraw') { p.click(p.pill(1)); p.click(p.pill(1)); continue; }
-        if (['elsewhere', 'checked', 'mendedElsewhere'].includes(step)) {
-          // as the save bar does: after a save, what was not changed since it was sent is as the server has it
-          const mine = p.disk.state();
-          const was = step === 'elsewhere' ? p.disk.things(mine) : p.disk.things(base);
-          const now = p.disk.things(mine);
-          base = p.disk.fromServer({ plex_libraries: ['1'], disk_thresholds: step === 'mendedElsewhere'
-            ? { 1: { path: '/else', threshold: 70 } }
-            : Object.assign({ 1: JSON.parse(entry) }, step === 'elsewhere' && p.disk.changes(base.disk, mine.disk)) });
-          p.disk.show(p.disk.rebase(mine, base, (key) => now[key] !== was[key]));
-          continue;
-        }
-        const [field, value, inputType, data, badInput] = step;
-        const el = p.input(1, field);
-        el.value = value;
-        el.validity = { badInput: !!badInput };
-        p.fire(el, 'input', { inputType, data });
-        p.fire(el, field === 'path' ? 'blur' : 'change');
-      }
-      await settle();
-      const now = p.disk.state();
-      out.push({
-        changes: p.disk.changes(base.disk, now.disk), says: p.says(1),
-        sameThing: JSON.stringify(p.disk.things(base)) === JSON.stringify(p.disk.things(now)),
-        shows: ['path', 'threshold'].map((f) => String(p.input(1, f).value)),
-      });
-    }
-    return out;
   },
 
   async plexAnswers() {
@@ -239,51 +134,55 @@ const scenarios = {
     const p = page([
       ['div', { id: 'ov-scan-big' }], ['div', { id: 'ov-scan-when' }], ['div', { id: 'ov-scan-support' }],
       ['div', { id: 'ov-storage-big' }], ['div', { id: 'ov-storage-bar' }], ['div', { id: 'ov-storage-chips' }],
+      ['div', { id: 'ov-storage-key' }], ['div', { id: 'ov-storage-note' }],
       ['select', { id: 'scan_day' }], ['input', { id: 'scan_time' }], ['select', { id: 'scan_timezone' }],
       ['div', { id: 'plex-library-pills' }], ['div', { id: 'disk-threshold-rows' }],
       ['script', { id: 'setg-bootstrap' }, JSON.stringify({
         scan_day: 'mon,thu', scan_time: '09:00', scan_timezone: 'Asia/Kolkata', disk_thresholds: {}, selected_libraries: ['1'],
       })],
     ], ['disk_thresholds', 'overview', 'general']);
+    // Saturday 12 December 2026, 10:00 in London
+    const NOW = Date.UTC(2026, 11, 12, 10, 0, 0);
+    p.ctx.Date = class extends Date {
+      constructor(...args) { super(...(args.length ? args : [NOW])); }
+      static now() { return NOW; }
+    };
     const edited = [];
     let savebar;
     p.ctx.MM.settings.savebar = { init: (o) => { savebar = o; }, isEdited: (el) => edited.includes(el.id), markDirty() {} };
-    let used = '1 TB';
     p.ctx.MM.api = {
-      get: (u) => (u === '/api/dashboard/stats'
-        ? Promise.resolve({ storage: { used, total: '4 TB', free: '3 TB', total_bytes: 4e12, movies_pct: 25 } })
-        : Promise.resolve({ libraries: [] })),
+      get: (u) => (u === '/api/settings/storage' ? Promise.resolve({ disks: 0 }) : Promise.resolve({ libraries: [] })),
       messageOf: (e, w) => w,
     };
     const set = (day, time, zone) => { p.id('scan_day').value = day; p.id('scan_time').value = time; p.id('scan_timezone').value = zone; };
     const scan = () => p.id('ov-scan-big').textContent + ' ' + p.id('ov-scan-when').textContent;
-    const storage = () => [p.id('ov-storage-big').textContent.replace(/ /g, ' '), p.id('ov-storage-bar').children.length,
-      p.id('ov-storage-chips').textContent.includes('Whole media folder')];
-    const save = async (values, thresholds) => {
+    const save = async (values) => {
       savebar.getPayload({ values, disk: { libs: [], disk: {} } }, { disk: { disk: {} } });
-      p.ctx.MM.settings.diskThresholds.fromServer({ plex_libraries: ['1'], disk_thresholds: thresholds });
       savebar.refreshOverviewHero();
       await settle();
-      return { scan: scan(), storage: storage(), support: !p.id('ov-scan-support').hidden };
+      return { scan: scan(), support: !p.id('ov-scan-support').hidden };
     };
     // what a browser put back over the served values
     set('fri', '01:00', 'UTC');
     p.ctx.MM.settings.general.init();
     await settle();
-    const out = { loaded: { scan: scan(), storage: storage() } };
+    const out = { loaded: { scan: scan() } };
     set('tue', '10:00', 'Europe/London');
-    out.saved = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' }, { 1: { path: '/a', threshold: 80 } });
-    used = '2 TB';
-    out.other = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' }, { 1: { path: '/b', threshold: 80 } });
+    out.saved = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
+    // the day of the week it is already, once the time has gone, is next week's
+    set('sat', '10:00', 'Europe/London');
+    out.sameDay = await save({ scan_day: 'sat', scan_time: '10:00', scan_timezone: 'Europe/London' });
+    set('sat', '10:01', 'Europe/London');
+    out.laterToday = await save({ scan_day: 'sat', scan_time: '10:01', scan_timezone: 'Europe/London' });
     // changed again while its save is under way
     set('wed', '10:00', 'Europe/London');
     edited.push('scan_day');
-    out.during = await save({ scan_day: 'sat', scan_time: '10:00', scan_timezone: 'Europe/London' }, {});
+    out.during = await save({ scan_day: 'sun', scan_time: '10:00', scan_timezone: 'Europe/London' });
     edited.length = 0;
     set('', '10:00', 'Europe/London');
-    out.unscheduled = await save({ scan_day: '', scan_time: '10:00', scan_timezone: 'Europe/London' }, {});
+    out.unscheduled = await save({ scan_day: '', scan_time: '10:00', scan_timezone: 'Europe/London' });
     set('tue', '10:00', 'Europe/London');
-    out.rescheduled = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' }, {});
+    out.rescheduled = await save({ scan_day: 'tue', scan_time: '10:00', scan_timezone: 'Europe/London' });
     return out;
   },
 

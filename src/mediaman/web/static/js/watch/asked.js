@@ -108,7 +108,7 @@
     node.setAttribute('data-asked-state', days === null ? item.state : 'new');
     var date = item.state === 'coming' ? dateOf(item) : null;
     if (date) poster.appendChild(leaf(date));
-    if (days !== null && item.leaving_days === null) {
+    if (days !== null) {
       var mark = el('span', 'watch-badge asked-new', 'New');
       mark.setAttribute('aria-hidden', 'true');
       poster.appendChild(mark);

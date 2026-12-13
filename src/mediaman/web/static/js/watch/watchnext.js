@@ -41,8 +41,7 @@
   var KEEP = 600;           // titles kept for Back, the latest
   // What a kept title holds: what its card and its line of why are made of.
   var FIELDS = ['ref', 'href', 'kind', 'title', 'year', 'poster_url', 'in_library', 'tmdb_id', 'tmdb_ref',
-    'pick_ref', 'rt', 'imdb', 'rating', 'download_state', 'download_pct', 'keep_id', 'leaving_id',
-    'leaving_days', 'leaving_season', 'leaving_seasons', 'mark_key', 'mark_kind', 'watched', 'level'];
+    'pick_ref', 'rt', 'imdb', 'rating', 'download_state', 'download_pct', 'mark_key', 'mark_kind', 'watched', 'level'];
   var SHED_VIEWS = 10;      // rows wholly this far above
   var BACK_VIEWS = 3;       // they are built again once the first card left is this near
   var FAST_PX_MS = 3;       // a flick this fast: cards are simply there
