@@ -53,6 +53,8 @@ _TABLES = (
     "kept_shows",
     "copy_checks",
     "watch_progress",
+    "pruned_progress",
+    "pruned_watches",
     "deleted_media",
     "eviction_facts",
     "audit_log",
@@ -227,11 +229,13 @@ def _apply_keep(conn: sqlite3.Connection, media_id: str, kept_at: str) -> None:
     )
 
 
-def _copy_check(conn: sqlite3.Connection, media_id: str, reason: str | None) -> None:
+def _copy_check(
+    conn: sqlite3.Connection, media_id: str, reason: str | None, day: str = lib.TODAY
+) -> None:
     from mediaman.services.eviction.copies import CopyResult, _save
 
     # Checked this morning, so fresh for the week a check lasts.
-    _save(conn, media_id, CopyResult(reason is None, reason), _at(f"{lib.TODAY}T06:00:00"))  # type: ignore[arg-type]
+    _save(conn, media_id, CopyResult(reason is None, reason), _at(f"{day}T06:00:00"))  # type: ignore[arg-type]
 
 
 def evicted_ids(e: lib.Eviction) -> tuple[int | None, int | None]:
@@ -276,6 +280,31 @@ def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: st
     from mediaman.core.deleted_media import record_deleted_media
 
     tmdb, tvdb = evicted_ids(e)
+    anime = any(x.anime for x in lib.SHOWS if x.title == e.show)
+    if e.show is None:
+        path = f"{lib.MOVIES_DISK}/{e.title}/{e.title}.mkv"
+    else:
+        path = f"{lib.TV_DISK}/{e.show}/Season {e.season:02d}"
+    # What the scan set aside when Plex stopped listing the title: who watched it and when.
+    conn.execute(
+        "INSERT INTO pruned_watches (media_item_id, file_path, season_number, show_title, tmdb_id,"
+        " tvdb_id, last_watched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (media_id, path, e.season, e.show, tmdb, tvdb, _at(e.watched).isoformat()),
+    )
+    conn.execute(
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, credited_at, updated_at, file_path, pruned_at) VALUES"
+        " ('bob', ?, ?, 3600, 3600, 1, ?, ?, ?, ?)",
+        (
+            media_id,
+            media_id,
+            _at(e.watched).isoformat(),
+            _at(e.watched).isoformat(),
+            path,
+            _at(e.at).isoformat(),
+        ),
+    )
+    _copy_check(conn, media_id, None, "2026-12-10")
     with world.at(e.at):
         audit_id = log_audit(conn, media_id, "evicted", e.detail, space_bytes=int(e.gb * GB))
     if e.detail.startswith("keep_free:") and e.keep_free_recorded:
@@ -287,7 +316,7 @@ def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: st
     record_deleted_media(
         conn,
         audit_id,
-        media_type="movie" if e.show is None else "tv_season",
+        media_type="movie" if e.show is None else "anime_season" if anime else "tv_season",
         tmdb_id=tmdb,
         tvdb_id=tvdb,
         season_number=e.season,
@@ -355,9 +384,18 @@ def _seed_library(conn: sqlite3.Connection, world: World) -> None:
     at, position, duration = lib.LANTERN_KEEPERS_PLACE
     lantern = next(k for k, e in enumerate(lib.EVICTIONS) if e.title == "The Lantern Keepers")
     conn.execute(
-        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s, duration_s,"
-        " updated_at, seen_at) VALUES ('amy', '1999', ?, ?, ?, ?, ?)",
-        (f"evicted-{lantern}", position, duration, _at(at).isoformat(), _at(at).isoformat()),
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, seen_at, file_path, pruned_at) VALUES"
+        " ('amy', '1999', ?, ?, ?, 0, ?, ?, ?, ?)",
+        (
+            f"evicted-{lantern}",
+            position,
+            duration,
+            _at(at).isoformat(),
+            _at(at).isoformat(),
+            f"{lib.MOVIES_DISK}/The Lantern Keepers/The Lantern Keepers.mkv",
+            _at(lib.EVICTIONS[lantern].at).isoformat(),
+        ),
     )
     conn.executemany(
         "INSERT INTO eviction_meta (key, value) VALUES (?, ?)",
@@ -650,6 +688,17 @@ def _evict_season(
     conn.execute("DELETE FROM media_items WHERE id = ?", (season_key(j, n),))
     _evict(conn, world, e, season_key(j, n))
     audit_id = int(conn.execute("SELECT MAX(id) FROM audit_log").fetchone()[0])
+    before = world.disks[lib.TV_DISK][1]  # type: ignore[index]
+    run._record_facts(
+        conn,
+        audit_id,
+        lib.TV_DISK,
+        int(gb * GB),
+        landing,
+        lib.KEEP_FREE_GB * GB,
+        before,
+        before + size,
+    )
     with world.at(at):
         run._count_evicted(conn, lib.TV_DISK, size, at)
     conn.commit()
@@ -773,6 +822,10 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
 
 def _waiting(conn: sqlite3.Connection, world: World) -> None:
     title, gb = lib.WAITING
+    # Every film on the disk is kept but the one that arrived today, so nothing there can go.
+    for i, m in enumerate(lib.MOVIES):
+        if m.status not in ("kept", "arrived_today"):
+            _keep(conn, world, movie_key(i))
     row = _queue_row(title, gb, 1.0, qid=60)
     _put_queue(world, title, row)
     _asked_by_viewer(conn, world, row)
@@ -961,7 +1014,8 @@ def download(
         return
     _put_queue(world, title, None)
     j = next((j for j, s in enumerate(lib.SHOWS) if s.title == show), None)
-    key = f"back-{qid}"
+    # The number the Plex stub serves a returned title under.
+    key = str(90000 + qid)
     with conn:
         conn.execute(
             "INSERT OR REPLACE INTO media_items (id, title, media_type, show_title, season_number,"

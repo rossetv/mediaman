@@ -524,7 +524,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-heavy__size { align-self: start; padding-top: 3px; text-align: right; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .space-heavy__size--none { font-size: 12px; color: var(--t3); }
 .space-line { display: block; height: 4px; margin-top: 6px; border-radius: var(--r-pill); background: var(--hair); overflow: hidden; }
-.space-line__fill { display: block; height: 100%; border-radius: inherit; background: var(--c); transform: scaleX(var(--share)); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
+.space-line__fill { display: block; height: 100%; border-radius: inherit; background-color: var(--c); transform: scaleX(var(--share)); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
 .space-line__fill.space-hatch { background-color: color-mix(in srgb, var(--c) 26%, transparent); }
 .space-tag { font-weight: 500; }
 .space-tag--kept { color: color-mix(in srgb, var(--success) 70%, var(--t1)); }

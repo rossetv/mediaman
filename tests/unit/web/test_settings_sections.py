@@ -355,7 +355,7 @@ def test_the_check_is_off_and_shut_with_no_radarr_or_sonarr_whatever_is_stored()
     switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
     assert 'aria-disabled="true"' in switch and "tog on" not in switch
     assert 'value="false"' in _tag(html, "input", id="evict_only_recoverable")
-    assert "Radarr and Sonarr are not set up" in html
+    assert "there is no Radarr or Sonarr set up" in html
 
 
 def test_the_check_is_on_by_default_once_an_arr_is_set_up() -> None:
