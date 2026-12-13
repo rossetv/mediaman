@@ -14,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.core.format import format_bytes, title_from_audit_detail
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.scanner.repository.audit import (
     AuditRow,
@@ -23,7 +24,7 @@ from mediaman.scanner.repository.audit import (
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
 from mediaman.services.eviction.line import scan_zone
-from mediaman.services.eviction.playing import own_playing_keys
+from mediaman.services.eviction.playing import own_plays
 from mediaman.services.plex_link import sync
 from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
 from mediaman.web.history_text import (
@@ -543,11 +544,12 @@ def _items(
     )
     zone = scan_zone(conn)
     facts = _eviction_facts(conn, entries, viewer.username, disks, zone)
-    playing = own_playing_keys() if any(isinstance(e, repo.Play) for e in entries) else set()
+    playing = own_plays() if any(isinstance(e, repo.Play) for e in entries) else set()
+    now = now_utc()
     items = []
     for entry in entries:
         if isinstance(entry, repo.Play):
-            item, who = play_item(entry, playing), whose[entry.ref]
+            item, who = play_item(entry, playing, now), whose[entry.ref]
         else:
             fact = facts.get(entry.id)
             kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb

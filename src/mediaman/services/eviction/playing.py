@@ -43,6 +43,18 @@ def own_playing_keys(
     return keys
 
 
+def own_plays(
+    *, streams: StreamManager | None = None, players: Players | None = None
+) -> set[tuple[str, str]]:
+    """Each user and rating key mediaman's web player and its TVs play now; *streams* and
+    *players* are the process's own unless given."""
+    streams = streams or _own_streams()
+    items = set((players or get_players()).playing_items())
+    if streams is not None:
+        items |= streams.playing_items()
+    return items
+
+
 def playing_now(
     conn: sqlite3.Connection,
     read_sessions: Callable[[], Sequence[PlexSession]],

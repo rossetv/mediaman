@@ -13,10 +13,11 @@ import json
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.core.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
 from mediaman.core.format import format_bytes
+from mediaman.core.time import parse_iso_utc
 from mediaman.services.eviction.line import GB
 from mediaman.web.history_text import (
     DISK_PREFIX,
@@ -31,6 +32,7 @@ from mediaman.web.history_text import (
     scrub_control,
 )
 from mediaman.web.repository.history import (
+    _SITTING_DAYS,
     EvictedFacts,
     OwnPlace,
     Play,
@@ -728,9 +730,20 @@ def _duration(seconds: float) -> str:
     return " ".join(p for p in (f"{hours} h" if hours else "", f"{rest} min" if rest else "") if p)
 
 
-def play_item(play: Play, playing: Collection[str] = frozenset()) -> dict[str, object]:
-    """A sitting in the shape of an event's item; one whose last film or episode is among the
-    rating keys *playing* has not stopped."""
+def _latest_sitting(play: Play, now: datetime | None) -> bool:
+    """Whether no later sitting can have begun by *now*: one begins only after a gap."""
+    ended = parse_iso_utc(play.created_at)
+    return now is not None and ended is not None and now - ended <= timedelta(days=_SITTING_DAYS)
+
+
+def play_item(
+    play: Play, playing: Collection[tuple[str, str]] = frozenset(), now: datetime | None = None
+) -> dict[str, object]:
+    """A sitting in the shape of an event's item.
+
+    One whose person plays its last film or episode now, by user and rating key in *playing*,
+    has not stopped, if it is that person's latest sitting with the title at *now*.
+    """
     title = scrub_control(play.title)
     label = "finished" if play.finished else "started"
     parts = play.parts if play.media_type == "tv" else ()
@@ -762,7 +775,12 @@ def play_item(play: Play, playing: Collection[str] = frozenset()) -> dict[str, o
     if len(parts) == 1:
         summary = _part_label(parts[0])
     shown = f"{title} ({play.year})" if play.year else title
-    running = not play.finished and last is not None and last.rating_key in playing
+    running = (
+        not play.finished
+        and last is not None
+        and (play.username, last.rating_key) in playing
+        and _latest_sitting(play, now)
+    )
     moment = "Finished" if play.finished else "Playing" if running else "Stopped"
     fields = [_field("who", "Who", play.username), _time_field(play.created_at, moment)]
     if play.started_at != play.created_at:
