@@ -78,7 +78,7 @@ Either way the TV must be able to open mediaman's address.
 
 Nothing is deleted on a calendar. When a disk needs room for something new, mediaman evicts titles, the longest untouched first, only as many as it takes and by default only ones Radarr or Sonarr can download again. Anyone can find an evicted title under Evicted in All titles and download it again with one press, and the weekly email lists what was evicted. Admins can keep a title so it is never evicted.
 
-<img src="docs/images/evicted.webp" alt="All titles with the Evicted filter: six posters drained of colour, each marked Evicted, with when it went and a Download again button under it. The Long Coast, of which one season was evicted, is among them.">
+<img src="docs/images/evicted.webp" alt="All titles with the Evicted filter selected, 14 titles: dark, colour-drained posters in two rows, each marked Evicted and named, with how long ago it went and a Download again button under it. Seasons show as S2, S1–2; The Long Coast, with one season evicted, is among them.">
 
 The meter in the bar shows admins what is available: free space plus what could be evicted if needed. Open it for what stays, what is reclaimable, what was evicted and what is happening now. Eviction is off until you name the folders it may delete from, and it skips a library with no folder set under Libraries & Paths.
 

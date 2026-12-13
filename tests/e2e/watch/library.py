@@ -210,6 +210,8 @@ UPGRADE_AT = "2026-11-15T08:00:00"
 UPGRADE_CALLED_OFF = 15
 # "3 weeks ago, by you (41 minutes in)"
 LANTERN_KEEPERS_PLACE = ("2026-11-21T20:00:00", 41 * 60, 112 * 60)
+# Where amy left The Long Coast's Season 2: (when, episode, seconds in, episode length).
+LONG_COAST_PLACE = ("2026-11-02T20:00:00", 3, 32 * 60, 45 * 60)
 
 # Today's run that makes room on /media/tv for Brightwater · Season 2, one eviction a step.
 MAKING_ROOM_FOR = ("Brightwater", 2, 41)

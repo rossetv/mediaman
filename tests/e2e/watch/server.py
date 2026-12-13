@@ -24,6 +24,7 @@ Seams, all in this process and none in the app:
 from __future__ import annotations
 
 import colorsys
+import hashlib
 import io
 import json
 import os
@@ -87,11 +88,19 @@ def _back(key: str) -> tuple[str, int | None, int] | None:
     evicted film or season that came back: ``states.download`` keys it ``back-<n>``, and the
     download route makes that the number Plex gives, ``_BACK_KEYS`` + n."""
     for e in lib.EVICTIONS:
-        title = e.title if e.show is None else f"{e.show} · {e.title}"
-        if key == str(_BACK_KEYS + 100 + zlib.crc32(title.encode()) % 900):
+        if key == _back_key(e):
             j = next((j for j, s in enumerate(lib.SHOWS) if s.title == e.show), -1)
             return (e.show or e.title, e.season, j)
     return None
+
+
+def _summary(title: str) -> str:
+    return _xml(tmdb.overview(title))
+
+
+def _back_key(e: lib.Eviction) -> str:
+    title = e.title if e.show is None else f"{e.show} · {e.title}"
+    return str(_BACK_KEYS + 100 + zlib.crc32(title.encode()) % 900)
 
 
 def _library_show_keys() -> set[str]:
@@ -104,8 +113,8 @@ def _plex_node(key: str) -> str | None:
     if back is not None and back[1] is None:
         return (
             f'<MediaContainer librarySectionID="1"><Video type="movie" ratingKey="{key}"'
-            f' title="{_xml(back[0])}" year="2019" duration="6000000" summary="A film."'
-            f' {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
+            f' title="{_xml(back[0])}" year="2019" duration="6000000"'
+            f' summary="{_summary(back[0])}" {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
             '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part>'
             "</Media></Video></MediaContainer>"
         )
@@ -122,14 +131,15 @@ def _plex_node(key: str) -> str | None:
         if e.show and key == states.back_show_key(e.show) and key not in _library_show_keys():
             return (
                 f'<MediaContainer librarySectionID="2"><Directory type="show" ratingKey="{key}"'
-                f' title="{_xml(e.show)}" year="2019" summary="A show." {pics}/></MediaContainer>'
+                f' title="{_xml(e.show)}" year="2019" summary="{_summary(e.show)}"'
+                f" {pics}/></MediaContainer>"
             )
     for i, m in enumerate(lib.MOVIES):
         if states.movie_key(i) == key:
             return (
                 f'<MediaContainer librarySectionID="1"><Video type="movie" ratingKey="{key}"'
-                f' title="{_xml(m.title)}" year="{m.year}" duration="6000000" summary="A film."'
-                f' {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
+                f' title="{_xml(m.title)}" year="{m.year}" duration="6000000"'
+                f' summary="{_summary(m.title)}" {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
                 '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part>'
                 "</Media></Video></MediaContainer>"
             )
@@ -138,8 +148,8 @@ def _plex_node(key: str) -> str | None:
         if states.show_key(j) == key:
             return (
                 f'<MediaContainer librarySectionID="{section}"><Directory type="show"'
-                f' ratingKey="{key}" title="{_xml(s.title)}" year="{s.year}" summary="A show."'
-                f" {pics}/></MediaContainer>"
+                f' ratingKey="{key}" title="{_xml(s.title)}" year="{s.year}"'
+                f' summary="{_summary(s.title)}" {pics}/></MediaContainer>'
             )
         for n in s.seasons:
             if states.season_key(j, n) == key:
@@ -197,6 +207,23 @@ def _picture(source: str, width: int, height: int) -> bytes:
     out = io.BytesIO()
     ImageOps.colorize(ramp, dark, light).save(out, "JPEG", quality=85)
     return out.getvalue()
+
+
+def _seed_posters(conn: sqlite3.Connection, db_path: str) -> None:
+    """Put a poster in the poster cache for each title the library has let go: the app serves
+    those from the cache alone, as Plex no longer lists them."""
+    from mediaman.web.routes.poster.cache import get_cache_dir, write_poster_cache
+
+    cache_dir = get_cache_dir(str(Path(db_path).parent))
+    keys = conn.execute(
+        "SELECT DISTINCT media_item_id FROM audit_log WHERE action IN ('evicted', 'deleted')"
+        " AND media_item_id IS NOT NULL"
+    ).fetchall()
+    for (key,) in keys:
+        path = cache_dir / f"{hashlib.sha256(f'{key}:original'.encode()).hexdigest()}.jpg"
+        if not path.exists():
+            picture = _picture(f"/library/metadata/{key}/thumb/1", *base.ORIGINAL_POSTER)
+            write_poster_cache(cache_dir, path, key, picture, "image/jpeg")
 
 
 def _sessions() -> str:
@@ -265,12 +292,7 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
         gone = [e for e in lib.EVICTIONS if e.show and states.back_show_key(e.show) == key]
         if j is None and gone and key not in _library_show_keys():
             seasons = "".join(
-                (
-                    _plex_node(
-                        str(_BACK_KEYS + 100 + zlib.crc32(f"{e.show} · {e.title}".encode()) % 900)
-                    )
-                    or ""
-                )
+                (_plex_node(_back_key(e)) or "")
                 .removeprefix("<MediaContainer")
                 .split(">", 1)[1]
                 .removesuffix("</MediaContainer>")
@@ -280,12 +302,15 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
         if j is None:
             episodes = _episodes(key)
             return base._answer(200, episodes, xml) if episodes else base._answer(404, "", xml)
+        kept = (_plex_node(states.season_key(j, n)) or "" for n in lib.SHOWS[j].seasons)
+        back = (
+            _plex_node(_back_key(e)) or ""
+            for e in lib.EVICTIONS
+            if e.show == lib.SHOWS[j].title and _back_key(e) in world.returned
+        )
         seasons = "".join(
-            (_plex_node(states.season_key(j, n)) or "")
-            .removeprefix("<MediaContainer")
-            .split(">", 1)[1]
-            .removesuffix("</MediaContainer>")
-            for n in lib.SHOWS[j].seasons
+            node.removeprefix("<MediaContainer").split(">", 1)[1].removesuffix("</MediaContainer>")
+            for node in (*kept, *back)
         )
         return base._answer(200, f"<MediaContainer>{seasons}</MediaContainer>", xml)
     node = _plex_node(key)
@@ -425,6 +450,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             states.apply(conn, world, name, secret_key)
+            _seed_posters(conn, db_path)
             clear_library_index()
             return {}
 
@@ -542,6 +568,7 @@ def main() -> None:
     assert is_canary_valid(conn, secret_key)
     people = _people(conn)
     states.apply(conn, world, first, secret_key)
+    _seed_posters(conn, db_path)
     conn.close()
     (data_dir / "people.json").write_text(json.dumps(people))
 
