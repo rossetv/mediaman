@@ -90,10 +90,12 @@
   var plural = core.plural;
   var GIB = 1024 * 1024 * 1024;
 
-  /* "1.17 TB", "445 GB", "20.5 GB": the meter's template writes sizes the same way. */
+  /* "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB": three figures at most, as the meter's
+     template writes them. */
   function size(n) {
     var gb = (n || 0) / GIB;
-    if (gb >= 1000) return (gb / 1024).toFixed(2).replace(/\.?0+$/, '') + ' TB';
+    var tb = gb / 1024;
+    if (gb >= 1000) return (tb >= 100 ? String(Math.round(tb)) : tb.toFixed(tb >= 10 ? 1 : 2).replace(/\.?0+$/, '')) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
     return (Math.round(gb * 10) / 10) + ' GB';
   }
@@ -403,7 +405,9 @@
     LISTED.forEach(function (k) {
       if (only && k !== only) return;
       var kind = stats.storage.kinds[k];
-      if (!kind || !kind.titles) { delete heavy[k]; return; }
+      if (!kind) { delete heavy[k]; return; }
+      // A kind with no titles has nothing to ask for: its list is empty, never on its way.
+      if (!kind.titles) { heavy[k] = { state: 'ok', items: [], titles: 0 }; return; }
       if (!heavy[k] || heavy[k].state !== 'ok') heavy[k] = { state: 'loading' };
       MM.api.get('/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST).then(whenLanded).then(function (data) {
         if (gen !== heavyGen) return;
@@ -1462,7 +1466,7 @@
     }
     var s = stats.storage;
     var shape = JSON.stringify([stats.show_storage, s.readable, s.configured, ORDER.map(function (k) { return !!s.kinds[k]; }),
-      s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
+      s.readable ? barKinds() : [], s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
     if (shape !== storageShape) {
       storageShape = shape;
       redraw(pane, drawStorage);
@@ -1534,8 +1538,10 @@
     var bar = Z.bar = el('div', 'space-bar');
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Disk space by kind');
-    var shown = ORDER.filter(function (k) { return s.kinds[k] && s.kinds[k].size_bytes > 0; });
-    shown.concat(['free']).forEach(function (k, i, list) {
+    var track = el('div', 'space-bar__track');
+    bar.append(track);
+    bar.addEventListener('click', pressBar, true);
+    barKinds().concat(['free']).forEach(function (k, i, list) {
       var cls = 'space-seg space-seg--' + k + ' space-c--' + (k === 'movie' ? 'movies' : k) + (i === 0 ? ' space-seg--first' : '') + (i === list.length - 1 ? ' space-seg--last' : '');
       var b;
       if (k === 'free') {
@@ -1554,9 +1560,39 @@
       }
       b.setAttribute('data-k', k);
       Z.segs.push(b);
-      bar.append(b);
+      track.append(b);
     });
     body.append(bar);
+  }
+
+  /* The kinds the bar draws: those with a size on a disk that can be read, the disks the total is of. */
+  function barKinds() {
+    var s = stats.storage;
+    return ORDER.filter(function (k) {
+      var kind = s.kinds[k];
+      if (!kind || !(kind.size_bytes > 0)) return false;
+      var on = (kind.disks || []).map(diskOf).filter(Boolean);
+      return !on.length || on.some(function (d) { return d.readable; });
+    });
+  }
+
+  /* A press by a pointer goes to the part under it, a part thinner than a finger taking the 44px
+     round its middle: so a press above or below the track, or on the edge of a thin part's
+     neighbour, still opens it. A key's press is the focused part's own. */
+  function pressBar(e) {
+    if (!e.detail) return;
+    var to = null;
+    var best = Infinity;
+    Z.segs.forEach(function (b) {
+      if (b.tagName !== 'BUTTON') return;
+      var r = b.getBoundingClientRect();
+      var reach = Math.max(r.width + 3, 44) / 2;
+      if (Math.abs(e.clientX - (r.left + r.width / 2)) <= reach && r.width < best) { to = b; best = r.width; }
+    });
+    var from = e.target.closest ? e.target.closest('.space-seg') : null;
+    if (to === from) return;
+    e.stopPropagation();
+    if (to) to.click();
   }
 
   function drawStats() {
@@ -1591,11 +1627,19 @@
     if (idle()) return 'Only what is free now: in a trial run, nothing is really evicted.';
     if (!s.configured) return 'All of it is free space: give each library a folder in Settings and mediaman can tell what is reclaimable.';
     var short = s.short_of_keep_free_bytes || 0;
+    var room = s.reclaimable_bytes;
+    var above = s.above_keep_free_bytes;
+    var keeps = s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes));
+    // A part that is nothing is said in words, never as "0 GB".
     var head = short
-      ? (s.above_keep_free_bytes ? nb(size(s.above_keep_free_bytes)) + ' free above what each disk keeps free, plus ' : '') +
-        nb(size(s.reclaimable_bytes)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' +
-        (s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes))) + ' free'
-      : nb(size(s.above_keep_free_bytes)) + ' free above what each disk keeps free, plus ' + nb(size(s.reclaimable_bytes)) + ' reclaimable';
+      ? room
+        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') +
+          nb(size(room)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' + keeps + ' free'
+        : nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable'
+      : above && room ? nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(room)) + ' reclaimable'
+      : room ? nb(size(room)) + ' reclaimable; nothing is free above what each disk keeps free'
+      : above ? nb(size(above)) + ' free above what each disk keeps free; nothing is reclaimable'
+      : 'Nothing is free above what each disk keeps free, and nothing is reclaimable';
     var h = heldDisks();
     if (!h.length) return head + '.';
     var others = s.disks.length - h.length;
@@ -1608,7 +1652,8 @@
   function subOf(k) {
     var kind = stats.storage.kinds[k];
     if (k === 'other') return 'Not part of any title';
-    return plural(kind.titles || 0, KINDS[k].unit) + ' · ' + (kind.kept || 0) + ' kept';
+    if (!kind.titles) return 'No ' + KINDS[k].unit + 's yet';
+    return plural(kind.titles, KINDS[k].unit) + (kind.kept ? ' · ' + kind.kept + ' kept' : '');
   }
 
   function roomWords(k) {
@@ -1621,11 +1666,13 @@
   }
 
   function keepsFree() {
-    var keeps = stats.storage.disks.map(function (d) { return d.keep_free_bytes; });
+    var disks = stats.storage.disks;
+    // A disk that cannot be read says nothing of what it keeps free.
+    var keeps = disks.filter(function (d) { return d.readable; }).map(function (d) { return d.keep_free_bytes; });
     if (idle()) return 'Nothing is held back now';
     if (!keeps.length) return 'Ready to use';
     var same = keeps.every(function (b) { return b === keeps[0]; });
-    return same ? (keeps.length > 1 ? 'Each disk keeps ' : 'The disk keeps ') + size(keeps[0]) + ' free' : 'Each disk keeps some free';
+    return same ? (disks.length > 1 ? 'Each disk keeps ' : 'The disk keeps ') + size(keeps[0]) + ' free' : 'Each disk keeps some free';
   }
 
   function allLayer() {
@@ -1649,8 +1696,8 @@
       var r = el('small', '', roomWords(k));
       add(sz, v, r);
       add(b, el('span', 'space-dot'), words, pics, sz, MM.dom.icon('i-chevron-right'));
-      b.addEventListener('click', function () { openKind(k); });
-      Z.cat[k] = { sub: sub, v: v, room: r };
+      b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') openKind(k); });
+      Z.cat[k] = { box: b, sub: sub, v: v, room: r };
       if (LISTED.indexOf(k) >= 0) peek(pics, k);
       box.append(b);
     });
@@ -1756,7 +1803,6 @@
   function heavyRow(k, item, max) {
     var a = item.ref ? titleLink(el('a', 'space-heavy__row'), item.ref, item.title) : el('div', 'space-heavy__row');
     a.classList.add(KINDS[k].cls);
-    var words = el('span', 'space-heavy__text');
     var sub = el('small');
     var tag = TAGS[item.tag] || TAGS.reclaimable;
     var stopped = item.tag === 'reclaimable' && (item.held || roomKey(k) === 'stopped' || roomKey(k) === 'limit');
@@ -1771,8 +1817,8 @@
     var fill = el('span', 'space-line__fill' + (item.tag === 'reclaimable' && !stopped ? ' space-hatch' : ''));
     fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
     line.append(fill);
-    add(words, el('b', '', item.title), sub, line);
-    return add(a, poster(item.poster_url, item), words, el('span', 'space-heavy__size', size(item.size_bytes)));
+    // The size stands beside the title only, so the line under it and the bar run on under the size.
+    return add(a, poster(item.poster_url, item), el('b', '', item.title), el('span', 'space-heavy__size', size(item.size_bytes)), sub, line);
   }
 
   function keyOf(item) { return String(item.media_item_id); }
@@ -1804,6 +1850,7 @@
 
   function noneWords(k) {
     var unit = KINDS[k].unit + 's';
+    if (!cutting(k)) return 'No ' + unit + ' in the library yet.';
     return pinned === 'room' ? 'No ' + unit + ' are reclaimable now.' : 'Every one of these ' + unit + ' is reclaimable.';
   }
 
@@ -2019,7 +2066,8 @@
     next.classList.add('is-off');
     Z.stage.append(next);
     void next.offsetWidth;
-    next.style.transitionDelay = '140ms';
+    // In as soon as the old one's 100ms fade has ended: never over it, never a beat of nothing between.
+    next.style.transitionDelay = '100ms';
     next.classList.remove('is-off');
     setTimeout(function () { next.style.transitionDelay = ''; }, 500);
     old.forEach(function (o) {
@@ -2095,7 +2143,8 @@
     lightPart('');
     if (k && LISTED.indexOf(k) >= 0 && !quiet) loadParts(k);
     stay();
-    Z.bar.classList.toggle('has-active', !!k);
+    // A kind the bar does not draw (none of it on a disk that can be read) dims none of the rest.
+    Z.bar.classList.toggle('has-active', Z.segs.some(function (b) { return b.getAttribute('data-k') === k; }));
     Z.segs.forEach(function (b) {
       var on = b.getAttribute('data-k') === k;
       b.classList.toggle('is-active', on);
@@ -2247,15 +2296,18 @@
     countTo(Z.avail, s.available_bytes);
     Z.of.textContent = 'available of ' + size(s.total_bytes);
     say(Z.figLine, figLine());
+    Z.fig.classList.toggle('is-fixed', stats.mode === 'off' || idle() || !s.configured);
     if (k && Z.figKind.classList.contains('is-on')) kindFigure(k);
-    var none = k === 'other' || (!!kind && !kind.reclaimable_bytes);
+    // A kind on a disk where eviction is stopped or held: what of it is reclaimable is not known now.
+    var stopped = !!k && (roomKey(k) === 'stopped' || roomKey(k) === 'limit');
+    var none = k === 'other' || (!!kind && !kind.reclaimable_bytes && !stopped);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
     var st = Z.stat;
     setStat(st.stays, k ? kind.size_bytes - room : s.stays_bytes, swap);
-    put(st.stays.cap, k === 'other' ? 'never evicted' : 'won’t be evicted', swap);
+    put(st.stays.cap, k === 'other' ? 'never evicted' : stopped ? 'for now' : 'won’t be evicted', swap);
     st.room.box.classList.toggle('is-none', none);
-    st.room.box.classList.toggle('is-dim', !none && (idle() || (!k && heldDisks().length > 0)));
-    setStat(st.room, none ? null : room, swap);
+    st.room.box.classList.toggle('is-dim', !none && (stopped || idle() || (!k && heldDisks().length > 0)));
+    setStat(st.room, none || stopped ? null : room, swap);
     var h = heldDisks();
     var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes);
     (swap ? roll : say)(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
@@ -2284,13 +2336,16 @@
         var c = Z.cat[key];
         if (!c.v.isConnected) return;
         countTo(c.v, s.kinds[key].size_bytes);
+        // A kind with no titles has nothing to open.
+        if (LISTED.indexOf(key) >= 0 && !s.kinds[key].titles) c.box.setAttribute('aria-disabled', 'true'); else c.box.removeAttribute('aria-disabled');
         say(c.sub, subOf(key));
         say(c.room, roomWords(key));
       });
     }
     if (Z.freeV && Z.freeV.isConnected) {
       countTo(Z.freeV, s.free_bytes);
-      Z.freePct.textContent = (s.free_bytes / total * 100).toFixed(1) + '%';
+      var pct = s.free_bytes / total * 100;
+      Z.freePct.textContent = !s.free_bytes ? '0%' : pct < 0.1 ? 'under 0.1%' : pct.toFixed(1) + '%';
       say(Z.freeSub, keepsFree());
     }
     if (Z.disk) {
@@ -2353,7 +2408,7 @@
       redraw(pane, function () { pane.append(failure('Couldn’t load what is reclaimable.', tryAgain)); });
       return;
     }
-    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, !!d.items.length]; }), recl.not_reclaimable.length > 0, stats.mode]);
+    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, !!d.items.length]; }), recl.not_reclaimable.length > 0, stats.mode, recl.summary.titles > 0]);
     if (shape !== reclShape) {
       reclShape = shape;
       redraw(pane, drawReclaimable, function () { return pane.querySelector('.space-list-head__title'); });
@@ -2369,6 +2424,7 @@
     var small = pane.querySelector('.space-list-head small');
     if (!small) return;
     var c = small.querySelector('.space-count');
+    if (!c) return;
     countTo(c, recl.summary.bytes);
     say(small.querySelector('[data-n]'), String(recl.summary.titles));
     small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first';
@@ -2384,11 +2440,15 @@
     var t = el('h2', 'space-list-head__title', 'Reclaimable');
     t.tabIndex = -1;
     var small = el('small');
-    var n = el('span', '', String(recl.summary.titles));
-    n.setAttribute('data-n', '');
-    var c = el('span', 'space-count', size(recl.summary.bytes));
-    c.__bytes = recl.summary.bytes;
-    add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
+    if (recl.summary.titles) {
+      var n = el('span', '', String(recl.summary.titles));
+      n.setAttribute('data-n', '');
+      var c = el('span', 'space-count', size(recl.summary.bytes));
+      c.__bytes = recl.summary.bytes;
+      add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
+    } else {
+      small.textContent = 'Nothing is reclaimable now';
+    }
     pane.append(add(head, add(words, t, small)));
     recl.disks.forEach(function (d) {
       var sub = el('h3', 'space-sub', d.path);
@@ -3094,6 +3154,8 @@
     if (e.detail && e.detail.phase === 'done') refreshQuietly();
   });
 
-  if (document.readyState === 'complete') refreshQuietly();
-  else window.addEventListener('load', refreshQuietly);
+  // A panel opened by the address before the page loaded has asked already.
+  function firstLoad() { if (!refreshSeq) refreshQuietly(); }
+  if (document.readyState === 'complete') firstLoad();
+  else window.addEventListener('load', firstLoad);
 })();
