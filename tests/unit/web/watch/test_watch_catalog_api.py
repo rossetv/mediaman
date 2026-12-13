@@ -716,6 +716,40 @@ class TestLibraryTitle:
         assert body["cast"] == []
         assert body["download"] is None
 
+    @staticmethod
+    def _set_aside(conn, user: str, position_s: float, *, tmdb_id: int = 11, watched: int = 0):
+        conn.execute(
+            "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, watched, updated_at, file_path, pruned_at, tmdb_id)"
+            " VALUES (?, '9100', 'evicted-1', ?, 6000, ?, '2026-11-21T20:00:00', '/f.mkv',"
+            " '2026-12-11T03:00:00', ?)",
+            (user, position_s, watched, tmdb_id),
+        )
+        conn.commit()
+
+    def test_a_film_back_before_the_scan_gives_the_place_back_says_where_they_left_it(
+        self, viewer, library, no_tmdb, arr, plex
+    ):
+        self._set_aside(library, "viewer", 2460.4)
+        insert_admin_user(library, username="cian", role="viewer")
+        self._set_aside(library, "cian", 600)
+
+        assert viewer.get("/api/watch/title/movie-100").json()["kept_place"] == 2460
+
+    @pytest.mark.parametrize("how", ["another film", "watched", "progress given back"])
+    def test_a_film_with_no_place_to_go_back_to_says_none(
+        self, viewer, library, no_tmdb, arr, plex, how
+    ):
+        if how == "another film":
+            self._set_aside(library, "viewer", 2460, tmdb_id=12)
+        elif how == "watched":
+            self._set_aside(library, "viewer", 5990, watched=1)
+        else:
+            self._set_aside(library, "viewer", 2460)
+            _mark(library, "100", item="100", show=None)
+
+        assert viewer.get("/api/watch/title/movie-100").json().get("kept_place") is None
+
     def test_a_title_asked_for_before_it_is_opened_is_refused_past_its_limit_and_an_open_is_not(
         self, viewer, no_tmdb, arr, plex, monkeypatch
     ):

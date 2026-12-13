@@ -392,13 +392,14 @@
     if (arrived) s.back = true;
     // Where they left a film that is away is remembered, for the library may not give it back at once.
     if (keptPlace(d)) s.kept = d.evicted.kept_place;
+    else if (typeof d.kept_place === 'number' && d.kept_place > 0) s.kept = d.kept_place;
     var was = s.art;
     s.data = d;
     s.seasons = {};
     s.ahead = {};
     s.waiting = null;
     s.go = playOf(d);
-    if (s.back && s.kept && s.go && !s.go.resume && d.kind === 'movie') {
+    if (s.kept && s.go && !s.go.resume && d.kind === 'movie' && d.in_library) {
       s.go.resume = true;
       s.go.label = 'Resume';
       s.go.at = s.kept;
@@ -848,6 +849,7 @@
     TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
       if (status === 200) {
         s.back = false;
+        s.kept = null;
         setTimeout(TV.safe(function () {
           s.playing = false;
           if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);
