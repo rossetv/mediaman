@@ -3430,12 +3430,23 @@
     leave(opened.parentNode.querySelector('.player-menu'));
   }
   /* A menu that opens up from its control, near the left of a narrow window, would open past
-     it: it is moved in, as far as it must. */
+     it: it is moved in, as far as it must, clear of a notch too. In a short window it stops
+     short of the title above it. */
   function keepInside(menu) {
     menu.style.marginRight = '';
+    menu.style.maxHeight = '';
     if (!window.getComputedStyle || window.getComputedStyle(menu).position !== 'absolute') return;
+    var edge = MENU_EDGE + (parseFloat(window.getComputedStyle(root).getPropertyValue('--player-safe-left')) || 0);
     var left = menu.getBoundingClientRect().left;
-    if (left < MENU_EDGE) menu.style.marginRight = (left - MENU_EDGE) + 'px';
+    if (left < edge) menu.style.marginRight = (left - edge) + 'px';
+    if (menu.closest('.player-top') || !menu.offsetParent) return;
+    var head = 0;
+    Array.prototype.forEach.call(q('.player-top').children, function (el) {
+      if (el.getClientRects().length) head = Math.max(head, el.getBoundingClientRect().bottom);
+    });
+    /* Its place in the layout, not where its opening animation has it now. */
+    var top = menu.offsetParent.getBoundingClientRect().top + menu.offsetTop;
+    if (head && top < head + MENU_EDGE) menu.style.maxHeight = (top + menu.offsetHeight - head - MENU_EDGE) + 'px';
   }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }

@@ -1094,6 +1094,12 @@ def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):
     }
 
 
+def test_a_menu_opened_on_a_phone_on_its_side_clears_its_notch_and_the_title(markup):
+    out = run(markup, "menu_clear")
+    # 12 px from the notch (47 px), and 12 px under the title, whose foot is at 120.
+    assert out == {"marginRight": "-39px", "maxHeight": "164px"}
+
+
 def test_an_open_menu_is_kept_inside_a_window_that_narrows_or_turns(markup):
     out = run(markup, "menu_inside")
     assert out["turned"] == {"resize": "-52px", "orientationchange": "", "chooser": "-22px"}
