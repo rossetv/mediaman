@@ -1107,6 +1107,20 @@ def test_a_menu_opened_on_a_phone_on_its_side_clears_its_notch_and_the_title(mar
     assert out == {"marginRight": "-39px", "maxHeight": "164px"}
 
 
+def test_a_menu_that_would_open_past_the_right_of_the_window_is_moved_in_clear_of_a_notch(markup):
+    # Its right at 1100, the window 1000 wide, 10 px of notch and 12 px of edge: 122 px in.
+    assert run(markup, "menu_short_right")["marginRight"] == "122px"
+
+
+def test_a_menu_in_a_short_window_keeps_a_few_rows_and_a_deeper_view_is_measured_again(markup):
+    out = run(markup, "languages_short_menu")
+    # 14 px would be left under the title: it keeps its head and two rows.
+    assert out["short"] == {"maxHeight": "132px"}
+    assert out["roomy"] == {"maxHeight": ""}
+    # The first view fits under the title; the deeper one, 396 px from a foot at 296, does not.
+    assert out["deeper"] == {"first": "", "deeper": "164px", "deep": True}
+
+
 def test_an_open_menu_is_kept_inside_a_window_that_narrows_or_turns(markup):
     out = run(markup, "menu_inside")
     assert out["turned"] == {"resize": "-52px", "orientationchange": "", "chooser": "-22px"}
