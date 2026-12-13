@@ -73,6 +73,7 @@ __all__ = [
     "delete_scheduled_action",
     "delete_show_scheduled_deletions",
     "drop_unstarted_eviction",
+    "fetch_arr_removals",
     "fetch_deletion",
     "fetch_due_deletions_under",
     "fetch_eviction_ids",
@@ -100,6 +101,7 @@ __all__ = [
     "is_show_kept_pure",
     "mark_delete_status",
     "mark_unanswered",
+    "record_arr_delete_asked",
     "record_removal_intent",
     "record_removed_files",
     "restore_keeps",
@@ -150,6 +152,9 @@ class DeletionRow:
     # Each tracked path of a removal whose outcome is not recorded, with what told its file
     # apart when the removal began; None for a file that was not there.
     removal_intent: dict[str, list[int] | None] = field(default_factory=dict)
+    # Each tracked path Radarr/Sonarr was asked to delete and not yet seen gone, with what told
+    # its file apart when asked and, last, its size then.
+    arr_removal: dict[str, list[int]] = field(default_factory=dict)
     # Whether the item's Plex library is ticked in Settings.
     library_selected: bool = True
     library_id: str | None = None
@@ -193,6 +198,13 @@ _HAS_INTENT = (
     "THEN json_type(sa.removed_files, '$.intent') IS NOT NULL ELSE 0 END)"
 )
 
+# A delete Radarr/Sonarr was asked for whose files are not all seen gone.
+_HAS_ARR_REMOVAL = (
+    "(sa.removed_files LIKE '%\"arr\"%' "
+    "AND CASE WHEN json_valid(sa.removed_files) "
+    "THEN json_type(sa.removed_files, '$.arr') IS NOT NULL ELSE 0 END)"
+)
+
 
 def _parse_tracked_files(raw: str | None) -> list[dict[str, Any]] | None:
     """Return the stored file list, or None when it is missing or not a JSON list."""
@@ -213,6 +225,7 @@ class _RemovedFiles:
     sizes: dict[str, int] = field(default_factory=dict)
     left: frozenset[str] | None = None
     intent: dict[str, list[int] | None] = field(default_factory=dict)
+    arr: dict[str, list[int]] = field(default_factory=dict)
 
 
 def _parse_removed_files(raw: str | None) -> _RemovedFiles:
@@ -234,6 +247,7 @@ def _parse_removed_files(raw: str | None) -> _RemovedFiles:
         sizes = {}
     left = value.get("left")
     intent = value.get("intent")
+    arr = value.get("arr")
     return _RemovedFiles(
         removed,
         removed_bytes,
@@ -244,6 +258,15 @@ def _parse_removed_files(raw: str | None) -> _RemovedFiles:
         },
         frozenset(p for p in left if isinstance(p, str)) if isinstance(left, list) else None,
         intent if isinstance(intent, dict) else {},
+        {
+            path: mark
+            for path, mark in arr.items()
+            if isinstance(mark, list)
+            and len(mark) == 4
+            and all(isinstance(n, int) and not isinstance(n, bool) for n in mark)
+        }
+        if isinstance(arr, dict)
+        else {},
     )
 
 
@@ -253,6 +276,7 @@ def _removed_json(
     sizes: Mapping[str, int],
     left: Collection[str] | None,
     intent: Mapping[str, list[int] | None] | None = None,
+    arr: Mapping[str, list[int]] | None = None,
 ) -> str:
     record: dict[str, object] = {
         "paths": sorted(paths),
@@ -262,6 +286,8 @@ def _removed_json(
     }
     if intent:
         record["intent"] = intent
+    if arr:
+        record["arr"] = arr
     return json.dumps(record)
 
 
@@ -278,9 +304,44 @@ def record_removal_intent(
         "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
         (
             _removed_json(
-                row.removed_paths, row.removed_bytes, row.removed_sizes, row.left_paths, intent
+                row.removed_paths,
+                row.removed_bytes,
+                row.removed_sizes,
+                row.left_paths,
+                intent,
+                row.arr_removal,
             ),
             row.id,
+        ),
+    )
+
+
+def record_arr_delete_asked(
+    conn: sqlite3.Connection, action_id: int, marks: Mapping[str, list[int]]
+) -> None:
+    """Add to the row's record the tracked files Radarr/Sonarr is about to be asked to delete.
+
+    Write it before the request: should the outcome never be recorded, or the files go
+    after it, this is what lets a later pass book them as removed by that delete.
+    """
+    found = conn.execute(
+        "SELECT removed_files FROM scheduled_actions WHERE id = ?", (action_id,)
+    ).fetchone()
+    if found is None:
+        return
+    record = _parse_removed_files(found["removed_files"])
+    conn.execute(
+        "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
+        (
+            _removed_json(
+                record.paths,
+                record.removed_bytes,
+                record.sizes,
+                record.left,
+                record.intent,
+                {**record.arr, **marks},
+            ),
+            action_id,
         ),
     )
 
@@ -288,12 +349,14 @@ def record_removal_intent(
 def clear_removal_intent(conn: sqlite3.Connection, action_id: int) -> None:
     """Drop the row's removal intent, for a removal that took no file.
 
-    What earlier passes removed and freed stays.
+    What earlier passes removed and freed stays, and so do the files Radarr/Sonarr was asked
+    to delete.
     """
     conn.execute(
         "UPDATE scheduled_actions SET removed_files = CASE "
         "  WHEN json_array_length(removed_files, '$.paths') > 0 "
         "    OR json_extract(removed_files, '$.bytes') > 0 "
+        "    OR json_type(removed_files, '$.arr') IS NOT NULL "
         "  THEN json_remove(removed_files, '$.intent') END "
         "WHERE id = ? AND json_valid(removed_files) "
         "  AND json_type(removed_files, '$.intent') IS NOT NULL",
@@ -308,15 +371,20 @@ def record_removed_files(
     removed_bytes: int,
     sizes: Mapping[str, int],
     left: Collection[str],
+    *,
+    intent: Mapping[str, list[int] | None] | None = None,
+    arr: Mapping[str, list[int]] | None = None,
 ) -> bool:
     """Store what this deletion has removed so far, so a later pass can finish it.
 
     *sizes* gives the tracked size of each removed path that has one; *left*
-    holds the tracked paths still to remove. Returns False when the row is gone.
+    holds the tracked paths still to remove; *arr* those Radarr/Sonarr was asked
+    to delete and that are still to be seen gone; *intent* a removal still to be
+    settled. Returns False when the row is gone.
     """
     cursor = conn.execute(
         "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
-        (_removed_json(paths, removed_bytes, sizes, left), action_id),
+        (_removed_json(paths, removed_bytes, sizes, left, intent, arr), action_id),
     )
     return cursor.rowcount == 1
 
@@ -343,6 +411,7 @@ def _row_to_deletion_row(row: sqlite3.Row) -> DeletionRow:
         removed_sizes=removed.sizes,
         left_paths=removed.left,
         removal_intent=removed.intent,
+        arr_removal=removed.arr,
         library_selected=bool(row["library_selected"]),
         library_id=row["library_id"],
     )
@@ -365,6 +434,18 @@ def fetch_stuck_deletions(conn: sqlite3.Connection) -> list[DeletionRow]:
     except sqlite3.OperationalError:
         # delete_status column not yet migrated — nothing to do.
         return []
+    return [_row_to_deletion_row(row) for row in rows]
+
+
+def fetch_arr_removals(conn: sqlite3.Connection) -> list[DeletionRow]:
+    """Return the rows with files Radarr/Sonarr was asked to delete and not yet seen gone."""
+    # rationale: the interpolated column list and condition are fixed strings
+    rows = conn.execute(  # nosec B608
+        f"SELECT {_DELETION_COLUMNS} "
+        "FROM scheduled_actions sa "
+        "LEFT JOIN media_items mi ON sa.media_item_id = mi.id "
+        f"WHERE {_HAS_ARR_REMOVAL}"
+    ).fetchall()
     return [_row_to_deletion_row(row) for row in rows]
 
 
@@ -425,10 +506,13 @@ def fetch_unbooked_media_ids(conn: sqlite3.Connection) -> set[str]:
     """Return the media items whose deletion removed files, or may have, and is not booked yet.
 
     Includes those deleted through Radarr/Sonarr whose delete intent is open:
-    the reconcile books them from their rows.
+    the reconcile books them from their rows; and the deletions that asked
+    Radarr/Sonarr to delete files not yet seen gone.
     """
-    begun = conn.execute(
+    # rationale: the interpolated condition is a fixed string
+    begun = conn.execute(  # nosec B608
         "SELECT media_item_id FROM scheduled_actions WHERE delete_status = 'deleting' "
+        f"UNION SELECT sa.media_item_id FROM scheduled_actions sa WHERE {_HAS_ARR_REMOVAL} "
         "UNION SELECT media_item_id FROM delete_intents WHERE completed_at IS NULL"
     )
     return {row["media_item_id"] for row in begun} | {
@@ -446,9 +530,10 @@ def forget_unremoved_files(conn: sqlite3.Connection, media_ids: Collection[str])
     for row, claimed in _fetch_unbooked(conn):
         if claimed or row.action != DELETION_ACTION or row.media_item_id not in media_ids:
             continue
+        asked = {path: mark[-1] for path, mark in row.arr_removal.items()}
         files = [
-            {"path": path, "size": row.removed_sizes.get(path)}
-            for path in sorted(row.removed_paths)
+            {"path": path, "size": row.removed_sizes.get(path, asked.get(path))}
+            for path in sorted(row.removed_paths | set(asked))
         ]
         conn.execute(
             "UPDATE media_items SET tracked_files = ? WHERE id = ?",

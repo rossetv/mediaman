@@ -244,11 +244,11 @@ class TestRecordWriteFails:
     def test_a_record_write_that_fails_twice_is_tried_again(self, conn, film, monkeypatch):
         real, failures = deletions.record_removed_files, [1, 2]
 
-        def flaky(*args):
+        def flaky(*args, **kwargs):
             if failures:
                 failures.pop()
                 raise sqlite3.OperationalError("database is locked")
-            real(*args)
+            real(*args, **kwargs)
 
         monkeypatch.setattr(deletions, "record_removed_files", flaky)
         DeletionExecutor(conn=conn).execute()

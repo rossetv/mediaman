@@ -354,3 +354,87 @@ class TestSonarr:
         assert result["deleted"] == 0
         sonarr.delete_episode_files.assert_not_called()
         assert len(_details(conn, "s1", "delete_refused")) == 1
+
+
+def _deleted_bytes(conn, media_id):
+    return [
+        row["space_reclaimed_bytes"]
+        for row in conn.execute(
+            "SELECT space_reclaimed_bytes FROM audit_log "
+            "WHERE media_item_id = ? AND action = 'deleted'",
+            (media_id,),
+        )
+    ]
+
+
+def _radarr_finishing_late(film):
+    """A Radarr whose delete drops the entry at once but leaves the folder on disk for now."""
+    radarr = _radarr(film, removes=False)
+
+    def delete_movie(_movie_id):
+        radarr.get_movie_by_id.return_value = radarr.get_movie_by_tmdb.return_value = None
+
+    radarr.delete_movie.side_effect = delete_movie
+    return radarr
+
+
+class TestDeleteFinishingLater:
+    def test_a_radarr_delete_finishing_after_the_wait_is_booked_once_its_files_go(self, conn, film):
+        radarr = _radarr_finishing_late(film)
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+        assert _pending(conn, "m1") and not _deleted_bytes(conn, "m1")
+
+        shutil.rmtree(film.parent)
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+        assert _deleted_bytes(conn, "m1") == [4]
+        radarr.delete_movie.assert_called_once_with(42)
+
+    def test_a_crash_after_radarr_deleted_is_booked_by_recovery(self, conn, film, monkeypatch):
+        def crash(*_args):
+            raise RuntimeError("process died")
+
+        monkeypatch.setattr(DeletionExecutor, "_commit_record", crash)
+        with pytest.raises(RuntimeError):
+            DeletionExecutor(conn=conn, radarr_client=_radarr(film)).execute()
+
+        assert deletions.recover_stuck_deletions(conn) != []
+        assert _deleted_bytes(conn, "m1") == [4]
+
+    def test_files_gone_with_their_delete_folder_emptied_are_not_booked(self, conn, root, film):
+        radarr = _radarr_finishing_late(film)
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+        # The media mount dropped: its mount point is left empty.
+        shutil.rmtree(root)
+        root.mkdir()
+        DeletionExecutor(conn=conn, radarr_client=radarr).execute()
+
+        assert not _deleted_bytes(conn, "m1")
+        (record,) = conn.execute("SELECT removed_files FROM scheduled_actions").fetchall()
+        assert json.loads(record["removed_files"])["paths"] == []
+
+    def test_a_sonarr_delete_finishing_later_is_booked_and_its_bare_folders_go(
+        self, conn, root, season
+    ):
+        sonarr = _sonarr(season)
+        sonarr.delete_episode_files.side_effect = lambda _ids: None
+        DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+        assert not _deleted_bytes(conn, "s1")
+
+        sonarr.get_episode_files.side_effect = lambda _series_id: []
+        for episode in season:
+            episode.unlink()
+        DeletionExecutor(conn=conn, sonarr_client=sonarr).execute()
+
+        assert _deleted_bytes(conn, "s1") == [3]
+        assert not (root / "Show").exists()
+
+
+def test_the_season_folder_sonarr_left_bare_is_removed_but_not_the_delete_folder(
+    conn, root, season
+):
+    DeletionExecutor(conn=conn, sonarr_client=_sonarr(season)).execute()
+
+    assert not (root / "Show").exists()
+    assert root.exists()
