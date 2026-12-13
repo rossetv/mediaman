@@ -283,6 +283,20 @@ def test_a_card_poster_is_fetched_at_the_width_of_the_card_not_plexs_original(
     assert posters and set(_plex_widths(tv, monkeypatch, posters)) == {"300"}
 
 
+@pytest.mark.parametrize(
+    ("screen", "width"), [("1280", "200"), ("3840", "300"), ("wide", "300"), ("", "300")]
+)
+def test_a_card_poster_is_fetched_at_the_width_the_tvs_screen_draws_it(
+    tv, home, library, monkeypatch, screen, width
+):
+    # A 720p TV draws the app's 1920 px stage at two thirds; a larger screen never asks for more.
+    rows = tv.client.get(
+        "/api/tv/device/app/home", headers={"X-TV-Token": tv.token, "X-TV-Width": screen}
+    ).json()["rows"]
+    posters = [card["poster"] for row in rows for card in row["items"] if card["poster"]]
+    assert posters and set(_plex_widths(tv, monkeypatch, posters)) == {width}
+
+
 def test_an_episode_still_is_fetched_wide_enough_for_the_widest_card_it_is_drawn_in(
     tv, home, app, monkeypatch
 ):

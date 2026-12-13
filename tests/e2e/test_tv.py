@@ -131,6 +131,21 @@ def test_no_picture_is_wider_than_the_size_drawn(tv):
     assert pictures and too_big == []
 
 
+def test_a_720p_tv_is_sent_posters_no_wider_than_its_screen_draws_them(tv):
+    # Its browser draws the 1920 px stage at two thirds.
+    tv.page.set_viewport_size({"width": 1280, "height": 720})
+    # A wider copy may stand in the first time, while Plex sizes the picture.
+    _home(tv)
+    _home(tv)
+    posters = tv.page.evaluate(
+        """() => [...document.querySelectorAll('.tvc img, .tvh-poster')]
+            .filter(i => i.complete && i.naturalWidth).map(i => ({
+            src: i.src, natural: i.naturalWidth, drawn: i.getBoundingClientRect().width}))"""
+    )
+    too_big = [p for p in posters if p["natural"] > next(w for w in WIDTHS if w >= p["drawn"])]
+    assert posters and too_big == []
+
+
 def test_the_dpad_moves_across_rows_into_a_title_and_back(tv):
     _home(tv)
     first_row = _row(tv)
