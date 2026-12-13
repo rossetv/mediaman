@@ -384,6 +384,14 @@ def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -
     assert out["typed"] == [True, ["In your library", "Available to download"]]
 
 
+def test_without_motion_a_typed_search_draws_nothing_until_the_library_answers() -> None:
+    out = _run("firstDrawWaits")
+    assert out["still"] == [0, []]
+    assert out["stillAnswered"][0][0] == "In your library"
+    assert out["stillAnswered"][1] == ["Mara"]
+    assert out["stillSlow"] is True
+
+
 def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_answers_first() -> (
     None
 ):

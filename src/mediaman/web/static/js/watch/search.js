@@ -2095,9 +2095,11 @@
       // The first results of a page opened on a search wait for the library, which heads them, so
       // TMDB's heading is never drawn below a skeleton that then goes; and, a moment at most, to know
       // whether suggestions take a place of their own, so as not to move once they are there. A
-      // typed search shows its skeleton at once.
+      // typed search shows its skeleton at once; under reduced motion nothing may flash or snap,
+      // so it waits the same way.
       var libLate = lib.state === 'loading' && !lib.items;
-      if (c.opened && !c.waited && !(live && live.kind === 'results') && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
+      var firstDraw = (c.opened && !(live && live.kind === 'results')) || (core.reduceMotion() && !(live && live.drawn));
+      if (firstDraw && !c.waited && (libLate || (!settled && !suggestionsShow(suggestionsFor(c.q, c))))) {
         var ms = libLate ? LIB_WAIT_MS : SIDE_WAIT_MS;
         if (c.waitMs !== ms) {
           clearTimeout(c.waiting);
