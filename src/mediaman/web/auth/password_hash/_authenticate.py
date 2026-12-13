@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from contextlib import ExitStack
 
 import bcrypt
 
@@ -31,6 +32,7 @@ def _short_circuit_authenticate(
     conn: sqlite3.Connection,
     username: str,
     client_ip: str,
+    device: str | None,
 ) -> bool | None:
     """Return a definite answer for the no-bcrypt fast paths.
 
@@ -84,8 +86,8 @@ def _short_circuit_authenticate(
         return False
 
     # After the lock, so that an address locked out takes no turn from the others. Counted
-    # against no address: the password was not read.
-    if not take_login_turn(conn, username, client_ip):
+    # against no address or browser: the password was not read.
+    if not take_login_turn(conn, username, client_ip, device):
         logger.warning(
             "auth.account_slowed user=%s ip=%s reason=slowdown_active",
             _sanitise_log_field(username),
@@ -119,25 +121,32 @@ def _verify_credentials_against_db(
     username: str,
     password: str,
     client_ip: str,
+    device: str | None,
 ) -> bool:
     """Run `verify_password` and update the login failure counters.
 
-    A wrong password counts for *client_ip* and for the username across every IP; a right one
-    clears the first and leaves the second, which is of other people's guesses.
+    A wrong password counts for *client_ip*, for the known browser *device* and for the
+    username across every IP; a right one clears the first two and leaves the third, which
+    is of other people's guesses.
     """
     from mediaman.web.auth.login_lockout import (
+        login_device_key,
         login_ip_key,
         record_account_failure,
         record_failure,
         record_success,
     )
 
-    key = login_ip_key(username, client_ip)
+    keys = [login_ip_key(username, client_ip)]
+    if device is not None:
+        keys.append(login_device_key(username, device))
     ok = verify_password(conn, username, password)
     if ok:
-        record_success(conn, key)
+        for key in keys:
+            record_success(conn, key)
     else:
-        record_failure(conn, key)
+        for key in keys:
+            record_failure(conn, key)
         record_account_failure(conn, username)
     return ok
 
@@ -148,6 +157,7 @@ def authenticate(
     password: str,
     *,
     client_ip: str,
+    device: str | None = None,
 ) -> bool:
     """Verify username/password credentials for a login from *client_ip*.
 
@@ -155,7 +165,8 @@ def authenticate(
     `mediaman.web.auth.login_lockout`), so wrong guesses from one address
     do not lock the user out from another. Guesses from many addresses
     are slowed per username instead, except from an address the account
-    signed in from.
+    signed in from, or with a browser it signed in with: *device*, the id
+    `mediaman.web.auth.known_device.known_device` read from its cookie.
 
     Always performs a bcrypt check — even for nonexistent users — to
     prevent timing-based username enumeration.
@@ -190,10 +201,19 @@ def authenticate(
     rate-limited" — is information the attacker already controls or
     can deduce from response volume anyway.
     """
-    from mediaman.web.auth.login_lockout import login_ip_key, one_attempt_at_a_time
+    from mediaman.web.auth.login_lockout import (
+        login_device_key,
+        login_ip_key,
+        one_attempt_at_a_time,
+    )
 
-    with one_attempt_at_a_time(login_ip_key(username, client_ip)):
-        short_circuit = _short_circuit_authenticate(conn, username, client_ip)
+    with ExitStack() as turns:
+        turns.enter_context(one_attempt_at_a_time(login_ip_key(username, client_ip)))
+        if device is not None:
+            # One cookie sent from many addresses at once: each must see the browser's lock
+            # as the one before left it. Always taken second, so the two cannot deadlock.
+            turns.enter_context(one_attempt_at_a_time(login_device_key(username, device)))
+        short_circuit = _short_circuit_authenticate(conn, username, client_ip, device)
         if short_circuit is not None:
             return short_circuit
-        return _verify_credentials_against_db(conn, username, password, client_ip)
+        return _verify_credentials_against_db(conn, username, password, client_ip, device)

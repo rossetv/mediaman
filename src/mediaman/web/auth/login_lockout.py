@@ -55,6 +55,13 @@ account signed in from in the last `_KNOWN_CLIENT_DAYS` days is not
 slowed, so a stranger's guesses cannot keep the owner out. A sign-in
 does not clear the count; it ends with its window, or by admin unlock.
 
+Nor is a browser the account signed in with in that time, wherever it
+is now: it shows a cookie (see `mediaman.web.auth.known_device`). The
+cookie earns nothing else, and every other limit holds for a request
+that carries it. Its wrong passwords are counted per browser as they
+are per IP, and while a browser is locked its cookie counts for
+nothing, so a copied cookie gives no more guesses than one address.
+
 Concurrency
 -----------
 
@@ -161,6 +168,17 @@ def spelled_login_ip_key(username: str, client_ip: str) -> str:
     return f"{_LOGIN_IP_PREFIX}{_ip_bucket(client_ip)}{_NAMESPACE_MARK}{username}"
 
 
+_LOGIN_DEVICE_PREFIX = f"{_NAMESPACE_MARK}login-device:"
+
+
+def login_device_key(username: str, device: str) -> str:
+    """Return the login failure counter key for *username* from the known browser *device*.
+
+    Shaped as `login_ip_key` is, the browser's id in place of the address.
+    """
+    return f"{_LOGIN_DEVICE_PREFIX}{device}{_NAMESPACE_MARK}{username.casefold()}"
+
+
 _LOGIN_ACCOUNT_PREFIX = f"{_NAMESPACE_MARK}login-all:"
 
 #: Wrong passwords for one username within `_DECAY_HOURS`, from every
@@ -170,8 +188,9 @@ _ACCOUNT_SLOW_AFTER = 50
 #: Once slowed, the seconds from one attempt let through to the next.
 _ACCOUNT_SLOW_SECONDS = 30
 
-#: Days an address stays known to an account after a sign-in from it: past
-#: the longest session (90 days), so that who signs in as one ends is known.
+#: Days an address, or a browser, stays known to an account after a sign-in
+#: from it: past the longest session (90 days), so that who signs in as one
+#: ends is known.
 _KNOWN_CLIENT_DAYS = 180
 
 
@@ -187,13 +206,14 @@ def login_account_key(username: str) -> str:
 def _log_fields(key: str) -> tuple[str, str, str]:
     """Return ``(scope, bucket, username)`` of a counter *key*, ready for a log line.
 
-    The bucket is the IP bucket of a per-IP login key, ``-`` otherwise. Both
-    it and the username are escaped: the bucket of an address that does not
-    parse is the caller's own text.
+    The bucket is the IP bucket of a per-IP login key, the browser's id of a
+    per-device one, ``-`` otherwise. Both it and the username are escaped: the
+    bucket of an address that does not parse is the caller's own text.
     """
-    if key.startswith(_LOGIN_IP_PREFIX):
-        bucket, _, name = key[len(_LOGIN_IP_PREFIX) :].partition(_NAMESPACE_MARK)
-        return "login-ip", _sanitise_log_field(bucket), _sanitise_log_field(name)
+    for scope, prefix in (("login-ip", _LOGIN_IP_PREFIX), ("login-device", _LOGIN_DEVICE_PREFIX)):
+        if key.startswith(prefix):
+            bucket, _, name = key[len(prefix) :].partition(_NAMESPACE_MARK)
+            return scope, _sanitise_log_field(bucket), _sanitise_log_field(name)
     if key.startswith(REAUTH_LOCKOUT_PREFIX):
         return "reauth", "-", _sanitise_log_field(key[len(REAUTH_LOCKOUT_PREFIX) :])
     if key.startswith(_ESCAPED_LOGIN_PREFIX):
@@ -201,24 +221,28 @@ def _log_fields(key: str) -> tuple[str, str, str]:
     return "login", "-", _sanitise_log_field(key)
 
 
-def _user_login_keys(conn: sqlite3.Connection, username: str) -> list[str]:
+def _user_login_keys(
+    conn: sqlite3.Connection, username: str, *, devices: bool = False
+) -> list[str]:
     """Return every stored login counter key of *username*, across all IPs and capitals.
 
-    Includes the username-only key older rows were stored under. Matched
-    by splitting each key in Python rather than with ``LIKE``, whose
-    wildcards a username may contain.
+    Includes the username-only key older rows were stored under, and with
+    *devices* those of its known browsers. Matched by splitting each key
+    in Python rather than with ``LIKE``, whose wildcards a username may
+    contain.
     """
-    rows = conn.execute(
-        "SELECT username FROM login_failures WHERE substr(username, 1, ?) = ?",
-        (len(_LOGIN_IP_PREFIX), _LOGIN_IP_PREFIX),
-    ).fetchall()
     folded = username.casefold()
-    keys = [
-        row["username"]
-        for row in rows
-        if row["username"][len(_LOGIN_IP_PREFIX) :].partition(_NAMESPACE_MARK)[2].casefold()
-        == folded
-    ]
+    keys = []
+    for prefix in (_LOGIN_IP_PREFIX, _LOGIN_DEVICE_PREFIX) if devices else (_LOGIN_IP_PREFIX,):
+        rows = conn.execute(
+            "SELECT username FROM login_failures WHERE substr(username, 1, ?) = ?",
+            (len(prefix), prefix),
+        ).fetchall()
+        keys += [
+            row["username"]
+            for row in rows
+            if row["username"][len(prefix) :].partition(_NAMESPACE_MARK)[2].casefold() == folded
+        ]
     keys.append(login_key(username))
     return keys
 
@@ -531,21 +555,33 @@ def _signed_in_from(conn: sqlite3.Connection, username: str, client_ip: str) -> 
     return any(_ip_bucket(ip) == bucket for ip in sign_in_addresses(conn, username, since))
 
 
-def take_login_turn(conn: sqlite3.Connection, username: str, client_ip: str) -> bool:
+def _signed_in_with(conn: sqlite3.Connection, username: str, device: str | None) -> bool:
+    """Whether *device* is a browser known to *username*'s account that is not locked."""
+    return device is not None and not is_locked_out(conn, login_device_key(username, device))
+
+
+def take_login_turn(
+    conn: sqlite3.Connection, username: str, client_ip: str, device: str | None = None
+) -> bool:
     """Return whether a login attempt on *username* from *client_ip* may check its password.
 
-    Always, until the username is slowed (see the module docstring) and
-    for an address its account signed in from. Otherwise only when
-    `_ACCOUNT_SLOW_SECONDS` have passed since the last attempt let
-    through, which this one then becomes. A refusal writes nothing, so
-    refused attempts never push the next turn back.
+    Always, until the username is slowed (see the module docstring), and
+    for an address its account signed in from or a known browser *device*
+    that is not locked. Otherwise only when `_ACCOUNT_SLOW_SECONDS` have
+    passed since the last attempt let through, which this one then
+    becomes. A refusal writes nothing, so refused attempts never push the
+    next turn back.
     """
     key = login_account_key(username)
     now = now_utc()
     row = conn.execute(
         "SELECT failure_count, first_failure_at FROM login_failures WHERE username = ?", (key,)
     ).fetchone()
-    if not _slowed(row, now) or _signed_in_from(conn, username, client_ip):
+    if (
+        not _slowed(row, now)
+        or _signed_in_with(conn, username, device)
+        or _signed_in_from(conn, username, client_ip)
+    ):
         return True
     # Read under the write lock, so that of attempts sent at once only one takes the turn.
     with conn:
@@ -683,7 +719,8 @@ def prune_stale_failures(conn: sqlite3.Connection) -> int:
 
 
 def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
-    """Clear the login (from every IP) and re-auth failure counters and locks for *username*.
+    """Clear the login (from every IP and known browser) and re-auth failure counters and locks
+    for *username*.
 
     The count that slows its login attempts goes with them.
 
@@ -697,7 +734,11 @@ def admin_unlock(conn: sqlite3.Connection, username: str) -> bool:
     """
     if not username:
         return False
-    keys = [*_user_login_keys(conn, username), reauth_key(username), login_account_key(username)]
+    keys = [
+        *_user_login_keys(conn, username, devices=True),
+        reauth_key(username),
+        login_account_key(username),
+    ]
     cur = conn.executemany(
         "DELETE FROM login_failures WHERE username = ?",
         [(key,) for key in keys],

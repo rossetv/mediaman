@@ -20,6 +20,7 @@ from mediaman.services.rate_limit import (
 )
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._token_hashing import hash_token
+from mediaman.web.auth.known_device import known_device, set_known_device
 from mediaman.web.auth.middleware import LANDING_PATH
 from mediaman.web.auth.password_hash import (
     account_name,
@@ -237,7 +238,8 @@ def login_submit(
     username = account_name(conn, typed)
     # A box posted from a page left open before Keep me signed in was turned off counts for nothing.
     remember = remember and keep_signed_in(conn) != "off"
-    if not authenticate(conn, username, password, client_ip=client_ip):
+    device = known_device(request, conn, username)
+    if not authenticate(conn, username, password, client_ip=client_ip, device=device):
         _success_limiter.release(client_ip, success)
         return _handle_failed_login(conn, username, typed, remember, client_ip, request)
     _limiter.release(client_ip, attempt)
@@ -282,6 +284,8 @@ def login_submit(
     set_session_cookie(
         response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
     )
+    # Only here, with the sign-in done: a refused attempt never sets or clears it.
+    set_known_device(request, response, conn, username, token)
     return response
 
 

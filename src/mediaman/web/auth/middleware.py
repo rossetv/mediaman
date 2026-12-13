@@ -128,6 +128,16 @@ def resolve_cached_session(
     return username
 
 
+def checked_session_user(request: Request, token: str) -> str | None:
+    """Return the user *token* was validated as while *request* was answered.
+
+    None when it was refused, and when nothing checked it: this validates nothing itself.
+    """
+    cached = getattr(request.state, _SESSION_CACHE_ATTR, None)
+    username: str | None = cached[1] if cached is not None and cached[0] == token else None
+    return username
+
+
 def get_current_user(
     request: Request,
     session_token: str | None = Depends(read_session_token),
