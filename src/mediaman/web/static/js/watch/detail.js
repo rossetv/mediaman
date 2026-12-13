@@ -106,6 +106,7 @@
   var trying = false;  // the hero's picture is not known yet
   var onSettled = null;
   var trailerLeftAt = 0;
+  var drawnFor = null; // the title whose content stands in the body
   var cameBack = null; // the title Back or Forward has just brought back, while the address settles
   var trailerStuck = null;
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
@@ -1288,7 +1289,10 @@
       nowInLibrary(ref);
       return true;
     }
+    // The details TMDB had not given at first come with this reply: drawn now, not when the retry next looks.
+    var filled = !!mine && lacksDetails(mine.data) && !lacksDetails(data);
     if (mine) mine.data = data;
+    if (filled) refresh();
     return takeDownload(ref, downloadOf(data)) || back;
   }
 
@@ -1334,13 +1338,15 @@
   }
 
   function loadFacts(c) {
+    // Asked twice in a row, only the last answer is drawn: the first would only be drawn over.
+    var asked = c.factsAsked = (c.factsAsked || 0) + 1;
     get('/api/watch/admin/title/' + encodeURIComponent(c.ref)).then(function (facts) {
-      if (c !== cur || !isOpen) return;
+      if (c !== cur || !isOpen || asked !== c.factsAsked) return;
       c.facts = facts;
       c.factsError = null;
       renderFacts(true);
     }).catch(function (err) {
-      if (c !== cur || !isOpen) return;
+      if (c !== cur || !isOpen || asked !== c.factsAsked) return;
       var gone = !!err && err.status === 404;
       if (gone && c.facts) {
         // An evicted film's facts go once it is in the library again; its page stays.
@@ -1358,6 +1364,7 @@
     cast.drop(); // it stands on the people in there
     dropThumbs();
     body.textContent = '';
+    drawnFor = null;
   }
 
   function renderLoading() {
@@ -1837,6 +1844,9 @@
     var lineAt = line ? line.scrollLeft : null;
     root.removeAttribute('aria-busy');
     renderHead(d, fresh, old);
+    // Drawn again where it stands: what is still true stays in view, and the facts shown stay till they are read anew.
+    var view = !fresh && !old && drawnFor === cur && body.firstElementChild ? viewNow() : null;
+    var facts = view && cur.facts ? body.querySelector('.ttl-facts') : null;
     emptyBody();
     var lead = el('div', 'ttl__lead');
     var main = el('div', 'ttl__main');
@@ -1884,7 +1894,10 @@
       slot.hidden = !films;
     } else if (window.MMWatch.collection) window.MMWatch.collection.into(body, cur.ref, d.kind, d.in_collection);
     if (d.cast && d.cast.length) body.appendChild(cast.section(d.cast));
-    if (hasFacts(cur)) renderFacts(false);
+    if (facts) {
+      body.querySelector('.ttl__lead').appendChild(facts);
+      root.classList.add('ttl--admin');
+    } else if (hasFacts(cur)) renderFacts(false);
     else root.classList.remove('ttl--admin');
     startSeasonLine(lineAt);
     var season = body.querySelector('.ttl__season');
@@ -1900,6 +1913,97 @@
     scheduleSeasons();
     paintBack();
     restoreFocus(key);
+    drawnFor = cur;
+    if (view) settleView(view);
+  }
+
+  /* The parts of the title that stand in its body and in its lead's main, but for the buttons and the lines under them. */
+  function glideParts() {
+    var main = body.querySelector('.ttl__main');
+    var own = main ? toArray(main.children).filter(function (n) {
+      return ['actions', 'under'].indexOf(n.getAttribute('data-ttl-part')) < 0;
+    }) : [];
+    return own.concat(toArray(body.children).filter(function (n) { return !n.classList.contains('ttl__lead'); }));
+  }
+
+  function glideKeys(nodes) {
+    var seen = {};
+    return nodes.map(function (n) {
+      var k = (n.className.split(' ')[0] || n.tagName) + '/' + (n.getAttribute('data-ttl-part') || '');
+      seen[k] = (seen[k] || 0) + 1;
+      return k + '#' + seen[k];
+    });
+  }
+
+  /* The glides of nodes drawn again, each as far as it has still to go: what a glide has shown is in its box already,
+     and one not shown yet (it comes with the next frame) is not. */
+  var glides = new WeakMap();
+
+  function glidePart(n, shown) {
+    var g = glides.get(n);
+    if (!g || !g.anim.effect || g.anim.playState === 'finished') return { x: 0, y: 0 };
+    if (g.anim.pending && shown) return { x: 0, y: 0 };
+    var p = g.anim.pending ? 0 : g.anim.effect.getComputedTiming().progress || 0;
+    return { x: g.dx * (1 - p), y: g.dy * (1 - p) };
+  }
+
+  /* Where *n* stands, glide aside (*seen*: as it is seen, which counts the glide's start), as top, left and bottom. */
+  function placeOf(n, seen) {
+    var r = n.getBoundingClientRect();
+    var off = glidePart(n, true);
+    var all = seen ? glidePart(n, false) : { x: 0, y: 0 };
+    return { top: r.top - off.y + all.y, left: r.left - off.x + all.x, bottom: r.bottom - off.y + all.y };
+  }
+
+  /* *n* slides from where it was seen to where it stands, once, taking on what a glide of its own had to go. */
+  function glide(n, was) {
+    if (!n.animate || core.reduceMotion()) return;
+    var now = placeOf(n, false);
+    var dx = was.left - now.left;
+    var dy = was.top - now.top;
+    var g = glides.get(n);
+    if (g) g.anim.cancel();
+    glides.delete(n);
+    if (!dx && !dy) return;
+    var anim = n.animate([{ transform: 'translate(' + dx + 'px, ' + dy + 'px)' }, { transform: 'none' }],
+      { duration: core.tokenMs('--dur', 200), easing: core.token('--ease-out', 'ease-out') });
+    glides.set(n, { anim: anim, dx: dx, dy: dy });
+  }
+
+  /* Where each part stands now, and the one the view is on. */
+  function viewNow() {
+    var top = root.getBoundingClientRect().top;
+    var nodes = glideParts();
+    var keys = glideKeys(nodes);
+    var rects = {};
+    var anchor = null;
+    nodes.forEach(function (n, i) {
+      rects[keys[i]] = placeOf(n, true);
+      if (!anchor && root.scrollTop > 0 && rects[keys[i]].bottom > top + 1) anchor = keys[i];
+    });
+    return { top: top, rects: rects, anchor: anchor };
+  }
+
+  /* Drawn again: the view stays on what it was on, what moved glides to its place once, what is new eases in. */
+  function settleView(v) {
+    var nodes = glideParts();
+    var keys = glideKeys(nodes);
+    var at = keys.indexOf(v.anchor);
+    if (at >= 0) {
+      var off = placeOf(nodes[at], false).top - v.rects[v.anchor].top;
+      if (off) root.scrollTo({ top: root.scrollTop + off, behavior: 'instant' });
+    }
+    if (core.reduceMotion()) return;
+    var top = root.getBoundingClientRect().top;
+    var bottom = top + root.clientHeight;
+    nodes.forEach(function (n, i) {
+      var was = v.rects[keys[i]];
+      var r = placeOf(n, false);
+      var shown = r.bottom > top && r.top < bottom;
+      if (!was) {
+        if (shown) core.fadeIn(n);
+      } else if (shown || (was.bottom > top && was.top < bottom)) glide(n, was);
+    });
   }
 
   var RATINGS = ['imdb', 'rt', 'tmdb', 'metascore'];
@@ -2337,7 +2441,9 @@
      names none: of a film its own, of a whole show its seasons' together. */
   function downloadOf(d) {
     var dl = d && d.download;
-    if (!dl || dl.state || !comesBack(d)) return dl;
+    if (!dl || !comesBack(d)) return dl;
+    // Downloading with nothing downloaded is the Arr having it queued: the way back says which.
+    if (dl.state && !(dl.state === 'downloading' && !dl.pct)) return dl;
     var steps = d.kind === 'movie' ? [d.evicted] : seasonsEvicted(d);
     // A file in that the library does not hold yet is a download whole: it reads Almost ready.
     var going = steps.filter(function (e) { return e.step === 'downloading' || e.step === 'arriving'; });
@@ -3020,7 +3126,7 @@
       changed = fillSeasons(wrap, d, false);
       var line = under.querySelector('.ttl__evicted > span');
       if (changed && line && d.kind !== 'movie' && wholeShowEvicted(d)) line.textContent = wholeShowLine(d);
-    });
+    }, true);
     if (!changed) return;
     var dl = root.querySelector('.ttl__download');
     if (dl && offersDownload(d)) labelDownload(dl, d);
@@ -3713,7 +3819,7 @@
     });
     kindEl.textContent = kindLabel(cur.data);
     // From Ready the facts of an evicted film say it is on disk, as the kind line does.
-    if (cur.facts && cur.facts.evicted && cur.factsGone !== evictedNow(cur.data)) renderFacts(true);
+    if (cur.facts && cur.facts.evicted && cur.factsGone !== evictedNow(cur.data)) renderFacts(false);
     paintBack();
     // One state takes the place of another at once: a fade would leave the spot empty between them.
     var after = actions.querySelector('[data-ttl-act="primary"]');
@@ -3739,8 +3845,9 @@
 
   /* What stands below the actions slides in one motion as the line under them comes or goes, and once
      they are out of sight above, what is in view stays where it is. */
-  function slideUnder(actions, under, change) {
-    var below = partsBelow(under);
+  function slideUnder(actions, under, change, whole) {
+    // *whole*: the seasons section moves as one, when nothing inside it moves but what it holds at its foot.
+    var below = whole ? followers(under).filter(function (n) { return n.getClientRects().length; }) : partsBelow(under);
     var top = root.getBoundingClientRect().top;
     if (actions.getBoundingClientRect().bottom < top) {
       var seen = below.filter(function (n) { return n.getBoundingClientRect().bottom > top; })[0];
@@ -4744,9 +4851,22 @@
     if (cur.factsError) aside.appendChild(factsErrorLine());
     var foot = f && factsFooter(f);
     if (foot) aside.appendChild(foot);
-    if (old) old.replaceWith(aside); else lead.appendChild(aside);
+    if (old) {
+      // What stands below glides to its place if the box is not as tall as it was.
+      var below = followers(lead).filter(function (n) { return n.getClientRects().length; });
+      var was = below.map(function (n) { return placeOf(n, true); });
+      old.replaceWith(aside);
+      below.forEach(function (n, i) { glide(n, was[i]); });
+    } else lead.appendChild(aside);
     root.classList.add('ttl--admin');
-    if (fresh) (old ? toArray(aside.querySelectorAll('dd, .ttl-facts__foot')) : [aside]).forEach(function (n) { n.classList.add('is-swapping-in'); });
+    if (fresh) {
+      var was = {};
+      if (old) toArray(old.querySelectorAll('dt')).forEach(function (dt) { was[dt.textContent] = dt.nextElementSibling.textContent; });
+      // What reads the same as it did stays as it is; the rest eases in.
+      (old ? toArray(aside.querySelectorAll('dd, .ttl-facts__foot')).filter(function (n) {
+        return n.tagName !== 'DD' || was[n.previousElementSibling.textContent] !== n.textContent;
+      }) : [aside]).forEach(function (n) { n.classList.add('is-swapping-in'); });
+    }
     if (key === 'facts-retry' && !cur.factsError) key = 'admin-keep';
     restoreFocus(key);
     handOnDialogs();

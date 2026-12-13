@@ -59,6 +59,21 @@ const scenarios = {
     return { opened, queued, downloading, ready };
   },
 
+  // The title answers Downloading with nothing downloaded while the way back is Queued: the page says Queued.
+  async queuedIsNotOnePercent() {
+    const reply = film('queued', null);
+    reply.download.state = 'downloading';
+    reply.download.pct = 0;
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const opened = primary(p).text;
+    p.tick();
+    await settle();
+    return { opened, polled: primary(p).text };
+  },
+
   // A library film evicted since it was listed: its library address answers with its TMDB title.
   async evictedSince() {
     const p = load({ routes: { '/api/watch/title/movie-120': { ok: true, library_ref: 'tmdb-movie-6001' },
@@ -350,6 +365,91 @@ const scenarios = {
     p.tick();
     await settle();
     return { first, then: p.text('[data-ttl-part="tagline"]') };
+  },
+
+  // The details come with a poll's reply before the retry looks again: they are drawn then, whatever the page is doing.
+  async detailsFromAPoll() {
+    const bare = Object.assign(film('evicted', null), { tagline: null, cast: [], genres: [] });
+    const full = Object.assign(film('queued', null), { tagline: 'Some things come back.' });
+    let reply = bare;
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const first = p.text('[data-ttl-part="tagline"]');
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    reply = full;
+    // The retry waits; the poll comes first.
+    const polls = p.timers.splice(0).filter((t) => t.ms === 5000);
+    polls.forEach((t) => t.fn());
+    await settle();
+    return { first, then: p.text('[data-ttl-part="tagline"]'), primary: primary(p).text };
+  },
+
+  // The facts asked for twice in a row: the last answer is the one drawn, whichever lands last.
+  async factsOutOfOrder() {
+    const bare = Object.assign(film('evicted', null), { tagline: null, cast: [], genres: [] });
+    const asked = [];
+    const facts = (size) => ({ size, size_bytes: 1, added: null, last_watched: null, last_watched_by_you: false, deletion: null, deletions: [],
+      keep: null, cleanup: null, evicted: null, actions: { keep_wrapper: null, delete: null } });
+    const p = load({ admin: true, adminApi: {}, clock: true, routes: {
+      '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(bare))),
+      '/api/watch/admin/title/tmdb-movie-6001': () => new Promise((resolve) => asked.push(resolve)) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    asked.splice(0).forEach((resolve) => resolve(facts('14.2 GB')));
+    await settle();
+    // Two readings of the title in a row, each asking for the facts.
+    p.tick();
+    p.tick();
+    await settle();
+    const count = asked.length;
+    asked[count - 1](facts('48.0 GB'));
+    await settle();
+    asked[0](facts('39.0 GB'));
+    await settle();
+    return { asked: count, size: p.q('.ttl-facts__list dd').textContent };
+  },
+
+  // The facts read again: only the rows that read otherwise ease in; the rest stand as they were.
+  async factsEaseWhatChanged() {
+    const bare = Object.assign(film('evicted', null), { tagline: null, cast: [], genres: [] });
+    let kept = null;
+    const facts = () => ({ size: '14.2 GB', size_bytes: 1, added: null, last_watched: null, last_watched_by_you: false, deletion: null, deletions: [],
+      keep: kept, cleanup: null, evicted: null, actions: { keep_wrapper: null, delete: null } });
+    const p = load({ admin: true, adminApi: {}, clock: true, routes: {
+      '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(bare))),
+      '/api/watch/admin/title/tmdb-movie-6001': () => Promise.resolve(facts()) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    kept = { state: 'kept', label: 'Kept' };
+    p.tick();
+    await settle();
+    const rows = {};
+    p.ttl().querySelectorAll('.ttl-facts__list dd').forEach((dd) => { rows[dd.previousElementSibling.textContent] = dd.classList.contains('is-swapping-in'); });
+    return rows;
+  },
+
+  // The page drawn again where it stands: the facts shown stay the very box they were, till they are read anew.
+  async factsStayWhileTheTitleIsDrawnAgain() {
+    const bare = Object.assign(film('evicted', null), { tagline: null, cast: [], genres: [] });
+    let answer = (v) => Promise.resolve(v);
+    const facts = { size: '14.2 GB', size_bytes: 1, added: null, last_watched: null, last_watched_by_you: false, deletion: null, deletions: [],
+      keep: null, cleanup: null, evicted: null, actions: { keep_wrapper: null, delete: null } };
+    const p = load({ admin: true, adminApi: {}, clock: true, routes: {
+      '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(bare))),
+      '/api/watch/admin/title/tmdb-movie-6001': () => answer(facts) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const box = p.q('.ttl-facts');
+    answer = () => new Promise(() => {});
+    p.tick();
+    await settle();
+    return { same: p.q('.ttl-facts') === box, rows: p.q('.ttl-facts__list dd').textContent };
   },
 
   // A film back in the library before the scan restores progress: its kept place, on a fresh open.

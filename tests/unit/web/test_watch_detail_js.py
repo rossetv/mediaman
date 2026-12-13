@@ -2458,6 +2458,10 @@ def test_a_show_with_every_season_evicted_does_not_say_none_are_picked() -> None
     assert out["summary"] == ""
 
 
+def test_a_way_back_that_is_queued_never_reads_as_one_percent_downloaded() -> None:
+    assert _evicted("queuedIsNotOnePercent") == {"opened": "Queued", "polled": "Queued"}
+
+
 def test_back_in_the_library_ready_stands_as_long_as_on_a_card_before_play() -> None:
     out = _evicted("readyThenPlay")
     assert out["ready"] == "Ready"
@@ -2524,6 +2528,28 @@ def test_download_again_never_leaves_the_buttons_place_empty() -> None:
 def test_a_title_that_came_without_tmdb_details_is_read_again() -> None:
     out = _evicted("detailsRetried")
     assert (out["first"], out["then"]) == ("", "Some things come back.")
+
+
+def test_details_that_come_with_a_poll_are_drawn_without_waiting_for_the_retry() -> None:
+    out = _evicted("detailsFromAPoll")
+    assert (out["first"], out["then"], out["primary"]) == ("", "Some things come back.", "Queued")
+
+
+def test_of_facts_asked_twice_in_a_row_the_last_answer_is_drawn_whichever_lands_last() -> None:
+    assert _evicted("factsOutOfOrder") == {"asked": 2, "size": "48.0 GB"}
+
+
+def test_facts_read_again_ease_in_only_the_rows_that_read_otherwise() -> None:
+    assert _evicted("factsEaseWhatChanged") == {
+        "Size on disk": False,
+        "Added": False,
+        "Last watched": False,
+        "Keep": True,
+    }
+
+
+def test_the_facts_shown_stay_the_same_box_while_the_title_is_drawn_again() -> None:
+    assert _evicted("factsStayWhileTheTitleIsDrawnAgain") == {"same": True, "rows": "14.2 GB"}
 
 
 def test_a_film_back_before_the_scan_says_where_its_place_is_kept() -> None:

@@ -683,9 +683,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-pick__words { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .season-pick__summary { min-height: 1lh; font-size: 13px; color: var(--t3); }
 .season-pick__why { max-width: 68ch; font-size: 13px; color: var(--t2); }
-.season-pick__go { min-height: 44px; height: 44px; min-width: 176px; }
-/* As wide as Queued and Downloading, so the press does not widen it. */
-.season-pick__go.watch-btn--play { min-width: 228px; }
+/* One width in every state, Queued and Downloading's included, so its left edge never moves. */
+.season-pick__go { min-height: 44px; height: 44px; min-width: 228px; }
 .season-pick__go[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* Seasons brought back: the button says their way back, in the colours of a download's state,
    and fills as they come in. It keeps room for its widest words, so it never twitches. */
@@ -704,8 +703,9 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 @keyframes season-go-in { from { opacity: 0; transform: translateY(4px); } }
 /* Once what is below has made room for them. */
 .season-pick__why.fade-in,
-.season-pick__out > .fade-in,
-.ttl__under > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
+.season-pick__out > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
+/* In its place at once, the room it takes opening below as it comes: never a blank line meanwhile. */
+.ttl__under > .fade-in { animation-duration: var(--dur-fast); }
 .season-pick__out > p,
 .ttl__under > .ttl__error { scroll-margin: 80px 0 16px; }
 .season-pick__summary strong { color: var(--t1); font-weight: 500; }
@@ -1217,9 +1217,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl__sheet,
   .ttl__dim { transition: opacity var(--dur) linear !important; }
   .season-pick__why.fade-in,
-  .season-pick__out > .fade-in,
-  .ttl__under > .fade-in { animation-delay: 0s; }
+  .season-pick__out > .fade-in { animation-delay: 0s; }
   .ttl__under > .fade-in { animation: none; }
+  /* Nothing is drawn at its start for even a frame: what comes, comes. */
+  .ttl .fade-in,
+  .ttl .is-swapping-in { animation: none; }
   .ttl .watch-eprow,
   .ttl .watch-eprow:has(> .watch-ep:active),
   .ttl .watch-ep__play { transform: none; }
