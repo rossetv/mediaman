@@ -264,6 +264,22 @@ def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in
     )
     assert seen["on"] == ["Season 2"] and seen["heading"].startswith("Season 2")
     assert seen["lit"] == 1
+    # The page went down to the tab as the line was said; once still, the line reads whole there.
+    tv.page.wait_for_function(
+        """() => document.querySelector('.tvt-page.is-deep') && document.querySelector('.tvt-page')
+          .getAnimations({ subtree: true }).every(a => a.playState !== 'running')"""
+    )
+    said = tv.page.evaluate(
+        """() => {
+          const note = document.querySelector('.tvt-note'), box = note.getBoundingClientRect();
+          let opacity = 1;
+          for (let el = note; el; el = el.parentElement) opacity *= +getComputedStyle(el).opacity;
+          return { opacity, top: box.top, bottom: box.bottom,
+                   veil: document.querySelector('.tvt-veil').getBoundingClientRect().bottom };
+        }"""
+    )
+    assert said["opacity"] == 1, said
+    assert said["veil"] <= said["top"] and said["bottom"] <= VIEWPORT["height"], said
     # Where amy left it, 32 minutes into a 45-minute episode, is offered there.
     assert len(seen["kept"]) == 1 and "E3 · 13 min left" in seen["kept"][0]
     # The stand-in Plex has no episode pictures; nothing else may fail.

@@ -43,7 +43,6 @@
   -webkit-transition: -webkit-transform .25s cubic-bezier(.32, .72, 0, 1); transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
 /* As far under the top bar as the bar is under the screen's top. */
 .tvt-head { position: relative; min-height: 560px; padding: 184px 96px 0; width: 1500px;
-  -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1);
   -webkit-animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-rise .25s cubic-bezier(.2, .8, .2, 1) backwards; }
 /* A head that replaces the waiting one appears in place, with no rise. */
 .tvt-head.is-set { -webkit-animation: none; animation: none; }
@@ -55,7 +54,10 @@
 .tvt-page.is-bare .tvt-blank { top: auto; bottom: 16px; }
 /* Moved up, the head dims, and the veil hides all of it under the top bar: nothing reads behind Back
    or the logo. Its rise holds only its start (backwards): one that held its end would hold it at full. */
-.tvt-page.is-deep .tvt-head, .tvt-page.is-deep .tvt-who { opacity: .3; }
+.tvt-head > * { -webkit-transition: opacity .25s cubic-bezier(.2, .8, .2, 1); transition: opacity .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-page.is-deep .tvt-head > *, .tvt-page.is-deep .tvt-who { opacity: .3; }
+/* The line saying something came back stays whole: the focus goes down to it as that line is said. */
+.tvt-page.is-deep .tvt-head > .tvt-note.is-ok { opacity: 1; }
 /* Moved up, the kicker would show cut at the veil's edge; the page is under the bar before a fade could end. */
 .tvt-page.is-deep .tvt-kick { opacity: 0; -webkit-transition-duration: 0s; transition-duration: 0s; }
 .tvt-veil { position: absolute; left: 0; top: 0; width: 1920px; height: 148px; pointer-events: none; opacity: 0;
@@ -237,7 +239,7 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 /* ── reduced motion: no growth, no slide, only short fades ── */
 
 @media (prefers-reduced-motion: reduce) {
-  .tvt-page, .tvt-track { -webkit-transition: none; transition: none; }
+  .tvt-page, .tvt-track, .tvt-veil { -webkit-transition: none; transition: none; }
   .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }

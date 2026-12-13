@@ -269,12 +269,19 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
     # Opaque over all the top bar's height.
     assert "#000 134px" in veil["background"] and px(veil["height"]) >= 130
     reduced = "(prefers-reduced-motion: reduce)"
+    for dimmed in (".tvt-head > *", ".tvt-who"):
+        assert float(style(f".tvt-page.is-deep {dimmed}", "tv-title.css")["opacity"]) <= 0.3
     for head in (".tvt-head", ".tvt-who"):
-        assert float(style(f".tvt-page.is-deep {head}", "tv-title.css")["opacity"]) <= 0.3
         # An animation that holds its end would hold the head's opacity at 1 over that rule.
         for media in (None, reduced):
             rise = style(head, "tv-title.css", media)["animation"]
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
+
+
+def test_with_motion_reduced_the_veil_is_up_as_the_page_jumps_with_no_fade() -> None:
+    reduced = "(prefers-reduced-motion: reduce)"
+    assert style(".tvt-page", "tv-title.css", reduced)["transition"] == "none"
+    assert style(".tvt-veil", "tv-title.css", reduced).get("transition") == "none"
 
 
 def test_words_that_change_in_place_never_fade_so_a_line_shows_on_every_frame() -> None:
