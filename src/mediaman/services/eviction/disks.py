@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from mediaman.core.evicted import not_evicted
 from mediaman.services.infra.settings_reader import get_setting
 from mediaman.services.infra.storage.disk_reads import DiskReads
 from mediaman.services.infra.storage.disk_usage import is_same_disk
@@ -226,15 +227,18 @@ def _usage(path: str) -> tuple[int, int]:
     return usage.total, usage.free
 
 
-def _has_titles(conn: sqlite3.Connection, folder: str) -> bool:
-    """Whether mediaman still records a title stored in *folder*."""
-    return (
-        conn.execute(
-            "SELECT 1 FROM media_items WHERE file_path = ? OR substr(file_path, 1, ?) = ? LIMIT 1",
-            (folder, len(folder.rstrip("/")) + 1, folder.rstrip("/") + "/"),
+def _has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
+    """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
+    for folder in set(folders):
+        base = folder.rstrip("/")
+        found = conn.execute(
+            "SELECT 1 FROM media_items WHERE (file_path = ? OR substr(file_path, 1, ?) = ?) "
+            f"AND {not_evicted()} LIMIT 1",
+            (folder, len(base) + 1, base + "/"),
         ).fetchone()
-        is not None
-    )
+        if found:
+            return True
+    return False
 
 
 def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
@@ -251,10 +255,10 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     readings = _reads.read_all(sorted(folders), _read)
     table = _mount_table()
     # Devices cannot tell an unplugged volume's empty mount point from a folder eviction
-    # emptied: the records can, for eviction removes a title's row and an unplugged drive's
-    # titles are still recorded.
+    # emptied: the records can, for a title eviction took is marked as evicted while an
+    # unplugged drive's titles are still there. The folder may be a link to where they are recorded.
     for folder, found in list(readings.items()):
-        if isinstance(found, _Reading) and found.empty and _has_titles(conn, folder):
+        if isinstance(found, _Reading) and found.empty and _has_titles(conn, folder, found.real):
             readings[folder] = "the folder is empty"
     for folder in sorted(folders):
         reading = readings[folder] or _NO_ANSWER
