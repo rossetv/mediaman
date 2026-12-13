@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from mediaman.web.bundles import BUNDLES
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_library_harness.js"
@@ -103,6 +104,66 @@ def test_cancelling_the_confirm_deletes_nothing() -> None:
     assert _run("deleteCancelled") == {"calls": [], "busy": False, "focus": True}
 
 
+def test_a_delete_that_wants_the_password_asks_for_it_and_goes_through() -> None:
+    out = _run("deleteAsksForThePassword")
+    assert out["prompt"] == {
+        "title": "Confirm it’s you",
+        "confirm": "Confirm & delete",
+        "danger": True,
+    }
+    assert out["busyWhileAsking"] is True
+    assert out["calls"] == [
+        ["/api/media/m1/delete", None],
+        ["/api/auth/reauth", {"password": "hunter2"}],
+        ["/api/media/m1/delete", None],
+    ]
+    assert out["toast"] == ["Deleted Copperline."]
+    assert out["errors"] == []
+    assert "id:m1" not in out["keys"]
+
+
+def test_the_admin_s_watch_scripts_bring_the_password_prompt_before_the_delete_that_asks() -> None:
+    files = list(BUNDLES["watch-admin.js"])
+    assert files.index("js/core/reauth.js") < files.index("js/watch/admin.js")
+
+
+def test_backing_out_of_the_password_deletes_nothing_and_says_nothing_is_wrong() -> None:
+    out = _run("deleteBackedOutOfThePassword")
+    assert out == {
+        "calls": ["/api/media/m1/delete"],
+        "errors": [],
+        "toasts": 0,
+        "keys": ["id:m1", "id:m2", "show:77", "id:m3"],
+        "busy": False,
+    }
+
+
+def test_a_title_that_plays_is_deleted_only_after_a_second_yes_sent_with_the_delete() -> None:
+    out = _run("deleteOfATitlePlaying")
+    words = "Copperline is playing now. Delete it anyway?"
+    asked = [
+        [
+            "Delete Copperline?",
+            "This deletes the film and its 22.1 GB of files. It can’t be undone.",
+            "Delete",
+            "danger",
+        ],
+        ["Playing now", words, "Delete anyway", "danger"],
+    ]
+    assert out["yes"]["confirms"] == asked
+    assert out["yes"]["calls"] == [
+        ["/api/media/m1/delete", None],
+        ["/api/media/m1/delete", {"even_if_playing": True}],
+    ]
+    assert out["yes"]["toast"] == ["Deleted Copperline."]
+    assert "id:m1" not in out["yes"]["keys"]
+    # Turned down, it stays, and nothing is said to be wrong.
+    assert out["no"]["confirms"] == asked
+    assert out["no"]["calls"] == [["/api/media/m1/delete", None]]
+    assert (out["no"]["errors"], out["no"]["busy"]) == ([], False)
+    assert "id:m1" in out["no"]["keys"]
+
+
 def test_a_season_deleted_from_the_show_dialog_updates_only_that_show_s_card() -> None:
     out = _run("seasonDelete")
     assert (out["opened"], out["deletes"], out["closed"]) == (True, 1, True)
@@ -170,7 +231,15 @@ def test_keeping_a_show_from_its_dialog_closes_it_and_updates_the_card_in_place(
 
 def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() -> None:
     out = _run("detailCalls")
-    assert out["keys"] == ["confirmDelete", "keep", "pickSeasonDelete", "removeKeep", "retireToast"]
+    assert out["keys"] == [
+        "backedOut",
+        "confirmDelete",
+        "keep",
+        "pickSeasonDelete",
+        "postDelete",
+        "removeKeep",
+        "retireToast",
+    ]
     assert out["calls"] == [
         ["postForm", "/api/media/42/keep", {"duration": "7 days", "read_action": "none"}],
         ["post", "/api/media/42/delete", None],

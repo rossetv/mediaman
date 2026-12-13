@@ -336,9 +336,8 @@ def test_settings_loads_its_modules_after_the_helpers_and_its_bootstrap_last():
     )
     scripts = [s.split("?")[0] for s in _fragment(html).root["data-scripts"].split()]
 
-    assert scripts.index("/static/js/core/reauth.js") < scripts.index(
-        "/static/js/settings/savebar.js"
-    )
+    # core/reauth.js comes with the admin's Watch bundle, which is loaded before this pane opens.
+    assert "/static/js/core/reauth.js" not in scripts
     assert scripts.index("/static/js/settings/savebar.js") < scripts.index(
         "/static/js/settings/general.js"
     )

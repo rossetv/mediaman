@@ -1,6 +1,6 @@
 /* Watch: the admin actions shared by All titles and the title detail, on
  * window.MMWatch.admin: Keep (and the TV Keep dialog), Remove keep, Delete
- * with its confirm, and the per-season Delete dialog. Needs watch/core.js.
+ * with its confirm, and the per-season Delete dialog. Needs watch/core.js and core/reauth.js.
  *
  * Nothing here reloads the page. Each action announces itself on the
  * document as an `mm:watch-admin` event, {phase: 'busy'|'done'|'failed',
@@ -1018,6 +1018,40 @@
     return 'This deletes ' + what + files + ". It can’t be undone.";
   }
 
+  var DELETE_PASSWORD = {
+    title: 'Confirm it’s you',
+    descText: 'Enter your mediaman password to go on deleting.',
+    confirmLabel: 'Confirm & delete',
+    confirmVariant: 'danger'
+  };
+
+  /* The password prompt or the second yes was turned down: nothing was deleted, and nothing is wrong. */
+  function backedOut(err) {
+    return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
+  }
+
+  /* POSTs the delete of one item, after the person has confirmed it. A few deletes in a day ask for
+     the password again, and a title that plays now is deleted only after a second yes. Rejects with
+     reauth_cancelled or delete_declined (see backedOut) when either is turned down. */
+  function postDelete(mediaId) {
+    var url = '/api/media/' + encodeURIComponent(mediaId) + '/delete';
+    function send(body) {
+      return MM.reauth.run(function () { return MM.api.post(url, body); }, DELETE_PASSWORD);
+    }
+    return send().catch(function (err) {
+      if (!err || err.error !== 'playing') throw err;
+      return window.UIFeedback.confirm({
+        title: 'Playing now',
+        body: MM.api.messageOf(err, 'It is playing now. Delete it anyway?'),
+        confirmLabel: 'Delete anyway',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok) throw new MM.api.APIError('delete_declined', 'Declined', 0);
+        return send({ even_if_playing: true });
+      });
+    });
+  }
+
   /* opts: {kind: 'movie'|'season', size, showRk, started}, started being called once the
      person has confirmed. Resolves true once the item is gone. */
   function confirmDelete(mediaId, title, opts) {
@@ -1040,7 +1074,7 @@
       _busy[id] = 'delete';
       retireToast(id);
       emit('busy', detail);
-      return MM.api.post('/api/media/' + encodeURIComponent(id) + '/delete')
+      return postDelete(id)
         .then(function () {
           delete _busy[id];
           emit('done', detail);
@@ -1049,6 +1083,7 @@
         }, function (err) {
           delete _busy[id];
           notSaved(detail, !!err && err.error === 'kept');
+          if (backedOut(err)) return false;
           window.UIFeedback.error("Couldn’t delete " + (title || 'the item') + '. ' + MM.api.messageOf(err, 'Try again.'));
           return false;
         });
@@ -1123,6 +1158,8 @@
     keep: keep,
     removeKeep: removeKeep,
     confirmDelete: confirmDelete,
+    postDelete: postDelete,
+    backedOut: backedOut,
     pickSeasonDelete: pickSeasonDelete,
     retireToast: retireToast
   };
