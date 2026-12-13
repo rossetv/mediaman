@@ -449,6 +449,7 @@ def test_a_left_over_eviction_settled_at_startup_still_counts_once_towards_the_d
     disk.base = 900 * GB
     film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
     _asked_radarr_with_real_marks(conn, film)
+    _pass(conn)
     os.unlink(film)
 
     recover_stuck_deletions(conn, book=False)
