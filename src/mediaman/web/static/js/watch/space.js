@@ -217,6 +217,57 @@
     after(anim(ghost, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }], dur() * 0.8, { easing: 'ease-out', fill: 'forwards' }), function () { ghost.remove(); });
   }
 
+  /* Words that change as one subject gives way to another: the old travel up out of a clip one line
+     tall as the new come up into it, one above the other, so they are never in the same pixels. */
+  function roll(node, words) {
+    if (!node) return;
+    var want = typeof words === 'string' ? words : words.textContent;
+    if (node.__said === want || (node.__said === undefined && node.textContent === want)) return;
+    if (node.__rollEnd) node.__rollEnd();
+    var had = node.textContent.trim() !== '';
+    node.__said = want;
+    var fresh = typeof words === 'string' ? text(words) : words;
+    if (!had || reduce() || !node.animate || !node.isConnected) {
+      node.textContent = '';
+      node.append(fresh);
+      return;
+    }
+    var h0 = node.getBoundingClientRect().height;
+    var wrap = el('span', 'space-roll');
+    var track = el('span', 'space-roll__track');
+    var out = el('span', 'space-roll__line');
+    var inn = el('span', 'space-roll__line');
+    out.setAttribute('aria-hidden', 'true');
+    toArray(node.childNodes).forEach(function (c) { out.append(c); });
+    inn.append(fresh);
+    add(wrap, add(track, out, inn));
+    node.append(wrap);
+    wrap.style.height = h0 + 'px';
+    var h1 = inn.getBoundingClientRect().height;
+    var up = out.getBoundingClientRect().height;
+    var opts = { duration: dur(), easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' };
+    var runs = [track.animate([{ transform: 'none' }, { transform: 'translateY(' + -up + 'px)' }], opts)];
+    if (h1 !== h0) runs.push(wrap.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], opts));
+    var left = runs.length;
+    function end() {
+      node.__rollEnd = null;
+      runs.forEach(function (r) { r.cancel(); });
+      if (wrap.parentNode !== node) return;
+      node.textContent = '';
+      toArray(inn.childNodes).forEach(function (c) { node.append(c); });
+    }
+    node.__rollEnd = end;
+    runs.forEach(function (r) { r.onfinish = function () { if (--left === 0 && node.__rollEnd === end) end(); }; });
+  }
+
+  /* *swap*: a new subject, so the words roll; else they change where they stand. */
+  function put(node, words, swap) {
+    if (swap) { roll(node, words); return; }
+    if (node.__rollEnd) node.__rollEnd();
+    node.textContent = words;
+    node.__said = words;
+  }
+
   /* A size that counts from what it said to *bytes*. */
   function countTo(node, bytes) {
     if (!node) return;
@@ -1760,14 +1811,21 @@
     });
     var figIn = k ? Z.figKind : Z.figAll;
     var figOut = k ? Z.figAll : Z.figKind;
+    var gone = figOut;
     if (k && was && !quiet) {
-      // From one kind straight to another: the figure stays, its words roll to the new ones.
-      kindFigure(k, true);
+      // From one kind straight to another: what it said rolls away as the new words roll in.
+      gone = Z.figKind.cloneNode(true);
+      gone.removeAttribute('id');
+      gone.setAttribute('aria-hidden', 'true');
+      gone.inert = true;
+      Z.fig.append(gone);
+      kindFigure(k);
     } else {
       if (k) kindFigure(k);
       figOut.classList.remove('is-on');
       figIn.classList.add('is-on');
     }
+    if (!quiet) rollFigure(gone, figIn, gone !== figOut);
     figOut.setAttribute('aria-hidden', 'true');
     figIn.setAttribute('aria-hidden', 'false');
     if (!quiet) swapLayer(k ? kindLayer(k) : allLayer(), k ? 1 : -1);
@@ -1780,14 +1838,31 @@
     if (to && document.activeElement && root.contains(document.activeElement)) to.focus({ preventScroll: true });
   }
 
-  function kindFigure(k, roll) {
+  /* The figure that goes travels up out of the clip as the one that comes travels up into it. */
+  function rollFigure(gone, coming, temp) {
+    var opts = { duration: dur(), easing: core.token('--ease-out', 'ease-out') };
+    var left = 2;
+    function done() {
+      if (temp) gone.remove();
+      if (--left === 0 && --Z.rolling === 0) Z.fig.classList.remove('is-rolling');
+    }
+    Z.rolling = (Z.rolling || 0) + 1;
+    // A copy that is going stays where it ended until it is taken away, so it is never seen back in place.
+    var a = anim(gone, [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-100%)', opacity: 1 }], opts.duration, temp ? Object.assign({ fill: 'forwards' }, opts) : opts);
+    var b = anim(coming, [{ transform: 'translateY(100%)' }, { transform: 'none' }], opts.duration, opts);
+    if (!a && !b) { Z.rolling -= 1; if (temp) gone.remove(); return; }
+    Z.fig.classList.add('is-rolling');
+    after(a, done);
+    after(b, done);
+  }
+
+  function kindFigure(k) {
     Z.figKind.className = 'space-fig__one space-c--' + (k === 'movie' ? 'movies' : k) + (Z.figKind.classList.contains('is-on') ? ' is-on' : '');
     var kind = stats.storage.kinds[k];
     var line = k === 'other' ? 'Not part of any title · none of it is reclaimable' : subOf(k) + ' · ' + roomWords(k);
     Z.kindN.__bytes = kind.size_bytes;
     [[Z.kindN, size(kind.size_bytes)], [Z.kindName, KINDS[k].name], [Z.kindLine, line]].forEach(function (x) {
-      if (roll) say(x[0], x[1]);
-      else if (x[0].__said !== x[1]) { x[0].textContent = x[1]; x[0].__said = x[1]; }
+      if (x[0].__said !== x[1]) { x[0].textContent = x[1]; x[0].__said = x[1]; }
     });
   }
 
@@ -1839,24 +1914,24 @@
     countTo(Z.avail, s.available_bytes);
     Z.of.textContent = 'available of ' + size(s.total_bytes);
     say(Z.figLine, figLine());
-    if (k && Z.figKind.classList.contains('is-on')) kindFigure(k, swap);
+    if (k && Z.figKind.classList.contains('is-on')) kindFigure(k);
     var none = k === 'other' || (!!kind && !kind.reclaimable_bytes);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
     var st = Z.stat;
     setStat(st.stays, k ? kind.size_bytes - room : s.stays_bytes, swap);
-    st.stays.cap.textContent = k === 'other' ? 'never evicted' : 'won’t be evicted';
+    put(st.stays.cap, k === 'other' ? 'never evicted' : 'won’t be evicted', swap);
     st.room.box.classList.toggle('is-none', none);
     st.room.box.classList.toggle('is-dim', !none && (idle() || (!k && heldDisks().length > 0)));
     setStat(st.room, none ? null : room, swap);
     var h = heldDisks();
     var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes);
-    say(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
+    (swap ? roll : say)(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
       : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' more is held' : ' more is stopped')
       : 'evicted if needed');
     st.free.box.classList.toggle('is-none', !!k);
     setStat(st.free, k ? null : s.free_bytes, swap);
-    st.free.cap.textContent = k ? 'not part of it' : 'empty now';
+    put(st.free.cap, k ? 'not part of it' : 'empty now', swap);
     // The bar: each kind's share, its hatched part what is reclaimable.
     var total = s.total_bytes || 1;
     Z.segs.forEach(function (b) {
@@ -1901,20 +1976,21 @@
 
   function setStat(st, bytes, swap) {
     if (bytes === null) {
-      st.v.textContent = '—';
+      if (st.v.__run) cancelAnimationFrame(st.v.__run);
+      put(st.v, '—', swap);
       st.v.__bytes = undefined;
       return;
     }
     if (swap && st.v.__bytes !== undefined && st.v.__bytes !== bytes) {
-      // A new subject, not a new amount: the old figure fades out as the new one comes, never blank.
-      st.v.__said = null;
+      // A new subject, not a new amount: the old figure rolls out as the new one rolls in.
+      if (st.v.__run) cancelAnimationFrame(st.v.__run);
       st.v.__bytes = bytes;
-      say(st.v, size(bytes));
+      roll(st.v, size(bytes));
       return;
     }
     if (st.v.__bytes === undefined && st.v.textContent === '—') {
       st.v.__bytes = bytes;
-      if (swap) { st.v.__said = null; say(st.v, size(bytes)); } else st.v.textContent = size(bytes);
+      put(st.v, size(bytes), swap);
       return;
     }
     countTo(st.v, bytes);

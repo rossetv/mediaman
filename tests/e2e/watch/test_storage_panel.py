@@ -254,52 +254,93 @@ def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
         page.context.close()
 
 
-def _rolls(seen: list[list[float]]) -> None:
-    """One set of words goes as another comes: always enough on show, never both plainly legible."""
-    assert all(a + b >= 0.6 for a, b in seen), min(seen, key=sum)
-    assert all(min(a, b) <= 0.5 for a, b in seen), max(seen, key=min)
+# One real frame of the figures: where the bar and the tiles stand, and for each pair of old and
+# new words the part of each that shows through the clip that holds them.
+_FILM = """(first) => { window.__rec = []; let n = 0;
+  const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  const cut = (r, c) => [Math.max(r[0], c[0]), Math.max(r[1], c[1]), Math.min(r[2], c[2]), Math.min(r[3], c[3])];
+  const tick = () => {
+    const fig = document.querySelector('.space-fig');
+    const fc = box(fig);
+    const frame = { shown: [], still: ['.space-bar', '.space-stats', ...[0, 1, 2].map(i => `.space-stat:nth-child(${i + 1})`),
+      '.space-fig'].map(q => box(document.querySelector(q))), pairs: [] };
+    const on = [...fig.children].filter(e => parseFloat(getComputedStyle(e).opacity) > 0);
+    if (on.length) frame.pairs.push(on.flatMap(e => [e.querySelector('.space-fig__n'), e.querySelector('.space-fig__line')])
+      .map(e => cut(box(e), fc)));
+    for (const w of document.querySelectorAll('.space-roll')) {
+      const c = box(w);
+      const lines = [...w.firstElementChild.children];
+      frame.pairs.push(lines.map(e => cut(box(e), c)));
+      const part = e => Math.max(0, Math.min(box(e)[3], c[3]) - Math.max(box(e)[1], c[1])) / (box(e)[3] - box(e)[1]);
+      frame.shown.push(lines.map(part));
+    }
+    frame.free = document.querySelectorAll('.space-stat[data-part="free"] .space-roll').length;
+    window.__rec.push(frame);
+    if (++n < 40) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick); }"""
 
 
-@pytest.mark.parametrize("viewport", ["390", "1280"])
-@pytest.mark.parametrize("way", ["in", "back"])
-def test_storage_the_big_figure_rolls_over_without_a_blink_as_a_kind_opens_and_closes(
+def _seen(rect: list[float]) -> bool:
+    return rect[2] - rect[0] > 0.5 and rect[3] - rect[1] > 0.5
+
+
+def _truly_rolls(rec: list[dict[str, Any]]) -> None:
+    """On every frame the old words and the new are never in the same pixels, something shows
+    wherever words are changing, and nothing outside the clips moves."""
+    for frame in rec:
+        assert frame["still"] == rec[0]["still"], (frame["still"], rec[0]["still"])
+    rolled = 0
+    for frame in rec:
+        for words in frame["pairs"]:
+            # Each pair is old then new: [old line, old line 2, new line, new line 2] or [old, new].
+            half = len(words) // 2
+            old, new = words[:half], words[half:]
+            for a in old:
+                for b in new:
+                    both = _seen(a) and _seen(b)
+                    over = min(a[3], b[3]) - max(a[1], b[1])
+                    assert not (both and over > 1 and min(a[2], b[2]) - max(a[0], b[0]) > 1), (a, b)
+            assert any(_seen(w) for w in words), "nothing shows where the words change"
+            if len(words) > 1 and any(_seen(w) for w in old) and any(_seen(w) for w in new):
+                rolled += 1
+    assert rolled, "nothing rolled"
+    # Each roll ends with the new words in full view, so the track really moves.
+    most = max(len(f["shown"]) for f in rec)
+    arrived = sum(1 for f in rec for old, new in f["shown"] if new > 0.9)
+    assert most and arrived >= most, (most, arrived)
+
+
+def _film(page: Any, action: Any) -> list[dict[str, Any]]:
+    page.evaluate(_FILM, None)
+    action()
+    page.wait_for_timeout(900)
+    return page.evaluate("() => window.__rec")
+
+
+@pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
+@pytest.mark.parametrize("way", ["in", "kind", "back"])
+def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_closes(
     browser: Any, watch_state: WatchApp, viewport: str, way: str
 ) -> None:
     page = _open(browser, watch_state, viewport)
     try:
         _panel(page)
-        both = """() => [...document.querySelectorAll('.space-fig__one')]
-          .map(n => parseFloat(getComputedStyle(n).opacity))"""
         drill = ".space-cat[data-k='movie']"
         back = ".space-layer:not(.is-off) .space-back"
-        if way == "back":
+        if way != "in":
             page.click(drill)
             page.wait_for_selector(back)
             capture.settle(page)
-        seen = _along(page, lambda: page.click(back if way == "back" else drill), both, to_ms=400)
-        _rolls(seen)
-        assert max(seen[-1]) == 1 and min(seen[-1]) == 0
-    finally:
-        page.context.close()
-
-
-@pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_storage_a_drill_down_rolls_the_stays_and_reclaimable_figures_without_a_blink(
-    browser: Any, watch_state: WatchApp, viewport: str
-) -> None:
-    page = _open(browser, watch_state, viewport)
-    try:
-        _panel(page)
-        # The old figure and the new one of each, as they stand at each moment.
-        shown = """() => ['stays', 'room'].map(part => {
-          const v = document.querySelector(`.space-stat[data-part="${part}"] .space-count`);
-          const of = c => Math.max(0, ...[...v.querySelectorAll(c)].map(n => parseFloat(getComputedStyle(n).opacity)));
-          return [of('.space-ghost'), v.querySelector('.space-in') ? of('.space-in') : 1];
-        })"""
-        seen = _along(page, lambda: page.click(".space-cat[data-k='movie']"), shown, to_ms=400)
-        assert any(o[0][0] > 0 for o in seen)
-        for part in (0, 1):
-            _rolls([o[part] for o in seen if o[part][0] > 0])
+        if way == "kind":
+            action = lambda: page.click(".space-seg[data-k='tv']")  # noqa: E731
+        else:
+            action = lambda: page.click(back if way == "back" else drill)  # noqa: E731
+        rec = _film(page, action)
+        _truly_rolls(rec)
+        assert any(f["free"] for f in rec) == (way != "kind"), "the Free tile rolls with the others"
+        free = page.inner_text(".space-stat[data-part='free'] .space-count")
+        assert free == ("—" if way != "back" else "45 GB")
     finally:
         page.context.close()
 
