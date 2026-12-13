@@ -363,6 +363,12 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      # Keyless signing: cosign swaps this job's GitHub OIDC token for a
+      # short-lived Sigstore certificate. No other job can mint one.
+      id-token: write
+
     steps:
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -394,3 +400,33 @@ jobs:
       - name: Inspect manifest
         run: |
           docker buildx imagetools inspect "${{ secrets.DOCKERHUB_USERNAME }}/mediaman:sha-${{ github.sha }}"
+
+      # Sign by digest, never by tag: a tag can be moved after signing, a
+      # digest cannot. The sha- tag is unique to this commit, so it resolves
+      # to the manifest list pushed above even if a later run has already
+      # moved :latest.
+      - name: Resolve manifest list digest
+        id: manifest
+        env:
+          REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mediaman
+        run: |
+          digest="$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected manifest list digest: '${digest}'" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # Whoever pulls the image can check that this workflow, on main, built
+      # it: cosign verify --certificate-identity
+      # https://github.com/rossetv/mediaman/.github/workflows/ci.yml@refs/heads/main
+      - name: Sign manifest list (keyless)
+        env:
+          REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mediaman
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"
