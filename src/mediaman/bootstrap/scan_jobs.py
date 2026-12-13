@@ -135,6 +135,11 @@ def _run_library_sync_job(secret_key: str) -> None:
             _rollback_quietly(db_conn)
 
 
+# A library sync is due at the same moment as a pass and takes seconds; the next pass is due
+# a minute on, so a pass waits less than that.
+_EVICTION_WAITS_SECONDS = 45.0
+
+
 def _run_eviction_job(secret_key: str) -> None:
     from mediaman.db import get_db
     from mediaman.services.eviction.run import run_eviction
@@ -142,7 +147,7 @@ def _run_eviction_job(secret_key: str) -> None:
     db_conn = None
     try:
         db_conn = get_db()
-        run_eviction(db_conn, secret_key)
+        run_eviction(db_conn, secret_key, wait_seconds=_EVICTION_WAITS_SECONDS)
     except Exception:  # rationale: the scheduler must survive a pass that fails
         logger.exception("Eviction pass failed")
         if db_conn is not None:

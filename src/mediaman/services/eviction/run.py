@@ -940,15 +940,17 @@ def run_eviction(
     read_libraries: Callable[[], Mapping[str, str]] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    wait_seconds: float = 0.0,
 ) -> bool:
     """Make the room each library disk needs now, as the eviction settings say; one pass.
 
     *read_sessions* reads what plays on Plex and *read_libraries* the type of each library
     it lists (both from its saved address unless given). Returns False, doing nothing, while
     another pass, a library sync or a scan's storing and pruning of titles runs; the scan's
-    follow-ups after that hold no pass back.
+    follow-ups after that hold no pass back. With *wait_seconds* it waits that long for them
+    to end first: a sync due at the same moment as every pass would otherwise leave none a turn.
     """
-    if not PASS_LOCK.acquire(blocking=False):
+    if not PASS_LOCK.acquire(timeout=max(wait_seconds, 0.0)):
         logger.info("eviction: a pass, a library sync or a scan is running; skipping this one")
         return False
     try:
