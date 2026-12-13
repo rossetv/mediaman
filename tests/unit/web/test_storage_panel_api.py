@@ -18,6 +18,7 @@ from mediaman.core.audit import log_audit
 from mediaman.core.deleted_media import record_deleted_media
 from mediaman.core.time import now_utc
 from mediaman.services.eviction.config import read_eviction_config
+from mediaman.services.eviction.disks import disk_name, library_disks
 from mediaman.services.eviction.line import GB
 from mediaman.web.routes.dashboard import _data, _lists
 from mediaman.web.routes.dashboard import router as dashboard_router
@@ -92,7 +93,12 @@ def world(conn, tmp_path, monkeypatch):
         ),
     )
     return SimpleNamespace(
-        readings=readings, root=tmp_path, movies=str(tmp_path / "movies"), tv=str(tmp_path / "tv")
+        readings=readings,
+        root=tmp_path,
+        movies=str(tmp_path / "movies"),
+        tv=str(tmp_path / "tv"),
+        # What a person is shown for the disk holding *folder*, read as the panel reads it.
+        name=lambda folder: disk_name(folder, library_disks(conn)),
     )
 
 
@@ -179,7 +185,7 @@ class TestAvailable:
 
         [disk] = get("/api/dashboard/stats")["storage"]["disks"]
 
-        assert disk["path"] == str(world.root)
+        assert disk["path"] == world.name(world.movies)
         assert disk["key"] == min(world.movies, world.tv)
 
     def test_it_is_the_free_space_above_each_disks_keep_free_plus_what_is_reclaimable(
@@ -192,8 +198,11 @@ class TestAvailable:
         storage = get("/api/dashboard/stats")["storage"]
 
         movies, tv = storage["disks"]
-        assert (movies["path"], movies["above_keep_free_bytes"]) == (world.movies, 5 * GB)
-        assert (tv["path"], tv["above_keep_free_bytes"]) == (world.tv, 0)
+        assert (movies["path"], movies["above_keep_free_bytes"]) == (
+            world.name(world.movies),
+            5 * GB,
+        )
+        assert (tv["path"], tv["above_keep_free_bytes"]) == (world.name(world.tv), 0)
         assert movies["reclaimable_bytes"] == 42 * GB
         assert tv["reclaimable_bytes"] == 50 * GB
         assert storage["available_bytes"] == 5 * GB + 92 * GB
@@ -274,11 +283,11 @@ class TestAvailable:
 
         body = get("/api/dashboard/stats")
 
-        tv = next(d for d in body["storage"]["disks"] if d["path"] == world.tv)
+        tv = next(d for d in body["storage"]["disks"] if d["path"] == world.name(world.tv))
         assert (tv["state"], tv["readable"], tv["reclaimable_bytes"]) == ("untrusted", False, 0)
         assert body["storage"]["available_bytes"] == 5 * GB + 10 * GB
         assert body["storage"]["level"] == "bad"
-        assert body["foot"] == {"state": "stopped", "disk": world.tv, "name": world.tv}
+        assert body["foot"] == {"state": "stopped", "disk": world.tv, "name": world.name(world.tv)}
         assert [n["kind"] for n in body["notices"]] == ["untrusted"]
 
     def test_with_no_library_folder_set_the_media_folder_is_read_and_all_of_its_free_space_is_available(
@@ -376,7 +385,7 @@ class TestNotices:
         assert limit["allow_bytes"] == 250 * GB
         # What is held does not count as available.
         assert body["storage"]["available_bytes"] == 5 * GB + 10 * GB
-        assert body["foot"] == {"state": "limit", "disk": world.tv, "name": world.tv}
+        assert body["foot"] == {"state": "limit", "disk": world.tv, "name": world.name(world.tv)}
 
     def test_a_limit_that_was_reached_with_no_download_held_still_offers_to_allow_more(
         self, get, conn, world
@@ -470,7 +479,7 @@ class TestNotices:
         assert get("/api/dashboard/stats")["foot"] == {
             "state": "waiting",
             "disk": world.movies,
-            "name": world.movies,
+            "name": world.name(world.movies),
         }
         _mode(conn, "trial")
         assert get("/api/dashboard/stats")["foot"] == {"state": "trial", "disk": None}
@@ -492,7 +501,7 @@ class TestNotices:
 
         assert (last["title"], last["keep_free_disk"], last["for_title"]) == (
             "Windward",
-            world.movies,
+            world.name(world.movies),
             None,
         )
         assert last["size_bytes"] == 20 * GB
@@ -636,7 +645,7 @@ class TestReclaimable:
 
         disks = get("/api/dashboard/reclaimable")["disks"]
 
-        assert [d["path"] for d in disks] == [world.tv, world.movies]
+        assert [d["path"] for d in disks] == [world.name(world.tv), world.name(world.movies)]
         assert disks[0]["state"] == "making_room"
 
 
@@ -782,9 +791,9 @@ class TestEvicted:
         assert [
             (g["day"], g["for_title"], g["keep_free_disk"], g["count"]) for g in body["groups"]
         ] == [
-            ("2026-12-12", None, world.movies, 1),
+            ("2026-12-12", None, world.name(world.movies), 1),
             ("2026-12-11", "Quiet Engines", None, 2),
-            ("2026-12-05", None, world.movies, 1),
+            ("2026-12-05", None, world.name(world.movies), 1),
         ]
         assert [i["title"] for i in body["groups"][1]["items"]] == ["Lantern", "Sundial"]
         assert body["groups"][1]["size_bytes"] == 23 * GB

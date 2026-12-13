@@ -127,17 +127,46 @@ def test_an_empty_folder_beside_filled_ones_on_its_own_device_stays_trusted_and_
     (disk,) = library_disks(conn)
 
     assert disk.trusted and disk.folders == (anime, tv)
-    assert disk.name == os.path.dirname(tv)
 
 
-def test_a_disk_is_named_by_its_key_in_the_list_and_by_its_key_once_gone(conn, folders):
+def _holds(conn, lib, media_type):
+    insert_media_item(conn, id=f"{lib}-{media_type}", media_type=media_type, plex_library_id=lib)
+
+
+def test_a_disk_is_named_by_what_its_libraries_hold_and_by_its_key_once_gone(
+    conn, folders, devices
+):
+    movies = folders("movies", 2000, 100)
     tv = folders("tv", 4000, 900)
     anime = folders("anime", 4000, 900)
-    _libraries(conn, ["1", "2"], {"1": tv, "2": anime})
+    devices.update({movies: 1, tv: 2, anime: 2})
+    _libraries(conn, ["1", "2", "3"], {"1": movies, "2": tv, "3": anime})
+    _holds(conn, "1", "movie")
+    _holds(conn, "2", "tv_season")
+    _holds(conn, "3", "anime_season")
     disks = library_disks(conn)
 
-    assert disk_name(anime, disks) == os.path.dirname(tv)
+    assert sorted(d.name for d in disks) == ["Films", "TV & Anime"]
+    assert disk_name(anime, disks) == "TV & Anime"
     assert disk_name("/old/disk", disks) == "/old/disk"
+
+
+def test_two_disks_holding_the_same_kind_are_told_apart_by_their_folders(conn, folders, devices):
+    one = folders("films-a", 2000, 100)
+    two = folders("films-b", 3000, 200)
+    devices.update({one: 1, two: 2})
+    _libraries(conn, ["1", "2"], {"1": one, "2": two})
+    _holds(conn, "1", "movie")
+    _holds(conn, "2", "movie")
+
+    assert sorted(d.name for d in library_disks(conn)) == ["Films (films-a)", "Films (films-b)"]
+
+
+def test_a_disk_whose_libraries_hold_nothing_yet_is_named_by_its_folder(conn, folders):
+    anime = folders("anime", 4000, 900)
+    _libraries(conn, ["1"], {"1": anime})
+
+    assert [d.name for d in library_disks(conn)] == ["anime"]
 
 
 def test_a_path_under_a_library_folder_is_on_that_folders_disk(conn, folders):
@@ -341,7 +370,6 @@ def test_an_empty_folder_on_a_disk_that_holds_files_stays_trusted_beside_another
     shared = disks[anime]
     assert shared.trusted and shared.folders == (anime, tv)
     assert shared.disk_key == anime
-    assert shared.name == str(tmp_path)
 
 
 def test_an_empty_mount_with_titles_still_recorded_is_untrusted_though_a_populated_library_shares_its_device(
