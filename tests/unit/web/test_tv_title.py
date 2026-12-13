@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.node_batch import run_node
-from tests.unit.web._css import px, rgb, rules, style
+from tests.unit.web._css import px, rgb, rules, style, text
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
 
@@ -275,6 +275,22 @@ def test_a_page_moved_up_under_the_top_bar_is_veiled_there_and_its_head_dimmed()
         for media in (None, reduced):
             rise = style(head, "tv-title.css", media)["animation"]
             assert not re.search(r"\b(both|forwards)\b", rise), (head, media, rise)
+
+
+def test_words_that_change_in_place_never_fade_so_a_line_shows_on_every_frame() -> None:
+    assert "tvt-say" in style(".tvt-note.is-new", "tv-title.css")["animation"]
+    frames = re.findall(r"@(?:-webkit-)?keyframes tvt-say \{(.*)\}", text("tv-title.css"))
+    assert frames
+    for body in frames:
+        assert "opacity" not in body, body
+
+
+def test_with_motion_reduced_a_dialog_is_whole_from_its_first_frame() -> None:
+    reduced = "(prefers-reduced-motion: reduce)"
+    assert style(".tvx-dim.is-in", "tv-app.css", reduced)["opacity"] == "1"
+    # Leaving, it still fades.
+    assert style(".tvx-dim.is-out", "tv-app.css")["opacity"] == "0"
+    assert "opacity" not in style(".tvx-dim.is-out", "tv-app.css", reduced)
 
 
 def test_the_kicker_is_gone_as_the_page_moves_up_before_it_reaches_the_top_bar() -> None:
@@ -734,6 +750,62 @@ const scenarios = {
     out.errors = t.errors;
     return out;
   },
+  // Seasons on their way back that the library holds again: the server lists them no more as
+  // evicted, only as the show's seasons. `how`: one season, two, or one of two from a show that
+  // had nothing in the library, opened by its TMDB address.
+  async showBack(how) {
+    const ep = (n, more) => ({ number: n, title: 'Episode ' + n, minutes: 45, thumb_url: null, key: 'e2' + n, state: 'none', watched: false, ...more });
+    const held = (on, gone, ref = 'show-5') => ({
+      ok: true, ref, kind: 'show', in_library: true, library_ref: ref, title: 'Long Coast', season_count: 3, cast: [],
+      play: { label: 'Play S1 E1', href: '/watch/play/e1?from=x' },
+      seasons: on.map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: 's' + n, selected: n === on[0], in_library: true, status: 'held', askable: false })),
+      more_seasons: [1, 2, 3].filter((n) => !on.includes(n)).map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true })),
+      episodes: [{ number: 1, title: 'Episode 1', minutes: 45, thumb_url: null, key: 'e1', state: 'none', watched: false }],
+      evicted_seasons: Object.keys(gone).map((n) => ({ season: Number(n), step: gone[n], pct: gone[n] === 'downloading' ? 40 : null })),
+      seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 55, title: 'Long Coast' } },
+      download_again: false,
+    });
+    const listed = (gone, more) => ({
+      ...held([], gone, 'tmdb-tv-55'), in_library: false, library_ref: null, play: null, seasons: [], episodes: [],
+      more_seasons: [1, 2].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: null, in_library: false, status: null })),
+      download: { state: null, tmdb_id: 55 }, download_again: true, ...more,
+    });
+    const season = { ok: true, episodes: [ep(1), ep(2), ep(3, { state: 'in_progress', minutes_left: 13, progress_pct: 70, kept_place: 1920 }), ep(4)] };
+    let t;
+    if (how === 'oneOfTwo') {
+      t = await titled('tmdb-tv-55', listed({ 1: 'queued', 2: 'evicted' }));
+      t.answers['app/title/tmdb-tv-55'] = listed({ 2: 'evicted' }, { library_ref: 'show-9' });
+      // Its one season is the one the answer gives the episodes of.
+      t.answers['app/title/show-9'] = { ...held([1], { 2: 'evicted' }, 'show-9'), episodes: season.episodes };
+    } else {
+      const two = how === 'two';
+      t = await titled('show-5', held(two ? [1] : [1, 3], two ? { 2: 'queued', 3: 'queued' } : { 2: 'queued' }));
+      t.answers['app/title/show-5'] = held(two ? [1] : [1, 3], two ? { 2: 'downloading', 3: 'queued' } : { 2: 'downloading' });
+      await t.step(AGAIN_MS + 50);
+      t.answers['app/title/show-5'] = held([1, 2, 3], {});
+      t.answers['app/title/show-5/season/2'] = season;
+    }
+    await t.step(AGAIN_MS + 50);
+    await t.step(400);
+    const top = t.appDoc.querySelectorAll('.tv-scr').filter((n) => !/is-out/.test(n.className)).pop();
+    const out = {
+      ...t.look(), tabs: t.tabs(),
+      on: top.querySelectorAll('.tvt-tab.is-on').map((b) => b.textContent),
+      heading: top.querySelector('.is-eps .tvt-h').textContent,
+      episodes: top.querySelectorAll('.is-eps .tvt-card').map((c) => c.textContent),
+    };
+    const titleReads = () => ['show-5', 'show-9', 'tmdb-tv-55'].reduce((n, ref) => n + t.paths('app/title/' + ref).length, 0);
+    const reads = titleReads();
+    await t.step(3 * AGAIN_MS);
+    out.readsAfter = titleReads() - reads;
+    t.answers.play = { ok: true, id: 1 };
+    const kept = top.querySelectorAll('.is-eps .tvt-card').filter((c) => c.textContent.indexOf('E3 · 13 min left') >= 0)[0];
+    if (kept) kept.click();
+    await t.step(20);
+    out.plays = t.bodies('play');
+    out.errors = t.errors;
+    return out;
+  },
   // Without the TMDB id a request needs there is nothing Download again could ask for.
   async showNoId() {
     const data = show(['evicted', 'evicted']);
@@ -854,6 +926,34 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
     assert ready["kick"] == "Show · 1 season evicted" and ready["toast"] == ""
     assert ready["note"] == "Season 2 is ready. Season 3 is still evicted."
     assert out["errors"] == []
+
+
+@pytest.mark.parametrize(
+    ("how", "note", "season", "tabs"),
+    [
+        ("one", "Season 2 is ready.", "Season 2", ["Season 1", "Season 2", "Season 3"]),
+        ("two", "Seasons 2 and 3 are ready.", "Season 2", ["Season 1", "Season 2", "Season 3"]),
+        (
+            "oneOfTwo",
+            "Season 1 is ready. Season 2 is still evicted.",
+            "Season 1",
+            ["Season 1", "Season 2 · Evicted"],
+        ),
+    ],
+)
+def test_seasons_back_in_the_library_are_said_ready_and_open_on_the_first_with_its_place(
+    evicted, how: str, note: str, season: str, tabs: list[str]
+) -> None:
+    out = evicted("showBack", how)
+    assert out["note"] == note and out["tabs"] == tabs
+    # The season back is chosen and focused, its episodes under it.
+    assert out["focused"] == season and out["on"] == [season]
+    assert out["heading"].startswith(season)
+    # Where the person left an episode of it is offered, and played from there.
+    assert any("E3 · 13 min left" in e for e in out["episodes"])
+    assert [p["position_s"] for p in out["plays"]] == [1920]
+    # Back, it is read again no more, unless a season is still on its way.
+    assert out["readsAfter"] == 0 and out["errors"] == []
 
 
 def test_evicted_seasons_with_nothing_to_ask_for_draw_no_download_again(evicted) -> None:

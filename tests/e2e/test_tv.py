@@ -23,6 +23,8 @@ import pytest
 import requests
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.e2e.conftest import VIEWPORT, Server, Tv
+from tests.e2e.watch.app import running
 
 pytestmark = pytest.mark.e2e
 
@@ -178,6 +180,94 @@ def test_search_types_with_the_onscreen_keyboard_and_finds_the_library(tv):
     titles = tv.page.locator(found).all_inner_texts()
     assert titles and all(re.fullmatch(r"Show \d+", t) for t in titles), titles
     assert tv.failed == []
+
+
+# ── a season evicted for room, downloaded again, back in the library ──
+
+
+@pytest.fixture(scope="module")
+def watch_app(tmp_path_factory):
+    """The stand-in app with the made-up library, where The Long Coast's Season 2 was evicted
+    and amy had watched 32 minutes of its third episode."""
+    with running(tmp_path_factory.mktemp("watch")) as app:
+        yield app
+
+
+@pytest.fixture
+def evicted_tv(browser, watch_app):
+    """A TV amy paired and is chosen on, against the made-up library, not yet opened."""
+    watch_app.state("usual")
+    server = Server(
+        watch_app.url, watch_app.data, {n: p["token"] for n, p in watch_app.people.items()}
+    )
+    context = browser.new_context(viewport=VIEWPORT)
+    held = Tv(server, None)
+    held.watch(context.new_page())
+    api = context.request
+    try:
+        asked = api.post(f"{server.url}/api/tv/device/code", data={}, headers={"X-TV-Token": "new"})
+        token = asked.json()["token"]
+        # Over plain http its session cookie has no host prefix.
+        paired = watch_app.post("/api/tvs/pair", {"code": asked.json()["code"]}, who="amy")
+        assert paired[0] == 200, paired
+        me = api.get(f"{server.url}/api/tv/device/me", headers={"X-TV-Token": token}).json()
+        amy = next(p for p in me["people"] if p["name"] == "amy")
+        chosen = api.post(
+            f"{server.url}/api/tv/device/viewer",
+            data={"user_id": amy["id"]},
+            headers={"X-TV-Token": token},
+        )
+        assert chosen.status == 200, chosen.text()
+        held.page.add_init_script(f"localStorage.setItem('mm-tv', {json.dumps(token)})")
+        held.token = token
+        yield held
+        assert held.off_server() == [] and held.errors == []
+    finally:
+        context.close()
+
+
+def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in_it(
+    evicted_tv, watch_app
+):
+    tv = evicted_tv
+    found = tv.page.context.request.get(
+        f"{tv.server.url}/api/tv/device/app/search?q=long", headers={"X-TV-Token": tv.token}
+    ).json()
+    ref = next(r["ref"] for r in found["library"] if r["title"] == "The Long Coast")
+    _home(tv)
+    tv.page.evaluate(f"() => TV.screen.push('title', {{ ref: {ref!r}, title: 'The Long Coast' }})")
+    tv.page.wait_for_selector(".tvt-tab:text-is('Season 2 · Evicted')")
+    tv.focus_shown()
+    while tv.focused() != "Download again":
+        tv.press("ArrowRight")
+    tv.press("Enter")
+    tv.page.wait_for_selector(".tvt-pick")
+    assert tv.focused() == "Download 1 season again"
+    tv.press("Enter")
+    tv.page.wait_for_selector(".tvt-say:text-is('Queued')")
+    watch_app.download("The Long Coast", "queued", seasons=[2])
+    watch_app.download("The Long Coast", "ready", seasons=[2])
+
+    # Read again within a few seconds, it says so, and opens on the season back.
+    tv.page.wait_for_selector(".tvt-note:text-is('Season 2 is ready.')", timeout=15000)
+    tv.page.wait_for_selector(".is-eps .tvt-card:has-text('E3')")
+    tv.focus_shown()
+    assert tv.focused() == "Season 2"
+    seen = tv.page.evaluate(
+        """() => ({
+          on: [...document.querySelectorAll('.tvt-tab.is-on')].map(t => t.textContent),
+          heading: document.querySelector('.is-eps .tvt-h').textContent,
+          lit: document.querySelectorAll('.is-f').length,
+          kept: [...document.querySelectorAll('.is-eps .tvt-card')]
+            .filter(c => c.querySelector('.tvt-bar')).map(c => c.textContent),
+        })"""
+    )
+    assert seen["on"] == ["Season 2"] and seen["heading"].startswith("Season 2")
+    assert seen["lit"] == 1
+    # Where amy left it, 32 minutes into a 45-minute episode, is offered there.
+    assert len(seen["kept"]) == 1 and "E3 · 13 min left" in seen["kept"][0]
+    # The stand-in Plex has no episode pictures; nothing else may fail.
+    assert [url for _, url in tv.failed if "/api/tv/device/img/" not in url] == []
 
 
 # ── mediaman killed while a TV plays, and started again ──
