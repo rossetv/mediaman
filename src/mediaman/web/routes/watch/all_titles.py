@@ -34,6 +34,7 @@ from mediaman.web.repository.library_query import (
     shape_display_rows,
     title_ref,
 )
+from mediaman.web.repository.watch_progress import later, set_aside_film_watches
 from mediaman.web.routes.watch.library_order import library_page
 
 # (value, label, admins only)
@@ -326,12 +327,18 @@ def load(
         return Library(list(held.values()), seen, None, evicted)
     rows = {display_key(r): r for r in fetch_display_rows(conn)}
     touched, freed = _line(conn)
-    return Library(_admin_titles(rows, held, touched), seen, rows, evicted, freed)
+    return Library(
+        _admin_titles(rows, held, touched, set_aside_film_watches(conn)), seen, rows, evicted, freed
+    )
 
 
 def _admin_titles(
-    rows: dict[str, sqlite3.Row], held: dict[str, lib.LibraryTitle], touched: dict[str, str]
+    rows: dict[str, sqlite3.Row],
+    held: dict[str, lib.LibraryTitle],
+    touched: dict[str, str],
+    set_aside: dict[str, str],
 ) -> list[lib.LibraryTitle]:
+    """*set_aside* is when a returned film was last watched while it was away, by its library id."""
     titles = []
     for key, row in rows.items():
         kind = cast(Any, "movies" if row["display_type"] == "movie" else row["display_type"])
@@ -346,7 +353,7 @@ def _admin_titles(
             replace(
                 own,
                 size_bytes=row["file_size_bytes"] or 0,
-                watched_at=row["last_watched_at"],
+                watched_at=later(row["last_watched_at"], set_aside.get(row["id"])),
                 kept=bool(row["is_kept"]),
                 untouched_at=touched.get(key),
             )
@@ -719,7 +726,7 @@ def unheld(
     )
     # Neither what was seen nor its place in the line is on such a card.
     rows = {display_key(r): r for r in fetch_display_rows(conn, q=term)}
-    library = Library(_admin_titles(rows, held, {}), set(), rows)
+    library = Library(_admin_titles(rows, held, {}, set_aside_film_watches(conn)), set(), rows)
     search = TitleSearch(conn, term)
     page = [t for t in library.titles if t.key not in held and search.distance(t.title) is not None]
     return _cards(conn, library, page, lambda _refs: {}, DEFAULT_SORT, "", now_utc())

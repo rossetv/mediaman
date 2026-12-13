@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from mediaman.core.format import ensure_tz
+from mediaman.core.time import parse_iso_utc
 from mediaman.db import write_transaction
 from mediaman.services.openai.recommendations.plays import record_play
 
@@ -400,22 +401,56 @@ def kept_place_by_tmdb_id(conn: sqlite3.Connection, username: str, tmdb_id: int)
     return None if row is None else float(row["position_s"])
 
 
-def set_aside_last_watch(
-    conn: sqlite3.Connection, tmdb_id: int
-) -> tuple[str, str, float | None] | None:
-    """When anybody last watched the film with TMDB id *tmdb_id* while it was away, who, and how
-    far they were (None where they had finished it), for a film back in the library whose
-    progress the scan has not given back yet; None where nobody had begun it."""
-    row = conn.execute(
-        "SELECT updated_at, username, position_s, watched FROM pruned_progress"
-        " WHERE tmdb_id = ? AND episode_path IS NULL AND season_number IS NULL"
-        " AND (position_s > 0 OR watched = 1) ORDER BY updated_at DESC LIMIT 1",
-        (tmdb_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    place = None if row["watched"] or row["position_s"] <= MIN_RESUME_SECONDS else row["position_s"]
-    return row["updated_at"], row["username"], None if place is None else float(place)
+SetAsideWatch = tuple[str, str, "float | None"]
+
+
+def set_aside_last_watches(
+    conn: sqlite3.Connection, tmdb_id: int | None = None
+) -> dict[int, SetAsideWatch]:
+    """When anybody last watched each film while it was away, by TMDB id (of *tmdb_id* alone,
+    if given): the time, who, and how far they were (None where they had finished it). It is
+    of a film back in the library whose progress the scan has not given back yet; a film
+    nobody had begun is not in it."""
+    rows = conn.execute(
+        "SELECT tmdb_id, updated_at, username, position_s, watched FROM pruned_progress"
+        " WHERE tmdb_id IS NOT NULL AND (? IS NULL OR tmdb_id = ?)"
+        " AND episode_path IS NULL AND season_number IS NULL"
+        " AND (position_s > 0 OR watched = 1) ORDER BY updated_at DESC",
+        (tmdb_id, tmdb_id),
+    )
+    out: dict[int, SetAsideWatch] = {}
+    for row in rows:
+        if row["tmdb_id"] not in out:
+            far = (
+                row["position_s"]
+                if not row["watched"] and row["position_s"] > MIN_RESUME_SECONDS
+                else None
+            )
+            out[row["tmdb_id"]] = (row["updated_at"], row["username"], far)
+    return out
+
+
+def set_aside_last_watch(conn: sqlite3.Connection, tmdb_id: int) -> SetAsideWatch | None:
+    """The last watch set aside for the film with TMDB id *tmdb_id*, or None."""
+    return set_aside_last_watches(conn, tmdb_id).get(tmdb_id)
+
+
+def set_aside_film_watches(conn: sqlite3.Connection) -> dict[str, str]:
+    """When each library film was last watched while it was away, by library id, in one read for
+    every film: the same watch as set_aside_last_watch says."""
+    aside = set_aside_last_watches(conn)
+    films = conn.execute(
+        "SELECT id, tmdb_id FROM media_items WHERE media_type = 'movie' AND tmdb_id IS NOT NULL"
+    )
+    return {row["id"]: aside[row["tmdb_id"]][0] for row in films if row["tmdb_id"] in aside}
+
+
+def later(a: str | None, b: str | None) -> str | None:
+    """The later of two ISO times, either of which may be missing."""
+    if not a or not b:
+        return a or b
+    pa, pb = parse_iso_utc(a), parse_iso_utc(b)
+    return a if pa is None or pb is None or pa >= pb else b
 
 
 def kept_show_places(

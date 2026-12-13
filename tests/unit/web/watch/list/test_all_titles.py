@@ -563,3 +563,47 @@ def test_a_season_of_a_show_the_library_still_holds_comes_back_by_the_show_s_tmd
     assert card["ref"] == "show-500"
     assert card["evicted"]["request"]["body"]["tmdb_id"] == 9
     assert card["evicted"]["request"]["body"]["search_seasons"] == [3]
+
+
+def _set_aside_watch(conn, who, days, *, tmdb_id, position_s=2460):
+    conn.commit()
+    insert_admin_user(conn, username=who, role="viewer")
+    conn.execute(
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s, duration_s,"
+        " watched, updated_at, file_path, pruned_at, tmdb_id) VALUES"
+        " (?, 'old', 'old-1', ?, 6720, 0, ?, '/f', '2026-12-11T03:00:00+00:00', ?)",
+        (who, position_s, (NOW - timedelta(days=days)).isoformat(), tmdb_id),
+    )
+    conn.commit()
+
+
+def test_a_returned_film_counts_the_watch_set_aside_while_it_was_away(titled, cards, conn):
+    conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '102'")
+    _set_aside_watch(conn, "bob", 21, tmdb_id=77)
+
+    said = {c["title"]: c["subtitle"] for c in cards("type=movies&sort=stalest")}
+    facts = {c["title"]: c["admin"]["facts"] for c in cards("type=movies")}
+
+    assert said["Brightwater"] == "Watched 21 days ago"
+    assert facts["Brightwater"].endswith("Watched 21 days ago by anyone · Kept forever")
+    assert "Never watched" not in facts["Brightwater"]
+
+
+def test_a_real_watch_after_the_set_aside_one_is_the_last_of_a_returned_film(titled, cards, conn):
+    conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '101'")
+    _set_aside_watch(conn, "bob", 21, tmdb_id=77)
+
+    said = {c["title"]: c["subtitle"] for c in cards("type=movies&sort=seen")}
+
+    assert said["The Amber Garden"] == "Watched 3 days ago"
+
+
+def test_a_place_set_aside_for_another_film_does_not_touch_a_film_never_watched(
+    titled, cards, conn
+):
+    conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '102'")
+    _set_aside_watch(conn, "bob", 21, tmdb_id=78)
+
+    said = {c["title"]: c["subtitle"] for c in cards("type=movies&sort=stalest")}
+
+    assert said["Brightwater"] == "Never watched"
