@@ -254,21 +254,134 @@ def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
         page.context.close()
 
 
+def _rolls(seen: list[list[float]]) -> None:
+    """One set of words goes as another comes: always enough on show, never both plainly legible."""
+    assert all(a + b >= 0.6 for a, b in seen), min(seen, key=sum)
+    assert all(min(a, b) <= 0.5 for a, b in seen), max(seen, key=min)
+
+
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_storage_a_drill_down_never_blanks_the_stays_and_reclaimable_figures(
+@pytest.mark.parametrize("way", ["in", "back"])
+def test_storage_the_big_figure_rolls_over_without_a_blink_as_a_kind_opens_and_closes(
+    browser: Any, watch_state: WatchApp, viewport: str, way: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        both = """() => [...document.querySelectorAll('.space-fig__one')]
+          .map(n => parseFloat(getComputedStyle(n).opacity))"""
+        drill = ".space-cat[data-k='movie']"
+        back = ".space-layer:not(.is-off) .space-back"
+        if way == "back":
+            page.click(drill)
+            page.wait_for_selector(back)
+            capture.settle(page)
+        seen = _along(page, lambda: page.click(back if way == "back" else drill), both, to_ms=400)
+        _rolls(seen)
+        assert max(seen[-1]) == 1 and min(seen[-1]) == 0
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_drill_down_rolls_the_stays_and_reclaimable_figures_without_a_blink(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page = _open(browser, watch_state, viewport)
     try:
         _panel(page)
+        # The old figure and the new one of each, as they stand at each moment.
         shown = """() => ['stays', 'room'].map(part => {
           const v = document.querySelector(`.space-stat[data-part="${part}"] .space-count`);
-          return Math.max(...[...v.querySelectorAll('span')].map(n => parseFloat(getComputedStyle(n).opacity)),
-            v.querySelector('span') ? 0 : 1);
+          const of = c => Math.max(0, ...[...v.querySelectorAll(c)].map(n => parseFloat(getComputedStyle(n).opacity)));
+          return [of('.space-ghost'), v.querySelector('.space-in') ? of('.space-in') : 1];
         })"""
         seen = _along(page, lambda: page.click(".space-cat[data-k='movie']"), shown, to_ms=400)
-        assert seen[0] == [1, 1]
-        assert all(min(o) > 0 for o in seen[:3]), seen[:3]
+        assert any(o[0][0] > 0 for o in seen)
+        for part in (0, 1):
+            _rolls([o[part] for o in seen if o[part][0] > 0])
+    finally:
+        page.context.close()
+
+
+def test_storage_keep_goes_from_its_dim_straight_into_the_collapse(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    try:
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        page.evaluate(
+            """() => { window.__rec = []; let n = 0;
+              const tick = () => {
+                const b = document.querySelector('[data-space-keep="1000"]');
+                window.__rec.push(b ? parseFloat(getComputedStyle(b.closest('.space-item')).opacity) : 0);
+                if (++n < 60) requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick); }"""
+        )
+        page.click("#watch-keep-menu [data-days='7']")
+        page.wait_for_timeout(1200)
+        rec = page.evaluate("() => window.__rec")
+        seen = rec[next(i for i, o in enumerate(rec) if o < 1) :]
+        assert all(b <= a + 1e-6 for a, b in itertools.pairwise(seen)), seen
+        assert seen[-1] < 0.1
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_escape_closes_the_keep_menu_first_and_the_panel_on_the_second(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#watch-keep-menu:not(.is-open)", state="attached")
+        assert page.is_visible(PANEL)
+        assert page.evaluate("() => document.activeElement.matches('[data-space-keep]')")
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".space:not(.is-open)", state="attached")
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
+    browser: Any, watch_state: WatchApp, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "1280", reduced)
+    try:
+        _panel(page)
+        tabs = "[...document.querySelectorAll('.space-pane')].map(p => parseFloat(getComputedStyle(p).opacity))"
+        figs = "[...document.querySelectorAll('.space-fig__one')].map(n => parseFloat(getComputedStyle(n).opacity))"
+        film = f"""() => {{ window.__rec = []; let n = 0;
+          const tick = () => {{ window.__rec.push([{tabs}, {figs}]); if (++n < 24) requestAnimationFrame(tick); }};
+          requestAnimationFrame(tick); }}"""
+        page.evaluate(film)
+        page.click("#space-tab-reclaimable")
+        page.wait_for_timeout(500)
+        rec = page.evaluate("() => window.__rec")
+        gone = [i for i, (t, _) in enumerate(rec) if max(t) < 0.99]
+        if reduced:
+            assert gone == [], gone
+        else:
+            assert gone
+        page.click("#space-tab-storage")
+        capture.settle(page)
+        page.evaluate(film)
+        page.click(".space-cat[data-k='movie']")
+        page.wait_for_timeout(500)
+        rec = page.evaluate("() => window.__rec")
+        if reduced:
+            flips = [f for _, f in rec if 0 < f[0] < 1 or 0 < f[1] < 1]
+            assert flips == [], flips
     finally:
         page.context.close()
 
@@ -318,13 +431,14 @@ def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
         page.context.close()
 
 
-def test_storage_a_toast_leaves_what_it_would_cover_in_view_on_a_phone(
+def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _open(browser, watch_state, "390")
     try:
         _panel(page)
         _tab(page, "reclaimable")
+        pane = "document.querySelector('#space-reclaimable')"
         page.click("[data-space-keep]")
         page.wait_for_selector("#watch-keep-menu.is-open")
         page.click("#watch-keep-menu [data-days='7']")
@@ -332,11 +446,18 @@ def test_storage_a_toast_leaves_what_it_would_cover_in_view_on_a_phone(
         capture.settle(page)
         page.wait_for_timeout(400)
         top = page.evaluate("() => document.querySelector('.ui-toast').getBoundingClientRect().top")
-        more = page.evaluate(
-            "() => document.querySelector('[data-line=\"/media/movies\"] + .space-more-line')"
-            ".getBoundingClientRect().bottom"
+        assert page.evaluate(f"() => {pane}.getBoundingClientRect().bottom") <= top
+        assert page.evaluate(f"() => {pane}.scrollTop") == 0
+        page.click(".ui-toast__action")
+        page.wait_for_selector("text=Keep undone for Brass Sparrow.")
+        capture.settle(page)
+        page.wait_for_timeout(400)
+        assert page.evaluate(f"() => {pane}.scrollTop") == 0
+        under = page.evaluate(
+            f"() => document.querySelector('[data-space-keep=\"1000\"]').closest('.space-item')"
+            f".getBoundingClientRect().top - {pane}.getBoundingClientRect().top"
         )
-        assert more <= top
+        assert under >= 0
     finally:
         page.context.close()
 

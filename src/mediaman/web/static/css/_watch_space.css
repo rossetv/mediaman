@@ -213,7 +213,7 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space__panes { position: relative; flex: 1; min-height: 0; }
 .space-pane {
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--space-toast, 0px);
   display: flex;
   flex-direction: column;
   padding: 8px 20px 20px;
@@ -224,10 +224,9 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
   opacity: 0;
   pointer-events: none;
   transform: translateX(calc(var(--dir, 1) * 14px));
-  transition: opacity calc(var(--dur-fast) * .6) linear, transform var(--dur) var(--ease-out);
+  transition: opacity calc(var(--dur-fast) * .6) linear, transform var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out);
 }
-.space-pane::after { content: ""; flex: none; height: var(--space-toast, 0px); transition: height var(--dur) var(--ease-out); }
-.space-pane.is-on { opacity: 1; pointer-events: auto; transform: none; transition-property: opacity, transform; transition-duration: var(--dur-fast), var(--dur); transition-timing-function: var(--ease-out); }
+.space-pane.is-on { opacity: 1; pointer-events: auto; transform: none; transition-property: opacity, transform, bottom; transition-duration: var(--dur-fast), var(--dur), var(--dur); transition-timing-function: var(--ease-out); }
 .space__panes.is-swap .space-pane.is-on { transition-delay: calc(var(--dur-fast) * .6); }
 /* While more is below, what is at the foot fades out into the glass; at the end it does not. */
 @property --space-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
@@ -294,8 +293,11 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-body { display: flex; flex-direction: column; flex: 1; }
 .space-fig { flex: none; display: grid; min-height: 74px; margin-bottom: 6px; pointer-events: none; }
 .space-fig > * { grid-area: 1 / 1; min-width: 0; }
-.space-fig > .space-fig__one { transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
-.space-fig > .space-fig__one:not(.is-on) { opacity: 0; transform: translateY(4px); }
+/* One figure rolls up as the other rolls in: the one that goes drops out fast and the one that
+   comes rises evenly, so the two never stand legible over each other and the figure is never blank. */
+.space-fig > .space-fig__one { transition: opacity var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out); }
+.space-fig > .space-fig__one:not(.is-on) { opacity: 0; transform: translateY(8px); transition-timing-function: ease-out; }
+.space-fig > .space-fig__one:first-child:not(.is-on) { transform: translateY(-8px); }
 .space-fig__n {
   display: flex;
   flex-wrap: wrap;
@@ -773,14 +775,16 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 
 @media (prefers-reduced-motion: reduce) {
   .space__panel,
-  .space-pane { transform: none; transition: none; }
+  .space-pane,
+  .space-pane.is-on { transform: none; transition: none; }
   .space-meter__held, .space-meter__fill, .space-disk__part, .space-seg, .space-seg::before, .space-seg > .space-seg__room,
   .space-prog > i, .space-line__fill, .space-art.is-settling, .space-art > img:not(.space-art__fill), .space-item .space-mini > img,
   .space-go, .space-go > .space-go__fill, .space-stat, .space-stat > .ico, .space-cat, .space__rule-dot, .space-pane::after { transition: none; }
   .space-item.is-new, .space-group.is-new, .space-tab__count.is-pop, .space-heavy.is-in .space-heavy__slot,
   .space-notice > .ico.is-turning { animation: none; }
   /* What still changes only fades where it stands. */
-  .space-layer, .space-fig > .space-fig__one { transition: opacity var(--dur) linear; }
+  .space-layer { transition: opacity var(--dur) linear; }
+  .space-fig > .space-fig__one { transition: none; }
   .space-layer.is-off, .space-fig > .space-fig__one:not(.is-on) { transform: none; }
   .ui-toast-host .ui-toast { transform: none !important; }
 }
