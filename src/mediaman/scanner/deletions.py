@@ -26,7 +26,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
@@ -65,6 +65,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     fetch_arr_removals,
     fetch_deletion,
     fetch_due_deletions_under,
+    fetch_eviction_ids,
     fetch_media_held_outside_pass,
     fetch_old_marks,
     fetch_pending_rescans,
@@ -83,6 +84,7 @@ from mediaman.scanner.repository.scheduled_actions import (
     was_audited_since,
     was_requested_since,
 )
+from mediaman.services.activity.sources import PlexSession
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.match import build_arr_index, index_match_movie, index_match_season
 from mediaman.services.arr.removal import (
@@ -93,6 +95,7 @@ from mediaman.services.arr.removal import (
     plan_season,
 )
 from mediaman.services.arr.removal import delete as arr_delete
+from mediaman.services.eviction.playing import PlayingNow, playing_now
 from mediaman.services.infra import (
     DeletionRefused,
     SafeHTTPError,
@@ -101,6 +104,7 @@ from mediaman.services.infra import (
     path_within_delete_roots,
     remove_empty_folders,
 )
+from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.infra.storage import still_on_disk, unavailable_folder
 
 if TYPE_CHECKING:
@@ -1373,6 +1377,9 @@ class DeletionExecutor:
             holds files of, with their folders.
         unusable_arrs: The services set up that cannot be used: a title of
             theirs waits, rather than mediaman removing its files itself.
+        read_sessions: Reads what plays on Plex now; raises when Plex cannot say.
+            Without it, a Plex that is set up cannot be read, so the scheduled
+            pass deletes nothing.
     """
 
     def __init__(
@@ -1385,8 +1392,14 @@ class DeletionExecutor:
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
         unusable_arrs: Collection[str] = (),
+        read_sessions: Callable[[], Sequence[PlexSession]] | None = None,
     ) -> None:
         self._conn = conn
+        self._read_sessions = read_sessions
+        # What plays now, read once by the scheduled pass; None in a pass run for the evictor.
+        self._playing: PlayingNow | None = None
+        # The rows the evictor lined up, which the scheduled pass leaves to it.
+        self._evicting: frozenset[int] = frozenset()
         self._dry_run = dry_run
         self._cleanup_snoozes = cleanup_snoozes
         self._inactivity_days = inactivity_days
@@ -1449,9 +1462,22 @@ class DeletionExecutor:
         self._arr_dates = arr_dates
         self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
         self._turn = ArrTurn(unusable=set(self._unusable_arrs))
+        self._playing = None
+        self._evicting = frozenset()
         rows = self._recover_then_fetch_pending(now)
         if only is not None:
             rows = [row for row in rows if row.id in only]
+        elif rows:
+            # The evictor checks what plays and whether the disk needs room before it removes.
+            self._evicting = frozenset(fetch_eviction_ids(self._conn))
+            rows = [row for row in rows if row.id not in self._evicting]
+            self._playing = playing_now(self._conn, self._plex_sessions)
+            if not self._playing.readable:
+                logger.warning(
+                    "engine.delete.playing_unknown — what plays on Plex cannot be read; "
+                    "deleting nothing this pass"
+                )
+                return {"deleted": 0, "reclaimed_bytes": 0}
         if self._dry_run:
             self._preview(rows, now)
             return {"deleted": 0, "reclaimed_bytes": 0}
@@ -1464,6 +1490,19 @@ class DeletionExecutor:
             turn=self._turn,
         )
         return result
+
+    def _plex_sessions(self) -> Sequence[PlexSession]:
+        if self._read_sessions is not None:
+            return self._read_sessions()
+        if plex_is_configured(self._conn):
+            raise LookupError("no way to read what plays on Plex was given")
+        return []
+
+    def _plays(self, row: DeletionRow) -> bool:
+        playing = self._playing
+        return playing is not None and (
+            row.media_item_id in playing.media_ids or row.show_rating_key in playing.show_keys
+        )
 
     def _titles_of(self, libraries: Iterable[int]) -> list[_Title]:
         ids = repository.fetch_ids_in_libraries(self._conn, list(libraries))
@@ -1588,7 +1627,9 @@ class DeletionExecutor:
         Or while a file of it is held for a title removed from the library.
         """
         return (
-            row.library_id in self._unread_libraries
+            row.id in self._evicting
+            or self._plays(row)
+            or row.library_id in self._unread_libraries
             or self._date_unknown(row)
             or bool(self._gone_twins(row))
             or self._is_file_held(row)
@@ -1643,6 +1684,8 @@ class DeletionExecutor:
 
     def _why_it_waits(self, row: DeletionRow) -> str:
         """Say which title or library Plex does not list holds *row* back, and for how long."""
+        if self._plays(row):
+            return "it is playing now; the deletion waits until it is not"
         if self._date_unknown(row):
             return (
                 "its Radarr/Sonarr date could not be read in this scan; the deletion waits for "
