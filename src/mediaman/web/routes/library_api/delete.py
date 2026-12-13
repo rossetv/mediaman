@@ -33,7 +33,10 @@ from mediaman.services.infra import SafeHTTPError
 from mediaman.services.infra.storage.deletion import unavailable_folder
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.auth.reauth import has_recent_reauth
+from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
     _confirm_delete_intent,
@@ -68,6 +71,9 @@ _DELETE_LIMITER = RateLimiter(
     max_per_day=300,
     key="actor",
 )
+
+# Deletes one session may make in a day without the password entered again lately.
+_DELETES_WITHOUT_PASSWORD = RateLimiter(max_attempts=3, window_seconds=86_400, key="actor")
 
 # The most seasons of one show a single request may delete.
 _MAX_SEASONS = 200
@@ -552,6 +558,14 @@ def _finalise_delete(
     logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username))
 
 
+def _needs_password(conn: sqlite3.Connection, session_token: str | None, username: str) -> bool:
+    """True once this session has made its deletes for the day without a recent password."""
+    if has_recent_reauth(conn, session_token, username):
+        return False
+    key = hash_token(session_token) if session_token else username
+    return not _DELETES_WITHOUT_PASSWORD.check(key)
+
+
 def _snapshots(
     conn: sqlite3.Connection, media_id: str, seasons: list[str]
 ) -> list[tuple[str, MediaDeleteSnapshot]] | JSONResponse:
@@ -616,6 +630,7 @@ def api_media_delete(
     request: Request,
     body: _DeleteBody | None = None,
     username: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
     """Delete a media item via Radarr/Sonarr; with ``seasons``, other seasons of its show too.
 
@@ -639,6 +654,14 @@ def api_media_delete(
     """
     body = body or _DeleteBody()
     conn = get_db()
+    if _needs_password(conn, session_token, username):
+        logger.info("media.delete_needs_password user=%s", _sanitise_log_field(username))
+        return respond_err(
+            "reauth_required",
+            status=403,
+            message="Enter your password again to go on deleting.",
+            reauth_required=True,
+        )
     if not _DELETE_LIMITER.check(username):
         logger.warning("media.delete_throttled user=%s", _sanitise_log_field(username))
         return respond_err(

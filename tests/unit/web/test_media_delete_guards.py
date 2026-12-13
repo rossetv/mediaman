@@ -1,13 +1,16 @@
 """Tests for what POST /api/media/{id}/delete asks before it deletes: a yes for a title playing
-now, and a whole show taken in one request."""
+now, the password again after a few deletes, and a whole show taken in one request."""
 
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 from mediaman.services.eviction.playing import PlayingNow
+from mediaman.web.auth.session_store import create_session
+from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.library_api import _DELETE_LIMITER
 from mediaman.web.routes.library_api import delete as delete_route
 from tests.unit.web.test_library_mutations import (
@@ -206,3 +209,46 @@ class TestWholeShow:
         assert resp.status_code == 409
         assert sorted(resp.json()["deleted"]) == ["s1", "s2"]
         assert _row_exists(conn, "s3")
+
+
+class TestPasswordAgain:
+    def test_the_fourth_delete_of_a_session_asks_for_the_password_again(
+        self, app_factory, authed_client, conn
+    ):
+        radarr = _films(conn, 4)
+        client = authed_client(_app(app_factory, conn), conn)
+
+        with patch(RADARR, return_value=radarr):
+            answers = [client.post(f"/api/media/m{n}/delete") for n in range(1, 5)]
+
+        assert [a.status_code for a in answers[:3]] == [200, 200, 200]
+        assert answers[3].status_code == 403
+        assert answers[3].json()["reauth_required"] is True
+        assert [call.args[0] for call in radarr.delete_movie.call_args_list] == [1, 2, 3]
+        assert _row_exists(conn, "m4")
+
+    def test_a_password_entered_lately_lets_the_session_delete_on(
+        self, app_factory, authed_client, conn
+    ):
+        radarr = _films(conn, 5)
+        client = authed_client(_app(app_factory, conn), conn, with_reauth=True)
+
+        with patch(RADARR, return_value=radarr):
+            answers = [client.post(f"/api/media/m{n}/delete") for n in range(1, 6)]
+
+        assert [a.status_code for a in answers] == [200] * 5
+
+    def test_another_session_of_the_same_admin_has_its_own_count(
+        self, app_factory, authed_client, conn
+    ):
+        radarr = _films(conn, 4)
+        app = _app(app_factory, conn)
+        first = authed_client(app, conn)
+
+        with patch(RADARR, return_value=radarr):
+            for n in range(1, 4):
+                assert first.post(f"/api/media/m{n}/delete").status_code == 200
+            assert first.post("/api/media/m4/delete").status_code == 403
+            second = TestClient(app)
+            second.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "admin"))
+            assert second.post("/api/media/m4/delete").status_code == 200
