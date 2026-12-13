@@ -132,21 +132,21 @@ def _add(
         have[1] = (have[1] or 0) + mem
 
 
-def own_playing() -> frozenset[str]:
-    """Plex's rating keys of what plays on mediaman's own web player and TVs."""
+def own_playing() -> frozenset[tuple[str, str]]:
+    """Each user and Plex rating key of what plays on mediaman's own web player and TVs."""
     # Imported here: the eviction package reads this one's sources, so a top-level import
     # would be a cycle.
-    from mediaman.services.eviction.playing import own_playing_keys
+    from mediaman.services.eviction.playing import own_plays
 
-    return frozenset(own_playing_keys())
+    return frozenset(own_plays())
 
 
-def _own_titles(conn: sqlite3.Connection, keys: frozenset[str]) -> list[str]:
-    """What *keys* are called, one a title: a show by its name, not each season or episode.
-    A key no library row has is still somebody watching."""
-    names: set[str] = set()
+def _own_titles(conn: sqlite3.Connection, plays: frozenset[tuple[str, str]]) -> list[str]:
+    """One title for each person and name: a show by its name, not each season or episode, so
+    one person on two episodes is one. A key no library row has is still somebody watching."""
+    names: set[tuple[str, str]] = set()
     unknown = 0
-    for key in sorted(keys):
+    for user, key in sorted(plays):
         row = conn.execute(
             "SELECT COALESCE(show_title, title) AS name FROM media_items WHERE id = ?"
             " OR EXISTS (SELECT 1 FROM json_each(media_items.episode_keys) e"
@@ -154,10 +154,10 @@ def _own_titles(conn: sqlite3.Connection, keys: frozenset[str]) -> list[str]:
             (key, key),
         ).fetchone()
         if row is not None and row["name"]:
-            names.add(str(row["name"]))
+            names.add((user, str(row["name"])))
         else:
             unknown += 1
-    return sorted(names) + ["A title"] * unknown
+    return sorted(name for _, name in names) + ["A title"] * unknown
 
 
 def _read_plex(
@@ -223,10 +223,12 @@ class Sampler:
         read_own: Callable[[], SelfReading] = read_self,
         cores: Callable[[], int] = own_cores,
         budget: float = BUDGET,
-        playing: Callable[[], frozenset[str]] = own_playing,
+        playing: Callable[[], frozenset[tuple[str, str]]] = own_playing,
     ) -> None:
         self._playing = playing
-        self._titled: tuple[frozenset[str], list[str]] | None = None  # the keys, and their names
+        self._titled: tuple[frozenset[tuple[str, str]], list[str]] | None = (
+            None  # the plays, and names
+        )
         self._lock = threading.Lock()  # held while a reading is taken
         self._state = threading.Lock()  # held only to hand over a reading
         self._read_own = read_own
@@ -410,7 +412,7 @@ class Sampler:
         listed = {s.rating_key for s in sessions}
         playing = frozenset(self._playing())
         # Plex lists some of these itself: they are not shown, or watched, twice.
-        unlisted = playing - listed
+        unlisted = frozenset(p for p in playing if p[1] not in listed)
         if self._titled is None or self._titled[0] != unlisted:
             self._titled = (unlisted, _own_titles(conn, unlisted))
         own_titles = self._titled[1]
