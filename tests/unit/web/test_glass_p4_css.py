@@ -109,16 +109,27 @@ def test_the_shade_under_the_heading_is_dark_where_the_sheet_s_own_grey_is_glass
 def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_below() -> None:
     # Dark to its last row, the hero would meet the body's glass at a hard edge over a light page.
     for piece in (
-        ".ttl__hero::after",
         ".ttl__hero > :is(.ttl__hero-skel, .ttl__art)",
         ".ttl__fill",
     ):
         mask = style(piece, DETAIL)
         assert mask["mask-image"] == mask["-webkit-mask-image"], piece
         assert re.match(r"linear-gradient\(0deg, transparent[ ,]", mask["mask-image"]), piece
+    # A shade that thinned at the foot as the picture fades would leave a band lighter than both:
+    # the shades stay whole, and the glass's own tone rises over them all there instead.
+    assert "mask-image" not in style(".ttl__hero::after", DETAIL)
+    glass_foot = style(".ttl", DETAIL)["--ttl-glass-foot"]
+    assert glass_foot == "linear-gradient(0deg, var(--g-opaque), transparent var(--ttl-foot))"
+    heads = 0
     for _, sels, decls in rules(DETAIL):
-        if {".ttl__head::before", ".cry-shade > i > i"} & set(sels) and "background" in decls:
+        if ".ttl__head::before" in sels and "background" in decls:
+            heads += 1
+            assert decls["background"].startswith(
+                "var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), "
+            ), sels
+        elif ".cry-shade > i > i" in sels and "background" in decls:
             assert decls["background"].startswith("linear-gradient(0deg, transparent, "), sels
+    assert heads >= 2
 
 
 def test_close_on_a_title_keeps_its_x_at_rest_lit_and_pressed_over_a_white_picture() -> None:
