@@ -277,10 +277,12 @@
 
     // All are measured before any moves, so the page is laid out once.
     var still = [];
-    list.forEach(function (x) {
+    list.forEach(function (x, i) {
       var held = g.nodes.get(x.key);
       if (!held.rect || fresh.indexOf(held) > -1) return;
       stopMoving(held);
+      // A heading over a card that only now arrives stays with it, which does not slide in.
+      if (x.leads && list[i + 1] && fresh.indexOf(g.nodes.get(list[i + 1].key)) > -1) return;
       still.push(held);
     });
     still.forEach(function (held) { held.to = held.node.getBoundingClientRect(); });
@@ -2024,6 +2026,7 @@
     function headRow(key, title, count, of) {
       return {
         key: 'head-' + key,
+        leads: true,
         make: function () {
           var head = groupHead(title, count, of);
           head.setAttribute('data-results-head', key);

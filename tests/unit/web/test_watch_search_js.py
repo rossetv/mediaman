@@ -2208,3 +2208,11 @@ def test_a_file_the_library_does_not_hold_yet_reads_almost_ready_and_only_the_ti
     assert out["arriving"] == {"words": "Almost ready", "toasts": []}
     assert out["unresolved"] == {"words": "Almost ready", "toasts": []}
     assert out["ready"] == {"words": "Ready", "toasts": ["Dockside is ready to watch."]}
+
+
+def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it() -> None:
+    assert _run("headingStaysWithItsArrivingCard") == {"measured": True, "slid": False}
+
+
+def test_the_words_of_a_card_leave_before_the_next_step_comes_in() -> None:
+    assert _run("stepWordsDoNotOverlap") == {"both": True, "apart": True}

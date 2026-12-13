@@ -891,6 +891,30 @@ const scenarios = {
     return out;
   },
 
+  // A card's words change step by the old ones leaving before the new ones come: they are never both on show.
+  async stepWordsDoNotOverlap() {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.UIFeedback = { toast: () => {}, error: () => {} };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    const found = { ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, href: null, poster_url: '/api/poster/5',
+      evicted: { seasons: null, step: 'evicted', pct: null, request } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [found] });
+    const runs = [];
+    withMotion(p);
+    Node.prototype.animate = function (frames, opts) { runs.push({ from: frames[0].opacity, delay: opts.delay || 0, duration: opts.duration }); return { playState: 'running', cancel() {} }; };
+    try {
+      p.doc.querySelector('[data-watch-again]').click();
+      await settle();
+    } finally {
+      delete Node.prototype.animate;
+    }
+    const leaving = runs.filter((r) => r.from === 1)[0];
+    const coming = runs.filter((r) => r.from === 0)[0];
+    return { both: !!leaving && !!coming, apart: !!leaving && !!coming && coming.delay >= leaving.delay + leaving.duration };
+  },
+
   // A title on its way back is asked after often for five minutes from the press, then seldom,
   // and not at all while the page is hidden; shown again, it is asked after at once.
   async evictedPaced() {
@@ -1362,6 +1386,28 @@ const scenarios = {
     };
     try {
       return { opened: await slid(true)(), typed: await slid(false)() };
+    } finally {
+      delete Node.prototype.animate;
+    }
+  },
+
+  // A heading whose card arrives with TMDB's answer stands where it is: it does not glide while the card appears in place.
+  async headingStaysWithItsArrivingCard() {
+    const p = await ready(ADMIN, '', null, undefined, { width: 390 });
+    await p.search('mara');
+    await p.answer('/api/watch/search?', { items: [{ ...LIB, title: 'Mara' }] });
+    const head = p.doc.querySelector('[data-results-head="tmdb"]');
+    let measured = 0;
+    head.getBoundingClientRect = () => (measured++ ? { top: 420, bottom: 440, left: 0, right: 200, width: 200, height: 20 } : { top: 438, bottom: 458, left: 0, right: 200, width: 200, height: 20 });
+    const slides = [];
+    withMotion(p);
+    Node.prototype.animate = function (frames) {
+      if (/translate\(/.test(frames[0].transform || '')) slides.push(this);
+      return { playState: 'running', cancel() {} };
+    };
+    try {
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM], people: [] });
+      return { measured: measured > 0, slid: slides.includes(head) };
     } finally {
       delete Node.prototype.animate;
     }

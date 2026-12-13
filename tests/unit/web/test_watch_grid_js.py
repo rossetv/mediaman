@@ -47,6 +47,15 @@ def test_a_page_given_in_parts_is_said_whole_with_its_first_part() -> None:
     ]
 
 
+def test_an_evicted_title_never_takes_the_card_of_the_held_one_nor_the_reverse() -> None:
+    assert _run("evictedIsNotTheHeldTitle") == {
+        "evictedIsNew": True,
+        "backIsNew": True,
+        "key": "evicted:evicted-1",
+        "backKey": None,
+    }
+
+
 def test_a_failed_page_holds_still_and_try_again_goes_on_from_the_first_new_card() -> None:
     out = _run("failsAndComesBack")
     assert out["failed"] == {

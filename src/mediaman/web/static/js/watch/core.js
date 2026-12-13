@@ -796,7 +796,7 @@
     return say;
   }
 
-  /* The old words fade up and out where they stood while the new ones rise in. */
+  /* The old words fade up and out where they stood, and the new ones rise in once they are gone. */
   function sayAgain(button, step, pct, now) {
     var old = button.querySelector('.watch-again__say:not(.is-ghost)');
     if (old && step === 'downloading' && button.getAttribute('data-again-step') === 'downloading') {
@@ -812,8 +812,8 @@
     old.classList.add('is-ghost');
     old.setAttribute('aria-hidden', 'true');
     button.appendChild(old);
-    fresh.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: ms, delay: ms * 0.3, easing: ease, fill: 'backwards' });
-    old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], { duration: ms * 0.8, easing: ease, fill: 'forwards' })
+    fresh.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: ms * 0.8, delay: ms * 0.5, easing: ease, fill: 'backwards' });
+    old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }], { duration: ms * 0.5, easing: ease, fill: 'forwards' })
       .onfinish = function () { old.remove(); };
   }
 
