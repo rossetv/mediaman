@@ -423,6 +423,16 @@ const scenarios = {
     return { front, next, more: p.text('.space-more-line .space-more'), mid, done, rows: p.evictedRows(), countAfter: p.text('#space-tab-evicted .space-tab__count') };
   },
 
+  // Where eviction cannot run, nothing is next to go: only a disk that can evict has a front.
+  async nextOnStuckDisks() {
+    const tagged = async (heldBy) => {
+      const p = await page((s) => { Object.assign(s.stats.storage.disks[1], { held_by: heldBy, reclaimable_bytes: 0 }); });
+      await p.open('reclaimable');
+      return { movies: p.all('[data-line="/media/movies"] .space-next').length, tv: p.all('[data-line="/media/tv"] .space-next').length };
+    };
+    return { none: await tagged(null), untrusted: await tagged('untrusted'), stopped: await tagged('stopped'), limit: await tagged('limit') };
+  },
+
   async again() {
     const p = await page();
     await p.open('evicted');
