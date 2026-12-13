@@ -481,9 +481,62 @@ def test_a_disk_that_cannot_be_read_now_loses_nothing(conn, disk):
     film = _movie(conn, disk, "film", days_untouched=900)
 
     _pass(conn)
+    _pass(conn)
 
     assert os.path.exists(film)
     assert _notice(conn, str(disk.root))["kind"] == "untrusted"
+
+
+def test_a_disk_listed_but_not_read_three_passes_running_is_told_once_and_never_resumed(conn, disk):
+    disk.readable = False
+    _movie(conn, disk, "film", days_untouched=900)
+
+    _pass(conn)
+    _pass(conn)
+    _pass(conn)
+
+    assert _audits(conn, "eviction_stopped") == [
+        (f"_disk:{disk.root}", "eviction_stopped", "untrusted")
+    ]
+    assert _audits(conn, "eviction_resumed") == []
+
+
+def test_a_disk_read_again_after_it_was_told_untrusted_says_eviction_goes_on(conn, disk):
+    disk.readable = False
+    _movie(conn, disk, "film", days_untouched=900)
+    _pass(conn)
+    _pass(conn)
+    disk.readable = True
+
+    _pass(conn)
+
+    assert _audits(conn, "eviction_resumed") == [
+        (f"_disk:{disk.root}", "eviction_resumed", "trusted")
+    ]
+    assert _notice(conn, str(disk.root)) is None
+
+
+def test_a_disk_that_misses_one_read_raises_no_alarm(conn, disk):
+    film = _movie(conn, disk, "film", days_untouched=900)
+    disk.readable = False
+    _pass(conn)
+    disk.readable = True
+
+    _pass(conn)
+
+    assert not os.path.exists(film)
+    assert _audits(conn, "eviction_stopped") == []
+    assert _audits(conn, "eviction_resumed") == []
+
+
+def test_a_disk_that_misses_its_read_before_an_eviction_raises_no_alarm(conn, disk, monkeypatch):
+    _movie(conn, disk, "film", days_untouched=900)
+    reads = iter([15 * GB, None])
+    monkeypatch.setattr(run, "_free_now", lambda folder: next(reads, 15 * GB))
+
+    _pass(conn)
+
+    assert _audits(conn, "eviction_stopped") == []
 
 
 def test_a_download_over_todays_limit_waits_until_more_is_allowed(conn, disk, monkeypatch):
