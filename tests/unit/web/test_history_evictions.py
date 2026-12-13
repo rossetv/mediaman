@@ -567,3 +567,20 @@ def test_a_place_older_than_the_last_watch_on_record_is_not_told(client, conn):
     [item] = _items(client)
 
     assert _fields(item)["Last watched by anyone"] == "1 Nov 2026"
+
+
+def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
+    audit_id = insert_audit_log(
+        conn, media_item_id="_disk:/media/tv", action="eviction_stopped", detail="no_rise"
+    )
+    conn.execute(
+        "INSERT INTO eviction_facts (audit_id, disk_key, keep_free_bytes, evicted_title)"
+        " VALUES (?, '/media/tv', 0, 'Dockside · Season 2')",
+        (audit_id,),
+    )
+    conn.commit()
+
+    (stopped,) = _items(client)
+
+    assert stopped["summary"] == "Free space did not rise after Dockside · Season 2 was evicted"
+    assert _fields(stopped)["Why"] == stopped["summary"]

@@ -401,6 +401,16 @@ class TestNotices:
         )
         assert body["storage"]["level"] == "bad"
 
+    def test_a_stopped_disk_lists_the_downloads_waiting_on_it(self, get, conn, world):
+        _notice(conn, world.tv, "stopped", "no_rise", None, "Dockside · Season 2")
+        held = json.dumps([{"title": "Brightwater · Season 2", "kind": "waiting", "need": GB}])
+        conn.execute("UPDATE eviction_notices SET held = ?", (held,))
+        conn.commit()
+
+        (stopped,) = get("/api/dashboard/stats")["notices"]
+
+        assert stopped["waiting"] == ["Brightwater · Season 2"]
+
     def test_downloads_whose_disk_cannot_be_told_are_noticed_apart_from_any_disk(
         self, get, conn, world
     ):
@@ -975,12 +985,21 @@ class TestCheckTheDiskAgain:
 
         resp = post("/api/eviction/check-again", json={"disk_key": world.tv})
 
-        assert resp.json() == {"ok": True, "disk": world.tv}
+        assert resp.json() == {"ok": True, "disk": world.tv, "rise_bytes": None}
         assert get("/api/dashboard/stats")["notices"] == []
         audit = conn.execute(
             "SELECT media_item_id, actor FROM audit_log WHERE action = 'eviction_resumed'"
         ).fetchone()
         assert audit["media_item_id"] == f"_disk:{world.tv}" and audit["actor"]
+
+    def test_it_says_how_far_free_space_has_risen_since_the_stop(self, post, conn, world):
+        _notice(conn, world.tv, "stopped", "no_rise", title="Dockside")
+        conn.execute("UPDATE eviction_notices SET free_bytes = ?", (9 * GB,))
+        conn.commit()
+
+        resp = post("/api/eviction/check-again", json={"disk_key": world.tv})
+
+        assert resp.json()["rise_bytes"] == 11 * GB
 
     def test_a_disk_that_has_not_stopped_is_refused_and_keeps_its_notice(self, post, conn, world):
         _notice(conn, world.tv, "waiting", "for:X", 10 * GB, "X")

@@ -7,6 +7,7 @@ self-care all say the same Available. Reads of the database live in
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -344,6 +345,14 @@ def _notice_dict(kind: str, **fields: Any) -> dict[str, Any]:
     return {"kind": kind, "tabs": list(_NOTICE_TABS.get(kind, ("storage",))), **fields}
 
 
+def _waiting(held: str | None) -> list[str]:
+    """The titles of the downloads a stopped disk leaves waiting."""
+    try:
+        return [str(h["title"]) for h in json.loads(held)] if held else []
+    except (ValueError, TypeError, KeyError):
+        return []
+
+
 def _disk_notices(
     conn: sqlite3.Connection, st: Storage, cfg: EvictionConfig, notices: Sequence[NoticeRow]
 ) -> list[dict[str, Any]]:
@@ -362,7 +371,11 @@ def _disk_notices(
                 )
             )
         elif state == "stopped" and n:
-            out.append(_notice_dict("stopped", disk=key, title=title, reason=n.detail))
+            out.append(
+                _notice_dict(
+                    "stopped", disk=key, title=title, reason=n.detail, waiting=_waiting(n.held)
+                )
+            )
         elif state == "limit":
             out.append(
                 _notice_dict(

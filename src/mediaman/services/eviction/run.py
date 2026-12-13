@@ -84,6 +84,12 @@ _TRIAL_WINDOW = timedelta(days=7)
 _LIBRARY_TYPES = frozenset({"movie", "show"})
 
 
+class CheckedAgain(NamedTuple):
+    """A disk eviction stopped on, let go on again."""
+
+    rise_bytes: int | None
+
+
 @dataclass
 class _Plan:
     """What one disk needs this pass: its keep-free amount and the downloads room is made for,
@@ -179,11 +185,22 @@ def allow_more_today(
     return allowed
 
 
-def check_again(conn: sqlite3.Connection, disk_key: str, *, actor: str | None = None) -> bool:
+def check_again(
+    conn: sqlite3.Connection, disk_key: str, *, actor: str | None = None
+) -> CheckedAgain | None:
     """Let eviction go on again on a disk it stopped on, so the next pass reads it afresh.
 
-    False, changing nothing, when eviction has not stopped on the disk.
+    None, changing nothing, when eviction has not stopped on the disk. The rise is how far free
+    space has risen since eviction stopped, None when that is not known or there is none.
     """
+    row = conn.execute(
+        "SELECT free_bytes FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'",
+        (disk_key,),
+    ).fetchone()
+    if row is None:
+        return None
+    now = _free_now(disk_key)
+    rise = now - row[0] if now is not None and row[0] is not None and now > row[0] else None
     with conn:
         gone = conn.execute(
             "DELETE FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'", (disk_key,)
@@ -192,7 +209,7 @@ def check_again(conn: sqlite3.Connection, disk_key: str, *, actor: str | None = 
             log_audit(
                 conn, _DISK_AUDIT_ID + disk_key, "eviction_resumed", "check_again", actor=actor
             )
-    return bool(gone)
+    return CheckedAgain(rise) if gone else None
 
 
 def _record_facts(
@@ -204,11 +221,13 @@ def _record_facts(
     keep_free: int,
     free_before: int | None = None,
     free_after: int | None = None,
+    evicted_title: str | None = None,
 ) -> None:
     conn.execute(
         "INSERT OR REPLACE INTO eviction_facts (audit_id, disk_key, need_bytes, free_before_bytes,"
-        " free_after_bytes, for_title, keep_free_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (audit_id, disk_key, need, free_before, free_after, for_title, keep_free),
+        " free_after_bytes, for_title, keep_free_bytes, evicted_title)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (audit_id, disk_key, need, free_before, free_after, for_title, keep_free, evicted_title),
     )
 
 
@@ -229,19 +248,21 @@ def _set_notice(
     for_title: str | None = None,
     reclaimable: int | None = None,
     held: str | None = None,
+    free: int | None = None,
 ) -> None:
     """Write the disk's notice, keeping when it began while it says the same. Commits."""
     if _notice(conn, disk_key) == (kind, detail):
         conn.execute(
-            "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?"
-            " WHERE disk_key = ?",
-            (need, reclaimable, held, disk_key),
+            "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?,"
+            " free_bytes = ? WHERE disk_key = ?",
+            (need, reclaimable, held, free, disk_key),
         )
     else:
         conn.execute(
             "INSERT OR REPLACE INTO eviction_notices (disk_key, kind, detail, need_bytes,"
-            " for_title, updated_at, reclaimable_bytes, held) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (disk_key, kind, detail, need, for_title, now_iso(), reclaimable, held),
+            " for_title, updated_at, reclaimable_bytes, held, free_bytes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (disk_key, kind, detail, need, for_title, now_iso(), reclaimable, held, free),
         )
     conn.commit()
 
@@ -263,13 +284,19 @@ def _audit_change(
     need: int | None = None,
     for_title: str | None = None,
     keep_free: int | None = None,
+    evicted_title: str | None = None,
 ) -> None:
     """Audit *action* when the disk's notice was not already *kind* with *detail*, with the room
-    still short and the keep-free amount when there is a *need*."""
+    still short and the keep-free amount when there is a *need*, and the title whose eviction a
+    stop followed."""
     if before != (kind, detail):
         audit_id = log_audit(conn, _DISK_AUDIT_ID + disk_key, action, audit_detail)
         if need is not None and keep_free is not None:
             _record_facts(conn, audit_id, disk_key, need, for_title, keep_free)
+        elif evicted_title is not None and keep_free is not None:
+            _record_facts(
+                conn, audit_id, disk_key, None, None, keep_free, evicted_title=evicted_title
+            )
         conn.commit()
 
 
@@ -475,11 +502,17 @@ def _named(candidate: Candidate) -> str:
     )
 
 
-def _held_json(plan: _Plan, free: int, named: str | None) -> str | None:
-    """The downloads the disk leaves waiting or held by the limit, but the one its notice names."""
+def _held_json(
+    plan: _Plan, free: int, named: str | None, *, with_landings: bool = False
+) -> str | None:
+    """The downloads the disk leaves waiting or held by the limit, but the one its notice names;
+    with *with_landings*, those room was to be made for too."""
     held = [
         {"title": landing.title, "kind": kind, "need": plan.short_for(landing, free)}
-        for kind, landings in (("waiting", plan.waiting), ("limit", plan.held))
+        for kind, landings in (
+            ("waiting", plan.landings + plan.waiting if with_landings else plan.waiting),
+            ("limit", plan.held),
+        )
         for landing in landings
         if landing.title != named
     ]
@@ -653,8 +686,27 @@ def _make_room(
                 key,
                 candidate.title,
             )
-            _set_notice(conn, key, "stopped", "no_rise", for_title=_named(candidate))
-            _audit_change(conn, key, before, "stopped", "no_rise", "eviction_stopped", "no_rise")
+            evicted = _named(candidate)
+            _set_notice(
+                conn,
+                key,
+                "stopped",
+                "no_rise",
+                for_title=evicted,
+                held=_held_json(plan, start, None, with_landings=True),
+                free=start,
+            )
+            _audit_change(
+                conn,
+                key,
+                before,
+                "stopped",
+                "no_rise",
+                "eviction_stopped",
+                "no_rise",
+                keep_free=keep_free,
+                evicted_title=evicted,
+            )
             return
         free = after
     reclaimable = room.reclaimable()

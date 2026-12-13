@@ -8,6 +8,7 @@ switched in any order on one running app.
 
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import threading
@@ -645,6 +646,9 @@ def _notice(
     need_gb: float | None = None,
     for_title: str | None = None,
     action: str | None = None,
+    held: str | None = None,
+    free: int | None = None,
+    evicted_title: str | None = None,
 ) -> None:
     """Write a disk's notice, and its History line, as the evictor does."""
     from mediaman.services.eviction import run
@@ -658,11 +662,23 @@ def _notice(
             detail,
             need=None if need_gb is None else int(need_gb * GB),
             for_title=for_title,
+            held=held,
+            free=free,
         )
         if action:
             # A disk not trusted keeps its reason in the notice; its line says only "untrusted".
             audit_detail = kind if kind == "untrusted" else detail or kind
-            run._audit_change(conn, disk, before, kind, detail, action, audit_detail)
+            run._audit_change(
+                conn,
+                disk,
+                before,
+                kind,
+                detail,
+                action,
+                audit_detail,
+                keep_free=lib.KEEP_FREE_GB * GB,
+                evicted_title=evicted_title,
+            )
 
 
 def _room_for() -> tuple[str, int, int, str]:
@@ -798,7 +814,12 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
         at=stopped_at.isoformat(),
         for_title=f"{title} · {_season_title(n)}",
         action="eviction_stopped",
+        held=json.dumps([{"title": landing, "kind": "waiting", "need": int(gb * GB)}]),
+        free=free[1],
+        evicted_title=f"{title} · {_season_title(n)}",
     )
+    # The space comes back while the notice stands, as when a recycle bin is emptied.
+    run._free_now = lambda folder: world.disks[folder][1] + size  # type: ignore[index]
     rest = _room_steps(world, 1)
 
     def checked(conn: sqlite3.Connection) -> str:

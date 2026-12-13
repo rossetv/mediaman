@@ -17,6 +17,7 @@ _TABLES = {
         "updated_at",
         "reclaimable_bytes",
         "held",
+        "free_bytes",
     },
     "copy_checks": {"media_item_id", "checked_at", "found", "reason"},
     "eviction_meta": {"key", "value"},
@@ -59,3 +60,19 @@ def test_a_disk_has_one_row_per_day(tmp_path):
     except sqlite3.IntegrityError:
         return
     raise AssertionError("a second row for the same disk and day was accepted")
+
+
+def test_a_database_from_before_a_stop_recorded_more_gains_the_columns(tmp_path):
+    path = str(tmp_path / "old.db")
+    init_db(path).close()
+    old = sqlite3.connect(path)
+    old.execute("ALTER TABLE eviction_notices DROP COLUMN free_bytes")
+    old.execute("ALTER TABLE eviction_facts DROP COLUMN evicted_title")
+    old.commit()
+    old.close()
+
+    conn = init_db(path)
+
+    assert "free_bytes" in _columns(conn, "eviction_notices")
+    assert "evicted_title" in _columns(conn, "eviction_facts")
+    conn.close()
