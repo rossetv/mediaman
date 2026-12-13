@@ -613,9 +613,9 @@ const SKIPS = {
     await t.step(1100);
     out.played = note(t).shown;
     // Back as the note goes is no Back to its count: the next play skips the same intro.
-    t.key(BACK);
     t.video.fire('loadedmetadata');
     t.video.fire('playing');
+    t.key(BACK);
     await t.step(19000);
     out.nextSkips = at(t);
     return out;

@@ -57,6 +57,8 @@
   // A wait shown this long darkens the film and takes its middle. Until then the pill alone says
   // so: a dropped Wi-Fi or a stream filling again is over long before, and is not worth more.
   var WAIT_LONG_MS = 60000;
+  var START_SLOW_MS = 15000; // a film still starting after this offers Stop
+  var START_GIVE_UP_MS = 120000; // and is given up on after this
   var QUIET_MS = 30000;      // with no key for this long, the page may load itself anew
 
   var body = document.body;
@@ -1731,6 +1733,9 @@
       show();
     }
     if (heldOut && loaded && (stalled || !ahead())) broke(false);
+    if (startAt && play && loaded === play.play_id && !ready && !broken && !cutAt && overAt === null && asked !== play.play_id &&
+      at - startAt > START_GIVE_UP_MS) startGivenUp();
+    if (shown === 'load' && !buttons.length && startAt && at - startAt >= START_SLOW_MS) show();
     if (loaded && overAt === null && !broken && !reloadDue) {
       var time = video.currentTime;
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
@@ -2518,7 +2523,9 @@
       return page(middle('This TV&rsquo;s browser can&rsquo;t play films', 'It is missing what mediaman needs.<br>Ask an admin to add this TV by its address.', [['Try anyway', 'a']]));
     },
     load: function () {
-      return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who" id="wh"></div>' : '') + '</div>' + offer([]);
+      var slow = startAt && now() - startAt >= START_SLOW_MS;
+      return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who" id="wh"></div>' : '') + '</div>' +
+        (slow ? '<div class="slow"><div class="t2">Taking longer than usual</div>' + offer([['Stop', 's']]) + '</div>' : offer([]));
     },
     soon: function () { return art(true) + '<div class="mid start">' + SPIN + '<div class="l">Starting</div></div>' + offer([]); },
     play: function () { return overlay(false); },
@@ -2603,8 +2610,29 @@
     if (idleHeld) { idleHeld = false; show(); }
   }, false);
 
+  /* A film's start, timed from the page that says so: through a wait or a start again, till it plays. */
+  var startKey = null, startAt = 0;
+  function timeStart(name) {
+    if (name === 'load') {
+      if (startKey !== play.rating_key) { startKey = play.rating_key; startAt = now(); }
+    } else if (name !== 'buf' && name !== 'soon') {
+      startKey = null;
+      startAt = 0;
+    }
+  }
+  /* A start that never plays: an original is tried converted, else it is said not to have started. */
+  function startGivenUp() {
+    startAt = now();
+    if (copyFailed(true)) return;
+    broken = true;
+    if (!breaks || netBroke) cutOffOf = play.play_id;
+    tell();
+    show();
+  }
+
   function show() {
     var name = which(), from = shown;
+    timeStart(name);
     if (name === 'idle' && !parsed && app()) { idleHeld = true; return; }
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
     var heldAction = buttons[focus] && buttons[focus][1];
@@ -3003,7 +3031,8 @@
     if (shown === 'credits') { act('w'); return true; }
     if (shown === 'err' || shown === 'ended') { act('s'); return true; }
     if (shown === 'buf' && mayLetGo()) { act('x'); return true; }
-    return shown === 'pause' || shown === 'buf' || shown === 'load' || shown === 'soon' || shown === 'still';
+    if (shown === 'load' || shown === 'soon') { if (!stopping) { if (app()) backToApp(false); else ask('stop'); } return true; }
+    return shown === 'pause' || shown === 'buf' || shown === 'still';
   }
 
   var MEDIA = { 415: 'play', 19: 'pause', 10252: 'both', 179: 'both', 413: 'stop', 178: 'stop', 412: 'b', 417: 'f',
@@ -3021,6 +3050,7 @@
 
   function media(key) {
     if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
+    if (play && key === 'stop' && (shown === 'load' || shown === 'soon')) { act('s'); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
     else if (key === 'b' || key === 'f') act(key);
