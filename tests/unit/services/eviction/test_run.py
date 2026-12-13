@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -574,6 +575,27 @@ def test_each_allow_adds_one_more_daily_limit_to_today_only(conn, disk):
 
     rows = conn.execute("SELECT day, allowed_bytes FROM eviction_days ORDER BY day").fetchall()
     assert [tuple(r) for r in rows] == [("2026-06-01", 20 * GB), ("2026-06-02", 10 * GB)]
+
+
+def test_an_evicted_title_is_counted_on_the_day_of_the_scan_time_zone(conn, disk, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    insert_settings(conn, scan_timezone="America/New_York")
+    _movie(conn, disk, "film", days_untouched=900)
+
+    # 02:00 UTC on 2 June is still 1 June in New York.
+    run.run_eviction(
+        conn,
+        "secret",
+        now=datetime(2026, 6, 2, 2, 0, tzinfo=UTC),
+        read_sessions=lambda: [],
+        read_libraries=lambda: {"1": "movie"},
+        sleep=lambda s: None,
+    )
+    monkeypatch.undo()
+    time.tzset()
+
+    assert [r[0] for r in conn.execute("SELECT day FROM eviction_days")] == ["2026-06-01"]
 
 
 def test_keep_free_alone_stops_at_todays_limit(conn, disk):

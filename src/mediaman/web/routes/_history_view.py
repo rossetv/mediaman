@@ -13,7 +13,7 @@ import json
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 
 from mediaman.core.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
 from mediaman.core.format import format_bytes
@@ -81,14 +81,14 @@ class EvictionFacts:
     evicted_title: str = ""
 
 
-def _day(moment: str, with_year: bool = True) -> str:
-    """The day of *moment* in the server's time zone, as "9 December" or "9 Dec 2026"; empty
-    when it is no moment."""
+def _day(moment: str, zone: tzinfo, with_year: bool = True) -> str:
+    """The day of *moment* in *zone*, as "9 December" or "9 Dec 2026"; empty when it is no
+    moment."""
     try:
         at = datetime.fromisoformat(moment)
     except ValueError:
         return ""
-    at = (at.replace(tzinfo=UTC) if at.tzinfo is None else at).astimezone()
+    at = (at.replace(tzinfo=UTC) if at.tzinfo is None else at).astimezone(zone)
     return f"{at.day} {at:%b %Y}" if with_year else f"{at.day} {at:%B}"
 
 
@@ -101,11 +101,13 @@ def eviction_facts(
     disk: str,
     recorded: RecordedFacts | None = None,
     place: OwnPlace | None = None,
+    zone: tzinfo = UTC,
 ) -> EvictionFacts:
     """What the records hold of an evicted title, or of a download that waits, in words.
 
     *recorded* is what the evictor wrote with the event; *place* is where the person reading
-    had got to in the title, told only when no later watch of it is known.
+    had got to in the title, told only when no later watch of it is known. Days are told in
+    *zone*.
     """
     raw = raw or EvictedFacts()
     recorded = recorded or RecordedFacts()
@@ -113,16 +115,16 @@ def eviction_facts(
     last = latest_moment(raw.last_watched, place.others_at if place else None)
     if place and latest_moment(last, place.watched_at) == place.watched_at:
         minutes = _plural(place.minutes_in, "minute", "minutes")
-        watched = f"{_day(place.watched_at)}, by you ({minutes} in)"
+        watched = f"{_day(place.watched_at, zone)}, by you ({minutes} in)"
     elif last:
-        watched = _day(last)
+        watched = _day(last, zone)
     before, after = recorded.free_before_bytes, recorded.free_after_bytes
     free = ""
     if before is not None and after is not None:
         free = f"{_size(before)} free before, {_size(after)} after"
     copy = ""
     if raw.copy_found is not None and raw.copy_checked:
-        day = _day(raw.copy_checked).rpartition(" ")[0]
+        day = _day(raw.copy_checked, zone).rpartition(" ")[0]
         copy = (
             f"Yes: a copy was found on {day}"
             if raw.copy_found
@@ -420,6 +422,7 @@ def _media_summary(
     media_item_id: str = "",
     keep_free_gb: int | None = None,
     facts: EvictionFacts | None = None,
+    zone: tzinfo = UTC,
 ) -> str:
     if action in EVICTION_ACTIONS:
         disk, need = (facts.disk, facts.need) if facts else ("", "")
@@ -434,7 +437,7 @@ def _media_summary(
             facts.evicted_title if facts else "",
         )
     if action == "re_downloaded" and facts and facts.evicted_at:
-        return f"It was evicted on {_day(facts.evicted_at, False)}"
+        return f"It was evicted on {_day(facts.evicted_at, zone, False)}"
     if action in LIBRARY_ACTIONS:
         reason = detail.rpartition("was not scanned: ")[2].rpartition("was scanned anyway: ")[2]
         if reason.startswith("its disk limit"):
@@ -576,8 +579,10 @@ def describe(
     space_impact: str,
     keep_free_gb: int | None = None,
     facts: EvictionFacts | None = None,
+    zone: tzinfo = UTC,
 ) -> EventView:
-    """Build the summary and the full ordered detail list for one event."""
+    """Build the summary and the full ordered detail list for one event; days in it are told in
+    *zone*."""
     stored = scrub_control(detail)
     event = action[4:] if is_security else action
     who: str | None = actor or None
@@ -650,7 +655,9 @@ def describe(
     if is_security:
         summary = hide_emails(_security_summary(event, body, who))
     else:
-        summary = _media_summary(action, stored, space_impact, media_item_id, keep_free_gb, facts)
+        summary = _media_summary(
+            action, stored, space_impact, media_item_id, keep_free_gb, facts, zone
+        )
     return EventView(summary=summary, actor=who, ip=ip, fields=fields)
 
 

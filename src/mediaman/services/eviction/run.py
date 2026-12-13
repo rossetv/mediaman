@@ -68,6 +68,7 @@ from mediaman.services.eviction.line import (
     is_replacing,
     left_today,
     line_for,
+    scan_zone,
 )
 from mediaman.services.eviction.playing import PlayingNow, playing_now
 from mediaman.services.infra import allowed_outbound_hosts, get_setting, get_string_setting
@@ -162,7 +163,7 @@ def _count_evicted(conn: sqlite3.Connection, disk_key: str, freed: int, now: dat
     conn.execute(
         "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?) "
         "ON CONFLICT (disk_key, day) DO UPDATE SET evicted_bytes = evicted_bytes + ?",
-        (disk_key, eviction_day(now), freed, freed),
+        (disk_key, eviction_day(now, scan_zone(conn)), freed, freed),
     )
 
 
@@ -183,7 +184,7 @@ def allow_more_today(
         conn.execute(
             "INSERT INTO eviction_days (disk_key, day, allowed_bytes) VALUES (?, ?, ?) "
             "ON CONFLICT (disk_key, day) DO UPDATE SET allowed_bytes = allowed_bytes + ?",
-            (disk_key, eviction_day(now or now_utc()), allowed, allowed),
+            (disk_key, eviction_day(now or now_utc(), scan_zone(conn)), allowed, allowed),
         )
         conn.execute(
             "DELETE FROM eviction_notices WHERE disk_key = ? AND kind = 'limit'", (disk_key,)
@@ -896,7 +897,10 @@ def _note_cannot_tell(conn: sqlite3.Connection, cannot: Sequence[CannotTell]) ->
 
 def _prune(conn: sqlite3.Connection, now: datetime) -> None:
     with conn:
-        conn.execute("DELETE FROM eviction_days WHERE day < ?", (eviction_day(now - _DAYS_KEPT),))
+        conn.execute(
+            "DELETE FROM eviction_days WHERE day < ?",
+            (eviction_day(now - _DAYS_KEPT, scan_zone(conn)),),
+        )
         forget_finished_evictions(conn)
 
 
