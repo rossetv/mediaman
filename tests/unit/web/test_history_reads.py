@@ -31,6 +31,7 @@ from mediaman.web.repository.history import (
     who_of,
     whose,
 )
+from mediaman.web.routes import history as history_routes
 from mediaman.web.routes._history_view import own_item, play_item
 from mediaman.web.routes.history import ACTION_BADGE_CLASS, SECURITY_EVENT_LABELS, _build_item
 from mediaman.web.routes.history import router as history_router
@@ -41,11 +42,11 @@ CREATED = (NOON - timedelta(days=30)).isoformat()
 
 
 class _Streams:
-    def __init__(self, *keys: str) -> None:
-        self._keys = frozenset(keys)
+    def __init__(self, *items: tuple[str, str]) -> None:
+        self._items = frozenset(items)
 
-    def playing_keys(self) -> frozenset[str]:
-        return self._keys
+    def playing_items(self) -> frozenset[tuple[str, str]]:
+        return self._items
 
 
 def _at(minutes: float) -> str:
@@ -466,11 +467,39 @@ def test_a_film_still_playing_here_is_not_said_to_have_stopped(db):
     _progress(db, "ana", "mv", 0, pos=1200)
     (play,) = _read(db, "ana", Filters(action="plays")).entries
 
-    item = play_item(play, playing=frozenset({"mv"}))
+    item = play_item(play, playing=frozenset({("ana", "mv")}), now=NOON)
 
     assert "stopped" not in item["summary"]
     assert "Stopped" not in [f["label"] for f in item["fields"]]
     assert "stopped" in play_item(play)["summary"]
+
+
+def test_a_film_someone_else_plays_now_is_still_said_to_have_stopped(db):
+    insert_media_item(db, id="mv", title="Dune")
+    _progress(db, "ana", "mv", 0, pos=1200)
+    (play,) = _read(db, "ana", Filters(action="plays")).entries
+
+    item = play_item(play, playing=frozenset({("theo", "mv")}), now=NOON)
+
+    assert "stopped" in item["summary"]
+
+
+def test_only_the_latest_sitting_of_a_film_played_again_now_is_said_to_be_playing(db):
+    insert_media_item(db, id="mv", title="Dune")
+    _progress(db, "ana", "mv", -60 * 24 * 7, pos=1200)
+    db.execute(
+        "INSERT INTO plex_links (username, plex_account_id, server_account_id, plex_name,"
+        " server_id, linked_at) VALUES ('ana', 'pana', 'sana', 'ana', 's', ?)",
+        (CREATED,),
+    )
+    _plex(db, "ana", "mv", 0)
+    now, earlier = _read(db, "ana", Filters(action="plays")).entries
+    playing_now = frozenset({("ana", "mv")})
+
+    assert "stopped" in play_item(earlier, playing=playing_now, now=NOON)["summary"]
+    assert "Stopped" not in [
+        f["label"] for f in play_item(now, playing=playing_now, now=NOON)["fields"]
+    ]
 
 
 def test_history_does_not_say_a_film_playing_on_mediaman_s_own_player_has_stopped(
@@ -478,13 +507,17 @@ def test_history_does_not_say_a_film_playing_on_mediaman_s_own_player_has_stoppe
 ):
     insert_media_item(db, id="mv", title="Dune")
     _progress(db, "ana", "mv", 0, pos=1200)
+    _progress(db, "bob", "mv", 0, pos=1200)
     db.commit()
     client = authed_client(app_factory(history_router, conn=db), db)
-    monkeypatch.setattr(playing, "_own_streams", lambda: _Streams("mv"))
+    monkeypatch.setattr(playing, "_own_streams", lambda: _Streams(("ana", "mv")))
+    monkeypatch.setattr(history_routes, "now_utc", lambda: NOON)
 
-    (item,) = client.get("/api/history?action=plays").json()["items"]
+    items = client.get("/api/history?action=plays").json()["items"]
 
-    assert "stopped" not in item["summary"]
+    by_name = {i["who"]["name"]: i["summary"] for i in items}
+    assert "stopped" not in by_name["ana"]
+    assert "stopped" in by_name["bob"]
 
 
 def test_a_film_left_half_way_says_how_far_and_how_long(db):
