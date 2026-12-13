@@ -44,7 +44,14 @@ from mediaman.services.arr.build import (
 )
 from mediaman.services.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.services.eviction.copies import check_ahead, check_now, stale_misses
-from mediaman.services.eviction.disks import LibraryDisk, disk_of_path, library_disks, linked_now
+from mediaman.services.eviction.disks import (
+    NO_ANSWER,
+    LibraryDisk,
+    disk_of_path,
+    has_titles,
+    library_disks,
+    linked_now,
+)
 from mediaman.services.eviction.incoming import (
     ArrView,
     CannotTell,
@@ -82,6 +89,8 @@ _DAYS_KEPT = timedelta(days=30)
 #: What the weekly mail and the panel read of a trial run.
 _TRIAL_WINDOW = timedelta(days=7)
 _LIBRARY_TYPES = frozenset({"movie", "show"})
+#: The disks that did not answer in the last pass: a drive waking from sleep can miss one deadline.
+_unanswered: set[str] = set()
 
 
 class CheckedAgain(NamedTuple):
@@ -779,6 +788,38 @@ def _untrusted(
     _audit_change(conn, key, before, "untrusted", reason, "eviction_stopped", "untrusted")
 
 
+def _hold(conn: sqlite3.Connection, disk: LibraryDisk, missed_before: Collection[str]) -> bool:
+    """Tell the admin eviction stopped on the untrusted *disk*, unless no tracked title is stored
+    there or it missed only this pass's deadline; return whether it did not answer.
+
+    A disk eviction stopped on stays so, to be checked again by an admin.
+    """
+    key = disk.disk_key
+    before = _notice(conn, key)
+    no_answer = disk.reason == NO_ANSWER
+    if before is not None and before[0] == "stopped":
+        return no_answer
+    told = before is not None and before[0] == "untrusted"
+    if not told and (
+        not has_titles(conn, *disk.folders) or (no_answer and key not in missed_before)
+    ):
+        return no_answer
+    _untrusted(conn, key, before, disk.reason)
+    return no_answer
+
+
+def _trusted_again(conn: sqlite3.Connection, disk: LibraryDisk) -> None:
+    """Say eviction goes on again where *disk*, or a folder of it, could not be trusted."""
+    keys = {disk.disk_key, *disk.folders}
+    rows = conn.execute("SELECT disk_key FROM eviction_notices WHERE kind = 'untrusted'")
+    for key in [r[0] for r in rows if r[0] in keys]:
+        with conn:
+            conn.execute(
+                "DELETE FROM eviction_notices WHERE disk_key = ? AND kind = 'untrusted'", (key,)
+            )
+            log_audit(conn, _DISK_AUDIT_ID + key, "eviction_resumed", "trusted")
+
+
 def _trial(
     run: _Pass, disk: LibraryDisk, line: list[Candidate], incoming: DiskIncoming | None
 ) -> None:
@@ -916,11 +957,15 @@ def _one_pass(
         return
 
     _note_cannot_tell(conn, report.cannot_tell)
+    missed = set()
     for disk in disks:
         if disk.trusted:
+            _trusted_again(conn, disk)
             _make_room(run, disk, by_disk[disk.disk_key], report.by_disk.get(disk.disk_key))
-        else:
-            _untrusted(conn, disk.disk_key, _notice(conn, disk.disk_key), disk.reason)
+        elif _hold(conn, disk, _unanswered):
+            missed.add(disk.disk_key)
+    _unanswered.clear()
+    _unanswered.update(missed)
     keys = [CANNOT_TELL_KEY, *(d.disk_key for d in disks)]
     with conn:
         # rationale: only "?" placeholders are interpolated; every value is bound
