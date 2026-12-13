@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -102,7 +103,7 @@ def _movie(
     return str(path)
 
 
-def _pass(conn, sessions=lambda: [], libraries=lambda: {"1": "movie"}):
+def _pass(conn, sessions=lambda: [], libraries=lambda: {"1": "movie"}, wait_seconds=0.0):
     return run.run_eviction(
         conn,
         "secret",
@@ -110,6 +111,7 @@ def _pass(conn, sessions=lambda: [], libraries=lambda: {"1": "movie"}):
         read_sessions=sessions,
         read_libraries=libraries,
         sleep=lambda s: None,
+        wait_seconds=wait_seconds,
     )
 
 
@@ -610,6 +612,25 @@ def test_a_pass_does_not_start_while_another_or_a_library_sync_runs(conn, disk):
 
     with run.PASS_LOCK:
         assert _pass(conn) is False
+
+    assert os.path.exists(film)
+
+
+def test_a_pass_told_to_wait_takes_its_turn_once_a_library_sync_ends(conn, disk):
+    film = _movie(conn, disk, "film", days_untouched=900)
+    run.PASS_LOCK.acquire()
+    threading.Timer(0.05, run.PASS_LOCK.release).start()
+
+    assert _pass(conn, wait_seconds=5) is True
+
+    assert not os.path.exists(film)
+
+
+def test_a_pass_told_to_wait_gives_up_once_the_wait_is_over(conn, disk):
+    film = _movie(conn, disk, "film", days_untouched=900)
+
+    with run.PASS_LOCK:
+        assert _pass(conn, wait_seconds=0.01) is False
 
     assert os.path.exists(film)
 
