@@ -2133,13 +2133,15 @@
 
   /* A card of the remote's (a menu, Audio & subtitles, Play on) grows out of the pill that opens it,
      over the remote lightly dimmed, and goes back into it; with less motion it fades. A shape of its
-     own draws its glass as it grows, and its words, cut to that shape, read from about half way. One
-     at a time: a card on its way back is ended at once as another comes, so no press is lost. */
+     own draws its glass as it grows; its words come once the cut to that shape is whole, and go
+     before the glass starts back, so no word is ever seen cut. One at a time: a card on its way back is ended at once as another comes, so no press is lost. */
   var CARD_IN_MS = 440;
   var CARD_OUT_MS = 300;
   var CARD_FADE_MS = 160;
   var CARD_FADE_OUT_MS = 120;
   var CARD_BACK = 'cubic-bezier(.32, 0, .18, 1)';
+  var CARD_WORDS_IN = 0.16; // of CARD_IN_MS: the words' fade once the cut is whole
+  var CARD_WORDS_OUT = 0.15; // of CARD_OUT_MS: the words gone, as the glass waits to go back
   var grown = null; // the card open: {pill, card, veil, width, down, shape, ghost, runs, timer}
   var going = null; // ends at once the card going back into its pill
 
@@ -2158,6 +2160,17 @@
   function cutToPill(pr, fr) {
     var cut = function (v) { return Math.max(0, v).toFixed(1) + 'px'; };
     return 'inset(' + [pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left].map(cut).join(' ') + ' round ' + pr.height / 2 + 'px)';
+  }
+  /* How far through *easing* a linear() spring first reaches its end, between two of its points;
+     null for any other easing. */
+  function wholeAt(easing) {
+    var m = /^linear\((.*)\)$/.exec(easing);
+    if (!m || /%/.test(m[1])) return null;
+    var v = m[1].split(',').map(parseFloat);
+    for (var i = 1; i < v.length; i++) {
+      if (v[i] >= 1) return (i - 1 + (1 - v[i - 1]) / (v[i] - v[i - 1])) / (v.length - 1);
+    }
+    return null;
   }
   function unlit(shadow) { return (shadow || 'none').replace(/rgba?\([^)]*\)/g, 'rgba(0, 0, 0, 0)'); }
 
@@ -2235,24 +2248,28 @@
     g.ghost = ghost;
     card.style.transformOrigin = pr.left + pr.width / 2 - fr.left + 'px ' + (pr.top + pr.height / 2 - fr.top) + 'px';
     var pillPaint = { backgroundColor: fillOf(pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) };
+    var spring = springCurve();
+    var zero = { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' };
+    // The cut follows the glass's spring and is whole where the spring first reaches its end; an
+    // easing that only ends at its end is made to be whole by then.
+    var whole = wholeAt(spring);
+    var cut = whole ? [{ clipPath: cutToPill(pr, fr) }, zero] : [{ clipPath: cutToPill(pr, fr), easing: spring }, Object.assign({ offset: 0.45 }, zero), zero];
+    whole = whole || 0.45;
     g.runs = [
       shape.animate([Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' }), Object.assign(rectOf(fr), { borderRadius: glass.borderRadius })],
         { duration: CARD_IN_MS, easing: springCurve() }),
       // Its glass is whole early, so that what is under it never reads through the words.
       shape.animate([pillPaint, glassPaint(glass)], { duration: CARD_IN_MS * 0.2, easing: 'ease-out' }),
       ghost.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: CARD_IN_MS, fill: 'forwards' }),
-      // The words come once the glass has all but grown, so no line of them is seen cut.
+      // The words wait, unseen, until the cut is whole, so no line of them is seen cut.
       card.animate([
         { opacity: 0, transform: 'scale(.94)' },
-        { opacity: 0, transform: 'scale(.94)', offset: 0.35, easing: curve('--ease-out') || 'ease-out' },
-        { opacity: 1, transform: 'none', offset: 0.5 },
+        { opacity: 0, transform: 'scale(.94)', offset: whole, easing: curve('--ease-out') || 'ease-out' },
+        { opacity: 1, transform: 'none', offset: Math.min(1, whole + CARD_WORDS_IN) },
         { opacity: 1, transform: 'none' },
       ], { duration: CARD_IN_MS }),
-      // Cut to the glass as it grows all the same, never past its edge.
-      card.animate([
-        { clipPath: cutToPill(pr, fr) },
-        { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' },
-      ], { duration: CARD_IN_MS, easing: springCurve() }),
+      // Cut to the glass as it grows, so nothing in it is drawn past its edge.
+      card.animate(cut, { duration: CARD_IN_MS, easing: cut.length > 2 ? 'linear' : spring }),
       veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_IN_MS * 0.6, easing: 'ease-out' }),
     ];
     g.timer = setTimeout(function () { grownIn(g); }, CARD_IN_MS);
@@ -2286,6 +2303,8 @@
     var card = g.card;
     var animated = typeof card.animate === 'function';
     var from = g.shape ? g.shape.getBoundingClientRect() : animated && !calm() ? card.getBoundingClientRect() : null;
+    // Words still unseen as it grew stay unseen as it goes back.
+    var shown = animated ? parseFloat(global.getComputedStyle(card).opacity) : 1;
     grownIn(g);
     card.classList.add('is-leaving');
     card.style.pointerEvents = g.veil.style.pointerEvents = 'none';
@@ -2318,17 +2337,20 @@
     card.classList.add('is-bare');
     g.ghost = ghostOf(g.pill, pr);
     g.ghost.style.opacity = '0';
+    var big = Object.assign(rectOf(from), { borderRadius: glass.borderRadius });
     g.runs = [
-      shape.animate([Object.assign(rectOf(from), { borderRadius: glass.borderRadius }), Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' })],
-        { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),
+      // The glass waits for the words to go, then goes back into its pill.
+      shape.animate([big, Object.assign({ offset: CARD_WORDS_OUT, easing: CARD_BACK }, big), Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' })],
+        { duration: CARD_OUT_MS, fill: 'forwards' }),
       shape.animate([glassPaint(glass), Object.assign(glassPaint(glass), { offset: 0.6 }),
         { backgroundColor: fillOf(g.pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) }],
       { duration: CARD_OUT_MS, fill: 'forwards' }),
-      // The words are gone before the glass has shrunk enough to cut a line of them.
-      card.animate([{ transform: 'none' }, { opacity: 0, transform: 'scale(.96)', offset: 0.2 }, { opacity: 0, transform: 'scale(.96)' }], { duration: CARD_OUT_MS, fill: 'forwards' }),
-      // As it opens: the words fade within the glass, never past its shrinking edge.
-      card.animate([{ clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' }, { clipPath: cutToPill(pr, card.getBoundingClientRect()) }],
-        { duration: CARD_OUT_MS, easing: CARD_BACK, fill: 'forwards' }),
+      // The words are gone before the glass moves, so none is drawn past its edge or seen cut.
+      card.animate([
+        { opacity: isNaN(shown) ? 1 : shown, transform: 'none', easing: 'ease-out' },
+        { opacity: 0, transform: 'scale(.96)', offset: CARD_WORDS_OUT },
+        { opacity: 0, transform: 'scale(.96)' },
+      ], { duration: CARD_OUT_MS, fill: 'forwards' }),
       g.ghost.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: CARD_OUT_MS, fill: 'forwards' }),
       g.veil.animate(fade, { duration: CARD_OUT_MS, easing: 'ease-out', fill: 'forwards' }),
     ];
