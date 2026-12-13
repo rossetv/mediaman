@@ -272,8 +272,8 @@
 
   function draw(el, args) {
     // `pressed`: Download again pressed for the film; `picked`, for these seasons; each counts as
-    // queued until the server says more.
-    var s = { el: el, args: args || {}, gone: false, data: null, seasons: {}, pressed: false, picked: {} };
+    // queued until the server says more. `returned`: the seasons seen to come back, said ready.
+    var s = { el: el, args: args || {}, gone: false, data: null, seasons: {}, pressed: false, picked: {}, returned: {} };
     el.mmTitle = s;
     titles.push(s);
     open(s);
@@ -390,6 +390,14 @@
     // A film that was evicted and is back in the library: it says so until its screen is left.
     var arrived = Boolean(s.data && filmBack(s, s.data) && !filmBack(s, d) && d.kind === 'movie');
     if (arrived) s.back = true;
+    // Seasons that come back are no longer listed as evicted: they are said ready until the screen is left.
+    var came = s.data ? cameBack(s, s.data, d) : [];
+    for (var c = 0; c < came.length; c++) {
+      s.returned[came[c]] = true;
+      s.picked[came[c]] = false;
+    }
+    // The first season back is the one shown.
+    if (came.length) s.season = came[0];
     // Where they left a film that is away is remembered, for the library may not give it back at once.
     if (keptPlace(d)) s.kept = d.evicted.kept_place;
     else if (typeof d.kept_place === 'number' && d.kept_place > 0) s.kept = d.kept_place;
@@ -447,8 +455,10 @@
     paint(s);
     soon(s);
 
-    // Back in the library, the focus leaves the cast it waited on for the film's own buttons.
-    var same = arrived && refresh ? s.btns.querySelector('[data-f]') : key ? (key === 'again' && castLanding(s)) || keyed(s.el, key) : null;
+    // Back in the library, the focus leaves the cast it waited on for the film's own buttons, or
+    // goes to the tab of the season back.
+    var same = came.length && refresh ? tabOf(s, came[0]) || s.btns.querySelector('[data-f]')
+      : arrived && refresh ? s.btns.querySelector('[data-f]') : key ? (key === 'again' && castLanding(s)) || keyed(s.el, key) : null;
     if (same) TV.focus.to(same);
     else if (refresh && place >= 0) TV.focus.settle(place);
     else if (unplaced() && titles[titles.length - 1] === s && TV.screen.top() === 'title') {
@@ -614,6 +624,18 @@
       var step = BACK_SAYS[e.step] === undefined ? 'evicted' : e.step;
       out[e.season] = { step: step === 'evicted' && s.picked[e.season] ? 'queued' : step, pct: e.pct };
     }
+    if (d.kind !== 'show') return out;
+    for (var n in s.returned) if (s.returned.hasOwnProperty(n) && !out[n]) out[n] = { step: 'ready', pct: null };
+    return out;
+  }
+
+  /* The seasons on their way back in `was` that `now` lists as evicted no more: the library holds
+     them again. */
+  function cameBack(s, was, now) {
+    var going = numbersAt(seasonsBack(s, was), ['queued', 'downloading', 'arriving']), listed = {}, out = [];
+    var list = now.kind === 'show' ? now.evicted_seasons || [] : [];
+    for (var i = 0; i < list.length; i++) if (list[i]) listed[list[i].season] = true;
+    for (var j = 0; j < going.length; j++) if (!listed[going[j]]) out.push(going[j]);
     return out;
   }
 
@@ -765,7 +787,7 @@
     var dl = s.data.download;
     if (dl && dl.state === 'in_library' && !s.data.library_ref) return true;
     var gone = seasonsBack(s, s.data);
-    return numbersAt(gone, ['queued', 'downloading', 'arriving', 'ready']).length > 0;
+    return numbersAt(gone, ['queued', 'downloading', 'arriving']).length > 0;
   }
 
   function soon(s) {
@@ -852,6 +874,7 @@
       if (status === 200) {
         s.back = false;
         s.kept = null;
+        s.returned = {};
         setTimeout(TV.safe(function () {
           s.playing = false;
           if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);

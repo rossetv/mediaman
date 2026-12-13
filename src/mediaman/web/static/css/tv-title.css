@@ -78,7 +78,7 @@
    blue as it comes, green once it is ready. */
 .tvt-note.is-dl { color: #a6d2ff; }
 .tvt-note.is-ok { color: #30d158; }
-/* Words that changed rise in. */
+/* Words that changed rise in, never faded: a frame with none would leave no line at all. */
 .tvt-kick.is-new, .tvt-note.is-new, .tvt-say.is-new { -webkit-animation: tvt-say .28s cubic-bezier(.2, .8, .2, 1) backwards; animation: tvt-say .28s cubic-bezier(.2, .8, .2, 1) backwards; }
 
 .tvt-bone { width: 760px; height: 30px; margin-top: 22px; border-radius: 15px; background: rgba(255, 255, 255, .1);
@@ -219,8 +219,8 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 
 @-webkit-keyframes tvt-rise { from { opacity: 0; -webkit-transform: translateY(24px); } to { opacity: 1; -webkit-transform: none; } }
 @keyframes tvt-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
-@-webkit-keyframes tvt-say { from { opacity: 0; -webkit-transform: translateY(10px); } to { opacity: 1; -webkit-transform: none; } }
-@keyframes tvt-say { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@-webkit-keyframes tvt-say { from { -webkit-transform: translateY(10px); } to { -webkit-transform: none; } }
+@keyframes tvt-say { from { transform: translateY(10px); } to { transform: none; } }
 @-webkit-keyframes tvt-breathe { from { opacity: .5; } to { opacity: 1; } }
 @keyframes tvt-breathe { from { opacity: .5; } to { opacity: 1; } }
 
