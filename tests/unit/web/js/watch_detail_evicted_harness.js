@@ -158,6 +158,48 @@ const scenarios = {
     return { primary: primary(p) && primary(p).text, under: p.text('[data-ttl-part="under"]'), playOn: !!p.q('.ttl__play-on') };
   },
 
+  // Back in the library: Ready stands as long as it does on a card, then Play takes its place.
+  async readyThenPlay() {
+    const away = film('evicted', null);
+    away.evicted.kept_place = 2460;
+    const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',
+      play: { label: 'Resume', href: '/watch/play/120', progress_pct: 37, minutes_left: 70 } });
+    let reply = away;
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+      '/api/watch/title/movie-120': home } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    reply = Object.assign({}, home, { ref: 'tmdb-movie-6001' });
+    p.tick();
+    await settle();
+    const ready = primary(p).text;
+    p.clock.now += 1300;
+    p.tick();
+    await settle();
+    return { ready, play: primary(p).text, under: p.text('[data-ttl-part="under"]') };
+  },
+
+  // The line under the button eases in once, and is not drawn again over its own fade when the reply lands.
+  async noteKeepsEasing() {
+    let reply = film('evicted', null);
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.doc.createElement('p').constructor.prototype.getAnimations = function () {
+      return this.classList.contains('fade-in') ? [{ animationName: 'fade-in', playState: 'running' }] : [];
+    };
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    reply = film('queued', null);
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    const pressed = p.q('[data-ttl-part="under"] .ttl__note');
+    await settle();
+    const kept = p.q('[data-ttl-part="under"] .ttl__note');
+    return { eased: !!pressed && pressed.classList.contains('fade-in'), kept: kept === pressed, said: p.text('[data-ttl-part="under"]') };
+  },
+
   // A show in the library with Seasons 2 and 3 evicted: ticked, and brought back from the picker.
   async seasonsBack() {
     const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
@@ -216,6 +258,63 @@ const scenarios = {
     p.ctx.MMWatch.detail.open('tmdb-tv-17509', { title: 'Northern Line' });
     await settle();
     return { chips: chipsOf(p), summary: p.text('.season-pick__summary') };
+  },
+
+  // Every season evicted: the picks, the line above and under the chips and Select all follow one another.
+  async evictedPicks() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 17509, title: 'Northern Line' } };
+    const gone = (n, step) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step, pct: null });
+    const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
+      status: 'not_asked', asked: false, askable: true, refusal: null });
+    const show = (second) => base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: second === 'evicted', sonarr_tracked: true,
+      seasons_request: ask, seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [],
+      evicted_seasons: [gone(1, 'evicted'), gone(2, second)],
+      download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 17509, request: ask } });
+    const p = load({ routes: { '/api/watch/title/tmdb-tv-17509': () => Promise.resolve(JSON.parse(JSON.stringify(show(p.posts.length ? 'queued' : 'evicted')))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-tv-17509', { title: 'Northern Line' });
+    await settle();
+    const look = () => ({ all: p.q('[data-ttl-act="pick-all"]').getAttribute('aria-disabled'), none: p.q('[data-ttl-act="pick-none"]').getAttribute('aria-disabled'),
+      foot: p.q('.season-pick__foot').hidden, summary: p.text('.season-pick__summary'), note: p.text('.ttl__evicted'), primary: primary(p).text });
+    const every = look();
+    click(p.doc, p.q('.season-chip[data-season="1"]'));
+    const one = look();
+    click(p.doc, p.q('.season-chip[data-season="2"]'));
+    const nothing = look();
+    click(p.doc, p.q('[data-ttl-act="pick-all"]'));
+    const again = look();
+    click(p.doc, p.q('.season-chip[data-season="1"]'));
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return { every, one, nothing, again, pressed: look(), chips: chipsOf(p) };
+  },
+
+  // From a show of which seasons came back: the grey Pick seasons stays, as Play stays on a card.
+  async seasonsBackReady() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
+    const season = (number, over) => Object.assign({ number, name: 'Season ' + number, episode_count: 8, in_library: false, selected: false, key: null,
+      watched: false, status: 'not_asked', asked: false, askable: true, refusal: null }, over);
+    const gone = (n, step) => ({ season: n, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step, pct: null });
+    const held = (n) => season(n, { in_library: true, selected: true, key: '30' + n, status: 'held', askable: false });
+    const show = (state) => base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
+      play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_request: ask, seasons_pending: false,
+      seasons: state === 'back' ? [held(1), held(2)] : [held(1)], more_seasons: state === 'back' ? [] : [season(2, state === 'queued' ? { status: 'queued', asked: true, askable: false } : {})],
+      evicted_seasons: state === 'back' ? [] : [gone(2, state)], episodes: [] });
+    let state = 'evicted';
+    const p = load({ clock: true, routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(show(state)))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('show-300', { title: 'The Long Coast' });
+    await settle();
+    const go = () => { const g = p.q('.season-pick__go'); return g && { hidden: g.hidden, text: g.textContent, disabled: g.getAttribute('aria-disabled'), grey: g.classList.contains('watch-btn--grey') }; };
+    click(p.doc, p.q('.season-chip[data-season="2"]'));
+    state = 'queued';
+    click(p.doc, p.q('.season-pick__go'));
+    await settle();
+    const queued = go();
+    state = 'back';
+    p.tick();
+    await settle();
+    return { queued, back: go(), chips: chipsOf(p) };
   },
 
   // Download again: the button's place never holds nothing, at the press nor when the reply lands.

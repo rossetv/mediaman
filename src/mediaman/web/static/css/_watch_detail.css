@@ -675,6 +675,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-pick__all { position: relative; color: var(--accent); font-size: 13px; font-weight: 500; }
 .season-pick__all::after { content: ""; position: absolute; inset: -14px -8px; }
 .season-pick__clear { color: var(--t3); }
+/* Lit only while it has something to do. */
+.season-pick__all[aria-disabled="true"] { color: var(--t3); opacity: .6; cursor: default; }
 .season-pick__all:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; border-radius: var(--r-xs); }
 .season-pick__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 8px; }
 .season-pick__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; }
@@ -682,6 +684,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-pick__summary { min-height: 1lh; font-size: 13px; color: var(--t3); }
 .season-pick__why { max-width: 68ch; font-size: 13px; color: var(--t2); }
 .season-pick__go { min-height: 44px; height: 44px; min-width: 176px; }
+/* As wide as Queued and Downloading, so the press does not widen it. */
+.season-pick__go.watch-btn--play { min-width: 228px; }
 .season-pick__go[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* Seasons brought back: the button says their way back, in the colours of a download's state,
    and fills as they come in. It keeps room for its widest words, so it never twitches. */
@@ -1215,6 +1219,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .season-pick__why.fade-in,
   .season-pick__out > .fade-in,
   .ttl__under > .fade-in { animation-delay: 0s; }
+  .ttl__under > .fade-in { animation: none; }
   .ttl .watch-eprow,
   .ttl .watch-eprow:has(> .watch-ep:active),
   .ttl .watch-ep__play { transform: none; }

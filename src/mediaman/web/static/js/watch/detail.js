@@ -38,6 +38,7 @@
   var PENDING_ASKS = 5;
   var ARR_LATE_ASKS = 3;
   var ARR_LATE_MS = 2000; // till a title the Arr had not answered for is asked again, and then twice as long, ARR_LATE_ASKS times
+  var PLAY_MS = 1300;     // Ready stands this long before the button becomes Play, as on a card
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
   var COPIED_MS = 2000;
@@ -2042,7 +2043,7 @@
     var d = cur.data;
     shownLooked = saysLooked();
     actions.classList.remove('has-play-on');
-    if (d.in_library && d.play && cur.cameBack) {
+    if (d.in_library && d.play && cur.cameBack && !holdingReady(cur)) {
       // Back from an eviction: Play where the way back stood, at its size, and the place kept.
       actions.appendChild(playLink(d.play)).classList.add('ttl__asking');
       if (cur.keptPlace) under.appendChild(placeLine(cur.keptPlace));
@@ -2375,10 +2376,15 @@
 
   function queuedAgain(title) { return title + ' is queued to download again. You’ll get an email when it’s ready.'; }
 
+  /* Whether Ready is still to stand before Play takes its place. */
+  function holdingReady(c) { return !!c.readyAt && Date.now() - c.readyAt < PLAY_MS; }
+
   /* Ready, once: the toast says so, and the page says Ready until Play takes its place. */
   function noteBack(c) {
     if (c.cameBack) return;
     c.cameBack = true;
+    c.readyAt = Date.now();
+    setTimeout(function () { if (c === cur && isOpen) redrawActions(c.ref); }, PLAY_MS);
     c.keptPlace = c.data.evicted ? c.data.evicted.kept_place : null;
     c.justAdded = true;
     var k = stateOf(c.ref);
@@ -2424,6 +2430,14 @@
 
   /* "To make room for Quiet Engines" as the facts say it: "room for Quiet Engines". */
   function roomFor(words) { return (words || '').replace(/^To make /, '').replace(/^To /, 'to '); }
+
+  /* What one press does of a show whose every season was evicted, as the picks stand. */
+  function wholeShowLine(d) {
+    var open = allSeasons(d).filter(function (s) { return canPick(d, s); }).length;
+    var n = pickedSeasons(d).length;
+    return n === open ? 'One press downloads every season again, or pick the ones you want below.'
+      : n ? 'One press downloads the ' + (n === 1 ? 'season' : 'seasons') + ' you picked.' : 'Pick the seasons you want below.';
+  }
 
   /* Why an evicted film is not here, and that one press brings it back. */
   function evictedLine(e) {
@@ -2632,7 +2646,7 @@
     var rec = !!cur.pickRef;
     var back = comesBack(d) || cur.cameBack;
     if (k.state === 'in_library' || cur.justAdded) {
-      if (d.play && d.in_library) actions.appendChild(playLink(d.play));
+      if (d.play && d.in_library && !holdingReady(cur)) actions.appendChild(playLink(d.play));
       else if (back) {
         actions.appendChild(statePill('dl-state--done ttl__asking', 'Ready', 'i-circle-check'));
         // Where it was left stands until Play takes Ready's place, so nothing under it moves twice.
@@ -2769,7 +2783,7 @@
     if (!k.busy) labelDownload(dl, d);
     if (back && !k.busy && !k.error && d.kind === 'movie' && evictedNow(d)) under.appendChild(evictedLine(d.evicted));
     if (back && !k.busy && !k.error && tv && wholeShowEvicted(d)) {
-      under.appendChild(statusLine('One press downloads every season again, or pick the ones you want below.', 'i-eject', 'ttl__evicted'));
+      under.appendChild(statusLine(wholeShowLine(d), 'i-eject', 'ttl__evicted'));
     }
     if (d.draft && seasonPickable(d)) {
       // Which seasons are out is the page's to say.
@@ -2997,7 +3011,17 @@
   function changedPicks() {
     var wrap = root.querySelector('.ttl__askseasons');
     var d = cur.data;
-    if (!wrap || !fillSeasons(wrap, d, false)) return;
+    var under = root.querySelector('[data-ttl-part="under"]');
+    var actions = root.querySelector('[data-ttl-part="actions"]');
+    if (!wrap || !under || !actions) return;
+    var changed = false;
+    // What a tick takes away or brings, in the line above and under the chips, slides what is below.
+    slideUnder(actions, under, function () {
+      changed = fillSeasons(wrap, d, false);
+      var line = under.querySelector('.ttl__evicted > span');
+      if (changed && line && d.kind !== 'movie' && wholeShowEvicted(d)) line.textContent = wholeShowLine(d);
+    });
+    if (!changed) return;
     var dl = root.querySelector('.ttl__download');
     if (dl && offersDownload(d)) labelDownload(dl, d);
     stateOf(cur.ref).error = null;
@@ -3077,10 +3101,20 @@
     });
     if (d.seasons_pending) wrap.classList.add('has-wait'); // their room is kept once the states are there
     var open = seasons.filter(function (s) { return canPick(d, s); });
-    hide(wrap.querySelector('[data-ttl-act="pick-all"]'), open.length < 2);
-    hide(wrap.querySelector('[data-ttl-act="pick-none"]'), open.length < 2);
+    var all = wrap.querySelector('[data-ttl-act="pick-all"]');
+    var none = wrap.querySelector('[data-ttl-act="pick-none"]');
+    var ticked = open.filter(function (s) { return picks[s.number]; }).length;
+    hide(all, open.length < 2);
+    hide(none, open.length < 2);
+    // Each is lit only while it has something to do.
+    all.setAttribute('aria-disabled', String(ticked === open.length));
+    none.setAttribute('aria-disabled', String(ticked === 0));
     fillSummary(wrap, d, seasons, open);
     fillAsk(wrap, d, open);
+    // Nothing to say and nothing to press: its room goes too, unless more is to come.
+    hide(wrap.querySelector('.season-pick__foot'), !wrap.querySelector('.season-pick__summary').textContent &&
+      wrap.querySelector('.season-pick__go').hidden && wrap.querySelector('.season-pick__why').hidden &&
+      !wrap.classList.contains('has-ask') && !wrap.classList.contains('has-starts'));
     return changed;
   }
 
@@ -3103,7 +3137,12 @@
     if (!parts.length || offersDownload(d)) {
       part(seasons.filter(held).length, ' in library');
       // Those on their way back say so on their chips and the button.
-      part(seasons.filter(function (s) { return comes(s) && !evictedSeason(d, s); }).length, ' on the way');
+      // A show with nothing on disk has no button of the seasons' own to say it.
+      var back = wayBack(d);
+      part(seasons.filter(function (s) {
+        var gone = evictedSeason(d, s);
+        return !(back && gone) && (comes(s) || (!!gone && gone.step !== 'evicted'));
+      }).length, ' on the way');
     }
     var said = parts.map(function (p) { return p.join(''); }).join(' · ') || (open.length && !picked.length ? 'No seasons picked' : '');
     if (summary.textContent !== said) {
@@ -3161,7 +3200,7 @@
     // Seasons brought back: the button says their way back, Queued at once on the press.
     var way = ask.busy && ask.back ? { state: 'queued', text: 'Queued' } : !ask.busy && !n ? wayBack(d) : null;
     // Its room is kept, so that nothing moves when it comes or goes.
-    var shown = !offersDownload(d) && (open.length > 0 || lost || !!ask.busy || !!way);
+    var shown = !offersDownload(d) && (open.length > 0 || lost || !!ask.busy || !!way || !!cur.seasonsCameBack);
     if (shown || (d.seasons_pending && (d.more_seasons || []).length)) wrap.classList.add('has-ask');
     if (!shown && document.activeElement === go) wrap.querySelector('#ttl-pick-label').focus({ preventScroll: true });
     if (shown && go.hidden && wrap.isConnected) core.fadeIn(go);
@@ -3666,8 +3705,9 @@
     var lines = toArray(under.children).map(function (n) { return n.className.split(' ')[0]; });
     slideUnder(actions, under, function () {
       actions.textContent = '';
-      under.textContent = '';
-      fillActions(actions, under);
+      var drawn = el('div');
+      fillActions(actions, drawn);
+      keepFading(under, drawn);
       hide(under, !under.children.length);
       drawSeasons(true);
     });
@@ -3680,6 +3720,21 @@
     if (after && !before) core.fadeIn(after);
     toArray(under.children).forEach(function (n) { if (lines.indexOf(n.className.split(' ')[0]) < 0) core.fadeIn(n); });
     restoreFocus(key);
+  }
+
+  /* The lines *drawn* take the place of those under the actions; a line that is still easing in and
+     is drawn the same again stays as it is, since taking it out and putting it back would start its fade over. */
+  function keepFading(under, drawn) {
+    var old = toArray(under.children).filter(function (n) {
+      return n.getAnimations && n.getAnimations().some(function (a) { return a.animationName === 'fade-in' && a.playState !== 'finished'; });
+    });
+    var keep = toArray(drawn.children).map(function (n) {
+      var same = old.filter(function (o) { return o.className.replace(' fade-in', '') === n.className && o.textContent === n.textContent; })[0];
+      if (same) old.splice(old.indexOf(same), 1);
+      return same || n;
+    });
+    toArray(under.children).forEach(function (n) { if (keep.indexOf(n) < 0) n.remove(); });
+    keep.forEach(function (n, i) { if (under.children[i] !== n) under.insertBefore(n, under.children[i] || null); });
   }
 
   /* What stands below the actions slides in one motion as the line under them comes or goes, and once
