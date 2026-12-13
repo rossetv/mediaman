@@ -136,9 +136,10 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
             carried += 1
     assert heads >= 2
     assert carried == 1
-    # The carried scrim fades out at the hero's foot over the same length as the page's.
-    scrim = style(".cry-shade > i::before", DETAIL)["mask-image"]
-    assert "transparent 100vh, #000 calc(100vh + var(--ttl-foot))" in scrim
+    # The carried scrim stays whole to the foot, as the page's does: the picture under it does not
+    # fade there, so a scrim that thinned would leave it lighter than the glass that covers it.
+    assert "mask-image" not in style(".cry-shade > i::before", DETAIL)
+    assert "-webkit-mask-image" not in style(".cry-shade > i::before", DETAIL)
 
 
 def test_close_on_a_title_keeps_its_x_at_rest_lit_and_pressed_over_a_white_picture() -> None:
