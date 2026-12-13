@@ -6331,7 +6331,7 @@ const scenarios = {
   /* Full screen is entered, and then left, as the card counts down: Escape never reaches the page there. */
   async countdown_fullscreen(p) {
     const change = (el) => { doc.fullscreenElement = el; fire(doc, 'fullscreenchange'); };
-    const card = () => ({ counts: playState(p).label === 'Pause', leaving: p.q('[data-upnext]').classList.contains('is-leaving') });
+    const card = () => ({ counts: p.q('[data-upnext]').classList.contains('is-counting'), leaving: p.q('[data-upnext]').classList.contains('is-leaving') });
     await streamPlays(p, 0);
     endsNow(p);
     change(p.root);
