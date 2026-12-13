@@ -293,11 +293,10 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-body { display: flex; flex-direction: column; flex: 1; }
 .space-fig { flex: none; display: grid; min-height: 74px; margin-bottom: 6px; pointer-events: none; }
 .space-fig > * { grid-area: 1 / 1; min-width: 0; }
-/* One figure rolls up as the other rolls in: the one that goes drops out fast and the one that
-   comes rises evenly, so the two never stand legible over each other and the figure is never blank. */
-.space-fig > .space-fig__one { transition: opacity var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out); }
-.space-fig > .space-fig__one:not(.is-on) { opacity: 0; transform: translateY(8px); transition-timing-function: ease-out; }
-.space-fig > .space-fig__one:first-child:not(.is-on) { transform: translateY(-8px); }
+/* The figure of the whole and of a kind take turns: the one that goes rolls up out of the clip
+   as the one that comes rolls up into it (script), so the two are never in the same pixels. */
+.space-fig.is-rolling { overflow: hidden; }
+.space-fig > .space-fig__one:not(.is-on) { opacity: 0; }
 .space-fig__n {
   display: flex;
   flex-wrap: wrap;
@@ -656,6 +655,10 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 /* Words that change in place: the old fade where they stood while the new rise in. */
 .space-ghost { position: absolute; pointer-events: none; white-space: nowrap; }
 .space-in { display: inline-block; }
+/* Words that roll: the old above the new in a clip as tall as the words, which the roll gives back. */
+.space-roll { display: inline-block; overflow: hidden; vertical-align: top; max-width: 100%; }
+.space-roll__track, .space-roll__line { display: block; }
+.space-stat small > .space-roll { display: block; }
 .space-item .watch-keep { align-self: center; }
 .space-item .watch-keep::before { background-image: var(--g-chip-floor); }
 .space-more {
@@ -784,8 +787,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-notice > .ico.is-turning { animation: none; }
   /* What still changes only fades where it stands. */
   .space-layer { transition: opacity var(--dur) linear; }
-  .space-fig > .space-fig__one { transition: none; }
-  .space-layer.is-off, .space-fig > .space-fig__one:not(.is-on) { transform: none; }
+  .space-layer.is-off { transform: none; }
   .ui-toast-host .ui-toast { transform: none !important; }
 }
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
