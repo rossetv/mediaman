@@ -8857,13 +8857,14 @@ const scenarios = {
   /* The row of controls gives way a step at a time, as far as its room needs and no further. */
   async row_fit(p) {
     const row = p.q('.player-controls');
-    const steps = ['is-snug', 'is-tight', 'is-crowded'];
+    const steps = ['is-snug', 'is-tight', 'is-to-edge', 'is-crowded'];
     const has = (c) => row.classList.contains(c);
-    // What the controls need at each step; the CSS decides the real widths.
+    // What the controls need at each step, and the room the row takes out to the edges; the CSS decides the real widths.
     const need = () => (has('is-crowded') ? 300 : has('is-tight') ? 350 : has('is-snug') ? 380 : 420);
     let room = 0;
-    Object.defineProperty(row, 'scrollWidth', { get: () => Math.max(need(), room) });
-    Object.defineProperty(row, 'clientWidth', { get: () => room });
+    const width = () => room + (has('is-to-edge') ? 16 : 0);
+    Object.defineProperty(row, 'scrollWidth', { get: () => Math.max(need(), width()) });
+    Object.defineProperty(row, 'clientWidth', { get: () => width() });
     const at = async (w) => { room = w; p.win.sized.filter((s) => s.el === row).forEach((s) => s.fn()); p.tick(16); return steps.filter(has); };
     const watched = (sel) => p.win.sized.some((s) => s.el === row.querySelector(sel));
     // The observer's own call only asks for a fit in the next frame.
@@ -8873,7 +8874,7 @@ const scenarios = {
     p.tick(16);
     return {
       early: early,
-      widths: [await at(440), await at(400), await at(360), await at(320), await at(200), await at(440)],
+      widths: [await at(440), await at(400), await at(360), await at(340), await at(320), await at(200), await at(440)],
       watched: ['[data-tracks]', '[data-play-on]', '[data-slot="next"]', '.player-volume'].map(watched),
     };
   },

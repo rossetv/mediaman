@@ -1148,8 +1148,9 @@
 }
 /* What player.js sets, step by step, while the row has no room for every control. */
 .player:not(.is-away) .player-controls.is-snug .player-volume { display: none; }
-.player:not(.is-away) .player-controls.is-tight { gap: 0; margin-inline: -8px; }
+.player:not(.is-away) .player-controls.is-tight { gap: 0; }
 .player:not(.is-away) .player-controls.is-tight .player-opt .player-pill { padding: 0 4px; }
+.player:not(.is-away) .player-controls.is-to-edge { margin-inline: -8px; }
 /* Not a second line, which would run into the pills and cards stacked over the row. */
 .player:not(.is-away) .player-controls.is-crowded .player-btn--skip { display: none; }
 
