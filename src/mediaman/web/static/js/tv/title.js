@@ -393,6 +393,8 @@
     // Where they left a film that is away is remembered, for the library may not give it back at once.
     if (keptPlace(d)) s.kept = d.evicted.kept_place;
     else if (typeof d.kept_place === 'number' && d.kept_place > 0) s.kept = d.kept_place;
+    // Once the library answers again with no place, it is that answer that stands: the film may have been finished elsewhere.
+    else if (d.kind === 'movie' && d.in_library && !arrived) s.kept = null;
     var was = s.art;
     s.data = d;
     s.seasons = {};

@@ -2088,3 +2088,17 @@ def test_the_old_list_fragment_is_for_admins_only(
 
     assert (viewer.status_code, viewer.headers["location"]) == (303, "/")
     assert (owner.status_code, owner.headers["location"]) == (302, "/all/library")
+
+
+def test_a_shows_held_tmdb_id_is_read_without_listing_the_library(conn, monkeypatch):
+    insert_media_item(
+        conn, id="501", plex_rating_key="501", media_type="tv_season", show_rating_key="500"
+    )
+    conn.execute("UPDATE media_items SET tmdb_id = 4242 WHERE id = '501'")
+    conn.commit()
+    monkeypatch.setattr(
+        pages.catalog, "library_ids", lambda _c: pytest.fail("the whole library was read")
+    )
+    show = SimpleNamespace(key="500", tvdb_id=None)
+
+    assert pages.held_show_tmdb_id(conn, show) == 4242

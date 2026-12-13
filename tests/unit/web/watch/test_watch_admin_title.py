@@ -304,3 +304,38 @@ def test_an_evicted_film_says_its_size_then_and_what_its_room_went_to(admin, lib
         None,
         None,
     )
+
+
+def _progress(conn, username, position_s, updated_at):
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
+        " duration_s, watched, updated_at) VALUES (?, '100', '100', ?, 6720, 0, ?)",
+        (username, position_s, updated_at),
+    )
+    conn.commit()
+
+
+def test_a_film_watched_in_a_plex_app_says_when_plex_saw_it(admin, library):
+    library.execute("UPDATE media_items SET last_watched_at = '2026-11-30T20:00:00+00:00'")
+    library.commit()
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-11-30T20:00:00+00:00"
+    assert body["last_watched_by_you"] is False
+
+
+def test_the_later_of_plexs_date_and_the_saved_progress_is_the_last_watched(admin, library):
+    library.execute("UPDATE media_items SET last_watched_at = '2026-11-30T20:00:00+00:00'")
+    _progress(library, "admin", 2460, "2026-11-21T20:00:00+00:00")
+
+    older = _facts(admin, "movie-100")
+    library.execute("UPDATE watch_progress SET updated_at = '2026-12-02T20:00:00+00:00'")
+    library.commit()
+    newer = _facts(admin, "movie-100")
+
+    assert (older["last_watched"], older["last_watched_by_you"]) == (
+        "2026-11-30T20:00:00+00:00",
+        True,
+    )
+    assert newer["last_watched"] == "2026-12-02T20:00:00+00:00"
