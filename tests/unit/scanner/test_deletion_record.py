@@ -1084,7 +1084,8 @@ class TestClear:
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
-        assert radarr.mock_calls == []
+        # Asked before the removal whether it holds the film; never told of the deletion.
+        assert [name for name, *_ in radarr.mock_calls] == ["get_movie_by_tmdb"]
 
     def test_a_clear_once_a_part_removal_is_recorded_credits_its_bytes_once(
         self, conn, db_path, two_parts, monkeypatch

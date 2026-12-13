@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -30,7 +29,7 @@ from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.match import verify_movie, verify_season
 from mediaman.services.eviction.playing import playing_now
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.infra.storage.deletion import unavailable_folder
+from mediaman.services.infra.storage.deletion import still_on_disk, unavailable_folder
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._token_hashing import hash_token
@@ -181,10 +180,8 @@ def _local_folders(paths: list[str], arr_folder: object, levels: int) -> set[str
     return found
 
 
-# Radarr removes a movie's folder in the background after it answers the
-# delete, so a file can outlive the call by a moment.
+# How long a file may outlive the delete Radarr/Sonarr answered.
 _LOCAL_GONE_WAIT_SECONDS = 5.0
-_LOCAL_GONE_POLL_SECONDS = 0.25
 
 
 def _on_disk(paths: list[str]) -> list[str]:
@@ -192,13 +189,7 @@ def _on_disk(paths: list[str]) -> list[str]:
 
 
 def _still_on_disk(paths: list[str]) -> list[str]:
-    """Return which of *paths* are still on disk once the wait for them to go runs out."""
-    deadline = time.monotonic() + _LOCAL_GONE_WAIT_SECONDS
-    left = _on_disk(paths)
-    while left and time.monotonic() < deadline:
-        time.sleep(_LOCAL_GONE_POLL_SECONDS)
-        left = _on_disk(left)
-    return left
+    return still_on_disk(paths, wait_seconds=_LOCAL_GONE_WAIT_SECONDS)
 
 
 def _upstream_failed(service: str) -> JSONResponse:
