@@ -1390,11 +1390,10 @@ const scenarios = {
   },
 
   // The library's answer replaces its skeleton under the TMDB heading, which then stands higher and
-  // glides there, on a search typed or one the address opened whose library was too late to wait for.
+  // glides there, on a search the address opened whose library was too late to wait for.
   async libraryLandingGlidesHeading() {
     const slid = (opened) => async () => {
-      const p = await ready(ADMIN, opened ? 'mara' : '', null, undefined, { width: 390 });
-      if (!opened) await p.search('mara');
+      const p = await ready(ADMIN, 'mara', null, undefined, { width: 390 });
       p.wait(1000);
       await settle();
       const head = p.doc.querySelector('[data-results-head="tmdb"]');
@@ -1410,10 +1409,42 @@ const scenarios = {
       return slides.includes(head);
     };
     try {
-      return { opened: await slid(true)(), typed: await slid(false)() };
+      return { opened: await slid(true)() };
     } finally {
       delete Node.prototype.animate;
     }
+  },
+
+  // A typed search for a title the library has not: until the library answers only skeletons stand,
+  // never a heading over nothing, and what TMDB found arrives under its own heading.
+  async typedSearchOutsideTheLibrary() {
+    const skeletons = () => p.doc.querySelectorAll('.watch-card--skel').length;
+    const out = {};
+    for (const first of ['tmdb', 'lib']) {
+      var p = load(ADMIN, '', null, undefined, { width: 390 });
+      const finish = withMotion(p);
+      try {
+        p.type('tallow');
+        p.wait(200);
+        await settle();
+        finish();
+        const seen = [[p.heads(), skeletons() > 0]];
+        const answer = {
+          tmdb: () => p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] }),
+          lib: () => p.answer('/api/watch/search?', { items: [] }),
+        };
+        await answer[first]();
+        finish();
+        seen.push([p.heads(), skeletons() > 0]);
+        await answer[first === 'tmdb' ? 'lib' : 'tmdb']();
+        finish();
+        seen.push([p.heads(), skeletons() > 0]);
+        out[first] = seen;
+      } finally {
+        delete Node.prototype.animate;
+      }
+    }
+    return out;
   },
 
   // A heading whose card arrives with TMDB's answer stands where it is: it does not glide while the card appears in place.

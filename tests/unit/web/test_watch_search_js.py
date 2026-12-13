@@ -402,7 +402,18 @@ def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_an
 
 
 def test_the_library_landing_under_a_shown_skeleton_glides_what_follows_into_place() -> None:
-    assert _run("libraryLandingGlidesHeading") == {"opened": True, "typed": True}
+    assert _run("libraryLandingGlidesHeading") == {"opened": True}
+
+
+def test_a_typed_search_the_library_has_nothing_for_never_shows_a_heading_over_nothing() -> None:
+    out = _run("typedSearchOutsideTheLibrary")
+    # Skeletons stand alone while the library is out, whichever answers first.
+    assert out["tmdb"] == [[[], True], [[], True], [["Available to download"], False]]
+    assert out["lib"] == [
+        [[], True],
+        [["Available to download"], True],
+        [["Available to download"], False],
+    ]
 
 
 def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
