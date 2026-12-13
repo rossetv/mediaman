@@ -2375,6 +2375,26 @@
       new Date(then.getFullYear(), then.getMonth(), then.getDate())) / 86400000);
   }
 
+  /* How long ago a day was, as the facts of an evicted film say it: "yesterday", "3 weeks ago". */
+  function ago(iso) {
+    var d = daysAgo(iso);
+    if (d === null) return '';
+    if (d < 1) return 'today';
+    if (d === 1) return 'yesterday';
+    if (d < 7) return d + ' days ago';
+    if (d < 14) return 'last week';
+    if (d < 61) return Math.round(d / 7) + ' weeks ago';
+    var months = Math.round(d / 30.44);
+    return months < 24 ? months + ' months ago' : Math.floor(d / 365.25) + ' years ago';
+  }
+
+  /* Who last watched an evicted film, where it is the person looking, and how far they got. */
+  function lastWatchSub(f) {
+    if (!f.last_watched_by_you) return '';
+    var at = f.last_watched_place;
+    return at ? 'by you, ' + plural(Math.max(1, Math.round(at / 60)), 'minute', 'minutes') + ' in' : 'by you';
+  }
+
   function whenEvicted(iso) {
     var n = daysAgo(iso);
     return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : day(iso);
@@ -2585,7 +2605,8 @@
       if (d.play && d.in_library) actions.appendChild(playLink(d.play));
       else if (back) {
         actions.appendChild(statePill('dl-state--done ttl__asking', 'Ready', 'i-circle-check'));
-        againNote(under); // it stands until Play takes Ready's place, so nothing under it moves twice
+        // Where it was left stands until Play takes Ready's place, so nothing under it moves twice.
+        if (cur.keptPlace) under.appendChild(placeLine(cur.keptPlace));
       }
       else actions.appendChild(statePill('dl-state--done', 'Ready to watch', 'i-circle-check'));
       if (cur.addedNow && !back) under.appendChild(note('In your library. Added just now.', 'i-circle-check', 'ttl__note-ok'));
@@ -3115,9 +3136,7 @@
     if (!shown && document.activeElement === go) wrap.querySelector('#ttl-pick-label').focus({ preventScroll: true });
     if (shown && go.hidden && wrap.isConnected) core.fadeIn(go);
     hide(go, !shown);
-    // Evicted seasons come back by Download again, as on every other surface.
-    var evictedPicks = n > 0 && pickedSeasons(d).every(function (number) { return !!evictedSeason(d, seasonOf(d, number)); });
-    var label = way ? way.text : ask.checks ? 'Checking…' : ask.busy ? 'Adding…' : lost ? 'Check again' : n ? (evictedPicks ? 'Download again' : 'Download ' + plural(n, 'season', 'seasons')) : 'Pick seasons';
+    var label = way ? way.text : ask.checks ? 'Checking…' : ask.busy ? 'Adding…' : lost ? 'Check again' : n ? 'Download ' + plural(n, 'season', 'seasons') : 'Pick seasons';
     go.classList.toggle('is-queued', !!way && way.state === 'queued');
     go.classList.toggle('is-downloading', !!way && way.state === 'downloading');
     // White once there is something to press, as Play is.
@@ -4628,7 +4647,8 @@
       var gone = cur.factsGone = !!f.evicted && evictedNow(cur.data);
       row(gone ? 'Size when evicted' : 'Size on disk', f.size || '—');
       if (f.added || !f.evicted) row('Added', f.added ? day(f.added) : '—');
-      row('Last watched', f.last_watched ? day(f.last_watched) : 'Never', f.last_watched ? '' : 'is-warning');
+      if (f.last_watched) row('Last watched', ago(f.last_watched).replace(/^./, function (c) { return c.toUpperCase(); }), '', lastWatchSub(f));
+      else row('Last watched', 'Never', 'is-warning');
       if (gone) row('Evicted', whenEvicted(f.evicted.at), '', roomFor(f.evicted['for']));
       else {
         var cleanup = f.evicted ? { label: 'Stays at least a day', sub: 'downloaded again today' } : f.cleanup;

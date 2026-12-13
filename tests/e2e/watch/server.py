@@ -79,8 +79,41 @@ def _install_disks() -> None:
     line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
 
 
+_BACK_KEYS = 90000
+
+
+def _back(key: str) -> tuple[str, int | None, int] | None:
+    """The title (a film's, or a show's), the season, and the show's index in the library, of an
+    evicted film or season that came back: ``states.download`` keys it ``back-<n>``, and the
+    download route makes that the number Plex gives, ``_BACK_KEYS`` + n."""
+    for e in lib.EVICTIONS:
+        title = e.title if e.show is None else f"{e.show} · {e.title}"
+        if key == str(_BACK_KEYS + 100 + zlib.crc32(title.encode()) % 900):
+            j = next((j for j, s in enumerate(lib.SHOWS) if s.title == e.show), -1)
+            return (e.show or e.title, e.season, j)
+    return None
+
+
 def _plex_node(key: str) -> str | None:
     pics = f'thumb="/library/metadata/{key}/thumb/1" art="/library/metadata/{key}/art/1"'
+    back = _back(key)
+    if back is not None and back[1] is None:
+        return (
+            f'<MediaContainer librarySectionID="1"><Video type="movie" ratingKey="{key}"'
+            f' title="{_xml(back[0])}" year="2019" duration="6000000" summary="A film."'
+            f' {pics}><Media><Part id="{key}"><Stream id="1" streamType="1" codec="h264"/>'
+            '<Stream id="2" streamType="2" selected="1" displayTitle="English"/></Part>'
+            "</Media></Video></MediaContainer>"
+        )
+    if back is not None and back[2] >= 0:
+        j, n = back[2], back[1]
+        section = 3 if lib.SHOWS[j].anime else 2
+        return (
+            f'<MediaContainer librarySectionID="{section}"><Directory type="season"'
+            f' ratingKey="{key}" parentRatingKey="{states.show_key(j)}" index="{n}"'
+            f' title="Season {n}" parentTitle="{_xml(back[0])}" leafCount="{states.EPISODES}"'
+            f" {pics}/></MediaContainer>"
+        )
     for i, m in enumerate(lib.MOVIES):
         if states.movie_key(i) == key:
             return (
@@ -351,8 +384,11 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
                 conn.close()
 
     def state(name: str, play: bool = False) -> JSONResponse:
+        from mediaman.services.watch_catalog import clear_library_index
+
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             states.apply(conn, world, name, secret_key)
+            clear_library_index()
             return {}
 
         answer = run(go)
@@ -364,8 +400,22 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
 
     def download(title: str, stage: str, percent: int = 0) -> JSONResponse:
+        from mediaman.services.watch_catalog import clear_library_index
+
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             states.download(conn, world, title, stage, percent)
+            # Watch opens a title only by a number, as Plex's keys are.
+            for (key,) in conn.execute(
+                "SELECT id FROM media_items WHERE id LIKE 'back-%'"
+            ).fetchall():
+                number = str(_BACK_KEYS + int(key.removeprefix("back-")))
+                with conn:
+                    conn.execute(
+                        "UPDATE media_items SET id = ?, plex_rating_key = ? WHERE id = ?",
+                        (number, number, key),
+                    )
+            # The library is read from the database directly here, as no scan has run.
+            clear_library_index()
             return {}
 
         return run(go)

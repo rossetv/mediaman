@@ -768,17 +768,18 @@ def was_evicted_film(conn: sqlite3.Connection, tmdb_id: int) -> bool:
     )
 
 
-def last_watched_of(conn: sqlite3.Connection, media_item_id: str) -> str | None:
-    """When anybody last watched the item *media_item_id*, set-aside places included: its
-    library row may be gone."""
+def last_watch_of(conn: sqlite3.Connection, media_item_id: str) -> tuple[str, str] | None:
+    """When anybody last watched the item *media_item_id*, and who, set-aside places included:
+    its library row may be gone."""
     row = conn.execute(
-        "SELECT MAX(updated_at) AS at FROM (SELECT updated_at FROM watch_progress"
+        "SELECT updated_at, username FROM (SELECT updated_at, username FROM watch_progress"
         " WHERE media_item_id = ? AND (position_s > 0 OR watched = 1)"
-        " UNION ALL SELECT updated_at FROM pruned_progress"
-        " WHERE media_item_id = ? AND (position_s > 0 OR watched = 1))",
+        " UNION ALL SELECT updated_at, username FROM pruned_progress"
+        " WHERE media_item_id = ? AND (position_s > 0 OR watched = 1))"
+        " ORDER BY updated_at DESC LIMIT 1",
         (media_item_id, media_item_id),
     ).fetchone()
-    return row["at"] if row else None
+    return (row["updated_at"], row["username"]) if row else None
 
 
 def item_added_at(conn: sqlite3.Connection, media_item_id: str) -> str | None:
@@ -919,7 +920,7 @@ __all__ = [
     "in_order",
     "is_poster_key_allowed",
     "item_added_at",
-    "last_watched_of",
+    "last_watch_of",
     "library_movies",
     "library_shows",
     "mark_fields",
