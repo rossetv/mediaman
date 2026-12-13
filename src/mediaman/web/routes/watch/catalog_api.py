@@ -80,6 +80,7 @@ from mediaman.web.repository.watch_progress import (
     kept_place,
     kept_place_by_tmdb_id,
     kept_show_places,
+    set_aside_last_watch,
     show_progress,
 )
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -1245,6 +1246,13 @@ def _title_of_fields(
         )
     if library_ref is None and can_download(conn, secret)["movie" if kind == "movie" else "show"]:
         state, pct = arr.state(kind, tmdb_id)
+        # Radarr counts as downloading what waits its turn; the way back says it is queued.
+        if (
+            kind == "movie"
+            and state == "downloading"
+            and tmdb_id in arr.caches.get("radarr_queue_waiting", ())
+        ):
+            state = "queued"
         if (out["evicted"] or out["evicted_seasons"]) and state in (
             ACTION_IN_LIBRARY,
             ACTION_PARTIAL,
@@ -1819,16 +1827,24 @@ def _later(a: str | None, b: str | None) -> str | None:
 
 
 def _last_watched_by(
-    conn: sqlite3.Connection, film_key: str, username: str, plex_last: str | None = None
+    conn: sqlite3.Connection,
+    film_key: str,
+    username: str,
+    plex_last: str | None = None,
+    tmdb_id: int | None = None,
 ) -> dict[str, Any]:
     """When the film was last watched, and where, when *username* was the one. *plex_last*
-    is the library's own record, which covers watching in a Plex app."""
+    is the library's own record, which covers watching in a Plex app. *tmdb_id* is of a film
+    in the library, whose place set aside while it was away counts until the scan gives it back."""
     last = lib.last_watch_of(conn, film_key)
-    by_you = bool(last and last[1] == username)
-    place = kept_place(conn, username, film_key) if by_you else None
+    place = kept_place(conn, username, film_key) if last and last[1] == username else None
+    aside = set_aside_last_watch(conn, tmdb_id) if tmdb_id else None
+    if aside is not None and (last is None or _later(aside[0], last[0]) == aside[0]):
+        last = (aside[0], aside[1])
+        place = aside[2] if aside[1] == username else None
     return {
         "last_watched": _later(last[0] if last else None, plex_last),
-        "last_watched_by_you": by_you,
+        "last_watched_by_you": bool(last and last[1] == username),
         "last_watched_place": None if place is None else int(place),
     }
 
@@ -1913,7 +1929,9 @@ def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> 
             "size_bytes": facts.size_bytes,
             "added": facts.added_at,
             **(
-                _last_watched_by(conn, key, admin, facts.last_watched_at)
+                _last_watched_by(
+                    conn, key, admin, facts.last_watched_at, lib.film_tmdb_id(conn, key)
+                )
                 if kind == "movie"
                 else {"last_watched": facts.last_watched_at}
             ),

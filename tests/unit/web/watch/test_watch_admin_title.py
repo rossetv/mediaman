@@ -339,3 +339,59 @@ def test_the_later_of_plexs_date_and_the_saved_progress_is_the_last_watched(admi
         True,
     )
     assert newer["last_watched"] == "2026-12-02T20:00:00+00:00"
+
+
+def _set_aside(conn, username, position_s, updated_at, *, tmdb_id=77, watched=0):
+    conn.execute(
+        "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+        " duration_s, watched, updated_at, file_path, pruned_at, tmdb_id) VALUES"
+        " (?, 'old', 'old-100', ?, 6720, ?, ?, '/f', '2026-12-11T03:00:00+00:00', ?)",
+        (username, position_s, watched, updated_at, tmdb_id),
+    )
+    conn.commit()
+
+
+def test_a_returned_film_says_who_last_watched_it_and_how_far_from_the_place_set_aside(
+    admin, library
+):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    _set_aside(library, "admin", 2460, "2026-11-21T20:00:00+00:00")
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-11-21T20:00:00+00:00"
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 2460)
+
+
+def test_a_returned_film_names_another_viewer_who_left_a_place_without_giving_theirs(
+    admin, library
+):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    library.commit()
+    insert_admin_user(library, username="bob", role="viewer")
+    _set_aside(library, "bob", 2460, "2026-11-21T20:00:00+00:00")
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-11-21T20:00:00+00:00"
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (False, None)
+
+
+def test_a_watch_after_the_place_was_set_aside_is_the_last_one_of_a_returned_film(admin, library):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    library.commit()
+    insert_admin_user(library, username="bob", role="viewer")
+    _set_aside(library, "bob", 2460, "2026-11-21T20:00:00+00:00")
+    _progress(library, "admin", 600, "2026-12-12T20:00:00+00:00")
+
+    body = _facts(admin, "movie-100")
+
+    assert body["last_watched"] == "2026-12-12T20:00:00+00:00"
+    assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 600)
+
+
+def test_a_place_set_aside_for_another_film_is_not_a_returned_film_s_last_watch(admin, library):
+    library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '100'")
+    _set_aside(library, "admin", 2460, "2026-11-21T20:00:00+00:00", tmdb_id=78)
+
+    assert _facts(admin, "movie-100")["last_watched"] is None

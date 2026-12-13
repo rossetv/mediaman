@@ -1262,6 +1262,27 @@ class TestTmdbTitle:
 
         assert body["evicted"]["step"] == "queued"
 
+    def test_an_evicted_film_waiting_in_radarr_s_queue_is_queued_not_downloading(
+        self, viewer, library, tmdb, arr
+    ):
+        _evict(library, "120", "Glass Onion", tmdb_id=12)
+        arr.add_movie(12, "Glass Onion")
+        arr.queue.append(
+            {
+                "status": "queued",
+                "trackedDownloadState": "downloading",
+                "trackedDownloadStatus": "ok",
+                "size": 1000,
+                "sizeleft": 1000,
+                "movie": {"tmdbId": 12},
+            }
+        )
+
+        body = viewer.get("/api/watch/title/tmdb-movie-12").json()
+
+        assert body["evicted"]["step"] == "queued"
+        assert (body["download"]["state"], body["download"]["pct"]) == ("queued", 0)
+
     def test_the_genres_and_cast_name_what_they_lead_to(self, viewer, tmdb, arr):
         tmdb.detail[12]["genres"] = [{"id": 27, "name": "Horror"}]
         tmdb.detail[12]["credits"] = {"cast": [{"id": 4, "name": "Glass Marlowe"}]}
