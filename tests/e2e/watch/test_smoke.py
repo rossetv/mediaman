@@ -127,19 +127,21 @@ def test_smoke_a_download_s_status_is_of_the_title_asked_for(watch_app: WatchApp
 def test_smoke_an_evicted_film_s_page_follows_its_way_back(watch_app: WatchApp) -> None:
     watch_app.state("usual")
 
-    def seen() -> tuple[object, object]:
+    def seen() -> tuple[object, object, object]:
         page = _api(watch_app, "/api/watch/title/tmdb-movie-6000")
-        return page["download"]["state"], (page["evicted"] or {}).get("step")
+        download = page["download"] or {}
+        return download.get("state"), (page["evicted"] or {}).get("step"), page["in_library"]
 
     steps = [seen()]
     for stage, percent in (("queued", 0), ("downloading", 40), ("ready", 0)):
         watch_app.download("Windward", stage, percent)
         steps.append(seen())
     assert steps == [
-        (None, "evicted"),
-        ("downloading", "queued"),
-        ("downloading", "downloading"),
-        ("in_library", None),
+        (None, "evicted", False),
+        ("downloading", "queued", False),
+        ("downloading", "downloading", False),
+        # Back, the film is in the library: its page plays it, with no download left to follow.
+        (None, None, True),
     ]
 
 

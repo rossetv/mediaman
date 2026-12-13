@@ -101,6 +101,7 @@ from mediaman.web.routes.watch.pages import (
     _primary_episode,
     _season_watched,
     can_download,
+    held_show_tmdb_id,
     open_plex,
     play_href,
     plex_error_code,
@@ -823,14 +824,6 @@ def _show_tmdb_id(
     )
 
 
-def _held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
-    """As ``_show_tmdb_id``, from what is held: neither Sonarr nor TMDB is asked."""
-    own, _year = catalog.library_ids(conn).get(f"show-{listed.key}", (None, None))
-    if own or not listed.tvdb_id:
-        return own
-    return catalog.held_tmdb_id_for_tvdb(listed.tvdb_id)
-
-
 def _is_described(season: PlexSeason, episodes: Sequence[PlexEpisode]) -> bool:
     return bool(season.summary) and all(e.summary and e.aired for e in episodes)
 
@@ -1017,7 +1010,7 @@ def _show_title(
     progress = seen_titles.with_covered(
         conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
     )
-    kept = kept_show_places(conn, username, listed.tvdb_id, _held_show_tmdb_id(conn, listed))
+    kept = kept_show_places(conn, username, listed.tvdb_id, held_show_tmdb_id(conn, listed))
     reading: Future[Any] | None = None
     show: PlexShow | None = None
     try:
@@ -1739,7 +1732,7 @@ def api_watch_title_season(
         tmdb_id = (
             _show_tmdb_id(request, conn, client, listed)
             if words
-            else _held_show_tmdb_id(conn, listed)
+            else held_show_tmdb_id(conn, listed)
         )
         # Who knows a show by its TVDB id alone is yet to be asked.
         pending = tmdb_id is None and not words and bool(listed.tvdb_id)
@@ -1752,7 +1745,7 @@ def api_watch_title_season(
     progress = seen_titles.with_covered(
         conn, username, libraries, key, show_progress(conn, username, key)
     )
-    kept = kept_show_places(conn, username, listed.tvdb_id, _held_show_tmdb_id(conn, listed))
+    kept = kept_show_places(conn, username, listed.tvdb_id, held_show_tmdb_id(conn, listed))
     _with_kept(progress, kept, episodes, number, key)
     return respond_ok(
         {

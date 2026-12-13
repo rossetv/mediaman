@@ -1520,6 +1520,47 @@ class TestPlayerPage:
 
         assert get("/watch/play/100").json()["start_s"] == 1200
 
+    @staticmethod
+    def _set_aside(conn, **ids):
+        conn.execute(
+            "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, watched, updated_at, file_path, pruned_at, season_number,"
+            " episode_path, episode_number, tmdb_id, tvdb_id) VALUES ('aoife', 'old', 'old',"
+            " 2460, 6000, 0, '2026-11-21T20:00:00', '/f', '2026-12-11T03:00:00', ?, ?, ?, ?, ?)",
+            (
+                ids.get("season"),
+                ids.get("path"),
+                ids.get("episode"),
+                ids.get("tmdb"),
+                ids.get("tvdb"),
+            ),
+        )
+        conn.commit()
+
+    def test_a_film_back_before_the_scan_gives_the_place_back_starts_where_it_was_left(
+        self, get, conn
+    ):
+        conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id = '100'")
+        self._set_aside(conn, tmdb=11)
+
+        assert get("/watch/play/100").json()["start_s"] == 2460
+
+    def test_a_film_with_progress_of_its_own_ignores_the_place_set_aside(self, get, conn):
+        conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id = '100'")
+        self._set_aside(conn, tmdb=11)
+        _play(conn, "aoife", "100", position=5, duration=6000, item="100")
+
+        assert get("/watch/play/100").json()["start_s"] == 0
+
+    def test_an_episode_back_before_the_scan_gives_the_place_back_starts_where_it_was_left(
+        self, get, conn
+    ):
+        conn.execute("UPDATE media_items SET tvdb_id = 5500 WHERE show_rating_key = '500'")
+        self._set_aside(conn, tvdb=5500, season=1, path="/e.mkv", episode=2)
+
+        assert get("/watch/play/512").json()["start_s"] == 2460
+        assert get("/watch/play/511").json()["start_s"] == 0
+
     def test_a_title_just_begun_starts_at_zero(self, get, conn):
         _play(conn, "aoife", "100", position=5, duration=6000, item="100")
 
