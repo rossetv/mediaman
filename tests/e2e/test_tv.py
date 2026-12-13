@@ -523,13 +523,13 @@ def test_a_tv_playing_when_mediaman_is_killed_goes_on_where_it_was_once_mediaman
     http.dispose()
 
 
-if __name__ == "__main__":
-    _serve(Path(sys.argv[1]), int(sys.argv[2]))
-
-
 def test_a_720p_tv_is_sent_backdrops_no_wider_than_its_screen_draws_them(tv):
     tv.page.set_viewport_size({"width": 1280, "height": 720})
     _home(tv)
     art = [r for r in tv.requests if "/plex-art/" in r.url]
     widths = {parse_qs(urlsplit(r.url).query).get("w", [""])[0] for r in art}
     assert art and widths == {"1280"}
+
+
+if __name__ == "__main__":
+    _serve(Path(sys.argv[1]), int(sys.argv[2]))

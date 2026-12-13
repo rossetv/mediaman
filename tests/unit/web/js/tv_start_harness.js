@@ -31,6 +31,26 @@ const SCENARIOS = {
     await t.step(2000);
     return { starting, asks: asks(t), then: t.says() };
   },
+  // Play now on the next episode's card, then Back before the next episode has started.
+  async stopBetweenEpisodes() {
+    const t = await stuck(false);
+    t.now = film({ state: 'upnext', url: null, upnext_in_s: 9, next: { season: 1, episode: 5, title: 'Windfall' } });
+    await t.step(1500);
+    t.answers.ask = (call) => {
+      if (call.body.what === 'stop') t.now = null;
+      else t.now = film({ play_id: 'p2', state: 'starting', url: null });
+      return { ok: true };
+    };
+    t.answers.poll = () => ready({ play: t.now });
+    t.key(RIGHT);
+    await t.step(100);
+    t.key(OK);
+    await t.step(300);
+    const starting = t.says();
+    t.key(BACK);
+    await t.step(300);
+    return { starting, asks: asks(t) };
+  },
   // Left waiting: what the page offers as the wait goes on, and OK on it.
   async slowStart() {
     const t = await stuck(false);
