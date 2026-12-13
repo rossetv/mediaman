@@ -80,6 +80,7 @@ from mediaman.web.repository.watch_progress import (
     kept_place,
     kept_place_by_tmdb_id,
     kept_show_places,
+    later,
     set_aside_last_watch,
     show_progress,
 )
@@ -1819,13 +1820,6 @@ def _cleanup(
     return {"label": "Reclaimable", "sub": "only if its disk needs room"}
 
 
-def _later(a: str | None, b: str | None) -> str | None:
-    if not a or not b:
-        return a or b
-    pa, pb = parse_iso_utc(a), parse_iso_utc(b)
-    return a if pa is None or pb is None or pa >= pb else b
-
-
 def _last_watched_by(
     conn: sqlite3.Connection,
     film_key: str,
@@ -1839,11 +1833,11 @@ def _last_watched_by(
     last = lib.last_watch_of(conn, film_key)
     place = kept_place(conn, username, film_key) if last and last[1] == username else None
     aside = set_aside_last_watch(conn, tmdb_id) if tmdb_id else None
-    if aside is not None and (last is None or _later(aside[0], last[0]) == aside[0]):
+    if aside is not None and (last is None or later(aside[0], last[0]) == aside[0]):
         last = (aside[0], aside[1])
         place = aside[2] if aside[1] == username else None
     return {
-        "last_watched": _later(last[0] if last else None, plex_last),
+        "last_watched": later(last[0] if last else None, plex_last),
         "last_watched_by_you": bool(last and last[1] == username),
         "last_watched_place": None if place is None else int(place),
     }

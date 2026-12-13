@@ -21,7 +21,12 @@ from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.eviction.line import GB
 from mediaman.web.routes.dashboard import _data, _lists
 from mediaman.web.routes.dashboard import router as dashboard_router
-from tests.helpers.factories import insert_audit_log, insert_media_item, insert_settings
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_audit_log,
+    insert_media_item,
+    insert_settings,
+)
 
 PATHS = [
     "/api/dashboard/stats",
@@ -520,6 +525,23 @@ class TestReclaimable:
         assert disk["items"][0]["last_watched_at"] is not None
         assert disk["items"][1]["last_watched_at"] is None
         assert disk["items"][1]["added_at"] is not None
+
+    def test_a_returned_film_is_last_watched_when_its_set_aside_place_says(self, get, conn, world):
+        _film(conn, world, "returned", 6, added=500)
+        conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = 'returned'")
+        conn.commit()
+        insert_admin_user(conn, username="bob", role="viewer")
+        conn.execute(
+            "INSERT INTO pruned_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, watched, updated_at, file_path, pruned_at, tmdb_id) VALUES"
+            " ('bob', 'old', 'old-1', 2460, 6720, 0, '2026-11-21T20:00:00+00:00', '/f',"
+            " '2026-12-11T03:00:00+00:00', 77)"
+        )
+        conn.commit()
+
+        (item,) = get("/api/dashboard/reclaimable")["disks"][0]["items"]
+
+        assert item["last_watched_at"] == "2026-11-21T20:00:00+00:00"
 
     def test_the_summary_counts_titles_once_and_the_line_says_how_many_more_follow(
         self, get, conn, world

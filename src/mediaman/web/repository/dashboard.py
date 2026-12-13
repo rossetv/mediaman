@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.web.repository.watch_progress import set_aside_film_watches
 
 # The redownload index only needs the most-recent timestamp per title to
 # decide whether an evicted title was fetched again. A re-download that
@@ -198,6 +199,8 @@ def fetch_title_facts(conn: sqlite3.Connection, ids: Iterable[str]) -> dict[str,
     """Return what each of the library titles *ids* is shown with."""
     wanted = list(dict.fromkeys(ids))
     out: dict[str, TitleFacts] = {}
+    # A film back from an eviction counts the place set aside while it was away.
+    set_aside = set_aside_film_watches(conn) if wanted else {}
     for start in range(0, len(wanted), _CHUNK):
         chunk = wanted[start : start + _CHUNK]
         # rationale: only "?" placeholders are interpolated; every value is bound
@@ -213,7 +216,7 @@ def fetch_title_facts(conn: sqlite3.Connection, ids: Iterable[str]) -> dict[str,
         for r in rows:
             out[r["id"]] = TitleFacts(
                 r["added_at"],
-                _latest(r["last_watched_at"], r["credited_at"]),
+                _latest(r["last_watched_at"], r["credited_at"], set_aside.get(r["id"])),
                 r["plex_rating_key"],
                 r["found_at"],
             )

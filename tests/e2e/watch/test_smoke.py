@@ -413,6 +413,8 @@ def test_smoke_a_returned_film_keeps_its_last_watch_and_one_year(watch_app: Watc
     assert page["year"] == _api(watch_app, "/api/watch/title/tmdb-movie-6001")["year"] == 2019
     home = _api(watch_app, "/api/watch/library/library/row?limit=60")["items"]
     assert [c["subtitle"] for c in home if c["title"] == "The Lantern Keepers"] == ["Movie · 2019"]
+    (card,) = (c for c in home if c["title"] == "The Lantern Keepers")
+    assert "Never watched" not in card["admin"]["facts"]
 
 
 def test_smoke_a_search_outside_the_library_finds_a_title_of_two_words(
