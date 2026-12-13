@@ -704,16 +704,72 @@ def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
         page.context.close()
 
 
-# The toast is clear of the panel, or sits wholly inside it between the end of the pane and the foot.
+# The toast is clear of the panel, or wholly inside it below the end of the pane: between the pane
+# and the foot, or over the foot.
 _TOAST_CLEAR = """(notch) => {
   const r = q => document.querySelector(q).getBoundingClientRect();
-  const panel = r('.space__panel'), t = r('.ui-toast'), pane = r('.space-pane.is-on'), foot = r('.space__foot');
+  const panel = r('.space__panel'), t = r('.ui-toast'), pane = r('.space-pane.is-on');
   const off = b => b.left >= notch.left && b.right <= innerWidth - notch.right && b.bottom <= innerHeight - notch.bottom;
   if (!off(panel) || !off(t)) return false;
   const clear = t.right <= panel.left || t.left >= panel.right || t.bottom <= panel.top || t.top >= panel.bottom;
-  const kept = t.left >= panel.left && t.right <= panel.right && pane.bottom <= t.top + 0.5 && t.bottom <= foot.top + 0.5;
+  const kept = t.left >= panel.left && t.right <= panel.right && pane.bottom <= t.top + 0.5 && t.bottom <= panel.bottom;
   return clear || kept;
 }"""
+
+# One real frame: each toast that shows, and every word or picture of the pane that shows under one.
+_UNDER = """() => {
+  const seen = e => { let o = 1; for (let x = e; x; x = x.parentElement) { const s = getComputedStyle(x);
+    if (s.display === 'none' || s.visibility === 'hidden') return 0; o *= parseFloat(s.opacity); } return o; };
+  const pane = document.querySelector('.space-pane.is-on');
+  const p = pane.getBoundingClientRect();
+  const toasts = [...document.querySelectorAll('.ui-toast')].filter(t => seen(t) > 0.05).map(t => t.getBoundingClientRect());
+  const hits = [];
+  const walk = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const el = n.nodeType === 3 ? n.parentElement : n;
+    if (n.nodeType === 3 ? !n.textContent.trim() : n.tagName !== 'IMG') continue;
+    if (seen(el) < 0.05) continue;
+    const g = document.createRange();
+    g.selectNodeContents(n);
+    for (const b of n.nodeType === 3 ? g.getClientRects() : [n.getBoundingClientRect()]) {
+      const c = [Math.max(b.left, p.left), Math.max(b.top, p.top), Math.min(b.right, p.right), Math.min(b.bottom, p.bottom)];
+      if (c[2] - c[0] < 1 || c[3] - c[1] < 1) continue;
+      for (const t of toasts) {
+        if (Math.min(c[2], t.right) - Math.max(c[0], t.left) > 1 && Math.min(c[3], t.bottom) - Math.max(c[1], t.top) > 1)
+          hits.push([(n.textContent || n.alt || 'img').trim().slice(0, 30), Math.round(c[1]), Math.round(c[3]), Math.round(t.top)]);
+      }
+    }
+  }
+  const moving = document.getAnimations().some(a => a.playState === 'running' && a.effect
+    && a.effect.getComputedTiming().iterations !== Infinity && a.timeline instanceof DocumentTimeline);
+  return { hits, toasts: toasts.length, opacities: [...document.querySelectorAll('.ui-toast')].map(seen),
+    leaving: document.querySelectorAll('.ui-toast.is-leaving').length,
+    said: [...document.querySelectorAll('.ui-toast:not(.is-leaving)')].map(t => t.textContent).join(' '),
+    bottom: Math.round(p.bottom), busy: moving };
+}"""
+
+
+def _toast_film(
+    page: Any, action: Any, done: str, began: str = "f => true"
+) -> list[dict[str, Any]]:
+    """Every real frame from before *action* until the toasts and the pane are at rest and *done*
+    (a page function of the last frame) holds, once some frame since the start was *began*."""
+    return _record(
+        page,
+        action,
+        _UNDER,
+        f"rec => rec.some({began}) && !rec[rec.length - 1].busy && ({done})(rec[rec.length - 1])",
+    )
+
+
+def _covers_nothing(rec: list[dict[str, Any]], reduced: bool) -> None:
+    for frame in rec:
+        assert frame["hits"] == [], frame
+    if reduced:
+        # Nothing fades: a toast is there or not, and the pane's end moves in one step.
+        assert all(o < 0.05 or o > 0.99 for f in rec for o in f["opacities"]), rec
+        ends = [f["bottom"] for f in rec]
+        assert len({b for a, b in itertools.pairwise(ends) if a != b}) <= 1, ends
 
 
 _NONE = {"top": 0, "right": 0, "bottom": 0, "left": 0}
@@ -722,24 +778,41 @@ _SIDEWAYS = {"top": 0, "right": 47, "bottom": 21, "left": 47}
 
 # A phone held upright; tablets and windows; phones on their side, notched, where the panel is short.
 @pytest.mark.parametrize(
-    ("size", "notch"),
+    ("size", "notch", "reduced"),
     [
-        ((390, 844), _NONE),
-        ((600, 1024), _NONE),
-        ((768, 1024), _NONE),
-        ((900, 1024), _NONE),
-        ((1024, 768), _NONE),
-        ((1280, 1024), _NONE),
-        ((1920, 1024), _NONE),
-        ((844, 390), _SIDEWAYS),
-        ((932, 430), _SIDEWAYS),
+        ((390, 844), _NONE, False),
+        ((600, 1024), _NONE, False),
+        ((768, 1024), _NONE, False),
+        ((900, 1024), _NONE, False),
+        ((1024, 768), _NONE, False),
+        ((1280, 1024), _NONE, False),
+        ((1920, 1024), _NONE, False),
+        ((844, 390), _NONE, False),
+        ((844, 390), _SIDEWAYS, False),
+        ((932, 430), _SIDEWAYS, False),
+        ((768, 1024), _NONE, True),
+        ((844, 390), _SIDEWAYS, True),
     ],
-    ids=lambda v: f"{v[0]}x{v[1]}" if isinstance(v, tuple) else "notch" if v["left"] else "plain",
+    ids=lambda v: (
+        f"{v[0]}x{v[1]}"
+        if isinstance(v, tuple)
+        else ("reduced" if v else "motion")
+        if isinstance(v, bool)
+        else "notch"
+        if v["left"]
+        else "plain"
+    ),
 )
 def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
-    browser: Any, watch_state: WatchApp, size: tuple[int, int], notch: dict[str, int]
+    browser: Any,
+    watch_state: WatchApp,
+    size: tuple[int, int],
+    notch: dict[str, int],
+    reduced: bool,
 ) -> None:
-    page = _open(browser, watch_state, "390" if size[0] == 390 else "1280", insets=notch)
+    # The page's own clock: the frames are read as they are drawn.
+    viewport = "390" if size[0] == 390 else "1280"
+    page = _open(browser, watch_state, viewport, reduced, clock=False, insets=notch)
     try:
         if size[0] != 390:
             page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -747,10 +820,50 @@ def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
         _tab(page, "reclaimable")
         page.click("[data-space-keep]")
         page.wait_for_selector("#watch-keep-menu.is-open")
-        page.click("#watch-keep-menu [data-days='7']")
-        page.wait_for_selector(".ui-toast__action")
-        capture.settle(page)
+        # From the press, as it comes: the room is there before any of the toast shows.
+        kept = _toast_film(
+            page,
+            lambda: page.click("#watch-keep-menu [data-days='7']"),
+            "f => f.toasts === 1 && f.opacities[0] > 0.99",
+        )
+        _covers_nothing(kept, reduced)
         page.wait_for_function(_TOAST_CLEAR, arg=notch, timeout=5000)
+        if size[1] <= 500:
+            # Too short to give up any of the list: the toast stands over the foot instead.
+            assert page.evaluate(
+                "() => { const r = q => document.querySelector(q).getBoundingClientRect();"
+                " return r('.space-pane.is-on').bottom >= r('.space__foot').top - 1; }"
+            )
+            # What it stands over is put away, so none of the foot reads through it.
+            page.wait_for_function(
+                "() => getComputedStyle(document.querySelector('.space__foot .btn')).visibility"
+                " === 'hidden'",
+                timeout=5000,
+            )
+        # Undo swaps it for the next; then that one goes, as it does when its time is up.
+        undone = _toast_film(
+            page,
+            lambda: page.click(".ui-toast__action"),
+            "f => f.leaving === 0 && f.toasts === 1 && f.opacities[0] > 0.99",
+            "f => f.said.includes('Keep undone')",
+        )
+        _covers_nothing(undone, reduced)
+        gone = _toast_film(
+            page,
+            lambda: page.evaluate(
+                "() => window.UIFeedback.dismiss(document.querySelector('.ui-toast'))"
+            ),
+            "f => f.opacities.length === 0",
+            "f => f.leaving > 0 || f.opacities.length === 0",
+        )
+        _covers_nothing(gone, reduced)
+        assert page.evaluate(
+            "() => { const b = document.querySelector('.space__foot .btn').getBoundingClientRect();"
+            " const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);"
+            " return !!at.closest('.space__foot .btn')"
+            " && document.querySelector('.space-pane.is-on').getBoundingClientRect().bottom"
+            " >= document.querySelector('.space__foot').getBoundingClientRect().top - 1; }"
+        )
     finally:
         page.context.close()
 

@@ -576,7 +576,8 @@
   }
 
   /* A toast over the foot of the pane takes room there while it shows: the pane ends above it, so
-     nothing is hidden behind it and nothing is scrolled, and grows back as the toast goes. */
+     nothing is hidden behind it and nothing is scrolled. The room is made at once, before the toast
+     has begun to show; it is given back, easing, only once the toast has gone from that place. */
   var toastBox = null;
   var toastRoomNow = 0;
 
@@ -584,14 +585,26 @@
     var host = byId('ui-toast-host');
     var pane = panes[tab];
     var room = 0;
-    if (isOpen && host && host.children.length) {
-      var h = host.getBoundingClientRect();
+    var covered = false;
+    if (isOpen && host) {
       var p = pane.parentNode.getBoundingClientRect();
-      if (h.height && h.left < p.right && h.right > p.left && h.bottom > p.top + p.height / 2) room = Math.max(0, Math.ceil(p.bottom - h.top + 8));
+      var f = foot.getBoundingClientRect();
+      // Each toast, a leaving one too: it fades where it stood, out of the host's flow.
+      toArray(host.children).forEach(function (t) {
+        var h = t.getBoundingClientRect();
+        if (!h.height || h.left >= p.right || h.right <= p.left) return;
+        if (h.top < p.bottom && h.bottom > p.top + p.height / 2) room = Math.max(room, Math.ceil(p.bottom - h.top + 8));
+        if (h.bottom > f.top && h.top < f.bottom) covered = true;
+      });
     }
+    foot.classList.toggle('is-covered', covered);
     if (room === toastRoomNow) return;
+    var more = room > toastRoomNow;
     toastRoomNow = room;
-    pane.parentNode.style.setProperty('--space-toast', room + 'px');
+    var box = pane.parentNode;
+    if (more) box.classList.add('is-room');
+    box.style.setProperty('--space-toast', room + 'px');
+    if (more) { void pane.offsetHeight; box.classList.remove('is-room'); }
   }
 
   function watchToasts() {
