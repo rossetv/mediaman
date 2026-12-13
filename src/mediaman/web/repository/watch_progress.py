@@ -394,8 +394,8 @@ def kept_place_by_tmdb_id(conn: sqlite3.Connection, username: str, tmdb_id: int)
     row = conn.execute(
         "SELECT position_s FROM pruned_progress WHERE username = ? AND tmdb_id = ?"
         " AND episode_path IS NULL AND season_number IS NULL"
-        " AND watched = 0 AND position_s > 0 ORDER BY updated_at DESC LIMIT 1",
-        (username, tmdb_id),
+        " AND watched = 0 AND position_s > ? ORDER BY updated_at DESC LIMIT 1",
+        (username, tmdb_id, MIN_RESUME_SECONDS),
     ).fetchone()
     return None if row is None else float(row["position_s"])
 

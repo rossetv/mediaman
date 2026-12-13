@@ -1479,7 +1479,10 @@ def _following(
 
 def held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
     """As ``_show_tmdb_id``, from what is held: neither Sonarr nor TMDB is asked."""
-    own, _year = catalog.library_ids(conn).get(f"show-{listed.key}", (None, None))
+    row = conn.execute(
+        "SELECT MAX(tmdb_id) AS tmdb_id FROM media_items WHERE show_rating_key = ?", (listed.key,)
+    ).fetchone()
+    own = row["tmdb_id"] if row else None
     if own or not listed.tvdb_id:
         return own
     return catalog.held_tmdb_id_for_tvdb(listed.tvdb_id)

@@ -1811,13 +1811,23 @@ def _cleanup(
     return {"label": "Reclaimable", "sub": "only if its disk needs room"}
 
 
-def _last_watched_by(conn: sqlite3.Connection, film_key: str, username: str) -> dict[str, Any]:
-    """When the film was last watched, and where, when *username* was the one."""
+def _later(a: str | None, b: str | None) -> str | None:
+    if not a or not b:
+        return a or b
+    pa, pb = parse_iso_utc(a), parse_iso_utc(b)
+    return a if pa is None or pb is None or pa >= pb else b
+
+
+def _last_watched_by(
+    conn: sqlite3.Connection, film_key: str, username: str, plex_last: str | None = None
+) -> dict[str, Any]:
+    """When the film was last watched, and where, when *username* was the one. *plex_last*
+    is the library's own record, which covers watching in a Plex app."""
     last = lib.last_watch_of(conn, film_key)
     by_you = bool(last and last[1] == username)
     place = kept_place(conn, username, film_key) if by_you else None
     return {
-        "last_watched": last[0] if last else None,
+        "last_watched": _later(last[0] if last else None, plex_last),
         "last_watched_by_you": by_you,
         "last_watched_place": None if place is None else int(place),
     }
@@ -1903,8 +1913,8 @@ def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> 
             "size_bytes": facts.size_bytes,
             "added": facts.added_at,
             **(
-                _last_watched_by(conn, key, admin)
-                if kind == "movie" and facts.last_watched_at
+                _last_watched_by(conn, key, admin, facts.last_watched_at)
+                if kind == "movie"
                 else {"last_watched": facts.last_watched_at}
             ),
             # Nothing is deleted on a date any more.

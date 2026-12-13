@@ -640,6 +640,24 @@ const scenarios = {
     out.errors = t.errors;
     return out;
   },
+  // Back in the library before it is indexed, so it is read again: the answer that follows says plain Play.
+  async placeDropped() {
+    const kept = (step, pct) => film(step, pct, { evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
+    const plain = { play: { label: 'Play', href: '/watch/play/201' } };
+    const t = await titled('tmdb-movie-77', kept('evicted', null));
+    t.answers['app/redownload'] = { ok: true };
+    t.key(OK);
+    await t.step(50);
+    t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
+    t.answers['app/title/movie-201'] = { ...back, ...plain, library_ref: '', download: { state: 'in_library' } };
+    await t.step(AGAIN_MS + 50);
+    const out = { back: t.look().buttons };
+    t.answers['app/title/movie-201'] = { ...back, ...plain };
+    await t.step(AGAIN_MS + 50);
+    out.later = t.look().buttons;
+    out.errors = t.errors;
+    return out;
+  },
   // Opened after it is back, before the scan gives the place back: the server says where it was left.
   async freshKept() {
     const t = await titled('movie-201', { ...back, play: { label: 'Play', href: '/watch/play/201' }, kept_place: 2460 });
@@ -883,6 +901,13 @@ def test_a_film_back_before_its_place_is_restored_still_resumes_where_it_was_lef
         {"rating_key": "201", "position_s": 2460, "confirm": False},
         {"rating_key": "201", "position_s": 0, "confirm": False},
     ]
+    assert out["errors"] == []
+
+
+def test_a_film_whose_place_is_gone_by_the_next_answer_plays_from_the_start(evicted) -> None:
+    out = evicted("placeDropped")
+    assert out["back"][0].startswith("Resume")
+    assert out["later"][0].startswith("Play") and "Start over" not in out["later"]
     assert out["errors"] == []
 
 
