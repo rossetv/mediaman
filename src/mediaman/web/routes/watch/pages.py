@@ -70,6 +70,8 @@ from mediaman.web.repository.watch_progress import (
     WatchProgress,
     continue_watching,
     get_progress,
+    kept_place_by_tmdb_id,
+    kept_show_places,
     seen_movies,
     show_progress,
 )
@@ -1475,6 +1477,32 @@ def _following(
     }, "next"
 
 
+def held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
+    """As ``_show_tmdb_id``, from what is held: neither Sonarr nor TMDB is asked."""
+    own, _year = catalog.library_ids(conn).get(f"show-{listed.key}", (None, None))
+    if own or not listed.tvdb_id:
+        return own
+    return catalog.held_tmdb_id_for_tvdb(listed.tvdb_id)
+
+
+def _kept_place(
+    conn: sqlite3.Connection,
+    username: str,
+    item: PlexItem,
+    film_tmdb_id: int | None,
+    show: lib.LibraryShow | None,
+) -> float | None:
+    """Where *username* left a title that is back from an eviction, before the scan gives its
+    progress back: the place the title page offers to resume at."""
+    if item.type == "movie":
+        return kept_place_by_tmdb_id(conn, username, film_tmdb_id) if film_tmdb_id else None
+    if show is None or item.parent_index is None:
+        return None
+    was = kept_show_places(conn, username, show.tvdb_id, held_show_tmdb_id(conn, show))
+    place = was.get((item.parent_index, item.index or 0))
+    return place.position_s if place is not None and resumable(place) else None
+
+
 @router.get("/watch/play/{rating_key}", response_class=HTMLResponse)
 def play_page(
     request: Request,
@@ -1513,9 +1541,13 @@ def play_page(
     next_state = "end"
     show_href: str | None = None
     show_key: str | None = None
+    film_tmdb_id: int | None = None
+    listed: lib.LibraryShow | None = None
     if item.type == "movie":
-        if lib.find_movie(conn, libraries, rating_key) is None:
+        movie = lib.find_movie(conn, libraries, rating_key)
+        if movie is None:
             raise HTTPException(status_code=404)
+        film_tmdb_id = movie.tmdb_id
         title, subtitle = item.title, (str(item.year) if item.year else None)
         back_href = title_path(f"movie-{rating_key}", item.title, year=item.year)
     else:
@@ -1541,12 +1573,13 @@ def play_page(
 
     back_href = origin or back_href
     progress = get_progress(conn, username, [rating_key]).get(rating_key)
+    kept = _kept_place(conn, username, item, film_tmdb_id, listed) if progress is None else None
     # A reload or Back reopens the bare address and must not restart the video and overwrite
     # the place already saved.
     start_s = (
         progress.position_s
         if progress is not None and not progress.watched and (resume == "1" or resumable(progress))
-        else 0
+        else kept or 0
     )
     # Where the title plays somewhere else it is gone on with from there, however far that is.
     place_s = progress.position_s if progress is not None and progress.played else None
