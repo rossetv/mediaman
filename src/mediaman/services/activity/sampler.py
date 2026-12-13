@@ -12,7 +12,6 @@ while, so a dead one cannot slow every reading down.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import sqlite3
 import threading
@@ -50,9 +49,7 @@ from mediaman.services.infra import (
     get_string_setting,
 )
 from mediaman.services.infra.http.retry import failures_expected
-from mediaman.services.media_meta.plex_stream import get_stream_manager
 from mediaman.services.media_meta.plex_watch import PlexError, PlexNotConfigured
-from mediaman.services.tv.players import get_players
 
 logger = logging.getLogger(__name__)
 
@@ -137,26 +134,30 @@ def _add(
 
 def own_playing() -> frozenset[str]:
     """Plex's rating keys of what plays on mediaman's own web player and TVs."""
-    keys = set(get_players().playing_keys())
-    with contextlib.suppress(RuntimeError):  # no stream manager yet: nothing has played
-        keys |= get_stream_manager().playing_keys()
-    return frozenset(keys)
+    # Imported here: the eviction package reads this one's sources, so a top-level import
+    # would be a cycle.
+    from mediaman.services.eviction.playing import own_playing_keys
+
+    return frozenset(own_playing_keys())
 
 
 def _own_titles(conn: sqlite3.Connection, keys: frozenset[str]) -> list[str]:
-    """What *keys* are called, one a title: a show by its name, not each season or episode."""
-    if not keys:
-        return []
-    marks = ",".join("?" * len(keys))
-    rows = conn.execute(
-        f"SELECT id, COALESCE(show_title, title) AS name FROM media_items WHERE id IN ({marks})"  # nosec B608
-        " OR EXISTS (SELECT 1 FROM json_each(media_items.episode_keys) e"
-        f" WHERE CAST(json_extract(e.value, '$.key') AS TEXT) IN ({marks}))",
-        (*keys, *keys),
-    ).fetchall()
-    names = sorted({str(r["name"]) for r in rows if r["name"]})
-    # A key no library row has is still somebody watching.
-    return names or ["A title"] * len(keys)
+    """What *keys* are called, one a title: a show by its name, not each season or episode.
+    A key no library row has is still somebody watching."""
+    names: set[str] = set()
+    unknown = 0
+    for key in sorted(keys):
+        row = conn.execute(
+            "SELECT COALESCE(show_title, title) AS name FROM media_items WHERE id = ?"
+            " OR EXISTS (SELECT 1 FROM json_each(media_items.episode_keys) e"
+            " WHERE CAST(json_extract(e.value, '$.key') AS TEXT) = ?) LIMIT 1",
+            (key, key),
+        ).fetchone()
+        if row is not None and row["name"]:
+            names.add(str(row["name"]))
+        else:
+            unknown += 1
+    return sorted(names) + ["A title"] * unknown
 
 
 def _read_plex(
@@ -225,6 +226,7 @@ class Sampler:
         playing: Callable[[], frozenset[str]] = own_playing,
     ) -> None:
         self._playing = playing
+        self._titled: tuple[frozenset[str], list[str]] | None = None  # the keys, and their names
         self._lock = threading.Lock()  # held while a reading is taken
         self._state = threading.Lock()  # held only to hand over a reading
         self._read_own = read_own
@@ -406,18 +408,22 @@ class Sampler:
             self._containers = {}
 
         listed = {s.rating_key for s in sessions}
-        own_keys = frozenset(k for k in self._playing() if k not in listed)
-        own_titles = _own_titles(conn, own_keys)
+        playing = frozenset(self._playing())
+        # Plex lists some of these itself: they are not shown, or watched, twice.
+        unlisted = playing - listed
+        if self._titled is None or self._titled[0] != unlisted:
+            self._titled = (unlisted, _own_titles(conn, unlisted))
+        own_titles = self._titled[1]
         plex_rate = sum(s.rate for s in sessions) if sources["plex"] == "ok" else None
         # What mediaman sends on to its own viewers is watching, not "posters and searches".
-        streamed = tx if own_keys and tx is not None else None
+        streamed = tx if unlisted and tx is not None else None
         watched = [v for v in (plex_rate, streamed) if v is not None]
         watching = sum(watched) if watched else None
         mm = None
         if rx is not None:
-            # With a viewer on mediaman's own player, what went out is the stream: the rest
-            # is what mediaman took in beyond it.
-            mm = max(0.0, rx - tx) if own_keys and tx is not None else rx + (tx or 0)
+            # With a viewer on mediaman's own player, Plex listed or not, what went out is
+            # the stream: the rest is what mediaman took in beyond it.
+            mm = max(0.0, rx - tx) if playing and tx is not None else rx + (tx or 0)
         downloading = nzb.rate if nzb is not None else None
         parts_down = [v for v in (downloading, rx) if v is not None]
         parts_up = [v for v in (plex_rate, tx) if v is not None]
