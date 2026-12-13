@@ -244,7 +244,7 @@ It says `Negotiated TLS1.3 group: X25519MLKEM768`. Chrome shows the key exchange
 
 mediaman keeps your disks full of media and makes room only when a disk needs it: a download is arriving and the disk would be left with less than it keeps free. It then evicts titles, the longest untouched first, and stops as soon as there is room. It never evicts a kept title, one being watched or one that arrived today, and by default only titles Radarr or Sonarr can find a copy of again. Anyone can download an evicted title again, with one press.
 
-![A download needs room. mediaman lines up the titles that could go, longest untouched first. If they cover it, it evicts only what is needed, through Radarr or Sonarr where they hold the title and otherwise inside MEDIAMAN_DELETE_ROOTS, and the download goes on. If not, nothing is evicted and the download waits. Anyone can download an evicted title again. Delete on Watch goes through Radarr or Sonarr and does not check the roots.](images/how-it-works.svg)
+![A download needs room. mediaman lines up the titles that could go, longest untouched first. If they cover it, it evicts only what is needed, through Radarr or Sonarr where they hold the title and otherwise itself, all inside MEDIAMAN_DELETE_ROOTS, and the download goes on. If not, nothing is evicted and the download waits. Anyone can download an evicted title again. Delete on Watch goes through Radarr or Sonarr and does not check the roots.](images/how-it-works.svg)
 
 Eviction is off until you name the folders it may delete from. Add your library folders as the container sees them, separated by `:`, and start mediaman again with `docker compose up -d`. The media mount must be writable by uid 1000.
 
@@ -275,7 +275,7 @@ How it fits your disks:
 
 When a download cannot be covered, nothing is evicted for it: it waits, and its card says Waiting for space. The same happens when mediaman cannot tell which disk a download will land on, or cannot trust a disk, for example an unplugged drive. Admins are told in the storage panel, opened from the meter on Watch.
 
-Only admins keep a title, for 7, 30 or 90 days or for good. Eviction and an admin's Delete both ask Radarr or Sonarr to delete the files of a title they hold. mediaman itself removes only a title neither holds, and then only inside the roots. An admin's Delete does not look at the roots.
+Only admins keep a title, for 7, 30 or 90 days or for good. Eviction and an admin's Delete both ask Radarr or Sonarr to delete the files of a title they hold; mediaman itself removes only a title neither holds. Eviction deletes only inside the roots, whoever does the deleting. An admin's Delete does not look at the roots.
 
 ## TVs
 
