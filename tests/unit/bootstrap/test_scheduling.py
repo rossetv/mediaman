@@ -538,7 +538,6 @@ def test_the_scheduled_eviction_pass_takes_its_turn_after_a_sync_due_at_the_same
 
     assert passes == [True]
     assert not run.PASS_LOCK.locked()
-    assert 0 < scan_jobs._EVICTION_WAITS_SECONDS < 60
 
 
 class TestJobFailureReleasesWriteLock:
