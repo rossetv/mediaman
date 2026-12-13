@@ -294,6 +294,30 @@ def test_storage_on_a_phone_a_kind_and_its_count_never_break_for_the_long_figure
         page.context.close()
 
 
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        page.click("#watch-keep-menu [data-days='7']")
+        page.wait_for_selector(".ui-toast__action")
+        capture.settle(page)
+        opacities = (
+            "() => [...document.querySelectorAll('.ui-toast')]"
+            ".map(t => parseFloat(getComputedStyle(t).opacity))"
+        )
+        seen = _along(page, lambda: page.click(".ui-toast__action"), opacities, to_ms=500)
+        assert any(len(o) == 2 for o in seen)
+        assert all(sorted(o)[-2] < 0.06 for o in seen if len(o) == 2)
+    finally:
+        page.context.close()
+
+
 def test_storage_a_toast_leaves_what_it_would_cover_in_view_on_a_phone(
     browser: Any, watch_state: WatchApp
 ) -> None:
