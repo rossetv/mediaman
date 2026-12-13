@@ -255,10 +255,13 @@ def mounts(tmp_path, monkeypatch):
     return write
 
 
-def test_two_drives_of_one_size_holding_the_same_free_space_stay_two_disks(conn, folders, devices):
+def test_two_drives_of_one_size_holding_the_same_free_space_stay_two_disks(
+    conn, folders, devices, mounts
+):
     movies = folders("movies", 4000, 900)
     tv = folders("tv", 4000, 900)
     devices.update({movies: 11, tv: 12})
+    mounts(("/dev/sda1", movies, "ext4"), ("/dev/sdb1", tv, "ext4"))
     _libraries(conn, ["1", "2"], {"1": movies, "2": tv})
 
     assert sorted(d.folders for d in library_disks(conn)) == [(movies,), (tv,)]
