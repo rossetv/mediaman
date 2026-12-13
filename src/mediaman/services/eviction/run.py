@@ -457,20 +457,22 @@ class _Pass:
         held = set(guards.unread_libraries)
         return all(lib in held for lib in disk.library_ids)
 
-    def finish_left_over(self, disks: Sequence[LibraryDisk], report: IncomingReport) -> None:
+    def finish_left_over(
+        self, disks: Sequence[LibraryDisk], report: IncomingReport, playing: PlayingNow
+    ) -> None:
         """Drop the evictions a crash left lined up but never begun, and finish those that
         removed part of their title, counting what they free against today's limit.
 
         One never begun is dropped, not carried out: whether its title may go is asked again
         of the disk, the line and what plays now. So is one whose files are all still on disk
         though Radarr/Sonarr was asked to delete them, when its title plays now or its disk no
-        longer needs the room.
+        longer needs the room. One that removed part of its title waits, kept, while its title
+        plays, and is finished by a later pass.
         """
         conn = self.conn
         for action_id in fetch_eviction_ids(conn):
             drop_unstarted_eviction(conn, action_id)
         conn.commit()
-        playing: PlayingNow | None = None
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
                 "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
@@ -483,15 +485,14 @@ class _Pass:
                 continue
             disk = disk_of_path(row[0] or "", list(disks))
             deletion = fetch_deletion(conn, action_id)
+            plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
-                if playing is None:
-                    playing = playing_now(conn, self.read_sessions)
-                if _plays(playing, row[1], row[2]) is not False or not self._needs_room(
-                    disk, report
-                ):
+                if plays or not self._needs_room(disk, report):
                     drop_eviction(conn, action_id)
                     conn.commit()
                     continue
+            elif plays:
+                continue
             result = self.execute({action_id})
             if result is None:
                 return
@@ -1005,7 +1006,7 @@ def _one_pass(
         clock,
     )
     if cfg.mode == "on":
-        run.finish_left_over(disks, report)
+        run.finish_left_over(disks, report, playing)
 
     def lines() -> dict[str, list[Candidate]]:
         return {

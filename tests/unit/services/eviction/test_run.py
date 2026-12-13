@@ -241,6 +241,57 @@ def test_an_eviction_a_crash_left_part_done_is_finished_and_counted_against_toda
     assert tuple(day) == (str(disk.root), 6 * GB)
 
 
+def _left_part_done(conn, disk):
+    """Line up the film's eviction as a crash left it: one file gone, the other still on disk."""
+    from mediaman.scanner.repository.scheduled_actions import schedule_eviction
+
+    gone = _movie(conn, disk, "film", days_untouched=900, size_gb=4)
+    left = disk.root / "film" / "film.part2.mkv"
+    with open(left, "wb") as f:
+        f.truncate(6 * GB)
+    tracked = [{"path": gone, "size": 4 * GB}, {"path": str(left), "size": 6 * GB}]
+    conn.execute(
+        "UPDATE media_items SET tracked_files = ? WHERE id = 'film'", (json.dumps(tracked),)
+    )
+    action_id = schedule_eviction(conn, "film", "keep_free:x", NOW.isoformat())
+    os.unlink(gone)
+    conn.execute(
+        "UPDATE scheduled_actions SET delete_status = 'pending', removed_files = ? WHERE id = ?",
+        (json.dumps({"paths": [gone], "bytes": 4 * GB}), action_id),
+    )
+    conn.commit()
+    return left
+
+
+def test_a_half_done_eviction_waits_while_its_title_plays_and_is_finished_once_it_stops(conn, disk):
+    disk.base = 900 * GB
+    left = _left_part_done(conn, disk)
+
+    _pass(conn, sessions=lambda: [_playing("film")])
+
+    assert os.path.exists(left)
+    assert _audits(conn, "evicted") == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+
+    _pass(conn)
+
+    assert not os.path.exists(left)
+    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
+
+
+def test_a_half_done_eviction_is_not_finished_when_what_plays_cannot_be_read(conn, disk):
+    disk.base = 900 * GB
+    left = _left_part_done(conn, disk)
+
+    def unreadable():
+        raise ConnectionError("plex down")
+
+    _pass(conn, sessions=unreadable)
+
+    assert os.path.exists(left)
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+
+
 def _left_asking_radarr(conn, path: str) -> None:
     """Line up the film's eviction as a crash left it: Radarr asked to delete, the files all on disk."""
     from mediaman.scanner.repository.scheduled_actions import schedule_eviction
