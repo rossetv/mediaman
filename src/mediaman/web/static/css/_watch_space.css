@@ -658,6 +658,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 /* Words that roll: the old above the new in a clip as tall as the words, which the roll gives back. */
 .space-roll { display: inline-block; overflow: hidden; vertical-align: top; max-width: 100%; }
 .space-roll__track, .space-roll__line { display: block; }
+/* Old titles and new, one over the other in the same place while the one fades out and the other in. */
+.space-swap { display: grid; flex: 1; }
+.space-swap > * { grid-area: 1 / 1; min-width: 0; }
 .space-stat small > .space-roll { display: block; }
 .space-item .watch-keep { align-self: center; }
 .space-item .watch-keep::before { background-image: var(--g-chip-floor); }
