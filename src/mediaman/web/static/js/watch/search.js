@@ -210,9 +210,9 @@
 
   var glides = new WeakMap();
 
-  /* Make *root* hold *list*, [{ key, sig, make, update, keepFocus }], keeping the node of
+  /* Make *root* hold *list*, [{ key, sig, make, update, keepFocus, late }], keeping the node of
      each key that stays; one redrawn with *keepFocus* keeps the focus it had. What stays glides from where it is on the screen this
-     instant, even mid-flight; what is new rises; what is gone fades. A change of
+     instant, even mid-flight; what is new rises, one *late* only once an answer is slow; what is gone fades. A change of
      *sig* redraws a node where it stands. *first* changes the page around them,
      once it is known where they are. *step* is how far apart, in ms, the new ones rise. */
   function glide(root, list, first, step) {
@@ -232,6 +232,9 @@
       return true;
     });
 
+    // How much of the whole shows, dimmed while it waits: a copy taken out of it fades from that.
+    var shown = go ? parseFloat(getComputedStyle(root).opacity) : 1;
+    if (!(shown >= 0)) shown = 1;
     if (go) {
       g.nodes.forEach(function (held) {
         held.rect = held.node.getBoundingClientRect();
@@ -249,7 +252,7 @@
       held.node.remove();
       if (held.rect && go && near(held.rect)) {
         g.ghosts.appendChild(ghost(held.node, held.rect, around));
-        g.leaving.set(key, { node: held.node, rect: held.rect, fade: fadeAway(held.node, held.opacity * 0.9, 130, true) });
+        g.leaving.set(key, { node: held.node, rect: held.rect, fade: fadeAway(held.node, held.opacity * shown * 0.9, 130, true) });
         if (held.opacity > 0.1) gone.push(held.rect);
       }
     });
@@ -258,7 +261,7 @@
     list.forEach(function (x) {
       var held = g.nodes.get(x.key);
       if (!held) {
-        held = { node: x.make() };
+        held = { node: x.make(), late: !!x.late };
         g.nodes.set(x.key, held);
         var back = go && g.leaving.get(x.key);
         if (back) {
@@ -291,11 +294,19 @@
     }
     if (!go) return;
 
-    // All are measured before any moves, so the page is laid out once.
+    // All are measured before any moves, so the page is laid out once. One still rising where it
+    // was goes on rising: a slide would show at once what was to rise only later.
+    var rising = new Set();
+    list.forEach(function (x) {
+      var held = g.nodes.get(x.key);
+      if (!held.rect || !held.rising || held.rising.playState !== 'running' || fresh.indexOf(held) > -1) return;
+      var now = held.node.getBoundingClientRect();
+      if (Math.abs(now.left - held.rect.left) + Math.abs(now.top - held.rect.top) < 1) rising.add(held);
+    });
     var still = [];
     list.forEach(function (x, i) {
       var held = g.nodes.get(x.key);
-      if (!held.rect || fresh.indexOf(held) > -1) return;
+      if (!held.rect || fresh.indexOf(held) > -1 || rising.has(held)) return;
       stopMoving(held);
       // A heading over a card that only now arrives stays with it, which does not slide in.
       if (x.leads && list[i + 1] && fresh.indexOf(g.nodes.get(list[i + 1].key)) > -1) return;
@@ -309,7 +320,7 @@
       held.leaves = held.far || still.some(function (other) { return other !== held && crosses(held, other); });
       if (held.leaves) gone.push(held.rect);
     });
-    still.forEach(function (held) { slide(held, g.ghosts, around, gone); });
+    still.forEach(function (held) { slide(held, g.ghosts, around, gone, shown); });
     // A copy fading where one slides over it is gone the faster, before their words meet.
     g.leaving.forEach(function (copy) {
       var under = { rect: copy.rect, to: copy.rect };
@@ -317,15 +328,18 @@
     });
     // What only now arrives waits, too, for one sliding away from its place.
     var vacated = gone.concat(still.filter(function (held) { return !held.leaves; }).map(function (held) { return held.rect; }));
+    // What arrives comes as one set, in order: where one of it must wait, all of it does.
+    var wait = fresh.some(function (held) { return near(held.to) && clearOf(held.to, vacated); }) ? CLEAR_MS : 0;
     var n = 0;
     fresh.forEach(function (held) {
       if (!near(held.to)) return;
       held.rising = play(held.node, [{ opacity: 0, transform: 'translateY(14px) scale(.97)' }, { opacity: 1, transform: 'none' }], 240,
-        { delay: clearOf(held.to, vacated) + Math.min(n++, 10) * (step || 22), fill: 'backwards' });
+        { delay: wait + (held.late ? LATE_MS : 0) + Math.min(n++, 10) * (step || 22), fill: 'backwards' });
     });
   }
 
   var CLEAR_MS = 100; // by then a leaving copy, fading out over 130 to 160 ms, is all but gone
+  var LATE_MS = 150; // what stands in for an answer shows only once the answer is this late
 
   function near(rect) { return rect.bottom > -200 && rect.top < window.innerHeight + 200; }
 
@@ -367,7 +381,7 @@
     return [0.25, 0.5, 0.75].some(function (t) { return meets(along(a, t), along(b, t)); });
   }
 
-  function slide(held, ghosts, around, gone) {
+  function slide(held, ghosts, around, gone, shown) {
     var from = held.rect;
     var to = held.to;
     var opacity = held.opacity;
@@ -379,7 +393,7 @@
     // It would cross other posters: it leaves where it was and arrives in place.
     if (held.leaves) {
       var left = ghosts.appendChild(ghost(core.copy(held.node), from, around));
-      fadeAway(left, opacity, 160, false);
+      fadeAway(left, opacity * shown, 160, false);
       opacity = 0;
       // A nudge from the way it came; not from a neighbour's place, where it would print over it.
       dx = held.far ? Math.max(-20, Math.min(20, dx)) : 0;
@@ -593,6 +607,7 @@
     var live = null; // what the results hold: { kind, node, ... }
     var tokened = false;
     var sheetOn = false;
+    var sheetShows = null; // the sheet coming in, once the results under it have gone
     var sheetOf = null; // what the sheet was drawn from: { all, waiting }
     var outdated = false; // the library went empty, or has something now, since
     var emptied = false; // the step back to what an emptied search was typed over is on its way; a slow one lands at any time
@@ -1123,10 +1138,12 @@
         if (ai) ai.load();
       }
       sheetOn = on;
-      page.classList.toggle('is-sheet-on', on);
-      document.documentElement.classList.toggle('has-sheet', on);
+      clearTimeout(sheetShows);
+      var wait = on ? leftUntil - Date.now() : 0;
+      // It comes in once the results leaving under it have gone.
+      if (wait > 0) sheetShows = setTimeout(function () { if (sheetOn) dress(true); }, wait);
+      else dress(on);
       clear.setAttribute('aria-label', on ? 'Close search' : 'Clear search');
-      sheet.classList.toggle('is-on', on);
       sheet.inert = !on;
       // Hidden from assistive tech, not made inert: that would restyle every card on the page. The
       // veil stays to be pressed: it closes the sheet, where a press through it would open what is under it.
@@ -1138,6 +1155,12 @@
       sayList();
       pick(null);
       if (!on && evening) evening.settle();
+    }
+
+    function dress(on) {
+      page.classList.toggle('is-sheet-on', on);
+      document.documentElement.classList.toggle('has-sheet', on);
+      sheet.classList.toggle('is-on', on);
     }
 
     function leaveSheet() {
@@ -1178,10 +1201,12 @@
       view = to;
       if (to === 'browse') {
         clearTimeout(hiding);
-        leave();
+        var left = leave();
         hideAsk();
         results.hidden = true;
         if (until && moves(browse)) until.then(growBack, growBack);
+        // The rows come back once the results have gone from over them.
+        else if (left) setTimeout(growBack, LEAVE_MS);
         else growBack();
         return;
       }
@@ -1213,8 +1238,10 @@
     }
 
     var LEAVE_MS = 140;
+    var leftUntil = 0; // when what the results held has faded
 
-    /* What the results hold fades out behind what replaces it. Answers whether it does. */
+    /* What the results hold fades out where it stood, before what replaces it comes in. Answers
+       whether it does. */
     function leave() {
       if (!live) return false;
       unplaceAsk();
@@ -1227,6 +1254,17 @@
       node.classList.add('is-leaving');
       page.appendChild(ghost(node, at, page.getBoundingClientRect()));
       fadeAway(node, 1, LEAVE_MS, false);
+      leftUntil = Date.now() + LEAVE_MS;
+      // The page can move under it, as the results' going scrolls it or the rows' banner, which
+      // stands under the bar, comes back: it stays where it was on the screen.
+      var frames = 0;
+      (function pin() {
+        if (!node.parentNode || frames++ > 12) return;
+        var now = page.getBoundingClientRect();
+        node.style.left = at.left - now.left + 'px';
+        node.style.top = at.top - now.top + 'px';
+        window.requestAnimationFrame(pin);
+      })();
       return true;
     }
 
@@ -2121,7 +2159,7 @@
     }
 
     function skeletonRows(key) {
-      return times(SKELETONS, function (n) { return { key: 'skel-' + key + n, make: skeleton }; });
+      return times(SKELETONS, function (n) { return { key: 'skel-' + key + n, make: skeleton, late: true }; });
     }
 
     function cardRows(list) {
@@ -2250,7 +2288,8 @@
       if (libFirst) {
         // The outside results wait for the library, which heads them.
       } else if (tmdb.state === 'loading' && !tmdb.items) {
-        rows.push(headRow('tmdb', outTitle));
+        // With nothing over them, skeletons stand alone: a heading waits for what it heads.
+        if (rows.length || c.before.length) rows.push(headRow('tmdb', outTitle));
         rows = rows.concat(c.before.length ? cardRows(c.before) : skeletonRows('tmdb'));
       } else if (tmdb.state === 'failed') {
         rows.push(headRow('tmdb', outTitle), failRow(c, 'tmdb', TMDB_FAILED, function () { fetchTmdb(c); paint(c); }));
