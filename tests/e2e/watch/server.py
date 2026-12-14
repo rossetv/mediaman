@@ -639,8 +639,8 @@ def _fix_setup_window(first: str) -> None:
         if first == "fresh_closed":
             guard._opened_at -= guard.WINDOW_SECONDS + 60  # type: ignore[operator]
         elif first == "fresh_spent":
-            for _ in range(code.MAX_WRONG):
-                code.check("00000000")
+            for n in range(code.MAX_WRONG):
+                code.check("00000000", f"10.0.0.{n}")
 
     guard.open_window = opened
 

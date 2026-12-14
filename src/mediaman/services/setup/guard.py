@@ -1,11 +1,13 @@
-"""Who may create the first account: nobody has yet, within 30 minutes of the start that found
-no users, from the home network and not through a proxy mediaman was not told to trust, and
-with the setup code still live.
+"""Who may create the first account: nobody has yet, at an address and not a name (unless the
+name is in ``MEDIAMAN_ALLOWED_HOSTS``), within 30 minutes of the start that found no users, from
+the home network and not through a proxy mediaman was not told to trust, and with the setup code
+still live.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import os
 import sqlite3
 import time
 from typing import TYPE_CHECKING, Literal
@@ -38,9 +40,10 @@ _HOME_NETWORKS = tuple(
 #: Headers that say the request came through a proxy.
 _FORWARD_HEADERS = ("x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip")
 
-#: Why an account cannot be made from here now: someone already has one, the request is not from
-#: the home network, the window has closed, or the code is spent.
-Refusal = Literal["taken", "away", "closed", "spent"]
+#: Why an account cannot be made from here now: someone already has one, the page was opened by
+#: a name mediaman was not told of, the request is not from the home network, the window has
+#: closed, or the code is spent.
+Refusal = Literal["taken", "host", "away", "closed", "spent"]
 
 _opened_at: float | None = None
 
@@ -74,6 +77,32 @@ def _at_home(address: str | None) -> bool:
     return any(addr in net for net in _HOME_NETWORKS)
 
 
+def _allowed_names() -> list[str]:
+    raw = os.environ.get("MEDIAMAN_ALLOWED_HOSTS", "")
+    # A bare "*" allows any Host, which is what this check is for refusing.
+    return [h for h in (part.strip().lower() for part in raw.split(",")) if h and h != "*"]
+
+
+def host_allowed(request: Request) -> bool:
+    """Whether *request* was sent to an IP address, ``localhost`` or an allowed name.
+
+    A page opened by any other name may be a site that rebound its own name to this machine, and
+    the CSRF check, which compares Origin with Host, cannot tell it from mediaman.
+    """
+    host = (request.url.hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return any(
+        host == name or (name.startswith("*.") and host.endswith(name[1:]))
+        for name in _allowed_names()
+    )
+
+
 def from_home(request: Request) -> bool:
     """Whether *request* comes from the home network.
 
@@ -94,6 +123,8 @@ def refusal(conn: sqlite3.Connection, request: Request) -> Refusal | None:
     """Why the first account cannot be made from *request* now, or None when it can."""
     if has_users(conn):
         return "taken"
+    if not host_allowed(request):
+        return "host"
     if not from_home(request):
         return "away"
     if not window_open():
