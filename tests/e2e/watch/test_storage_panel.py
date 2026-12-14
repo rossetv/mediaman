@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import itertools
 import re
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -201,10 +204,23 @@ def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
         page.context.close()
 
 
+# Once a click's handlers have run, every animation it started is held at its first moment, so the
+# frames a slow machine takes before the first reading cannot play the motion on unseen.
+HOLD_AT_CLICK = """() => addEventListener('click', () => {
+  const seen = window.__watchSeen = new Map();
+  for (const a of document.getAnimations()) {
+    if (!(a.timeline instanceof DocumentTimeline)) continue;
+    seen.set(a, 0);
+    a.pause();
+    a.currentTime = 0;
+  }
+}, { once: true })"""
+
+
 def _along(page: Any, action: Any, measure: str, to_ms: int = 450, every_ms: int = 10) -> list[Any]:
-    """Do *action*, then what the page script *measure* answers at each moment of the motion it
-    started, from its start to *to_ms*."""
-    page.evaluate("() => { window.__watchSeen = undefined; }")
+    """Click with *action*, then what the page script *measure* answers at each moment of the
+    motion it started, from its start to *to_ms*."""
+    page.evaluate(HOLD_AT_CLICK)
     action()
     page.evaluate(capture._TWO_FRAMES)
     seen = []
@@ -655,6 +671,21 @@ def test_storage_on_a_phone_a_kind_and_its_count_never_break_for_the_long_figure
         page.context.close()
 
 
+def _stop_timers(page: Any) -> None:
+    """The page's timers stand still from a moment ahead of its clock, which runs on while it is
+    read: further ahead each time that moment has gone by before it is set."""
+    ahead = 0.1
+    while True:
+        now = page.evaluate("() => Date.now()") / 1000
+        try:
+            page.clock.pause_at(datetime.fromtimestamp(now + ahead, UTC))
+            return
+        except PlaywrightError as e:
+            if "to the past" not in str(e) or ahead > 10:
+                raise
+            ahead *= 4
+
+
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -672,8 +703,30 @@ def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
             "() => [...document.querySelectorAll('.ui-toast')]"
             ".map(t => parseFloat(getComputedStyle(t).opacity))"
         )
-        seen = _along(page, lambda: page.click(".ui-toast__action"), opacities, to_ms=500)
+        # The hard case, whatever the machine: the answer is in before any of the old toast's fade
+        # has run. The page's timers stand still and the click holds every animation it starts,
+        # so the old toast is still there however long the answer takes; then the timers and the
+        # animations go on together, 10 ms at a time.
+        _stop_timers(page)
+        page.evaluate(HOLD_AT_CLICK)
+        page.evaluate("() => document.querySelector('.ui-toast__action').click()")
+        # Asked from here: a wait in the page would run on its stopped timers.
+        answered = "() => !!document.querySelector('.ui-toast:not(.is-leaving)')"
+        for _ in range(500):
+            if page.evaluate(answered):
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("the Undo was never answered")
+        seen = []
+        for t in range(0, 501, 10):
+            page.evaluate(capture._SEEK, t)
+            seen.append(page.evaluate(opacities))
+            page.clock.run_for(10)
+        page.evaluate(capture._RELEASE)
+        page.clock.resume()
         assert any(len(o) == 2 for o in seen)
+        assert seen[-1] == [1], seen
         assert all(sorted(o)[-2] < 0.06 for o in seen if len(o) == 2)
     finally:
         page.context.close()
