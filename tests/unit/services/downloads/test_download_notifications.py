@@ -313,12 +313,14 @@ class TestSonarrSeriesMatching:
             check_download_notifications(conn, secret_key="x" * 64)
 
         assert [c["to"] for c in sent] == ["first@example.com", "last@example.com"]
+        # An address Mailgun can never take is given up, not tried again each tick.
         left = conn.execute(
-            "SELECT email FROM download_notifications WHERE notified = 0"
+            "SELECT email FROM download_notifications WHERE notified != 1"
         ).fetchall()
-        assert [r["email"] for r in left] == ["middle@example.com"]
+        assert [r["email"] for r in left] == []
         assert "middle@example.com" not in caplog.text
         assert "m***@example.com" in caplog.text
+        assert not any(r.exc_info for r in caplog.records)
 
     def test_an_email_that_went_out_is_not_sent_again_when_writing_so_failed(
         self, tmp_path, monkeypatch
