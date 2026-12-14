@@ -20,7 +20,11 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
     order: list[str] = []
     config = SimpleNamespace(port=8282, secret_key="k")
     monkeypatch.setattr(app_factory, "load_config", lambda: config)
-    monkeypatch.setattr(app_factory, "bootstrap_db", lambda app, cfg: None)
+    # The real bootstrap leaves an open connection on app.state.db; the setup guard reads it.
+    monkeypatch.setattr(
+        app_factory, "bootstrap_db", lambda app, cfg: setattr(app.state, "db", object())
+    )
+    monkeypatch.setattr(app_factory.setup_guard, "has_users", lambda conn: True)
     monkeypatch.setattr(app_factory, "bootstrap_crypto", lambda app, cfg: None)
     monkeypatch.setattr(app_factory, "bootstrap_scheduling", lambda app, cfg: False)
     monkeypatch.setattr(app_factory, "_run_startup_reconciliation", lambda app: None)
