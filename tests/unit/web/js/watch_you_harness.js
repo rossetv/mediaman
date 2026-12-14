@@ -497,6 +497,13 @@ const scenarios = {
     return { deep, escaped, upped, hub: [p.at(), p.title(), p.upHidden()] };
   },
 
+  // The notification settings link opens Profile itself, not a step below it.
+  async notificationsLink() {
+    const p = open('/?you=profile/notifications');
+    await p.settle();
+    return { at: p.at(), title: p.title(), upHidden: p.upHidden() };
+  },
+
   async stillCloses() {
     const p = open('/');
     p.you.guard('profile', { dirty: () => false, discard() {} });

@@ -2962,7 +2962,7 @@
         : fixOf(trouble) || 'It won’t finish until an admin sorts it out';
       // What Radarr or Sonarr says may end with its own full stop.
       followNote(under, why ? why.replace(/\.$/, '') + '. ' : '');
-      if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+      if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
     if (k.state === 'queued' && back) {
@@ -2990,7 +2990,7 @@
         soon.setAttribute('data-ttl-act', 'primary');
         under.appendChild(soon);
         followNote(under, '');
-        if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+        if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
         return;
       }
       if (!looked && cur.soon === null && !inGrace(k)) {
@@ -3006,7 +3006,7 @@
         : statePill('dl-state--queued', withSeasons('Queued', d), 'i-clock'));
       followNote(under, !looked ? 'Waiting for a download slot. '
         : looked.state === 'stuck' ? window.MMWatch.downloading.line(looked) + '. ' : '');
-      if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+      if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
     if (k.state === 'downloading') {
@@ -3025,7 +3025,7 @@
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
       followNote(under, '');
-      if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+      if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
     if (!d.download) {
@@ -3111,11 +3111,18 @@
     if (n) dl.removeAttribute('aria-disabled'); else dl.setAttribute('aria-disabled', 'true');
   }
 
-  /* Only for a pick being downloaded, and only to a person the server says it
-     will email. */
+  /* For a pick being downloaded: whether it will be emailed, as the server says; when it
+     will not, where to change that. */
   function emailHint(d) {
-    return note("You can close this — you’ll get an email when " +
-      (d.kind === 'movie' ? 'the movie' : 'the show') + " is ready.", 'i-envelope');
+    var mail = d.download.mail;
+    var what = d.kind === 'movie' ? 'the movie' : 'the show';
+    if (mail === 'on') return note("You can close this — you’ll get an email when " + what + " is ready.", 'i-envelope');
+    var p = el('p', 'ttl__note');
+    p.appendChild(icon('i-envelope'));
+    var words = p.appendChild(el('span', '', 'You can close this. '));
+    var a = words.appendChild(el('a', '', mail === 'none' ? 'Add your email to hear when it’s ready.' : 'Turn on ready emails.'));
+    a.setAttribute('href', core.settingsUrl);
+    return p;
   }
 
   /* ── A show's seasons: the state of each, and asking for more ── */
@@ -3945,8 +3952,8 @@
     get(apiUrl(ref)).then(function (data) {
       if (c !== cur || !isOpen || c.ref !== ref) return;
       if (data.kind !== 'movie' && asks === c.asks) takeSeasons(c, data);
-      if (!data.download || data.download.notify !== true) return;
-      c.data.download.notify = true;
+      if (!data.download || !data.download.mail) return;
+      c.data.download.mail = data.download.mail;
       redrawActions(ref);
     }).catch(function () {});
   }

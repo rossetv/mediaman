@@ -26,7 +26,7 @@
   if (!root || !address) return;
 
   var PATHS = ['profile', 'profile/picture', 'profile/email', 'profile/password', 'profile/plex', 'profile/devices',
-    'profile/audio', 'profile/subtitles', 'profile/subtitles/language',
+    'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/newsletter', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
@@ -76,9 +76,12 @@
 
   /* ── Paths and addresses ── */
 
+  var scrollTo = null;
   function group(p) { return p.split('/')[0]; }
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
+    // Not a view of its own: Profile, scrolled to its Notification settings once it is in place.
+    if (p === 'profile/notifications') { scrollTo = 'notifications'; return 'profile'; }
     return PATHS.indexOf(p) === -1 ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
@@ -558,6 +561,9 @@
     if (from !== to) resize(w0, dir > 0 ? from : to, dir);
     if (how !== 'start' && was) keepFocus(was, to);
     tell('mm:you-shown', group(p), p);
+    var target = scrollTo && document.getElementById(scrollTo);
+    scrollTo = null;
+    if (target) target.scrollIntoView({ block: 'start' });
     if (p === 'profile') idle(function () { prefetch('history'); prefetch('settings'); });
   }
 

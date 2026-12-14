@@ -72,7 +72,7 @@ const scenarios = {
     click(p.doc, p.q('[data-ttl-act="primary"]'));
     await settle();
     const links = p.ttl().querySelectorAll('[data-ttl-part="under"] a').map((a) => a.getAttribute('href'));
-    return { toasts: p.toasts.map((t) => t.message), link: links.find((h) => h.startsWith('/account')), under: p.text('[data-ttl-part="under"]') };
+    return { toasts: p.toasts.map((t) => t.message), link: links.find((h) => h.startsWith('/?you=')), under: p.text('[data-ttl-part="under"]') };
   },
 
   // The title answers Downloading with nothing downloaded while the way back is Queued: the page says Queued.

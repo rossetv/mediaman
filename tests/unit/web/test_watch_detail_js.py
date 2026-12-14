@@ -665,6 +665,18 @@ def test_a_pick_promises_an_email_only_where_its_reply_says_this_person_gets_one
         assert run["accepted"] == {"primary": "Queued", "email": name != "noEmail"}, name
 
 
+def test_a_pick_without_an_email_or_with_ready_emails_off_promises_none_and_links_the_settings() -> (
+    None
+):
+    out = _run("recEmail")
+    for name in ("noAddress", "off"):
+        assert out[name]["accepted"] == {"primary": "Queued", "email": True}, name
+        assert out[name]["promises"] is False, name
+        assert "/?you=profile/notifications" in out[name]["settings"], name
+    assert out["movie"]["promises"] is True
+    assert "/?you=profile/notifications" not in out["movie"]["settings"]
+
+
 def test_season_chips_count_the_picked_seasons_and_send_them() -> None:
     out = _run("seasonPicker")
     assert out["initial"]["chips"] == [
@@ -2349,7 +2361,7 @@ def test_download_again_promises_no_email_to_someone_without_one() -> None:
         "The Lantern Keepers is queued to download again. "
         "No email is set up, so you won’t be told by email."
     ]
-    assert out["link"] == "/account?you=profile/notifications"
+    assert out["link"] == "/?you=profile/notifications"
     assert "you’ll get an email" not in out["under"]
 
 

@@ -113,7 +113,7 @@
 
   /* What a request is told about email: the line, and where to change it. *mail* is the
      server's word, "on", "off" (ready emails turned off) or "none" (no address). */
-  var SETTINGS_URL = '/account?you=profile/notifications';
+  var SETTINGS_URL = '/?you=profile/notifications';
 
   function mailLine(mail) {
     if (mail === 'on') return 'You’ll get an email when it’s ready.';
@@ -1128,6 +1128,7 @@
     mailLine: mailLine,
     settingsUrl: SETTINGS_URL,
     toastQueuedAgain: toastQueuedAgain,
+    toastQueuedAgainAsking: toastQueuedAgainAsking,
     viewerRefusal: viewerRefusal,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,
