@@ -28,6 +28,10 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `trial`, `off` | Eviction off; `trial` is the old Trial run value saved by an earlier version, which reads as off |
 | `no_arr` | No Radarr or Sonarr set up; eviction off |
 | `upgrade` | The notice about the scheduled deletions called off |
+| `mail` | Mail set up. amy (admin) and bob (viewer) have addresses and choices (amy: weekly and ready, not updates; bob: ready and updates, not weekly), two guest subscribers, and a request notification of bob's waiting |
+| `no_mail` | Mail set up. amy has an address; bob has none, so the add-your-email prompt shows after he signs in |
+
+In every other state mail is not set up and nobody has an address.
 
 Every state starts from nothing, so they switch in any order. Evicted titles, and two titles
 amy deleted by hand (History's Deletions), are in all of them. Plex reports nothing playing
