@@ -241,15 +241,22 @@ class TestReasons:
 
 
 def _answering(monkeypatch, items=()):
-    """Answer every call with *items*; returns the calls as (prompt, web search asked for)."""
-    calls: list[tuple[str, bool]] = []
+    """Answer every call with *items*; returns the calls, each as the arguments it was given."""
+    calls: list[dict] = []
 
-    def fake(prompt, conn, use_web_search=False, *, secret_key=None):
-        calls.append((prompt, use_web_search))
+    def fake(job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False):
+        calls.append(
+            {
+                "job": job,
+                "instructions": instructions,
+                "prompt": prompt,
+                "schema": schema,
+                "web_search": web_search,
+            }
+        )
         return list(items)
 
-    monkeypatch.setattr(prompts, "call_openai", fake)
-    monkeypatch.setattr(prompts, "ask_openai", fake)
+    monkeypatch.setattr(prompts, "ask", fake)
     return calls
 
 
@@ -281,7 +288,7 @@ class TestPersonalPrompt:
             None, prompts.make_portrait(history, previous_titles=["Old " * 20] * 100)
         )
 
-        prompt = calls[0][0]
+        prompt = calls[0]["prompt"]
         data = prompt[prompt.rindex("<BEGIN_PLEX_DATA>") : prompt.rindex("<END_PLEX_DATA>")]
         lines = [line for line in data.splitlines() if line.startswith("H")][1:]
         assert 10 < len(lines) < 50
@@ -308,8 +315,8 @@ class TestPersonalPrompt:
             None, prompts.make_portrait([{"title": "A", "type": "movie"}], (), [bad])
         )
         prompts.generate_trending(None, [bad])
-        for prompt, _web in calls:
-            assert '["Old Film b"]' in prompt
+        for call in calls:
+            assert '["Old Film b"]' in call["prompt"]
 
     def test_a_reason_naming_a_rated_or_earlier_title_is_blanked(self, monkeypatch):
         item = {"title": "P", "media_type": "tv"}
@@ -404,7 +411,7 @@ class TestPersonalPrompt:
         prompts.generate_personal(
             None, prompts.make_portrait([{"title": "Alpha", "type": "movie"}])
         )
-        assert [web for _, web in calls] == [False]
+        assert [call["web_search"] for call in calls] == [False]
 
 
 class TestTrendingPrompt:
@@ -414,19 +421,20 @@ class TestTrendingPrompt:
         monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: web)
         monkeypatch.setattr(prompts, "now_utc", lambda: datetime(2026, 11, 25, 12, tzinfo=UTC))
         prompts.generate_trending(None)
-        assert calls[0][0].startswith("Today is 25 November 2026. ")
+        assert calls[0]["prompt"].startswith("Today is 25 November 2026.")
+        assert calls[0]["prompt"].count("25 November 2026") == 1
 
     def test_last_week_is_named_in_one_form_from_monday_to_sunday(self, monkeypatch):
         calls = _answering(monkeypatch)
         monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: True)
         monkeypatch.setattr(prompts, "now_utc", lambda: datetime(2026, 11, 25, 12, tzinfo=UTC))
         prompts.generate_trending(None)
-        assert "in the week of 16 November 2026–22 November 2026." in calls[0][0]
+        assert "The week: 16 November 2026–22 November 2026." in calls[0]["prompt"]
 
     @pytest.mark.parametrize("web", [True, False])
     def test_the_model_is_told_to_search_only_when_it_can(self, monkeypatch, web):
         calls = _answering(monkeypatch)
         monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: web)
         prompts.generate_trending(None)
-        assert ("Search the web" in calls[0][0]) is web
-        assert ("You cannot search the web" in calls[0][0]) is not web
+        assert ("Search the web" in calls[0]["instructions"]) is web
+        assert ("You cannot search the web" in calls[0]["instructions"]) is not web
