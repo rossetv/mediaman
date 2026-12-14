@@ -18,6 +18,8 @@ class Usage:
     output: int = 0
     cache_read: int = 0
     cache_write: int = 0
+    # Already counted in *output*; None where the provider does not report it.
+    reasoning: int | None = None
 
 
 def cost(model_id: str, used: Usage) -> float | None:
@@ -40,7 +42,7 @@ def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usag
     estimate = cost(model_id, used)
     logger.info(
         "AI usage job=%s provider=%s model=%s seconds=%.1f input=%d output=%d "
-        "cache_read=%d cache_write=%d cost_usd=%s",
+        "cache_read=%d cache_write=%d reasoning=%s cost_usd=%s",
         job,
         provider,
         model_id,
@@ -49,5 +51,6 @@ def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usag
         used.output,
         used.cache_read,
         used.cache_write,
+        "-" if used.reasoning is None else used.reasoning,
         "-" if estimate is None else f"{estimate:.6f}",
     )

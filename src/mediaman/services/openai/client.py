@@ -1,7 +1,7 @@
 """Shared OpenAI HTTP client and low-level API call helper.
 
 This module owns the singleton _OPENAI_CLIENT and the
-call_openai function that sends prompts to the Responses API.
+ask_openai function that sends prompts to the Responses API.
 All security checks (web-search gating, title validation) live here so
 they're applied consistently regardless of which prompt is being sent.
 
@@ -217,7 +217,7 @@ def _parse_response(data: Any) -> list[dict[str, object]] | None:
     single rename does not silently nuke every recommendation.
 
     Returns the list of dict items, or ``None`` if no extractable list was
-    found (caller logs and returns ``[]``).
+    found (the caller raises OpenAIUnavailable).
     """
     content = ""
     for item in data.get("output", []):
@@ -363,22 +363,6 @@ def _streamed(
     return completed[0]
 
 
-def _log_call(kind: str, model: str, seconds: float, usage: object) -> None:
-    """One line for each call to the model: what it was for, how long it took, what it cost."""
-    used = usage if isinstance(usage, dict) else {}
-    details = used.get("output_tokens_details")
-    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
-    logger.info(
-        "OpenAI call kind=%s model=%s seconds=%.1f tokens input=%s output=%s reasoning=%s",
-        kind,
-        model,
-        seconds,
-        used.get("input_tokens", "-"),
-        used.get("output_tokens", "-"),
-        "-" if reasoning is None else reasoning,
-    )
-
-
 def _usage_of(usage: object) -> Usage | None:
     """The Responses-API *usage*, its input counted without the tokens read from the cache."""
     if not isinstance(usage, dict):
@@ -388,10 +372,13 @@ def _usage_of(usage: object) -> Usage | None:
     cached = cached if isinstance(cached, int) else 0
     total = usage.get("input_tokens")
     output = usage.get("output_tokens")
+    out_details = usage.get("output_tokens_details")
+    reasoning = out_details.get("reasoning_tokens") if isinstance(out_details, dict) else None
     return Usage(
         input=max(0, (total if isinstance(total, int) else 0) - cached),
         output=output if isinstance(output, int) else 0,
         cache_read=cached,
+        reasoning=reasoning if isinstance(reasoning, int) else None,
     )
 
 
@@ -530,9 +517,7 @@ def ask_openai(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        seconds = monotonic() - started
-        _log_call(kind, model, seconds, usage)
-        log_usage(kind, "openai", model, seconds, _usage_of(usage))
+        log_usage(kind, "openai", model, monotonic() - started, _usage_of(usage))
     if items is None:
         raise OpenAIUnavailable
 
@@ -559,21 +544,3 @@ def screen_web_items(items: list[dict[str, object]]) -> list[dict[str, object]]:
             )
             raise OpenAIUnavailable
     return [i for i in items if not holds_domain(str(i.get("title", "")))]
-
-
-def call_openai(
-    prompt: str,
-    conn: sqlite3.Connection | None,
-    use_web_search: bool = False,
-    *,
-    secret_key: str | None = None,
-    kind: str = "picks",
-    effort: str | None = None,
-) -> list[dict[str, object]]:
-    """ask_openai, with [] when no answer came."""
-    try:
-        return ask_openai(
-            prompt, conn, use_web_search, secret_key=secret_key, kind=kind, effort=effort
-        )
-    except OpenAIUnavailable:
-        return []

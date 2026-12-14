@@ -168,7 +168,12 @@ YEAR: dict[str, object] = {"anyOf": [{"type": "integer"}, {"type": "null"}]}
 MEDIA_TYPE: dict[str, object] = {"type": "string", "enum": ["movie", "tv"]}
 IDS: dict[str, object] = {"type": "array", "items": STRING}
 
-_PICK = {"title": STRING, "year": YEAR, "media_type": MEDIA_TYPE, "reason": STRING}
+_PICK: dict[str, object] = {
+    "title": STRING,
+    "year": YEAR,
+    "media_type": MEDIA_TYPE,
+    "reason": STRING,
+}
 _SHARED_SCHEMA = items_schema(closed(_PICK))
 _PERSONAL_SCHEMA = items_schema(closed({**_PICK, "because_of": IDS}))
 

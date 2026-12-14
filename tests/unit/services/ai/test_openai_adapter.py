@@ -130,3 +130,23 @@ def test_each_call_logs_its_usage_with_cached_tokens_apart(conn, posted, caplog)
     logged = " ".join(r.getMessage() for r in caplog.records)
     assert "sk-test" not in logged
     assert "SECRET" not in logged
+
+
+def test_each_call_logs_one_line_that_holds_its_reasoning_tokens(conn, posted, caplog):
+    _, replies = posted
+    replies.append(
+        _reply(
+            [],
+            {
+                "input_tokens": 10,
+                "output_tokens": 500,
+                "output_tokens_details": {"reasoning_tokens": 400},
+            },
+        )
+    )
+    with caplog.at_level(logging.INFO):
+        ask_openai("p", conn, kind="picks")
+
+    lines = [r.getMessage() for r in caplog.records if "model=gpt-6.2-sol" in r.getMessage()]
+    assert len(lines) == 1
+    assert "reasoning=400" in lines[0]
