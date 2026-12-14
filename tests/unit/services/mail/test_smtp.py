@@ -396,14 +396,22 @@ class TestFailures:
             client.send(to="user@example.com", subject="W", html="<p>x</p>")
         assert isinstance(caught.value.__cause__, UnicodeEncodeError)
 
-    def test_nothing_listening(self, server_for):
-        server = server_for()
-        server.close()
+    def test_nothing_listening(self, monkeypatch):
+        # A stubbed refusal: a port left free may be taken by a parallel test's server.
+        tried = []
+
+        def refuse(address, *args, **kwargs):
+            tried.append(address)
+            raise ConnectionRefusedError(111, "Connection refused")
+
+        monkeypatch.setattr(socket, "create_connection", refuse)
+        client = SmtpClient("127.0.0.1", 2525, "starttls", "mediaman", "right", "m@example.com")
         with pytest.raises(MailTransportError) as caught:
-            _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
-        assert isinstance(caught.value.__cause__, OSError)
+            client.send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert tried and all(address == ("127.0.0.1", 2525) for address in tried)
+        assert isinstance(caught.value.__cause__, ConnectionRefusedError)
         said = describe_refusal(caught.value)
-        assert said.startswith(f"127.0.0.1:{server.port} ConnectionRefusedError: ")
+        assert said == "127.0.0.1:2525 ConnectionRefusedError: [Errno 111] Connection refused"
         assert "mediaman" not in said
 
     def test_an_address_the_ssrf_guard_refuses_is_never_connected_to(self, monkeypatch):
