@@ -100,14 +100,21 @@ class TestWeeklyRecipients:
 
         assert weekly_recipients(conn) == [Recipient("AMY@example.com", "amy2", False)]
 
-    def test_an_address_a_user_turned_it_off_for_stays_off_once_no_user_has_it(self, conn):
+    def test_a_guest_at_an_address_a_user_turned_it_off_for_gets_it_once_no_user_has_it(self, conn):
         _user(conn, "bob", "bob@example.com")
         _subscriber(conn, "Bob@example.com")
         set_choices(conn, "bob", weekly=False)
+        assert weekly_recipients(conn) == []
 
         conn.execute("DELETE FROM admin_users WHERE username = 'bob'")
 
-        assert weekly_recipients(conn) == []
+        assert weekly_recipients(conn) == [Recipient("Bob@example.com", None, False)]
+
+    def test_an_address_held_by_a_user_and_a_guest_is_sent_once_to_the_user(self, conn):
+        _subscriber(conn, "Dee@example.com")
+        _user(conn, "dee", "dee@example.com")
+
+        assert weekly_recipients(conn) == [Recipient("dee@example.com", "dee", False)]
 
 
 def test_the_email_prompt_is_marked_done_for_its_session_alone(conn):

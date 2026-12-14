@@ -340,8 +340,7 @@ def set_user_email(
         EmailTakenError: another user has the address. An address kept as it is always
             passes.
 
-    A guest subscriber's address is folded in: the guest row goes inactive and the user's
-    weekly email stays on unless they chose otherwise.
+    A guest subscriber's address may be used too; the guest's subscription is left as it is.
     """
     from mediaman.core.email_validation import validate_email_address
 
@@ -366,17 +365,6 @@ def set_user_email(
             "UPDATE admin_users SET email = ? WHERE username = ?",
             (normalised, username),
         )
-        if new is not None:
-            _fold_in_guest(conn, username, new)
-            if previous is not None:
-                # Once no user holds it, the old address's subscriber row would mail it as a
-                # guest.
-                conn.execute(
-                    "UPDATE subscribers SET active = 0 WHERE active = 1"
-                    " AND email = ? COLLATE NOCASE"
-                    " AND NOT EXISTS (SELECT 1 FROM admin_users WHERE email = ? COLLATE NOCASE)",
-                    (previous, previous),
-                )
         if audit_actor is not None:
             from mediaman.core.audit import security_event_or_raise
 
@@ -400,21 +388,6 @@ def _held_by_another_user(conn: sqlite3.Connection, username: str, email: str) -
         (email, username),
     ).fetchone()
     return bool(row[0])
-
-
-def _fold_in_guest(conn: sqlite3.Connection, username: str, email: str) -> None:
-    """Make an active guest subscriber at *email* part of *username*, inside the caller's
-    transaction: the guest row goes inactive, and the user's weekly email stays on unless
-    they chose it off, where an inactive row alone would read as an unsubscribe."""
-    cursor = conn.execute(
-        "UPDATE subscribers SET active = 0 WHERE active = 1 AND email = ? COLLATE NOCASE",
-        (email,),
-    )
-    if cursor.rowcount:
-        conn.execute(
-            "UPDATE admin_users SET notify_weekly = COALESCE(notify_weekly, 1) WHERE username = ?",
-            (username,),
-        )
 
 
 def delete_user(

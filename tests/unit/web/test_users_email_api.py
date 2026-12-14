@@ -215,14 +215,29 @@ class TestAnAddressOfSomeoneElse:
         assert "casey" not in resp.text.lower()
         assert get_user_email(conn, "admin") is None
 
-    def test_a_guest_subscribers_is_taken_over_and_its_weekly_email_stays_on(self, viewer, conn):
+    def test_a_guest_subscribers_can_be_used_with_the_weekly_email_on(self, viewer, conn):
         assert self._set(viewer, "READER@example.com").status_code == 200
 
         assert get_user_email(conn, "admin") == "READER@example.com"
         assert user_choices(conn, "admin")["weekly"] is True
-        # Folded in, the guest row does not come back once the user is gone.
-        conn.execute("DELETE FROM admin_users WHERE username = 'admin'")
+        assert [
+            r.username for r in weekly_recipients(conn) if r.address.lower() == "reader@example.com"
+        ] == ["admin"]
+
+    def test_a_guest_subscription_outlasts_a_user_who_used_its_address_then_left_it(
+        self, viewer, conn
+    ):
+        assert self._set(viewer, "reader@example.com").status_code == 200
+        assert (
+            viewer.patch("/api/users/me/notifications", json={"weekly": False}).status_code == 200
+        )
         assert "reader@example.com" not in {r.address.lower() for r in weekly_recipients(conn)}
+
+        assert self._set(viewer, "mine@example.com").status_code == 200
+
+        assert ("reader@example.com", None) in {
+            (r.address.lower(), r.username) for r in weekly_recipients(conn)
+        }
 
     def test_an_address_that_left_the_newsletter_is_free_with_the_weekly_email_off(
         self, viewer, conn
@@ -247,7 +262,7 @@ class TestAnAddressOfSomeoneElse:
         assert self._set(viewer, "").status_code == 400
         assert get_user_email(conn, "admin") == "Casey@example.com"
 
-    def test_an_address_given_up_is_not_mailed_as_a_guest(self, viewer, conn):
+    def test_an_address_given_up_keeps_its_guest_subscription(self, viewer, conn):
         conn.execute("UPDATE admin_users SET email = 'Old@example.com' WHERE username = 'admin'")
         conn.execute(
             "INSERT INTO subscribers (email, active, created_at) VALUES ('old@example.com', 1, '2026')"
@@ -256,7 +271,9 @@ class TestAnAddressOfSomeoneElse:
 
         assert self._set(viewer, "new@example.com").status_code == 200
 
-        assert "old@example.com" not in {r.address.lower() for r in weekly_recipients(conn)}
+        assert ("old@example.com", None) in {
+            (r.address.lower(), r.username) for r in weekly_recipients(conn)
+        }
 
     def test_the_record_says_which_address_was_set_and_which_it_replaced(self, viewer, conn):
         self._set(viewer, "one@example.com")
