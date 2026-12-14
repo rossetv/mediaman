@@ -130,7 +130,10 @@ def test_a_real_page_leaves_the_app_compressed(conn, secret_key):
     app = create_app()
     app.state.config = SimpleNamespace(secret_key=secret_key)
     app.state.db = conn
-    resp = TestClient(app).get("/login", headers={"Accept-Encoding": "br"})
+    # With no account yet, /login leads to setup, which opens only by an address.
+    resp = TestClient(app, base_url="http://127.0.0.1").get(
+        "/login", headers={"Accept-Encoding": "br"}
+    )
 
     assert resp.status_code == 200
     assert resp.headers["content-encoding"] == "br"

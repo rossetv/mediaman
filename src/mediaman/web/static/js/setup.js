@@ -417,14 +417,17 @@
       text: 'Setup has closed to keep mediaman safe. Restart mediaman (in your Docker app, or docker compose restart), then reload this page and type the new setup code from its log.',
       code: RESTART, fine: 'Setup stays open for 30 minutes after mediaman starts with no account.', btn: 'Reload' },
     spent: { tone: 'warn', title: 'That code no longer works',
-      text: 'The setup code was typed wrong too many times, so it stopped working. Restart mediaman (in your Docker app, or docker compose restart), then reload this page and type the new code from its log.',
-      code: RESTART, fine: 'Each start of mediaman writes a new code in its log.', btn: 'Reload' },
+      text: 'The setup code was typed wrong too many times, so it stopped working. Wait a minute, then reload this page and type the new code from mediaman’s log. For a new code at once, restart mediaman:',
+      code: RESTART, fine: 'mediaman writes a new code in its log a minute after one stops working, and at each start.', btn: 'Reload' },
     taken: { tone: 'bad', title: 'mediaman already has an admin',
       text: 'Someone has already set it up. If that wasn’t you, stop mediaman, delete its mediaman-data volume and start again.',
       code: '', fine: 'The account’s creation is in the audit history, with the address it came from.', btn: 'Go to sign in' },
     away: { tone: 'warn', title: 'Open mediaman at its home address',
       text: 'To finish setup, open mediaman at its home address on your network, not through a proxy or tunnel. Fill in this pattern with the address of the machine mediaman runs on and the port you published for it:',
-      code: 'http://<machine’s address>:<published port>', pattern: true, fine: 'Once your account is made, the proxy works as before.' }
+      code: 'http://<machine’s address>:<published port>', pattern: true, fine: 'Once your account is made, the proxy works as before.' },
+    host: { tone: 'warn', title: 'Open mediaman by its IP address',
+      text: 'Setup only opens at an IP address, or at localhost on the machine mediaman runs on, so another site can’t reach it through your browser. Fill in this pattern with the address of the machine mediaman runs on and the port you published for it:',
+      code: 'http://<machine’s address>:<published port>', pattern: true, fine: 'To set up at a name instead, add it to MEDIAMAN_ALLOWED_HOSTS in your compose file and restart mediaman.' }
   };
   var stopKind = '';
   function stop(kind) {
@@ -461,6 +464,7 @@
     var why = err && err.data && err.data.error;
     if (err && (err.status === 403 || err.status === 409) && STOPS[why]) { stop(why); return; }
     if (err && err.error === 'wrong_code') { onWrongCode(wrongCode(err)); return; }
+    if (err && err.error === 'too_many_tries') return 'Too many wrong codes from this device. Wait a minute, then type it again.';
     return err && err.error === 'network_error' ? OFFLINE : 'Something went wrong. Try again.';
   }
 
@@ -1050,6 +1054,14 @@
     show(step, instant);
   }
 
+  /* Whether *err* is a refusal of the whole page, as one opened by a name setup won't take. */
+  function stoppedBy(err) {
+    var why = err && err.status === 403 && err.data && err.data.error;
+    if (!why || !STOPS[why]) return false;
+    stop(why);
+    return true;
+  }
+
   function boot() {
     MM.api.get('/api/setup/state').then(function (state) {
       if (state.has_users) {
@@ -1061,6 +1073,7 @@
       $('#base_url').value = location.origin;
       route(true);
     }, function (err) {
+      if (stoppedBy(err)) return;
       show('welcome', true);
       codeHint(err && err.error === 'network_error' ? OFFLINE : 'Couldn’t check whether setup may start. Reload the page.');
     });
@@ -1111,7 +1124,7 @@
           if (state.refused) stop(state.refused);
           else if (!state.cookie_kept) stop('http');
           else show('welcome');
-        }, function () { busy(form, false); });
+        }, function (err) { busy(form, false); stoppedBy(err); });
       }
     }
   };

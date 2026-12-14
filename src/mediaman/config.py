@@ -131,6 +131,20 @@ def _secret_from_env(name: str) -> tuple[str, str, str] | None:
 _KEY_FILE_NAME = "secret.key"
 
 
+def _warn_if_key_file_readable(path: str) -> None:
+    """Log one warning when group or others can read the key file."""
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except OSError:
+        return
+    if mode & 0o077:
+        logger.warning(
+            "The key file %s is readable by other users (mode %o); run chmod 600 on it",
+            path,
+            mode,
+        )
+
+
 def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
     """Return the key kept in *data_dir*, writing a new one on a fresh install.
 
@@ -144,6 +158,7 @@ def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
     if os.path.lexists(path):
         found = _wait_for_key(path)
         if has_db or not _abandoned(found):
+            _warn_if_key_file_readable(path)
             return _read_secret_file("The key file", path), path, where
         # A first start killed between creating the file and writing its key left it empty.
         with contextlib.suppress(OSError):
@@ -183,7 +198,9 @@ def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-    logger.info("Wrote a new secret key to %s; back it up with the database", path)
+    logger.info(
+        "Wrote a new secret key to %s; back it up on its own, apart from the database backup", path
+    )
     return key, path, where
 
 
