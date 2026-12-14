@@ -183,3 +183,34 @@ def test_a_summary_too_long_for_two_lines_is_cut_short_and_moves_nothing(
         assert _LONG[-1] in words["text"]
     finally:
         context.close()
+
+
+def test_a_long_unbroken_word_in_a_film_s_overview_stays_within_a_phone_s_width(
+    browser: Any, watch_app: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("bob"), clock=False
+    )
+
+    def long_word(route: Any) -> None:
+        real = route.fetch()
+        body = real.json()
+        body["overview"] = (
+            "A town called Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch."
+        )
+        route.fulfill(response=real, json=body)
+
+    context.route("**/api/watch/title/*", long_word)
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_app.url}{FILM}")
+        overview = page.wait_for_selector(".ttl__overview", timeout=10_000)
+        assert "Llanfair" in overview.text_content()
+        width = page.evaluate("() => document.documentElement.clientWidth")
+        right = page.evaluate("(n) => n.getBoundingClientRect().right", overview)
+        scroll, client = page.evaluate("(n) => [n.scrollWidth, n.clientWidth]", overview)
+
+        assert scroll <= client, (scroll, client)
+        assert right <= width, (right, width)
+    finally:
+        context.close()

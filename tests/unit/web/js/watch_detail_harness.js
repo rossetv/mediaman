@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 const v8 = require('v8');
 
-const { Node, makeDocument, build, click, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
 
 // The words the page shares for a download in each state.
 const { label } = (() => {
@@ -36,6 +36,7 @@ Node.prototype.removeEventListener = function (t, fn) {
   this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn);
 };
 Node.prototype.scrollIntoView = function () {};
+Object.defineProperty(Node.prototype, 'lastElementChild', { get() { return this.children[this.children.length - 1] || null; } });
 Node.prototype.toggleAttribute = function (k, on) { if (on) this.setAttribute(k, ''); else this.removeAttribute(k); };
 Node.prototype.scrollTo = function (o) { this.scrolledTo = o; };
 Node.prototype.select = function () { this.selected = true; };
@@ -5015,6 +5016,61 @@ scenarios.downloadStatesCapped = async () => {
   };
   // Long since queued, it is as any other; just queued, it is never let go.
   return { fewer: await run(49, 60000), more: await run(50, 60000), justQueued: await run(60, 1000) };
+};
+
+// A season of 250 episodes, then one of 100: what is drawn of each at first, as the focus nears the
+// last rows drawn, while another season loads and once it has failed to, as the list's end nears the
+// screen, and when the page is drawn anew after a mark.
+scenarios.hugeSeason = async () => {
+  const run = async (n) => {
+    const episodes = Array.from({ length: n }, (_, i) => ({ number: i + 1, key: String(1000 + i), title: 'Ep ' + (i + 1), minutes: 40,
+      state: 'none', watched: false, href: '/watch/play/' + (1000 + i) }));
+    const p = load({ routes: {
+      '/api/watch/title/show-300': () => Promise.resolve(Object.assign({}, LIB_SHOW, { episodes })),
+      '/api/watch/title/show-300/season/2': () => Promise.resolve({ ok: true, key: '302', watched: false, episodes }),
+    } });
+    const seen = [];
+    p.ctx.IntersectionObserver = class {
+      constructor(cb, o) { this.cb = cb; this.o = o; this.on = []; seen.push(this); }
+      observe(t) { this.on.push(t); }
+      disconnect() { this.on = []; }
+    };
+    p.run();
+    p.ctx.MMWatch.marks = { paint: () => {} };
+    await openCard(p, 'show-300');
+    const rows = () => p.ttl().querySelectorAll('.watch-eprow');
+    const watching = () => seen.filter((o) => o.on.length).map((o) => o.on.map((t) => t.getAttribute('aria-posinset')));
+    const look = () => ({ rows: rows().length, watching: watching() });
+    const focusRow = (i) => {
+      const a = rows()[i - 1].querySelector('.watch-ep');
+      a.focus();
+      fire(p.doc, a, 'focusin');
+    };
+    const out = { opened: look(), first: [rows()[0].getAttribute('aria-posinset'), rows()[0].getAttribute('aria-setsize')] };
+    if (n <= 100) return out;
+    focusRow(90);
+    out.focusFar = look();
+    focusRow(91);
+    out.focusNear = look();
+    let fail;
+    p.routes['/api/watch/title/show-300/season/1'] = () => new Promise((_, no) => { fail = no; });
+    click(p.doc, p.q('.watch-pill[data-season="1"]'));
+    seen.filter((o) => o.on.length).forEach((o) => o.cb([{ isIntersecting: true }]));
+    out.whileLoading = look();
+    fail(new Error('down'));
+    await settle();
+    p.tick();
+    out.afterFailing = look();
+    seen.filter((o) => o.on.length).forEach((o) => o.cb([{ isIntersecting: true }]));
+    out.scrolledNear = look();
+    out.last = rows()[rows().length - 1].querySelector('.watch-ep__title').textContent;
+    const was = rows()[0];
+    p.doc.dispatchEvent({ type: 'mm:watch-marked', detail: { ref: 'show-300', refs: ['show-300'] } });
+    await settle();
+    out.drawnAnew = { rows: rows().length, anew: rows()[0] !== was, watching: watching() };
+    return out;
+  };
+  return { huge: await run(250), usual: await run(100) };
 };
 
 scenarios[process.argv[2]]().then((out) => {

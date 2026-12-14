@@ -426,7 +426,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .cry-shade > i { position: absolute; }
 /* The hero's scrim: its side half past the hero too, as far as the picture goes past it on its way,
    its foot half on the hero alone. Whole to its foot, as the hero's is: the picture under it does
-   not fade there, and the glass's tone (> i > i) covers both. */
+   not fade there, and the glass's tone (> b) covers both. */
 .cry-shade > i::before {
   content: "";
   position: absolute;
@@ -437,7 +437,10 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   background-repeat: no-repeat;
 }
 .cry-shade > i::after { content: ""; position: absolute; inset: 100% 0 -100vh; background: var(--g-solid); }
-.cry-shade > i > i { position: absolute; inset: auto 0 0; background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent); }
+.cry-shade > i > i { position: absolute; inset: auto 0 0; background: linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent); }
+/* The glass's tone over the scrim, not inside its fade, which would let the picture through unshaded
+   at the foot: the plate's tint over black, so never lighter than the plate beside it. */
+.cry-shade > b { position: absolute; background: linear-gradient(0deg, color-mix(in srgb, var(--g-opaque) calc((var(--g-a) + (1 - var(--g-a)) * var(--cry-at, 0)) * 100%), #000), transparent var(--ttl-foot)); }
 /* The preview's picture, scaled over the hero, leaves its last row of pixels past its own foot: a
    light line there, where the hero's picture is glass. */
 .pv.is-carried .pv__media {
@@ -577,7 +580,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   .ttl--admin .ttl__under[hidden] + .rate + :not(.ttl__ratings) { margin-top: 0; }
   .ttl--admin .ttl__main:has(> :is(.rate, .ttl__rate-skel)) + .ttl-facts { margin-top: 90px; }
 }
-.ttl__overview { max-width: 68ch; font-size: 15px; line-height: 1.55; color: var(--t2); }
+.ttl__overview { max-width: 68ch; font-size: 15px; line-height: 1.55; color: var(--t2); overflow-wrap: anywhere; }
 .ttl__credit { display: flex; gap: 10px; min-height: 1lh; font-size: 14px; color: var(--t1); }
 .ttl__credit-label { color: var(--t3); }
 .ttl__reason { display: flex; flex-direction: column; gap: 8px; max-width: 68ch; padding: 14px 16px; background: var(--s2); border-radius: var(--r-lg); font-size: 14px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }

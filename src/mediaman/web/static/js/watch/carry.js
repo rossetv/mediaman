@@ -229,6 +229,7 @@
     var shade = hero.insertBefore(el('div', 'cry-shade'), hero.firstChild);
     var veil = shade.appendChild(el('i'));
     var low = veil.appendChild(el('i'));
+    var tone = shade.appendChild(el('b'));
     var lines = [[ghost.querySelector('.pv__title'), root.querySelector('.ttl__title')], [ghost.querySelector('.pv__meta'), root.querySelector('.ttl__meta')]];
     lines.forEach(function (q) { q.push(q[0].textContent === q[1].textContent); });
     var titleWords = null;
@@ -673,7 +674,8 @@
       plate.style.setProperty('--cry-at', at);
       late.forEach(function (n) { n.style.setProperty('--cry-dot', ramp(at, 0.15, 0.35)); });
       dim.style.opacity = at;
-      veil.style.opacity = ramp(at, 0.1, 0.9);
+      veil.style.opacity = tone.style.opacity = ramp(at, 0.1, 0.9);
+      tone.style.setProperty('--cry-at', at);
 
       var s = mix(media.w / pw, 1, at);
       var mx = mix(media.x, hx, at);
@@ -737,7 +739,7 @@
 
     // Read; from here on it is written alone.
     Object.assign(shade.style, { width: pw + 'px', height: ph + 'px' });
-    Object.assign(veil.style, { left: h.x - hx + 'px', top: h.y - hy + 'px', width: h.w + 'px', height: h.h + 'px' });
+    [veil, tone].forEach(function (n) { Object.assign(n.style, { left: h.x - hx + 'px', top: h.y - hy + 'px', width: h.w + 'px', height: h.h + 'px' }); });
     low.style.height = lowH + 'px';
     if (under) {
       box.a.style.background = box.b.style.background = 'none';
