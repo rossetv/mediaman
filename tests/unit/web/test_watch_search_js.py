@@ -1833,6 +1833,15 @@ def test_words_that_came_with_the_address_are_not_kept_for_a_press_on_a_result()
     assert out["entered"] == ["orchard"]
 
 
+def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
+    out = _run("askPicked")
+    assert out["start"] == ["Orchard Keepers"]
+    assert out["middle"] == ["Orchard Keepers"]
+    # Words that only sit inside the name, or are not in it, were what was searched.
+    assert out["within"] == ["rchard"]
+    assert out["other"] == ["salt"]
+
+
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]

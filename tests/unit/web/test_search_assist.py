@@ -345,6 +345,20 @@ class TestSearches:
         assert people["amy"].get(BASE).json()["recent"] == ["HEIST", "ilse marrow"]
         assert people["bob"].get(BASE).json()["recent"] == []
 
+    def test_a_search_that_begins_a_longer_one_is_folded_into_it(self, amy):
+        _search(amy, "har", "Harry Locks", "the great", "kestrel run", "Kestrel")
+
+        assert amy.get(BASE).json()["recent"] == ["kestrel run", "the great", "Harry Locks"]
+
+    def test_picks_and_taste_are_not_fed_by_a_search_that_begins_a_longer_one(self, amy, conn):
+        _search(amy, "harbo", "Harbour nights", "alibi")
+
+        assert [p for p, _ in repo.recent_searches_at(conn, _id(conn), 10)] == [
+            "alibi",
+            "Harbour nights",
+        ]
+        assert repo.taste_of(conn, _id(conn), []).searches == ["alibi", "Harbour nights"]
+
     def test_nothing_is_kept_while_history_is_off(self, amy):
         amy.put(f"{BASE}/history", json={"enabled": False})
 
