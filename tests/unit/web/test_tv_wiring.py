@@ -183,7 +183,8 @@ def test_a_page_of_someone_signed_in_and_watch_under_a_pane_hold_the_remote_once
 
 @pytest.mark.parametrize("path", ["/login", "/tv"])
 def test_a_page_of_nobody_holds_no_remote(whole, path):
-    page = TestClient(whole).get(path)
+    # With no account yet, /login leads to setup, which opens only by an address.
+    page = TestClient(whole, base_url="http://127.0.0.1").get(path)
     assert page.status_code == 200
     assert 'id="tv-remote"' not in page.text
 
