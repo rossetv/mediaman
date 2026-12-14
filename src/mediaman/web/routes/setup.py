@@ -231,7 +231,6 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
 def _render(request: Request, step: str, single: bool) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
     from_watch = request.query_params.get("back") == "watch"
-    config = getattr(request.app.state, "config", None)
     return templates.TemplateResponse(
         request,
         "setup.html",
@@ -241,7 +240,6 @@ def _render(request: Request, step: str, single: bool) -> Response:
             "single": single,
             # A step on its own goes back to the page that opened it.
             "back": ("/", "Watch") if from_watch else ("/settings/overview", "Overview"),
-            "port": getattr(config, "port", 8282),
         },
     )
 

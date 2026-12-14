@@ -125,6 +125,7 @@ def test_a_closed_or_spent_setup_says_so_and_takes_no_code(browser, tmp_path, st
         _at(page, "stop")
         assert page.locator("#su-stop-title").inner_text() == title
         assert page.locator("#su-code").is_hidden()
+        assert page.locator("#su-copy").is_visible()
         # The right code is refused too, so nothing past the screen can be reached.
         answer = page.request.post(
             f"{app.url}/api/setup/code",
@@ -133,6 +134,21 @@ def test_a_closed_or_spent_setup_says_so_and_takes_no_code(browser, tmp_path, st
         )
         assert answer.status in (403, 409)
         context.close()
+
+
+def test_reached_through_a_proxy_the_home_address_is_a_pattern_with_nothing_to_copy(fresh) -> None:
+    app, page = fresh
+
+    def away(route) -> None:
+        state = route.fetch().json()
+        route.fulfill(json={**state, "refused": "away"})
+
+    page.route("**/api/setup/state", away)
+    page.goto(f"{app.url}/setup")
+    _at(page, "stop")
+    pattern = page.locator("#su-stop-code-text").inner_text()
+    assert pattern.startswith("http://<") and pattern.endswith(">")
+    assert page.locator("#su-copy").is_hidden()
 
 
 def test_sign_in_with_plex_finds_the_server_and_saves_it_without_the_token(fresh) -> None:

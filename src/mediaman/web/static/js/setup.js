@@ -412,7 +412,7 @@
   var STOPS = {
     http: { tone: 'warn', title: 'Can’t sign you in here',
       text: 'You opened mediaman over plain http from another machine, and your browser won’t keep a secure sign-in there. Add this line to the environment section of your compose file, then restart mediaman.',
-      code: 'MEDIAMAN_FORCE_SECURE_COOKIES: "false"', fine: 'Or open it on this machine at http://localhost:8282. Take the line out once you use https.' },
+      code: 'MEDIAMAN_FORCE_SECURE_COOKIES: "false"', fine: 'Or open it at http://localhost and the port you published, on the machine mediaman runs on. Take the line out once you use https.' },
     closed: { tone: 'warn', title: 'Setup has closed',
       text: 'Setup has closed to keep mediaman safe. Restart mediaman (in your Docker app, or docker compose restart), then reload this page and type the new setup code from its log.',
       code: RESTART, fine: 'Setup stays open for 30 minutes after mediaman starts with no account.', btn: 'Reload' },
@@ -423,8 +423,8 @@
       text: 'Someone has already set it up. If that wasn’t you, stop mediaman, delete its mediaman-data volume and start again.',
       code: '', fine: 'The account’s creation is in the audit history, with the address it came from.', btn: 'Go to sign in' },
     away: { tone: 'warn', title: 'Open mediaman at its home address',
-      text: 'To finish setup, open mediaman at its home address on your network, not through a proxy or tunnel.',
-      code: 'home', fine: 'Once your account is made, the proxy works as before.' }
+      text: 'To finish setup, open mediaman at its home address on your network, not through a proxy or tunnel. Fill in this pattern with the address of the machine mediaman runs on and the port you published for it:',
+      code: 'http://<machine’s address>:<published port>', pattern: true, fine: 'Once your account is made, the proxy works as before.' }
   };
   var stopKind = '';
   function stop(kind) {
@@ -433,10 +433,10 @@
     $('#su-stop-ico').classList.toggle('is-bad', s.tone === 'bad');
     $('#su-stop-title').textContent = s.title;
     $('#su-stop-text').textContent = s.text;
-    /* mediaman can't see its own address on the network from behind a proxy: the box holds its form. */
-    var code = s.code === 'home' ? 'http://<this machine’s address>:' + (card.getAttribute('data-port') || '8282') : s.code;
-    $('#su-stop-code').hidden = !code;
-    $('#su-stop-code-text').textContent = code;
+    $('#su-stop-code').hidden = !s.code;
+    $('#su-stop-code-text').textContent = s.code;
+    /* A pattern is filled in, not pasted: mediaman can't see its address or published port from behind a proxy. */
+    $('#su-copy').hidden = Boolean(s.pattern);
     $('#su-stop-fine').textContent = s.fine;
     $('#su-reload .btn-label').textContent = s.btn || 'Check again';
     show('stop', true);
