@@ -319,3 +319,55 @@ def test_a_downloads_folder_that_is_not_an_absolute_folder_below_the_root_is_ref
 )
 def test_a_downloads_folder_is_kept_without_its_trailing_slash_or_emptied(folder, kept):
     assert SettingsUpdate(import_fix_folder=folder).import_fix_folder == kept
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("mail_provider", "sendgrid"),
+        ("ses_region", "eu-west"),
+        ("ses_region", "email.eu-west-1.attacker.example"),
+        ("ses_region", "EU-WEST-1"),
+        ("ses_access_key_id", "akia-lower/slash"),
+        ("ses_secret_access_key", "secret\r\nX-Evil: 1"),
+        ("ses_from_address", "media@example.com\r\nBcc: x@example.com"),
+        ("ses_from_address", "not an address"),
+        ("smtp_host", "smtp.example.com:25"),
+        ("smtp_host", "http://smtp.example.com"),
+        ("smtp_port", "0"),
+        ("smtp_port", "65536"),
+        ("smtp_port", "25a"),
+        ("smtp_security", "none"),
+        ("smtp_username", "user\r\nRCPT TO:<x@example.com>"),
+        ("smtp_password", "pass\nword"),
+        ("smtp_from_address", "media"),
+    ],
+)
+def test_a_mail_setting_that_cannot_be_used_is_refused(field, value):
+    with pytest.raises(ValidationError):
+        SettingsUpdate(**{field: value})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("mail_provider", "ses"),
+        ("ses_region", "eu-west-1"),
+        ("ses_region", "us-gov-west-1"),
+        ("ses_access_key_id", "AKIAIOSFODNN7EXAMPLE"),
+        ("ses_from_address", "Media <media@example.com>"),
+        ("smtp_host", "smtp.example.com"),
+        ("smtp_host", "192.168.1.10"),
+        ("smtp_port", "587"),
+        ("smtp_port", ""),
+        ("smtp_security", "tls"),
+        ("smtp_from_address", "media@example.com"),
+    ],
+)
+def test_a_usable_mail_setting_is_kept(field, value):
+    assert getattr(SettingsUpdate(**{field: value}), field) == value
+
+
+@pytest.mark.parametrize("field", ["mail_provider", "smtp_security"])
+def test_a_blank_choice_is_not_sent(field):
+    assert getattr(SettingsUpdate(**{field: ""}), field) is None

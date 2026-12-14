@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import smtplib
+import ssl
 import threading
 import xml.etree.ElementTree as ET
 from datetime import UTC
@@ -361,6 +363,14 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "nzbget_username": "nzbuser",
         "mailgun_domain": "mg.example.com",
         "mailgun_from_address": "no-reply@example.com",
+        "mail_provider": "ses",
+        "ses_region": "eu-west-1",
+        "ses_access_key_id": "AKIAIOSFODNN7EXAMPLE",
+        "ses_from_address": "Media <no-reply@example.com>",
+        "smtp_host": "smtp.example.com",
+        "smtp_security": "tls",
+        "smtp_username": "media",
+        "smtp_from_address": "no-reply@example.com",
         "scan_day": "mon",
         "scan_time": "03:00",
         "scan_timezone": "Europe/London",
@@ -399,6 +409,8 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "radarr_api_key": "radarr-key-efgh",
         "nzbget_password": "nzbpassword",
         "mailgun_api_key": "mg-key-ijkl",
+        "ses_secret_access_key": "ses-secret-test",
+        "smtp_password": "smtp-password-test",
         "tmdb_api_key": "tmdb-key-mnop",
         "tmdb_read_token": "tmdb-read-qrst",
         "openai_api_key": "sk-openai-uvwx",
@@ -435,6 +447,58 @@ class TestSettingsPutPersistsEveryDeclaredKey:
             assert data[key] == "****", (
                 f"secret key {key!r} should be masked as '****' in GET, got {data[key]!r}"
             )
+
+    def test_mail_secrets_are_stored_encrypted(self, app_factory, authed_client, conn):
+        self._put_and_get(app_factory, authed_client, conn, self._SECRET_FIELDS)
+        for key in ("ses_secret_access_key", "smtp_password"):
+            row = conn.execute(
+                "SELECT value, encrypted FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+            assert row["encrypted"] == 1
+            assert self._SECRET_FIELDS[key] not in row["value"]
+
+    def test_a_masked_mail_secret_sent_back_keeps_the_stored_one(
+        self, app_factory, authed_client, conn, secret_key
+    ):
+        from mediaman.services.mail.provider import read_mail_settings
+
+        client = _client(app_factory, authed_client, conn)
+        assert client.put("/api/settings", json=self._SECRET_FIELDS).status_code == 200
+        masked = {"ses_secret_access_key": "****", "smtp_password": "****"}
+        assert client.put("/api/settings", json=masked).status_code == 200
+        insert_settings(conn, mail_provider="ses")
+        _, values = read_mail_settings(conn, secret_key)
+        assert values["ses_secret_access_key"] == "ses-secret-test"
+        conn.execute("UPDATE settings SET value = 'smtp' WHERE key = 'mail_provider'")
+        assert read_mail_settings(conn, secret_key)[1]["smtp_password"] == "smtp-password-test"
+
+    def test_an_smtp_port_is_read_back_as_the_number_it_is(
+        self, app_factory, authed_client, conn, secret_key
+    ):
+        from mediaman.services.mail.provider import read_mail_settings
+
+        data = self._put_and_get(
+            app_factory, authed_client, conn, {"mail_provider": "smtp", "smtp_port": "2525"}
+        )
+        assert data["smtp_port"] == 2525
+        assert read_mail_settings(conn, secret_key)[1]["smtp_port"] == "2525"
+
+    def test_mail_settings_left_blank_save(self, app_factory, authed_client, conn):
+        blank = {
+            "mail_provider": "",
+            "ses_region": "",
+            "ses_access_key_id": "",
+            "ses_secret_access_key": "",
+            "ses_from_address": "",
+            "smtp_host": "",
+            "smtp_port": "",
+            "smtp_security": "",
+            "smtp_username": "",
+            "smtp_password": "",
+            "smtp_from_address": "",
+        }
+        data = self._put_and_get(app_factory, authed_client, conn, blank)
+        assert data.get("mail_provider") in (None, "")
 
     def test_put_persists_plex_libraries(self, app_factory, authed_client, conn):
         """plex_libraries (a list) round-trips correctly."""
@@ -1147,6 +1211,100 @@ class TestTesterFailureMessages:
         assert "Save it again" in data["message"]
 
 
+class TestEmailTester:
+    """The Email card's check, for the provider chosen."""
+
+    _SES = {
+        "mail_provider": "ses",
+        "ses_region": "eu-west-1",
+        "ses_access_key_id": "AKIAIOSFODNN7EXAMPLE",
+        "ses_secret_access_key": "ses-secret-test",
+        "ses_from_address": "media@example.com",
+    }
+    _SMTP = {
+        "mail_provider": "smtp",
+        "smtp_host": "smtp.example.com",
+        "smtp_port": 2525,
+        "smtp_from_address": "media@example.com",
+    }
+
+    def _test(self, app_factory, authed_client, conn, **settings):
+        insert_settings(conn, **settings)
+        client = _client(app_factory, authed_client, conn)
+        return client.post("/api/settings/test/email").json()
+
+    def test_ses_passes_when_amazon_takes_the_key_and_refuses_the_empty_request(
+        self, app_factory, authed_client, conn, fake_http, fake_response
+    ):
+        fake_http.queue("POST", fake_response(status=400, text='{"message":"Missing From"}'))
+        data = self._test(app_factory, authed_client, conn, **self._SES)
+        assert data == {"ok": True}
+        [(method, url, kwargs)] = fake_http.calls
+        assert (method, url) == (
+            "POST",
+            "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
+        )
+        assert kwargs["data"] == b"{}"
+
+    def test_ses_with_a_refused_key_fails(
+        self, app_factory, authed_client, conn, fake_http, fake_response
+    ):
+        fake_http.queue("POST", fake_response(status=403, text="SignatureDoesNotMatch"))
+        data = self._test(app_factory, authed_client, conn, **self._SES)
+        assert (data["ok"], data["error"]) == (False, "auth_failed")
+
+    def test_ses_not_set_up_names_what_it_needs(self, app_factory, authed_client, conn):
+        data = self._test(
+            app_factory, authed_client, conn, **{**self._SES, "ses_secret_access_key": ""}
+        )
+        assert data["ok"] is False
+        assert "secret access key" in data["error"]
+
+    def test_ses_with_a_region_that_is_none_says_so(self, app_factory, authed_client, conn):
+        data = self._test(
+            app_factory, authed_client, conn, **{**self._SES, "ses_region": "nowhere-1"}
+        )
+        assert (data["ok"], data["error"]) == (False, "invalid_settings")
+
+    def test_smtp_passes_when_the_server_answers(
+        self, app_factory, authed_client, conn, monkeypatch
+    ):
+        from mediaman.services.mail import smtp
+
+        seen = []
+        monkeypatch.setattr(smtp.SmtpClient, "check_reachable", lambda self: seen.append(self))
+        data = self._test(app_factory, authed_client, conn, **self._SMTP)
+        assert data == {"ok": True}
+        assert (seen[0]._port, seen[0]._security) == (2525, "starttls")
+
+    @pytest.mark.parametrize(
+        ("cause", "code"),
+        [
+            (smtplib.SMTPAuthenticationError(535, b"no"), "auth_failed"),
+            (TimeoutError("timed out"), "timeout"),
+            (ssl.SSLCertVerificationError("bad cert"), "tls_failed"),
+            (smtplib.SMTPNotSupportedError("no STARTTLS"), "not_supported"),
+            (ConnectionRefusedError("refused"), "connection_refused"),
+            (None, "ssrf_refused"),
+        ],
+    )
+    def test_smtp_failures_are_told_apart(
+        self, app_factory, authed_client, conn, monkeypatch, cause, code
+    ):
+        from mediaman.services.mail import smtp
+        from mediaman.services.mail.sending import MailTransportError
+
+        def fail(self):
+            if cause is None:
+                raise MailTransportError("refused by SSRF guard")
+            raise MailTransportError(type(cause).__name__) from cause
+
+        monkeypatch.setattr(smtp.SmtpClient, "check_reachable", fail)
+        data = self._test(app_factory, authed_client, conn, **self._SMTP)
+        assert (data["ok"], data["error"]) == (False, code)
+        assert data["message"]
+
+
 class TestSettingsTestServiceRateLimit:
     """Service-test endpoint must be admin-keyed rate-limited so a leaked
     session cookie cannot chain test calls to flood Plex / Mailgun."""
@@ -1660,17 +1818,30 @@ _TESTER_SETTINGS = {
             "mailgun_from_address": "no-reply@example.com",
         },
     ),
+    "ses": (
+        "POST",
+        {
+            "mail_provider": "ses",
+            "ses_region": "eu-west-1",
+            "ses_access_key_id": "AKIAEXAMPLEEXAMPLE00",
+            "ses_secret_access_key": "ses-secret-123",
+            "ses_from_address": "no-reply@example.com",
+        },
+    ),
 }
+# Email is one card, and one test, whichever provider sends it.
+_TESTER_PATH = {"mailgun": "email", "ses": "email"}
 _OK_BODY = {
     "sonarr": {"version": "4"},
     "radarr": {"version": "5"},
     "nzbget": {"result": {"ServerStandBy": False}},
     "mailgun": {"domain": {"name": "mg.example.com"}},
+    "ses": {},
 }
 
 
 class TestConnectionTestsSayWhy:
-    """The Sonarr, Radarr, NZBGet and Mailgun tests name the cause of a failure."""
+    """The Sonarr, Radarr, NZBGet, Mailgun and Amazon SES tests name the cause of a failure."""
 
     @pytest.fixture(autouse=True)
     def _no_retry_wait(self, monkeypatch):
@@ -1681,7 +1852,8 @@ class TestConnectionTestsSayWhy:
     def _run(app_factory, authed_client, conn, fake_http, service):
         verb, settings = _TESTER_SETTINGS[service]
         insert_settings(conn, **settings)
-        return verb, _client(app_factory, authed_client, conn).post(f"/api/settings/test/{service}")
+        path = _TESTER_PATH.get(service, service)
+        return verb, _client(app_factory, authed_client, conn).post(f"/api/settings/test/{path}")
 
     @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
     def test_success(self, app_factory, authed_client, conn, fake_http, fake_response, service):
@@ -1756,6 +1928,7 @@ class TestConnectionTestsSayWhy:
             "radarr": "mediaman.services.arr.base.ArrClient",
             "nzbget": "mediaman.services.downloads.nzbget.NzbgetClient",
             "mailgun": "mediaman.services.mail.mailgun.MailgunClient",
+            "ses": "mediaman.services.mail.ses.SesClient",
         }[service]
         insert_settings(conn, **_TESTER_SETTINGS[service][1])
         client = _client(app_factory, authed_client, conn)
@@ -1765,7 +1938,7 @@ class TestConnectionTestsSayWhy:
         ):
             TEST_CACHE.clear()
             with patch(f"{client_cls}.check_reachable", side_effect=exc):
-                resp = client.post(f"/api/settings/test/{service}")
+                resp = client.post(f"/api/settings/test/{_TESTER_PATH.get(service, service)}")
             assert resp.json()["error"] == code
 
     def test_nzbget_reply_that_is_not_nzbget_gets_its_own_sentence(

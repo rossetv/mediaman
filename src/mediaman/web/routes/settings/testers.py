@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import smtplib
+import ssl
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +23,13 @@ from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
 from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
+from mediaman.services.mail.provider import (
+    MAIL_SETTING_KEYS,
+    build_mailer,
+    chosen_provider,
+    missing_settings,
+)
+from mediaman.services.mail.sending import MailTransportError
 from mediaman.services.media_meta.omdb import clear_refusal
 from mediaman.services.openai.client import clear_refusal as clear_openai_refusal
 from mediaman.web.models import _API_KEY_RE
@@ -43,7 +52,7 @@ _TMDB_CONFIG_URL = "https://api.themoviedb.org/3/configuration"
 _OMDB_TEST_URL = "https://www.omdbapi.com/"
 
 #: Per-tester upper bound on time spent in a single tester() call.  An
-#: unreachable Plex / Sonarr / mailgun must not pin the request thread
+#: unreachable Plex / Sonarr / mail server must not pin the request thread
 #: indefinitely — without this cap, a 35 s underlying timeout was
 #: observable when chained with retries and reverse-proxy buffering.
 TESTER_TIMEOUT_SECONDS = 15.0
@@ -78,7 +87,7 @@ SERVICE_TESTER_KEYS: dict[str, set[str]] = {
     "radarr": {"radarr_url", "radarr_api_key"},
     "nzbget": {"nzbget_url", "nzbget_username", "nzbget_password"},
     "docker": {"docker_proxy_url"},
-    "mailgun": {"mailgun_domain", "mailgun_api_key", "mailgun_from_address"},
+    "email": set(MAIL_SETTING_KEYS),
     "openai": {"openai_api_key"},
     "tmdb": {"tmdb_read_token"},
     "omdb": {"omdb_api_key"},
@@ -310,17 +319,60 @@ def test_docker(settings: dict[str, object]) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
-@_register("mailgun")
-def test_mailgun(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.services.mail.mailgun import MailgunClient
+_MAIL_REQUIRED_MSG = {
+    "ses": "Amazon SES region, access key ID, secret access key and from address are required",
+    "smtp": "SMTP host and from address are required",
+}
 
-    return _test_connection_service(
-        settings,
-        required_keys={"domain": "mailgun_domain", "api_key": "mailgun_api_key"},
-        required_msg="Mailgun domain and API key are required",
-        optional_keys={"from_address": "mailgun_from_address"},
-        make_client=lambda v: MailgunClient(v["domain"], v["api_key"], v["from_address"]),
-    )
+
+def _smtp_failure(exc: MailTransportError) -> JSONResponse:
+    cause = exc.__cause__
+    if str(exc) == "refused by SSRF guard":
+        return _failure("ssrf_refused", "That address isn’t allowed.")
+    if isinstance(cause, smtplib.SMTPAuthenticationError):
+        return _failure("auth_failed", "The server refused the user name or password.")
+    if isinstance(cause, TimeoutError):
+        return _failure("timeout", _TIMED_OUT)
+    if isinstance(cause, ssl.SSLError):
+        return _failure("tls_failed", "Couldn’t make a secure connection to the server.")
+    if isinstance(cause, smtplib.SMTPNotSupportedError):
+        return _failure("not_supported", "The server doesn’t offer STARTTLS, or a login.")
+    return _failure("connection_refused", _UNREACHABLE)
+
+
+@_register("email")
+def test_email(settings: dict[str, object]) -> JSONResponse:
+    """Check the provider chosen for email. Amazon SES's check sends a request that holds
+    no message, so it needs no permission beyond ``ses:SendEmail``.
+    """
+    provider = chosen_provider(settings.get("mail_provider"))
+    if provider == "mailgun":
+        from mediaman.services.mail.mailgun import MailgunClient
+
+        return _test_connection_service(
+            settings,
+            required_keys={"domain": "mailgun_domain", "api_key": "mailgun_api_key"},
+            required_msg="Mailgun domain and API key are required",
+            optional_keys={"from_address": "mailgun_from_address"},
+            make_client=lambda v: MailgunClient(v["domain"], v["api_key"], v["from_address"]),
+        )
+    if missing_settings(provider, settings):
+        return respond_failure(_MAIL_REQUIRED_MSG[provider], status=200)
+    try:
+        mailer = build_mailer(provider, settings)
+    except ValueError:
+        return _failure("invalid_settings", "A saved email setting can’t be used. Check it.")
+    try:
+        mailer.check_reachable()
+    except SafeHTTPError as exc:
+        return _safe_http_error_to_response(exc)
+    except _requests.RequestException as exc:
+        if isinstance(exc, _requests.Timeout):
+            return _failure("timeout", _TIMED_OUT)
+        return _failure("connection_refused", _UNREACHABLE)
+    except MailTransportError as exc:
+        return _smtp_failure(exc)
+    return JSONResponse({"ok": True})
 
 
 @_register("openai")

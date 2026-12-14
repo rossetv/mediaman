@@ -143,12 +143,25 @@ def test_escape_on_the_button_that_opened_the_send_panel_shuts_it() -> None:
     assert out["again"] == shut
 
 
+def test_the_send_panel_asks_for_what_the_chosen_mail_provider_needs() -> None:
+    out = _run("providerNotes")
+    missing = "Set up Email under Integrations first"
+    assert out["mailgun"] == ""
+    assert out["sesEmpty"] == missing
+    assert out["sesNoFrom"] == missing
+    assert out["ses"] == ""
+    assert out["smtpEmpty"] == missing
+    assert out["smtp"] == ""
+    # A provider never chosen is Mailgun, which has all it needs here.
+    assert out["unset"] == ""
+
+
 def test_the_send_panel_names_what_is_missing_as_the_server_does() -> None:
     out = _run("setupNotes")
-    mail = "set up Email (Mailgun) under Integrations"
+    mail = "set up Email under Integrations"
     base = "set Base URL under General & Schedule"
-    assert out["noMail"] == "Set up Email (Mailgun) under Integrations first"
-    assert out["nothing"] == f"Set up Email (Mailgun) under Integrations and {base} first"
+    assert out["noMail"] == "Set up Email under Integrations first"
+    assert out["nothing"] == f"Set up Email under Integrations and {base} first"
     assert (
         out["mailAndFtp"]
         == f"{mail[0].upper()}{mail[1:]} and make Base URL start with http:// or https:// first"

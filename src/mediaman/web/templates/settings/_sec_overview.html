@@ -51,12 +51,12 @@
     <ul class="ov-services-grid">
       {% for id, name in [
         ('plex', 'Plex'), ('sonarr', 'Sonarr'), ('radarr', 'Radarr'), ('nzbget', 'NZBGet'),
-        ('docker', 'Docker'), ('mailgun', 'Mailgun'), ('openai', 'OpenAI'), ('tmdb', 'TMDB'), ('omdb', 'OMDB'),
+        ('docker', 'Docker'), ('email', 'Email'), ('openai', 'OpenAI'), ('tmdb', 'TMDB'), ('omdb', 'OMDB'),
       ] %}
       <li data-ov-service="{{ id }}"
           {%- if id == 'docker' %} data-optional{% if not (settings and settings.get('docker_proxy_url')) %} hidden{% endif %}{% endif %}>
         <a class="ov-svc" href="#intg-{{ id }}">
-          {{ c.logo_tile(id) }}
+          {{ c.logo_tile(id, ('mailgun' if ((settings.get('mail_provider') if settings else '') or 'mailgun') == 'mailgun' else 'email') if id == 'email' else none) }}
           <span class="nm">{{ name }}</span>
           <span class="ov-svc-word" data-ov-word hidden></span>
           <span class="conn-dot"></span>

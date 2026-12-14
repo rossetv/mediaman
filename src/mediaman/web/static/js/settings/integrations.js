@@ -10,6 +10,7 @@
  *   - Refresh of the shared picks (#btn-refresh-picks), with how long until the next
  *   - The line by the AI switch (#setg-ai-need): a key to save, or the one OpenAI refused
  *   - The section list's badge counting the services whose check failed
+ *   - The Email card's fields and mark, for the provider chosen in it
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
@@ -24,6 +25,9 @@
  *   MM.settings.integrations.paintListCount()
  *   MM.settings.integrations.paintTests()   — called by savebar.js
  *   MM.settings.integrations.recheck(keys, values) — called by savebar.js: the settings just stored
+ *   MM.settings.integrations.mailFields(valueOf) — what the chosen mail provider needs to send
+ *   MM.settings.integrations.mailKeys — every setting of every mail provider
+ *   MM.settings.integrations.showMailProvider() — called by savebar.js after it puts values back
  */
 (function () {
   'use strict';
@@ -31,15 +35,36 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  /* `fields` are what a service must have to be checked, `also` what else its check reads.
-     An `optional` one left unset is out of the list's count. */
+  /* What each mail provider needs to send. Never chosen, the provider is Mailgun. */
+  var MAIL_FIELDS = {
+    mailgun: ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'],
+    ses: ['ses_region', 'ses_access_key_id', 'ses_secret_access_key', 'ses_from_address'],
+    smtp: ['smtp_host', 'smtp_from_address'],
+  };
+  var MAIL_KEYS = ['mail_provider', 'smtp_port', 'smtp_security', 'smtp_username', 'smtp_password']
+    .concat(MAIL_FIELDS.mailgun, MAIL_FIELDS.ses, MAIL_FIELDS.smtp);
+
+  function mailProvider(valueOf) {
+    var chosen = valueOf('mail_provider');
+    return MAIL_FIELDS.hasOwnProperty(chosen) ? chosen : 'mailgun';
+  }
+
+  /* What the Email check needs: Mailgun's is checked without its from address, as it always was. */
+  function mailCheckFields(valueOf) {
+    var provider = mailProvider(valueOf);
+    return provider === 'mailgun' ? ['mailgun_domain', 'mailgun_api_key'] : MAIL_FIELDS[provider];
+  }
+
+  /* `fields` are what a service must have to be checked (or a function of the settings that
+     returns them), `also` what else its check reads. An `optional` one left unset is out of the
+     list's count. */
   var AUTO_CHECKS = [
     { service: 'plex',    fields: ['plex_url', 'plex_token'] },
     { service: 'sonarr',  fields: ['sonarr_url', 'sonarr_api_key'] },
     { service: 'radarr',  fields: ['radarr_url', 'radarr_api_key'] },
     { service: 'nzbget',  fields: ['nzbget_url'], also: ['nzbget_username', 'nzbget_password'] },
     { service: 'docker',  fields: ['docker_proxy_url'], optional: true },
-    { service: 'mailgun', fields: ['mailgun_domain', 'mailgun_api_key'], also: ['mailgun_from_address'] },
+    { service: 'email',   fields: mailCheckFields, also: MAIL_KEYS },
     { service: 'openai',  fields: ['openai_api_key'] },
     { service: 'tmdb',    fields: ['tmdb_read_token'] },
     { service: 'omdb',    fields: ['omdb_api_key'] },
@@ -136,10 +161,14 @@
 
   /* Stagger requests by 200 ms per service to avoid blowing the per-admin
      rate-limit burst cap when all 8 checks fire simultaneously on page load. */
+  function needs(check, valueOf) {
+    return typeof check.fields === 'function' ? check.fields(valueOf) : check.fields;
+  }
+
   function autoTest(checks, valueOf) {
     checks.forEach(function (c, idx) {
       var run = begin(c.service);
-      if (!c.fields.every(valueOf)) {
+      if (!needs(c, valueOf).every(valueOf)) {
         MM.settings.integrations.setConnStatus(c.service, 'off', 'Not set up');
         return;
       }
@@ -456,9 +485,29 @@
       drawPicks();
       if (keys.indexOf('openai_api_key') !== -1) aiRefused = false;
       drawAiNeed();
+      function valueOf(id) { return values[id]; }
       autoTest(AUTO_CHECKS.filter(function (c) {
-        return c.fields.concat(c.also || []).some(function (key) { return keys.indexOf(key) !== -1; });
-      }), function (id) { return values[id]; });
+        return needs(c, valueOf).concat(c.also || []).some(function (key) { return keys.indexOf(key) !== -1; });
+      }), valueOf);
+    },
+
+    mailFields: function (valueOf) { return MAIL_FIELDS[mailProvider(valueOf)]; },
+    mailKeys: MAIL_KEYS,
+
+    /* Shows the Email card's fields for the provider its select holds, and that provider's mark. */
+    showMailProvider: function () {
+      var select = document.getElementById('mail_provider');
+      if (!select) return;
+      var provider = mailProvider(fieldValue);
+      document.querySelectorAll('[data-shown-by="mail_provider"]').forEach(function (row) {
+        row.hidden = row.getAttribute('data-shown-for') !== provider;
+      });
+      var mark = provider === 'mailgun' ? 'mailgun' : 'email';
+      document.querySelectorAll('[data-mark-of="email"]').forEach(function (tile) {
+        tile.className = tile.className.replace(/\bgy-[\w-]+/, 'gy-' + mark);
+        var use = tile.querySelector('use');
+        if (use) use.setAttribute('href', '#logo-' + mark);
+      });
     },
 
     init: function () {
@@ -516,6 +565,10 @@
           testService(btn.getAttribute('data-test-service'), btn);
         });
       });
+
+      var mailSelect = document.getElementById('mail_provider');
+      if (mailSelect) mailSelect.addEventListener('change', self.showMailProvider);
+      self.showMailProvider();
 
       autoTest(AUTO_CHECKS, fieldValue);
       startPicks();
