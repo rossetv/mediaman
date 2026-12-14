@@ -349,7 +349,7 @@ const scenarios = {
       steps.forEach(([y, ms]) => { p.clock.now += ms; send('pointermove', y); follow.push(panel.style.transform); });
       p.clock.now += lift;
       send('pointerup', steps[steps.length - 1][0]);
-      const out = { follow, open: p.open(), transform: panel.style.transform, opacity: panel.style.opacity };
+      const out = { follow, open: p.open(), transform: panel.style.transform };
       const log = [];
       const style = panel.style;
       panel.style = new Proxy(style, { set(t, k, v) { log.push(k + '=' + v); t[k] = v; return true; } });

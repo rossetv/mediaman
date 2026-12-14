@@ -281,13 +281,8 @@
       drag = null;
       panel.style.transition = '';
       if (e.type === 'pointerup' && !back && (far > SHUT_PX || flick)) {
-        // Reduced motion: it fades from where it was let go, never springing back up first.
-        if (calm.matches) {
-          panel.style.transition = 'opacity var(--dur-fast) var(--ease-out)';
-          panel.style.opacity = '0';
-        } else {
-          panel.style.transform = 'translateY(100%)';
-        }
+        // Reduced motion: it is gone from where it was let go, never springing back up first.
+        if (!calm.matches) panel.style.transform = 'translateY(100%)';
         shut();
       } else {
         panel.style.transform = '';
@@ -303,7 +298,6 @@
   function atRest(node) {
     node.style.transition = 'none';
     node.style.transform = '';
-    node.style.opacity = '';
     void node.offsetWidth;
     node.style.transition = '';
   }

@@ -804,8 +804,11 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .profile-menu,
   .profile-menu[open],
   .profile-menu[open] .profile-panel,
-  /* An item whose own visibility eased would not take the focus yet. */
+  /* An item whose own visibility eased would not take the focus yet; a drawn part, such as the
+     handle's bar, would stay a frame after the sheet has gone. */
   .profile-menu *,
+  .profile-menu *::before,
+  .profile-menu *::after,
   .profile-btn > .ico,
   .nav-back > .ico { transition: none; }
   /* The chip and its list only fade; the arc stands still. */
@@ -816,6 +819,13 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop,
   .dl-pop[open],
   .dl-pop__panel { transform: none; }
+  /* Shut, it is gone at once, not drawn on over the page until a fade that does not play ends,
+     nor a part of it for a frame as its visibility eases. */
+  .dl-pop,
+  .dl-pop[open],
+  .dl-pop *,
+  .dl-pop *::before,
+  .dl-pop *::after { transition: none; }
   /* Let go of its handle, the sheet stands where it is put, back or shut, with no slide. */
   .dl-pop__panel,
   .dl-pop[open] .dl-pop__panel { transition-property: opacity; }
