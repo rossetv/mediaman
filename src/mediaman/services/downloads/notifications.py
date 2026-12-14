@@ -138,7 +138,7 @@ def record_notification_on_its_way(
     """
     mailed = conn.execute(
         "SELECT MAX(created_at) FROM download_notifications "
-        "WHERE email = ? COLLATE NOCASE AND service = ? AND notified = 1 "
+        "WHERE email = ? COLLATE NOCASE AND service = ? AND notified = 1 AND gave_up_at IS NULL "
         "AND season_number IS ? AND (tmdb_id = ? OR tvdb_id = ?)",
         (email, service, season_number, tmdb_id, tvdb_id),
     ).fetchone()[0]

@@ -10,6 +10,7 @@ Covers:
 from __future__ import annotations
 
 import time as _time
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -487,3 +488,117 @@ class TestAutoAbandonAuditLog:
         action, _actor, detail = rows[0]
         assert action == "sec:auto_abandon.fired"
         assert '"dl_id":"radarr:Y"' in detail
+
+
+def _requests_open(conn) -> dict[int | None, int]:
+    """Each request row's season, with 1 for one auto-abandon closed and 0 for one still waiting."""
+    return {
+        season: int(gave_up is not None)
+        for season, gave_up in conn.execute(
+            "SELECT season_number, gave_up_at FROM download_notifications"
+        )
+    }
+
+
+class TestAutoAbandonClosesTheRequests:
+    """What auto-abandon gives up stops waiting for its ready mail, and nothing else does."""
+
+    @pytest.fixture(autouse=True)
+    def _enabled(self, monkeypatch):
+        monkeypatch.setattr(
+            "mediaman.services.arr.auto_abandon.get_bool_setting",
+            lambda c, k, default=False: True,
+        )
+
+    @staticmethod
+    def _film():
+        return {
+            "kind": "movie",
+            "dl_id": "radarr:Dune#42",
+            "arr_id": 7,
+            "tmdb_id": 42,
+            "searching_since": _OVER_THRESHOLD,
+            "released_at": _OLD_RELEASE,
+        }
+
+    @pytest.mark.parametrize(
+        ("result", "closed"),
+        [
+            (AbandonResult(kind="movie", succeeded=[0]), 1),
+            (AbandonResult(kind="movie", failed=[0]), 0),
+        ],
+    )
+    def test_a_film_is_closed_only_once_radarr_unmonitored_it(
+        self, db_conn, monkeypatch, result, closed
+    ):
+        import mediaman.services.downloads.abandon as abandon_module
+        from tests.helpers.factories import insert_download_notification
+
+        monkeypatch.setattr(abandon_module, "abandon_movie", lambda *a, **kw: result)
+        insert_download_notification(db_conn, title="Dune", tmdb_id=42)
+
+        maybe_auto_abandon(db_conn, "secret", item=self._film(), now=_time.time())
+
+        assert _requests_open(db_conn) == {None: closed}
+
+    def test_a_show_closes_the_seasons_sonarr_unmonitored(self, db_conn, monkeypatch):
+        import mediaman.services.downloads.abandon as abandon_module
+        from tests.helpers.factories import insert_download_notification
+
+        monkeypatch.setattr(
+            abandon_module,
+            "abandon_seasons",
+            lambda *a, **kw: AbandonResult(kind="series", succeeded=[1]),
+        )
+        for season in (1, 2):
+            insert_download_notification(
+                db_conn, title="Severance", service="sonarr", tvdb_id=99, season_number=season
+            )
+
+        maybe_auto_abandon(
+            db_conn,
+            "secret",
+            item={
+                "kind": "series",
+                "dl_id": "sonarr:Severance",
+                "arr_id": 9,
+                "tvdb_id": 99,
+                "searching_since": _OVER_THRESHOLD,
+                "released_at": _OLD_RELEASE,
+                "episodes": [{"season_number": 1}],
+            },
+            now=_time.time(),
+        )
+
+        assert _requests_open(db_conn) == {1: 1, 2: 0}
+
+    def test_a_mail_that_fails_leaves_the_abandon_and_the_pass_done(self, db_conn, monkeypatch):
+        import mediaman.services.downloads.abandon as abandon_module
+        from mediaman.services.arr import search_trigger as _st
+        from mediaman.services.arr.fetcher import FetchResult
+        from tests.helpers.factories import insert_download_notification
+
+        unmonitored = []
+        monkeypatch.setattr(
+            abandon_module,
+            "abandon_movie",
+            lambda *a, **kw: unmonitored.append(kw["arr_id"]) or AbandonResult("movie", [0]),
+        )
+        mailgun = MagicMock()
+        mailgun.send.side_effect = RuntimeError("mail down")
+        monkeypatch.setattr(
+            "mediaman.services.mail.mailgun.load_mailgun_client", lambda c, k: mailgun
+        )
+        monkeypatch.setattr(_st, "build_sonarr_from_db", lambda c, sk: None)
+        monkeypatch.setattr(_st, "maybe_trigger_search", lambda *a, **kw: None)
+        monkeypatch.setattr(_st, "retry_stuck_imports", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            _st, "fetch_arr_queue_result", lambda c, sk, steady: FetchResult(cards=[self._film()])
+        )
+        insert_download_notification(db_conn, title="Dune", tmdb_id=42)
+
+        _st.trigger_pending_searches(db_conn, "secret")
+
+        assert mailgun.send.call_count == 1
+        assert unmonitored == [7]
+        assert _requests_open(db_conn) == {None: 1}

@@ -138,9 +138,12 @@ def _should_auto_abandon(
 
 
 def _abandon_movie_with_audit(
-    conn: sqlite3.Connection, secret_key: str, decision: _AbandonDecision
+    conn: sqlite3.Connection,
+    secret_key: str,
+    decision: _AbandonDecision,
+    item: Mapping[str, object],
 ) -> None:
-    """Emit the audit row, then abandon the movie.
+    """Emit the audit row, abandon the movie, then close the requests for it.
 
     SECURITY: ``security_event`` is called *strictly before* the
     destructive ``abandon_movie`` so the trail records the policy firing
@@ -167,7 +170,24 @@ def _abandon_movie_with_audit(
             "searching_for_seconds": decision.searching_for_seconds,
         },
     )
-    abandon_movie(conn, secret_key, arr_id=decision.arr_id, dl_id=decision.dl_id)
+    result = abandon_movie(conn, secret_key, arr_id=decision.arr_id, dl_id=decision.dl_id)
+    if result.succeeded:
+        _close_requests(conn, item, None)
+
+
+def _close_requests(
+    conn: sqlite3.Connection, item: Mapping[str, object], seasons: list[int] | None
+) -> None:
+    """Close the requests of what was just abandoned and owe them their "couldn't find it"
+    mail, which the search pass sends; nothing here can undo the abandon."""
+    from mediaman.services.downloads.request_updates import close_given_up
+
+    try:
+        close_given_up(conn, item, seasons)
+    except Exception:  # rationale: the abandon has happened; its requests must not undo it
+        logger.warning(
+            "auto-abandon: could not close the requests for %s", item.get("dl_id"), exc_info=True
+        )
 
 
 def _stuck_seasons(
@@ -220,7 +240,7 @@ def _abandon_series_with_audit(
     decision: _AbandonDecision,
     item: Mapping[str, object],
 ) -> None:
-    """Emit the audit row, then abandon the series' stuck seasons.
+    """Emit the audit row, abandon the series' stuck seasons, then close the requests for them.
 
     A series with none (only specials, or nothing aired missing) is skipped.
     SECURITY: ``security_event`` is called *strictly before* the destructive
@@ -258,13 +278,15 @@ def _abandon_series_with_audit(
             "searching_for_seconds": decision.searching_for_seconds,
         },
     )
-    abandon_seasons(
+    result = abandon_seasons(
         conn,
         secret_key,
         series_id=decision.arr_id,
         season_numbers=seasons,
         dl_id=decision.dl_id,
     )
+    if result.succeeded:
+        _close_requests(conn, item, result.succeeded)
 
 
 def maybe_auto_abandon(
@@ -300,6 +322,6 @@ def maybe_auto_abandon(
         return
 
     if item.get("kind") == "movie":
-        _abandon_movie_with_audit(conn, secret_key, decision)
+        _abandon_movie_with_audit(conn, secret_key, decision, item)
         return
     _abandon_series_with_audit(conn, secret_key, decision, item)
