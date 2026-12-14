@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, cast
 
 import requests
 
-from mediaman.core.format import mask_email
+from mediaman.core.format import log_snippet, mask_email
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.services.arr._types import RadarrMovie
 from mediaman.services.arr.base import ArrError
@@ -656,13 +656,20 @@ def _process_one_notification(
         # otherwise a transient Mailgun outage strands the row at
         # ``notified=2`` forever.
         _release_claim(conn, row)
-    except ValueError:
+    except ValueError as exc:
         # Data no try can send, such as a malformed address (requests' own ValueErrors go above).
+        refusal = exc.__cause__
+        why = ""
+        if isinstance(refusal, SafeHTTPError):
+            # Mailgun's own words, one line, with the address (if it echoes it) masked.
+            reply = log_snippet(refusal.body_snippet, 200).replace(email, mask_email(email))
+            why = f": HTTP {refusal.status_code} {reply}"
         logger.warning(
-            "Download notification id=%s to %s for '%s' cannot be sent — giving it up",
+            "Download notification id=%s to %s for '%s' cannot be sent — giving it up%s",
             row_id,
             mask_email(email),
             title,
+            why,
         )
         if _give_up(conn, row):
             _clear_backoff(int(row_id))

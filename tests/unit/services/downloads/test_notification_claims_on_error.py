@@ -243,3 +243,27 @@ def test_only_an_address_mailgun_refuses_for_good_is_given_up(
     assert _notified(conn) == notified
     if notified[0] == 1:
         assert not any(r.exc_info for r in caplog.records)
+
+
+def test_a_given_up_address_logs_the_status_and_mailguns_reply_on_one_line(conn, mailgun, caplog):
+    from mediaman.services.infra import SafeHTTPError
+
+    reply = _BAD_TO[:-2] + " for user@example.com " + "x" * 400 + '"}'
+
+    def send(to, subject, html):
+        if "Film 1" in subject:
+            raise SafeHTTPError(400, reply, "https://x/v3")
+        mailgun.sent.append(subject)
+
+    mailgun.send.side_effect = send
+
+    _tick(conn)
+
+    (record,) = [r for r in caplog.records if "giving it up" in r.getMessage()]
+    text = record.getMessage()
+    assert "HTTP 400" in text
+    assert "is not a valid address" in text
+    assert "user@example.com" not in text
+    assert "\n" not in text
+    assert len(text) < 450
+    assert record.exc_info is None
