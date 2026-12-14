@@ -9,7 +9,11 @@ two ends a file whose last statement has none.
 from __future__ import annotations
 
 import re
+from functools import cache
 from pathlib import Path
+
+import rcssmin
+import rjsmin
 
 #: Every signed-in page's styles up to the player's.
 _BASE_CSS = (
@@ -182,6 +186,16 @@ def build_bundles(static_dir: Path) -> dict[str, bytes]:
         between = b"\n;\n" if name.endswith(".js") else b"\n"
         built[f"bundle/{name}"] = between.join((static_dir / f).read_bytes() for f in files)
     return built
+
+
+@cache
+def minify(name: str, body: bytes) -> bytes:
+    """*body* of the bundle *name* with its comments and the spaces it can do without taken out.
+
+    Cached, since every app made in one process joins the same text.
+    """
+    minified: bytes = rjsmin.jsmin(body) if name.endswith(".js") else rcssmin.cssmin(body)
+    return minified
 
 
 _FIRST_SHEET = re.compile(rb'<link rel="stylesheet" href="(/static/[^"]+)"')

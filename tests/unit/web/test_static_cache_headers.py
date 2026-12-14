@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
+import brotli
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -158,7 +159,9 @@ def test_a_bundle_without_accept_encoding_is_plain():
     assert not r.headers["etag"].endswith('-gzip"')
 
 
-@pytest.mark.parametrize("accept", ["gzip", "gzip;q=1", "gzip;q=0.5", "br, gzip; q=0.8"])
+@pytest.mark.parametrize(
+    "accept", ["gzip", "gzip;q=1", "gzip;q=0.5", "deflate, gzip; q=0.8", "br;q=0.4, gzip"]
+)
 def test_a_bundle_is_gzipped_for_a_client_that_takes_gzip(accept):
     r = _bundle_answer(accept)
     assert r.headers["content-encoding"] == "gzip"
@@ -168,14 +171,27 @@ def test_a_bundle_is_gzipped_for_a_client_that_takes_gzip(accept):
 
 
 def test_a_bundle_stays_plain_for_gzip_refused_with_q_zero():
-    r = _bundle_answer("gzip;q=0, br")
+    r = _bundle_answer("gzip;q=0, deflate")
     assert "content-encoding" not in r.headers
     assert not r.headers["etag"].endswith('-gzip"')
+
+
+@pytest.mark.parametrize("accept", ["br", "gzip, deflate, br", "gzip;q=0.5, br", "gzip;q=0, br"])
+def test_a_bundle_is_brotli_for_a_client_that_takes_brotli(accept):
+    r = _bundle_answer(accept)
+    assert r.headers["content-encoding"] == "br"
+    assert r.headers["etag"].endswith('-br"')
+    assert r.headers["vary"] == "Accept-Encoding"
+    assert brotli.decompress(r.body) == b"a{}" * 50
 
 
 def test_the_other_encodings_etag_does_not_give_a_304():
     plain = _bundle_answer(None).headers["etag"]
     zipped = _bundle_answer("gzip").headers["etag"]
+    squeezed = _bundle_answer("br").headers["etag"]
     assert _bundle_answer("gzip", plain).status_code == 200
     assert _bundle_answer(None, zipped).status_code == 200
+    assert _bundle_answer("br", zipped).status_code == 200
+    assert _bundle_answer("gzip", squeezed).status_code == 200
     assert _bundle_answer("gzip", zipped).status_code == 304
+    assert _bundle_answer("br", squeezed).status_code == 304
