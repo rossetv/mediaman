@@ -428,6 +428,43 @@ def test_storage_the_whole_and_a_kind_cross_by_an_even_fade_with_no_blank_beat(
         page.context.close()
 
 
+# Real time, no seeking: the first frame after the click holds a 300ms task, as a slow machine's can,
+# and each frame after notes [ms since the click, whole's opacity, kind's opacity] until 900ms.
+_SLOW_FRAME = """() => { window.__crossed = new Promise(done => {
+  document.addEventListener('click', () => {
+    requestAnimationFrame(() => { const t = performance.now(); while (performance.now() - t < 300) {} });
+    const t0 = performance.now();
+    const log = [];
+    const tick = () => {
+      log.push([performance.now() - t0, ...(LAYERS)()]);
+      if (performance.now() - t0 < 900) requestAnimationFrame(tick); else done(log);
+    };
+    requestAnimationFrame(tick);
+  }, { once: true, capture: true });
+}); }""".replace("LAYERS", _LAYERS)
+
+
+def test_storage_a_slow_frame_never_leaves_the_whole_and_a_kind_both_gone(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    try:
+        _panel(page)
+        page.evaluate(_SLOW_FRAME)
+        page.click(".space-cat[data-k='movie']")
+        log = page.evaluate("async () => await window.__crossed")
+        blank, since = 0.0, None
+        for t, whole, kind in log:
+            if max(whole, kind) < 0.1:
+                since = t if since is None else since
+                blank = max(blank, t - since)
+            else:
+                since = None
+        assert blank < 40, (blank, log[:12])
+    finally:
+        page.context.close()
+
+
 # Each heavy row's detail line: whether all of it shows, and how many lines it takes.
 _DETAILS = """() => [...document.querySelectorAll('.space-layer:not(.is-off) .space-heavy__row > small')]
   .map(s => [s.scrollWidth <= s.clientWidth + 0.5,
