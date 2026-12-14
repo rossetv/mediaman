@@ -1117,6 +1117,8 @@ def test_a_menu_in_a_short_window_keeps_a_few_rows_and_a_deeper_view_is_measured
     out = run(markup, "languages_short_menu")
     # 14 px would be left under the title: it keeps its head and two rows.
     assert out["short"] == {"maxHeight": "132px"}
+    # Where two rows would not fit under the top of the window, it reaches 12 px from it, no further.
+    assert out["tiny"] == {"maxHeight": "104px"}
     assert out["roomy"] == {"maxHeight": ""}
     # The first view fits under the title; the deeper one, 396 px from a foot at 296, does not.
     assert out["deeper"] == {"first": "", "deeper": "164px", "deep": True}
