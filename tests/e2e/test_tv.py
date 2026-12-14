@@ -146,6 +146,17 @@ def test_a_720p_tv_is_sent_posters_no_wider_than_its_screen_draws_them(tv):
     assert posters and too_big == []
 
 
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
+def test_the_first_rows_focused_card_and_caption_end_inside_the_title_safe_area(tv, size):
+    tv.page.set_viewport_size({"width": size[0], "height": size[1]})
+    _home(tv)
+    bottom = tv.page.evaluate(
+        """() => Math.max(...[TV.focus.current(), ...TV.focus.current().querySelectorAll('*')]
+            .map(n => n.getBoundingClientRect().bottom))"""
+    )
+    assert 0 < bottom <= 0.95 * size[1]
+
+
 def test_the_dpad_moves_across_rows_into_a_title_and_back(tv):
     _home(tv)
     first_row = _row(tv)
