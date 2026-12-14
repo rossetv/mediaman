@@ -1691,11 +1691,9 @@ def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_redu
     assert moves["opens"]["at"] == still["opens"]["at"] == ["475px", "54px", "340px"]
     pill = ["600px", "700px", "90px", "46px", "23px"]
     assert moves["opens"]["shape"] == [[pill, ["475px", "400px", "340px", "346px", "20px"]]]
-    # The words start cut to the pill and are not seen until the cut is whole, and are read well
-    # before the end: no line is seen cut, and the motion keeps its length.
+    # The words start cut to the pill, unseen; when they show is the eased test's below.
     assert moves["opens"]["clip"] == "inset(300.0px 125.0px 0.0px 125.0px round 23px)"
-    assert moves["opens"]["unseen"] >= moves["opens"]["whole"] > 0
-    assert moves["opens"]["readable"] <= 0.65
+    assert moves["opens"]["unseen"] > 0
     assert moves["closes"]["shape"] == [pill]
     # Going back, the words are gone before the glass starts to shrink, and nothing cuts them.
     assert 0 < moves["closes"]["gone"] <= moves["closes"]["moves"] < 0.5
@@ -1705,7 +1703,34 @@ def test_a_card_grows_out_of_its_pill_and_goes_back_into_it_and_fades_under_redu
     assert still["closes"] == {**still["closes"], "shape": None, "card": ["opacity"]}
 
 
-def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
+def _eased(easing: str, t: float) -> float:
+    """How far a CSS easing has gone at time *t*, for the two the remote's card uses."""
+    if easing.startswith("linear("):
+        v = [float(n) for n in easing[7:-1].split(",")]
+        at = t * (len(v) - 1)
+        i = min(int(at), len(v) - 2)
+        return v[i] + (v[i + 1] - v[i]) * (at - i)
+    x1, y1, x2, y2 = (float(n) for n in easing[13:-1].split(","))
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        u = (lo + hi) / 2
+        x = 3 * (1 - u) ** 2 * u * x1 + 3 * (1 - u) * u**2 * x2 + u**3
+        lo, hi = (u, hi) if x < t else (lo, u)
+    return 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u**2 * y2 + u**3
+
+
+@pytest.mark.parametrize("can", ["linear", "no-linear"])
+def test_a_card_s_words_are_cut_with_its_glass_and_seen_only_once_the_glass_is_whole(
+    can: str,
+) -> None:
+    out = _run("cardGrowsEased", can)
+    # The cut moves as the glass does, the whole way, on a browser without linear() too.
+    assert out["clip"] == {**out["glass"], "offsets": [None, None]}
+    # Until the words show, the glass (300 px from the pill at its deepest) is within half a pixel
+    # of its full size; then they fade in, not jump.
+    shows = out["shows"] / out["glass"]["duration"]
+    assert round(300 * (1 - _eased(out["glass"]["easing"], shows)), 6) <= 0.5
+    assert out["read"] - out["shows"] >= 60
     assert _run("chipWhose") == ["maren’s · ", "Living room"]
 
 

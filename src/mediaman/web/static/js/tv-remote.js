@@ -2161,16 +2161,26 @@
     var cut = function (v) { return Math.max(0, v).toFixed(1) + 'px'; };
     return 'inset(' + [pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left].map(cut).join(' ') + ' round ' + pr.height / 2 + 'px)';
   }
-  /* How far through *easing* a linear() spring first reaches its end, between two of its points;
-     null for any other easing. */
-  function wholeAt(easing) {
+  /* How far through *easing* (a linear() spring, or a cubic-bezier() or keyword one) it first comes
+     within *gap* of its end; 1 for an easing it cannot read. */
+  var BEZIERS = { ease: [0.25, 0.1, 0.25, 1], 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1], linear: [0, 0, 1, 1] };
+  function wholeAt(easing, gap) {
     var m = /^linear\((.*)\)$/.exec(easing);
-    if (!m || /%/.test(m[1])) return null;
-    var v = m[1].split(',').map(parseFloat);
-    for (var i = 1; i < v.length; i++) {
-      if (v[i] >= 1) return (i - 1 + (1 - v[i - 1]) / (v[i] - v[i - 1])) / (v.length - 1);
+    if (m && !/%/.test(m[1])) {
+      var v = m[1].split(',').map(parseFloat);
+      for (var i = 1; i < v.length; i++) {
+        if (v[i] >= 1 - gap) return (i - 1 + (1 - gap - v[i - 1]) / (v[i] - v[i - 1])) / (v.length - 1);
+      }
+      return 1;
     }
-    return null;
+    m = /^cubic-bezier\((.*)\)$/.exec(easing);
+    var b = m ? m[1].split(',').map(parseFloat) : BEZIERS[easing];
+    if (!b || b.length !== 4 || b.some(isNaN)) return 1;
+    var at = function (u, p1, p2) { return 3 * (1 - u) * (1 - u) * u * p1 + 3 * (1 - u) * u * u * p2 + u * u * u; };
+    for (var u = 0; u <= 1; u += 0.001) {
+      if (at(u, b[1], b[3]) >= 1 - gap) return at(u, b[0], b[2]);
+    }
+    return 1;
   }
   function unlit(shadow) { return (shadow || 'none').replace(/rgba?\([^)]*\)/g, 'rgba(0, 0, 0, 0)'); }
 
@@ -2249,30 +2259,30 @@
     card.style.transformOrigin = pr.left + pr.width / 2 - fr.left + 'px ' + (pr.top + pr.height / 2 - fr.top) + 'px';
     var pillPaint = { backgroundColor: fillOf(pill), borderColor: 'rgba(255, 255, 255, 0)', boxShadow: unlit(glass.boxShadow) };
     var spring = springCurve();
-    var zero = { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' };
-    // The cut follows the glass's spring and is whole where the spring first reaches its end; an
-    // easing that only ends at its end is made to be whole by then.
-    var whole = wholeAt(spring);
-    var cut = whole ? [{ clipPath: cutToPill(pr, fr) }, zero] : [{ clipPath: cutToPill(pr, fr), easing: spring }, Object.assign({ offset: 0.45 }, zero), zero];
-    whole = whole || 0.45;
+    // The cut follows the glass, whatever its easing; it is whole once within half a pixel of it.
+    var deepest = Math.max(1, pr.top - fr.top, fr.right - pr.right, fr.bottom - pr.bottom, pr.left - fr.left);
+    var whole = wholeAt(spring, 0.5 / deepest);
+    // An easing slow to reach its end has the words' fade run on past the glass's.
+    var long = CARD_IN_MS * Math.max(1, whole + CARD_WORDS_IN);
     g.runs = [
       shape.animate([Object.assign(rectOf(pr), { borderRadius: pr.height / 2 + 'px' }), Object.assign(rectOf(fr), { borderRadius: glass.borderRadius })],
-        { duration: CARD_IN_MS, easing: springCurve() }),
+        { duration: CARD_IN_MS, easing: spring }),
       // Its glass is whole early, so that what is under it never reads through the words.
       shape.animate([pillPaint, glassPaint(glass)], { duration: CARD_IN_MS * 0.2, easing: 'ease-out' }),
       ghost.animate([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: CARD_IN_MS, fill: 'forwards' }),
       // The words wait, unseen, until the cut is whole, so no line of them is seen cut.
       card.animate([
         { opacity: 0, transform: 'scale(.94)' },
-        { opacity: 0, transform: 'scale(.94)', offset: whole, easing: curve('--ease-out') || 'ease-out' },
-        { opacity: 1, transform: 'none', offset: Math.min(1, whole + CARD_WORDS_IN) },
+        { opacity: 0, transform: 'scale(.94)', offset: whole * CARD_IN_MS / long, easing: curve('--ease-out') || 'ease-out' },
+        { opacity: 1, transform: 'none', offset: (whole + CARD_WORDS_IN) * CARD_IN_MS / long },
         { opacity: 1, transform: 'none' },
-      ], { duration: CARD_IN_MS }),
+      ], { duration: long }),
       // Cut to the glass as it grows, so nothing in it is drawn past its edge.
-      card.animate(cut, { duration: CARD_IN_MS, easing: cut.length > 2 ? 'linear' : spring }),
+      card.animate([{ clipPath: cutToPill(pr, fr) }, { clipPath: 'inset(0px 0px 0px 0px round ' + glass.borderRadius + ')' }],
+        { duration: CARD_IN_MS, easing: spring }),
       veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CARD_IN_MS * 0.6, easing: 'ease-out' }),
     ];
-    g.timer = setTimeout(function () { grownIn(g); }, CARD_IN_MS);
+    g.timer = setTimeout(function () { grownIn(g); }, long);
   }
 
   /* A press begun as a card grew over its own pill was a second tap of that pill: the row now under
