@@ -2604,8 +2604,8 @@ def test_a_huge_season_draws_its_rows_as_the_focus_or_the_screen_nears_them() ->
     assert huge["afterFailing"] == {"rows": 200, "watching": [["200"]]}
     assert huge["scrolledNear"] == {"rows": 250, "watching": []}
     assert huge["last"] == "Ep 250"
-    # Drawn anew after a mark, it keeps every row it had, so nothing on screen moves.
-    assert huge["drawnAnew"] == {"rows": 250, "anew": True, "watching": []}
+    # Drawn again after a mark, it keeps its rows where they stand, so nothing on screen moves.
+    assert huge["drawnAnew"] == {"rows": 250, "anew": False, "watching": []}
 
 
 def test_a_season_of_up_to_a_hundred_episodes_is_drawn_whole_and_counted_as_ever() -> None:

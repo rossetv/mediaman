@@ -30,21 +30,38 @@ _HEARTBEAT = """(() => {
 })();"""
 
 _ROWS = "() => document.querySelectorAll('.ttl .watch-eprow').length"
+# How far down the season its rows are drawn.
+_DRAWN = (
+    "() => Number([...document.querySelectorAll('.ttl .watch-eprow')].pop()"
+    ".getAttribute('aria-posinset'))"
+)
+
+
+def _row(n: int) -> str:
+    """The episode row *n* of the season, counted from 1."""
+    return f".ttl .watch-eprow[aria-posinset='{n}']"
 
 
 def _open_show(
-    browser: Any, app: WatchApp, n: int, viewport: str = "1280", long: bool = False
+    browser: Any,
+    app: WatchApp,
+    n: int,
+    viewport: str = "1280",
+    long: bool = False,
+    show: str = "/show/",
 ) -> Any:
-    """A show's page whose season on show is told to have *n* episodes; *long*: each with words
-    long enough for its More button to show."""
+    """The page of the first show whose address starts *show*, each of whose seasons is told to
+    have *n* episodes, marked as the page asks; *long*: each with words long enough for its More
+    button to show."""
     context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
     context.add_init_script(_HEARTBEAT)
     page = context.new_page()
+    marked: set[str] = set()
 
     def swell(route: Any) -> None:
         answer = route.fetch()
         data = json.loads(answer.text())
-        if not data.get("episodes"):
+        if not isinstance(data, dict) or not data.get("episodes"):
             route.fulfill(response=answer)
             return
         one = data["episodes"][0]
@@ -53,9 +70,9 @@ def _open_show(
                 **one,
                 "number": i,
                 "title": f"Episode {i}",
-                "key": f"{one['key']}-{i}",
+                "key": f"{one['key']}{i:05d}",
                 "href": f"{one['href']}?n={i}",
-                "watched": False,
+                "watched": f"{one['key']}{i:05d}" in marked,
                 "state": None,
                 **({"summary": f"Episode {i}, told at length. " * 12} if long else {}),
             }
@@ -63,12 +80,40 @@ def _open_show(
         ]
         route.fulfill(response=answer, body=json.dumps(data))
 
-    page.route("**/api/watch/title/*", swell)
+    def mark(route: Any) -> None:
+        key = route.request.url.rsplit("/", 1)[1].split("?")[0]
+        watched = route.request.method == "POST"
+        (marked.add if watched else marked.discard)(key)
+        route.fulfill(json={"ok": True, "changed": True, "watched": watched})
+
+    page.route("**/api/watch/title/**", swell)
+    page.route("**/api/watch/watched/episode/*", mark)
     page.goto(f"{app.url}/")
-    show = page.locator('a[href^="/show/"]').first.get_attribute("href")
-    page.goto(f"{app.url}{show}")
+    href = page.locator(f'a[href^="{show}"]').first.get_attribute("href")
+    page.goto(f"{app.url}{href}")
     page.wait_for_selector(".ttl .watch-eprow", timeout=60000)
     return page
+
+
+def _draw_rows(page: Any, at_least: int) -> None:
+    """Scroll down the list until its rows are drawn as far as row *at_least*."""
+    while (drawn := page.evaluate(_DRAWN)) < at_least:
+        page.evaluate(
+            "() => document.querySelector('.ttl .watch-episodes').lastElementChild"
+            ".scrollIntoView({ block: 'end' })"
+        )
+        page.wait_for_function(f"() => ({_DRAWN})() > {drawn}", timeout=10000)
+
+
+# Counts the episode rows put on the page from now on, and starts the stall afresh.
+_COUNT_ROWS_ADDED = """() => {
+  window.__added = 0;
+  window.__stall = 0;
+  new MutationObserver((all) => all.forEach((m) => m.addedNodes.forEach((n) => {
+    if (n.nodeType !== 1) return;
+    window.__added += n.matches('.watch-eprow') + n.querySelectorAll('.watch-eprow').length;
+  }))).observe(document.querySelector('.ttl'), { childList: true, subtree: true });
+}"""
 
 
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
@@ -103,7 +148,7 @@ def test_scrolling_to_the_last_row_drawn_brings_more_and_leaves_the_rows_on_scre
     now = page.evaluate(
         """n => {
           const ttl = document.querySelector('.ttl');
-          return [ttl.scrollTop, ttl.querySelectorAll('.watch-eprow')[n - 1].getBoundingClientRect().top];
+          return [ttl.scrollTop, ttl.querySelector(`.watch-eprow[aria-posinset="${n}"]`).getBoundingClientRect().top];
         }""",
         first,
     )
@@ -149,15 +194,10 @@ def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
 ) -> None:
     page = _open_show(browser, watch_state, 1000, long=True)
     capture.settle(page)
-    while (drawn := page.evaluate(_ROWS)) < 500:
-        page.evaluate(
-            "() => document.querySelector('.ttl .watch-episodes').lastElementChild"
-            ".scrollIntoView({ block: 'end' })"
-        )
-        page.wait_for_function(f"() => ({_ROWS})() > {drawn}", timeout=10000)
-    page.locator(".ttl .watch-eprow").nth(391).locator(".watch-ep__more").focus()
+    _draw_rows(page, 500)
+    page.locator(_row(392)).locator(".watch-ep__more").focus()
     page.evaluate(
-        "() => document.querySelectorAll('.ttl .watch-eprow')[391].scrollIntoView({ block: 'start' })"
+        f"() => document.querySelector(\"{_row(392)}\").scrollIntoView({{ block: 'start' }})"
     )
     left = page.evaluate(_PLACE)
     page.evaluate("() => MMWatch.detail.open('movie-1021')")
@@ -169,3 +209,84 @@ def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
     page.context.close()
     assert left[0] in ("Episode 392", "Episode 391")
     assert back == left
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_marking_an_episode_deep_in_a_huge_season_changes_its_row_alone_and_holds_still(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    _draw_rows(page, 2000)
+    row = page.locator(_row(1950))
+    row.scroll_into_view_if_needed()
+    mark = row.locator(".mk-ep").bounding_box()
+    page.mouse.move(mark["x"] + mark["width"] / 2, mark["y"] + mark["height"] / 2)
+    capture.settle(page)
+    page.evaluate(_COUNT_ROWS_ADDED)
+    top = row.bounding_box()["y"]
+    with page.expect_response("**/api/watch/title/*/season/*"):
+        page.mouse.down()
+        page.mouse.up()
+    page.wait_for_timeout(1000)
+    added, stall = page.evaluate("() => [window.__added, window.__stall]")
+    after = page.evaluate(
+        """() => {
+          const row = document.querySelector(".ttl .watch-eprow[aria-posinset='1950']");
+          return [row.getBoundingClientRect().top, row.querySelector('.mk-ep').getAttribute('aria-pressed'),
+            document.activeElement === row.querySelector('.mk-ep')];
+        }"""
+    )
+    page.context.close()
+    assert added <= 2
+    assert stall < STALL_MS
+    assert abs(after[0] - top) < 1
+    assert after[1:] == ["true", True]
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_another_season_opens_on_its_first_rows_and_lets_the_last_one_s_go(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 1500, show="/show/little-hours")
+    capture.settle(page)
+    _draw_rows(page, 1300)
+    pill = page.locator(".ttl .watch-pill[aria-pressed='false']").first
+    pill.scroll_into_view_if_needed()
+    # The rows let go of above are drawn again as the list's head comes near.
+    page.wait_for_selector(_row(1), state="attached", timeout=10000)
+    page.evaluate(_COUNT_ROWS_ADDED)
+    with page.expect_response("**/api/watch/title/*/season/*"):
+        pill.click()
+    page.wait_for_timeout(1000)
+    added, stall, rows = page.evaluate(f"() => [window.__added, window.__stall, ({_ROWS})()]")
+    page.context.close()
+    assert added <= 100
+    assert rows <= 100
+    assert stall < STALL_MS
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_rows_scrolled_far_past_are_let_go_and_come_back_where_they_stood(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    # Where the first row stands in the scrolled panel.
+    at = (
+        '() => document.querySelector("'
+        + _row(1)
+        + "\").getBoundingClientRect().top + document.querySelector('.ttl').scrollTop"
+    )
+    was = page.evaluate(at)
+    _draw_rows(page, 2000)
+    deep = page.evaluate(_ROWS)
+    page.evaluate(f"() => {{ document.querySelector('.ttl').scrollTop = {was} - 200; }}")
+    page.wait_for_selector(_row(1), state="attached", timeout=10000)
+    page.wait_for_timeout(300)
+    back = page.evaluate(at)
+    rows = page.evaluate(_ROWS)
+    page.context.close()
+    assert deep < 400
+    assert abs(back - was) < 1
+    assert rows < 400

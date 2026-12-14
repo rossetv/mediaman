@@ -683,7 +683,7 @@
     cur.focus = focusKey();
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
     var list = drawnFor === cur && body.querySelector('.watch-episodes');
-    cur.rows = list ? list.children.length : 0;
+    cur.rows = list && list.place ? list.place() : null;
     delete kept[cur.ref];
     kept[cur.ref] = cur;
     var refs = Object.keys(kept);
@@ -1366,10 +1366,12 @@
 
   /* ── Rendering ── */
 
-  function emptyBody() {
+  /* *keep*: a part left where it stands. */
+  function emptyBody(keep) {
     cast.drop(); // it stands on the people in there
     dropThumbs();
-    body.textContent = '';
+    if (keep) toArray(body.childNodes).forEach(function (n) { if (n !== keep) n.remove(); });
+    else body.textContent = '';
     drawnFor = null;
   }
 
@@ -1872,10 +1874,12 @@
     var key = focusKey();
     var line = body.querySelector('.watch-seasons');
     var lineAt = line ? line.scrollLeft : null;
-    // A title come back to has the rows it had drawn when it was left.
-    var rows = drawnFor === cur && body.querySelector('.watch-episodes');
-    var rowsWere = rows ? rows.children.length : cur.rows || 0;
-    cur.rows = 0;
+    // A title come back to stands where it stood when it was left.
+    var rows = drawnFor === cur && body.querySelector('.ttl__season:not(.is-gone) .watch-episodes');
+    var rowsAt = rows ? rows.place && rows.place() : cur.rows;
+    cur.rows = null;
+    // A long season drawn again in place keeps its rows where they stand: laid out anew, they would hold the page up.
+    var keep = !fresh && !old && rows && rows.renew ? rows.closest('.ttl__seasonsec') : null;
     root.removeAttribute('aria-busy');
     renderHead(d, fresh, old);
     // Drawn again where it stands: what is still true stays in view, and the facts shown stay till they are read anew.
@@ -1886,7 +1890,7 @@
     var castWas = view ? body.querySelector('.ttl__castsec') : null;
     // Kept for the page drawn again: it glides on from where it is seen, not by a slide begun before.
     if (castWas && castWas.getAnimations) castWas.getAnimations().forEach(function (a) { a.cancel(); });
-    emptyBody();
+    emptyBody(keep);
     var lead = el('div', 'ttl__lead');
     var main = el('div', 'ttl__main');
     lead.appendChild(main);
@@ -1916,15 +1920,19 @@
     /* A show's, by the episode it plays next: subtitles for it, audio for its whole season. */
     var next = d.in_library && d.kind !== 'movie' && d.play && /\/watch\/play\/([0-9]+)/.exec(d.play.href || '');
     if (next) main.appendChild(languagesLine(next[1], d.title, true));
-    body.appendChild(lead);
+    if (keep) keep.before(lead);
+    else body.appendChild(lead);
     if (d.draft) {
+      if (keep) keep.remove();
       if (hasFacts(cur)) renderFacts(false);
       sectionsToCome(d.in_library);
       return;
     }
     if (!d.in_library) placeSeasons();
-    if (d.in_library && d.kind !== 'movie' && d.episodes && d.episodes.length) body.appendChild(episodesSection(d, rowsWere));
-    else cur.seasonLoading = null;
+    var sec = d.in_library && d.kind !== 'movie' && d.episodes && d.episodes.length ? episodesSection(d, rowsAt, keep) : null;
+    if (keep && sec !== keep) keep.remove();
+    if (!sec) cur.seasonLoading = null;
+    else if (sec !== keep) body.appendChild(sec);
     if (d.in_library) placeSeasons();
     if (window.MMWatch.collection && drawn) {
       var films = d.kind === 'movie' && window.MMWatch.collection.skeleton(cur.ref, d.in_collection);
@@ -1943,7 +1951,7 @@
     } else root.classList.remove('ttl--admin');
     startSeasonLine(lineAt);
     var season = body.querySelector('.ttl__season');
-    if (season) fitTexts(season);
+    if (season) fitTexts(season, keep && sec === keep ? season.querySelector('.ttl__season-about') : null);
     if (fresh) {
       if (season) season.classList.add('is-arriving');
       (old ? [] : toArray(main.children)).concat(toArray(body.children).slice(1)).forEach(function (n) {
@@ -2464,7 +2472,8 @@
   var TURN_STEPS = 12;
 
   function turnMarks(turns) {
-    var due = turns.filter(function (t) { return (t[0].getAttribute('aria-pressed') === 'true') !== t[1] && !onItsWay(t[0]); });
+    var busy = toArray(root.querySelectorAll('.mk[aria-busy="true"]'));
+    var due = turns.filter(function (t) { return (t[0].getAttribute('aria-pressed') === 'true') !== t[1] && !onItsWay(t[0], busy); });
     if (!due.length) return;
     void root.offsetWidth; // each as it stood, for it to change from
     due.forEach(function (t, i) {
@@ -2476,8 +2485,8 @@
 
   /* A mark whose change, or a change of what covers it, is still on its way already shows what it
      will be; an answer to an earlier one does not know of it yet. */
-  function onItsWay(b) {
-    return toArray(root.querySelectorAll('.mk[aria-busy="true"]')).some(function (m) {
+  function onItsWay(b, busy) {
+    return (busy || toArray(root.querySelectorAll('.mk[aria-busy="true"]'))).some(function (m) {
       return m === b || m.classList.contains('mk-title') || (m.classList.contains('mk-season') && m.closest('.ttl__season').contains(b));
     });
   }
@@ -4500,7 +4509,30 @@
     describe(li, e);
     var mark = episodeMark(e);
     if (mark) li.appendChild(mark);
+    li.drawnAs = rowSig(e);
     return li;
+  }
+
+  /* All a row shows of episode *e* but its mark and where it leads, which a season's own answer
+     tells apart from the show's. */
+  function rowSig(e) {
+    return JSON.stringify(e, function (k, v) { return k === 'watched' || k === 'href' ? undefined : v; }) + isNext(e);
+  }
+
+  /* How many of *list*'s rows what is on screen needs: down to the last in sight, or to the one
+     with the focus. */
+  function rowsNeeded(list) {
+    var rows = list.children;
+    var bottom = root.getBoundingClientRect().bottom;
+    var lo = 0;
+    var hi = rows.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (rows[mid].getBoundingClientRect().top < bottom) lo = mid + 1;
+      else hi = mid;
+    }
+    var focus = document.activeElement && list.contains(document.activeElement) && document.activeElement.closest('.watch-eprow');
+    return Math.max(lo, focus ? toArray(rows).indexOf(focus) + 1 : 0);
   }
 
   /* Put what episode *e* is about into its row. */
@@ -4552,77 +4584,188 @@
     });
   }
 
-  function fitTexts(panel) {
+  /* *within*: the texts new to a panel already fitted, which are all that are fitted then. */
+  function fitTexts(panel, within) {
     if (typeof ResizeObserver !== 'function') return;
     function fit() { fitNow(panel); }
     var width = panel.offsetWidth;
-    fit();
+    fitNow(within || panel);
     // A text open from the start, as under the mark just pressed, is drawn open.
     panel.classList.add('is-still');
-    new ResizeObserver(function () {
+    if (panel.fitter) { // looked at again, it tells of the panel as it stands now
+      panel.fitter.unobserve(panel);
+      panel.fitter.observe(panel);
+      return;
+    }
+    panel.fitter = new ResizeObserver(function () {
       requestAnimationFrame(function () { panel.classList.remove('is-still'); });
       if (panel.offsetWidth === width) return; // a text opening, not the screen
       width = panel.offsetWidth;
       requestAnimationFrame(fit);
-    }).observe(panel);
+    });
+    panel.fitter.observe(panel);
   }
 
   /* A season's rows are drawn this many at a time: a season up to that whole, and a longer one's
-     rest as the list's end nears the screen or the focus nears its last rows. */
+     rest as the list's end nears the screen or the focus nears its last rows. A longer one lets go
+     of the rows this far out of sight, those above leaving their room, and draws them again as
+     they near it: rows kept on the page by the thousand would hold up every change to it. */
   var ROWS_AT_ONCE = 100;
   var ROWS_NEAR = 10;
+  var ROWS_NEAR_PX = 1500;
+  var ROWS_KEPT_PX = 3000;
 
-  /* *atLeast*: how many rows to draw at once, as many as were drawn when the list is drawn anew. */
-  function episodeList(episodes, label, atLeast) {
+  /* *at*: the rows to draw at once, as the list's place() told them when it is drawn anew. */
+  function episodeList(episodes, label, at) {
     var ol = el('ol', 'watch-episodes');
     ol.setAttribute('aria-label', label);
     var whole = episodes.length <= ROWS_AT_ONCE || typeof IntersectionObserver !== 'function';
-    var drawn = 0;
+    if (at && at.key !== episodes[0].key) at = null; // another season's
+    var first = whole || !at ? 0 : Math.min(at.from, episodes.length - 1); // the first row drawn
+    var drawn = first; // and the one after the last
+    var pad = first ? at.pad : 0; // the room the rows above leave
+    function row(i) {
+      var li = episodeRow(episodes[i]);
+      if (!whole) {
+        // Those still to come are counted all the same.
+        li.setAttribute('aria-posinset', String(i + 1));
+        li.setAttribute('aria-setsize', String(episodes.length));
+      }
+      return li;
+    }
     function more(n) {
       var to = Math.min(episodes.length, drawn + n);
       var fresh = [];
-      for (; drawn < to; drawn++) {
-        var li = episodeRow(episodes[drawn]);
-        if (!whole) {
-          // Those still to come are counted all the same.
-          li.setAttribute('aria-posinset', String(drawn + 1));
-          li.setAttribute('aria-setsize', String(episodes.length));
-        }
-        fresh.push(li);
-        ol.appendChild(li);
-      }
+      for (; drawn < to; drawn++) fresh.push(ol.appendChild(row(drawn)));
       return fresh;
     }
-    more(whole ? episodes.length : Math.max(ROWS_AT_ONCE, atLeast || 0));
-    if (drawn === episodes.length) return ol;
+    more(whole ? episodes.length : Math.max(ROWS_AT_ONCE, (at ? at.to : 0) - first));
+    if (whole) return ol;
+    if (pad) ol.style.paddingTop = pad + 'px';
+    /* Where the list stands: the rows drawn down to the last in sight, and the room above them. */
+    ol.place = function () { return { key: episodes[0].key, from: first, to: first + rowsNeeded(ol), pad: pad }; };
+    /* Takes *told*, the same episodes as now told, if it is (true): a row drawn is drawn anew only
+       where it shows something else, and follows its mark where only that has changed. */
+    ol.renew = function (told) {
+      if (told.length !== episodes.length || told.some(function (e, i) { return e.key !== episodes[i].key; })) return false;
+      episodes = told;
+      ol.inert = false;
+      ol.removeAttribute('aria-busy');
+      var redrawn = [];
+      toArray(ol.children).forEach(function (li, i) {
+        var e = episodes[first + i];
+        var b = li.querySelector('.mk-ep');
+        var kept = b && cur.keptMarks && cur.keptMarks[b.getAttribute('data-ttl-act')] === b;
+        if (li.drawnAs !== rowSig(e) || (b && !kept && (b.getAttribute('aria-pressed') === 'true') !== !!e.watched)) {
+          var fresh = row(first + i);
+          li.replaceWith(fresh);
+          redrawn.push(fresh);
+          return;
+        }
+        li.querySelector('.watch-ep').setAttribute('href', safePath(e.href) || '#');
+        core.rowWatched(li, !!e.watched);
+        if (kept) markAgain(b.getAttribute('data-ttl-act'), b.getAttribute('data-mark-toggle'), e.watched);
+      });
+      if (redrawn.length && typeof ResizeObserver === 'function') fitNow(redrawn);
+      return true;
+    };
+    function shown() { return ol.isConnected && !ol.closest('.is-gone'); }
+    function focused() { return document.activeElement && ol.contains(document.activeElement) ? document.activeElement.closest('.watch-eprow') : null; }
+    /* Lets go of the rows further out of sight than ROWS_KEPT_PX above (*above*) or below, but for
+       the one with the focus. */
+    function letGo(above) {
+      var view = root.getBoundingClientRect();
+      var rows = toArray(ol.children);
+      var keep = focused();
+      var n = 0;
+      if (above) {
+        while (n < rows.length - 1 && rows[n] !== keep && rows[n].getBoundingClientRect().bottom < view.top - ROWS_KEPT_PX) n++;
+        if (!n) return;
+        pad += rows[n].getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
+        rows.slice(0, n).forEach(function (li) { li.remove(); });
+        first += n;
+        ol.style.paddingTop = pad + 'px';
+        return;
+      }
+      n = rows.length;
+      while (n > 1 && rows[n - 1] !== keep && rows[n - 1].getBoundingClientRect().top > view.bottom + ROWS_KEPT_PX) n--;
+      rows.slice(n).forEach(function (li) { li.remove(); });
+      drawn = first + n;
+    }
     var near = new IntersectionObserver(function (seen) {
       if (seen.some(function (one) { return one.isIntersecting; })) grow();
-    }, { root: root, rootMargin: '0px 0px 1500px 0px' });
+    }, { root: root, rootMargin: '0px 0px ' + ROWS_NEAR_PX + 'px 0px' });
+    function watch() {
+      near.disconnect();
+      if (drawn < episodes.length) near.observe(ol.lastElementChild);
+    }
     function grow() {
       near.disconnect();
-      if (!ol.isConnected || ol.closest('.is-gone')) return;
+      if (!shown()) return;
       if (ol.inert) { // another season loads: looked at again once it has come, or has failed
-        setTimeout(function () { near.observe(ol.lastElementChild); }, 500);
+        setTimeout(watch, 500);
         return;
       }
       var fresh = more(ROWS_AT_ONCE);
       if (typeof ResizeObserver === 'function') fitNow(fresh);
-      if (drawn < episodes.length) near.observe(ol.lastElementChild);
-      else ol.removeEventListener('focusin', toward);
+      letGo(true);
+      watch();
     }
-    function toward(e) {
+    /* The rows let go of above drawn again, those on screen staying where they stand; true if
+       any were. */
+    function back() {
+      if (!first || !shown() || ol.inert) return false;
+      var anchor = ol.firstElementChild;
+      var was = anchor.getBoundingClientRect().top;
+      var from = Math.max(0, first - ROWS_AT_ONCE);
+      var fresh = [];
+      for (var i = from; i < first; i++) {
+        var li = row(i);
+        anchor.before(li);
+        fresh.push(li);
+      }
+      first = from;
+      if (typeof ResizeObserver === 'function') fitNow(fresh);
+      pad = first ? Math.max(0, pad - (anchor.getBoundingClientRect().top - fresh[0].getBoundingClientRect().top)) : 0;
+      ol.style.paddingTop = pad ? pad + 'px' : '';
+      var moved = anchor.getBoundingClientRect().top - was;
+      if (moved) root.scrollTop += moved;
+      letGo(false);
+      watch();
+      return true;
+    }
+    var looking = false;
+    function lookUp() {
+      looking = false;
+      if (!ol.isConnected) {
+        root.removeEventListener('scroll', onScroll);
+        return;
+      }
+      if (first && ol.firstElementChild.getBoundingClientRect().top > root.getBoundingClientRect().top - ROWS_NEAR_PX && back()) onScroll();
+    }
+    function onScroll() {
+      if (looking) return;
+      looking = true;
+      requestAnimationFrame(lookUp);
+    }
+    root.addEventListener('scroll', onScroll, { passive: true });
+    ol.addEventListener('focusin', function (e) {
       var li = e.target.closest('.watch-eprow');
-      if (li && drawn - Number(li.getAttribute('aria-posinset')) < ROWS_NEAR) grow();
-    }
-    ol.addEventListener('focusin', toward);
-    near.observe(ol.lastElementChild);
+      var at = li ? Number(li.getAttribute('aria-posinset')) : 0;
+      if (!at) return;
+      if (drawn - at < ROWS_NEAR && drawn < episodes.length) grow();
+      else if (at - 1 - first < ROWS_NEAR) back();
+    });
+    watch();
     return ol;
   }
 
-  /* The season on show: what is said of it, and its episodes. */
-  function seasonPanel(s, episodes, atLeast) {
+  /* The season on show: what is said of it, and its episodes. *was*: the panel on show, which
+     stays with its list where that takes these episodes. */
+  function seasonPanel(s, episodes, at, was) {
     var about = (cur.picked && cur.pickedAbout) || s || {};
     var name = s ? seasonName(s) : 'Season';
+    var list = was && was.querySelector('.watch-episodes');
     var panel = el('div', 'ttl__season');
     var box = el('div', 'ttl__season-about');
     var line = el('div', 'ttl__season-line');
@@ -4631,8 +4774,14 @@
     if (mark) line.appendChild(mark);
     box.appendChild(line);
     sayOfSeason(box, about, name);
+    if (list && list.renew && list.renew(episodes)) {
+      was.classList.remove('is-waiting');
+      toArray(was.children).forEach(function (n) { if (n !== list) n.remove(); });
+      list.before(box);
+      return was;
+    }
     panel.appendChild(box);
-    panel.appendChild(episodeList(episodes, name + ' episodes', atLeast));
+    panel.appendChild(episodeList(episodes, name + ' episodes', at));
     return panel;
   }
 
@@ -4710,8 +4859,10 @@
       box.querySelector('.ttl__season-facts').textContent = seasonFacts(about, episodes);
       var fresh = [sayOfSeason(box, about, seasonName(s))];
       rows.forEach(function (li, i) {
-        episodeFacts(li.querySelector('.watch-ep__meta'), episodes[i]);
-        fresh.push(describe(li, episodes[i]));
+        var e = episodes[li.hasAttribute('aria-posinset') ? li.getAttribute('aria-posinset') - 1 : i];
+        episodeFacts(li.querySelector('.watch-ep__meta'), e);
+        fresh.push(describe(li, e));
+        li.drawnAs = rowSig(e);
       });
       if (typeof ResizeObserver === 'function') fitNow(panel);
       fresh.filter(Boolean).forEach(function (text) {
@@ -4801,10 +4952,11 @@
 
   function seasonName(s) { return s.name || 'Season ' + s.number; }
 
-  /* *atLeast*: the rows the season on show had drawn, for it to be drawn anew as far. */
-  function episodesSection(d, atLeast) {
+  /* *at*: where the season on show stands, for it to be drawn anew there. *was*: the section on
+     show, which stays, with its season's rows, where it shows these episodes. */
+  function episodesSection(d, at, was) {
     var sec = el('section', 'ttl__seasonsec');
-    if (cur.room) sec.style.marginTop = cur.room + 'px';
+    sec.style.marginTop = cur.room ? cur.room + 'px' : '';
     var head = el('div', 'ttl__sec-head');
     head.appendChild(el('h3', 'ttl__sec-title', 'Episodes'));
     sec.appendChild(head);
@@ -4842,8 +4994,14 @@
       viewport.appendChild(nav);
       sec.appendChild(viewport);
     }
-    var panel = seasonPanel(shown, cur.picked || d.episodes, atLeast);
+    var panel = seasonPanel(shown, cur.picked || d.episodes, at, was && was.querySelector('.ttl__season:not(.is-gone)'));
     if (cur.seasonLoading) seasonWaits(panel, true);
+    if (was && panel.parentNode === was) {
+      was.style.marginTop = sec.style.marginTop;
+      toArray(was.children).forEach(function (n) { if (n !== panel) n.remove(); });
+      toArray(sec.children).forEach(function (n) { panel.before(n); });
+      return was;
+    }
     sec.appendChild(panel);
     return sec;
   }
@@ -4955,6 +5113,10 @@
     c.opened = {};
     var fresh = seasonPanel(s, c.picked);
     var sec = body.querySelector('.ttl__seasonsec');
+    // Of the season that leaves, only the rows in sight fade out: all of them would hold the page up.
+    var leaving = sec.querySelector('.ttl__season:not(.is-gone) .watch-episodes');
+    var inSight = leaving ? rowsNeeded(leaving) : 0;
+    while (leaving && leaving.children.length > inSight) leaving.lastElementChild.remove();
     still = still || sec.querySelector('.watch-pill[data-season="' + s.number + '"]') || sec;
     holdStill(function () { return still; }, function () {
       crossfade(sec.querySelector('.ttl__season'), fresh);
