@@ -106,6 +106,8 @@ class Server {
     this.coming = []; // the evicted films and seasons on their way back, as /api/watch/again says them
     this.calls = [];
     this.fail = {}; // url part: { status, error }
+    this.heavy = {}; // kind: the heaviest titles it lists
+    this.deletes = []; // what each delete answers in turn: an error to refuse with, or nothing to go through
   }
   answer(url) {
     if (url === '/api/dashboard/stats') return this.stats;
@@ -113,7 +115,10 @@ class Server {
     if (url === '/api/dashboard/evicted') return this.evicted;
     if (url === '/api/downloads') return this.downloads;
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
-    if (url.startsWith('/api/dashboard/heaviest')) return { kind: 'movie', titles: url.includes('kind=tv') ? 15 : 35, items: [] };
+    if (url.startsWith('/api/dashboard/heaviest')) {
+      const k = /kind=(\w+)/.exec(url)[1];
+      return { kind: k, titles: url.includes('kind=tv') ? 15 : 35, items: this.heavy[k] || [] };
+    }
     throw new Error('no route ' + url);
   }
   /* A kept title leaves its line and the figures; Undo puts it back. */
@@ -133,6 +138,10 @@ class Server {
     const failing = Object.keys(this.fail).find((k) => url.includes(k));
     if (failing) return Promise.reject(Object.assign(new Error('refused'), this.fail[failing]));
     if (method === 'GET') return Promise.resolve(JSON.parse(JSON.stringify(this.answer(url))));
+    if (/^\/api\/media\/.+\/delete$/.test(url)) {
+      const refusal = this.deletes.shift();
+      return refusal ? Promise.reject(Object.assign(new Error('refused'), { name: 'APIError', data: {}, ...refusal })) : Promise.resolve({ ok: true });
+    }
     const kept = /^\/api\/media\/(.+)\/(keep|unprotect)$/.exec(url);
     if (kept) this.keepOn(kept[1], kept[2] === 'keep');
     if (kept && kept[2] === 'keep') return Promise.resolve({ ok: true, keep: KEPT });
@@ -182,6 +191,8 @@ async function page(setup = () => {}) {
   const server = new Server();
   setup(server);
   const toasts = [];
+  const asked = [];
+  const answers = [];
   const timers = [];
   const ready = [];
   // The figures above are of this day: "today at 04:40" would turn into "yesterday" with the clock.
@@ -214,14 +225,19 @@ async function page(setup = () => {}) {
     requestAnimationFrame: (fn) => fn(performance.now() + 1e6), cancelAnimationFrame() {},
     innerHeight: 900, innerWidth: 1280,
     location: { pathname: '/', search: '', hash: '' },
-    UIFeedback: { toast: (message, opts) => { const t = { message, opts: opts || {} }; toasts.push(t); return t; }, dismiss() {}, dismissConfirm() {} },
+    UIFeedback: {
+      toast: (message, opts) => { const t = { message, opts: opts || {} }; toasts.push(t); return t; }, dismiss() {}, dismissConfirm() {},
+      // Each question is answered from `answers` in turn, yes when there is none left.
+      confirm: (opts) => { asked.push(opts); return Promise.resolve(answers.length ? answers.shift() : true); },
+    },
     addEventListener(type, fn) { if (type === 'load') ready.push(fn); },
   };
   ctx.window = ctx;
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   ctx.MM = { api: {
     get: (url) => server.request('GET', url), post: (url, body) => server.request('POST', url, body),
-    postForm: (url, body) => server.request('FORM', url, body), messageOf: (e, f) => f } };
+    postForm: (url, body) => server.request('FORM', url, body), messageOf: (e, f) => (e && e.message !== 'refused' ? e.message : f),
+    APIError: class extends Error { constructor(error, message, status) { super(message); this.error = error; this.status = status; } } } };
   doc.readyState = 'interactive';
   vm.createContext(ctx);
   ctx.navigator = { platform: 'Linux' };
@@ -239,7 +255,7 @@ async function page(setup = () => {}) {
   const one = (sel) => doc.querySelector(sel);
   const all = (sel) => doc.querySelectorAll(sel);
   const p = {
-    doc, server, toasts, $, one, all,
+    doc, ctx, server, toasts, asked, answers, $, one, all,
     async click(node) { click(doc, node); await settle(); },
     async open(name = 'storage') { await p.click($('meter')); if (name !== 'storage') await p.click($('space-tab-' + name)); },
     /* Let the timers that are due after *ms* run, as time passing would. */
@@ -250,7 +266,7 @@ async function page(setup = () => {}) {
     async run(ms) { timers.filter((t) => t.fn && t.ms <= ms).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
     /* Every animation that is running comes to its end, as the time for it passing would. */
     async finishAnimations() { animations.splice(0).forEach((a) => a.finish()); await settle(); },
-    async refresh() { doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done' } }); await settle(); },
+    async refresh() { doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done' } }); await p.run(150); },
     text: (sel) => (one(sel) ? one(sel).textContent.replace(/ /g, ' ') : null),
     line: (key) => all('[data-line="' + key + '"] .space-item').filter((li) => !li.inert).map((li) => li.querySelector('.space-item__title').textContent.replace(/ /g, ' ')),
     evictedRows: () => all('#space-evicted .space-item').filter((li) => !li.inert).map((li) => li.querySelector('.space-item__title').textContent.replace(/\u00a0/g, ' ')),
@@ -591,6 +607,142 @@ scenarios.countedFigure = async () => {
   await settled(p);
   return { counted, stays: p.text('.space-stat[data-part="stays"] .space-count') };
 };
+
+/* Deleting a title from a kind's list, with the server's guards answering as they do. */
+const heavyItem = (id, title, over) => ({ media_item_id: id, ref: 'movie-' + id, title, kind: 'movie', size_bytes: 40 * GB, tag: 'reclaimable',
+  last_watched_at: null, poster_url: '', media_ids: [String(id)], seasons: 0, ...over });
+const REAUTH = { status: 403, error: 'reauth_required', data: { reauth_required: true }, message: 'Enter your password again.' };
+const PLAYING = { status: 409, error: 'playing', data: { playing: true }, message: 'Sundial is playing now. Delete it anyway?' };
+
+async function deleting({ replies, answer, items, reauth = 'ok', kind = 'movie' }) {
+  const p = await page((s) => { s.heavy[kind] = items || [heavyItem(1, 'Sundial'), heavyItem(2, 'Windward')]; s.deletes = replies; });
+  const prompts = [];
+  if (reauth) {
+    p.ctx.MM.reauth = { run: (fn, words) => fn().catch((err) => {
+      if (!err.data || !err.data.reauth_required) throw err;
+      prompts.push(words);
+      if (reauth === 'cancel') throw new p.ctx.MM.api.APIError('reauth_cancelled', 'Cancelled', 0);
+      return fn();
+    }) };
+  }
+  p.answers.push(...(answer || []));
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="' + kind + '"]'));
+  await settled(p);
+  await p.click(p.one('.space-heavy__del'));
+  await settled(p);
+  await settled(p);
+  const rows = () => p.all('.space-layer:not(.is-off) .space-heavy__row b').map((b) => b.textContent);
+  return {
+    posts: p.posts().filter((c) => c[1].endsWith('/delete')), prompts, asked: p.asked.map((a) => [a.title, a.body, a.confirmLabel, a.confirmVariant]),
+    toasts: p.toasts.map((t) => t.message), rows: rows(), dimmed: p.all('.space-heavy__slot.is-deleting').length,
+  };
+}
+
+scenarios.deleteAsksForThePassword = () => deleting({ replies: [REAUTH] });
+scenarios.deleteWithNoPasswordPrompt = () => deleting({ replies: [], reauth: null });
+scenarios.deleteAsksAgainWhenPlaying = () => deleting({ replies: [PLAYING] });
+scenarios.deletePlayingDeclined = () => deleting({ replies: [PLAYING], answer: [true, false] });
+scenarios.deleteBackedOutOfThePassword = () => deleting({ replies: [REAUTH], reauth: 'cancel' });
+scenarios.deleteRefused = () => deleting({ replies: [{ status: 409, error: 'kept' }] });
+scenarios.deleteShowInOneRequest = () => deleting({ kind: 'tv', replies: [],
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
+scenarios.deleteShowPlaying = () => deleting({ kind: 'tv', replies: [PLAYING],
+  items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
+
+const SHOW = [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })];
+scenarios.deletePlayingUnknown = () => deleting({ replies: [{ ...PLAYING, data: { playing: true, plex_unreadable: true },
+  message: 'mediaman couldn’t check whether Sundial is playing on Plex. Delete it anyway?' }] });
+scenarios.deleteShowAllGone = () => deleting({ kind: 'tv', items: SHOW,
+  replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11', '12', '13'] }, message: 'Sonarr refused the delete.' }] });
+scenarios.deleteShowPartly = () => deleting({ kind: 'tv', items: SHOW,
+  replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11'] }, message: 'Sonarr refused the delete.' }] });
+
+/* A show's seasons all deleted at once, then two titles' deletes ending a moment apart: the figures are asked for once each time. */
+scenarios.deleteDoneAskedOnce = async () => {
+  const p = await page((s) => { s.heavy.tv = SHOW; s.deletes = []; });
+  p.ctx.MM.reauth = null;
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="tv"]'));
+  await settled(p);
+  const stats = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+  await p.run(1000);
+  const before = stats();
+  await p.click(p.one('.space-heavy__del'));
+  await settled(p);
+  await settled(p);
+  const soon = stats() - before;
+  await p.run(1000);
+  const show = stats() - before;
+  const mid = stats();
+  ['a', 'b'].forEach((id) => p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'delete', id } }));
+  await p.later(60);
+  p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: 'c' } });
+  await p.run(1000);
+  return { soon, show, burst: stats() - mid, toasts: p.toasts.map((t) => t.message) };
+};
+
+/* Nothing is reclaimable anywhere: the Reclaimable figure says so in words. */
+scenarios.nothingToReclaim = async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    st.reclaimable_bytes = 0;
+    st.evictable_bytes = 0;
+    st.available_bytes = st.above_keep_free_bytes;
+    st.disks.forEach((d) => { d.reclaimable_bytes = 0; d.evictable_bytes = 0; });
+    Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
+  });
+  await p.open();
+  const room = p.one('.space-stat[data-part="room"]');
+  return { room: room.textContent.replace(/ /g, ' '), none: room.classList.contains('is-none') };
+};
+
+/* One disk that cannot be read: what lies only on it is not in the total. */
+scenarios.unreadDisk = async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    const d = st.disks[0];
+    Object.assign(d, { readable: false, state: 'unreadable', total_bytes: 0, free_bytes: 0, reclaimable_bytes: 0 });
+    // The other disk is held by the limit: the held figure leaves out what lies on the unreadable one.
+    Object.assign(st.disks[1], { held_by: 'limit', reclaimable_bytes: 0 });
+    st.reclaimable_bytes = 0;
+    st.evictable_bytes = 1189 * GB;
+    st.kinds.movie.reclaimable_bytes = 0;
+  });
+  await p.open();
+  const overall = p.one('.space-stat[data-part="room"]').textContent.replace(/ /g, ' ');
+  const cat = p.one('.space-cat[data-k="movie"]');
+  const tvCat = p.one('.space-cat[data-k="tv"]');
+  const flags = { unread: cat.classList.contains('is-unread'), empty: cat.classList.contains('is-empty'), tvUnread: tvCat.classList.contains('is-unread') };
+  const words = p.text('.space-cat[data-k="movie"]');
+  await p.click(cat);
+  await settled(p);
+  const stays = p.one('.space-stat[data-part="stays"]');
+  return { overall, flags, words, stays: stays.textContent.replace(/ /g, ' '), dim: stays.classList.contains('is-dim') };
+};
+
+/* No disk can be read, or none is listed though the libraries are set: what is reclaimable is not known. */
+const unknownRoom = (shape) => async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    shape(st);
+  });
+  await p.open();
+  const room = p.one('.space-stat[data-part="room"]');
+  return { text: p.text('.space-body').replace(/ /g, ' '), room: room ? room.textContent.replace(/ /g, ' ') : null };
+};
+scenarios.noDiskReadable = unknownRoom((st) => {
+  st.disks.forEach((d) => Object.assign(d, { readable: false, state: 'unreadable', reclaimable_bytes: 0, evictable_bytes: 0 }));
+  st.reclaimable_bytes = 0;
+  st.evictable_bytes = 0;
+  Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
+});
+scenarios.noDiskListed = unknownRoom((st) => {
+  st.disks = [];
+  st.reclaimable_bytes = 0;
+  st.evictable_bytes = 0;
+  Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
+});
 
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }

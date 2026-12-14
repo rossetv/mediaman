@@ -78,7 +78,7 @@ def test_a_library_with_no_folder_is_named_as_never_evicted():
 def test_a_stopped_disk_does_not_count_and_is_named():
     out = _run("held")
     assert "/media/tv does not count while eviction is stopped there." in out["line"]
-    assert out["room"] == "Reclaimable488 GB701 GB more is stopped"
+    assert out["room"] == "Reclaimable488 GB701 GB stopped"
     assert out["tv"] == "716 GBeviction stopped"
     assert out["disk"] == "20 GB free · eviction stopped"
     assert "did not rise after Dockside · Season 2 was evicted" in out["before"][0]
@@ -254,3 +254,135 @@ def test_a_kind_chosen_while_figures_roll_takes_the_going_one_away_so_two_never_
         assert shown[0].startswith(whole)
         assert shown[1].startswith(coming) and shown[2].startswith(going), shown
     assert len(out["end"]) == 2 and out["end"][1].startswith("145 GBOther")
+
+
+_ASKS = [
+    "Delete Sundial?",
+    "This deletes the film and its 40 GB of files. It can’t be undone.",
+    "Delete",
+    "danger",
+]
+_PLAYING_CONFIRM = [
+    "Playing now",
+    "Sundial is playing now. Delete it anyway?",
+    "Delete anyway",
+    "danger",
+]
+_PASSWORD_WORDS = {
+    "title": "Confirm it’s you",
+    "descText": "Enter your mediaman password to go on deleting.",
+    "confirmLabel": "Confirm & delete",
+    "confirmVariant": "danger",
+}
+
+
+def test_a_delete_the_server_wants_the_password_for_asks_for_it_and_goes_on_when_it_is_given():
+    out = _run("deleteAsksForThePassword")
+    assert out["prompts"] == [_PASSWORD_WORDS]
+    assert [c[1] for c in out["posts"]] == ["/api/media/1/delete"] * 2
+    assert out["toasts"] == ["Deleted Sundial."]
+
+
+def test_a_delete_with_no_password_prompt_on_the_page_is_posted_plainly():
+    out = _run("deleteWithNoPasswordPrompt")
+    assert out["posts"] == [["POST", "/api/media/1/delete", None]]
+    assert out["toasts"] == ["Deleted Sundial."]
+
+
+def test_a_title_that_is_playing_is_deleted_only_after_a_second_yes_and_then_says_so():
+    out = _run("deleteAsksAgainWhenPlaying")
+    assert out["asked"] == [_ASKS, _PLAYING_CONFIRM]
+    assert [c[2] for c in out["posts"]] == [None, {"even_if_playing": True}]
+    assert out["toasts"] == ["Deleted Sundial."]
+
+
+def test_a_second_no_for_a_playing_title_puts_the_row_back_without_a_word():
+    out = _run("deletePlayingDeclined")
+    assert len(out["posts"]) == 1
+    assert out["toasts"] == []
+    assert out["rows"] == ["Sundial", "Windward"]
+    assert out["dimmed"] == 0
+
+
+def test_backing_out_of_the_password_puts_the_row_back_without_a_word():
+    out = _run("deleteBackedOutOfThePassword")
+    assert len(out["posts"]) == 1
+    assert out["toasts"] == []
+    assert out["rows"] == ["Sundial", "Windward"]
+    assert out["dimmed"] == 0
+
+
+def test_a_refused_delete_still_says_so_and_puts_the_row_back():
+    out = _run("deleteRefused")
+    assert out["toasts"] == ["Couldn’t delete Sundial. Try again."]
+    assert out["rows"] == ["Sundial", "Windward"]
+    assert out["dimmed"] == 0
+
+
+def test_a_whole_show_is_deleted_in_one_request_naming_its_other_seasons():
+    out = _run("deleteShowInOneRequest")
+    assert out["posts"] == [["POST", "/api/media/11/delete", {"seasons": ["12", "13"]}]]
+    assert out["toasts"] == ["Deleted Dockside."]
+
+
+def test_a_show_that_is_playing_is_sent_again_whole_once_it_is_confirmed():
+    out = _run("deleteShowPlaying")
+    assert [c[2] for c in out["posts"]] == [
+        {"seasons": ["12", "13"]},
+        {"seasons": ["12", "13"], "even_if_playing": True},
+    ]
+    assert out["toasts"] == ["Deleted Dockside."]
+
+
+def test_a_title_plex_could_not_be_asked_about_is_asked_about_as_plex_unchecked():
+    out = _run("deletePlayingUnknown")
+    assert out["asked"][1][0] == "Couldn’t check Plex"
+    assert out["toasts"] == ["Deleted Sundial."]
+
+
+def test_a_show_only_partly_deleted_says_it_was_only_partly_deleted():
+    out = _run("deleteShowPartly")
+    assert len(out["toasts"]) == 1
+    toast = out["toasts"][0]
+    assert (
+        "Dockside" in toast and "1 of 3 seasons" in toast and "Sonarr refused the delete." in toast
+    )
+    assert not toast.startswith("Couldn’t delete")
+
+
+def test_deletes_ending_together_ask_for_the_figures_once():
+    out = _run("deleteDoneAskedOnce")
+    assert out["toasts"] == ["Deleted Dockside."]
+    assert out["show"] == 1
+    assert out["burst"] == 1
+
+
+def test_nothing_reclaimable_anywhere_is_said_in_words_not_as_0_gb():
+    out = _run("nothingToReclaim")
+    assert "0 GB" not in out["room"] and "evicted if needed" not in out["room"]
+    assert "nothing to reclaim" in out["room"]
+    assert out["none"] is True
+
+
+def test_a_kind_only_on_an_unreadable_disk_is_not_in_the_total():
+    out = _run("unreadDisk")
+    assert out["flags"] == {"unread": True, "empty": False, "tvUnread": False}
+    assert out["words"].endswith("not in the total")
+    assert out["stays"] == "Stays—not in the total"
+    assert out["dim"] is True
+    # Only the readable disk's held bytes are counted: 1189 GB evictable, 488 GB of it unreadable.
+    assert out["overall"].endswith("701 GB held")
+
+
+def test_a_delete_the_server_stopped_after_every_season_went_says_it_was_deleted():
+    toast = _run("deleteShowAllGone")["toasts"][0]
+    assert "Dockside" in toast and "deleted" in toast
+    assert not toast.startswith("Couldn’t delete")
+
+
+def test_reclaimable_is_not_checked_when_no_disk_can_be_read_or_none_is_listed():
+    for scenario in ("noDiskReadable", "noDiskListed"):
+        out = _run(scenario)
+        assert out["room"] == "Reclaimable—not checked"
+        assert "nothing is reclaimable" not in out["text"]
+        assert "nothing to reclaim" not in out["text"]

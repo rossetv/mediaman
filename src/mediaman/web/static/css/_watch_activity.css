@@ -73,6 +73,11 @@
 .act-period[aria-checked="true"] { color: var(--t1); font-weight: 600; }
 .act-period:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 @media (hover: hover) { .act-period:hover { color: var(--t1); } }
+/* A finger's 44px, without the pill growing. */
+@media (pointer: coarse), (max-width: 699.98px) {
+  .act-period { position: relative; }
+  .act-period::after { content: ""; position: absolute; inset: -4px 0; }
+}
 
 .act-h { display: flex; align-items: baseline; gap: 8px; margin-top: 22px; }
 .act-h__note { font-weight: 400; color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
