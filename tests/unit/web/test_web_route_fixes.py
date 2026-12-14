@@ -33,6 +33,7 @@ from mediaman.web.routes.kept_show import _KEEP_SHOW_LIMITER
 from mediaman.web.routes.kept_show import router as kept_show_router
 from mediaman.web.routes.subscribers import _UNSUB_LIMITER
 from tests.helpers.factories import (
+    insert_admin_user,
     insert_media_item,
     insert_scheduled_action,
     insert_subscriber,
@@ -566,3 +567,29 @@ class TestUnsubscribeWritesSecurityEvent:
         ).fetchone()
         assert row is not None
         assert row["active"] == 0
+
+    def test_an_account_holder_keeps_the_weekly_email_when_the_audit_write_fails(
+        self, full_app, secret_key
+    ):
+        app, conn = full_app
+        insert_admin_user(conn, username="viewer", role="viewer")
+        conn.execute(
+            "UPDATE admin_users SET email = 'v@example.com', notify_weekly = 1"
+            " WHERE username = 'viewer'"
+        )
+        conn.commit()
+        insert_subscriber(conn, email="v@example.com", active=1)
+        token = generate_unsubscribe_token(email="v@example.com", secret_key=secret_key)
+
+        with patch(
+            "mediaman.web.routes.subscribers.security_event_or_raise",
+            side_effect=sqlite3.OperationalError("audit write failed"),
+        ):
+            TestClient(app, raise_server_exceptions=False).post(
+                "/unsubscribe", data={"token": token}
+            )
+
+        weekly = conn.execute("SELECT notify_weekly FROM admin_users WHERE username='viewer'")
+        assert weekly.fetchone()[0] == 1
+        active = conn.execute("SELECT active FROM subscribers WHERE email='v@example.com'")
+        assert active.fetchone()[0] == 1

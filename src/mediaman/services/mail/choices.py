@@ -50,7 +50,7 @@ def user_choices(conn: sqlite3.Connection, username: str) -> Choices | None:
     }
 
 
-def set_choices(
+def apply_choices(
     conn: sqlite3.Connection,
     username: str,
     *,
@@ -58,19 +58,27 @@ def set_choices(
     ready: bool | None = None,
     updates: bool | None = None,
 ) -> bool:
-    """Store the choices given (None leaves one as it is); False when there is no such user."""
+    """Write the choices given (None leaves one as it is) inside the caller's transaction.
+
+    False when there is no such user.
+    """
     given = {"weekly": weekly, "ready": ready, "updates": updates}
     changes = {_COLUMNS[name]: int(value) for name, value in given.items() if value is not None}
     if not changes:
         row = conn.execute("SELECT 1 FROM admin_users WHERE username = ?", (username,))
         return row.fetchone() is not None
     assignments = ", ".join(f"{column} = ?" for column in changes)
-    with conn:
-        cursor = conn.execute(
-            f"UPDATE admin_users SET {assignments} WHERE username = ?",
-            (*changes.values(), username),
-        )
+    cursor = conn.execute(
+        f"UPDATE admin_users SET {assignments} WHERE username = ?",
+        (*changes.values(), username),
+    )
     return cursor.rowcount > 0
+
+
+def set_choices(conn: sqlite3.Connection, username: str, **choices: bool | None) -> bool:
+    """Store the choices given and commit them; False when there is no such user."""
+    with conn:
+        return apply_choices(conn, username, **choices)
 
 
 def weekly_recipients(conn: sqlite3.Connection) -> list[Recipient]:

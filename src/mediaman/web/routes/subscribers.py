@@ -23,7 +23,7 @@ from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.infra import SafeHTTPError, get_string_setting
-from mediaman.services.mail.choices import set_choices, user_choices, weekly_recipients
+from mediaman.services.mail.choices import apply_choices, user_choices, weekly_recipients
 from mediaman.services.mail.newsletter import NewsletterConfigError
 from mediaman.services.mail.provider import load_mailer
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
@@ -545,7 +545,7 @@ def unsubscribe_confirm(
     if owner is not None:
         # A user's weekly email follows their own choice, so it is that which goes off.
         with conn:
-            set_choices(conn, owner, weekly=False)
+            apply_choices(conn, owner, weekly=False)
             if sub_status is not None and sub_status[1]:
                 deactivate_subscriber(conn, sub_status[0])
             security_event_or_raise(
