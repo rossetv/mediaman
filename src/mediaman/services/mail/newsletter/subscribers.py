@@ -13,6 +13,7 @@ from requests.exceptions import RequestException
 from mediaman.core.format import mask_email
 from mediaman.crypto import generate_download_token, generate_unsubscribe_token
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.mail.choices import weekly_recipients
 from mediaman.services.mail.sending import MailTransportError, describe_refusal
 from mediaman.services.watch_catalog import SeenTitles
 
@@ -34,20 +35,35 @@ logger = logging.getLogger(__name__)
 
 
 def _load_subscribers(conn: sqlite3.Connection, recipients: list[str] | None) -> list[str] | None:
-    """Return the subscriber list, or None to mean skip (no active subscribers).
+    """Return the addresses to mail, or None to mean skip (nobody gets the weekly email).
 
     *recipients*, when not None, is returned as-is even if empty: an explicit empty list
     means send to nobody.
     """
     # Use ``is not None`` so an explicit empty list is honoured and
-    # does not fall through to the full subscriber query.
+    # does not fall through to the full recipient query.
     if recipients is not None:
         return recipients
-    rows = conn.execute("SELECT email FROM subscribers WHERE active=1").fetchall()
-    if not rows:
+    addresses = [r.address for r in weekly_recipients(conn)]
+    if not addresses:
         logger.debug("newsletter.skipped", extra={"reason": "no_active_subscribers"})
         return None
-    return [row["email"] for row in rows]
+    return addresses
+
+
+def _account_addresses(conn: sqlite3.Connection) -> dict[str, bool]:
+    """The addresses, lowercased, that belong to an account, each with whether it is an admin's.
+
+    An account's copy links to its settings; only an admin's shows the storage line.
+    """
+    rows = conn.execute(
+        "SELECT email, role FROM admin_users WHERE email IS NOT NULL AND email != '' ORDER BY id"
+    )
+    accounts: dict[str, bool] = {}
+    for row in rows:
+        key = row["email"].lower()
+        accounts[key] = accounts.get(key, False) or row["role"] == "admin"
+    return accounts
 
 
 def _mint_evicted_tokens(
@@ -118,10 +134,14 @@ def _render_for_subscriber(
     base_url: str,
     secret_key: str,
     template: _JinjaTemplate,
+    member: bool = False,
+    admin: bool = True,
 ) -> tuple[str, str]:
     """Mint per-subscriber tokens on shallow copies of the items (so URLs do not bleed
     between subscribers) and render the HTML. Returns the HTML and the unsubscribe URL
-    in it ("" without a base URL). No side effects, no DB access.
+    in it ("" without a base URL). A *member* (an address with an account) also gets a link
+    to their notification settings; the storage line goes only to an *admin*, as in the app,
+    and to a guest. No side effects, no DB access.
     """
     unsub_token = generate_unsubscribe_token(email=email, secret_key=secret_key)
     # The email is encoded inside the signed token — no need to expose it
@@ -147,7 +167,7 @@ def _render_for_subscriber(
         template,
         report_date=report_date,
         preheader=preheader,
-        storage=storage,
+        storage=storage if admin else None,
         new_items=new_items,
         more_new=more_new,
         coming_items=coming_items,
@@ -156,6 +176,7 @@ def _render_for_subscriber(
         dashboard_url=base_url,
         base_url=base_url,
         unsubscribe_url=unsub_url,
+        member=member,
     )
     return html, unsub_url
 
@@ -177,12 +198,17 @@ def _send_to_subscribers(
     mailer: MailSender,
     report_date: str,
     own_picks: Mapping[str, list[NewsletterRecItem]] | None = None,
+    members: Mapping[str, bool] | None = None,
 ) -> list[str]:
     """Render and send to each subscriber, returning the addresses that succeeded.
+
+    *members* maps each lowercased address that belongs to an account to whether it is an
+    admin's; an address not in it is a guest's.
 
     A subscriber's copy holds their own picks (*own_picks*, by address) beside the shared
     ones, and is skipped when that leaves nothing to report.
     """
+    accounts = members or {}
     successfully_sent: list[str] = []
     for email in recipient_emails:
         own = (own_picks or {}).get(email, [])
@@ -212,6 +238,8 @@ def _send_to_subscribers(
             base_url=base_url,
             secret_key=secret_key,
             template=template,
+            member=email.lower() in accounts,
+            admin=accounts.get(email.lower(), True),
         )
         try:
             mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)

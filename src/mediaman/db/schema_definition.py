@@ -43,7 +43,15 @@ CREATE TABLE IF NOT EXISTS admin_users (
     -- 1 while the player evens out this person's loud and quiet sounds, where the browser can.
     reduce_loud INTEGER NOT NULL DEFAULT 0,
     -- 1 while the search panel shows this person Tonight (how long have you got, and what fits).
-    search_tonight INTEGER NOT NULL DEFAULT 1
+    search_tonight INTEGER NOT NULL DEFAULT 1,
+    -- 1 or 0 once this person chose whether they get the weekly email; NULL while they never
+    -- chose, when they get it unless their address left the newsletter before.
+    notify_weekly INTEGER,
+    -- 1 while this person is emailed when something they asked for is ready.
+    notify_ready INTEGER NOT NULL DEFAULT 1,
+    -- 1 while this person is emailed when something they asked for is still being searched
+    -- for, or could not be found.
+    notify_updates INTEGER NOT NULL DEFAULT 1
 );
 
 -- A person's audio and subtitles for a show or movie (title_key), kept until they go back to
@@ -202,7 +210,9 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     -- 1 when its owner ticked Keep me signed in: a longer life, and no tie to the network.
     remembered INTEGER NOT NULL DEFAULT 0,
     -- 0 for a session whose cookie was issued SameSite=Strict, which its browser still holds.
-    lax_cookie INTEGER NOT NULL DEFAULT 0
+    lax_cookie INTEGER NOT NULL DEFAULT 0,
+    -- 1 once its owner answered the add-your-email prompt in this session, either way.
+    email_prompt_done INTEGER NOT NULL DEFAULT 0
 );
 
 -- The TVs to play on. A page is a TV's browser its owner paired with a code; it holds the token

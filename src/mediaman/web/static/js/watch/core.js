@@ -111,6 +111,40 @@
     if (window.UIFeedback) window.UIFeedback.toast(message, opts);
   }
 
+  /* What a request is told about email: the line, and where to change it. *mail* is the
+     server's word, "on", "off" (ready emails turned off), "none" (no address) or null (the
+     server sends no mail, so nothing is said of email). */
+  var SETTINGS_URL = '/?you=profile/notifications';
+
+  function mailLine(mail) {
+    if (mail === 'on') return 'You’ll get an email when it’s ready.';
+    if (mail === 'none') return 'No email is set up, so you won’t be told by email.';
+    if (mail === 'off') return 'Ready emails are turned off, so you won’t be told by email.';
+    return '';
+  }
+
+  /* The toast's options: where to change it when no email will come. */
+  function queuedAgainOpts(mail) {
+    var opts = { variant: 'success' };
+    if (mail === 'none' || mail === 'off') {
+      opts.action = { label: 'Notification settings', onClick: function () { window.location.href = SETTINGS_URL; } };
+    }
+    return opts;
+  }
+
+  function toastQueuedAgain(name, mail) {
+    var line = mailLine(mail);
+    toast(name + ' is queued to download again.' + (line ? ' ' + line : ''), queuedAgainOpts(mail));
+  }
+
+  /* A line from the card's button knows nothing of the person's email: ask, and promise
+     nothing if the answer does not come. */
+  function toastQueuedAgainAsking(name) {
+    window.MM.api.get('/api/users/me/notifications').then(function (n) {
+      toastQueuedAgain(name, !n.mail_ready ? null : !n.email ? 'none' : n.ready ? 'on' : 'off');
+    }, function () { toastQueuedAgain(name, null); });
+  }
+
   /* The sparkle with its stars as paths of its own, so they can twinkle: WebKit runs no
      animation inside what a <use> copies. */
   function sparkle() {
@@ -989,7 +1023,7 @@
     var name = button.getAttribute('data-again-title') || '';
     ways[key] = { step: 'queued', pct: null, title: name, asked: false, request: req, since: Date.now(), changed: Date.now() };
     paintWay(key, false);
-    toast(name + ' is queued to download again. You’ll get an email when it’s ready.', { variant: 'success' });
+    toastQueuedAgainAsking(name);
     window.MM.api.post(req.url, req.body).then(function () {
       ways[key].asked = true;
       followLater();
@@ -1097,6 +1131,11 @@
     posterAt: posterAt,
     cardPoster: cardPoster,
     toast: toast,
+    mailLine: mailLine,
+    settingsUrl: SETTINGS_URL,
+    toastQueuedAgain: toastQueuedAgain,
+    toastQueuedAgainAsking: toastQueuedAgainAsking,
+    queuedAgainOpts: queuedAgainOpts,
     viewerRefusal: viewerRefusal,
     reduceMotion: reduceMotion,
     coarsePointer: coarsePointer,

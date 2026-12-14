@@ -17,9 +17,9 @@ import logging
 import re
 import smtplib
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import requests
 
@@ -88,8 +88,9 @@ def record_download_notification(
     Radarr uses TMDB ids and Sonarr TVDB ids, so each goes in its own column. With a
     *season_number* the notification waits for that season alone. A request that
     already has an unsent notification gets no second one. *username* is the signed-in
-    person asking; an emailed link has none. One unsent for so long it expired counts for
-    nothing. Does not commit; the caller owns the transaction.
+    person asking, whose address at send time the mail goes to, so their *email* may be "";
+    an emailed link has none. One unsent for so long it expired counts for nothing. Does not
+    commit; the caller owns the transaction.
     """
     from mediaman.core.time import now_iso
 
@@ -99,12 +100,13 @@ def record_download_notification(
         "(email, title, media_type, tmdb_id, tvdb_id, service, season_number, notified, "
         "created_at, username) SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, ? WHERE NOT EXISTS ("
         "SELECT 1 FROM download_notifications "
-        "WHERE email = ? COLLATE NOCASE AND service = ? AND notified != 1 "
+        "WHERE service = ? AND notified != 1 "
         "AND season_number IS ? AND (tmdb_id = ? OR tvdb_id = ?) "
-        f"AND (username IS NULL OR ? IS NULL OR username = ?) AND {STILL_LIVE})",
+        "AND (username = ? OR (email != '' AND email = ? COLLATE NOCASE "
+        f"AND (username IS NULL OR ? IS NULL))) AND {STILL_LIVE})",
         (
             *(email, title, media_type, tmdb_id, tvdb_id, service, season_number, now, username),
-            *(email, service, season_number, tmdb_id, tvdb_id, username, username, live_since()),
+            *(service, season_number, tmdb_id, tvdb_id, username, email, username, live_since()),
         ),
     )
 
@@ -337,6 +339,24 @@ def _said_by(exc: smtplib.SMTPResponseException) -> str:
     return reply.decode("utf-8", "replace") if isinstance(reply, bytes) else str(reply)
 
 
+def addressee(
+    conn: sqlite3.Connection, row: ClaimedNotificationRow, kind: Literal["ready", "updates"]
+) -> tuple[str, bool]:
+    """Where *row*'s mail of *kind* goes now, and whether it is to go at all: the current email
+    and choice of the user who asked, "" while they have no email. A row that names nobody,
+    or a user no longer there, keeps the address it was stored with.
+    """
+    if row.username is None:
+        return row.email, True
+    found = conn.execute(
+        f"SELECT email, notify_{kind} AS wanted FROM admin_users WHERE username = ?",
+        (row.username,),
+    ).fetchone()
+    if found is None:
+        return row.email, True
+    return found["email"] or "", bool(found["wanted"])
+
+
 def _give_up(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> bool:
     """Mark *row* done without sending it; on a database error, free its claim instead.
 
@@ -367,7 +387,7 @@ def _partition_runnable(
     deferred: list[ClaimedNotificationRow] = []
     runnable: list[ClaimedNotificationRow] = []
     for row in pending:
-        if "@" not in row.email:
+        if row.username is None and "@" not in row.email:
             # Queued with a username instead of an address: it can never be delivered.
             logger.warning(
                 "Download notification id=%s has no email address — marking as notified", row.id
@@ -591,7 +611,9 @@ def _process_one_notification(
     base_url: str = "",
     secret_key: str = "",
 ) -> None:
-    """Check availability, send the email and mark one claimed row.
+    """Check availability, send the email to the current address of whoever asked, and mark
+    one claimed row. One that is ready while its user has no address, or has turned ready
+    emails off, is closed unsent; one still downloading waits.
 
     Releases the claim back to notified=0 on any failure so a later tick retries.
     Genuine arr failures get exponential backoff; items still downloading get the short
@@ -602,6 +624,8 @@ def _process_one_notification(
     title = row.title
 
     try:
+        email, wanted = addressee(conn, row, "ready")
+        row = replace(row, email=email)
         ready, movie = _check_arr_availability(
             row,
             arr,
@@ -629,6 +653,19 @@ def _process_one_notification(
             # here; it is reserved for genuine *arr reachability failures.
             _record_poll_attempt(int(row_id), now_dt)
             _release_claim(conn, row)
+            return
+
+        if "@" not in email:
+            # Mailed later, when an address is added, it would no longer be news.
+            logger.info("Download notification id=%s closed unsent: no email address", row_id)
+            if _give_up(conn, row):
+                _clear_backoff(int(row_id))
+            return
+
+        if not wanted:
+            logger.info("Download notification id=%s closed unsent: ready emails are off", row_id)
+            if _give_up(conn, row):
+                _clear_backoff(int(row_id))
             return
 
         # Sentinels are exhausted above; cast narrows the union for mypy

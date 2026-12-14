@@ -1,4 +1,4 @@
-"""Admin-email lookup and the no-email skip path for download submit."""
+"""Admin-email lookup for download submit, with and without an email set."""
 
 from __future__ import annotations
 
@@ -77,8 +77,8 @@ def _authed_client(application, db_conn, username: str = "admin") -> TestClient:
 _MOVIE_BODY = {"media_type": "movie", "tmdb_id": 12345, "title": "Inception"}
 
 
-def test_submit_movie_skips_notification_when_admin_has_no_email(_app_with_db):
-    """When the admin has no email set, submitting a movie returns 200 but no notification row."""
+def test_submit_movie_records_an_addressless_notification_when_admin_has_no_email(_app_with_db):
+    """With no email set, the notification row names the admin and holds no address."""
     application, db_conn = _app_with_db
     create_user(db_conn, "admin", "password1234", enforce_policy=False)
     # Deliberately do NOT call set_user_email — admin email is NULL.
@@ -94,8 +94,8 @@ def test_submit_movie_skips_notification_when_admin_has_no_email(_app_with_db):
 
     assert resp.status_code == 200
     assert resp.json()["ok"] is True
-    count = db_conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0]
-    assert count == 0
+    rows = db_conn.execute("SELECT email, username FROM download_notifications").fetchall()
+    assert [tuple(r) for r in rows] == [("", "admin")]
 
 
 def test_submit_movie_records_notification_when_admin_has_email(_app_with_db):

@@ -1,10 +1,10 @@
-{# Users & Access — team management. #}
+{# Users & Access — the team, what each person gets by email, and the weekly email. #}
 {% import "_components.html" as c %}
 {% import "_password.html" as pw %}
 
-{% call c.setg_block("setg-users", "Users & Access", "Who can sign in and administer mediaman") %}
+{% call c.setg_block("setg-users", "Users & Access", "People, emails, weekly email") %}
 
-  <p class="fld-sub usr-profile-link">Your own email, password and sign-ins are on your <a href="/account">Profile</a>.</p>
+  <p class="fld-sub usr-profile-link">Everyone sets their own email, password and sign-ins on their <a href="/account">Profile</a>.</p>
 
   {% set team_actions %}
     {{ c.btn("Add user", variant="primary", size="sm", id="btn-add-user",
@@ -48,6 +48,8 @@
       <div class="fld-sub">Loading users…</div>
     </div>
   {% endcall %}
+
+  {% include "settings/_sec_newsletter.html" %}
 
   {% call c.setg_card(title="Sign-in", sub="How long people stay signed in on their devices.") %}
     {% set keeps = {'anywhere': 'Any network', 'same_network': 'Same network only', 'off': 'Off'} %}

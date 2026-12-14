@@ -153,6 +153,8 @@ BUNDLES: dict[str, tuple[str, ...]] = {
     "watch.js": _WATCH_JS,
     "watch-admin.js": _WATCH_ADMIN_JS,
     "watch-start.js": _WATCH_LAST_JS,
+    # Only a page that asks for an email loads it; saving one may need the password again.
+    "email-prompt.js": ("js/core/reauth.js", "js/email-prompt.js"),
     "tv.css": (
         "css/tv.css",
         "css/tv-app.css",

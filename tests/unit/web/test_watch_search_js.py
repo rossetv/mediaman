@@ -822,6 +822,22 @@ def test_an_evicted_title_found_is_drained_marked_and_its_suggestion_says_evicte
     }
 
 
+def test_download_again_promises_no_email_to_someone_without_one() -> None:
+    toasts = _run("evictedNoEmail")["toasts"]
+    assert toasts == [
+        [
+            "Tallow Hill is queued to download again. "
+            "No email is set up, so you won’t be told by email.",
+            "Notification settings",
+        ]
+    ]
+
+
+def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
+    toasts = _run("evictedNoMailServer")["toasts"]
+    assert toasts == [["Tallow Hill is queued to download again.", None]]
+
+
 def test_download_again_is_queued_at_once_and_its_button_says_each_step_to_play() -> None:
     out = _run("evicted")
     assert out["queued"]["posts"] == [

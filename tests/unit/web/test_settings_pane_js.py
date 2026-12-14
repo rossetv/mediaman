@@ -129,3 +129,7 @@ def test_a_step_into_a_section_pushes_it_over_the_list_as_the_pane_s_views_do_an
     assert out["wide"]["into"] == out["wide"]["back"] == []
     assert out["calm"]["into"] == out["calm"]["back"] == []
     assert narrow["resized"] == 0
+
+
+def test_the_old_weekly_email_address_opens_users() -> None:
+    assert _run("oldWeeklyAddress") == "users"

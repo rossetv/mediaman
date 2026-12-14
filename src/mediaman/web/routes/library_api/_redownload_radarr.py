@@ -64,7 +64,9 @@ def _redownload_movie(
         message = f"Added '{title}' to Radarr"
     email = get_user_email(conn, username)
     if email is None:
-        logger.info("Re-download ready notice skipped: the requesting admin has no email set")
+        logger.info(
+            "Re-download recorded with no email address: the requesting admin gets no ready email"
+        )
     record_redownload(
         conn,
         audit_id=_redownload_audit_id(media_type="movie", tmdb_id=tmdb_id, tvdb_id=None),

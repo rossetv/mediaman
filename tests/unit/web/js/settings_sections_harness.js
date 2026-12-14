@@ -421,12 +421,43 @@ const scenarios = {
     return said;
   },
 
+  // Users who get it, users who turned it off (shown, never picked) and guests, with a summary.
+  async weeklyPeople() {
+    const p = await newsletter([1], { users: [['amy', 'amy@example.com'], ['bob', 'bob@example.com']], off: [['cy', 'cy@example.com']] });
+    const items = () => p.list().querySelectorAll('.recipient-item').map((i) => {
+      const cb = i.querySelector('input');
+      return [cb.value, cb.checked, cb.disabled, i.textContent.includes('Turned off')];
+    });
+    const out = { summary: p.id('newsletter-summary').textContent, heads: p.list().querySelectorAll('.recipient-group').map((h) => h.textContent), items: items() };
+    p.click(p.list().querySelectorAll('button')[1]);
+    out.none = items().map((i) => i[1]);
+    p.click(p.list().querySelectorAll('button')[0]);
+    out.all = items().map((i) => i[1]);
+    return out;
+  },
+
+  // A count of nobody is said in words.
+  async weeklyNoGuests() {
+    const p = await newsletter([], { users: [['amy', 'amy@example.com']] });
+    return p.id('newsletter-summary').textContent;
+  },
+
+  // A guest that is really a user's address is refused with a sentence pointing to the users above.
+  async guestIsUser() {
+    const p = await newsletter([1]);
+    p.ctx.MM.api.postForm = () => Promise.reject({ error: 'is_user', status: 409, message: 'server words' });
+    p.id('new-subscriber-email').value = 'amy@example.com';
+    p.click(p.id('btn-add-subscriber'));
+    await settle();
+    return p.doc.querySelector('#new-subscriber-note').textContent;
+  },
+
   // Where the focus goes when the recipient that has it is taken off the list.
   async recipientFocus() {
     const p = await newsletter([1, 2, 3]);
     const still = [];
     const focused = async (n) => {
-      p.id('recipient-' + n).focus();
+      p.id('recipient-g-p' + n + '_example_com').focus();
       const ways = [];
       const focus = Node.prototype.focus;
       Node.prototype.focus = function (how) { ways.push(!!(how && how.preventScroll)); return focus.call(this, how); };
@@ -447,11 +478,11 @@ const scenarios = {
 };
 
 // The newsletter section with its recipients open.
-async function newsletter(people) {
+async function newsletter(people, who = {}) {
     const p = page([
       ['div', { id: 'subscriber-list' }],
       ['input', { id: 'new-subscriber-email' }], ['button', { id: 'btn-add-subscriber' }, 'Add'],
-      ['button', { id: 'btn-send-newsletter' }],
+      ['button', { id: 'btn-send-newsletter' }, 'Send now'], ['p', { id: 'newsletter-summary' }],
       ['div', { id: 'newsletter-send-panel', class: 'setg-fold' },
         ['div', { id: 'newsletter-recipient-list' }], ['div', { id: 'newsletter-recipient-note' }],
         ['div', { id: 'newsletter-base-note' }],
@@ -475,7 +506,9 @@ async function newsletter(people) {
     p.ctx.UIFeedback.error = (text) => errors.push(text);
     const person = (n, active) => ({ id: n, email: 'p' + n + '@example.com', active: active !== false });
     p.ctx.MM.api = {
-      get: () => (failing-- > 0 ? refused('http_500', 'x', 500) : Promise.resolve({ subscribers: subs.slice() })),
+      get: () => (failing-- > 0 ? refused('http_500', 'x', 500) : Promise.resolve({ subscribers: subs.slice(), recipients: (who.users || []).map(([username, email]) => ({ email, username }))
+        .concat(subs.filter((x) => x.active).map((x) => ({ email: x.email, username: null }))),
+        turned_off: (who.off || []).map(([username, email]) => ({ username, email })) })),
       postForm: () => Promise.resolve({}),
       delete: (u) => { subs = subs.filter((s) => '/api/subscribers/' + s.id !== u); return Promise.resolve({}); },
       messageOf: (e, w) => w,

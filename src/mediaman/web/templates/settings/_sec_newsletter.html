@@ -1,38 +1,37 @@
-{# Newsletter — subscriber CRUD + manual send. #}
+{# The weekly email, inside Settings > Users: who gets it, Send now, and the guests without an account. #}
 {% import "_components.html" as c %}
 
-{% call c.setg_block("setg-newsletter", "Weekly email", "Email addresses that receive the weekly email") %}
-
-  {% call c.setg_card(title="Subscribers",
-                         sub="Subscribers get the weekly email on its day, whenever there is something to tell: new titles, picks, or what was evicted.",
-                         pad=True) %}
-    <div class="sub-list" id="subscriber-list">
-      <div class="fld-sub">Loading…</div>
-    </div>
-    <div class="sub-add">
-      <input class="inp" type="email" id="new-subscriber-email" aria-label="New subscriber email" placeholder="Add email address…">
-      {{ c.btn("Add", variant="primary", size="sm", id="btn-add-subscriber") }}
-    </div>
-  {% endcall %}
-
-  {% set send_actions %}
-    <button type="button" class="btn-test" id="btn-send-newsletter">Select recipients</button>
-  {% endset %}
-  {% call c.setg_card(title="Send weekly email",
-                         sub="Send the current weekly email to selected subscribers without affecting the automated schedule.",
-                         header_actions=send_actions, pad=True) %}
-    <div id="newsletter-send-panel" class="setg-fold" hidden>
-      <div class="setg-fold-inner">
-        <div id="newsletter-recipient-list" class="recipient-list"></div>
-        <div id="newsletter-recipient-note" role="status"></div>
-        <div id="newsletter-base-note" role="status"></div>
-        <div class="inline-form-actions">
-          {{ c.btn("Cancel", variant="ghost", size="sm", id="btn-cancel-newsletter") }}
-          {{ c.btn("Send weekly email", variant="primary", size="sm", id="btn-confirm-newsletter") }}
-          <span class="inline-form-msg" id="newsletter-send-status" role="status"></span>
-        </div>
+{% set send_actions %}
+  <button type="button" class="btn-test" id="btn-send-newsletter">Send now</button>
+{% endset %}
+<div class="nl-wrap" id="setg-newsletter">
+{% call c.setg_card(title="Weekly email",
+                       sub="Goes to everyone with an email who hasn’t turned it off, and to the guests below. It goes out on its day whenever there is something to tell; the day and time are in General.",
+                       header_actions=send_actions, pad=True) %}
+  <p class="fld-sub nl-summary" id="newsletter-summary" role="status"></p>
+  <div id="newsletter-send-panel" class="setg-fold" hidden>
+    <div class="setg-fold-inner">
+      <div id="newsletter-recipient-list" class="recipient-list"></div>
+      <div id="newsletter-recipient-note" role="status"></div>
+      <div id="newsletter-base-note" role="status"></div>
+      <div class="inline-form-actions">
+        {{ c.btn("Cancel", variant="ghost", size="sm", id="btn-cancel-newsletter") }}
+        {{ c.btn("Send weekly email", variant="primary", size="sm", id="btn-confirm-newsletter") }}
+        <span class="inline-form-msg" id="newsletter-send-status" role="status"></span>
       </div>
     </div>
-  {% endcall %}
-
+  </div>
 {% endcall %}
+
+{% call c.setg_card(title="Guest subscribers",
+                       sub="People without an account who also get the weekly email.",
+                       pad=True) %}
+  <div class="sub-list" id="subscriber-list">
+    <div class="fld-sub">Loading…</div>
+  </div>
+  <div class="sub-add">
+    <input class="inp" type="email" id="new-subscriber-email" aria-label="New guest email" placeholder="Add email address…">
+    {{ c.btn("Add", variant="primary", size="sm", id="btn-add-subscriber") }}
+  </div>
+{% endcall %}
+</div>

@@ -422,15 +422,14 @@ def record_redownload(
             audit_detail,
             actor=actor,
         )
-        if email is not None:
-            record_download_notification(
-                conn,
-                email=email,
-                title=title,
-                media_type=media_type,
-                tmdb_id=tmdb_id,
-                tvdb_id=tvdb_id,
-                service=service,
-                season_number=season_number,
-                username=actor,
-            )
+        record_download_notification(
+            conn,
+            email=email or "",
+            title=title,
+            media_type=media_type,
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            service=service,
+            season_number=season_number,
+            username=actor,
+        )

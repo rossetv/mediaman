@@ -395,6 +395,46 @@ class TestTwoPassesAtOnce:
         assert mailgun.send.call_count == 0
 
 
+class TestGivenUpRowsOnly:
+    def test_a_row_mailed_ready_is_not_mailed_could_not_find(self, conn, mailgun):
+        whole = _ask_show(conn)
+        request_updates.close_given_up(conn, _show(), [1])
+        conn.execute("UPDATE download_notifications SET notified = 1 WHERE id = ?", (whole,))
+        conn.commit()
+
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 0
+
+    def test_a_row_given_up_meanwhile_gets_no_still_looking(self, conn, mailgun, monkeypatch):
+        _ask_show(conn)
+        render = request_updates.build_update_payload
+        closed = []
+
+        def render_while_a_season_is_given_up(*args, **kwargs):
+            if not closed:
+                closed.append(True)
+                request_updates.close_given_up(conn, _show(), [1])
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(
+            request_updates, "build_update_payload", render_while_a_season_is_given_up
+        )
+
+        _pass(conn, [_show()])
+
+        assert mailgun.send.call_count == 0
+
+    def test_seasons_given_up_in_two_goes_are_mailed_together(self, conn, mailgun):
+        _ask_show(conn)
+
+        request_updates.close_given_up(conn, _show(), [1])
+        request_updates.close_given_up(conn, _show(), [2])
+        _pass(conn, [])
+
+        assert _subjects(mailgun) == ["Couldn't find Severance seasons 1 and 2"]
+
+
 class TestTheMails:
     @pytest.mark.parametrize("template", ["still_looking.html", "not_found.html"])
     def test_the_title_is_escaped(self, conn, template):
@@ -547,3 +587,67 @@ class TestThroughTheChosenProvider:
         [record] = [r for r in caplog.records if "trying again later" in r.getMessage()]
         assert record.getMessage().endswith(": smtp.example.com:587 451 <a***@example.com> later")
         assert record.exc_info is None
+
+
+class TestTheAskersChoice:
+    @staticmethod
+    def _user(conn, email, updates=True):
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, email, notify_updates)"
+            " VALUES ('casey', 'x', '2026-01-01', ?, ?)",
+            (email, int(updates)),
+        )
+
+    def test_it_goes_to_the_address_the_user_has_now(self, conn, mailgun):
+        self._user(conn, "new@example.com")
+        _ask(conn, username="casey")
+
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_args.kwargs["to"] == "new@example.com"
+
+    def test_with_updates_off_none_goes_and_the_ready_mail_still_waits(self, conn, mailgun):
+        self._user(conn, "new@example.com", updates=False)
+        row_id = _ask(conn, username="casey")
+
+        _pass(conn, [_film()])
+        conn.execute("UPDATE admin_users SET notify_updates = 1")
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+        assert _row(conn, row_id)["notified"] == 0
+
+    def test_with_updates_off_no_couldnt_find_goes(self, conn, mailgun):
+        self._user(conn, "new@example.com", updates=False)
+        _ask(conn, username="casey")
+
+        request_updates.close_given_up(conn, _film(), None)
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 0
+
+    def test_an_update_due_while_the_user_has_no_email_is_not_sent_once_they_add_one(
+        self, conn, mailgun
+    ):
+        self._user(conn, None)
+        row_id = _ask(conn, email="", username="casey")
+
+        _pass(conn, [_film()])
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+        assert _row(conn, row_id)["notified"] == 0
+
+    def test_a_couldnt_find_due_while_the_user_has_no_email_is_not_sent_once_they_add_one(
+        self, conn, mailgun
+    ):
+        self._user(conn, None)
+        _ask(conn, email="", username="casey")
+
+        request_updates.close_given_up(conn, _film(), None)
+        _pass(conn, [])
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 0
