@@ -71,6 +71,10 @@ def test_decoding_errors_the_mends_cannot_cure_load_the_stream_anew_before_the_e
     assert out["streams"] == 2 and "error" not in out["reports"]
 
 
+def test_hls_lets_go_of_what_played_beyond_thirty_seconds() -> None:
+    assert _run("mediaError")["config"]["backBufferLength"] == 30
+
+
 def test_a_stream_that_ends_far_from_the_films_end_is_loaded_anew_not_ended() -> None:
     out = _run("endsAt", "30")
     assert "ended" not in out["states"] and out["loads"] >= 2
