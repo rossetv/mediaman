@@ -1,5 +1,5 @@
 /**
- * Profile pane — its hub, the change-password and email views, the lists of sign-ins and TVs, and the
+ * Profile pane — its hub, the change-password and notification-settings views, the lists of sign-ins and TVs, and the
  * use of the person's history by the AI. Typing left in the email or password view is guarded.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/reauth.js (MM.reauth),
@@ -193,14 +193,99 @@
     };
   }
 
+  var NOTIFY_URL = '/api/users/me/notifications';
+  var NOT_SAVED = 'Couldn’t save that. Try again.';
+
+  // The notification switches, each saved as it is flipped; `row` is the hub's, which says how many are on.
+  // Returns what the email form calls when the address is saved.
+  function initNotify(row) {
+    var group = document.getElementById('account-notify');
+    var why = document.getElementById('account-notify-why');
+    var saved = document.getElementById('account-notify-saved');
+    var sub = document.getElementById('account-email-sub');
+    var input = document.getElementById('account-email');
+    if (!group || !why || !saved || !input) return { addressChanged: function () {} };
+    var switches = [].slice.call(group.querySelectorAll('[data-notify]'));
+    var hasEmail = Boolean(input.defaultValue);
+    var timer = 0;
+
+    function on(button) { return button.getAttribute('aria-checked') === 'true'; }
+    function draw(button, wanted) {
+      button.classList.toggle('on', wanted);
+      button.setAttribute('aria-checked', String(wanted));
+    }
+    function summary() {
+      if (!hasEmail) return 'Add an email';
+      var n = switches.filter(on).length;
+      return n === switches.length ? 'All on' : n === 0 ? 'All off' : n + ' of ' + switches.length + ' on';
+    }
+    function tell() {
+      if (row) rowSays(row, summary());
+      group.classList.toggle('is-off', !hasEmail);
+      why.textContent = hasEmail ? 'Each one saves as you switch it.' : 'Add an email to get these.';
+      if (sub && sub.hasAttribute('data-live')) {
+        sub.textContent = hasEmail ? 'Where your emails go.' : 'Add the address you want these sent to.';
+      }
+    }
+    function flash() {
+      saved.lastElementChild.textContent = 'Saved';
+      saved.classList.add('is-shown');
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        saved.classList.remove('is-shown');
+        saved.lastElementChild.textContent = '';
+      }, 1800);
+    }
+    function take(data) {
+      switches.forEach(function (b) {
+        if (!isBusy(b)) draw(b, hasEmail && data[b.getAttribute('data-notify')] === true);
+        b.disabled = !hasEmail;
+      });
+      tell();
+    }
+
+    switches.forEach(function (button) {
+      button.addEventListener('click', function () {
+        if (button.disabled || isBusy(button)) return;
+        var was = on(button);
+        var body = {};
+        body[button.getAttribute('data-notify')] = !was;
+        button.setAttribute('aria-disabled', 'true');
+        draw(button, !was);
+        tell();
+        MM.api.patch(NOTIFY_URL, body).then(function (data) {
+          button.removeAttribute('aria-disabled');
+          take(data);
+          flash();
+        }, function (err) {
+          button.removeAttribute('aria-disabled');
+          draw(button, was);
+          tell();
+          UIFeedback.error(MM.api.messageOf(err, NOT_SAVED));
+        });
+      });
+    });
+
+    return {
+      // The address was saved: the switches come on for a person who had none, with what the server holds.
+      addressChanged: function (email) {
+        var had = hasEmail;
+        hasEmail = Boolean(email);
+        switches.forEach(function (b) { b.disabled = !hasEmail; });
+        tell();
+        if (had || !hasEmail) return;
+        MM.api.get(NOTIFY_URL).then(take, function () { /* The switches stay as the page had them. */ });
+      },
+    };
+  }
+
   // Returns whether the field differs from what is saved, and what puts it back.
-  function initEmail() {
+  function initEmail(notify) {
     var form = document.getElementById('account-email-form');
     var input = document.getElementById('account-email');
     var submit = document.getElementById('account-submit-email');
     var result = document.getElementById('account-email-result');
     if (!form || !input || !submit || !result) return { changed: function () { return false; }, undo: function () {} };
-    var row = document.getElementById('account-row-email');
     var head = document.getElementById('account-head-email');
     var saved = input.defaultValue;
 
@@ -221,7 +306,7 @@
     }
 
     function shown(email) {
-      if (row) rowSays(row, email || 'Not set up');
+      notify.addressChanged(email);
       if (!head) return;
       head.textContent = email;
       head.hidden = !email;
@@ -242,7 +327,11 @@
       e.preventDefault();
       var email = input.value.trim();
       if (isBusy(submit) || !changed()) return;
-      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      if (!email) {
+        refuse('An email address can be changed but not removed.', true);
+        return;
+      }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
         refuse('That is not an email address.', true);
         return;
       }
@@ -250,6 +339,7 @@
       setBusy(submit, 'Saving…');
       working(result, 'Saving…');
       reveal(submit);
+      var first = !saved;
       confirmed('change your email', function () {
         return MM.api.patch('/api/users/me/email', { email: email });
       }).then(function () {
@@ -258,7 +348,7 @@
         say('');
         follow();
         shown(email);
-        done(email ? 'Email saved.' : 'Email removed. Alerts are off.');
+        done(first ? 'We’ll email you at ' + email + '.' : 'Email saved.');
       }).catch(function (err) {
         setBusy(submit, '');
         say('');
@@ -280,7 +370,6 @@
       },
     };
   }
-
 
   function deviceIcon(label) {
     if (/ on (iPhone|Android)$/.test(label)) return 'i-phone';
@@ -919,7 +1008,7 @@
         tvs.load();
       },
     });
-    var email = initEmail();
+    var email = initEmail(initNotify(document.getElementById('account-row-email')));
     var tiles = initTiles();
     initAi();
     initLogout();
@@ -942,7 +1031,7 @@
     MM.you.guard('profile', {
       dirty: function (from, to) {
         if (to === from) return false;
-        return (from === 'profile/email' && email.changed()) || (from === 'profile/password' && password.typed());
+        return (from === 'profile/notifications' && email.changed()) || (from === 'profile/password' && password.typed());
       },
       discard: function () {
         email.undo();

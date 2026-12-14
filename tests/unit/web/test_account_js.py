@@ -369,18 +369,60 @@ def test_email_is_sent_once_trimmed_and_each_outcome_is_said() -> None:
     out = _run("email")
     assert [body["email"] for _url, body in out["sent"]] == [
         "vic@example.com",
-        "",
         "nope@example.com",
-        "vic@example.com",
+        "later@example.com",
     ]
     button, field = "account-submit-email", "account-email"
     # folding away hands the focus to the field, as does a refusal; a cancelled password keeps it
-    assert out["focus"] == [button, field, button, field, button, field, button, button]
+    assert out["focus"] == [button, field, field, field, button, field, button, button]
     assert out["saved"] == ["me-msg", "", "Email saved.", True]
     assert out["typed"] == ""
-    assert out["removed"][2] == "Email removed. Alerts are off."
+    # an address can be changed but never removed: the field is refused before anything is sent
+    assert out["removed"] == [
+        "me-msg err",
+        "An email address can be changed but not removed.",
+        True,
+    ]
     assert out["refused"] == ["me-msg err", "Not an email address", False]
     assert out["cancelled"] == ["me-msg", "", False]
+
+
+def test_a_notification_switch_moves_at_once_and_is_saved_alone() -> None:
+    out = _run("notifySwitches")
+    # one request for the one switch pressed, however often it is pressed meanwhile
+    assert out["sent"][0] == ["/api/users/me/notifications", {"weekly": False}]
+    assert out["before"] == ["false", "true", "2 of 3 on"]
+    assert out["done"] == ["false,true,true | 2 of 3 on", True, "Saved", None]
+    assert out["optimistic"] == "false"
+
+
+def test_a_notification_switch_that_would_not_save_goes_back_and_says_so() -> None:
+    out = _run("notifySwitches")
+    assert out["sent"][1] == ["/api/users/me/notifications", {"ready": False}]
+    assert out["refused"] == [
+        "false,true,true | 2 of 3 on",
+        ["error: The mail server did not answer."],
+    ]
+
+
+def test_the_first_email_turns_the_notification_switches_on() -> None:
+    out = _run("notifyFirstEmail")
+    assert out["off"] is True
+    assert out["sent"] == ["/api/users/me/email"]
+    assert out["toasts"] == ["We’ll email you at vic@example.com."]
+    assert out["on"] == [
+        False,
+        "true",
+        "false",
+        "2 of 3 on",
+        "Each one saves as you switch it.",
+        "Where your emails go.",
+    ]
+
+
+def test_changing_an_email_leaves_the_notification_switches_as_they_were() -> None:
+    switches, row, toasts = _run("notifyChangedEmail")
+    assert (switches, row, toasts) == (["true"] * 3, "All on", ["Email saved."])
 
 
 def test_the_plex_card_is_told_after_a_password_may_have_been_given() -> None:
@@ -524,8 +566,8 @@ def test_an_unpaired_tv_leaves_the_list_and_the_last_takes_the_section_with_it()
 def test_the_hubs_rows_say_what_their_views_hold() -> None:
     out = _run("hub")
     assert out["devices"] == "2 sign-ins · 1 TV"
-    assert out["saved"] == ["vic@example.com", "vic@example.com", False]
-    assert out["removed"] == ["Not set up", "", True]
+    assert out["saved"] == ["All on", "vic@example.com", False]
+    assert out["removed"] == ["All on", "vic@example.com", False]
 
 
 def test_log_out_is_asked_first_and_sent_only_on_a_yes() -> None:

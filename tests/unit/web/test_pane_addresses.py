@@ -299,7 +299,7 @@ def test_a_fragment_opened_as_a_page_serves_watch(admin, path):
                 "profile/subtitles",
                 "profile/subtitles/language",
                 "profile/picture",
-                "profile/email",
+                "profile/notifications",
                 "profile/password",
                 "profile/plex",
                 "profile/devices",
