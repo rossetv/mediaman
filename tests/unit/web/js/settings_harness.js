@@ -322,6 +322,12 @@ function plexPage(refusal) {
 }
 
 const scenarios = {
+  // Sizes said by rows.bytes, for the byte counts given as a JSON list.
+  async bytes() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js');
+    return JSON.parse(process.argv[3]).map((n) => h.ctx.MM.settings.rows.bytes(n));
+  },
   // The row goes only when its height has closed, and focus moves to the next row.
   async leave() {
     const h = build();

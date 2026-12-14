@@ -1257,3 +1257,20 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
     assert out["retried"] == {"asked": 4, "pills": ["3"]}
+
+
+def test_a_size_reads_as_the_server_says_it() -> None:
+    from mediaman.core.format import format_bytes
+
+    sizes = [
+        512,
+        1024,
+        1536,
+        (1 << 20) - 1,
+        5 << 30,
+        int(99.96 * (1 << 30)),
+        (1 << 30) - 1,
+        (1 << 40) - 1,
+        int(1.27 * (1 << 40)),
+    ]
+    assert _run("bytes", json.dumps(sizes)) == [format_bytes(n) for n in sizes]
