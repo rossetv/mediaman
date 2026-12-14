@@ -51,13 +51,18 @@ logger = logging.getLogger(__name__)
 #: still being looked for: one not found within the hour rarely is.
 STILL_LOOKING_AFTER_SECONDS = 3600
 
-#: A "couldn't find it" mail that could not go out is tried again for this long.
+#: A "couldn't find it" mail of a closed row that could not go out is tried again for this long.
 _NOT_FOUND_TRIED_FOR = timedelta(days=7)
 
 _COLUMNS = "id, email, title, media_type, tmdb_id, tvdb_id, service, season_number"
 
 _LOOKING = "looking_sent_at"
 _NOT_FOUND = "gave_up_sent_at"
+
+#: SQL true of a row owed its "couldn't find it" mail: one a give-up closed, which alone
+#: carries gave_up_at, or a whole-show row left open with seasons given up and not yet mailed
+#: ready.
+_GIVEN_UP = "(gave_up_at IS NOT NULL OR (gave_up_seasons IS NOT NULL AND notified = 0))"
 
 
 def _title_match(card: Mapping[str, object]) -> tuple[str, list[object]] | None:
@@ -112,7 +117,7 @@ def close_given_up(
         return
     where, params = match
     season_sql, season_params = ("", []) if seasons is None else _season_match(seasons)
-    keep_whole = seasons is not None and _more_stays_monitored(card, seasons)
+    keep_whole = bool(seasons and _more_stays_monitored(card, seasons))
     keep = "(season_number IS NULL AND ?)"
     try:
         with conn:
@@ -120,9 +125,11 @@ def close_given_up(
                 "UPDATE download_notifications SET "
                 f"notified = CASE WHEN {keep} THEN notified ELSE 1 END, "
                 f"claimed_at = CASE WHEN {keep} THEN claimed_at END, "
-                "gave_up_at = ?, gave_up_seasons = ? "
+                f"gave_up_at = CASE WHEN {keep} THEN gave_up_at ELSE ? END, "
+                "gave_up_seasons = ? "
                 f"WHERE notified != 1 AND {STILL_LIVE} AND {where}{season_sql}",
                 (
+                    keep_whole,
                     keep_whole,
                     keep_whole,
                     now_iso(),
@@ -176,7 +183,8 @@ def _still_looking_due(
         )
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM download_notifications WHERE notified = 0 "
-            f"AND {_LOOKING} IS NULL AND gave_up_at IS NULL AND email LIKE '%@%' AND {STILL_LIVE} "
+            f"AND {_LOOKING} IS NULL AND gave_up_seasons IS NULL AND gave_up_at IS NULL "
+            f"AND email LIKE '%@%' AND {STILL_LIVE} "
             f"AND julianday(created_at) <= julianday(?) AND {where}{season_sql}",
             (live_since(), asked_by, *params, *season_params),
         ).fetchall()
@@ -186,13 +194,14 @@ def _still_looking_due(
 
 
 def _not_found_due(conn: sqlite3.Connection) -> list[tuple[ClaimedNotificationRow, list[int]]]:
-    """The closed rows still owed their "couldn't find it" mail, each with its seasons."""
+    """The rows still owed their "couldn't find it" mail, each with its seasons: a closed one
+    for a week, a whole-show one left open for as long as it waits."""
     since = (now_utc() - _NOT_FOUND_TRIED_FOR).isoformat()
     rows = conn.execute(
         f"SELECT {_COLUMNS}, gave_up_seasons FROM download_notifications "
-        f"WHERE gave_up_at IS NOT NULL AND {_NOT_FOUND} IS NULL AND email LIKE '%@%' "
-        "AND julianday(gave_up_at) >= julianday(?)",
-        (since,),
+        f"WHERE {_GIVEN_UP} AND {_NOT_FOUND} IS NULL AND email LIKE '%@%' "
+        f"AND (julianday(gave_up_at) >= julianday(?) OR (gave_up_at IS NULL AND {STILL_LIVE}))",
+        (since, live_since()),
     ).fetchall()
     owed = []
     for row in rows:
@@ -240,7 +249,7 @@ def _deliver(
 
     An address Mailgun refuses for good is given up as the ready mail gives it up.
     """
-    guard = "notified = 0" if column == _LOOKING else "gave_up_at IS NOT NULL"
+    guard = "notified = 0" if column == _LOOKING else _GIVEN_UP
     try:
         stamp = _claim(conn, row.id, column, guard)
     except sqlite3.Error:
