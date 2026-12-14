@@ -626,13 +626,28 @@ class TestTheAskersChoice:
 
         assert mailgun.send.call_count == 0
 
-    def test_a_user_with_no_email_gets_none_until_they_add_one(self, conn, mailgun):
+    def test_an_update_due_while_the_user_has_no_email_is_not_sent_once_they_add_one(
+        self, conn, mailgun
+    ):
+        self._user(conn, None)
+        row_id = _ask(conn, email="", username="casey")
+
+        _pass(conn, [_film()])
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+        assert _row(conn, row_id)["notified"] == 0
+
+    def test_a_couldnt_find_due_while_the_user_has_no_email_is_not_sent_once_they_add_one(
+        self, conn, mailgun
+    ):
         self._user(conn, None)
         _ask(conn, email="", username="casey")
 
-        _pass(conn, [_film()])
-        assert mailgun.send.call_count == 0
-
+        request_updates.close_given_up(conn, _film(), None)
+        _pass(conn, [])
         conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
-        _pass(conn, [_film()])
-        assert mailgun.send.call_args.kwargs["to"] == "casey@example.com"
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 0

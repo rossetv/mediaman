@@ -355,7 +355,7 @@ def send_request_updates(
     sent, or claimed, when it is not set up.
 
     Each goes to the current address of the user who asked; one whose user has turned updates
-    off is marked done unsent, and one whose user has no email waits for one.
+    off, or has no email, is marked done unsent.
     """
     from mediaman.services.infra import get_string_setting
     from mediaman.services.mail.provider import load_mailer
@@ -386,12 +386,11 @@ def send_request_updates(
     for row, column, template, label in jobs:
         try:
             address, wanted = addressee(conn, row, "updates")
-            if not wanted:
-                # Turned off: the update is done with, unsent; a ready mail may still come.
+            if not wanted or "@" not in address:
+                # Turned off, or no address: the update is done with, unsent, since mailed once
+                # one is added it would no longer be news. A ready mail may still come.
                 guard = _LOOKING_GUARD if column == _LOOKING else _GIVEN_UP
                 _claim(conn, row.id, column, guard)
-                continue
-            if "@" not in address:
                 continue
             row = replace(row, email=address)
             _deliver(conn, mailer, row, column, payload(row, template, label))
