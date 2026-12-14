@@ -587,7 +587,8 @@
       e.stopPropagation();
       closePop(true);
     }, true);
-    phone.addEventListener('change', function () { closePop(false); });
+    // Turned, the sheet becomes a menu; a focus that was in it goes back to what opened it, not to the page.
+    phone.addEventListener('change', function () { closePop(pop.contains(document.activeElement)); });
     // Back brings the page as it was left; the first showing may be one that opened it.
     window.addEventListener('pageshow', function (e) { if (e.persisted) closePop(false); });
     // The old address of Downloads, /?dl=1, and its own, /downloads, open the panel, and leave the address as the page's own.
