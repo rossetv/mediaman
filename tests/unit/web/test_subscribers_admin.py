@@ -661,6 +661,38 @@ class TestSendNewsletterInBackground:
         assert without_id == {"status": "running"}
         assert second_after == {"status": "done", "result": {"ok": True, "sent_to": 1}}
 
+    def test_the_start_answer_names_its_own_send_when_another_starts_just_after(
+        self, authed_client, app, monkeypatch
+    ):
+        from mediaman.web.routes import subscribers
+
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        go, _calls, send = self._held_send()
+        real_lock = subscribers._send_lock
+
+        class _NewerSendOnRelease:
+            """The lock, but a newer send takes over the moment the request lets it go."""
+
+            def __enter__(self):
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc):
+                real_lock.__exit__(*exc)
+                if threading.current_thread().name != "newsletter-send":
+                    subscribers._send_id = "a-newer-send"
+
+        monkeypatch.setattr(subscribers, "_send_lock", _NewerSendOnRelease())
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            started = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            ).json()
+            go.set()
+            subscribers._send_thread.join(5)
+
+        assert started["send_id"] != "a-newer-send"
+
     def test_a_send_is_not_cut_off_when_the_server_stops(self, authed_client, app):
         """Python waits for a thread that is not a daemon before it exits."""
         from mediaman.web.routes import subscribers

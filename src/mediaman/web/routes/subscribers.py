@@ -388,7 +388,7 @@ def api_send_newsletter(
             ip=ip,
             detail={"recipients": len(recipients)},
         )
-        _send_id = secrets.token_urlsafe(12)
+        _send_id = started_id = secrets.token_urlsafe(12)
         # Not a daemon, as the request's worker thread is: a graceful shutdown waits for the send.
         _send_thread = threading.Thread(
             target=_run_send,
@@ -406,7 +406,7 @@ def api_send_newsletter(
             daemon=False,
         )
         _send_thread.start()
-    return respond_ok({"status": "started", "send_id": _send_id}, status=202)
+    return respond_ok({"status": "started", "send_id": started_id}, status=202)
 
 
 @router.get("/api/newsletter/send/status")
