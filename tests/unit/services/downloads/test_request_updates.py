@@ -587,3 +587,52 @@ class TestThroughTheChosenProvider:
         [record] = [r for r in caplog.records if "trying again later" in r.getMessage()]
         assert record.getMessage().endswith(": smtp.example.com:587 451 <a***@example.com> later")
         assert record.exc_info is None
+
+
+class TestTheAskersChoice:
+    @staticmethod
+    def _user(conn, email, updates=True):
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, email, notify_updates)"
+            " VALUES ('casey', 'x', '2026-01-01', ?, ?)",
+            (email, int(updates)),
+        )
+
+    def test_it_goes_to_the_address_the_user_has_now(self, conn, mailgun):
+        self._user(conn, "new@example.com")
+        _ask(conn, username="casey")
+
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_args.kwargs["to"] == "new@example.com"
+
+    def test_with_updates_off_none_goes_and_the_ready_mail_still_waits(self, conn, mailgun):
+        self._user(conn, "new@example.com", updates=False)
+        row_id = _ask(conn, username="casey")
+
+        _pass(conn, [_film()])
+        conn.execute("UPDATE admin_users SET notify_updates = 1")
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+        assert _row(conn, row_id)["notified"] == 0
+
+    def test_with_updates_off_no_couldnt_find_goes(self, conn, mailgun):
+        self._user(conn, "new@example.com", updates=False)
+        _ask(conn, username="casey")
+
+        request_updates.close_given_up(conn, _film(), None)
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 0
+
+    def test_a_user_with_no_email_gets_none_until_they_add_one(self, conn, mailgun):
+        self._user(conn, None)
+        _ask(conn, email="", username="casey")
+
+        _pass(conn, [_film()])
+        assert mailgun.send.call_count == 0
+
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        _pass(conn, [_film()])
+        assert mailgun.send.call_args.kwargs["to"] == "casey@example.com"

@@ -120,8 +120,8 @@ class TestNewsletterSkipsMintWithoutTmdb:
 
 class TestDownloadRecommendationAdminEmail:
     """``api_download_recommendation`` must resolve the admin's email before
-    recording a download notification, and skip the notification entirely
-    when the admin has no email set — an admin email is never mandatory.
+    recording a download notification; with none set the notification is still
+    recorded, with no address, for the one they add later — an email is never mandatory.
     """
 
     def test_movie_records_notification_with_resolved_admin_email(self, conn):
@@ -165,7 +165,7 @@ class TestDownloadRecommendationAdminEmail:
         actions = [r["action"] for r in conn.execute("SELECT action FROM audit_log")]
         assert actions == ["downloaded"]
 
-    def test_movie_skips_notification_when_admin_has_no_email(self, conn):
+    def test_movie_records_an_addressless_notification_when_admin_has_no_email(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
         # No set_user_email — the admin's email is NULL.
         sid = insert_suggestion(conn, title="Inception", tmdb_id=27205, media_type="movie")
@@ -182,10 +182,9 @@ class TestDownloadRecommendationAdminEmail:
 
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
-        # The movie is still added to Radarr — only the notification is skipped.
         mock_radarr.add_movie.assert_called_once()
-        count = conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0]
-        assert count == 0
+        rows = conn.execute("SELECT email, username FROM download_notifications").fetchall()
+        assert [tuple(r) for r in rows] == [("", "admin")]
 
     def test_tv_records_notification_with_resolved_admin_email(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -212,7 +211,7 @@ class TestDownloadRecommendationAdminEmail:
         assert row["email"] == "admin@example.com"
         assert row["username"] == "admin"
 
-    def test_tv_skips_notification_when_admin_has_no_email(self, conn):
+    def test_tv_records_an_addressless_notification_when_admin_has_no_email(self, conn):
         create_user(conn, "admin", "password1234", enforce_policy=False)
         sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type="tv")
         client = _make_rec_app(conn)
@@ -229,8 +228,8 @@ class TestDownloadRecommendationAdminEmail:
 
         assert resp.status_code == 200
         mock_sonarr.add_series.assert_called_once()
-        count = conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0]
-        assert count == 0
+        rows = conn.execute("SELECT email, username FROM download_notifications").fetchall()
+        assert [tuple(r) for r in rows] == [("", "admin")]
 
 
 class TestShareTokenCarriesNoEmail:

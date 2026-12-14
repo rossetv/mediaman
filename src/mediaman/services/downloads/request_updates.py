@@ -16,6 +16,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -38,6 +39,7 @@ from mediaman.services.downloads.notifications import (
     _fetch_suggestions_batch,
     _give_up,
     _refused_for_good,
+    addressee,
 )
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.mail.sending import MailTransportError, describe_refusal
@@ -54,7 +56,7 @@ STILL_LOOKING_AFTER_SECONDS = 3600
 #: A "couldn't find it" mail of a closed row that could not go out is tried again for this long.
 _NOT_FOUND_TRIED_FOR = timedelta(days=7)
 
-_COLUMNS = "id, email, title, media_type, tmdb_id, tvdb_id, service, season_number"
+_COLUMNS = "id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, username"
 
 _LOOKING = "looking_sent_at"
 _NOT_FOUND = "gave_up_sent_at"
@@ -63,6 +65,9 @@ _NOT_FOUND = "gave_up_sent_at"
 #: carries gave_up_at, or a whole-show row left open with seasons given up and not yet mailed
 #: ready.
 _GIVEN_UP = "(gave_up_at IS NOT NULL OR (gave_up_seasons IS NOT NULL AND notified = 0))"
+
+#: SQL true of a row whose "still looking" mail may still go.
+_LOOKING_GUARD = "notified = 0 AND gave_up_seasons IS NULL"
 
 
 def _title_match(card: Mapping[str, object]) -> tuple[str, list[object]] | None:
@@ -186,7 +191,7 @@ def _still_looking_due(
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM download_notifications WHERE notified = 0 "
             f"AND {_LOOKING} IS NULL AND gave_up_seasons IS NULL AND gave_up_at IS NULL "
-            f"AND email LIKE '%@%' AND {STILL_LIVE} "
+            f"AND (email LIKE '%@%' OR username IS NOT NULL) AND {STILL_LIVE} "
             f"AND julianday(created_at) <= julianday(?) AND {where}{season_sql}",
             (live_since(), asked_by, *params, *season_params),
         ).fetchall()
@@ -201,7 +206,7 @@ def _not_found_due(conn: sqlite3.Connection) -> list[tuple[ClaimedNotificationRo
     since = (now_utc() - _NOT_FOUND_TRIED_FOR).isoformat()
     rows = conn.execute(
         f"SELECT {_COLUMNS}, gave_up_seasons FROM download_notifications "
-        f"WHERE {_GIVEN_UP} AND {_NOT_FOUND} IS NULL AND email LIKE '%@%' "
+        f"WHERE {_GIVEN_UP} AND {_NOT_FOUND} IS NULL AND (email LIKE '%@%' OR username IS NOT NULL) "
         f"AND (julianday(gave_up_at) >= julianday(?) OR (gave_up_at IS NULL AND {STILL_LIVE}))",
         (since, live_since()),
     ).fetchall()
@@ -252,7 +257,7 @@ def _deliver(
     An address Mailgun refuses for good is given up as the ready mail gives it up. A
     provider's refusal is logged as one line with every address in it masked.
     """
-    guard = "notified = 0 AND gave_up_seasons IS NULL" if column == _LOOKING else _GIVEN_UP
+    guard = _LOOKING_GUARD if column == _LOOKING else _GIVEN_UP
     try:
         stamp = _claim(conn, row.id, column, guard)
     except sqlite3.Error:
@@ -348,6 +353,9 @@ def send_request_updates(
     """Send the "couldn't find it" mails owed and the "still looking" mails due, for the
     titles *cards* show searching at *now*, through the mail provider chosen. Nothing is
     sent, or claimed, when it is not set up.
+
+    Each goes to the current address of the user who asked; one whose user has turned updates
+    off is marked done unsent, and one whose user has no email waits for one.
     """
     from mediaman.services.infra import get_string_setting
     from mediaman.services.mail.provider import load_mailer
@@ -377,6 +385,15 @@ def send_request_updates(
     ]
     for row, column, template, label in jobs:
         try:
+            address, wanted = addressee(conn, row, "updates")
+            if not wanted:
+                # Turned off: the update is done with, unsent; a ready mail may still come.
+                guard = _LOOKING_GUARD if column == _LOOKING else _GIVEN_UP
+                _claim(conn, row.id, column, guard)
+                continue
+            if "@" not in address:
+                continue
+            row = replace(row, email=address)
             _deliver(conn, mailer, row, column, payload(row, template, label))
         except Exception:  # rationale: one row's mail must not stop every pass for the rest
             logger.warning(

@@ -182,18 +182,17 @@ def record_season(
             detail = f"Asked for season {number} of '{title}' by {actor}; Sonarr had it monitored"
         if added or not _downloaded_since(conn, show, number, deleted):
             log_audit(conn, f"tvdb:{show.tvdb_id}:s{number}", "downloaded", detail, actor=actor)
-        if email is not None:
-            record_download_notification(
-                conn,
-                email=email,
-                title=title,
-                media_type="tv",
-                tmdb_id=show.tmdb_id,
-                tvdb_id=show.tvdb_id,
-                service="sonarr",
-                season_number=number,
-                username=actor,
-            )
+        record_download_notification(
+            conn,
+            email=email or "",
+            title=title,
+            media_type="tv",
+            tmdb_id=show.tmdb_id,
+            tvdb_id=show.tvdb_id,
+            service="sonarr",
+            season_number=number,
+            username=actor,
+        )
     return None
 
 
