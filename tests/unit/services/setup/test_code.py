@@ -52,11 +52,31 @@ def test_a_wrong_code_is_refused():
     assert code.check(other, _HOME) == "wrong"
 
 
-def test_the_tenth_wrong_try_from_anywhere_spends_the_code_and_the_right_one_then_fails():
+def _addresses(count: int) -> list[str]:
+    return [f"10.0.{n // 250}.{n % 250 + 1}" for n in range(count)]
+
+
+def test_the_last_wrong_try_from_anywhere_spends_the_code_and_the_right_one_then_fails():
     made = code.issue(8282)
-    results = [code.check("WRONG", f"10.0.0.{n}") for n in range(code.MAX_WRONG)]
+    results = [code.check("WRONG", a) for a in _addresses(code.MAX_WRONG)]
     assert results == ["wrong"] * (code.MAX_WRONG - 1) + ["spent"]
     assert code.check(made, _HOME) == "spent"
+
+
+def test_a_home_network_of_devices_using_all_their_tries_does_not_spend_the_code():
+    made = code.issue(8282)
+    for address in _addresses(10):
+        for _ in range(code.MAX_WRONG_PER_ADDRESS):
+            assert code.check("WRONG", address) == "wrong"
+    assert code.check(made, "10.0.9.9") == "ok"
+
+
+def test_ipv6_addresses_in_one_slash_64_share_their_tries():
+    made = code.issue(8282)
+    for n in range(code.MAX_WRONG_PER_ADDRESS):
+        assert code.check("WRONG", f"2001:db8:1:2::{n + 1:x}") == "wrong"
+    assert code.check(made, "2001:db8:1:2:ffff::9") == "slow"
+    assert code.check(made, "2001:db8:1:3::1") == "ok"
 
 
 def test_tries_are_counted_per_address():
@@ -77,8 +97,8 @@ def test_an_address_may_try_again_after_a_minute(clock):
 
 def test_a_spent_code_is_replaced_after_a_pause_and_printed_again(clock, caplog):
     made = code.issue(8282)
-    for n in range(code.MAX_WRONG):
-        code.check("WRONG", f"10.0.0.{n}")
+    for address in _addresses(code.MAX_WRONG):
+        code.check("WRONG", address)
     clock[0] += code.RENEW_SECONDS - 1
     assert not code.is_live()
     clock[0] += 2
@@ -94,8 +114,8 @@ def test_a_spent_code_is_replaced_after_a_pause_and_printed_again(clock, caplog)
 
 def test_a_killed_code_is_not_replaced(clock):
     code.issue(8282)
-    for n in range(code.MAX_WRONG):
-        code.check("WRONG", f"10.0.0.{n}")
+    for address in _addresses(code.MAX_WRONG):
+        code.check("WRONG", address)
     code.kill()
     clock[0] += code.RENEW_SECONDS + 1
     assert not code.is_live()

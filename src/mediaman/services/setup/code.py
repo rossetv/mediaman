@@ -2,14 +2,16 @@
 
 It proves the person at the browser can read the server's log. It lives only in this process's
 memory, and dies when the first account is made or when the setup window closes. One address
-may try `MAX_WRONG_PER_ADDRESS` wrong codes a minute; `MAX_WRONG` wrong tries from everyone
-together spend the code, and a new one is printed `RENEW_SECONDS` later, so a stranger's
-guesses cannot keep the owner out until a restart.
+(an IPv6 /64) may try `MAX_WRONG_PER_ADDRESS` wrong codes a minute; `MAX_WRONG` wrong tries from
+everyone together spend the code, and a new one is printed `RENEW_SECONDS` later, so a
+stranger's guesses cannot keep the owner out until a restart. With 40-bit codes, a 30-minute
+window and that cap, a guess lands about once in 3e-8.
 """
 
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import secrets
 import threading
@@ -17,18 +19,19 @@ import time
 from typing import Literal
 
 from mediaman.services.rate_limit import RateLimiter
+from mediaman.services.rate_limit.ip_resolver import unmap_ipv4
 
 logger = logging.getLogger(__name__)
 
 #: Crockford's base32: no I, L, O or U, so what is read aloud or retyped is not mistaken.
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 CODE_LENGTH = 8
-MAX_WRONG = 10
+MAX_WRONG = 1000
 MAX_WRONG_PER_ADDRESS = 5
 RENEW_SECONDS = 60
 _REMIND_SECONDS = 60
 
-#: Counts each address as it is, not by network: the whole home network shares one /24.
+#: Keyed by `_client`: the whole home network shares one /24, so IPv4 is not folded into it.
 _per_address = RateLimiter(MAX_WRONG_PER_ADDRESS, 60, key="actor")
 
 _lock = threading.Lock()
@@ -55,6 +58,17 @@ def normalise(typed: str) -> str:
     """*typed* as the code it means: capitals, no dashes or spaces, O read as 0 and I or L as 1."""
     kept = "".join(ch for ch in typed.upper() if ch not in "- \t")
     return kept.translate(str.maketrans("OIL", "011"))
+
+
+def _client(address: str) -> str:
+    """*address* as the client it counts as: an IPv4 address as it is, an IPv6 one as its /64."""
+    try:
+        ip = unmap_ipv4(ipaddress.ip_address(address))
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 def _log_banner(code: str) -> None:
@@ -128,11 +142,12 @@ def check(typed: str, address: str) -> Checked:
         _renew_if_due()
         if _code is None:
             return "spent"
-        counted_at = _per_address.reserve(address)
+        client = _client(address)
+        counted_at = _per_address.reserve(client)
         if counted_at is None:
             return "slow"
         if hmac.compare_digest(normalise(typed).encode(), _code.encode()):
-            _per_address.release(address, counted_at)
+            _per_address.release(client, counted_at)
             return "ok"
         _wrong += 1
         if _wrong >= MAX_WRONG:

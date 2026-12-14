@@ -181,9 +181,10 @@ def test_the_right_code_is_accepted_however_it_is_typed(client, setup_code):
     assert client.post("/api/setup/code", json={"code": typed}).status_code == 200
 
 
-def test_ten_wrong_codes_spend_it(app, setup_code):
+def test_enough_wrong_codes_from_everyone_spend_it(app, setup_code):
     for n in range(code.MAX_WRONG):
-        other = TestClient(app, base_url=_BASE, client=(f"10.0.0.{n + 10}", 50000))
+        address = f"10.0.{n // 250 + 1}.{n % 250 + 1}"
+        other = TestClient(app, base_url=_BASE, client=(address, 50000))
         other.post("/api/setup/code", json={"code": "NOTTHEONE"})
     resp = TestClient(app, base_url=_BASE, client=_HOME).post(
         "/api/setup/code", json={"code": setup_code}
