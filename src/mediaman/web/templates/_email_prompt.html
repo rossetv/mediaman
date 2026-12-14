@@ -1,5 +1,5 @@
 {# Add your email: for someone with no email on a server that can send mail. email-prompt.js opens it
-   on load where `due`, and on asking (MM.emailPrompt.open) otherwise. #}
+   on load. #}
 {% from "_components.html" import icon %}
 {% macro choice(key, tone, glyph, label, sub) -%}
 <div class="yo-row">
@@ -8,7 +8,7 @@
   <button type="button" class="tog on" role="switch" aria-checked="true" data-choice="{{ key }}" aria-labelledby="ep-{{ key }}-lbl" aria-describedby="ep-{{ key }}-sub"></button>
 </div>
 {%- endmacro %}
-<div class="ep" id="email-prompt" role="dialog" aria-modal="true" aria-labelledby="ep-title" data-due="{{ 'true' if due else 'false' }}" hidden>
+<div class="ep" id="email-prompt" role="dialog" aria-modal="true" aria-labelledby="ep-title" hidden>
   <div class="ep__veil" data-ep-later></div>
   <section class="ep__panel modal-sheet">
     <div class="ep__grab" aria-hidden="true"></div>

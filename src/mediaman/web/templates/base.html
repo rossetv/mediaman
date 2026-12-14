@@ -45,6 +45,6 @@
   </main>
   {% if in_session %}{% include "_play_on.html" %}{% include "_tv_remote.html" %}{% endif %}
   {% block overlays %}{% endblock %}
-  {% if email_prompt %}{% with due = email_prompt == "ask" %}{% include "_email_prompt.html" %}{% endwith %}{% endif %}
+  {% if email_prompt %}{% include "_email_prompt.html" %}{% endif %}
 </body>
 </html>

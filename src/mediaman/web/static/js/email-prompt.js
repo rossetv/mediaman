@@ -3,10 +3,6 @@
  * server that can send mail. It opens on load the first time in a session; Save and Not now both
  * tell the server the session has answered, so it does not come back before the next sign-in.
  *
- * Public surface: MM.emailPrompt.open() opens it from anywhere on the page and returns a promise
- * of the address saved, or null when put off. Once an address is saved MM.emailPrompt is gone, and
- * `mm:email-added` is sent on the document with the address as its detail.
- *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/reauth.js (MM.reauth),
  * modal-a11y.js (ModalA11y), ui-feedback.js (UIFeedback).
  */
@@ -31,7 +27,6 @@
   var isOpen = false;
   var busy = false;
   var letGo = null;
-  var settle = null;
   var hideTimer = 0;
 
   function say(text) {
@@ -61,7 +56,7 @@
   }
 
   function open() {
-    if (isOpen) return Promise.resolve(null);
+    if (isOpen) return;
     clearTimeout(hideTimer);
     input.value = '';
     say('');
@@ -74,10 +69,9 @@
     isOpen = true;
     letGo = MM.dom.holdPage();
     ModalA11y.onOpened(root.id);
-    return new Promise(function (resolve) { settle = resolve; });
   }
 
-  function close(address) {
+  function close() {
     if (!isOpen) return;
     isOpen = false;
     root.classList.remove('is-open');
@@ -90,13 +84,12 @@
       root.hidden = true;
       root.classList.remove('is-closing');
     }, reduced.matches ? 0 : EXIT_MS);
-    settle(address);
   }
 
   function later() {
     if (!isOpen || busy) return;
     answered();
-    close(null);
+    close();
   }
 
   ModalA11y.register(root.id, later);
@@ -134,9 +127,7 @@
       );
     }).then(function (chosen) {
       setBusy(false);
-      close(email);
-      delete MM.emailPrompt;
-      document.dispatchEvent(new CustomEvent('mm:email-added', { detail: email }));
+      close();
       if (chosen) UIFeedback.toast('We’ll email you at ' + email, { variant: 'success' });
       else UIFeedback.error('Your email is saved, but not which emails you want. Choose them in Profile.');
     }, function (err) {
@@ -177,10 +168,6 @@
     grab.addEventListener('pointercancel', end);
   })();
 
-  window.MM.emailPrompt = { open: open };
-
   // After the page's own scripts have run, so nothing they do on load takes the focus from it.
-  if (root.getAttribute('data-due') === 'true') {
-    document.addEventListener('DOMContentLoaded', function () { open(); });
-  }
+  document.addEventListener('DOMContentLoaded', function () { open(); });
 })();

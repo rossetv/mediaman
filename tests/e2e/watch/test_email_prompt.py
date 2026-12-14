@@ -47,8 +47,7 @@ def test_the_prompt_takes_the_focus_keeps_it_and_escape_puts_it_off(browser, wat
     page.wait_for_selector("#email-prompt", state="hidden")
     page.reload()
     page.wait_for_load_state("networkidle")
-    assert page.locator("#email-prompt").get_attribute("data-due") == "false"
-    assert page.locator("#email-prompt").is_hidden()
+    assert page.locator("#email-prompt").count() == 0
     assert page.errors == []  # type: ignore[attr-defined]
 
 

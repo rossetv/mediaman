@@ -22,14 +22,14 @@ logger = logging.getLogger(__name__)
 #: Watch and a title's page: never the player, the TV app, sign-in or a page opened from an emailed link.
 _PROMPT_PAGES = re.compile(r"/(watch/(movie|show)/[^/]+)?")
 
-EmailPrompt = Literal["ask", "offer"] | None
+EmailPrompt = Literal["ask"] | None
 
 
 def signed_in_avatar(request: Request) -> dict[str, str | None]:
     """The person's picture for the menu, and the add-your-email prompt as `email_prompt`.
 
-    `email_prompt` is "ask" where the page opens the prompt on load, "offer" where it is only
-    there to be opened (this session has answered it already), and None where it is not drawn.
+    `email_prompt` is "ask" where the page opens the prompt on load, and None where it is not
+    drawn (including once this session has answered it).
     """
     username = getattr(request.state, "username", None)
     if username is None:
@@ -51,10 +51,11 @@ def signed_in_avatar(request: Request) -> dict[str, str | None]:
 
 
 def _email_prompt(request: Request, conn: sqlite3.Connection, username: str) -> EmailPrompt:
-    """Drawn for someone with no email, on a server that can send mail, on Watch alone."""
+    """Drawn for someone with no email, on a server that can send mail, on Watch alone, until the
+    session has answered it."""
     if not _PROMPT_PAGES.fullmatch(request.url.path) or get_user_email(conn, username):
         return None
     if load_mailer(conn, request.app.state.config.secret_key) is None:
         return None
     token = read_session_token(request)
-    return "ask" if token and not email_prompt_done(conn, hash_token(token)) else "offer"
+    return "ask" if token and not email_prompt_done(conn, hash_token(token)) else None

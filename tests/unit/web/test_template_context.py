@@ -89,10 +89,10 @@ def test_someone_with_no_email_is_asked_for_one_on_watch(robin, mail_set_up, pat
     assert _prompt("robin", path, robin) == "ask"
 
 
-def test_a_session_that_answered_is_not_asked_again_but_may_still_open_it(conn, robin, mail_set_up):
+def test_a_session_that_answered_is_not_asked_again_and_carries_no_prompt(conn, robin, mail_set_up):
     mark_email_prompt_done(conn, hash_token(robin))
 
-    assert _prompt("robin", "/", robin) == "offer"
+    assert _prompt("robin", "/", robin) is None
     assert _prompt("robin", "/", create_session(conn, "robin")) == "ask"
 
 
@@ -131,9 +131,28 @@ def test_the_watch_page_draws_the_prompt_with_its_files_only_while_it_is_due(
     conn.commit()
     unasked = browser.get("/").text
 
-    assert 'id="email-prompt"' in asked and 'data-due="true"' in asked
+    assert 'id="email-prompt"' in asked
     assert {"js/core/reauth.js", "js/email-prompt.js", "css/_email_prompt.css"} <= set(
         loaded_files(asked)
     )
     assert 'id="email-prompt"' not in unasked
     assert "js/email-prompt.js" not in loaded_files(unasked)
+
+
+def test_the_watch_page_draws_no_prompt_once_the_session_has_answered(
+    conn, secret_key, mail_set_up
+):
+    set_connection(conn)
+    insert_admin_user(conn, username="robin")
+    app = create_app()
+    app.state.config = SimpleNamespace(secret_key=secret_key)
+    app.state.db = conn
+    token = create_session(conn, "robin")
+    browser = TestClient(app)
+    browser.cookies.set(HOST_SESSION_COOKIE, token)
+    mark_email_prompt_done(conn, hash_token(token))
+
+    page = browser.get("/").text
+
+    assert 'id="email-prompt"' not in page
+    assert not {"js/email-prompt.js", "css/_email_prompt.css"} & set(loaded_files(page))
