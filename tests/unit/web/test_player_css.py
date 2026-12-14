@@ -294,21 +294,22 @@ def test_every_control_fits_the_row_at_the_common_phone_widths_after_the_steps()
             r"padding: 0 (\d+)px", _rule(css, f"{row}.is-tight .player-opt .player-pill")
         ).group(1)
     )
-    tight_bleed = -2 * _px(_rule(css, f"{row}.is-tight"), "margin-inline")
+    assert "margin-inline" not in _rule(css, f"{row}.is-tight")
+    tight_bleed = -2 * _px(_rule(css, f"{row}.is-to-edge"), "margin-inline")
     # Widest words in the pills at 13 px: "Subtitles" and a resolution such as "1080p".
     words = (64, 40)
     gap_at = lambda w: 0 if w < 420 else 2  # noqa: E731  the narrow-phone rule and the 600 px rule
 
     def left(width: int, steps: int) -> int:
-        buttons = 7 - (1 if steps >= 1 else 0) - (2 if steps >= 3 else 0)  # mute, then skips
+        buttons = 7 - (1 if steps >= 1 else 0) - (2 if steps >= 4 else 0)  # mute, then skips
         pad = tight_pad if steps >= 2 else phone_pad
         pills = sum(max(pill_min, t + pad) for t in words)
         gap = 0 if steps >= 2 else gap_at(width)
-        room = width - 24 + (tight_bleed if steps >= 2 else 0)
+        room = width - 24 + (tight_bleed if steps >= 3 else 0)
         return room - buttons * btn - pills - gap * 9
 
     for width in (320, 360, 402, 440):
-        assert left(width, 3) >= 0, width
+        assert left(width, 4) >= 0, width
     # The steps are what make it fit: with none of them the row is too full at 320.
     assert left(320, 0) < 0
 

@@ -17,6 +17,9 @@
   --player-t2: color-mix(in srgb, var(--t1) 90%, transparent);
   --player-top: max(26px, env(safe-area-inset-top));
   --player-foot: max(14px, env(safe-area-inset-bottom));
+  /* Read by player.js, which keeps an open menu clear of a notch. */
+  --player-safe-left: env(safe-area-inset-left, 0px);
+  --player-safe-right: env(safe-area-inset-right, 0px);
   position: fixed;
   inset: 0;
   z-index: var(--z-nav);
@@ -390,7 +393,8 @@
 .player-pill:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .player-back:focus-visible,
 .player-start:focus-visible,
-.player-btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
+.player-btn:focus-visible,
+.player-rate-close:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
 .player-seek:focus-visible { outline: none; }
 .player-seek:focus-visible .player-seek-thumb { outline: 2px solid var(--g-focus); outline-offset: 3px; }
 .player-volume-slider:focus-visible { outline: none; }
@@ -1146,8 +1150,9 @@
 }
 /* What player.js sets, step by step, while the row has no room for every control. */
 .player:not(.is-away) .player-controls.is-snug .player-volume { display: none; }
-.player:not(.is-away) .player-controls.is-tight { gap: 0; margin-inline: -8px; }
+.player:not(.is-away) .player-controls.is-tight { gap: 0; }
 .player:not(.is-away) .player-controls.is-tight .player-opt .player-pill { padding: 0 4px; }
+.player:not(.is-away) .player-controls.is-to-edge { margin-inline: -8px; }
 /* Not a second line, which would run into the pills and cards stacked over the row. */
 .player:not(.is-away) .player-controls.is-crowded .player-btn--skip { display: none; }
 
