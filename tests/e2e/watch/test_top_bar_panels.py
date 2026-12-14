@@ -290,6 +290,7 @@ def test_top_bar_downloads_header_draws_an_edge_only_while_rows_are_under_it(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True])
 def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
     browser: Any, watch_state: WatchApp, reduced: bool
@@ -338,6 +339,7 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
         page.context.close()
 
 
+@pytest.mark.frames
 def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_is_gone_from_where_it_was_dropped(
     browser: Any, watch_state: WatchApp
 ) -> None:
@@ -368,6 +370,7 @@ def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_is_gone_from_whe
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("way", ["close", "dim", "escape"])
 def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_lets_taps_through(
     browser: Any, watch_state: WatchApp, way: str
@@ -395,5 +398,46 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
             "() => !!window.__tapped && !document.querySelector('.dl-pop').contains(window.__tapped)"
         )
         assert _drawn_after_shut(page) == []
+    finally:
+        page.context.close()
+
+
+# Watches the bar's islands frame by frame, from before a phone sheet shuts until 12 frames after:
+# on each frame, the fill each island draws. Read back with _islands_after_shut once it is done.
+_WATCH_ISLANDS = """() => {
+  const fills = () => [
+    getComputedStyle(document.querySelector('.nav-end')).backgroundColor,
+    getComputedStyle(document.querySelector('.nav-glass .brand'), '::before').backgroundColor,
+    getComputedStyle(document.querySelector('.nav-glass .watch-search'), '::before').backgroundColor,
+  ];
+  window.__isles = { frames: [fills()], done: false };
+  let after = 0;
+  const tick = () => {
+    window.__isles.frames.push(fills());
+    if (!document.documentElement.classList.contains('has-nav-sheet')) after += 1;
+    if (after < 12) requestAnimationFrame(tick); else window.__isles.done = true;
+  };
+  requestAnimationFrame(tick);
+}"""
+
+
+@pytest.mark.frames
+@pytest.mark.parametrize("sheet", ["profile", "downloads"])
+def test_top_bar_islands_turn_back_to_glass_on_the_same_frame_with_reduced_motion(
+    browser: Any, watch_state: WatchApp, sheet: str
+) -> None:
+    page = _open(browser, watch_state, "390", reduced=True)
+    try:
+        if sheet == "profile":
+            _open_you(page)
+        else:
+            _open_downloads(page)
+        page.evaluate(_WATCH_ISLANDS)
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => window.__isles.done", timeout=5000)
+        frames = page.evaluate("() => window.__isles.frames")
+        assert [f for f in frames if len(set(f)) > 1] == []
+        # It did go from solid back to glass while watched.
+        assert frames[0] != frames[-1]
     finally:
         page.context.close()

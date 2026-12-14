@@ -6,8 +6,10 @@
   --you-wider: 1100px;
   /* Its right edge is the top bar's, so the pane stands under the profile button it opened from. */
   --you-room: calc(var(--pad) + 12px + env(safe-area-inset-left, 0px));
-  /* The top is thicker, so the bar's lit button behind it does not show through as a smear. */
-  --you-glass: linear-gradient(to bottom, var(--g-thick), transparent 96px), var(--g-regular);
+  /* The top is thicker, so the bar's lit button behind it does not show through as a smear. The
+     veil over the glass makes it near solid: WebKit can leave the blur undrawn here, and the page
+     would read through. */
+  --you-glass: linear-gradient(to bottom, var(--g-thick), transparent 96px), linear-gradient(color-mix(in srgb, var(--g-opaque) 96%, transparent) 0 0), var(--g-regular);
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);

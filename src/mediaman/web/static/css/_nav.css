@@ -979,6 +979,14 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .nav-glass { transition: --isle var(--dur) var(--ease-out); }
   html.has-nav-sheet .nav-glass { --isle: var(--g-solid); animation: isle-calm var(--dur) step-end forwards; }
 }
+/* With motion reduced the fill changes with no step between: each island that eased its own fill
+   would turn a frame after the one it is drawn from, so islands side by side would not match. */
+@media (prefers-reduced-motion: reduce) and (max-width: 699.98px) {
+  .nav-glass,
+  .nav-glass.wbar .watch-search::before,
+  .nav-back,
+  .nav-noscript { transition: none; }
+}
 /* A phone zoomed in: the profile button, the only way to the other pages, keeps its place. The
    logo goes first, then the word beside the way back (still read out), then the meter. */
 @media (max-width: 319.98px) {
