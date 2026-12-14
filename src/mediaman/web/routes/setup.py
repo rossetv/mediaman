@@ -55,7 +55,17 @@ _FIRST_STEPS = ("welcome", "account")
 #: Long enough for the whole setup, so its saves of addresses and keys ask for no password.
 SETUP_REAUTH_SECONDS = 1800
 
-_REFUSAL_STATUS: dict[Refusal, int] = {"taken": 409, "away": 403, "closed": 403, "spent": 403}
+_REFUSAL_STATUS: dict[Refusal, int] = {
+    "taken": 409,
+    "host": 403,
+    "away": 403,
+    "closed": 403,
+    "spent": 403,
+}
+_HOST_MESSAGE = (
+    "Open mediaman by its IP address to set it up, or add the name you use to "
+    "MEDIAMAN_ALLOWED_HOSTS and restart it."
+)
 
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
@@ -92,16 +102,19 @@ def _signed_in_admin(request: Request, conn: sqlite3.Connection) -> str | None:
 
 
 def _refused(why: Refusal) -> Response:
-    return respond_err(why, status=_REFUSAL_STATUS[why])
+    message = _HOST_MESSAGE if why == "host" else None
+    return respond_err(why, status=_REFUSAL_STATUS[why], message=message)
 
 
-def _checked_code(typed: str) -> Response | None:
+def _checked_code(request: Request, typed: str) -> Response | None:
     """None when *typed* is the live code, otherwise the answer that says why not."""
-    result = code.check(typed)
+    result = code.check(typed, get_client_ip(request, quiet=True))
     if result == "ok":
         return None
     if result == "spent":
         return _refused("spent")
+    if result == "slow":
+        return respond_err("too_many_tries", status=429)
     return respond_err("wrong_code", status=400, tries_left=code.tries_left())
 
 
@@ -139,10 +152,13 @@ def setup_state(request: Request) -> Response:
     """What the setup page may offer whoever asks.
 
     ``refused`` says why an account cannot be made from here now (``taken``, ``away``,
-    ``closed``, ``spent``), or is null when it can. ``progress`` is there for an admin only.
+    ``closed``, ``spent``), or is null when it can; opened by a name not allowed, the answer
+    is a 403 ``host`` refusal instead. ``progress`` is there for an admin only.
     """
     conn = get_db()
     why = guard.refusal(conn, request)
+    if why == "host":
+        return _refused(why)
     if why is None:
         code.remind()
     data: dict[str, object] = {
@@ -163,7 +179,7 @@ def setup_code(request: Request, body: _CodeBody) -> Response:
     why = guard.refusal(get_db(), request)
     if why is not None:
         return _refused(why)
-    return _checked_code(body.code) or respond_ok()
+    return _checked_code(request, body.code) or respond_ok()
 
 
 @router.post("/api/setup/account")
@@ -176,7 +192,7 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
     why = guard.refusal(conn, request)
     if why is not None:
         return _refused(why)
-    wrong = _checked_code(body.code)
+    wrong = _checked_code(request, body.code)
     if wrong is not None:
         return wrong
 
@@ -228,7 +244,7 @@ def setup_account(request: Request, body: _AccountBody) -> Response:
     return response
 
 
-def _render(request: Request, step: str, single: bool) -> Response:
+def _render(request: Request, step: str, single: bool, status: int = 200) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
     from_watch = request.query_params.get("back") == "watch"
     return templates.TemplateResponse(
@@ -241,6 +257,7 @@ def _render(request: Request, step: str, single: bool) -> Response:
             # A step on its own goes back to the page that opened it.
             "back": ("/", "Watch") if from_watch else ("/settings/overview", "Overview"),
         },
+        status_code=status,
     )
 
 
@@ -264,6 +281,10 @@ def _setup_step(request: Request, step: str | None) -> Response:
     """
     conn = get_db()
     if not guard.has_users(conn):
+        if not guard.host_allowed(request):
+            # The page holds nothing private; its script asks for the state, hears the
+            # refusal and says how to open mediaman instead.
+            return _render(request, "welcome", False, status=403)
         if step is None or step in _FIRST_STEPS:
             return _render(request, step or "welcome", False)
         return RedirectResponse("/setup", status_code=302)

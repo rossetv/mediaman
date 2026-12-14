@@ -11,6 +11,7 @@ from mediaman.web.auth.password_hash import create_user
 
 
 def _request(peer: str, headers: dict[str, str] | None = None) -> Request:
+    headers = {"host": "10.0.0.2:8282", **(headers or {})}
     return Request(
         {
             "type": "http",
@@ -18,7 +19,7 @@ def _request(peer: str, headers: dict[str, str] | None = None) -> Request:
             "path": "/",
             "query_string": b"",
             "client": (peer, 50000),
-            "headers": [(k.encode(), v.encode()) for k, v in (headers or {}).items()],
+            "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
         }
     )
 
@@ -117,3 +118,42 @@ def test_with_the_code_spent_it_is_refused(conn):
     guard.open_window(8282)
     code.kill()
     assert guard.refusal(conn, _request("10.1.2.3")) == "spent"
+
+
+@pytest.mark.parametrize(
+    "host", ["10.0.0.2:8282", "192.168.1.20", "[::1]:8282", "[fd12::5]", "localhost:8282"]
+)
+def test_an_address_or_localhost_may_set_up(conn, host):
+    guard.open_window(8282)
+    assert guard.refusal(conn, _request("10.1.2.3", {"host": host})) is None
+
+
+@pytest.mark.parametrize("host", ["media.example.com", "media.example.com:8282", "localhost.evil"])
+def test_a_name_that_is_not_allowed_is_refused(conn, monkeypatch, host):
+    monkeypatch.delenv("MEDIAMAN_ALLOWED_HOSTS", raising=False)
+    guard.open_window(8282)
+    assert guard.refusal(conn, _request("10.1.2.3", {"host": host})) == "host"
+
+
+@pytest.mark.parametrize(
+    ("allowed", "host"),
+    [
+        ("media.example.com", "Media.example.com:8282"),
+        ("other.test, *.example.com", "tv.example.com"),
+    ],
+)
+def test_an_allowed_name_may_set_up(conn, monkeypatch, allowed, host):
+    monkeypatch.setenv("MEDIAMAN_ALLOWED_HOSTS", allowed)
+    guard.open_window(8282)
+    assert guard.refusal(conn, _request("10.1.2.3", {"host": host})) is None
+
+
+def test_a_bare_wildcard_allows_no_name(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ALLOWED_HOSTS", "*")
+    guard.open_window(8282)
+    assert guard.refusal(conn, _request("10.1.2.3", {"host": "evil.test"})) == "host"
+
+
+def test_once_anyone_has_an_account_the_host_is_not_checked(conn):
+    create_user(conn, "someone", "x", enforce_policy=False, role="viewer")
+    assert guard.refusal(conn, _request("10.1.2.3", {"host": "evil.test"})) == "taken"

@@ -40,7 +40,7 @@ STATES = (
     "upgrade",
     "fresh",  # no account yet: the first-visit setup, its code printed in the log
     "fresh_closed",  # ... after its 30 minutes have run out
-    "fresh_spent",  # ... after ten wrong codes
+    "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
     "setup_partial",  # amy has Plex and libraries; apps and email are skipped
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
@@ -77,6 +77,16 @@ _TABLES = (
     "user_download_requests",
     "media_items",
     "ai_usage",
+    # What the app learned of each person as the last state was used: left, it is the taste
+    # the AI makes search phrases from, so a state with a provider keyed would ask it.
+    "plex_plays",
+    "played_titles",
+    "user_seen_titles",
+    "user_ratings",
+    "user_searches",
+    "user_ai_phrases",
+    "user_ai_answers",
+    "user_ai_runs",
 )
 
 

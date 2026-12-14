@@ -4,6 +4,7 @@ reduced motion. The screens have their own tests."""
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -427,6 +428,21 @@ def test_smoke_a_search_outside_the_library_finds_a_title_of_two_words(
     _api(watch_app, "/api/watch/discover")
     found = _api(watch_app, "/api/watch/search/tmdb?q=Tallow%20Hill")
     assert "Tallow Hill" in [i["title"] for i in found["items"]]
+
+
+def test_smoke_a_state_forgets_what_the_ai_learned_so_a_provider_keyed_is_not_asked_on_its_own(
+    watch_app: WatchApp,
+) -> None:
+    watch_app.state("ai_anthropic")
+    assert watch_app.post("/api/search/assist/searches", {"q": "tallow hill"}, who="amy")[0] == 200
+    watch_app.state("ai_anthropic")
+    # A search left from before would have phrases made in the background, from the provider.
+    assert _api(watch_app, "/api/search/assist")["recent"] == []
+    conn = sqlite3.connect(watch_app.data / "mediaman.db")
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM user_ai_runs").fetchone()[0] == 0
+    finally:
+        conn.close()
 
 
 def test_smoke_the_home_page_discover_rows_answer_with_titles(watch_app: WatchApp) -> None:

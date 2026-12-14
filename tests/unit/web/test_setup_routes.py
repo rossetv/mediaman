@@ -21,6 +21,8 @@ from mediaman.web.routes import setup as setup_routes
 _PASSWORD = "correct horse battery 1"
 _HOME = ("10.0.0.5", 50000)
 _AWAY = ("203.0.113.9", 50000)
+#: Setup opens at an address, not a name, while nobody has an account.
+_BASE = "http://10.0.0.2:8282"
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +30,8 @@ def _fresh_setup(monkeypatch):
     monkeypatch.setattr(guard, "_opened_at", None)
     monkeypatch.setattr(code, "_code", None)
     monkeypatch.setattr(code, "_wrong", 0)
+    monkeypatch.setattr(code, "_spent_at", None)
+    monkeypatch.delenv("MEDIAMAN_ALLOWED_HOSTS", raising=False)
     monkeypatch.setattr(setup_routes, "BCRYPT_ROUNDS", 4)
 
 
@@ -39,7 +43,7 @@ def app(app_factory, conn):
 
 @pytest.fixture
 def client(app):
-    return TestClient(app, follow_redirects=False, client=_HOME)
+    return TestClient(app, base_url=_BASE, follow_redirects=False, client=_HOME)
 
 
 @pytest.fixture
@@ -51,7 +55,7 @@ def setup_code():
 
 def _signed_in(app, conn, username, role):
     create_user(conn, username, "x", enforce_policy=False, role=role)
-    client = TestClient(app, follow_redirects=False, client=_HOME)
+    client = TestClient(app, base_url=_BASE, follow_redirects=False, client=_HOME)
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, username))
     return client
 
@@ -138,7 +142,7 @@ def test_state_says_an_account_can_be_made_from_home(client, setup_code):
 
 
 def test_state_says_why_not_from_away(app, setup_code):
-    away = TestClient(app, client=_AWAY)
+    away = TestClient(app, base_url=_BASE, client=_AWAY)
     assert away.get("/api/setup/state").json()["refused"] == "away"
 
 
@@ -147,7 +151,7 @@ def test_state_gives_progress_to_an_admin_and_not_to_a_viewer(app, conn):
     viewer = _signed_in(app, conn, "bob", "viewer").get("/api/setup/state").json()
     assert viewer["admin"] is False
     assert "progress" not in viewer
-    admin = TestClient(app, client=_HOME)
+    admin = TestClient(app, base_url=_BASE, client=_HOME)
     admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "amy"))
     data = admin.get("/api/setup/state").json()
     assert data["refused"] == "taken"
@@ -177,15 +181,60 @@ def test_the_right_code_is_accepted_however_it_is_typed(client, setup_code):
     assert client.post("/api/setup/code", json={"code": typed}).status_code == 200
 
 
-def test_ten_wrong_codes_spend_it(client, setup_code):
-    for _ in range(code.MAX_WRONG):
-        client.post("/api/setup/code", json={"code": "NOTTHEONE"})
-    resp = client.post("/api/setup/code", json={"code": setup_code})
+def test_enough_wrong_codes_from_everyone_spend_it(app, setup_code):
+    for n in range(code.MAX_WRONG):
+        address = f"10.0.{n // 250 + 1}.{n % 250 + 1}"
+        other = TestClient(app, base_url=_BASE, client=(address, 50000))
+        other.post("/api/setup/code", json={"code": "NOTTHEONE"})
+    resp = TestClient(app, base_url=_BASE, client=_HOME).post(
+        "/api/setup/code", json={"code": setup_code}
+    )
     assert (resp.status_code, resp.json()["error"]) == (403, "spent")
 
 
+def test_too_many_wrong_codes_from_one_address_are_slowed(client, setup_code):
+    for _ in range(code.MAX_WRONG_PER_ADDRESS):
+        client.post("/api/setup/code", json={"code": "NOTTHEONE"})
+    resp = client.post("/api/setup/code", json={"code": setup_code})
+    assert (resp.status_code, resp.json()["error"]) == (429, "too_many_tries")
+    assert code.is_live()
+
+
+# The address setup is opened at
+
+
+@pytest.mark.parametrize("path", ["/setup", "/setup/account"])
+def test_a_setup_page_opened_by_name_is_refused(app, setup_code, path):
+    resp = TestClient(app, base_url="http://media.example.com", client=_HOME).get(path)
+    assert resp.status_code == 403
+
+
+def test_the_setup_api_opened_by_name_says_how_to_open_it(app, setup_code):
+    named = TestClient(app, base_url="http://media.example.com:8282", client=_HOME)
+    state = named.get("/api/setup/state")
+    assert (state.status_code, state.json()["error"]) == (403, "host")
+    assert "MEDIAMAN_ALLOWED_HOSTS" in state.json()["message"]
+    resp = named.post("/api/setup/code", json={"code": setup_code})
+    assert (resp.status_code, resp.json()["error"]) == (403, "host")
+
+
+def test_a_name_in_the_allowed_hosts_opens_setup(app, setup_code, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ALLOWED_HOSTS", "media.example.com")
+    named = TestClient(app, base_url="http://media.example.com", client=_HOME)
+    assert named.get("/setup").status_code == 200
+    assert named.post("/api/setup/code", json={"code": setup_code}).status_code == 200
+
+
+def test_once_someone_has_an_account_a_name_is_not_refused(app, conn):
+    create_user(conn, "amy", "x", enforce_policy=False)
+    named = TestClient(app, base_url="http://media.example.com", follow_redirects=False)
+    assert named.get("/setup").headers["location"].startswith("/login")
+
+
 def test_the_code_is_not_checked_from_away(app, setup_code):
-    resp = TestClient(app, client=_AWAY).post("/api/setup/code", json={"code": setup_code})
+    resp = TestClient(app, base_url=_BASE, client=_AWAY).post(
+        "/api/setup/code", json={"code": setup_code}
+    )
     assert (resp.status_code, resp.json()["error"]) == (403, "away")
 
 
@@ -233,7 +282,7 @@ def test_the_account_is_refused_through_an_unknown_proxy(client, conn, setup_cod
 
 
 def test_the_account_is_refused_from_away(app, conn, setup_code):
-    resp = _account(TestClient(app, client=_AWAY), setup_code)
+    resp = _account(TestClient(app, base_url=_BASE, client=_AWAY), setup_code)
     assert resp.status_code == 403
     assert _users(conn) == 0
 

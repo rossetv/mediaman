@@ -12,7 +12,8 @@ import pytest
 from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
 
-pytestmark = pytest.mark.e2e
+# Each test starts in the usual state, whatever the one before it left.
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 # This year's date with the longest month name, and a date in a later year.
 _DATES = ("2026-09-28", "2027-09-28")

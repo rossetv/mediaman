@@ -51,7 +51,9 @@ def _fresh_setup(monkeypatch: pytest.MonkeyPatch) -> None:
 def page(app_factory: Any, conn: Any) -> _Page:
     templates = Jinja2Templates(directory=str(_TEMPLATES))
     app = app_factory(setup_routes.router, conn=conn, state_extras={"templates": templates})
-    resp = TestClient(app, follow_redirects=False, client=("10.0.0.5", 50000)).get("/setup")
+    resp = TestClient(
+        app, base_url="http://10.0.0.2:8282", follow_redirects=False, client=("10.0.0.5", 50000)
+    ).get("/setup")
     assert resp.status_code == 200
     parsed = _Page()
     parsed.feed(resp.text)
