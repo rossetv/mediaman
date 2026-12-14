@@ -155,6 +155,24 @@ const SCENARIOS = {
     await t.step(2000);
     return { said, asks: asks(t), then: t.says() };
   },
+  // The stream ends of itself at `at`, of a film 2880 s long.
+  async endsAt(at) {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => ready({ play: t.now });
+    t.answers.ask = { ok: true };
+    t.now = film({ start_s: Number(at) - 5 });
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(5000);
+    t.video.time = Number(at);
+    t.video.paused = t.video.ended = true;
+    t.video.fire('ended');
+    await t.step(8000);
+    const states = t.paths('poll').map((c) => c.body.report).filter(Boolean).map((r) => r.state);
+    return { states, loads: t.video.calls.filter((c) => c === 'play').length };
+  },
   // Right held down for three seconds with the controls away, its repeats as a remote sends them.
   async heldStep() {
     const t = tv({ kept: 'old' });
