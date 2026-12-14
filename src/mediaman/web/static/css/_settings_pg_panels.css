@@ -429,7 +429,9 @@
   flex: none; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3);
 }
 .setg-pg .recipient-item:has(input:disabled) label { color: var(--t3); cursor: default; }
-.setg-pg .recipient-item:has(input:disabled):hover { background: transparent; }
+@media (hover: hover) {
+  .setg-pg .recipient-item:has(input:disabled):hover { background: transparent; }
+}
 .setg-pg .recipient-item:active { background: var(--s4); }
 .setg-pg .recipient-item:has(input:checked) { background: color-mix(in srgb, var(--accent-cta) 8%, transparent); }
 @media (hover: hover) {
