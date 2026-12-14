@@ -536,3 +536,37 @@ def test_a_host_name_that_does_not_resolve_is_told_apart_from_a_refused_address(
     with pytest.raises(MailTransportError) as caught:
         client.check_reachable()
     assert str(caught.value) == "host not found"
+
+
+def test_a_name_refused_by_policy_is_never_looked_up_again_to_say_not_found(monkeypatch):
+    def nothing(*a, **k):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", nothing)
+    client = SmtpClient("metadata.google.internal", 587, "starttls", "", "", "m@example.com")
+    with pytest.raises(MailTransportError) as caught:
+        client.check_reachable()
+    assert str(caught.value) == "refused by SSRF guard"
+
+
+def test_a_name_that_resolves_to_a_private_range_is_refused_not_missing(monkeypatch):
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("169.254.169.254", 25))],
+    )
+    client = SmtpClient(HOST_NAME, 587, "starttls", "", "", "m@example.com")
+    with pytest.raises(MailTransportError) as caught:
+        client.check_reachable()
+    assert str(caught.value) == "refused by SSRF guard"
+
+
+def test_a_temporary_dns_failure_is_not_reported_as_a_missing_name(monkeypatch):
+    def again(*a, **k):
+        raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    monkeypatch.setattr(socket, "getaddrinfo", again)
+    client = SmtpClient(HOST_NAME, 587, "starttls", "", "", "m@example.com")
+    with pytest.raises(MailTransportError) as caught:
+        client.check_reachable()
+    assert str(caught.value) == "host lookup failed"

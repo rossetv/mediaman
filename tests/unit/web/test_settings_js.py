@@ -1338,6 +1338,13 @@ def test_a_refused_field_of_a_hidden_mail_provider_brings_that_provider_up() -> 
     assert out["focus"] == "smtp_host"
 
 
+def test_bringing_up_a_refused_mail_provider_lets_go_of_what_was_typed_for_the_one_left() -> None:
+    out = _run("mailRefusedLeavesTyping")
+    assert out["chosen"] == "smtp"
+    assert out["domain"] == "mg.example.com"
+    assert out["invalid"] == "true"
+
+
 def test_a_refused_field_is_given_the_servers_reason() -> None:
     out = _run("fieldReasons")
     assert out["smtp_port"] == "SMTP port must be a number from 1 to 65535."

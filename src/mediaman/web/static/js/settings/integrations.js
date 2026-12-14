@@ -616,13 +616,14 @@
       if (sb) sb.markDirty();
     },
 
-    /* A field a save was refused for sits in a provider not shown: that provider is brought up. */
+    /* A field a save was refused for sits in a provider not shown: that provider is chosen, as if by
+       the person, so what was typed for the one left is let go. */
     showField: function (field) {
       var set = field && field.closest && field.closest('.mail-set');
       var select = document.getElementById('mail_provider');
       if (!set || !select || !set.hidden) return;
       select.value = set.getAttribute('data-shown-for');
-      MM.settings.integrations.showMailProvider();
+      MM.settings.integrations.changeMailProvider();
     },
 
     init: function () {

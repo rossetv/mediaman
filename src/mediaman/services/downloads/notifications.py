@@ -300,18 +300,19 @@ def _build_mailer(
 # Amazon SES gives no answer that is surely about the recipient alone, so its are all retried.
 _MAILGUN_BAD_RECIPIENT = "'to' parameter is not a valid address"
 
-# An SMTP server's enhanced status code: 5.1.x is a bad address; 5.7.x is policy, which a
-# later try may get past.
+# An SMTP server's enhanced status code. Only 5.1.x (bad mailbox, address or domain) says the
+# address itself is the trouble; a bare 550, a full mailbox (5.2.x), a block or a policy
+# refusal (5.7.x) may pass on a later try.
 _ENHANCED_CODE = re.compile(r"\b5\.(\d)\.\d+\b")
 
 
 def _smtp_refuses_address(code: int, reply: bytes | str) -> bool:
-    """True for a 5xx that is not a policy refusal (5.7.x): the address will not be taken."""
+    """True for a 5xx reply that carries an explicit 5.1.x code: the address will not be taken."""
     if not 500 <= code <= 599:
         return False
     text = reply.decode("utf-8", "replace") if isinstance(reply, bytes) else reply
     found = _ENHANCED_CODE.search(text)
-    return found is None or found.group(1) != "7"
+    return found is not None and found.group(1) == "1"
 
 
 def _refused_for_good(exc: BaseException, email: str) -> bool:

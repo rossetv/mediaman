@@ -211,6 +211,15 @@ class TestStillLooking:
             (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.7.1 relay denied")}), False),
             (smtplib.SMTPRecipientsRefused({"a@example.com": (451, b"4.2.0 try later")}), False),
             (smtplib.SMTPSenderRefused(550, b"5.1.8 bad sender", "m@example.com"), False),
+            (
+                smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"relay not permitted")}),
+                False,
+            ),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (552, b"5.2.2 mailbox full")}), False),
+            (
+                smtplib.SMTPRecipientsRefused({"a@example.com": (554, b"Client host blocked")}),
+                False,
+            ),
         ],
     )
     def test_an_smtp_server_refusing_the_address_for_good_is_given_up(

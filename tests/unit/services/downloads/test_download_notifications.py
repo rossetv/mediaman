@@ -329,6 +329,16 @@ class TestSonarrSeriesMatching:
             (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.1.1 no such user")}), True),
             (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.7.1 relay denied")}), False),
             (smtplib.SMTPRecipientsRefused({"a@example.com": (451, b"4.2.0 try later")}), False),
+            (
+                smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"relay not permitted")}),
+                False,
+            ),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (552, b"5.2.2 mailbox full")}), False),
+            (
+                smtplib.SMTPRecipientsRefused({"a@example.com": (554, b"Client host blocked")}),
+                False,
+            ),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.4.1 no route")}), False),
         ],
     )
     def test_an_smtp_server_refusing_the_address_for_good_is_given_up_not_tried_for_months(
@@ -363,6 +373,40 @@ class TestSonarrSeriesMatching:
 
         notified = conn.execute("SELECT notified FROM download_notifications").fetchone()[0]
         assert (notified == 1) is given_up
+
+    def test_the_log_of_an_smtp_give_up_masks_the_address(self, tmp_path, monkeypatch, caplog):
+        from unittest.mock import MagicMock
+
+        from mediaman.services.downloads.notifications import check_download_notifications
+        from mediaman.services.mail import mailgun as mailgun_module
+        from mediaman.services.mail.sending import MailTransportError
+
+        conn, _ = self._setup(tmp_path, monkeypatch)
+        insert_download_notification(
+            conn,
+            email="a@example.com",
+            title="Example Show",
+            media_type="tv",
+            tvdb_id=1000,
+            service="sonarr",
+        )
+        error = MailTransportError("x")
+        error.__cause__ = smtplib.SMTPRecipientsRefused(
+            {"a@example.com": (550, b"5.1.1 a@example.com no such user")}
+        )
+        mailgun_module.MailgunClient().send.side_effect = error
+        sonarr = MagicMock()
+        sonarr.get_series.return_value = [
+            {"tvdbId": 1000, "title": "Example Show", "seasons": [self._season(1, 9, 9)]}
+        ]
+        monkeypatch.setattr("mediaman.services.arr.build.build_sonarr_from_db", lambda *a: sonarr)
+        monkeypatch.setattr("mediaman.services.arr.build.build_radarr_from_db", lambda *a: None)
+
+        with caplog.at_level("INFO", logger="mediaman.services.downloads.notifications"):
+            check_download_notifications(conn, secret_key="x" * 64)
+
+        assert "giving it up" in caplog.text
+        assert "a@example.com" not in caplog.text
 
     def test_an_email_that_went_out_is_not_sent_again_when_writing_so_failed(
         self, tmp_path, monkeypatch

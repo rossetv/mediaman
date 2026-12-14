@@ -3510,6 +3510,20 @@ const scenarios = {
     };
   },
 
+  // Bringing up the refused provider lets go of what was typed for the one left, as choosing it would.
+  async mailRefusedLeavesTyping() {
+    const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com' });
+    m.fail = [{ loc: ['body', 'smtp_host'], msg: 'Value error, SMTP host must be a host name or an IP address' }];
+    m.type('mailgun_domain', 'typed.example.com');
+    m.type('smtp_host', 'not a host!');
+    await m.save();
+    return {
+      chosen: m.value('mail_provider'),
+      domain: m.value('mailgun_domain'),
+      invalid: m.el('smtp_host').getAttribute('aria-invalid'),
+    };
+  },
+
   // What the server says is wrong with a field is said, in the field's own words.
   async fieldReasons() {
     const h = build();
