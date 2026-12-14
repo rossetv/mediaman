@@ -126,6 +126,8 @@ def test_arrows_step_at_once_with_the_controls_away_and_a_few_times_a_second_hel
     assert 3 <= out["held"]["steps"] <= 6 and out["held"]["focus"] == out["focus"]
     # Held, every step is ten seconds: the arrows never speed up as the skip buttons do.
     assert out["held"]["sizes"] == [10]
+    # Its repeats seek nothing while held; let go, the film goes where the run ended, once.
+    assert out["held"]["seeks"] == 0 and out["held"]["went"] == out["held"]["run"]
     # Let go, the arrows move along the controls again, and seek nothing.
     assert out["shown"]["seeks"] == 0 and out["shown"]["focus"] != out["focus"]
 

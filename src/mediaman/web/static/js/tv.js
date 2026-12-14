@@ -57,7 +57,10 @@
   // A wait shown this long darkens the film and takes its middle. Until then the pill alone says
   // so: a dropped Wi-Fi or a stream filling again is over long before, and is not worth more.
   var WAIT_LONG_MS = 60000;
+  var START_SLOW_MS = 15000; // a film still starting after this offers Stop
+  var START_GIVE_UP_MS = 120000; // and is given up on after this
   var QUIET_MS = 30000;      // with no key for this long, the page may load itself anew
+  var SHORT_END_S = 60;      // an end this far short of the film's length is a broken stream, not the end
 
   var body = document.body;
   var stage = document.getElementById('s');
@@ -613,6 +616,7 @@
     var at = lost && was && loaded === was.play_id ? position() : lastPlace({ play_id: lost && lost.id, start_s: null });
     var paused = was ? !wanted : lost && lost.paused;
     if (lost && was && loaded === was.play_id) still();
+    if (got.play && (mode === 'resuming' || (boot && boot !== got.boot))) pickUpKey = got.play.rating_key;
     playing(got.play);
     if (lost) resume(lost, at, paused, got.boot, Boolean(was));
     else if (was && !got.play && boot !== got.boot) restarted(was);
@@ -680,6 +684,7 @@
   var resumingFrom = false;  // whether mediaman restarted, rather than the network dropped out
   var askAgain = null;       // the pick-up mediaman did not answer, asked again as it next answers
   var pickingUp = false;     // the film that was lost goes on over its own last picture, until it plays
+  var pickUpKey = null;      // the title picked up, whose start is never given up on, until it plays
 
   var storedAt = 0;
 
@@ -755,6 +760,7 @@
   var asked = null;          // the play a key or the countdown has asked to go on from
   var askNote = '';
   var stopping = '';         // words over a film that was stopped, until the server ends it
+  var stopSent = false;      // a stop asked for, neither refused nor unanswered
   var endsAt = 0;            // of the countdown
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
@@ -775,6 +781,7 @@
     var was = play;
     play = next;
     if (!next) {
+      pickUpKey = null;
       cutAt = cutSeen = cutTries = 0;
       clearTimeout(againTimer);
       againTimer = null;
@@ -874,6 +881,7 @@
     asked = stop || what === 'cancel' ? null : id;
     if (what !== 'auto') askNote = '';
     if (stop) {
+      stopSent = true;
       stopping = 'Stopping';
       if (loaded) hold();
     }
@@ -891,6 +899,7 @@
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
       if (what === 'auto') autoAt = now() + 5000;
+      if (stop && status !== 200) stopSent = false;
       if (same && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
         if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
@@ -1316,8 +1325,10 @@
     heldOut = false;
     landed();
     loaded = null;
-    ready = there = blocked = stalled = broken = reloadDue = false;
+    ready = there = blocked = stalled = broken = reloadDue = mending = false;
     overAt = null;
+    aim = null;
+    clearTimeout(aimTimer);
     if (hls) { hls.destroy(); hls = null; }
     if (video.getAttribute('src')) {
       try { video.pause(); } catch (e) { /* Nothing played. */ }
@@ -1331,6 +1342,7 @@
     loaded = play.play_id;
     place = from || 0;
     puts = 0;
+    mends = 0;
     begunThere = false;
     movedAt = loadedAt = now();
     countedAtLoad = counted;
@@ -1355,7 +1367,8 @@
       fetchHls();
       return;
     }
-    var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30 });
+    // What has played is let go of: a TV has little memory, and a step back stays within this.
+    var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30, backBufferLength: 30 });
     h.on(window.Hls.Events.ERROR, function (event, data) {
       if (h !== hls || !data.fatal) return;
       var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
@@ -1478,6 +1491,8 @@
   var TIP_HALF = 100;        // half the bubble's width, where the browser cannot say
   var tipping = false, tipTimer = null, run = 0, tipHalf = TIP_HALF;
   function seekAsked(to, stepped) {
+    clearTimeout(aimTimer);
+    aim = null;
     var from = position() || 0;
     var list = (play && play.markers) || [], last = null, past = false;
     for (var i = 0; i < list.length; i++) {
@@ -1497,7 +1512,11 @@
       upCard = { play: play.play_id, until: 0, sought: last };
     }
     if (stepped) strides.sum -= to - place;
-    run = Math.round(stepped ? strides.sum : (past ? to : place) - from);
+    tip(Math.round(stepped ? strides.sum : (past ? to : place) - from));
+  }
+  /* The bubble over the bar, saying where the film goes and how far: `by`, in seconds. */
+  function tip(by) {
+    run = by;
     tipping = true;
     clearTimeout(tipTimer);
     tipTimer = setTimeout(function () { tipping = false; hush(); }, TIP_MS);
@@ -1568,6 +1587,8 @@
     heldOut = false;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
+    // Mended in place, it is not a break: the stream is still loaded anew before it is given up on.
+    if (decoded && hls && mends < 2) { mend(from); return; }
     netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
     // Plex's, once a poll sent since then is answered: with mediaman out of reach, it is not.
@@ -1607,6 +1628,19 @@
     }
     reloadSoon(from);
   }
+  /* A picture hls.js could not decode is mended where it stands, as hls.js advises: its decoder
+     started anew, then again with its audio codec swapped. Attached anew, the video is paused. */
+  var mends = 0, mending = false;
+  function mend(from) {
+    mends += 1;
+    place = from;
+    there = false;
+    puts = 0;
+    mending = true;
+    hls.config.startPosition = from;
+    if (mends > 1) hls.swapAudioCodec();
+    hls.recoverMediaError();
+  }
   function reloadSoon(from) {
     place = from;
     there = false;
@@ -1624,6 +1658,7 @@
     begunThere = true;
   }
   function begun() {
+    pickUpKey = null;
     begunOf = play && play.play_id;
     begunKey = play && play.rating_key;
     // It plays again: no start again is waited for.
@@ -1683,6 +1718,7 @@
     puts = 0;
     atPlace();
     readyPaused();
+    if (mending) { mending = false; if (wanted) go(); }
   });
   video.addEventListener('canplay', atPlace);
   video.addEventListener('seeked', atPlace);
@@ -1692,7 +1728,7 @@
   });
   video.addEventListener('pause', function () {
     // A browser pauses a stream that failed: nobody paused the film.
-    if (!loaded || !ready || video.ended || video.error || reloadDue || broken || overAt !== null) return;
+    if (!loaded || !ready || video.ended || video.error || reloadDue || broken || mending || overAt !== null) return;
     wanted = false;
     if (there) keepPlace(video.currentTime);
     show();
@@ -1706,7 +1742,10 @@
     tell();
   });
   video.addEventListener('ended', function () {
-    if (loaded && ready) finish();
+    if (!loaded || !ready) return;
+    // A segment that would not play can end the stream early: far from the film's end, that is a break.
+    if (play.duration_s && position() < play.duration_s - SHORT_END_S) broke(false);
+    else finish();
   });
   video.addEventListener('error', function () {
     if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());
@@ -1731,6 +1770,9 @@
       show();
     }
     if (heldOut && loaded && (stalled || !ahead())) broke(false);
+    if (startAt && play && loaded === play.play_id && !ready && !broken && !cutAt && overAt === null && asked !== play.play_id &&
+      at - startAt > START_GIVE_UP_MS) startGivenUp();
+    if (shown === 'load' && !buttons.length && startAt && at - startAt >= START_SLOW_MS) show();
     if (loaded && overAt === null && !broken && !reloadDue) {
       var time = video.currentTime;
       // As a film plays on, which a seek's jump is not; a browser may not say that it plays.
@@ -1777,7 +1819,7 @@
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
       // A minute played since the stream was last loaded anew forgives the breaks before it.
-      if (counted - countedAtLoad > 60) { breaks = 0; starvedAgain = false; }
+      if (counted - countedAtLoad > 60) { breaks = mends = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
@@ -2006,7 +2048,7 @@
   function bar() {
     var fill = document.getElementById('pr');
     if (!fill || !play) return;
-    var total = play.duration_s || video.duration || 0, at = position() || 0;
+    var total = play.duration_s || video.duration || 0, at = (aim !== null ? aim : position()) || 0;
     var f = total ? Math.max(0, Math.min(1, at / total)) : 0, x = BAR_W * f;
     move(fill, 'scaleX(' + f.toFixed(4) + ')');
     move(document.getElementById('bf'), 'scaleX(' + (total ? Math.min(1, loadedTo() / total) : 0).toFixed(4) + ')');
@@ -2366,7 +2408,9 @@
   function dress() {
     var picture = document.getElementById('pic');
     if (picture) {
-      var url = 'url("' + encodeURI(play.art_url) + '")';
+      var wide = window.TV && window.TV.api && window.TV.api.width ? window.TV.api.width() : 0;
+      var art = play.art_url + (wide > 0 ? (play.art_url.indexOf('?') < 0 ? '?w=' : '&w=') + wide : '');
+      var url = 'url("' + encodeURI(art) + '")';
       if (dressed !== url) picture.style.backgroundImage = dressed = url;
     }
     if (shown !== 'play' && shown !== 'pause') return;
@@ -2518,7 +2562,9 @@
       return page(middle('This TV&rsquo;s browser can&rsquo;t play films', 'It is missing what mediaman needs.<br>Ask an admin to add this TV by its address.', [['Try anyway', 'a']]));
     },
     load: function () {
-      return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who" id="wh"></div>' : '') + '</div>' + offer([]);
+      var slow = startAt && now() - startAt >= START_SLOW_MS;
+      return art(true) + '<div class="mid start">' + SPIN + titles() + (starter() ? '<div class="sm who" id="wh"></div>' : '') + '</div>' +
+        (slow ? '<div class="slow"><div class="t2">Taking longer than usual</div>' + offer([['Stop', 's']]) + '</div>' : offer([]));
     },
     soon: function () { return art(true) + '<div class="mid start">' + SPIN + '<div class="l">Starting</div></div>' + offer([]); },
     play: function () { return overlay(false); },
@@ -2603,8 +2649,31 @@
     if (idleHeld) { idleHeld = false; show(); }
   }, false);
 
+  /* A film's start, timed from the page that says so: through a wait or a start again, till it plays. */
+  var startKey = null, startAt = 0;
+  function timeStart(name) {
+    if (name === 'load') {
+      if (startKey !== play.rating_key) { startKey = play.rating_key; startAt = now(); }
+    } else if (name !== 'buf' && name !== 'soon') {
+      startKey = null;
+      startAt = 0;
+    }
+  }
+  /* A start that never plays: an original is tried converted, else it is said not to have started. */
+  function startGivenUp() {
+    startAt = now();
+    if (copyFailed(true)) return;
+    // Playback goes on after a restart, however long Plex takes: its start is asked for again.
+    if (play.rating_key === pickUpKey) { ask('again', true); return; }
+    broken = true;
+    if (!breaks || netBroke) cutOffOf = play.play_id;
+    tell();
+    show();
+  }
+
   function show() {
     var name = which(), from = shown;
+    timeStart(name);
     if (name === 'idle' && !parsed && app()) { idleHeld = true; return; }
     if (panel && !panelStays(name)) toPanel(function (p) { p.close(); });
     var heldAction = buttons[focus] && buttons[focus][1];
@@ -2957,7 +3026,7 @@
     // With the film moving again under the long wait's page, its Stop shows the film rather than stop it.
     else if (what === 'x') { if (cutAt && ready && !stalled) { holdOver = true; show(); } else if (mayLetGo()) letItGo(); }
     else if (what === 'p') { if (wanted) hold(); else go(); tell(); }
-    else if (what === 'b' || what === 'f') seekAsked(position() + (what === 'b' ? -1 : 1) * stride(what, flat), true);
+    else if (what === 'b' || what === 'f') step(what, flat);
     else if (what === 't') openTracks();
     else if (what === 'g') { if (copyOffered()) copyPress(); }
     show();
@@ -2969,6 +3038,25 @@
   var strides = { what: '', n: 0, at: -Infinity, sum: 0 };
   var ARROW_STEP_MS = 250;
   var arrowedAt = -Infinity; // of the last step an arrow took
+  /* A run's first step seeks at once. The steps after it move only the place shown, and the run
+     seeks there once, AIM_MS after its last step: a key held down fetches the film once, not at each repeat. */
+  var AIM_MS = 500;
+  var aim = null, aimTimer = null;   // the place a run of steps goes to, till it seeks there
+  function step(what, flat) {
+    var by = (what === 'b' ? -1 : 1) * stride(what, flat);
+    if (strides.n === 1 && aim === null) { seekAsked(position() + by, true); return; }
+    var from = aim !== null ? aim : position();
+    var end = video.duration || (play && play.duration_s) || 0;
+    var to = Math.max(0, end ? Math.min(from + by, end - 1) : from + by);
+    strides.sum -= from + by - to;
+    aim = to;
+    clearTimeout(aimTimer);
+    aimTimer = setTimeout(function () {
+      var at = aim;
+      if (at !== null) seekAsked(at, true);
+    }, AIM_MS);
+    tip(Math.round(strides.sum));
+  }
   function stride(what, flat) {
     var at = now(), n = strides.what === what && at - strides.at < STRIDE_MS ? strides.n + 1 : 1;
     var step = flat ? 10 : n >= 8 ? 60 : n >= 4 ? 30 : 10;
@@ -2993,6 +3081,7 @@
   }
 
   function back() {
+    if (play && stopping && !stopSent && /^(play|pause|load|soon)$/.test(shown)) { if (app()) backToApp(false); else ask('stop'); return true; }
     if (shown === 'play' && keepMark()) return true;
     if (shown === 'play' && !hidden) { hidden = true; hush(); return true; }
     if ((shown === 'play' || shown === 'pause') && app()) { if (!stopping) backToApp(false); return true; }
@@ -3003,7 +3092,8 @@
     if (shown === 'credits') { act('w'); return true; }
     if (shown === 'err' || shown === 'ended') { act('s'); return true; }
     if (shown === 'buf' && mayLetGo()) { act('x'); return true; }
-    return shown === 'pause' || shown === 'buf' || shown === 'load' || shown === 'soon' || shown === 'still';
+    if (shown === 'load' || shown === 'soon') { if (!stopping) { if (app()) backToApp(false); else ask('stop'); } return true; }
+    return shown === 'pause' || shown === 'buf' || shown === 'still';
   }
 
   var MEDIA = { 415: 'play', 19: 'pause', 10252: 'both', 179: 'both', 413: 'stop', 178: 'stop', 412: 'b', 417: 'f',
@@ -3021,6 +3111,7 @@
 
   function media(key) {
     if ((shown === 'next' || shown === 'still') && (key === 'play' || key === 'both')) { act('k'); return; }
+    if (play && key === 'stop' && (shown === 'load' || shown === 'soon')) { act('s'); return; }
     if (!play || !loaded || !ready || (shown !== 'play' && shown !== 'pause' && shown !== 'buf' && shown !== 'credits')) return;
     if (key === 'stop') act('s');
     else if (key === 'b' || key === 'f') act(key);

@@ -81,6 +81,7 @@ from mediaman.web.routes.avatars import photo_answer
 from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
 from mediaman.web.routes.poster import _serve_art
+from mediaman.web.routes.poster.fetch import ART_WIDTH, ART_WIDTHS, snap_width
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
@@ -1096,15 +1097,18 @@ def device_unpair(request: Request, x_tv_token: _Token = "") -> Response:
 
 
 @router.get("/api/tv/device/art/{play_id}")
-def device_art(request: Request, play_id: str) -> Response:
+def device_art(request: Request, play_id: str, w: str | None = None) -> Response:
     """The picture of what plays, under a name only its TV and its person were told: an episode's
-    own, and a film's wide backdrop, which fills the screen as its poster cannot."""
+    own, and a film's wide backdrop, which fills the screen as its poster cannot; the backdrop at
+    the narrowest width that covers *w*."""
     playing = get_players().art(play_id)
     if playing is None:
         return _refused(request)
     user, rating_key, episode = playing
     if not episode:
-        art = _serve_art(request.app.state.config, rating_key, "private")
+        art = _serve_art(
+            request.app.state.config, rating_key, "private", snap_width(w, ART_WIDTHS, ART_WIDTH)
+        )
         if art is not None:
             return art
     return api_watch_thumb(request, rating_key, user)
@@ -2668,12 +2672,14 @@ _MISSING_IMG_CACHE = "public, max-age=300"
 _MISSING_PLEX_IMG_CACHE = "public, max-age=30"
 
 
-def _plex_art(request: Request, rating_key: str) -> Response:
-    """The wide backdrop Plex holds for a title of the scanned libraries; a plain 404 else."""
+def _plex_art(request: Request, rating_key: str, w: str | None) -> Response:
+    """The wide backdrop Plex holds for a title of the scanned libraries, at the narrowest width
+    that covers *w*; a plain 404 else."""
     conn = get_db()
     if not is_poster_key_allowed(conn, scanned_library_ids(conn), rating_key):
         return Response(status_code=404)
-    art = _serve_art(request.app.state.config, rating_key, "private")
+    width = snap_width(w, ART_WIDTHS, ART_WIDTH)
+    art = _serve_art(request.app.state.config, rating_key, "private", width)
     return art if art is not None else Response(status_code=404)
 
 
@@ -2681,8 +2687,8 @@ def _plex_art(request: Request, rating_key: str) -> Response:
 async def device_img(
     request: Request, tv_id: _TvId, kind: str, ref: str, k: str = "", w: str | None = None
 ) -> Response:
-    """A poster, backdrop or face, for the one TV its address was made for; a Plex poster or
-    still at the width *w* covers, which the address carries outside its key."""
+    """A poster, backdrop or face, for the one TV its address was made for; a Plex poster, still
+    or backdrop at the width *w* covers, which the address carries outside its key."""
     secret = request.app.state.config.secret_key
     held = await run_in_threadpool(_img_tv, tv_id, kind, ref, k, secret)
     if held is None:
@@ -2695,7 +2701,7 @@ async def device_img(
         # leading space keeps the key apart from every username, which is stripped.
         answer = await run_in_threadpool(api_watch_thumb, request, ref, f" tv:{held.id}", w)
     elif kind == "plex-art":
-        answer = await run_in_threadpool(_plex_art, request, ref)
+        answer = await run_in_threadpool(_plex_art, request, ref, w)
     else:
         answer = await tmdb_image_response(kind.removeprefix("tmdb-"), ref, lambda: True)
     if answer.status_code == 200:
