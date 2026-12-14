@@ -473,7 +473,7 @@ def test_rows_a_late_told_scroll_left_in_reach_are_drawn_back_and_stay_where_the
     )
     page.wait_for_timeout(300)
     now = page.evaluate(
-        f"() => document.querySelector(\"{_row(int(at))}\")?.getBoundingClientRect().top ?? null"
+        f'() => document.querySelector("{_row(int(at))}")?.getBoundingClientRect().top ?? null'
     )
     page.context.close()
     # Drawn afresh from the rows' height on average, it stood several px off.
