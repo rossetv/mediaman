@@ -1,0 +1,374 @@
+"""The SMTP client against a small SMTP server on this machine, over STARTTLS and TLS."""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import email
+import ipaddress
+import smtplib
+import socket
+import ssl
+import threading
+from email import policy
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from mediaman.services.mail import smtp
+from mediaman.services.mail.sending import MailTransportError
+from mediaman.services.mail.smtp import SmtpClient
+
+HOST_NAME = "mail.example.test"
+
+
+@pytest.fixture(scope="module")
+def tls_files(tmp_path_factory):
+    """A self-signed certificate for 127.0.0.1 and mail.example.test, and its key."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mediaman test mail")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.DNSName(HOST_NAME), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_cert_sign=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    folder = tmp_path_factory.mktemp("tls")
+    cert_path, key_path = folder / "cert.pem", folder / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+@pytest.fixture(autouse=True)
+def local_dns(monkeypatch):
+    """An IP address resolves to itself and a name under example.test to this machine."""
+    looked_up: list[str] = []
+
+    def resolve(host, port, *args, **kwargs):
+        looked_up.append(host)
+        address = "127.0.0.1" if host.endswith(".example.test") else host
+        ipaddress.ip_address(address)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, port or 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    return looked_up
+
+
+@pytest.fixture
+def trust_test_cert(monkeypatch, tls_files):
+    cert_path, _ = tls_files
+    monkeypatch.setattr(smtp, "_tls_context", lambda: ssl.create_default_context(cafile=cert_path))
+
+
+class FakeSmtpServer:
+    """Speaks just enough SMTP for one client at a time, and keeps what it was told."""
+
+    def __init__(self, tls_files, *, implicit_tls=False, starttls=True, refuse_rcpt=False):
+        cert_path, key_path = tls_files
+        self.context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        self.context.load_cert_chain(cert_path, key_path)
+        self.implicit_tls = implicit_tls
+        self.starttls = starttls
+        self.refuse_rcpt = refuse_rcpt
+        self.commands: list[str] = []
+        self.mails: list[tuple[str, list[str], bytes]] = []
+        self.logins: list[tuple[str, str]] = []
+        self.secure_at: int | None = None
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen()
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                return
+            opened = [conn]
+            try:
+                self._handle(conn, opened)
+            except (OSError, ssl.SSLError):
+                pass
+            finally:
+                for sock in reversed(opened):
+                    sock.close()
+
+    def _handle(self, conn: socket.socket, opened: list[socket.socket]) -> None:
+        secure = False
+        if self.implicit_tls:
+            conn = self.context.wrap_socket(conn, server_side=True)
+            opened.append(conn)
+            secure = True
+            self.secure_at = 0
+        reader = conn.makefile("rb")
+
+        def say(line: str) -> None:
+            conn.sendall(line.encode() + b"\r\n")
+
+        say("220 fake ESMTP")
+        mail_from, rcpts = "", []
+        while True:
+            raw = reader.readline()
+            if not raw:
+                return
+            line = raw.decode().rstrip("\r\n")
+            verb = line.split(" ", 1)[0].upper()
+            self.commands.append(verb)
+            if verb in ("EHLO", "HELO"):
+                lines = ["fake"]
+                if self.starttls and not secure:
+                    lines.append("STARTTLS")
+                if secure:
+                    lines.append("AUTH PLAIN")
+                lines.append("SIZE 1000000")
+                for i, text in enumerate(lines):
+                    say(("250 " if i == len(lines) - 1 else "250-") + text)
+            elif verb == "STARTTLS":
+                say("220 go ahead")
+                conn = self.context.wrap_socket(conn, server_side=True)
+                opened.append(conn)
+                reader = conn.makefile("rb")
+                secure = True
+                self.secure_at = len(self.commands)
+            elif verb == "AUTH":
+                _, user, password = base64.b64decode(line.split()[2]).decode().split("\0")
+                self.logins.append((user, password))
+                say("235 ok" if password == "right" else "535 no")
+            elif verb == "MAIL":
+                mail_from = line.split(":", 1)[1].strip().split()[0].strip("<>")
+                say("250 ok")
+            elif verb == "RCPT":
+                rcpts.append(line.split(":", 1)[1].strip().strip("<>"))
+                say("550 no such user" if self.refuse_rcpt else "250 ok")
+            elif verb == "DATA":
+                say("354 go")
+                data = b""
+                while not data.endswith(b"\r\n.\r\n"):
+                    data += reader.readline()
+                self.mails.append((mail_from, rcpts, data[:-5]))
+                say("250 queued")
+            elif verb in ("NOOP", "RSET"):
+                say("250 ok")
+            elif verb == "QUIT":
+                say("221 bye")
+                return
+            else:
+                say("502 no")
+
+    def close(self) -> None:
+        self.listener.close()
+
+
+@pytest.fixture
+def server_for(tls_files):
+    made: list[FakeSmtpServer] = []
+
+    def make(**kwargs) -> FakeSmtpServer:
+        made.append(FakeSmtpServer(tls_files, **kwargs))
+        return made[-1]
+
+    yield make
+    for server in made:
+        server.close()
+
+
+def _client(server, *, security="starttls", username="mediaman", password="right", host=None):
+    return SmtpClient(
+        host or "127.0.0.1",
+        server.port,
+        security,
+        username,
+        password,
+        "Mediaman <mediaman@example.com>",
+    )
+
+
+@pytest.mark.usefixtures("trust_test_cert")
+class TestSending:
+    def test_starttls_then_login_then_the_message(self, server_for):
+        server = server_for()
+        unsub = "https://m.example/unsubscribe?token=abc"
+        _client(server).send(
+            to="user@example.com",
+            subject="Amélie — 3 new",
+            html='<p>Hello <a href="https://m.example/keep">Keep</a></p>',
+            unsubscribe_url=unsub,
+        )
+        assert server.secure_at is not None
+        assert server.commands.index("AUTH") > server.secure_at
+        assert server.logins == [("mediaman", "right")]
+        [(mail_from, rcpts, data)] = server.mails
+        assert (mail_from, rcpts) == ("mediaman@example.com", ["user@example.com"])
+        msg = email.message_from_bytes(data, policy=policy.default)
+        assert msg["From"] == "Mediaman <mediaman@example.com>"
+        assert msg["To"] == "user@example.com"
+        assert msg["Subject"] == "Amélie — 3 new"
+        assert msg["List-Unsubscribe"] == f"<{unsub}>"
+        assert msg["Message-ID"].endswith("@example.com>")
+        assert msg["Date"]
+        text = msg.get_body(("plain",)).get_content()
+        assert "Hello Keep (https://m.example/keep)" in text
+        assert "Keep</a>" in msg.get_body(("html",)).get_content()
+
+    def test_implicit_tls(self, server_for):
+        server = server_for(implicit_tls=True)
+        _client(server, security="tls").send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert "STARTTLS" not in server.commands
+        assert len(server.mails) == 1
+
+    def test_no_login_when_no_user_is_set(self, server_for):
+        server = server_for()
+        _client(server, username="", password="").send(
+            to="user@example.com", subject="W", html="<p>x</p>"
+        )
+        assert "AUTH" not in server.commands
+        assert len(server.mails) == 1
+
+    def test_the_address_checked_is_the_one_connected_to_and_its_name_is_verified(
+        self, server_for, local_dns
+    ):
+        server = server_for()
+        _client(server, host=HOST_NAME).send(to="user@example.com", subject="W", html="<p>x</p>")
+        # Looked up once, by the SSRF guard; the connection goes to the address it checked.
+        assert local_dns.count(HOST_NAME) == 1
+        assert len(server.mails) == 1
+
+    def test_the_check_says_noop_and_sends_nothing(self, server_for):
+        server = server_for()
+        _client(server).check_reachable()
+        assert "NOOP" in server.commands
+        assert "MAIL" not in server.commands
+        assert server.logins == [("mediaman", "right")]
+
+
+@pytest.mark.usefixtures("trust_test_cert")
+class TestFailures:
+    def test_a_server_without_starttls_is_never_spoken_to_in_the_clear(self, server_for):
+        server = server_for(starttls=False)
+        with pytest.raises(MailTransportError) as caught:
+            _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert isinstance(caught.value.__cause__, smtplib.SMTPNotSupportedError)
+        assert "AUTH" not in server.commands
+        assert "MAIL" not in server.commands
+
+    def test_a_refused_login(self, server_for):
+        server = server_for()
+        with pytest.raises(MailTransportError) as caught:
+            _client(server, password="wrong").send(
+                to="user@example.com", subject="W", html="<p>x</p>"
+            )
+        assert isinstance(caught.value.__cause__, smtplib.SMTPAuthenticationError)
+        assert server.mails == []
+
+    @pytest.mark.parametrize("security", ["starttls", "tls"])
+    def test_a_certificate_for_another_name_is_refused(self, server_for, security):
+        server = server_for(implicit_tls=security == "tls")
+        with pytest.raises(MailTransportError) as caught:
+            _client(server, security=security, host="other.example.test").send(
+                to="user@example.com", subject="W", html="<p>x</p>"
+            )
+        assert isinstance(caught.value.__cause__, ssl.SSLCertVerificationError)
+        assert server.logins == []
+
+    def test_a_refused_recipient_is_a_transport_error_to_try_again(self, server_for):
+        server = server_for(refuse_rcpt=True)
+        with pytest.raises(MailTransportError):
+            _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
+
+    def test_nothing_listening(self, server_for):
+        server = server_for()
+        server.close()
+        with pytest.raises(MailTransportError) as caught:
+            _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert isinstance(caught.value.__cause__, OSError)
+
+    def test_an_address_the_ssrf_guard_refuses_is_never_connected_to(self, monkeypatch):
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("169.254.169.254", 25))],
+        )
+        connected = []
+        monkeypatch.setattr(socket, "create_connection", lambda *a, **k: connected.append(a))
+        client = SmtpClient(HOST_NAME, 587, "starttls", "", "", "m@example.com")
+        with pytest.raises(MailTransportError, match="refused by SSRF guard"):
+            client.send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert connected == []
+
+
+def test_a_certificate_the_system_does_not_trust_is_refused(server_for):
+    server = server_for()
+    with pytest.raises(MailTransportError) as caught:
+        _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
+    assert isinstance(caught.value.__cause__, ssl.SSLError)
+    assert "AUTH" not in server.commands
+
+
+@pytest.mark.parametrize(
+    ("host", "port", "security", "user", "password", "sender"),
+    [
+        ("smtp.example.com/x", 587, "starttls", "", "", "m@example.com"),
+        ("user@smtp.example.com", 587, "starttls", "", "", "m@example.com"),
+        ("smtp.example.com", 0, "starttls", "", "", "m@example.com"),
+        ("smtp.example.com", 70000, "starttls", "", "", "m@example.com"),
+        ("smtp.example.com", 25, "none", "", "", "m@example.com"),
+        ("smtp.example.com", 587, "starttls", "user", "", "m@example.com"),
+        ("smtp.example.com", 587, "starttls", "", "", "m@example.com\r\nBcc: x@example.com"),
+        ("smtp.example.com", 587, "starttls", "", "", "not an address"),
+    ],
+)
+def test_settings_that_cannot_be_used_are_refused(host, port, security, user, password, sender):
+    with pytest.raises(ValueError):
+        SmtpClient(host, port, security, user, password, sender)
+
+
+def test_what_could_inject_a_header_is_refused_before_connecting(monkeypatch):
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: pytest.fail("connected"))
+    client = SmtpClient("smtp.example.com", 587, "starttls", "", "", "m@example.com")
+    for to, subject, unsub in (
+        ("not-an-address", "W", None),
+        ("u@example.com", "W\r\nBcc: x@example.com", None),
+        ("u@example.com", "W", "https://m.example/u\r\nBcc: x@example.com"),
+    ):
+        with pytest.raises(ValueError):
+            client.send(to=to, subject=subject, html="<p>x</p>", unsubscribe_url=unsub)

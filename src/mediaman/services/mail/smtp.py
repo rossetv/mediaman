@@ -1,0 +1,164 @@
+"""SMTP client over STARTTLS or implicit TLS, never in the clear.
+
+SMTP needs a direct connection to the server: it cannot go through an HTTPS proxy.
+"""
+
+from __future__ import annotations
+
+import re
+import smtplib
+import socket
+import ssl
+from collections.abc import Iterator
+from contextlib import contextmanager
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
+
+from mediaman.core.email_validation import validate_email_address as _validate_recipient
+from mediaman.services.infra import resolve_safe_outbound_url
+from mediaman.services.mail.plaintext import html_to_text
+from mediaman.services.mail.sending import MailTransportError, validate_header_value
+
+#: How the connection is made safe: STARTTLS on a plain port, or TLS from the first byte.
+SMTP_SECURITY = ("starttls", "tls")
+DEFAULT_PORTS = {"starttls": 587, "tls": 465}
+
+#: A host name or an IP address, nothing that could carry a path, a user or a scheme.
+SMTP_HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}|\[?[0-9A-Fa-f:.]{2,45}\]?")
+
+_TIMEOUT_SECONDS = 15.0
+
+
+def _tls_context() -> ssl.SSLContext:
+    """The system's trusted certificates, with the host name checked."""
+    return ssl.create_default_context()
+
+
+class _PinnedSMTP(smtplib.SMTP):
+    """Connects to the address the SSRF guard checked, not to a fresh DNS answer, and verifies
+    the certificate STARTTLS brings against the host name.
+    """
+
+    def __init__(self, address: str, server_hostname: str, timeout: float) -> None:
+        self._address = address
+        super().__init__(timeout=timeout)
+        self._host = server_hostname
+
+    def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
+        return socket.create_connection((self._address, port), timeout, self.source_address)
+
+
+class _PinnedSMTPSSL(smtplib.SMTP_SSL):
+    """Connects to the checked address, and verifies the certificate against the host name."""
+
+    def __init__(
+        self, address: str, server_hostname: str, timeout: float, context: ssl.SSLContext
+    ) -> None:
+        self._address = address
+        super().__init__(timeout=timeout, context=context)
+        self._host = server_hostname
+
+    def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
+        sock = socket.create_connection((self._address, port), timeout, self.source_address)
+        return self.context.wrap_socket(sock, server_hostname=self._host)
+
+
+class SmtpClient:
+    """Sends the same message the Mailgun client does: HTML, a text alternative made from it,
+    and List-Unsubscribe when given. Failures of the server or the connection are raised as
+    MailTransportError, the smtplib or socket error as its cause.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        security: str,
+        username: str,
+        password: str,
+        from_address: str,
+    ) -> None:
+        host = host.strip()
+        if not SMTP_HOST_RE.fullmatch(host):
+            raise ValueError("not an SMTP host name")
+        if not 1 <= port <= 65535:
+            raise ValueError("not a port")
+        if security not in SMTP_SECURITY:
+            raise ValueError("SMTP must use STARTTLS or TLS")
+        if bool(username) != bool(password):
+            raise ValueError("an SMTP login needs a user name and a password")
+        for value, field in ((username, "username"), (password, "password")):
+            validate_header_value(value, field)
+        validate_header_value(from_address, "from")
+        envelope = parseaddr(from_address)[1]
+        _validate_recipient(envelope)
+        self._host = host.strip("[]")
+        self._port = port
+        self._security = security
+        self._username = username
+        self._password = password
+        self._from = from_address
+        self._envelope_from = envelope
+
+    def _address(self) -> str:
+        literal = f"[{self._host}]" if ":" in self._host else self._host
+        safe, _, pinned = resolve_safe_outbound_url(f"https://{literal}:{self._port}")
+        if not safe:
+            raise MailTransportError("refused by SSRF guard")
+        return pinned[0] if pinned else self._host
+
+    @contextmanager
+    def _session(self) -> Iterator[smtplib.SMTP]:
+        context = _tls_context()
+        try:
+            address = self._address()
+            smtp: smtplib.SMTP
+            if self._security == "tls":
+                smtp = _PinnedSMTPSSL(address, self._host, _TIMEOUT_SECONDS, context)
+            else:
+                smtp = _PinnedSMTP(address, self._host, _TIMEOUT_SECONDS)
+            smtp.connect(self._host, self._port)
+            try:
+                if self._security == "starttls":
+                    smtp.starttls(context=context)
+                    smtp.ehlo()
+                if self._username:
+                    smtp.login(self._username, self._password)
+                yield smtp
+            finally:
+                try:
+                    smtp.quit()
+                except (smtplib.SMTPException, OSError):
+                    smtp.close()
+        except (smtplib.SMTPException, OSError) as exc:
+            raise MailTransportError(type(exc).__name__) from exc
+
+    def message(
+        self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None
+    ) -> EmailMessage:
+        _validate_recipient(to)
+        validate_header_value(subject, "subject")
+        msg = EmailMessage()
+        msg["From"] = self._from
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg["Date"] = formatdate(usegmt=True)
+        msg["Message-ID"] = make_msgid(domain=self._envelope_from.rpartition("@")[2])
+        if unsubscribe_url:
+            validate_header_value(unsubscribe_url, "List-Unsubscribe")
+            msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+        msg.set_content(html_to_text(html))
+        msg.add_alternative(html, subtype="html")
+        return msg
+
+    def send(self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None) -> None:
+        msg = self.message(to=to, subject=subject, html=html, unsubscribe_url=unsubscribe_url)
+        with self._session() as smtp:
+            smtp.send_message(msg, from_addr=self._envelope_from, to_addrs=[to])
+
+    def check_reachable(self) -> None:
+        """Connect, secure the connection, log in when a user is set, and leave; nothing is sent."""
+        with self._session() as smtp:
+            code, _ = smtp.noop()
+            if code != 250:
+                raise MailTransportError(f"NOOP answered {code}")
