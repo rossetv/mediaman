@@ -4743,9 +4743,16 @@
     var near = new IntersectionObserver(function (seen) {
       if (seen.some(function (one) { return one.isIntersecting; })) grow();
     }, { root: root, rootMargin: '0px 0px ' + ROWS_NEAR_PX + 'px 0px' });
+    /* The first row come within reach of the screen from above, or below its top as by a jump:
+       an engine may tell a scroll frames late, and the rows there are wanted at once. */
+    var head = new IntersectionObserver(function (seen) {
+      if (seen.some(function (one) { return one.isIntersecting; })) lookUp();
+    }, { root: root, rootMargin: ROWS_NEAR_PX + 'px 0px 1000000px 0px' });
     function watch() {
       near.disconnect();
       if (drawn < episodes.length) near.observe(ol.lastElementChild);
+      head.disconnect();
+      if (first) head.observe(ol.firstElementChild);
     }
     function grow() {
       near.disconnect();
@@ -4812,6 +4819,7 @@
       looking = false;
       if (!ol.isConnected) {
         root.removeEventListener('scroll', onScroll);
+        head.disconnect();
         return;
       }
       if (!first) return;

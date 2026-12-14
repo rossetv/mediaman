@@ -14,11 +14,11 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 HUGE = 9999
-# The longest the page may go without answering, in ms; drawing every row at once took many
-# seconds, so this leaves room for a slow, shared machine.
-STALL_MS = 2500
-# Opening a season of thousands also parses its page and its list, which a slow shared machine
-# takes seconds over; drawing every row took far longer still.
+# The longest the page may go without answering, in ms; drawing every row at once took seconds.
+STALL_MS = 1000
+# Opening the title also starts the page under it in the same task, which a slow, shared machine
+# takes over a second for, a season of ten as long as one of thousands; drawing every row took
+# far longer still.
 OPEN_STALL_MS = 5000
 
 # From the page's first script on, the longest gap between two ticks of a 10 ms timer: how long
@@ -330,9 +330,12 @@ def test_a_row_with_the_focus_far_above_is_let_go_and_has_it_again_once_back(
 
 
 # Frames drawn after the panel is scrolled to *at* until one shows an episode row on screen; it
-# gives up at 120, which is what a list that stays blank comes to.
-_BLANK_FRAMES = """(at) => new Promise((done) => {
+# gives up at 120, which is what a list that stays blank comes to. *late*: the page is told of
+# the scroll no sooner than that, as an engine on a slow machine can tell it frames late.
+_BLANK_FRAMES = """([at, late]) => new Promise((done) => {
   const ttl = document.querySelector('.ttl');
+  const hush = (e) => { if (e.target === ttl) e.stopImmediatePropagation(); };
+  if (late) window.addEventListener('scroll', hush, true);
   ttl.scrollTop = at;
   let frames = 0;
   const look = () => {
@@ -341,7 +344,10 @@ _BLANK_FRAMES = """(at) => new Promise((done) => {
       const r = li.getBoundingClientRect();
       return r.bottom > view.top && r.top < view.bottom;
     });
-    if (seen || frames > 120) done(frames);
+    if (seen || frames > 120) {
+      window.removeEventListener('scroll', hush, true);
+      done(frames);
+    }
     else { frames += 1; requestAnimationFrame(look); }
   };
   requestAnimationFrame(look);
@@ -349,8 +355,9 @@ _BLANK_FRAMES = """(at) => new Promise((done) => {
 
 
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+@pytest.mark.parametrize("late", [False, True], ids=["told-at-once", "told-late"])
 def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, late: bool
 ) -> None:
     page = _open_show(browser, watch_state, HUGE)
     capture.settle(page)
@@ -361,14 +368,13 @@ def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
         " return document.querySelector('.ttl').scrollTop + ol.getBoundingClientRect().top"
         " + parseFloat(ol.style.paddingTop) / 2; }"
     )
-    blank = page.evaluate(_BLANK_FRAMES, middle)
+    blank = page.evaluate(_BLANK_FRAMES, [middle, late])
     at = page.evaluate(
         "() => [...document.querySelectorAll('.ttl .watch-eprow')].map((li) =>"
         " Number(li.getAttribute('aria-posinset')))[0]"
     )
     page.context.close()
-    # A slow machine takes a few frames to draw; a list drawn a hundred rows a frame takes twenty.
-    assert blank <= 10
+    assert blank <= 3
     assert 1300 < at < 2700
 
 
