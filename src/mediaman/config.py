@@ -198,7 +198,7 @@ def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-    logger.info("Wrote a new secret key to %s; back it up with the database", path)
+    logger.info("Wrote a new secret key to %s; back it up on its own, apart from the database backup", path)
     return key, path, where
 
 
