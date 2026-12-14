@@ -204,6 +204,7 @@
   /* What still rises or dims inside *node* stops as it shows this instant, so a copy of it only
      fades: taken off the page, a transition would snap to its end and a rise would go on. */
   function holdStill(node) {
+    if (!node.getAnimations) return;
     node.getAnimations({ subtree: true }).forEach(function (a) {
       if (!Number.isFinite(a.effect.getComputedTiming().endTime)) return;
       try { a.commitStyles(); } catch (e) { /* one on a part not drawn shows nothing to keep */ }

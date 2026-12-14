@@ -28,6 +28,7 @@ const GENRES = [
 const DECADES = ['2020s', '2010s', '1990s'];
 
 Node.prototype.scrollIntoView = function () {};
+Node.prototype.getAnimations = function () { return []; };
 Node.prototype.click = function () { click(this.ownerDocument, this); };
 
 /* A page with the Watch search shell; every request waits until the scenario answers it. The categories are there at once, unless the scenario answers them too (null). */
@@ -1543,6 +1544,49 @@ const scenarios = {
     } finally {
       delete Node.prototype.animate;
     }
+  },
+
+  // Results going out: what still moves inside them is held where it shows, a transition that never
+  // ends is left alone, and a browser that cannot list them still takes the results away.
+  async leavingHoldsWhatMoves() {
+    const out = {};
+    for (const listed of [true, false]) {
+      const p = await ready(ADMIN);
+      await p.search('orchard');
+      await p.answer('/api/watch/search?', { items: [LIB] });
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+      const finish = withMotion(p);
+      const held = [];
+      const step = (end, name) => ({
+        effect: { getComputedTiming: () => ({ endTime: end }) },
+        commitStyles() { held.push(['kept', name]); },
+        cancel() { held.push(['stopped', name]); },
+      });
+      if (listed) {
+        Node.prototype.getAnimations = function (o) {
+          return o && o.subtree ? [step(220, 'rise'), step(Infinity, 'shimmer')] : [];
+        };
+      }
+      else delete Node.prototype.getAnimations;
+      try {
+        p.type('quizzical');
+        p.wait(200);
+        await settle();
+        await p.answer('/api/watch/search?', { items: [] });
+        await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+        const leaving = p.doc.querySelector('.is-leaving');
+        finish();
+        out[listed ? 'listed' : 'unlisted'] = {
+          held,
+          left: !!leaving,
+          gone: !p.doc.querySelector('.is-leaving'),
+        };
+      } finally {
+        Node.prototype.getAnimations = function () { return []; };
+        delete Node.prototype.animate;
+      }
+    }
+    return out;
   },
 
   // Cards that glide to new places: neighbours that swap would pass through each other, so they leave
