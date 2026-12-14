@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from mediaman.services.media_meta.anime_detect import is_anime as _is_anime_show
 
@@ -20,6 +20,8 @@ class PlexLibrarySection(TypedDict):
     id: str
     type: str
     title: str
+    #: How many titles it holds, only when they were asked for.
+    count: NotRequired[int]
 
 
 class PlexTrackedFile(TypedDict):

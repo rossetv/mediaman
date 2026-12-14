@@ -38,6 +38,7 @@ def plex(monkeypatch):
             {
                 "name": "Living room",
                 "provides": "server",
+                "productVersion": "1.41.0.8992-8463ad060",
                 "owned": True,
                 "accessToken": TOKEN,
                 "connections": [
@@ -173,6 +174,18 @@ def test_an_approved_sign_in_saves_the_first_local_address_that_answers(
         "SELECT actor, detail FROM audit_log WHERE action = 'sec:settings.write'"
     ).fetchone()
     assert audit["actor"] == "amy" and "plex_sign_in" in audit["detail"]
+
+
+def test_a_found_server_is_named_with_its_plex_version(client_for, plex, clock):
+    client = client_for()
+    started = _start(client)
+    assert _poll(client, started["id"], clock)["version"] is None
+    plex.approved = True
+    _poll(client, started["id"], clock)
+
+    done = _poll(client, started["id"], clock)
+
+    assert (done["state"], done["version"]) == ("ok", "1.41.0.8992-8463ad060")
 
 
 def test_the_saved_token_is_never_signed_out(client_for, plex, clock):

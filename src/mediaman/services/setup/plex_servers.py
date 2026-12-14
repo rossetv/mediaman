@@ -20,6 +20,7 @@ from mediaman.services.infra import get_string_setting
 #: that flow signs its token out, and plex.tv may hand one device the same token twice.
 _CLIENT_ID_KEY = "plex_setup_client_id"
 _NAME_MAX = 80
+_VERSION_MAX = 40
 _URI_MAX = 512
 #: Enough for a server's local, remote and https addresses; the rest are not tried.
 MAX_TRIES = 8
@@ -33,6 +34,8 @@ class Server:
     token: str = field(repr=False)
     #: Its addresses, local ones first and relays last.
     uris: tuple[str, ...]
+    #: The Plex Media Server version plex.tv lists for it, or empty.
+    version: str = ""
 
 
 def client_id(conn: sqlite3.Connection) -> str:
@@ -84,7 +87,15 @@ def owned_servers(resources: list[object]) -> list[Server]:
         if not uris:
             continue
         raw = "".join(c for c in str(res.get("name") or "") if c.isprintable()).strip()
-        servers.append(Server(name=raw[:_NAME_MAX] or "Plex Media Server", token=token, uris=uris))
+        version = "".join(c for c in str(res.get("productVersion") or "") if c.isprintable())
+        servers.append(
+            Server(
+                name=raw[:_NAME_MAX] or "Plex Media Server",
+                token=token,
+                uris=uris,
+                version=version.strip()[:_VERSION_MAX],
+            )
+        )
     return servers
 
 

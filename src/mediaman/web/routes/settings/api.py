@@ -93,6 +93,7 @@ from mediaman.web.routes.settings.testers import (
     _TIMED_OUT,
     _failure,
     is_not_plex_reply,
+    plain_text,
 )
 from mediaman.web.routes.settings.testers import (
     SERVICE_TESTER_KEYS as _SERVICE_TESTER_KEYS,
@@ -638,7 +639,10 @@ def api_test_service(
 
 
 @router.get("/api/plex/libraries")
-def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
+def api_plex_libraries(
+    request: Request, counts: bool = False, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Plex's libraries and the server's name; with ``?counts=1``, how many titles each holds."""
     conn = get_db()
     config = request.app.state.config
     try:
@@ -650,8 +654,10 @@ def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)
                 message="Plex URL and token are not set up.",
                 libraries=[],
             )
-        libraries = client.get_libraries()
-        return JSONResponse({"libraries": libraries})
+        libraries = client.get_libraries(counts=counts)
+        return JSONResponse(
+            {"libraries": libraries, "server": plain_text(client.server.friendlyName, 80)}
+        )
     except (
         SafeHTTPError,
         SSRFRefused,

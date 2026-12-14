@@ -82,7 +82,8 @@ class TestTestPlexStructuredResponse:
 
     def test_successful_connection_returns_ok(self):
         """A successful PlexClient.get_libraries() call returns ok=True."""
-        mock_client = type("FakePlex", (), {"get_libraries": lambda self: []})()
+        server = type("FakeServer", (), {"friendlyName": "Plex", "version": "1.41.0"})()
+        mock_client = type("FakePlex", (), {"get_libraries": lambda self: [], "server": server})()
         with patch(
             "mediaman.services.media_meta.plex.PlexClient",
             return_value=mock_client,
@@ -192,3 +193,19 @@ def test_an_empty_reply_met_while_listing_the_libraries_is_not_plex(caplog):
     )
     assert [r.levelname for r in caplog.records] == ["WARNING"]
     assert caplog.records[0].exc_info is None
+
+
+def test_a_good_check_names_the_server_and_its_version_but_never_the_token():
+    import json
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.server.friendlyName = "Living room"
+    client.server.version = "1.41.0.8992-8463ad060"
+    client.get_libraries.return_value = []
+    with patch("mediaman.services.media_meta.plex.PlexClient", return_value=client):
+        resp = _test_plex({"plex_url": "http://plex:32400", "plex_token": "tok-secret"})
+
+    body = json.loads(resp.body)
+    assert body == {"ok": True, "name": "Living room", "version": "1.41.0.8992-8463ad060"}
+    assert "tok-secret" not in resp.body.decode()

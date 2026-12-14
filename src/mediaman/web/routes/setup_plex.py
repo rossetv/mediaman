@@ -70,6 +70,7 @@ class _SignIn:
     reason: str | None = None
     names: list[str] = field(default_factory=list)
     connected: str | None = None
+    version: str | None = None
     servers: list[Server] = field(default_factory=list, repr=False)
     picked: tuple[Server, str] | None = field(default=None, repr=False)
     next_poll: float = 0.0
@@ -208,6 +209,7 @@ def _save(request: Request, sign_in: _SignIn) -> None:
         return
     invalidate_test_cache_for_keys(set(keys))
     sign_in.state, sign_in.connected = "ok", server.name
+    sign_in.version = server.version or None
     sign_in.servers, sign_in.picked = [], None
 
 
@@ -218,6 +220,7 @@ def _view(sign_in: _SignIn) -> dict[str, object]:
         "state": state,
         "servers": list(sign_in.names),
         "server": sign_in.connected,
+        "version": sign_in.version,
         "reason": sign_in.reason,
     }
 
@@ -270,7 +273,14 @@ def poll_plex_sign_in(
     sign_in = _find(hash_token(session_token or ""), admin, sign_in_id[:64])
     if sign_in is None:
         return respond_ok(
-            {"id": None, "state": "failed", "servers": [], "server": None, "reason": "expired"}
+            {
+                "id": None,
+                "state": "failed",
+                "servers": [],
+                "server": None,
+                "version": None,
+                "reason": "expired",
+            }
         )
     # A poll that finds another under way answers with what is known so far.
     if sign_in.lock.acquire(blocking=False):
