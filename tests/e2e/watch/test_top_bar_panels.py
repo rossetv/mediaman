@@ -403,14 +403,19 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
 
 
 # Watches the bar's islands frame by frame, from before a phone sheet shuts until 12 frames after:
-# on each frame, the fill each island draws. Read back with _islands_after_shut once it is done.
+# on each frame, the fill each island on the page draws. Read back once window.__isles.done.
 _WATCH_ISLANDS = """() => {
-  const fills = () => [
-    getComputedStyle(document.querySelector('.nav-end')).backgroundColor,
-    getComputedStyle(document.querySelector('.nav-glass .brand'), '::before').backgroundColor,
-    getComputedStyle(document.querySelector('.nav-glass .watch-search'), '::before').backgroundColor,
-  ];
-  window.__isles = { frames: [fills()], done: false };
+  const isles = [];
+  for (const sel of ['.nav-end', '.nav-back', '.nav-noscript']) {
+    const el = document.querySelector('.nav-glass ' + sel);
+    if (el && getComputedStyle(el).display !== 'none') isles.push([el, null]);
+  }
+  for (const sel of ['.brand', '.watch-search']) {
+    const el = document.querySelector('.nav-glass ' + sel);
+    if (el) isles.push([el, '::before']);
+  }
+  const fills = () => isles.map(([el, part]) => getComputedStyle(el, part).backgroundColor);
+  window.__isles = { count: isles.length, frames: [fills()], done: false };
   let after = 0;
   const tick = () => {
     window.__isles.frames.push(fills());
@@ -420,22 +425,66 @@ _WATCH_ISLANDS = """() => {
   requestAnimationFrame(tick);
 }"""
 
+# Each phone sheet on a page with the way back: how it opens, what it is when open, its close
+# button, its handle and its panel.
+_SHEETS = {
+    "profile": (
+        ".profile-btn",
+        ".profile-menu[open]",
+        ".profile-close",
+        ".profile-panel > .profile-handle",
+        ".profile-panel",
+    ),
+    "downloads": (".dl-chip", ".dl-pop[open]", ".dl-pop__close", ".dl-pop__grab", ".dl-pop__panel"),
+}
+
+
+def _shut_sheet(page: Any, sheet: str, way: str) -> None:
+    """Shut the open *sheet* by *way*, with the islands watched from just before it goes."""
+    _, _, close, handle, panel = _SHEETS[sheet]
+    if way == "drag":
+        box = page.locator(handle).bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 200, steps=8)
+        page.evaluate(_WATCH_ISLANDS)
+        page.mouse.up()
+        return
+    page.evaluate(_WATCH_ISLANDS)
+    if way == "close":
+        page.click(close)
+    elif way == "outside":
+        page.touchscreen.tap(195, page.evaluate(_RECT, panel)["top"] / 2)
+    else:
+        page.keyboard.press("Escape")
+
 
 @pytest.mark.frames
-@pytest.mark.parametrize("sheet", ["profile", "downloads"])
+@pytest.mark.parametrize(
+    ("path", "sheet", "way"),
+    [("/", "profile", "escape"), ("/", "downloads", "escape")]
+    + [("/pair", s, w) for s in _SHEETS for w in ("close", "outside", "escape", "drag")],
+)
 def test_top_bar_islands_turn_back_to_glass_on_the_same_frame_with_reduced_motion(
-    browser: Any, watch_state: WatchApp, sheet: str
+    browser: Any, watch_state: WatchApp, path: str, sheet: str, way: str
 ) -> None:
-    page = _open(browser, watch_state, "390", reduced=True)
+    page = _open(browser, watch_state, "390", reduced=True, path=path)
     try:
-        if sheet == "profile":
+        if path == "/" and sheet == "profile":
             _open_you(page)
         else:
-            _open_downloads(page)
-        page.evaluate(_WATCH_ISLANDS)
-        page.keyboard.press("Escape")
+            opener, shown = _SHEETS[sheet][:2]
+            page.click(opener)
+            page.wait_for_selector(shown)
+            capture.settle(page)
+        # A tap that comes too soon after the one that opened it is not taken as a close (nav.js).
+        page.wait_for_timeout(600)
+        _shut_sheet(page, sheet, way)
         page.wait_for_function("() => window.__isles.done", timeout=5000)
-        frames = page.evaluate("() => window.__isles.frames")
+        isles = page.evaluate("() => window.__isles")
+        assert isles["count"] >= 3
+        frames = isles["frames"]
         assert [f for f in frames if len(set(f)) > 1] == []
         # It did go from solid back to glass while watched.
         assert frames[0] != frames[-1]
