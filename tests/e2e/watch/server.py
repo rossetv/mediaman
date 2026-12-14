@@ -16,6 +16,10 @@ Seams, all in this process and none in the app:
 - disks: ``services.eviction.disks._read`` answers each library folder's total and free bytes
   from the state, so /media/movies and /media/tv need not exist; and as nothing is ever
   removed, a title's path is checked against the delete folders by name alone.
+- setup: in the ``fresh`` states there is no account, and the setup code is fixed
+  (``states.SETUP_CODE``); plex.tv, Radarr, Sonarr, NZBGet at nzbget.test:6789 and an SMTP
+  server at smtp.test are fakes too. ``/_watch/plex_tv?mode=no_server`` makes plex.tv's
+  account own no server.
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON.
@@ -79,6 +83,16 @@ def _install_disks() -> None:
     disks._read = read
     line.path_within_delete_roots = within  # type: ignore[attr-defined,assignment]
 
+
+# More fakes, for an install being set up: where each is looked up, never connected to.
+NEW_HOSTS = {
+    "nzbget.test": "10.0.0.5",
+    "smtp.test": "10.0.0.6",
+    "plex.tv": "93.184.215.20",
+    "remote.plex.test": "93.184.215.21",
+}
+PIN_ID = 4242
+PLEX_TOKEN = "plex-tv-e2e"
 
 _BACK_KEYS = 90000
 
@@ -259,6 +273,8 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
     if path == "/":
         server = 'friendlyName="Plex" machineIdentifier="e2e" version="1.41.0.0"'
         return base._answer(200, f"<MediaContainer {server}/>", xml)
+    if path == "/library":
+        return base._answer(200, '<MediaContainer title1="Plex Library"/>', xml)
     if path == "/library/sections":
         sections = "".join(
             f'<Directory key="{key}" type="{kind}" title="{title}"/>'
@@ -350,6 +366,35 @@ def _arr(
     return base._answer(200, json.dumps(rows), "application/json")
 
 
+def _plex_tv(method: str, path: str) -> requests.Response:
+    """plex.tv as a person signing in sees it: the PIN is approved on its second poll, and the
+    account owns one server, reachable on this network and, in vain, from outside it."""
+    js = "application/json"
+    if method == "POST" and path == "/api/v2/pins":
+        world.pin_polls = 0
+        body = {"id": PIN_ID, "code": "ABCD1234", "expiresIn": 900}
+        return base._answer(201, json.dumps(body), js)
+    if method == "GET" and path == f"/api/v2/pins/{PIN_ID}":
+        world.pin_polls += 1
+        body = {"id": PIN_ID, "authToken": PLEX_TOKEN if world.pin_polls >= 2 else None}
+        return base._answer(200, json.dumps(body), js)
+    if method == "GET" and path == "/api/v2/resources":
+        if world.plex_tv == "no_server":
+            return base._answer(200, "[]", js)
+        server = {
+            "name": "Plex",
+            "provides": "server",
+            "owned": True,
+            "accessToken": PLEX_TOKEN,
+            "connections": [
+                {"uri": "https://remote.plex.test:32400", "local": False, "relay": False},
+                {"uri": "http://plex.test:32400", "local": True, "relay": False},
+            ],
+        }
+        return base._answer(200, json.dumps([server]), js)
+    return base._answer(404, "{}", js)
+
+
 def _install_fakes(log: Path) -> None:
     from mediaman.services.infra.http.client import _core
     from mediaman.services.media_meta import _plex_session, plex_stream
@@ -374,6 +419,12 @@ def _install_fakes(log: Path) -> None:
                 body = '{"MediaContainer": {"size": 0}}'
                 return base._answer(200, body, "application/json")
             return _plex(parts.path, query)
+        if parts.netloc == "plex.tv":
+            return _plex_tv(method, parts.path)
+        if parts.hostname == "remote.plex.test":
+            raise requests.ConnectionError("e2e: the remote address does not answer")
+        if parts.netloc == "nzbget.test:6789" and parts.path == "/jsonrpc":
+            return base._answer(200, '{"result": {"ServerTime": 0}}', "application/json")
         if parts.netloc in services:
             return _arr(services[parts.netloc], method, parts.path, query, json)
         if parts.hostname == "image.tmdb.org":
@@ -450,6 +501,8 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         from mediaman.services.watch_catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            if name in states.FRESH:
+                raise ValueError(f"{name} is set only at start")
             states.apply(conn, world, name, secret_key)
             _seed_posters(conn, db_path)
             clear_library_index()
@@ -495,6 +548,16 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
 
         return run(go)
 
+    def plex_tv(mode: str) -> JSONResponse:
+        def go(conn: sqlite3.Connection) -> dict[str, Any]:
+            if mode not in ("approve", "no_server"):
+                raise ValueError(f"no plex.tv mode {mode!r}")
+            world.plex_tv = mode
+            return {"plex_tv": mode}
+
+        return run(go)
+
+    app.add_api_route("/_watch/plex_tv", plex_tv, methods=["GET"])
     app.add_api_route("/_watch/download", download, methods=["GET"])
     app.add_api_route("/_watch/play", play, methods=["GET"])
 
@@ -540,6 +603,38 @@ def _play(app: FastAPI, db_path: str) -> None:
             _forget(app)
 
 
+def _install_smtp() -> None:
+    """The mail server at smtp.test answers; any other is checked as usual."""
+    from mediaman.services.mail.smtp import SmtpClient
+
+    check = SmtpClient.check_reachable
+
+    def check_reachable(self: SmtpClient) -> None:
+        if self._host != "smtp.test":
+            check(self)
+
+    SmtpClient.check_reachable = check_reachable  # type: ignore[method-assign]
+
+
+def _fix_setup_window(first: str) -> None:
+    """Have the app open its setup window with a fixed code, then age or spend it as *first* says;
+    the app opens the window as it starts, with no account."""
+    from mediaman.services.setup import code, guard
+
+    code._new_code = lambda: states.SETUP_CODE
+    open_window = guard.open_window
+
+    def opened(port: int) -> None:
+        open_window(port)
+        if first == "fresh_closed":
+            guard._opened_at -= guard.WINDOW_SECONDS + 60  # type: ignore[operator]
+        elif first == "fresh_spent":
+            for _ in range(code.MAX_WRONG):
+                code.check("00000000")
+
+    guard.open_window = opened
+
+
 def main() -> None:
     data_dir, port = Path(sys.argv[1]), int(sys.argv[2])
     first = sys.argv[3] if len(sys.argv) > 3 else "usual"
@@ -560,9 +655,11 @@ def main() -> None:
     escaped = data_dir / "escaped.log"
     escaped.touch()
     base.FAKE_HOSTS["sonarr.test"] = "10.0.0.4"
+    base.FAKE_HOSTS.update(NEW_HOSTS)
     base._guard_sockets(escaped)
     _install_fakes(escaped)
     _install_disks()
+    _install_smtp()
 
     from mediaman.crypto import is_canary_valid
     from mediaman.db import init_db
@@ -570,7 +667,7 @@ def main() -> None:
     db_path = str(data_dir / "mediaman.db")
     conn = init_db(db_path)
     assert is_canary_valid(conn, secret_key)
-    people = _people(conn)
+    people = {} if first in states.FRESH else _people(conn)
     states.apply(conn, world, first, secret_key)
     _seed_posters(conn, db_path)
     conn.close()
@@ -581,6 +678,8 @@ def main() -> None:
     from mediaman import app_factory
 
     # No scans or jobs: the state is the library, and a scan would rewrite it.
+    if first in states.FRESH:
+        _fix_setup_window(first)
     app_factory.bootstrap_scheduling = lambda _app, _config: False  # type: ignore[attr-defined,assignment]
     app = app_factory.create_app()
     _routes(app, db_path, secret_key)
