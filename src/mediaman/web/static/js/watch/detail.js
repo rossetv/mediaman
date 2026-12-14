@@ -682,6 +682,8 @@
     cur.at = root.scrollTop;
     cur.focus = focusKey();
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
+    var list = drawnFor === cur && body.querySelector('.watch-episodes');
+    cur.rows = list ? list.children.length : 0;
     delete kept[cur.ref];
     kept[cur.ref] = cur;
     var refs = Object.keys(kept);
@@ -1870,8 +1872,10 @@
     var key = focusKey();
     var line = body.querySelector('.watch-seasons');
     var lineAt = line ? line.scrollLeft : null;
+    // A title come back to has the rows it had drawn when it was left.
     var rows = drawnFor === cur && body.querySelector('.watch-episodes');
-    var rowsWere = rows ? rows.children.length : 0;
+    var rowsWere = rows ? rows.children.length : cur.rows || 0;
+    cur.rows = 0;
     root.removeAttribute('aria-busy');
     renderHead(d, fresh, old);
     // Drawn again where it stands: what is still true stays in view, and the facts shown stay till they are read anew.
@@ -4596,7 +4600,11 @@
     }, { root: root, rootMargin: '0px 0px 1500px 0px' });
     function grow() {
       near.disconnect();
-      if (!ol.isConnected) return;
+      if (!ol.isConnected || ol.closest('.is-gone')) return;
+      if (ol.inert) { // another season loads: looked at again once it has come, or has failed
+        setTimeout(function () { near.observe(ol.lastElementChild); }, 500);
+        return;
+      }
       var fresh = more(ROWS_AT_ONCE);
       if (typeof ResizeObserver === 'function') fitNow(fresh);
       if (drawn < episodes.length) near.observe(ol.lastElementChild);

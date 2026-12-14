@@ -5019,7 +5019,8 @@ scenarios.downloadStatesCapped = async () => {
 };
 
 // A season of 250 episodes, then one of 100: what is drawn of each at first, as the focus nears the
-// last rows drawn, as the list's end nears the screen, and when the page is drawn anew after a mark.
+// last rows drawn, while another season loads and once it has failed to, as the list's end nears the
+// screen, and when the page is drawn anew after a mark.
 scenarios.hugeSeason = async () => {
   const run = async (n) => {
     const episodes = Array.from({ length: n }, (_, i) => ({ number: i + 1, key: String(1000 + i), title: 'Ep ' + (i + 1), minutes: 40,
@@ -5051,6 +5052,15 @@ scenarios.hugeSeason = async () => {
     out.focusFar = look();
     focusRow(91);
     out.focusNear = look();
+    let fail;
+    p.routes['/api/watch/title/show-300/season/1'] = () => new Promise((_, no) => { fail = no; });
+    click(p.doc, p.q('.watch-pill[data-season="1"]'));
+    seen.filter((o) => o.on.length).forEach((o) => o.cb([{ isIntersecting: true }]));
+    out.whileLoading = look();
+    fail(new Error('down'));
+    await settle();
+    p.tick();
+    out.afterFailing = look();
     seen.filter((o) => o.on.length).forEach((o) => o.cb([{ isIntersecting: true }]));
     out.scrolledNear = look();
     out.last = rows()[rows().length - 1].querySelector('.watch-ep__title').textContent;

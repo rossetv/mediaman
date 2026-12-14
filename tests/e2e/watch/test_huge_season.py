@@ -32,8 +32,11 @@ _HEARTBEAT = """(() => {
 _ROWS = "() => document.querySelectorAll('.ttl .watch-eprow').length"
 
 
-def _open_show(browser: Any, app: WatchApp, n: int, viewport: str = "1280") -> Any:
-    """A show's page whose season on show is told to have *n* episodes."""
+def _open_show(
+    browser: Any, app: WatchApp, n: int, viewport: str = "1280", long: bool = False
+) -> Any:
+    """A show's page whose season on show is told to have *n* episodes; *long*: each with words
+    long enough for its More button to show."""
     context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
     context.add_init_script(_HEARTBEAT)
     page = context.new_page()
@@ -41,6 +44,9 @@ def _open_show(browser: Any, app: WatchApp, n: int, viewport: str = "1280") -> A
     def swell(route: Any) -> None:
         answer = route.fetch()
         data = json.loads(answer.text())
+        if not data.get("episodes"):
+            route.fulfill(response=answer)
+            return
         one = data["episodes"][0]
         data["episodes"] = [
             {
@@ -51,6 +57,7 @@ def _open_show(browser: Any, app: WatchApp, n: int, viewport: str = "1280") -> A
                 "href": f"{one['href']}?n={i}",
                 "watched": False,
                 "state": None,
+                **({"summary": f"Episode {i}, told at length. " * 12} if long else {}),
             }
             for i in range(1, n + 1)
         ]
@@ -123,3 +130,42 @@ def test_tab_goes_on_from_the_last_row_drawn_into_the_rows_after_it(
     assert at is not None
     assert int(at[0]) > first
     assert at[1] == str(HUGE)
+
+
+# The first row whose foot is below the top of the panel, and what has the focus.
+_PLACE = """() => {
+  const ttl = document.querySelector('.ttl');
+  const top = ttl.getBoundingClientRect().top;
+  const row = [...ttl.querySelectorAll('.watch-eprow')].find((li) => li.getBoundingClientRect().bottom > top + 1);
+  const focus = document.activeElement.closest('.watch-eprow');
+  return [row && row.querySelector('.watch-ep__title').textContent,
+    focus && focus.querySelector('.watch-ep__title').textContent];
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 1000, long=True)
+    capture.settle(page)
+    while (drawn := page.evaluate(_ROWS)) < 500:
+        page.evaluate(
+            "() => document.querySelector('.ttl .watch-episodes').lastElementChild"
+            ".scrollIntoView({ block: 'end' })"
+        )
+        page.wait_for_function(f"() => ({_ROWS})() > {drawn}", timeout=10000)
+    page.locator(".ttl .watch-eprow").nth(391).locator(".watch-ep__more").focus()
+    page.evaluate(
+        "() => document.querySelectorAll('.ttl .watch-eprow')[391].scrollIntoView({ block: 'start' })"
+    )
+    left = page.evaluate(_PLACE)
+    page.evaluate("() => MMWatch.detail.open('movie-1021')")
+    page.wait_for_function("() => !document.querySelector('.ttl .watch-eprow')", timeout=10000)
+    page.go_back()
+    page.wait_for_selector(".ttl .watch-eprow", timeout=10000)
+    page.wait_for_timeout(500)
+    back = page.evaluate(_PLACE)
+    page.context.close()
+    assert left[0] in ("Episode 392", "Episode 391")
+    assert back == left

@@ -2599,6 +2599,9 @@ def test_a_huge_season_draws_its_rows_as_the_focus_or_the_screen_nears_them() ->
     assert huge["first"] == ["1", "250"]
     assert huge["focusFar"]["rows"] == 100
     assert huge["focusNear"] == {"rows": 200, "watching": [["200"]]}
+    # Not while another season loads, behind it; again once that has failed.
+    assert huge["whileLoading"] == {"rows": 200, "watching": []}
+    assert huge["afterFailing"] == {"rows": 200, "watching": [["200"]]}
     assert huge["scrolledNear"] == {"rows": 250, "watching": []}
     assert huge["last"] == "Ep 250"
     # Drawn anew after a mark, it keeps every row it had, so nothing on screen moves.
