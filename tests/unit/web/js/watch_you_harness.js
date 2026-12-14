@@ -167,11 +167,16 @@ function open(url, opts = {}) {
   const append = doc.head.appendChild.bind(doc.head);
   doc.head.appendChild = (el) => {
     append(el);
+    if (el.rel === 'preload') { preloads.push([el.href, el.as, loaded.length]); return el; }
     assets.push(el.src || el.href);
+    // A script named in opts.failOnce fails the first time it is added.
+    if (failOnce.delete(el.src)) { setImmediate(() => el.onerror()); return el; }
     setImmediate(() => { if (el.src) loaded.push(el.src); if (el.onload) el.onload(); });
     return el;
   };
+  const failOnce = new Set(opts.failOnce);
   const loaded = [];
+  const preloads = []; // [href, as, how many scripts had loaded]
   ['core/api.js', 'core/dom.js', 'modal-a11y.js', 'ui-feedback.js', 'watch/core.js', 'watch/address.js', 'watch/you.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   ctx.UIFeedback.error = (m) => toasts.push(m);
@@ -192,7 +197,7 @@ function open(url, opts = {}) {
   };
   const late = () => { for (let n = 0; n < 5; n++) timers.filter((t) => t.on).forEach((t) => { t.on = false; t.fn(); }); };
   const api = {
-    doc, tab, $, ctx, fetched, assets, loaded, toasts, told, assigned, timers, clock, winListeners, resize, toPhone, release, animations,
+    doc, tab, $, ctx, fetched, assets, loaded, preloads, toasts, told, assigned, timers, clock, winListeners, resize, toPhone, release, animations,
     idle: async () => { idles.splice(0).forEach((fn) => fn({ didTimeout: false, timeRemaining: () => 50 })); await api.settle(); },
     you: ctx.MM.you,
     at: () => tab.entries[tab.index].url,
@@ -531,6 +536,27 @@ const scenarios = {
     await p.settle();
     const on = p.doc.querySelector('.you-view.is-on');
     return { pulled, after: [p.at(), p.you.shown('history'), p.$('you').hasAttribute('hidden'), !!on], told: p.told };
+  },
+
+  // A group's scripts: fetched ahead, before any has run, and then run one after another.
+  async scriptsAtOnce() {
+    const scripts = ['/static/js/a.js', '/static/js/b.js', '/static/js/c.js'];
+    const p = open('/', { fragments: { '/account': ['div', { 'data-you-group': 'profile', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('profile', 'Profile', [])] } });
+    p.you.go('profile');
+    await p.settle();
+    return { preloads: p.preloads, assets: p.assets, loaded: p.loaded, shown: p.you.shown('profile') };
+  },
+
+  // A group whose second script fails is asked for again, and its scripts then run in their order.
+  async scriptFailsThenRetried() {
+    const scripts = ['/static/js/a.js', '/static/js/b.js', '/static/js/c.js'];
+    const p = open('/', { failOnce: [scripts[1]], fragments: { '/account': ['div', { 'data-you-group': 'profile', 'data-styles': '', 'data-scripts': scripts.join(' ') }, view('profile', 'Profile', [])] } });
+    p.you.go('profile');
+    await p.settle();
+    const failed = { loaded: p.loaded.slice(), shown: p.you.shown('profile'), toasts: p.toasts.length };
+    p.you.go('profile');
+    await p.settle();
+    return { failed, loaded: p.loaded, shown: p.you.shown('profile') };
   },
 
   // A fragment that names styles or scripts from anywhere but the app's own /static/ loads none of them.

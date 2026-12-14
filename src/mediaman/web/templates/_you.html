@@ -1,7 +1,11 @@
 {# The pane over Watch that holds Profile, History and Settings: watch/you.js fills its views with
    each group's fragment and runs it. A direct child of <body>, so the rest of the page can be inert under it. #}
 {% from "_components.html" import icon %}
-<div class="you" id="you" hidden{% if is_admin %} data-admin{% endif %}>
+{# Loaded at a pane's address, it is as wide as the view it opens at from its first frame (data-wide, data-wider in the panes). #}
+{% set _at = request.url.path if request is defined and request.url is defined else '' %}
+{% set _opens = ((request.query_params.get('you') or '') if _at == '/' else _at).strip('/').split('/')[0] if request is defined else '' %}
+{% set _width = ' is-wider' if _opens == 'settings' and is_admin else ' is-wide' if _opens == 'history' else '' %}
+<div class="you{{ _width }}" id="you" hidden{% if is_admin %} data-admin{% endif %}>
   <div class="you__veil" data-you-close></div>
   <section class="you__panel" role="dialog" aria-modal="true" aria-labelledby="you-title" tabindex="-1">
     <div class="you__grab" aria-hidden="true"></div>

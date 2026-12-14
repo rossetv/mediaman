@@ -3797,6 +3797,18 @@ scenarios.askArrived = async () => {
   return out;
 };
 
+scenarios.askPicked = async () => {
+  const said = (p) => p.sent('/searches').filter((c) => c[0] === 'POST').map((c) => c[2].q);
+  const pick = async (words) => {
+    const p = await asking();
+    await p.search(words);
+    await p.answer('/api/watch/search?', { items: [LIB] });
+    click(p.doc, p.doc.querySelector('.watch-card__link')); await settle();
+    return said(p);
+  };
+  return { start: await pick('orch'), middle: await pick('keep'), within: await pick('rchard'), other: await pick('salt') };
+};
+
 scenarios.askLibrary = async () => {
   const p = await asking({}, {}, '', '/?all=library');
   const out = { can: p.ctx.MMWatch.search.canLike('movie-1') };

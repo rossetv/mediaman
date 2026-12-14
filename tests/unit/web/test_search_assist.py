@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import Future
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from types import SimpleNamespace
 
@@ -19,6 +19,7 @@ from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
 from mediaman.services.openai.recommendations import personal, prompts
+from mediaman.services.openai.recommendations.taste import read_taste
 from mediaman.services.openai.search_assist import answers, phrases, tonight
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import _arr, _discover, _library, _title_meta
@@ -239,6 +240,13 @@ def _search(client, *texts):
     return [client.post(f"{BASE}/searches", json={"q": t}).json()["recorded"] for t in texts]
 
 
+def _searched_at(conn, *searches):
+    """Record (text, minutes after a fixed noon) searches of amy."""
+    noon = datetime(2026, 6, 15, 12, tzinfo=UTC)
+    for text, minutes in searches:
+        repo.record_search(conn, _id(conn), text, noon + timedelta(minutes=minutes))
+
+
 def _ask(client, **body):
     """The answer to a question, as a screen gets it: asked, then polled for."""
     resp = client.post(f"{BASE}/ask", json={"q": Q, **body})
@@ -344,6 +352,45 @@ class TestSearches:
 
         assert people["amy"].get(BASE).json()["recent"] == ["HEIST", "ilse marrow"]
         assert people["bob"].get(BASE).json()["recent"] == []
+
+    def test_a_search_that_begins_a_longer_one_is_folded_into_it(self, amy):
+        _search(amy, "har", "Harry Locks", "the great", "kestrel run", "Kestrel")
+
+        assert amy.get(BASE).json()["recent"] == [
+            "Kestrel",
+            "kestrel run",
+            "the great",
+            "Harry Locks",
+        ]
+
+    def test_picks_and_taste_are_not_fed_by_a_search_that_begins_a_longer_one(self, amy, conn):
+        _search(amy, "harbo", "Harbour nights", "alibi")
+
+        assert [p for p, _ in repo.recent_searches_at(conn, _id(conn), 10)] == [
+            "alibi",
+            "Harbour nights",
+        ]
+        assert repo.taste_of(conn, _id(conn), []).searches == ["alibi", "Harbour nights"]
+
+    def test_a_short_search_made_after_a_longer_one_it_begins_is_kept(self, amy, conn):
+        _searched_at(conn, ("italy", 0), ("it", 1))
+
+        assert repo.recent_searches(conn, _id(conn), 10) == ["it", "italy"]
+
+    def test_a_search_completed_a_minute_later_is_folded_into_its_completion(self, amy, conn):
+        _searched_at(conn, ("orch", 0), ("orchard keepers", 1))
+
+        assert repo.recent_searches(conn, _id(conn), 10) == ["orchard keepers"]
+
+    def test_a_search_begun_again_a_day_later_is_not_folded(self, amy, conn):
+        _searched_at(conn, ("orch", 0), ("orchard keepers", 24 * 60))
+
+        assert repo.recent_searches(conn, _id(conn), 10) == ["orchard keepers", "orch"]
+
+    def test_the_recommendations_are_told_the_searches_folded(self, amy, conn):
+        _searched_at(conn, ("orch", 0), ("orchard keepers", 1), ("it", 2))
+
+        assert read_taste(conn, "amy-secret").searches == ("it", "orchard keepers")
 
     def test_nothing_is_kept_while_history_is_off(self, amy):
         amy.put(f"{BASE}/history", json={"enabled": False})

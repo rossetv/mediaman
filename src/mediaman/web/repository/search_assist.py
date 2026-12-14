@@ -17,6 +17,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from mediaman.services.infra import get_int_setting
+from mediaman.services.openai.recommendations.taste import (
+    recent_searches_at as recent_searches_at,
+)
 from mediaman.services.openai.search_assist import Taste
 from mediaman.web.repository.library_query import ALL_SEASON_TYPES
 from mediaman.web.repository.seen_titles import covered_seasons
@@ -126,22 +129,7 @@ def record_search(conn: sqlite3.Connection, user_id: int, text: str, now: dateti
 
 
 def recent_searches(conn: sqlite3.Connection, user_id: int, limit: int) -> list[str]:
-    rows = conn.execute(
-        "SELECT phrase FROM user_searches WHERE user_id = ?"
-        " ORDER BY searched_at DESC, rowid DESC LIMIT ?",
-        (user_id, limit),
-    )
-    return [r["phrase"] for r in rows]
-
-
-def recent_searches_at(conn: sqlite3.Connection, user_id: int, limit: int) -> list[tuple[str, str]]:
-    """(phrase, when it was searched) of the person's latest searches, the latest first."""
-    rows = conn.execute(
-        "SELECT phrase, searched_at FROM user_searches WHERE user_id = ?"
-        " ORDER BY searched_at DESC, rowid DESC LIMIT ?",
-        (user_id, limit),
-    )
-    return [(r["phrase"], r["searched_at"]) for r in rows]
+    return [phrase for phrase, _ in recent_searches_at(conn, user_id, limit)]
 
 
 def clear_searches(conn: sqlite3.Connection, user_id: int) -> None:
