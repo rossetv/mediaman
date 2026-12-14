@@ -235,9 +235,11 @@
 {%- endmacro %}
 
 
-{# A service's logo on its tile; the symbols are in settings/_logos.html. #}
-{% macro logo_tile(service) -%}
-<span class="glyph gy-{{ service }}" aria-hidden="true"><svg class="logo" focusable="false"><use href="#logo-{{ service }}"/></svg></span>
+{# A service's logo on its tile; the symbols are in settings/_logos.html. `mark` draws another
+   service's logo on it, as Email draws its provider's. #}
+{% macro logo_tile(service, mark=none) -%}
+{% set mark = mark or service %}
+<span class="glyph gy-{{ mark }}" aria-hidden="true"{% if mark != service or service == "email" %} data-mark-of="{{ service }}"{% endif %}><svg class="logo" focusable="false"><use href="#logo-{{ mark }}"/></svg></span>
 {%- endmacro %}
 
 
@@ -245,10 +247,10 @@
    Fields render inside the card body via caller().
    The title is the fold's button, so Test is not inside it; a click anywhere
    else on the header folds the card too. #}
-{% macro intg_card(service, title, sub="") -%}
+{% macro intg_card(service, title, sub="", mark=none) -%}
 <div class="intg-card is-collapsed" id="intg-{{ service }}">
   <div class="intg-card-hd" data-intg-toggle>
-    {{ logo_tile(service) }}
+    {{ logo_tile(service, mark) }}
     <div class="hd-main">
       <div class="h-info">
         <h3><button type="button" class="intg-fold" aria-expanded="false"
@@ -287,8 +289,11 @@
      narrow:    True to cap a text input at the width of a secret field (default False)
      options:   list of {"value", "label"} dicts (select only; required for select)
      default:   fallback value when settings dict has no entry (select only)
+     name:      the input's accessible name, when "<title> <label>" would not read well
    A row with a single field is rendered .fld-row--full; two-field rows lay
-   out side-by-side. Values are read from the `settings` dict in the caller's
+   out side-by-side. A row may instead be {"fields": [...], "shown_by": id, "shown_for": value,
+   "shown": bool}: it is shown only while the select `id` holds `value`, as `shown` says it does
+   on load (settings/integrations.js keeps it so). Values are read from the `settings` dict in the caller's
    scope, which is passed in via the `settings` arg.
 
    `extra` is markup under the fields, from a {% set %} block.
@@ -296,12 +301,15 @@
    The `sub` slot is treated as trusted HTML (passed through inp_secret /
    fld macros which `|safe`-pipe it); never feed user-supplied strings in.
 #}
-{% macro service_card(service, title, sub="", fields=none, settings=none, extra="") -%}
-{% call intg_card(service, title, sub) %}
-  {% for row in (fields or []) %}
-  <div class="fld-row{% if row|length == 1 %} fld-row--full{% endif %}">
+{% macro service_card(service, title, sub="", fields=none, settings=none, extra="", mark=none) -%}
+{% call intg_card(service, title, sub, mark) %}
+  {% for entry in (fields or []) %}
+  {% set row = entry.fields if entry is mapping else entry %}
+  {% set shown = entry is not mapping or entry.shown %}
+  <div class="fld-row{% if row|length == 1 %} fld-row--full{% endif %}"
+       {%- if entry is mapping %} data-shown-by="{{ entry.shown_by }}" data-shown-for="{{ entry.shown_for }}"{% if not shown %} hidden{% endif %}{% endif %}>
     {% for f in row %}
-    {% set name = f.label if service in f.label|lower else title ~ " " ~ f.label %}
+    {% set name = f.name or (f.label if service in f.label|lower else title ~ " " ~ f.label) %}
     {% call fld(f.label, sub=f.sub|default(""), optional=f.optional|default(false)) %}
       {% if f.kind == "secret" %}
         {{ inp_secret(f.id, value=settings.get(f.id, "") if settings else "", placeholder=f.placeholder|default(""), aria_label=name) }}

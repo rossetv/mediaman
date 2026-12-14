@@ -4,7 +4,7 @@ Owns the "build the Jinja template, gather TMDB/Sonarr/Radarr metadata,
 and render the email payload" concern, kept apart from
 mediaman.services.downloads.notifications so the orchestration
 file stays scannable; the orchestrator drives DB claims, *arr probes,
-and Mailgun dispatch only.
+and the mail provider's dispatch only.
 
 Threat model
 ------------
@@ -66,47 +66,47 @@ class SuggestionsMeta:
     backdrop_url: str = ""
 
 
-# Module-cached Jinja template.
+# Module-cached Jinja templates.
 #
 # ``check_download_notifications`` is called once per library sync. Building
 # a fresh ``Environment`` (filesystem walk + template compilation) every tick
-# was wasted work, so we cache one template per process and reuse it for every
-# call. The download-ready template lives adjacent to this module under
-# ``mediaman/services/downloads/templates/`` and never changes at runtime.
+# was wasted work, so we cache each template per process and reuse it for every
+# call. The templates live adjacent to this module under
+# ``mediaman/services/downloads/templates/`` and never change at runtime.
 #
-# rationale: _NOTIFICATION_LOCK guards lazy initialisation of _NOTIFICATION_TEMPLATE.
+# rationale: _NOTIFICATION_LOCK guards lazy initialisation of _NOTIFICATION_TEMPLATES.
 # The notification path runs inside the APScheduler thread pool; without
-# a lock two concurrent ticks can both observe ``_NOTIFICATION_TEMPLATE is None``
-# and race to construct the Jinja environment (TOCTOU).
-# Note: the Template object holds a strong reference to its Environment — a
-# separate module-level env var would be dead state, so only the template is kept.
-_NOTIFICATION_TEMPLATE: Template | None = None
+# a lock two concurrent ticks can both find a template missing and race to
+# construct the Jinja environment (TOCTOU).
+_NOTIFICATION_TEMPLATES: dict[str, Template] = {}
 _NOTIFICATION_LOCK = threading.Lock()
 
 
-def get_notification_template() -> Template:
-    """Return the cached download_ready.html template, built lazily so tests that never
-    reach this path skip the Jinja import cost. _NOTIFICATION_LOCK prevents a race in
+def get_notification_template(name: str = "download_ready.html") -> Template:
+    """Return the cached template *name* of the downloads mails, built lazily so tests that
+    never reach this path skip the Jinja import cost. _NOTIFICATION_LOCK prevents a race in
     the scheduler thread pool.
     """
-    global _NOTIFICATION_TEMPLATE
-    if _NOTIFICATION_TEMPLATE is not None:
-        return _NOTIFICATION_TEMPLATE
+    cached = _NOTIFICATION_TEMPLATES.get(name)
+    if cached is not None:
+        return cached
     with _NOTIFICATION_LOCK:
         # Double-checked: another thread may have initialised while we waited.
-        if _NOTIFICATION_TEMPLATE is not None:
-            return _NOTIFICATION_TEMPLATE
+        cached = _NOTIFICATION_TEMPLATES.get(name)
+        if cached is not None:
+            return cached
         from jinja2 import Environment, FileSystemLoader
 
         services = Path(__file__).parent.parent
-        # The second folder holds what the two mails share.
+        # The second folder holds what the mails share.
         folders = [
             services / "downloads" / "templates",
             services / "mail" / "newsletter" / "templates",
         ]
         env = Environment(loader=FileSystemLoader(folders), autoescape=True)
-        _NOTIFICATION_TEMPLATE = env.get_template("download_ready.html")
-    return _NOTIFICATION_TEMPLATE
+        template = env.get_template(name)
+        _NOTIFICATION_TEMPLATES[name] = template
+    return template
 
 
 #: A mail waits this long for TMDB at most; a slow answer leaves its blocks out.
@@ -338,3 +338,50 @@ def build_email_payload(
         site=_site(base_url),
     )
     return subject, html
+
+
+def season_label(season_number: int | None) -> str:
+    """How a mail names one season: "Season 2", "Specials" for season 0, "" for none."""
+    if season_number is None:
+        return ""
+    return "Specials" if season_number == 0 else f"Season {season_number}"
+
+
+def seasons_label(seasons: Sequence[int]) -> str:
+    """How a mail names several seasons: "Season 1", "Seasons 1 and 2", "Seasons 1, 2 and 3"."""
+    numbers = [str(n) for n in sorted(seasons)]
+    if len(numbers) < 2:
+        return season_label(int(numbers[0])) if numbers else ""
+    return f"Seasons {', '.join(numbers[:-1])} and {numbers[-1]}"
+
+
+#: The subject of each notice sent before a title is there, by its template.
+_UPDATE_SUBJECTS = {
+    "still_looking.html": "Still looking for {what}",
+    "not_found.html": "Couldn't find {what}",
+}
+
+
+def build_update_payload(
+    row: ClaimedNotificationRow,
+    template_name: str,
+    label: str,
+    suggestions_by_tmdb: dict[int, SuggestionsMeta],
+    *,
+    base_url: str = "",
+    secret_key: str = "",
+    conn: sqlite3.Connection | None = None,
+) -> tuple[str, str]:
+    """The subject and HTML of *row*'s "still looking" or "couldn't find it" mail, as
+    *template_name* says; *label* names the seasons it is about, "" for a film or a whole show.
+    """
+    meta = gather_email_meta(row, None, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
+    poster = meta["poster_url"].replace("/w300", "/w500").replace("/w200", "/w500")
+    what = f"{row.title} {label.lower()}" if label else row.title
+    html = get_notification_template(template_name).render(
+        title=row.title,
+        season_label=label,
+        poster_src=_mail_picture(poster, "w500", secret_key, base_url),
+        site=_site(base_url),
+    )
+    return _UPDATE_SUBJECTS[template_name].format(what=what), html

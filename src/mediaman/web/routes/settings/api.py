@@ -526,7 +526,7 @@ def api_test_service(
     return 400. Layered on top:
 
     * A per-admin rate limit (10/min, 60/day) stops a logged-in attacker chaining tests to
-      flood Plex or Mailgun. The page's own checks send ``auto`` and have their own
+      flood Plex or the mail provider. The page's own checks send ``auto`` and have their own
       (40/min, 400/day). Both guard real invocations only; cache-served replies bypass them.
     * Decryption is limited to the keys the tester needs (see _SERVICE_TESTER_KEYS),
       avoiding a plaintext exposure window for every secret.

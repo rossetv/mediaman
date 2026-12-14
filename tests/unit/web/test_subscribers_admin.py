@@ -386,7 +386,7 @@ class TestSendNewsletterOutcome:
             "SELECT detail FROM audit_log WHERE action = 'sec:newsletter.sent'"
         ).fetchall()
 
-    def test_unconfigured_mailgun_is_an_error_with_no_audit(self, authed_client, app):
+    def test_unconfigured_email_is_an_error_with_no_audit(self, authed_client, app):
         conn = app.state.db
         _insert_subscriber(conn, "a@example.com", active=1)
 
@@ -422,10 +422,9 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.status_code == 400
-        assert resp.json()["error"] == "mailgun_not_configured"
+        assert resp.json()["error"] == "mail_not_configured"
         assert resp.json()["message"] == (
-            "Set up Email (Mailgun) under Integrations"
-            " and set Base URL under General & Schedule first"
+            "Set up Email under Integrations and set Base URL under General & Schedule first"
         )
 
     def test_nothing_set_up_names_the_email_and_the_base_url(self, authed_client, app):
@@ -435,11 +434,25 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.status_code == 400
-        assert resp.json()["error"] == "mailgun_not_configured"
+        assert resp.json()["error"] == "mail_not_configured"
         assert resp.json()["message"] == (
-            "Set up Email (Mailgun) under Integrations"
-            " and set Base URL under General & Schedule first"
+            "Set up Email under Integrations and set Base URL under General & Schedule first"
         )
+
+    def test_a_chosen_provider_not_set_up_is_named_though_mailgun_is(self, authed_client, app):
+        conn = app.state.db
+        self._configure(conn)
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('mail_provider', 'ses', 0, 'x')"
+        )
+        conn.commit()
+        _insert_subscriber(conn, "a@example.com", active=1)
+
+        resp = self._send(authed_client, ["a@example.com"])
+
+        assert resp.json()["error"] == "mail_not_configured"
+        assert resp.json()["message"] == "Set up Email under Integrations first"
 
     def test_missing_email_beside_a_base_url_that_is_not_a_web_address_names_both(
         self, authed_client, app
@@ -454,8 +467,7 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.json()["message"] == (
-            "Set up Email (Mailgun) under Integrations"
-            " and make Base URL start with http:// or https:// first"
+            "Set up Email under Integrations and make Base URL start with http:// or https:// first"
         )
 
     def test_a_base_url_that_is_not_a_web_address_is_named(self, authed_client, app):
@@ -619,6 +631,79 @@ class TestSendNewsletterInBackground:
         assert during[0]["actor"] == "testadmin"
         assert '"recipients":2' in during[0]["detail"].replace(" ", "")
         assert len(self._audit_rows(conn)) == 1
+
+    def test_a_send_polled_by_its_id_hears_its_own_outcome_after_a_newer_send_starts(
+        self, authed_client, app
+    ):
+        from mediaman.web.routes import subscribers
+
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        _insert_subscriber(conn, "other@example.com")
+        go, _calls, held = self._held_send()
+
+        def send(**kwargs):
+            if len(kwargs["recipients"]) == 2:
+                return SendResult(sent=2, attempted=2)
+            return held(**kwargs)
+
+        both = {"recipients": ["reader@example.com", "other@example.com"]}
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            first = authed_client.post("/api/newsletter/send", json=both).json()
+            subscribers._send_thread.join(5)
+            second = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            ).json()
+
+            def status(send_id):
+                url = "/api/newsletter/send/status"
+                return authed_client.get(url, params={"send_id": send_id}).json()
+
+            first_status = status(first["send_id"])
+            second_during = status(second["send_id"])
+            without_id = authed_client.get("/api/newsletter/send/status").json()
+            go.set()
+            subscribers._send_thread.join(5)
+            second_after = status(second["send_id"])
+
+        assert first["send_id"] != second["send_id"]
+        assert first_status == {"status": "done", "result": {"ok": True, "sent_to": 2}}
+        assert second_during == {"status": "running"}
+        assert without_id == {"status": "running"}
+        assert second_after == {"status": "done", "result": {"ok": True, "sent_to": 1}}
+
+    def test_the_start_answer_names_its_own_send_when_another_starts_just_after(
+        self, authed_client, app, monkeypatch
+    ):
+        from mediaman.web.routes import subscribers
+
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        go, _calls, send = self._held_send()
+        real_lock = subscribers._send_lock
+
+        class _NewerSendOnRelease:
+            """The lock, but a newer send takes over the moment the request lets it go."""
+
+            def __enter__(self):
+                return real_lock.__enter__()
+
+            def __exit__(self, *exc):
+                real_lock.__exit__(*exc)
+                if threading.current_thread().name != "newsletter-send":
+                    subscribers._send_id = "a-newer-send"
+
+        monkeypatch.setattr(subscribers, "_send_lock", _NewerSendOnRelease())
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            started = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            ).json()
+            go.set()
+            subscribers._send_thread.join(5)
+
+        assert started["send_id"] != "a-newer-send"
 
     def test_a_send_is_not_cut_off_when_the_server_stops(self, authed_client, app):
         """Python waits for a thread that is not a daemon before it exits."""

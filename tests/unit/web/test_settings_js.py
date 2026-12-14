@@ -261,6 +261,9 @@ def test_a_newsletter_sent_in_the_background_is_followed_and_its_outcome_told_in
     assert "History" in out["lost"]["said"]["err"][0]
     # and it says when the send began, to find it in History by
     assert re.search(r"A send started at \d{1,2}[:.]\d{2}", out["lost"]["said"]["err"][0])
+    # a send the server named is followed by its name, so a newer send's outcome is not taken
+    assert out["named"]["urls"] == ["/api/newsletter/send/status?send_id=a%20b"] * 2
+    assert out["sent"]["urls"] == ["/api/newsletter/send/status"] * 2
     for case, seen in out.items():
         assert seen["disabled"] is False, case
         assert "undefined" not in seen["shown"], case

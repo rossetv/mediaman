@@ -380,8 +380,9 @@ def trigger_pending_searches(conn: sqlite3.Connection, secret_key: str) -> None:
 
     Reuses the per-item throttle and ``arr_id == 0`` gate inside
     ``maybe_trigger_search``, so already-queued items and
-    recently-searched items are skipped automatically. Last, the search
-    counts of what neither pass found are forgotten.
+    recently-searched items are skipped automatically. Then the search
+    counts of what neither pass found are forgotten, and last the
+    requesters of what is still searching or was given up are mailed.
 
     Args:
         conn: Open SQLite connection with ``row_factory`` set to
@@ -446,6 +447,14 @@ def trigger_pending_searches(conn: sqlite3.Connection, secret_key: str) -> None:
 
     if fetched is not None:
         _forget_unwanted(conn, fetched, missing)
+
+    # Late import: the downloads package imports this module.
+    from mediaman.services.downloads.request_updates import send_request_updates
+
+    try:
+        send_request_updates(conn, secret_key, arr_items, now=now)
+    except Exception:  # rationale: a mail failing must not fail the search pass
+        logger.warning("request updates: pass failed", exc_info=True)
 
 
 def _forget_unwanted(

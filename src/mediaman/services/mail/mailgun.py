@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 
 import requests
 from requests.exceptions import RequestException
-from urllib3.exceptions import NewConnectionError
 
 from mediaman.core.email_validation import validate_email_address as _validate_recipient
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, get_string_setting
+from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
 from mediaman.services.mail.plaintext import html_to_text
+from mediaman.services.mail.sending import request_never_left as _request_never_left
+from mediaman.services.mail.sending import validate_header_value as _validate_header_value
 
 logger = logging.getLogger(__name__)
 
@@ -19,32 +19,6 @@ logger = logging.getLogger(__name__)
 # message Mailgun already accepted, and a send has no idempotency key, so repeating it
 # could deliver twice.
 _RETRYABLE_POST_STATUSES = frozenset({429})
-
-
-def _request_never_left(exc: Exception) -> bool:
-    """True when the failure happened before the request was sent, so a retry cannot duplicate it.
-
-    That is a connect timeout, or a connection that could not be opened (refused, no route,
-    DNS failure). A read timeout or a reset after the request went out may mean Mailgun
-    accepted the message, so it is not retried.
-    """
-    if isinstance(exc, requests.exceptions.ConnectTimeout):
-        return True
-    if isinstance(exc, requests.exceptions.ConnectionError) and exc.args:
-        reason = getattr(exc.args[0], "reason", None)
-        return isinstance(reason, NewConnectionError)
-    return False
-
-
-# Characters that must never appear in RFC 2822 header values (subject,
-# from, to) — a newline would allow header injection.
-_HEADER_INJECT_CHARS = frozenset("\r\n\0")
-
-
-def _validate_header_value(value: str, field: str) -> None:
-    """Raise ValueError if *value* contains CR, LF, or NUL (header injection guard)."""
-    if any(c in value for c in _HEADER_INJECT_CHARS):
-        raise ValueError(f"Header field '{field}' contains illegal characters")
 
 
 class MailgunClient:
@@ -174,16 +148,3 @@ class MailgunClient:
             return True
         except (SafeHTTPError, RequestException):
             return False
-
-
-def load_mailgun_client(conn: sqlite3.Connection, secret_key: str) -> MailgunClient | None:
-    """Build the client from the stored settings, or None when Mailgun is not set up.
-
-    An empty from-address counts as not set up, as most MTAs reject an empty From header.
-    """
-    domain = get_string_setting(conn, "mailgun_domain", secret_key=secret_key)
-    api_key = get_string_setting(conn, "mailgun_api_key", secret_key=secret_key)
-    from_address = get_string_setting(conn, "mailgun_from_address", secret_key=secret_key)
-    if not domain or not api_key or not from_address:
-        return None
-    return MailgunClient(domain, api_key, from_address)

@@ -51,8 +51,10 @@ class TestSensitiveKeySetMembership:
             assert key in SENSITIVE_KEYS, f"URL {key!r} missing from SENSITIVE_KEYS"
 
     def test_mail_fields_are_sensitive(self):
-        assert "mailgun_domain" in SENSITIVE_KEYS
-        assert "mailgun_from_address" in SENSITIVE_KEYS
+        from mediaman.services.mail.provider import MAIL_SETTING_KEYS
+
+        for key in MAIL_SETTING_KEYS:
+            assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
 
     def test_deletion_settings_are_sensitive(self):
         for key in ("grace_days", "min_age_days", "inactivity_days", "dry_run"):
@@ -147,6 +149,24 @@ class TestSensitiveSettingsRequireReauth:
             json={"mailgun_from_address": "bad@example.com"},
         )
         assert resp.status_code == 403
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"mail_provider": "smtp"},
+            {"ses_secret_access_key": "new-secret"},
+            {"smtp_password": "new-password"},
+            {"smtp_host": "smtp.attacker.example"},
+            {"ses_from_address": "x@attacker.example"},
+        ],
+    )
+    def test_a_mail_change_without_reauth_is_403(self, app_factory, authed_client, conn, body):
+        client = _client(app_factory, authed_client, conn, with_reauth=False)
+        assert client.put("/api/settings", json=body).status_code == 403
+        assert (
+            conn.execute("SELECT 1 FROM settings WHERE key = ?", (next(iter(body)),)).fetchone()
+            is None
+        )
 
     def test_low_impact_key_works_without_reauth(self, app_factory, authed_client, conn):
         """A scan-day tweak does not need a fresh reauth."""

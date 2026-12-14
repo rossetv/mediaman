@@ -37,7 +37,7 @@ SETTINGS_UNTICKETED_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, ke
 
 # Service-test limiter for /api/settings/test/{service} — bounded so a
 # logged-in admin (or an attacker who lifted a session cookie) cannot
-# chain tests to flood Plex / Mailgun. 10 per minute, 60 per day per
+# chain tests to flood Plex or the mail provider. 10 per minute, 60 per day per
 # actor — generous for an operator clicking through every Test button
 # during configuration but tight enough to kill abuse.
 SETTINGS_TEST_LIMITER = RateLimiter(max_attempts=10, window_seconds=60, max_per_day=60, key="actor")

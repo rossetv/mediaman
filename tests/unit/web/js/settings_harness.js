@@ -843,7 +843,7 @@ const scenarios = {
   // A subscriber is removed only after the dialog is confirmed.
   async remove() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     const list = h.add('div', { id: 'subscriber-list' });
     const calls = { deletes: [], toasts: [] };
     let answer = false;
@@ -874,7 +874,7 @@ const scenarios = {
   // A list that could not load says so as an error, and loads again from its Try again.
   async listRetry() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     const lists = { users: h.add('div', { id: 'user-list' }), subs: h.add('div', { id: 'subscriber-list' }) };
     let down = true;
     const asked = [];
@@ -938,7 +938,7 @@ const scenarios = {
   // What the list says of someone who has unsubscribed.
   async subscriberStates() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     const list = h.add('div', { id: 'subscriber-list' });
     h.ctx.MM.api = { get: () => Promise.resolve({ subscribers: [{ id: 1, email: 'a@x', active: true }, { id: 2, email: 'b@x', active: false }] }) };
     h.ctx.MM.settings.newsletter.init();
@@ -997,7 +997,7 @@ const scenarios = {
   // New rows land where the server lists them.
   async insertOrder() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js'); h.load('settings/users.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js'); h.load('settings/users.js');
     const subList = h.add('div', { id: 'subscriber-list' });
     const subInput = h.add('input', { id: 'new-subscriber-email', value: 'x@x' });
     const subBtn = h.add('button', { id: 'btn-add-subscriber' });
@@ -1095,7 +1095,7 @@ const scenarios = {
   // A message about what was typed goes once the person types again.
   async clearOnInput() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     h.add('div', { id: 'user-list' });
     h.add('div', { id: 'subscriber-list' });
     const adding = userForm(h);
@@ -1163,7 +1163,7 @@ const scenarios = {
   // A newsletter send under way ignores its own toggle and Cancel.
   async newsletterBusy() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     h.add('div', { id: 'subscriber-list' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
     h.add('div', { id: 'newsletter-recipient-list' }, panel);
@@ -1197,7 +1197,7 @@ const scenarios = {
   // The newsletter goes out only once a dialog naming how many people get it is confirmed.
   async newsletterConfirm() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     h.add('div', { id: 'subscriber-list' });
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
@@ -1237,9 +1237,9 @@ const scenarios = {
 
   // A send the server runs in the background is followed to its end, which a toast then tells.
   async newsletterFollows() {
-    const run = async (statuses) => {
+    const run = async (statuses, started = { ok: true, status: 'started' }) => {
       const h = build();
-      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
       h.add('div', { id: 'subscriber-list' });
       const toggle = h.add('button', { id: 'btn-send-newsletter' });
       const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
@@ -1255,7 +1255,7 @@ const scenarios = {
           const next = statuses.shift();
           return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
         },
-        post: () => Promise.resolve({ ok: true, status: 'started' }),
+        post: () => Promise.resolve(started),
         messageOf: (e, words) => words,
       };
       Object.assign(h.ctx.UIFeedback, {
@@ -1276,7 +1276,7 @@ const scenarios = {
         await h.flush();
       }
       return {
-        sending, said, reads: reads.length, disabled: confirm.disabled,
+        sending, said, reads: reads.length, urls: reads, disabled: confirm.disabled,
         shown: [status.textContent, confirm.textContent].concat(said.ok, said.err).join(' | '),
       };
     };
@@ -1286,13 +1286,17 @@ const scenarios = {
       failed: await run([{ status: 'done', result: { ok: false, error: 'send_failed', message: 'Mail refused' } }]),
       shapeless: await run([{ status: 'done', result: { ok: true } }]),
       lost: await run([{ status: 'idle' }, { status: 'idle' }, { status: 'idle' }]),
+      named: await run(
+        [{ status: 'running' }, { status: 'done', result: { ok: true, sent_to: 2 } }],
+        { ok: true, status: 'started', send_id: 'a b' },
+      ),
     };
   },
 
   // The send panel and the add form say whether they are open, and the panel gives its focus back.
   async panelToggles() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js'); h.load('settings/users.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js'); h.load('settings/users.js');
     h.add('div', { id: 'subscriber-list' });
     h.add('div', { id: 'user-list' });
     const main = h.add('main', { id: 'main' });
@@ -1344,7 +1348,7 @@ const scenarios = {
   // Clicks that focus no button, as in Safari, on the newsletter's buttons.
   async newsletterWithoutFocus() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     const list = h.add('div', { id: 'subscriber-list' });
     const main = h.add('main', { id: 'main' });
     const add = h.add('button', { id: 'btn-add-subscriber' });
@@ -1375,7 +1379,7 @@ const scenarios = {
   // A refused or empty Add is told under the field, which is marked invalid until it is edited.
   async newsletterAddRefused() {
     const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     h.add('div', { id: 'subscriber-list' });
     const row = h.add('div', { className: 'sub-add' });
     const add = h.add('button', { id: 'btn-add-subscriber' }, row);
@@ -3003,7 +3007,7 @@ const scenarios = {
       };
       h.ctx.MM.reauth = { run: (f) => f() };
       Object.assign(h.ctx.UIFeedback, { confirm: () => Promise.resolve(true), success: () => {}, error: () => {} });
-      ['settings/rows.js', 'settings/users.js', 'settings/newsletter.js'].forEach((f) => h.load(f));
+      ['settings/rows.js', 'settings/users.js', 'settings/integrations.js', 'settings/newsletter.js'].forEach((f) => h.load(f));
       h.ctx.MM.settings.users.init(); h.ctx.MM.settings.newsletter.init();
       await h.flush();
       p.taken = () => h.doc.revealed.splice(0);

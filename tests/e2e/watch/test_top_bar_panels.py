@@ -290,6 +290,7 @@ def test_top_bar_downloads_header_draws_an_edge_only_while_rows_are_under_it(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True])
 def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
     browser: Any, watch_state: WatchApp, reduced: bool
@@ -338,6 +339,7 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
         page.context.close()
 
 
+@pytest.mark.frames
 def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_is_gone_from_where_it_was_dropped(
     browser: Any, watch_state: WatchApp
 ) -> None:
@@ -368,6 +370,7 @@ def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_is_gone_from_whe
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("way", ["close", "dim", "escape"])
 def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_lets_taps_through(
     browser: Any, watch_state: WatchApp, way: str
@@ -395,5 +398,148 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
             "() => !!window.__tapped && !document.querySelector('.dl-pop').contains(window.__tapped)"
         )
         assert _drawn_after_shut(page) == []
+    finally:
+        page.context.close()
+
+
+# Watches the bar's islands frame by frame, from before a phone sheet shuts until 12 frames after:
+# on each frame, the fill each island on the page draws. Read back once window.__isles.done.
+_WATCH_ISLANDS = """() => {
+  const isles = [];
+  for (const sel of ['.nav-end', '.nav-back', '.nav-noscript']) {
+    const el = document.querySelector('.nav-glass ' + sel);
+    if (el && getComputedStyle(el).display !== 'none') isles.push([el, null]);
+  }
+  for (const sel of ['.brand', '.watch-search']) {
+    const el = document.querySelector('.nav-glass ' + sel);
+    if (el) isles.push([el, '::before']);
+  }
+  const fills = () => isles.map(([el, part]) => getComputedStyle(el, part).backgroundColor);
+  window.__isles = { count: isles.length, frames: [fills()], done: false };
+  let after = 0;
+  const tick = () => {
+    window.__isles.frames.push(fills());
+    if (!document.documentElement.classList.contains('has-nav-sheet')) after += 1;
+    if (after < 12) requestAnimationFrame(tick); else window.__isles.done = true;
+  };
+  requestAnimationFrame(tick);
+}"""
+
+# Each phone sheet on a page with the way back: how it opens, what it is when open, its close
+# button, its handle and its panel.
+_SHEETS = {
+    "profile": (
+        ".profile-btn",
+        ".profile-menu[open]",
+        ".profile-close",
+        ".profile-panel > .profile-handle",
+        ".profile-panel",
+    ),
+    "downloads": (".dl-chip", ".dl-pop[open]", ".dl-pop__close", ".dl-pop__grab", ".dl-pop__panel"),
+}
+
+
+def _shut_sheet(page: Any, sheet: str, way: str) -> None:
+    """Shut the open *sheet* by *way*, with the islands watched from just before it goes."""
+    _, _, close, handle, panel = _SHEETS[sheet]
+    if way == "drag":
+        box = page.locator(handle).bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 200, steps=8)
+        page.evaluate(_WATCH_ISLANDS)
+        page.mouse.up()
+        return
+    page.evaluate(_WATCH_ISLANDS)
+    if way == "close":
+        page.click(close)
+    elif way == "outside":
+        page.touchscreen.tap(195, page.evaluate(_RECT, panel)["top"] / 2)
+    else:
+        page.keyboard.press("Escape")
+
+
+@pytest.mark.frames
+@pytest.mark.parametrize(
+    ("path", "sheet", "way"),
+    [("/", "profile", "escape"), ("/", "downloads", "escape")]
+    + [("/pair", s, w) for s in _SHEETS for w in ("close", "outside", "escape", "drag")],
+)
+def test_top_bar_islands_turn_back_to_glass_on_the_same_frame_with_reduced_motion(
+    browser: Any, watch_state: WatchApp, path: str, sheet: str, way: str
+) -> None:
+    page = _open(browser, watch_state, "390", reduced=True, path=path)
+    try:
+        if path == "/" and sheet == "profile":
+            _open_you(page)
+        else:
+            opener, shown = _SHEETS[sheet][:2]
+            page.click(opener)
+            page.wait_for_selector(shown)
+            capture.settle(page)
+        # A tap that comes too soon after the one that opened it is not taken as a close (nav.js).
+        page.wait_for_timeout(600)
+        _shut_sheet(page, sheet, way)
+        page.wait_for_function("() => window.__isles.done", timeout=5000)
+        isles = page.evaluate("() => window.__isles")
+        assert isles["count"] >= 3
+        frames = isles["frames"]
+        assert [f for f in frames if len(set(f)) > 1] == []
+        # It did go from solid back to glass while watched.
+        assert frames[0] != frames[-1]
+    finally:
+        page.context.close()
+
+
+_METER = """() => ({
+  fit: ['is-snug', 'is-tight'].filter(c => document.querySelector('.wbar').classList.contains(c)),
+  words: getComputedStyle(document.querySelector('.space-meter__free')).display !== 'none',
+  island: Math.round(document.querySelector('.nav-end').getBoundingClientRect().width),
+})"""
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("way", ["tab", "escape", "tap"])
+def test_top_bar_meter_gets_its_words_back_once_a_phone_search_is_left(
+    browser: Any, watch_state: WatchApp, way: str, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "390", reduced)
+    try:
+        before = page.evaluate(_METER)
+        assert before["words"] and "is-tight" not in before["fit"]
+        page.tap(".watch-search__input")
+        page.wait_for_selector(".watch-search.is-focus")
+        capture.settle(page)
+        if way == "tab":
+            page.keyboard.press("Tab")
+        elif way == "escape":
+            page.keyboard.press("Escape")
+        else:
+            page.touchscreen.tap(8, 830)
+        page.wait_for_selector(".watch-search:not(.is-focus, .is-open, .is-shutting)")
+        capture.settle(page)
+        page.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+        assert page.evaluate(_METER) == before
+    finally:
+        page.context.close()
+
+
+def test_top_bar_downloads_sheet_shut_by_turning_the_phone_gives_the_focus_back_to_the_pill(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _open_downloads(page)
+        assert page.evaluate(
+            "() => document.querySelector('.dl-pop').contains(document.activeElement)"
+        )
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        page.wait_for_function(
+            "() => document.activeElement.classList.contains('dl-chip')", timeout=3000
+        )
     finally:
         page.context.close()

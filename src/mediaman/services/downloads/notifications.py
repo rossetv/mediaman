@@ -6,7 +6,7 @@
 """Download completion notifications.
 
 Polls Radarr/Sonarr for download requests that now have files and emails
-the requester a "ready to watch" notification via Mailgun. Designed to be
+the requester a "ready to watch" notification through the mail provider. Designed to be
 called frequently (once per library sync) so users get timely alerts.
 """
 
@@ -27,6 +27,7 @@ from mediaman.services.arr._types import RadarrMovie
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.state import series_ready
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.mail.sending import MailTransportError, describe_refusal
 
 if TYPE_CHECKING:
     from jinja2 import Template
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
     from mediaman.services.arr._types import SonarrSeries
     from mediaman.services.arr.base import ArrClient
     from mediaman.services.arr.state import LazyArrClients
-    from mediaman.services.mail.mailgun import MailgunClient
+    from mediaman.services.mail.sending import MailSender
 
 from mediaman.services.downloads._notification_backoff import (
     _clear_backoff,
@@ -130,7 +131,7 @@ def record_notification_on_its_way(
     """
     mailed = conn.execute(
         "SELECT MAX(created_at) FROM download_notifications "
-        "WHERE email = ? COLLATE NOCASE AND service = ? AND notified = 1 "
+        "WHERE email = ? COLLATE NOCASE AND service = ? AND notified = 1 AND gave_up_at IS NULL "
         "AND season_number IS ? AND (tmdb_id = ? OR tvdb_id = ?)",
         (email, service, season_number, tmdb_id, tvdb_id),
     ).fetchone()[0]
@@ -271,25 +272,41 @@ def _sonarr_ready(
     return found is not None and series_ready(found, season_number)
 
 
-def _build_mailgun_client(
+def _build_mailer(
     conn: sqlite3.Connection,
     secret_key: str,
     pending: list[ClaimedNotificationRow],
-) -> MailgunClient | None:
-    """Build a MailgunClient, or None (releasing all pending claims in bulk) when Mailgun
-    is not configured. An empty from-address counts as misconfigured because most MTAs
+) -> MailSender | None:
+    """Build the mail provider's client, or None (releasing all pending claims in bulk) when
+    email is not set up. An empty from-address counts as misconfigured because most MTAs
     reject an empty From header.
     """
-    from mediaman.services.mail.mailgun import load_mailgun_client
+    from mediaman.services.mail.provider import load_mailer
 
-    client = load_mailgun_client(conn, secret_key)
+    client = load_mailer(conn, secret_key)
     if client is None:
-        logger.debug("Download notifications skipped — Mailgun not configured")
+        logger.debug("Download notifications skipped — email not configured")
         # Single bulk UPDATE + single commit instead of N round-trips.
         # On a backlog of dozens of pending rows the per-row path used
         # to issue one fsync each.
         _release_claims_bulk(conn, pending)
     return client
+
+
+# Mailgun's 400 for a recipient it cannot parse. Every other refusal (the from-address, the
+# domain, the key) is about the setup, so it is retried rather than lose every waiting email.
+# Amazon SES and SMTP give no answer that is surely about the recipient alone, so theirs are
+# all retried.
+_MAILGUN_BAD_RECIPIENT = "'to' parameter is not a valid address"
+
+
+def _refused_for_good(exc: SafeHTTPError, email: str) -> bool:
+    """True when Mailgun turned the recipient address down in a way no later try would change."""
+    return (
+        exc.status_code == 400
+        and _MAILGUN_BAD_RECIPIENT in exc.body_snippet.lower()
+        and "@" in email
+    )
 
 
 def _give_up(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> bool:
@@ -537,7 +554,7 @@ def _process_one_notification(
     conn: sqlite3.Connection,
     row: ClaimedNotificationRow,
     arr: LazyArrClients,
-    mailgun: MailgunClient,
+    mailer: MailSender,
     template: Template,
     suggestions_by_tmdb: dict[int, SuggestionsMeta],
     now_dt: datetime,
@@ -611,7 +628,15 @@ def _process_one_notification(
             logger.info("Download notification id=%s was claimed by another tick", row_id)
             return
         row = restamped
-        mailgun.send(to=email, subject=subject, html=html)
+        try:
+            mailer.send(to=email, subject=subject, html=html)
+        except SafeHTTPError as exc:
+            if _refused_for_good(exc, email):
+                raise ValueError(
+                    f"The mail provider refused the address: HTTP {exc.status_code}"
+                ) from exc
+            # The provider's reply may name an address, so it is logged masked, not in a traceback.
+            raise MailTransportError(f"HTTP {exc.status_code}") from exc
         # A failed write must not release the claim, or the email would go out again.
         note_sent(row)
         record_sent(conn)
@@ -620,30 +645,50 @@ def _process_one_notification(
         _clear_backoff(int(row_id))
         logger.info("Download notification sent to %s for '%s'", mask_email(email), title)
 
-    except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error):
+    except (
+        SafeHTTPError,
+        requests.RequestException,
+        MailTransportError,
+        ArrError,
+        sqlite3.Error,
+    ) as exc:
         # rationale: outer boundary — scheduler must survive a single bad row;
-        # covers Mailgun transport failures (SafeHTTPError, RequestException),
+        # covers mail transport failures (SafeHTTPError, RequestException, MailTransportError),
         # Radarr/Sonarr errors (ArrError) and DB write failures (sqlite3.Error).
-        logger.exception(
-            "Failed to process download notification id=%s to %s for '%s'",
-            row_id,
-            mask_email(email),
-            title,
-        )
-        # Mailgun (or another downstream) failed — apply genuine *arr backoff
-        # so a Mailgun-down period doesn't burn N tries per minute.
+        if isinstance(exc, MailTransportError):
+            # No traceback: the provider's reply and smtplib's errors name addresses.
+            logger.warning(
+                "Download notification id=%s to %s for '%s' failed, to be tried again: %s",
+                row_id,
+                mask_email(email),
+                title,
+                describe_refusal(exc),
+            )
+        else:
+            logger.exception(
+                "Failed to process download notification id=%s to %s for '%s'",
+                row_id,
+                mask_email(email),
+                title,
+            )
+        # The mail provider (or another downstream) failed — apply genuine *arr backoff
+        # so a provider-down period doesn't burn N tries per minute.
         _record_arr_failure(int(row_id), now_dt)
         # Release the claim so a later scheduler tick can retry —
-        # otherwise a transient Mailgun outage strands the row at
+        # otherwise a transient mail outage strands the row at
         # ``notified=2`` forever.
         _release_claim(conn, row)
-    except ValueError:
+    except ValueError as exc:
         # Data no try can send, such as a malformed address (requests' own ValueErrors go above).
+        refusal = exc.__cause__
+        # The provider's own words, one line, with every address in them masked.
+        why = f": {describe_refusal(refusal)}" if refusal is not None else ""
         logger.warning(
-            "Download notification id=%s to %s for '%s' cannot be sent — giving it up",
+            "Download notification id=%s to %s for '%s' cannot be sent — giving it up%s",
             row_id,
             mask_email(email),
             title,
+            why,
         )
         if _give_up(conn, row):
             _clear_backoff(int(row_id))
@@ -653,7 +698,7 @@ def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> N
     """Send completion emails for downloads now available in Plex.
 
     Per tick: record what an earlier tick sent but could not, reset stranded notified=2 rows, atomically claim un-notified rows, check
-    Radarr/Sonarr for a file and send via Mailgun, then mark notified=1, or release the
+    Radarr/Sonarr for a file and send by email, then mark notified=1, or release the
     claim back to notified=0 if the item is not ready or the send fails. Called from the
     library sync job.
     """
@@ -678,8 +723,8 @@ def _send_claimed(
     from mediaman.services.arr.state import LazyArrClients
     from mediaman.services.infra import get_string_setting
 
-    mailgun = _build_mailgun_client(conn, secret_key, pending)
-    if mailgun is None:
+    mailer = _build_mailer(conn, secret_key, pending)
+    if mailer is None:
         return
 
     # Build *arr clients once, lazily — avoid paying the HTTP cost when the
@@ -731,7 +776,7 @@ def _send_claimed(
             conn,
             row,
             arr,
-            mailgun,
+            mailer,
             template,
             suggestions_by_tmdb,
             now_dt,

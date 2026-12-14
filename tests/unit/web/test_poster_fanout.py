@@ -35,15 +35,27 @@ def test_a_lookup_is_short_and_not_retried():
 
 def test_titles_not_started_when_the_budget_ends_are_never_asked():
     release = threading.Event()
+    all_asked = threading.Event()
     asked: list[str] = []
 
     def hang(title):
         asked.append(title)
+        if len(asked) == _poster_fanout._POSTER_FANOUT_WORKERS:
+            all_asked.set()
         release.wait(5)
+
+    # The pool starts its threads one by one: hold the budget's clock back until every worker
+    # has taken a title, so a slow machine cannot end the budget before the last one starts.
+    real_as_completed = _poster_fanout.as_completed
+
+    def as_completed_once_all_asked(futures, timeout):
+        assert all_asked.wait(5)
+        return real_as_completed(futures, timeout=timeout)
 
     titles = [f"t{i}" for i in range(12)]
     try:
-        _run(hang, titles, 0.2)
+        with patch.object(_poster_fanout, "as_completed", as_completed_once_all_asked):
+            _run(hang, titles, 0.2)
         # Four workers are busy; what waits behind them must not start once they are free.
         release.set()
         _poster_fanout._get_poster_executor().submit(lambda: None).result(5)

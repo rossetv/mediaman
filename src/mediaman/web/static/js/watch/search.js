@@ -646,6 +646,7 @@
       else if (was && !box.classList.contains('is-open') && phone.matches && !core.reduceMotion()) shut(true);
       // Another script may have hidden it; whether it shows is the bar's to say.
       clear.hidden = false;
+      roomBack();
     }
 
     var shutTimer = null;
@@ -654,6 +655,16 @@
       box.classList.toggle('is-shutting', on);
       // Past its end, in case it never plays.
       if (on) shutTimer = setTimeout(function () { shut(false); }, core.tokenMs('--dur', 200) + 100);
+      roomBack();
+    }
+
+    /* The field took the meter's room while it was out, and the meter gave up its words for it;
+       fitting only ever takes words away, so once the field is back in its button it fits anew. */
+    var squeezing = false;
+    function roomBack() {
+      var was = squeezing;
+      squeezing = box.matches('.is-open, .is-focus, .is-shutting');
+      if (was && !squeezing) window.requestAnimationFrame(fitAgain);
     }
     box.addEventListener('animationend', function (e) { if (e.target === box && e.animationName === 'watch-search-shrink') shut(false); });
 

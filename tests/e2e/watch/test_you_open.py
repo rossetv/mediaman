@@ -3,9 +3,11 @@ view that fades in over them has finished, not drawn once more at full strength 
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
 import pytest
+from PIL import Image, ImageChops
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -33,6 +35,7 @@ _AFTER_FADE = """() => new Promise(resolve => {
 })"""
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_you_open_loading_bars_stay_hidden_once_their_fade_ends(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -51,6 +54,7 @@ def test_you_open_loading_bars_stay_hidden_once_their_fade_ends(
         context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_you_loading_bars_show_again_for_a_slow_group_after_the_fade(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -100,5 +104,40 @@ def test_you_history_at_768_hides_the_watch_page_under_it(
             "height": panel["height"] - 40,
         }
         assert capture.shows_through(page, ".you", box) < 0.01
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("size", [(1000, 800), (1920, 1080)])
+def test_you_history_on_a_wide_screen_hides_what_is_under_it_with_or_without_blur(
+    browser: Any, watch_state: WatchApp, size: tuple[int, int]
+) -> None:
+    context = browser.new_context(viewport={"width": size[0], "height": size[1]})
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.click(".profile-btn")
+        page.wait_for_selector(".you.is-open")
+        capture.settle(page)
+        page.locator('.you-view.is-on [data-you-go="history"]:visible').first.click()
+        page.wait_for_selector(".you.is-wide:not(.is-sizing)")
+        capture.settle(page)
+        panel = page.locator(".you__panel").bounding_box()
+        box = {
+            "x": panel["x"] + 20,
+            "y": panel["y"] + 20,
+            "width": panel["width"] - 40,
+            "height": panel["height"] - 40,
+        }
+        with_page = Image.open(io.BytesIO(page.screenshot(clip=box))).convert("L")
+        page.evaluate(capture._ONLY, ".you")
+        page.evaluate(capture._TWO_FRAMES)
+        without = Image.open(io.BytesIO(page.screenshot(clip=box))).convert("L")
+        # The page's whitest words, under the pane, come through as no more than a faint tint.
+        assert ImageChops.difference(with_page, without).getextrema()[1] <= 10
     finally:
         context.close()

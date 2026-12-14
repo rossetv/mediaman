@@ -169,6 +169,7 @@ def _copies_out_of_place(frames: list[dict]) -> list[str]:
     return out
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_skeletons_fade_where_they_stood_when_the_library_answers(
@@ -184,6 +185,7 @@ def test_skeletons_fade_where_they_stood_when_the_library_answers(
     assert page.errors == []
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_no_matches_is_drawn_once_after_the_results_it_replaces_have_gone(
     browser: Any, watch_app: WatchApp, viewport: str
@@ -209,6 +211,7 @@ def test_no_matches_is_drawn_once_after_the_results_it_replaces_have_gone(
     assert page.errors == []
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_clear(
@@ -260,6 +263,7 @@ def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_
     assert page.errors == []
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("scrolled", [False, True])
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -293,6 +297,7 @@ def test_cleared_results_fade_where_they_stood_before_the_rows_and_sheet_come_in
     assert page.errors == []
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_old_results_waiting_on_a_slow_tmdb_never_brighten_as_they_go(
     browser: Any, watch_app: WatchApp, viewport: str
@@ -321,6 +326,7 @@ def test_old_results_waiting_on_a_slow_tmdb_never_brighten_as_they_go(
     assert page.errors == []
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick_answer(

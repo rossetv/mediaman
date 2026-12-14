@@ -170,6 +170,7 @@
 .setg-pg .gy-nzbget  { background-color: var(--brand-nzbget-bg);  color: color-mix(in srgb, var(--brand-nzbget) 65%, var(--t1)); }
 .setg-pg .gy-docker  { background-color: var(--brand-docker-bg);  color: color-mix(in srgb, var(--brand-docker) 65%, var(--t1)); }
 .setg-pg .gy-mailgun { background-color: var(--brand-mailgun-bg); color: color-mix(in srgb, var(--brand-mailgun) 65%, var(--t1)); }
+.setg-pg .gy-email   { background-color: var(--brand-email-bg);   color: color-mix(in srgb, var(--brand-email) 65%, var(--t1)); }
 .setg-pg .gy-openai  { background-color: var(--brand-openai-bg);  color: color-mix(in srgb, var(--brand-openai) 65%, var(--t1)); }
 .setg-pg .gy-tmdb    { background-color: var(--brand-tmdb-bg);    color: color-mix(in srgb, var(--brand-tmdb) 65%, var(--t1)); }
 .setg-pg .gy-omdb    { background-color: var(--brand-omdb-bg);    color: color-mix(in srgb, var(--brand-omdb) 65%, var(--t1)); }

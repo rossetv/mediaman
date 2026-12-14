@@ -11,6 +11,7 @@ to ``_common``.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -24,6 +25,9 @@ from pydantic import (
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
 from mediaman.scanner.runner import DAY_SETTING_RANGES
+from mediaman.services.infra.url_safety import AWS_REGION_PATTERN
+from mediaman.services.mail.ses import ACCESS_KEY_ID_RE
+from mediaman.services.mail.smtp import SMTP_HOST_RE
 from mediaman.web.repository.search_assist import DAILY_LIMITS
 
 from ._common import (
@@ -150,6 +154,22 @@ class SettingsUpdate(BaseModel):
     mailgun_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     mailgun_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
 
+    # Which provider sends email; never saved means Mailgun.
+    mail_provider: Literal["mailgun", "ses", "smtp"] | None = None
+
+    ses_region: Annotated[str | None, Field(max_length=32)] = None
+    ses_access_key_id: Annotated[str | None, Field(max_length=128)] = None
+    ses_secret_access_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
+    ses_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
+
+    smtp_host: Annotated[str | None, Field(max_length=_HOST_MAX)] = None
+    # As text: an emptied port goes back to the one its security uses.
+    smtp_port: Annotated[str | None, Field(max_length=5)] = None
+    smtp_security: Literal["starttls", "tls"] | None = None
+    smtp_username: Annotated[str | None, Field(max_length=_HOST_MAX)] = None
+    smtp_password: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
+    smtp_from_address: Annotated[str | None, Field(max_length=_MAX_EMAIL_LEN)] = None
+
     tmdb_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
     tmdb_read_token: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
@@ -245,6 +265,8 @@ class SettingsUpdate(BaseModel):
         "radarr_api_key",
         "nzbget_password",
         "mailgun_api_key",
+        "ses_secret_access_key",
+        "smtp_password",
         "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
@@ -263,6 +285,9 @@ class SettingsUpdate(BaseModel):
         "nzbget_username",
         "mailgun_domain",
         "mailgun_from_address",
+        "ses_from_address",
+        "smtp_username",
+        "smtp_from_address",
         "plex_libraries",
         mode="before",
     )
@@ -274,6 +299,73 @@ class SettingsUpdate(BaseModel):
             for item in v:
                 if isinstance(item, str):
                     _reject_crlf(item)
+        return v
+
+    @field_validator("mail_provider", "smtp_security", mode="before")
+    @classmethod
+    def blank_choice_is_not_sent(cls, v: object) -> object:
+        return None if v == "" else v
+
+    @field_validator("ses_region", mode="before")
+    @classmethod
+    def validate_ses_region(cls, v: object) -> object:
+        """A region goes into the host mediaman calls, so only an AWS region name is taken."""
+        if isinstance(v, str) and v.strip():
+            v = v.strip()
+            if not re.fullmatch(AWS_REGION_PATTERN, v):
+                raise ValueError("Amazon SES region must be an AWS region, such as eu-west-1")
+        return v
+
+    @field_validator("ses_access_key_id", mode="before")
+    @classmethod
+    def validate_ses_access_key_id(cls, v: object) -> object:
+        if isinstance(v, str) and v.strip():
+            v = v.strip()
+            if not ACCESS_KEY_ID_RE.fullmatch(v):
+                raise ValueError("Amazon SES access key ID must be capital letters and digits")
+        return v
+
+    @field_validator("smtp_username", mode="before")
+    @classmethod
+    def validate_smtp_username(cls, v: object) -> object:
+        """smtplib can log in only with ASCII; the password is held to ASCII as every key is."""
+        if isinstance(v, str) and not v.isascii():
+            raise ValueError("SMTP user name must be ASCII letters, digits and symbols")
+        return v
+
+    @field_validator("smtp_host", mode="before")
+    @classmethod
+    def validate_smtp_host(cls, v: object) -> object:
+        if isinstance(v, str) and v.strip():
+            v = v.strip()
+            if not SMTP_HOST_RE.fullmatch(v):
+                raise ValueError("SMTP host must be a host name or an IP address")
+        return v
+
+    @field_validator("smtp_port", mode="before")
+    @classmethod
+    def validate_smtp_port(cls, v: object) -> object:
+        if isinstance(v, int) and not isinstance(v, bool):
+            v = str(v)
+        if isinstance(v, str) and v.strip():
+            v = v.strip()
+            if not v.isdigit() or not 1 <= int(v) <= 65535:
+                raise ValueError("SMTP port must be a number from 1 to 65535")
+        return v
+
+    @field_validator("ses_from_address", "smtp_from_address", mode="after")
+    @classmethod
+    def validate_from_address(cls, v: str | None) -> str | None:
+        """An address, or a name and an address as ``Name <address>``."""
+        if v and v.strip():
+            from email.utils import parseaddr
+
+            from mediaman.core.email_validation import validate_email_address
+
+            try:
+                validate_email_address(parseaddr(v)[1])
+            except ValueError as exc:
+                raise ValueError("From address must be an email address") from exc
         return v
 
     @field_validator("scan_day", "scan_time", mode="before")

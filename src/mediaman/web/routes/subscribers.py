@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import sqlite3
 import threading
 from typing import cast
@@ -22,8 +23,8 @@ from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.infra import SafeHTTPError, get_string_setting
-from mediaman.services.mail.mailgun import load_mailgun_client
 from mediaman.services.mail.newsletter import NewsletterConfigError
+from mediaman.services.mail.provider import load_mailer
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.rate_limit.instances import (
     NEWSLETTER_LIMITER as _NEWSLETTER_LIMITER,
@@ -208,9 +209,9 @@ def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] |
     """
     base_url = get_string_setting(conn, "base_url", secret_key=secret_key)
     needs = []
-    mail_missing = load_mailgun_client(conn, secret_key) is None
+    mail_missing = load_mailer(conn, secret_key) is None
     if mail_missing:
-        needs.append("set up Email (Mailgun) under Integrations")
+        needs.append("set up Email under Integrations")
     if not base_url:
         needs.append("set Base URL under General & Schedule")
     elif not base_url.lower().startswith(("http://", "https://")):
@@ -219,7 +220,7 @@ def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] |
         return None
     text = " and ".join(needs)
     if mail_missing:
-        code = "mailgun_not_configured"
+        code = "mail_not_configured"
     else:
         code = "base_url_missing" if not base_url else "base_url_invalid"
     return code, f"{text[0].upper()}{text[1:]} first"
@@ -231,11 +232,15 @@ _SEND_FAILED: dict[str, object] = {
     "message": "Couldn’t send the newsletter. Try again.",
 }
 
-# Mediaman runs one worker process, so the send under way and the last one's outcome live
-# here; both are read and written under the lock so a status read never sees them torn.
+# Mediaman runs one worker process, so the send under way and the outcomes of the last few
+# live here, by send id; all are read and written under the lock so a status read never sees
+# them torn.
 _send_lock = threading.Lock()
 _send_thread: threading.Thread | None = None
-_send_result: dict[str, object] | None = None
+_send_id: str | None = None
+_send_results: dict[str, dict[str, object]] = {}
+# A page that polls every second or two finds its send long before this many newer ones start.
+_KEPT_RESULTS = 8
 
 
 def _send_outcome(
@@ -268,8 +273,8 @@ def _send_outcome(
     if not result.configured:
         _NEWSLETTER_LIMITER.release(admin, reserved)
         code, message = _setup_fault(conn, secret_key) or (
-            "mailgun_not_configured",
-            "Set up Email (Mailgun) first",
+            "mail_not_configured",
+            "Set up Email first",
         )
         return {"ok": False, "error": code, "message": message}
     if result.attempted == 0:
@@ -306,9 +311,9 @@ def _run_send(
     admin: str,
     ip: str,
     reserved: float,
+    send_id: str,
 ) -> None:
     """Run one send on its own thread and connection, and keep its outcome for the status read."""
-    global _send_result
     outcome = _SEND_FAILED
     try:
         conn = open_thread_connection(db_path)
@@ -322,7 +327,9 @@ def _run_send(
         logger.exception("Manual newsletter send failed")
     finally:
         with _send_lock:
-            _send_result = outcome
+            _send_results[send_id] = outcome
+            while len(_send_results) > _KEPT_RESULTS:
+                del _send_results[next(iter(_send_results))]
 
 
 @router.post("/api/newsletter/send")
@@ -334,7 +341,7 @@ def api_send_newsletter(
     """Start a send in the background and answer at once; the page follows it through
     GET /api/newsletter/send/status. A press while a send runs is refused.
     """
-    global _send_thread, _send_result
+    global _send_thread, _send_id
     conn = get_db()
 
     if not body.recipients:
@@ -381,7 +388,7 @@ def api_send_newsletter(
             ip=ip,
             detail={"recipients": len(recipients)},
         )
-        _send_result = None
+        _send_id = started_id = secrets.token_urlsafe(12)
         # Not a daemon, as the request's worker thread is: a graceful shutdown waits for the send.
         _send_thread = threading.Thread(
             target=_run_send,
@@ -393,22 +400,30 @@ def api_send_newsletter(
                 admin,
                 ip,
                 reserved,
+                _send_id,
             ),
             name="newsletter-send",
             daemon=False,
         )
         _send_thread.start()
-    return respond_ok({"status": "started"}, status=202)
+    return respond_ok({"status": "started", "send_id": started_id}, status=202)
 
 
 @router.get("/api/newsletter/send/status")
-def api_send_newsletter_status(admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Whether a send is under way, and once it is over, how it went."""
+def api_send_newsletter_status(
+    admin: str = Depends(get_current_admin), send_id: str | None = None
+) -> JSONResponse:
+    """Whether a send is under way, and once it is over, how it went.
+
+    With ``send_id``, the send the start answer named; without, the latest one.
+    """
     with _send_lock:
-        if _send_thread is not None and _send_thread.is_alive():
+        wanted = _send_id if send_id is None else send_id
+        if wanted == _send_id and _send_thread is not None and _send_thread.is_alive():
             return JSONResponse({"status": "running"})
-        if _send_result is not None:
-            return JSONResponse({"status": "done", "result": _send_result})
+        result = _send_results.get(wanted) if wanted is not None else None
+        if result is not None:
+            return JSONResponse({"status": "done", "result": result})
     return JSONResponse({"status": "idle"})
 
 

@@ -112,54 +112,50 @@ jobs:
           coverage combine coverage-data
           coverage report
 
-  e2e:
-    name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
+  changes:
+    name: What changed
     runs-on: ubuntu-latest
-    # The pages in Chromium and WebKit against the app with fakes for Plex, Radarr and TMDB,
-    # cut into even slices run side by side. Its own jobs, so the unit Tests neither install
-    # browsers nor wait for them.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    # A pull request runs the browser tests only when it touches what the browser uses: the web
+    # app and the factory that serves it, the browser tests, their dependencies or the way CI
+    # runs them. Every push runs them.
+    outputs:
+      browser: ${{ steps.diff.outputs.browser }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: github.event_name == 'pull_request'
         with:
           persist-credentials: false
+          # A pull request's run checks out the merge commit: its first parent is the base.
+          fetch-depth: 2
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
+      - name: Does the browser use any of it
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          pip install --require-hashes -r requirements.lock
-          pip install -e ".[dev,e2e]"
+          if [ "$EVENT" != pull_request ]; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          echo "$changed"
+          if grep -qE '^(src/mediaman/web/|src/mediaman/app_factory\.py$|tests/e2e/|tests/conftest\.py$|pyproject\.toml$|requirements\.lock$|\.github/workflows/(ci|browser-tests)\.yml$)' <<< "$changed"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Playwright version
-        id: playwright
-        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: browsers
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-
-      - name: Install browsers
-        if: steps.browsers.outputs.cache-hit != 'true'
-        run: playwright install --with-deps chromium webkit
-
-      - name: Install browsers' system libraries
-        # The cache holds the browsers, not the packages they need from the runner.
-        if: steps.browsers.outputs.cache-hit == 'true'
-        run: playwright install-deps chromium webkit
-
-      - name: Run browser tests
-        # One test at a time: the tests that sample frames miss them on a busy machine.
-        run: pytest -m e2e tests/e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+  e2e:
+    name: Browser tests
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    # A pull request runs them in Chromium only, a push to main in every engine, and neither runs
+    # the tests that judge motion frame by frame: Nightly runs everything.
+    uses: ./.github/workflows/browser-tests.yml
+    with:
+      engine: ${{ github.event_name == 'pull_request' && 'chromium' || '' }}
+      shards: ${{ github.event_name == 'pull_request' && '[1, 2, 3]' || '[1, 2, 3, 4, 5, 6]' }}
 
   lint:
     name: Lint (ruff)
@@ -337,7 +333,12 @@ jobs:
     name: Build (${{ matrix.platform.arch }})
     # Gate the image build on every check-job, not just tests. A lint or
     # bandit regression is not an excuse to ship.
-    needs: [tests, coverage, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
+    needs: [tests, coverage, changes, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
+    # A pull request that leaves the browser alone skips e2e; that skip must not skip the build.
+    # Any check that failed or was cancelled still stops it, and a push builds only once e2e passed.
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && (github.event_name == 'pull_request' || needs.e2e.result == 'success') }}
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false

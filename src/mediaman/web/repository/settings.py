@@ -43,6 +43,8 @@ SECRET_FIELDS: frozenset[str] = frozenset(
         "radarr_api_key",
         "nzbget_password",
         "mailgun_api_key",
+        "ses_secret_access_key",
+        "smtp_password",
         "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",

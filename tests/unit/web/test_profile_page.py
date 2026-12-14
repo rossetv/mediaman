@@ -429,7 +429,7 @@ def test_only_an_admins_profile_has_a_list_of_other_peoples_tvs(
     ("role", "ready", "says"),
     [
         ("admin", True, "Where download alerts go"),
-        ("admin", False, "Set it up under Email (Mailgun) in Settings"),
+        ("admin", False, "Set it up under Email in Settings"),
         ("viewer", True, "Where download alerts go"),
         ("viewer", False, "Ask an admin"),
     ],

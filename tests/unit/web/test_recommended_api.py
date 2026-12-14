@@ -107,7 +107,7 @@ class TestNewsletterSkipsMintWithoutTmdb:
             secret_key=_SECRET,
             trial=False,
             template=_FakeTemplate(),
-            mailgun=mailgun_stub,
+            mailer=mailgun_stub,
             report_date="2026-05-01",
         )
 

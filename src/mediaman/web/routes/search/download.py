@@ -159,7 +159,7 @@ class _DownloadRequest(SeasonPicks):
 def _resolve_admin_email(conn: sqlite3.Connection, admin: str) -> str | None:
     """Return the notification email for admin, or None if unset. Without an email the caller
     skips the download_notifications row: a placeholder such as the bare username once sent
-    the row into a forever-retry loop in the Mailgun client.
+    the row into a forever-retry loop in the mail client.
     """
     return _get_user_email(conn, admin)
 
