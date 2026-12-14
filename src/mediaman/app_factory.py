@@ -626,6 +626,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.seen import router as seen_router
     from mediaman.web.routes.settings import router as settings_router
     from mediaman.web.routes.setup import router as setup_router
+    from mediaman.web.routes.setup_plex import router as setup_plex_router
     from mediaman.web.routes.subscribers import router as subscribers_router
     from mediaman.web.routes.tv import images as tv_images_router
     from mediaman.web.routes.tv import router as tv_router
@@ -676,6 +677,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(avatars_router)
     app.include_router(plex_link_router)
     app.include_router(setup_router)
+    app.include_router(setup_plex_router)
     app.include_router(watch_pages_router)
     app.include_router(watch_browse_api_router)
     app.include_router(watch_stream_api_router)
