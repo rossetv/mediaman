@@ -164,13 +164,14 @@ _RequestsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: tv_viewe
 # ── pictures and cards ──
 
 
-def _tmdb_kind(size: str) -> str:
+def _tmdb_kind(size: str, scale: float = 1.0) -> str:
+    """The TMDB size for a picture the page asks for at *size*, on a screen *scale* of the stage."""
     width = int(size[1:]) if size[:1] == "w" and size[1:].isdigit() else None
     if size == "original" or (width is not None and width > _TMDB_WIDTHS[-1]):
-        return "tmdb-w1280"
-    if width is None:
-        return "tmdb-w500"
-    return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= width)}"
+        width = _TMDB_WIDTHS[-1]
+    elif width is None:
+        width = 500
+    return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= math.ceil(width * scale))}"
 
 
 def _scale(request: Request) -> float:
@@ -214,9 +215,9 @@ def _picture(
         width = max(int(asked), least) if _WIDTH.fullmatch(asked) else least
         return f"{address}&w={math.ceil(width * scale)}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
-        return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
+        return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1), scale), tmdb.group(2))
     if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
-        return tv_viewer.img_url(request, held, "tmdb-w342", path.group(1))
+        return tv_viewer.img_url(request, held, _tmdb_kind("w342", scale), path.group(1))
     return None
 
 
