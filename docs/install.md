@@ -75,10 +75,10 @@ echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" > .env
 
 with `MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY}` under `environment:`. To keep it out of `docker inspect`, see [The key in a file](#the-key-in-a-file).
 
-If `/data/secret.key` holds a different key, the log warns at each start: without the variable, mediaman would use the file's key and could not read your settings. Once Settings shows your services, copy the key in use into the file:
+If `/data/secret.key` holds a different key, the log warns at each start: without the variable, mediaman would use the file's key and could not read your settings. Once Settings shows your services, copy the key in use, from `MEDIAMAN_SECRET_KEY` or the file `MEDIAMAN_SECRET_KEY_FILE` names, into the file:
 
 ```bash
-docker compose exec -T mediaman sh -c 'k=$(printenv MEDIAMAN_SECRET_KEY) && [ -n "$k" ] && echo "$k" > /data/secret.key && echo ok'
+docker compose exec -T mediaman sh -c 'k=${MEDIAMAN_SECRET_KEY:-}; [ -z "$k" ] && [ -n "${MEDIAMAN_SECRET_KEY_FILE:-}" ] && k=$(cat "$MEDIAMAN_SECRET_KEY_FILE"); [ -n "$k" ] && echo "$k" > /data/secret.key && echo ok'
 ```
 
 **An admin from the command line**, without the setup page:
