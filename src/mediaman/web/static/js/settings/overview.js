@@ -178,8 +178,17 @@
       : 'Whole media folder. Give each library a folder under Libraries & Paths to see what is reclaimable.';
   }
 
+  var shownStorage = null;
+
+  // What the eviction switch on the page says, or null with no switch to read.
+  function evictionOn() {
+    var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
+    return tog ? tog.getAttribute('aria-checked') === 'true' : null;
+  }
+
   // The same figures in words, above Cleanup's settings.
   function paintNow(f) {
+    shownStorage = f;
     var box = document.getElementById('set-now');
     var bar = document.getElementById('set-now-bar');
     var words = document.getElementById('set-now-words');
@@ -192,6 +201,21 @@
         ? 'Not set up: give the libraries a folder under Libraries & Paths to see their disks here.'
         : 'Couldn’t read the disks. Reload to try again.';
       return;
+    }
+    // The switch turned and not yet saved: read as it will once saved. Off, only the free space is
+    // available; on, each disk's free space above what it keeps free plus what it could reclaim.
+    if (f.configured && !f.would_be && evictionOn() === false) {
+      f = Object.assign({}, f, { would_be: true, available_bytes: f.free_bytes, above_keep_free_bytes: f.free_bytes, short_of_keep_free_bytes: 0 });
+    } else if (f.configured && f.would_be && evictionOn() === true) {
+      var above = 0, available = 0;
+      (f.disks || []).forEach(function (d) {
+        above += Math.max(d.free_bytes - d.keep_free_bytes, 0);
+        available += Math.max(d.free_bytes + d.reclaimable_bytes - d.keep_free_bytes, 0);
+      });
+      f = Object.assign({}, f, {
+        would_be: false, available_bytes: available, above_keep_free_bytes: above,
+        short_of_keep_free_bytes: Math.max(above + f.reclaimable_bytes - available, 0),
+      });
     }
     box.classList.toggle('is-idle', f.would_be);
     var total = f.total_bytes || 1;
@@ -244,6 +268,7 @@
     var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
     var line = document.querySelector('.stx-link[data-sec="cleanup"] .stx-link__sub');
     if (tog && line) line.textContent = SIDE_LINES[tog.getAttribute('aria-checked') === 'true' ? 'on' : 'off'];
+    if (shownStorage) paintNow(shownStorage);
   }
 
   // Whether Radarr or Sonarr has both its address and its key entered on the page.
