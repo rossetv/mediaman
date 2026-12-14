@@ -606,11 +606,17 @@ def _process_one_notification(
         _clear_backoff(int(row_id))
         logger.info("Download notification sent to %s for '%s'", mask_email(email), title)
 
-    except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error):
+    except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error, ValueError):
         # rationale: outer boundary — scheduler must survive a single bad row;
         # covers Mailgun transport failures (SafeHTTPError, RequestException),
-        # Radarr/Sonarr errors (ArrError), and DB write failures (sqlite3.Error).
-        logger.exception("Failed to process download notification id=%s for '%s'", row_id, title)
+        # Radarr/Sonarr errors (ArrError), DB write failures (sqlite3.Error) and
+        # a row whose data cannot be used (ValueError, e.g. a malformed address).
+        logger.exception(
+            "Failed to process download notification id=%s to %s for '%s'",
+            row_id,
+            mask_email(email),
+            title,
+        )
         # Mailgun (or another downstream) failed — apply genuine *arr backoff
         # so a Mailgun-down period doesn't burn N tries per minute.
         _record_arr_failure(int(row_id), now_dt)
