@@ -76,8 +76,8 @@ const SCENARIOS = {
     await t.step(1500);
     return { gaveUp, error: report && report.error, says: t.says(), buttons: buttonsOf(t) };
   },
-  // A converted film hls.js plays fails to decode, and again a moment later.
-  async mediaError() {
+  // A converted film hls.js plays fails to decode, again a moment later, and, `more`, again.
+  async mediaError(more) {
     const t = tv({ kept: 'old', can: HLS_ONLY });
     const made = [];
     class Hls {
@@ -114,7 +114,15 @@ const SCENARIOS = {
     await t.step(1500);
     made[0].fail();
     await t.step(1500);
-    return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors };
+    // Mends that cure nothing are followed by the stream loaded anew, before any error page.
+    if (more) {
+      t.video.fire('loadedmetadata');
+      await t.step(500);
+      made[0].fail();
+      await t.step(5000);
+    }
+    const reports = t.paths('poll').map((c) => c.body.report).filter(Boolean).map((r) => r.state);
+    return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors, reports };
   },
   // A film picked up after a restart, on a page opened again, whose stream never plays: asked for
   // again rather than given up on.
