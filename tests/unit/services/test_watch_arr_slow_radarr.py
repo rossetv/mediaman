@@ -39,6 +39,15 @@ class _Hold:
 
 
 _HOLD = _Hold()
+# How long each page said it would wait for the view, None for as long as it takes.
+_WAITS: list[float | None] = []
+
+
+class _TimedFuture(Future):
+    def result(self, timeout=None):
+        if threading.current_thread() is threading.main_thread():
+            _WAITS.append(timeout)
+        return super().result(timeout)
 
 
 class _SlowRadarr(BaseHTTPRequestHandler):
@@ -69,6 +78,7 @@ def slow_radarr(monkeypatch):
         _arr.arr_build, "build_radarr_from_db", lambda *_: ArrClient(RADARR_SPEC, url, "k")
     )
     monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    monkeypatch.setattr(_arr, "Future", _TimedFuture)
     yield
     _HOLD.let_go.set()
     _end_builds()
@@ -88,12 +98,16 @@ def _page(now, seconds=PAGE_S):
 
 
 def _held_pages(now, count):
-    """*count* pages made while Radarr holds its films back, and whether any waited on them."""
+    """*count* pages made while Radarr holds its films back; whether any waited on them, held or
+    set to wait longer than its own limit."""
     _HOLD.ran_out.clear()
     _HOLD.let_go.clear()
+    _WAITS.clear()
     try:
         views = [_page(now) for _ in range(count)]
-        return views, _HOLD.ran_out.is_set()
+        assert _WAITS, "no page waited for the view at all"
+        longer = any(wait is None or wait > PAGE_S for wait in _WAITS)
+        return views, _HOLD.ran_out.is_set() or longer
     finally:
         _HOLD.let_go.set()
         _end_builds()
