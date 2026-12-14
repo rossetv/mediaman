@@ -521,6 +521,19 @@ const scenarios = {
     return { hovered, drawn: p.aheads.length };
   },
 
+  // Drawn from its preview alone and taken back: work for the page held meanwhile runs, and later work runs at once.
+  async pageWorkAfterUndraw() {
+    const p = carried();
+    const ran = [];
+    p.draw();
+    p.detail.underTitle(() => ran.push('held'));
+    p.detail.undraw();
+    p.tick();
+    p.detail.underTitle(() => ran.push('later'));
+    p.tick();
+    return { ran };
+  },
+
   // A show whose seasons are picked, drawn from its preview: Download waits for the page, through a failed try.
   async drawnDownloadWaits() {
     let down = true;

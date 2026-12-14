@@ -1860,6 +1860,10 @@ def test_only_a_title_asked_for_on_the_chance_it_opens_says_so_to_the_server() -
     assert _run("aheadMarked") == {"hovered": ["/api/watch/title/movie-120?ahead=1"], "drawn": 1}
 
 
+def test_work_for_the_page_held_while_a_preview_was_drawn_runs_once_it_is_taken_back() -> None:
+    assert _run("pageWorkAfterUndraw") == {"ran": ["held", "later"]}
+
+
 def test_a_title_opened_on_what_was_asked_ahead_and_then_refused_is_asked_again_and_opens() -> None:
     assert _run("aheadRefusedOnOpen") == {
         "meanwhile": {"asked": 2, "failed": False},

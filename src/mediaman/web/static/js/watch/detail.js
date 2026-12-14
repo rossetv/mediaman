@@ -827,6 +827,7 @@
   }
 
   function shut() {
+    letPageOn(); // a preview taken back never drew the title its held work waited on
     stopMorph();
     root.hidden = true;
     unpull();
