@@ -29,19 +29,33 @@ class TestFormatBytes:
         assert format_bytes(500) == "500 B"
 
     def test_kilobytes(self):
-        assert format_bytes(2048) == "2.0 KB"
+        assert format_bytes(2048) == "2 KB"
 
     def test_megabytes(self):
-        assert format_bytes(5 * 1024 * 1024) == "5.0 MB"
+        assert format_bytes(5 * 1024 * 1024) == "5 MB"
 
     def test_gigabytes(self):
         assert format_bytes(int(2.5 * 1024 * 1024 * 1024)) == "2.5 GB"
 
     def test_terabytes(self):
-        assert format_bytes(3 * 1024 * 1024 * 1024 * 1024) == "3.0 TB"
+        assert format_bytes(3 * 1024 * 1024 * 1024 * 1024) == "3 TB"
 
     def test_large_value_drops_decimal(self):
         assert format_bytes(150 * 1024 * 1024 * 1024) == "150 GB"
+
+    def test_a_value_that_rounds_to_1024_shows_in_the_next_unit(self):
+        assert format_bytes(1024**2 - 1) == "1 MB"
+        assert format_bytes(1024**3 - 1) == "1 GB"
+        assert format_bytes(1024**4 - 1) == "1 TB"
+
+    def test_a_value_that_rounds_up_to_100_shows_no_decimal(self):
+        assert format_bytes(int(99.96 * 1024**3)) == "100 GB"
+
+    def test_a_whole_value_below_100_drops_the_trailing_zero(self):
+        assert format_bytes(int(4.98 * 1024**3)) == "5 GB"
+
+    def test_terabytes_past_1024_stay_in_terabytes(self):
+        assert format_bytes(2048 * 1024**4) == "2048 TB"
 
 
 class TestParseIsoUtc:
