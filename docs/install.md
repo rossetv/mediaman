@@ -32,9 +32,8 @@ services:
     ports:
       - "8282:8282"
     environment:
-      MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY:?run the line that makes .env}
-      # Only to sign in over plain http at home; see Sign in below.
-      # MEDIAMAN_FORCE_SECURE_COOKIES: "false"
+      # Plain http on a home network. Delete this line behind https.
+      MEDIAMAN_FORCE_SECURE_COOKIES: "false"
     volumes:
       - mediaman-data:/data
       - /path/to/your/media:/media
@@ -46,21 +45,45 @@ volumes:
 
 Put your own folder in place of `/path/to/your/media`, and mount it at the path Plex uses for it: where Plex's libraries are under `/mnt/films`, write `/mnt/films:/mnt/films`, and under `environment:` add `MEDIAMAN_MEDIA_PATH: /mnt/films`, where the weekly email then reads its disk figures.
 
-Then make the key, start mediaman and create the first admin:
-
 ```bash
-[ -f .env ] || (umask 077 && echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" > .env)
 docker compose up -d
-docker compose exec mediaman mediaman-create-user
+docker logs mediaman
 ```
 
-Keep `.env` safe; only you can read it (an older `.env` needs `chmod 600 .env`). The key encrypts the tokens and passwords you enter in Settings, and without it they cannot be read. The password needs 12 characters or more, with three of lowercase, uppercase, digits and symbols, or 20 or more as a phrase of several words. One that is common, holds the username, repeats a few characters or is mostly a run such as 12345 is refused.
+Open `http://<host>:8282` in a browser, and set it up there: the first person in makes the admin account, then connects Plex and the rest.
 
 ### Sign in
 
-Open `http://localhost:8282` in Chrome or Firefox. The session cookie is `Secure`, so from Safari or another machine use https, or set `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` under `environment:` and run `docker compose up -d` again.
+The first time, the page asks for a setup code. It is in the output of `docker logs mediaman`:
 
-The session cookie is `__Host-session_token`, which only this host can set. With `MEDIAMAN_FORCE_SECURE_COOKIES: "false"` it is `session_token`, as a browser takes a `__Host-` cookie only when it is `Secure`. A browser that still has the older `session_token` cookie is signed out once, and the cookie removed.
+- It works for 30 minutes after mediaman starts; `docker compose restart mediaman` prints a new one, as it does after too many wrong tries.
+- It works only from your home network, not through a proxy mediaman is not told to trust, and only until the first admin exists.
+
+The password needs 12 characters or more, with three of lowercase, uppercase, digits and symbols, or 20 or more as a phrase of several words. One that is common, holds the username, repeats a few characters or is mostly a run such as 12345 is refused.
+
+mediaman makes its secret key in `/data/secret.key` on first start. It encrypts the tokens and passwords you enter in Settings, and without it they cannot be read, so keep `/data` backed up with it.
+
+Behind https, delete the `MEDIAMAN_FORCE_SECURE_COOKIES` line and run `docker compose up -d`: the session cookie is then `Secure` and named `__Host-session_token`. With the line, it is `session_token`, as a browser takes a `__Host-` cookie only when it is `Secure`.
+
+### Advanced
+
+**Your own key.** Set `MEDIAMAN_SECRET_KEY` under `environment:` and it wins over `/data/secret.key`:
+
+```bash
+echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" > .env
+```
+
+with `MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY}` under `environment:`. To keep it out of `docker inspect`, see [The key in a file](#the-key-in-a-file).
+
+**An admin from the command line**, without the setup page:
+
+```bash
+docker compose exec mediaman mediaman-create-user
+```
+
+It asks for the username and password. `--username NAME` skips the first question, `--password-stdin` reads the password from a pipe, and `--role viewer` makes a viewer. [People](#people) has the rest.
+
+**A reverse proxy.** Give mediaman the proxy's address with `MEDIAMAN_TRUSTED_PROXIES`, so the home-network check sees who is really asking; see [Https and a reverse proxy](#https-and-a-reverse-proxy).
 
 ### The key in a file
 

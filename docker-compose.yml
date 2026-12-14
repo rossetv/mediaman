@@ -11,12 +11,14 @@ services:
       - path: .env
         required: false
     environment:
-      - MEDIAMAN_SECRET_KEY=${MEDIAMAN_SECRET_KEY}
+      # Optional: without it, mediaman makes /data/secret.key on first start.
+      - MEDIAMAN_SECRET_KEY=${MEDIAMAN_SECRET_KEY:-}
       - MEDIAMAN_PORT=${MEDIAMAN_PORT:-8282}
       - MEDIAMAN_DATA_DIR=${MEDIAMAN_DATA_DIR:-/data}
       - MEDIAMAN_BIND_HOST=${MEDIAMAN_BIND_HOST:-0.0.0.0}
       - MEDIAMAN_TRUSTED_PROXIES=${MEDIAMAN_TRUSTED_PROXIES:-}
-      - MEDIAMAN_FORCE_SECURE_COOKIES=${MEDIAMAN_FORCE_SECURE_COOKIES:-}
+      # Plain http on a home network. Set to true (or delete) behind https.
+      - MEDIAMAN_FORCE_SECURE_COOKIES=${MEDIAMAN_FORCE_SECURE_COOKIES:-false}
       # Colon-separated list of filesystem roots inside which mediaman may
       # delete files. Required for eviction; fails closed if unset.
       # Example: MEDIAMAN_DELETE_ROOTS=/media/movies:/media/tv
