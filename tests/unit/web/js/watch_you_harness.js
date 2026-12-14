@@ -58,6 +58,7 @@ const FRAGMENTS = {
       ['div', { id: 'inner', class: 'scroller' }, ['p', { id: 'deep' }]]]),
     view('profile/email', 'Email', [['input', { id: 'email' }], ['a', { id: 'out', href: '/downloads' }],
       ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'yo-foot' }]]),
+    view('profile/notifications', 'Notification settings', [['input', { id: 'weekly' }]]),
     view('profile/subtitles', 'Subtitles', [['button', { id: 'to-sublang', 'data-you-go': 'profile/subtitles/language' }]]),
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])],
   '/history': ['div', { 'data-you-group': 'history', 'data-styles': '', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/history.js?v=1' }, view('history', 'History', [], 'wide')],
@@ -348,6 +349,17 @@ const scenarios = {
     };
   },
 
+  // The weekly email's old address lands on Users, and the bar says so.
+  async oldWeekly() {
+    const out = {};
+    for (const u of ['/settings/newsletter', '/?you=settings/newsletter']) {
+      const p = open(u);
+      await p.settle();
+      out[u] = [p.at(), p.tab.entries.length];
+    }
+    return out;
+  },
+
   async loginRedirect() {
     const at = async (url) => {
       const p = open(url, { server: () => ({ status: 200, to: '/login' }) });
@@ -495,6 +507,13 @@ const scenarios = {
     const upped = [p.at(), p.title()];
     await p.click('up');
     return { deep, escaped, upped, hub: [p.at(), p.title(), p.upHidden()] };
+  },
+
+  // The notification settings link opens its own view, one step below Profile.
+  async notificationsLink() {
+    const p = open('/?you=profile/notifications');
+    await p.settle();
+    return { at: p.at(), title: p.title(), upHidden: p.upHidden() };
   },
 
   async stillCloses() {

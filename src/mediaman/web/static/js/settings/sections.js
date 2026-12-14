@@ -45,8 +45,10 @@
     nav.animate(into ? under : under.slice().reverse(), how);
   }
 
+  // The weekly email section is now a card in Users, so its old address lands there.
   function partsOf(to) {
     var parts = String(to || '').split('/');
+    if (parts[1] === 'newsletter') parts[1] = 'users';
     return parts[0] === 'settings' ? parts : null;
   }
 

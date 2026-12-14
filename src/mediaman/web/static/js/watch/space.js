@@ -1492,7 +1492,7 @@
     var s = stats.storage;
     Z = { segs: [] };
     if (!stats.show_storage) {
-      pane.append(empty('i-plug', 'Connect Plex to get started', 'Add your Plex URL and token in Settings.', ['Open Settings', '/settings']));
+      pane.append(empty('i-plug', 'Connect Plex to get started', 'Then this shows how full your disks are.', ['Set up Plex', '/setup/plex?single=1&back=watch']));
       return;
     }
     var body = Z.body = el('div', 'space-body');
@@ -3098,7 +3098,7 @@
     a = again[id] = { item: found.it, group: groupKey(found.g), groupData: groupData, step: 'queued', pct: 0, since: Date.now() };
     var name = found.it.title;
     paintGo(li, a);
-    core.toast(name + ' is queued to download again. You’ll get an email when it’s ready.', { variant: 'success' });
+    core.toastQueuedAgainAsking(name);
     MM.api.post('/api/media/redownload', found.it.redownload).then(function () {
       a.asked = true;
       schedule();

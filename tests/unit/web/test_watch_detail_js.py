@@ -665,6 +665,18 @@ def test_a_pick_promises_an_email_only_where_its_reply_says_this_person_gets_one
         assert run["accepted"] == {"primary": "Queued", "email": name != "noEmail"}, name
 
 
+def test_a_pick_without_an_email_or_with_ready_emails_off_promises_none_and_links_the_settings() -> (
+    None
+):
+    out = _run("recEmail")
+    for name in ("noAddress", "off"):
+        assert out[name]["accepted"] == {"primary": "Queued", "email": True}, name
+        assert out[name]["promises"] is False, name
+        assert "/?you=profile/notifications" in out[name]["settings"], name
+    assert out["movie"]["promises"] is True
+    assert "/?you=profile/notifications" not in out["movie"]["settings"]
+
+
 def test_season_chips_count_the_picked_seasons_and_send_them() -> None:
     out = _run("seasonPicker")
     assert out["initial"]["chips"] == [
@@ -2345,6 +2357,34 @@ def test_an_evicted_film_says_so_drained_and_offers_download_again() -> None:
         opened["under"]
         == "Its space went to Quiet Engines yesterday. One press downloads it again."
     )
+
+
+def test_download_again_promises_no_email_to_someone_without_one() -> None:
+    out = _evicted("filmNoEmail")
+    assert out["toasts"] == [
+        "The Lantern Keepers is queued to download again. "
+        "No email is set up, so you won’t be told by email."
+    ]
+    assert out["link"] == "/?you=profile/notifications"
+    assert "you’ll get an email" not in out["under"]
+
+
+def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
+    out = _evicted("filmNoMailServer")
+    assert out["toasts"] == ["The Lantern Keepers is queued to download again."]
+    assert out.get("link") is None
+    assert "email" not in out["under"]
+
+
+def test_seasons_downloaded_again_by_someone_with_no_email_offer_the_notification_settings() -> (
+    None
+):
+    toast = _evicted("seasonsBackNoEmail")["after"]
+    assert toast["toasts"] == [
+        "The Long Coast is queued to download again. "
+        "No email is set up, so you won’t be told by email."
+    ]
+    assert toast["actions"] == ["Notification settings"]
 
 
 def test_download_again_goes_queued_at_once_then_downloading_with_the_colour_rising() -> None:

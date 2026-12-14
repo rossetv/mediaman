@@ -24,6 +24,7 @@ from mediaman.core.time import now_iso
 from mediaman.scanner.repository.watch_credit import keep_credited_plays
 from mediaman.services.avatars import files as avatar_files
 from mediaman.services.cast.tickets import get_ticket_store
+from mediaman.services.mail.choices import WEEKLY_SQL
 from mediaman.web.auth._password_hash_helpers import (
     BCRYPT_ROUNDS,
     _LastUser,
@@ -53,6 +54,10 @@ class EmailTakenError(Exception):
     """Raised by `set_user_email` when the address is someone else's."""
 
 
+class EmailRequiredError(Exception):
+    """Raised by `set_user_email` when it would take away a user's address: it can only change."""
+
+
 ROLES = ("admin", "viewer")
 
 
@@ -67,6 +72,9 @@ class UserRecord(TypedDict):
     created_at: str
     email: str | None
     role: str
+    notify_weekly: bool
+    notify_ready: bool
+    notify_updates: bool
 
 
 def _usernames(conn: sqlite3.Connection) -> list[str]:
@@ -194,7 +202,9 @@ def create_user(
 
 def list_users(conn: sqlite3.Connection) -> list[UserRecord]:
     rows = conn.execute(
-        "SELECT id, username, created_at, email, role FROM admin_users ORDER BY id"
+        "SELECT u.id, u.username, u.created_at, u.email, u.role,"
+        f" {WEEKLY_SQL} AS weekly, u.notify_ready, u.notify_updates"
+        " FROM admin_users u ORDER BY u.id"
     ).fetchall()
     return [
         {
@@ -203,6 +213,9 @@ def list_users(conn: sqlite3.Connection) -> list[UserRecord]:
             "created_at": row["created_at"],
             "email": row["email"],
             "role": row["role"],
+            "notify_weekly": bool(row["weekly"]),
+            "notify_ready": bool(row["notify_ready"]),
+            "notify_updates": bool(row["notify_updates"]),
         }
         for row in rows
     ]
@@ -299,14 +312,14 @@ def set_user_email(
     username: str,
     email: str | None,
     *,
-    allow_subscriber: bool = False,
     audit_actor: str | None = None,
     audit_ip: str = "",
 ) -> None:
-    """Set or clear the notification email for *username*.
+    """Set or change the notification email for *username*; once set it is never cleared.
 
-    Empty / whitespace-only strings collapse to ``NULL`` so the column
-    always holds either ``NULL`` or a validated address. Validation is
+    Empty / whitespace-only strings mean no address: kept as ``NULL`` for a
+    user who has none, refused for one who has one, so the column always
+    holds either ``NULL`` or a validated address. Validation is
     delegated to `mediaman.core.email_validation.validate_email_address`,
     which raises ``ValueError`` on a malformed input.
 
@@ -323,9 +336,11 @@ def set_user_email(
 
     Raises:
         ValueError: the address is malformed.
-        EmailTakenError: another user has the address, or *username* is not an
-            admin and the newsletter goes to it, unless *allow_subscriber* says
-            an admin vouches for it. An address kept as it is always passes.
+        EmailRequiredError: no address is given and *username* has one.
+        EmailTakenError: another user has the address. An address kept as it is always
+            passes.
+
+    A guest subscriber's address may be used too; the guest's subscription is left as it is.
     """
     from mediaman.core.email_validation import validate_email_address
 
@@ -339,9 +354,12 @@ def set_user_email(
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         previous = get_user_email(conn, username)
-        if normalised is not None and _address_is_taken(
-            conn, username, normalised, previous, allow_subscriber=allow_subscriber
-        ):
+        if normalised is None and previous is not None:
+            raise EmailRequiredError
+        new = normalised
+        if previous is not None and normalised is not None:
+            new = None if previous.lower() == normalised.lower() else normalised
+        if new is not None and _held_by_another_user(conn, username, new):
             raise EmailTakenError
         conn.execute(
             "UPDATE admin_users SET email = ? WHERE username = ?",
@@ -362,24 +380,12 @@ def set_user_email(
             )
 
 
-def _address_is_taken(
-    conn: sqlite3.Connection,
-    username: str,
-    email: str,
-    previous: str | None,
-    *,
-    allow_subscriber: bool,
-) -> bool:
+def _held_by_another_user(conn: sqlite3.Connection, username: str, email: str) -> bool:
     # Nobody proves an address is theirs, and one person's picks and notices follow it.
-    if previous is not None and previous.lower() == email.lower():
-        return False
     row = conn.execute(
         "SELECT EXISTS (SELECT 1 FROM admin_users WHERE email = ? COLLATE NOCASE"
-        " AND username != ?)"
-        " OR (NOT ? AND EXISTS (SELECT 1 FROM subscribers WHERE email = ? COLLATE NOCASE"
-        " AND active = 1)"
-        " AND EXISTS (SELECT 1 FROM admin_users WHERE username = ? AND role != 'admin'))",
-        (email, username, allow_subscriber, email, username),
+        " AND username != ?)",
+        (email, username),
     ).fetchone()
     return bool(row[0])
 

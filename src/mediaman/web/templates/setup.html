@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "_service_fields.html" as fields with context %}
+{# Nobody is signed in at the start, and later steps want no remote or Play on over them. #}
+{% set signed_out_page = true %}
+
+{% block title %}Set up · mediaman{% endblock %}
+
+{# The service rows, pills and logo tiles are Settings' own, which only app.css carries. #}
+{% block head %}
+<link rel="stylesheet" href="/static/bundle/app.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_setup.css?v={{ static_v }}">
+<script src="/static/js/core/reauth.js?v={{ static_v }}" defer></script>
+<script src="/static/js/password-form.js?v={{ static_v }}" defer></script>
+<script src="/static/js/setup.js?v={{ static_v }}" defer></script>
+{% endblock %}
+
+{% block content %}
+{% include "settings/_logos.html" %}
+<div class="login-page login-page--signin su-page" id="su-page">
+  <div class="mm-sky" aria-hidden="true"><i></i><i></i></div>
+  <div class="login-card su-card setg-pg" id="su-card" data-step="{{ step }}" data-return="{{ back[0] }}"{% if single %} data-single{% endif %}>
+
+    <div class="su-head">
+      <div class="login-brand su-brand" id="su-brand"><span aria-label="mediaman" role="img"><svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></span></div>
+
+      {% set bar = [("account", "Account"), ("plex", "Plex"), ("libraries", "Libraries"), ("apps", "Downloads"), ("email", "Email"), ("address", "Address")] %}
+      <nav class="su-bar" id="su-bar" aria-label="Setup steps" hidden>
+        <ol class="su-dots">
+          {% for name, label in bar %}
+          <li data-for="{{ name }}"><span class="su-dot"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg></span><span class="su-dot-l">{{ label }}</span></li>
+          {% endfor %}
+        </ol>
+        <div class="su-bar-m" aria-hidden="true"><span id="su-bar-n">Step 1 of 6</span><span class="su-bar-name" id="su-bar-name">Account</span><span class="su-track"><i id="su-track"></i></span></div>
+      </nav>
+
+      <div class="su-single" id="su-single" hidden>
+        <a class="su-link su-single-back" href="{{ back[0] }}"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg>{{ back[1] }}</a>
+        <span class="su-single-l">Finish setting up</span>
+      </div>
+    </div>
+
+    <div class="su-stage" id="su-stage">
+      {% include "setup/_step_welcome.html" %}
+      {% include "setup/_step_account.html" %}
+      {% include "setup/_step_plex.html" %}
+      {% include "setup/_step_libraries.html" %}
+      {% include "setup/_step_apps.html" %}
+      {% include "setup/_step_email.html" %}
+      {% include "setup/_step_address.html" %}
+      {% include "setup/_step_done.html" %}
+    </div>
+    <p class="sr-only" id="su-said" role="status"></p>
+  </div>
+</div>
+{% endblock %}

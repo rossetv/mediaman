@@ -867,7 +867,7 @@ const scenarios = {
   // A person's own pick: what it says, its download, and what the admin is offered.
   async ownPick() {
     let asked = 0;
-    const emailed = Object.assign({}, OWN_PICK, { download: Object.assign({}, OWN_PICK.download, { state: 'queued', notify: true }) });
+    const emailed = Object.assign({}, OWN_PICK, { download: Object.assign({}, OWN_PICK.download, { state: 'queued', mail: 'on' }) });
     const p = load({ admin: true, hash: '#title=pick-9', routes: { '/api/watch/title/pick-9': () => Promise.resolve(asked++ ? emailed : OWN_PICK) } });
     p.run();
     await settle();
@@ -2240,7 +2240,7 @@ const scenarios = {
   },
 
   async recDownload() {
-    const emailed = Object.assign({}, REC_DL, { download: Object.assign({}, REC_DL.download, { state: 'queued', notify: true }) });
+    const emailed = Object.assign({}, REC_DL, { download: Object.assign({}, REC_DL.download, { state: 'queued', mail: 'on' }) });
     let asked = 0;
     const p = load({ routes: { '/api/watch/title/rec-5': () => Promise.resolve(asked++ ? emailed : REC_DL) } });
     p.run();
@@ -2258,7 +2258,7 @@ const scenarios = {
   async recEmail() {
     const run = async (kind, accepted) => {
       const rec = (state, pct, notify) => Object.assign({}, REC_DL, { kind, download: Object.assign({}, REC_DL.download, {
-        state, pct, notify, answered: true, service: kind === 'movie' ? 'radarr' : 'sonarr' }) });
+        state, pct, mail: notify === true ? 'on' : notify || undefined, answered: true, service: kind === 'movie' ? 'radarr' : 'sonarr' }) });
       let reply = () => Promise.resolve(rec(null, null, false));
       let refuse = true;
       const p = load({
@@ -2295,9 +2295,11 @@ const scenarios = {
       if (answer) answer();
       await settle();
       out.accepted = shown();
+      out.promises = p.ttl().querySelectorAll('.ttl__note').some((n) => /you’ll get an email/.test(n.textContent));
+      out.settings = p.ttl().querySelectorAll('.ttl__note a').map((a) => a.getAttribute('href'));
       return out;
     };
-    return { movie: await run('movie', true), show: await run('show', true), noEmail: await run('movie', false) };
+    return { movie: await run('movie', true), show: await run('show', true), noEmail: await run('movie', false), noAddress: await run('movie', 'none'), off: await run('movie', 'off') };
   },
 
   async seasonPicker() {

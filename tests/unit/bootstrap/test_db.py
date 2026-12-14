@@ -194,13 +194,11 @@ def _bootstrap(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="mediaman.bootstrap.db"):
         bootstrap_db(app, SimpleNamespace(data_dir=str(tmp_path), secret_key="x"))
     app.state.db.close()
-    return [r.getMessage() for r in caplog.records if "mediaman-create-user" in r.getMessage()]
+    return [r.getMessage() for r in caplog.records if "No users yet" in r.getMessage()]
 
 
-def test_startup_with_no_users_names_the_create_user_command(tmp_path, caplog):
-    assert _bootstrap(tmp_path, caplog) == [
-        "No users yet: create one with docker compose exec mediaman mediaman-create-user"
-    ]
+def test_startup_with_no_users_says_to_open_mediaman_in_a_browser(tmp_path, caplog):
+    assert _bootstrap(tmp_path, caplog) == ["No users yet: open mediaman in a browser to set it up"]
 
 
 def test_startup_with_a_user_says_nothing_about_creating_one(tmp_path, caplog):

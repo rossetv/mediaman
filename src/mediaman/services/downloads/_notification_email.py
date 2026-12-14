@@ -249,6 +249,12 @@ def _site(base_url: str) -> str:
     return site if site.lower().startswith(("http://", "https://")) else ""
 
 
+def _account_site(row: ClaimedNotificationRow, base_url: str) -> str:
+    """The site address a mail's foot links the asker's notification settings on; "" (no link)
+    for a row that names no user."""
+    return _site(base_url) if row.username else ""
+
+
 def _watch_url(row: ClaimedNotificationRow, base_url: str, year: str = "") -> str:
     """The address that opens the title on Watch, or "" (no button) with no usable site
     address. A title with no TMDB id is searched for by name.
@@ -336,6 +342,7 @@ def build_email_payload(
         description=meta["description"],
         watch_url=_watch_url(row, base_url, str(meta["year"] or "")),
         site=_site(base_url),
+        account_site=_account_site(row, base_url),
     )
     return subject, html
 
@@ -383,5 +390,6 @@ def build_update_payload(
         season_label=label,
         poster_src=_mail_picture(poster, "w500", secret_key, base_url),
         site=_site(base_url),
+        account_site=_account_site(row, base_url),
     )
     return _UPDATE_SUBJECTS[template_name].format(what=what), html

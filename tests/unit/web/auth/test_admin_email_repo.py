@@ -13,6 +13,7 @@ from mediaman.web.auth.password_hash import (
     list_users,
     set_user_email,
 )
+from mediaman.web.auth.password_hash._user_crud import EmailRequiredError
 
 
 @pytest.fixture
@@ -41,14 +42,23 @@ def test_set_user_email_normalises_whitespace(conn: sqlite3.Connection) -> None:
     assert get_user_email(conn, "owner") == "admin@example.com"
 
 
-def test_set_user_email_none_clears_value(conn: sqlite3.Connection) -> None:
+def test_set_user_email_none_is_refused_and_keeps_the_address(conn: sqlite3.Connection) -> None:
     set_user_email(conn, "owner", "admin@example.com")
-    set_user_email(conn, "owner", None)
-    assert get_user_email(conn, "owner") is None
+    with pytest.raises(EmailRequiredError):
+        set_user_email(conn, "owner", None)
+    assert get_user_email(conn, "owner") == "admin@example.com"
 
 
-def test_set_user_email_empty_string_clears_value(conn: sqlite3.Connection) -> None:
+def test_set_user_email_empty_string_is_refused_and_keeps_the_address(
+    conn: sqlite3.Connection,
+) -> None:
     set_user_email(conn, "owner", "admin@example.com")
+    with pytest.raises(EmailRequiredError):
+        set_user_email(conn, "owner", "  ")
+    assert get_user_email(conn, "owner") == "admin@example.com"
+
+
+def test_blank_email_for_a_user_with_none_stays_unset(conn: sqlite3.Connection) -> None:
     set_user_email(conn, "owner", "")
     assert get_user_email(conn, "owner") is None
 
@@ -102,15 +112,15 @@ class TestSetUserEmailAuditInTransaction:
         assert '"cleared":false' in row["detail"]
         assert get_user_email(conn, "owner") == "ops@example.com"
 
-    def test_clears_audit_row_has_cleared_true(self, conn: sqlite3.Connection) -> None:
-        """Clearing an email writes a detail with cleared:true."""
+    def test_a_refused_clear_writes_no_audit_row(self, conn: sqlite3.Connection) -> None:
         set_user_email(conn, "owner", "ops@example.com")
-        set_user_email(conn, "owner", None, audit_actor="owner", audit_ip="1.2.3.4")
+        with pytest.raises(EmailRequiredError):
+            set_user_email(conn, "owner", None, audit_actor="owner", audit_ip="1.2.3.4")
         row = conn.execute(
             "SELECT detail FROM audit_log WHERE action = 'sec:user.email_updated'"
         ).fetchone()
-        assert row is not None
-        assert '"cleared":true' in row["detail"]
+        assert row is None
+        assert get_user_email(conn, "owner") == "ops@example.com"
 
     def test_no_audit_row_without_actor(self, conn: sqlite3.Connection) -> None:
         set_user_email(conn, "owner", "ops@example.com")

@@ -4,6 +4,37 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
+  {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
+     Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
+     the data-on-* values; Plex's name and the libraries' names come from Plex. #}
+  {% set s = settings or {} %}
+  {% set app_names = [] %}
+  {% for key, name in [("radarr", "Radarr"), ("sonarr", "Sonarr"), ("nzbget", "NZBGet")] if s.get(key ~ "_url") %}{% set _ = app_names.append(name) %}{% endfor %}
+  <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title"
+           data-on-user="{{ username or '' }}"
+           data-on-plex-url="{{ s.get('plex_url') or '' }}"
+           data-on-libraries='{{ (plex_libraries_selected or [])|tojson }}'
+           data-on-apps="{{ (app_names[:-1]|join(', ') ~ ' and ' ~ app_names[-1]) if app_names|length > 1 else (app_names|first or '') }}"
+           data-on-email="{{ {'ses': 'Amazon SES', 'smtp': 'SMTP'}.get(s.get('mail_provider') or 'mailgun', 'Mailgun') }}"
+           data-on-address="{{ s.get('base_url') or '' }}">
+    <div class="setup-card-hd">
+      <div>
+        <h3 id="setup-card-title" data-setup-title>Finish setting up</h3>
+        <p class="setup-card-count" data-setup-count></p>
+      </div>
+      <progress class="setup-card-bar" data-setup-bar max="6" value="0"></progress>
+    </div>
+    <ul class="setup-card-steps" data-setup-steps></ul>
+    <div data-setup-tiles hidden>
+      <span data-tile="account"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-user") }}</span></span>
+      <span data-tile="plex">{{ c.logo_tile("plex") }}</span>
+      <span data-tile="libraries"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-film") }}</span></span>
+      <span data-tile="apps">{{ c.logo_tile("radarr") }}</span>
+      <span data-tile="email">{{ c.logo_tile("email", "mailgun" if ((settings.get("mail_provider") if settings else "") or "mailgun") == "mailgun" else "email") }}</span>
+      <span data-tile="address"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-globe") }}</span></span>
+    </div>
+  </section>
+
   {# Storage, then the next weekly email, each a full-width row. Values are populated by JS on load. #}
   <div class="ov-hero">
     <div class="ov-card ov-storage">
@@ -42,7 +73,7 @@
   </div>
 
   {# The services: one tile each, a line above that says how they stand. The tiles are painted
-     by JS as each service answers its check; Docker is optional and has no tile while unset. #}
+     by JS as each service answers its check. What mediaman only does more with is under Extras. #}
   <div class="ov-services" id="ov-status">
     <div class="ov-services-hd">
       <h3>Services</h3>
@@ -50,11 +81,9 @@
     </div>
     <ul class="ov-services-grid">
       {% for id, name in [
-        ('plex', 'Plex'), ('sonarr', 'Sonarr'), ('radarr', 'Radarr'), ('nzbget', 'NZBGet'),
-        ('docker', 'Docker'), ('email', 'Email'), ('openai', 'OpenAI'), ('tmdb', 'TMDB'), ('omdb', 'OMDB'),
+        ('plex', 'Plex'), ('radarr', 'Radarr'), ('sonarr', 'Sonarr'), ('nzbget', 'NZBGet'), ('email', 'Email'),
       ] %}
-      <li data-ov-service="{{ id }}"
-          {%- if id == 'docker' %} data-optional{% if not (settings and settings.get('docker_proxy_url')) %} hidden{% endif %}{% endif %}>
+      <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id, ('mailgun' if ((settings.get('mail_provider') if settings else '') or 'mailgun') == 'mailgun' else 'email') if id == 'email' else none) }}
           <span class="nm">{{ name }}</span>
@@ -65,5 +94,32 @@
       {% endfor %}
     </ul>
   </div>
+
+  {# Extras: what mediaman does more with, each a quiet row until it is set up. Never part of the
+     "Finish setting up" count. #}
+  {% set paths = s.get('disk_thresholds') %}
+  {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
+  {% set extras = [
+    ('tmdb', none, 'TMDB', 'Search for new films and shows needs it.', '#intg-tmdb', 'Add', s.get('tmdb_read_token')),
+    ('omdb', none, 'OMDb', 'IMDb and Rotten Tomatoes ratings on every title.', '#intg-omdb', 'Add', s.get('omdb_api_key')),
+    ('openai', none, 'OpenAI', 'Picks for each person, and asking for a film in your own words.', '#intg-openai', 'Add', s.get('openai_api_key')),
+    (none, 'i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', '#setg-libraries', 'Add', has_paths),
+    (none, 'i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', ((s.get('eviction_mode') or 'on')|string|lower) != 'off'),
+    ('docker', none, 'Docker', 'Each app’s CPU and memory on Activity.', '#intg-docker', 'Add', s.get('docker_proxy_url')),
+  ] | rejectattr(6) | list %}
+  {% if extras %}
+  <section class="ov-extras" aria-labelledby="ov-extras-h">
+    <h3 id="ov-extras-h">Extras</h3>
+    <ul class="ov-extras-list" role="list">
+      {% for logo, ico, name, why, href, act, _set in extras %}
+      <li>
+        {% if logo %}{{ c.logo_tile(logo) }}{% else %}<span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon(ico) }}</span>{% endif %}
+        <span class="ov-extras-text"><b>{{ name }}</b><small>{{ why }}</small></span>
+        <a class="btn-test" href="{{ href }}" aria-label="{{ act }} {{ name }}">{{ act }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 
 {% endcall %}

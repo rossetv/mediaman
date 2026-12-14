@@ -1,0 +1,19 @@
+{# 1 · Your account: the sign-in page's fields and the rules of Change password. #}
+{% import "_password.html" as pw %}
+<form class="su-step pwd pwd--auth" data-step="account" novalidate hidden>
+  <div class="su-body">
+    <h1 class="su-title">Create your account</h1>
+    <p class="su-lede">You’re the admin: you can add everyone else later.</p>
+    <div class="login-msg" id="acct-msg" role="alert" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg><span></span></div>
+    <div class="login-field">
+      <label for="su-user">Username</label>
+      <div class="login-box"><input id="su-user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required></div>
+    </div>
+    {{ pw.field("su-pass", "password", "new", "Password", "password", "new-password", "This password is on the common-password list.") }}
+    {{ pw.rules("su-pass") }}
+    <label class="login-keep"><input id="su-remember" type="checkbox" checked><span>Keep me signed in</span></label>
+  </div>
+  <div class="su-acts">
+    <button type="submit" class="login-btn su-next"><span class="btn-label">Create account</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Creating your account…</span></button>
+  </div>
+</form>

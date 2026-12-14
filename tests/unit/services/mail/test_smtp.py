@@ -244,6 +244,7 @@ class TestSending:
         assert msg["To"] == "user@example.com"
         assert msg["Subject"] == "Amélie — 3 new"
         assert msg["List-Unsubscribe"] == f"<{unsub}>"
+        assert msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
         assert msg["Message-ID"].endswith("@example.com>")
         assert msg["Date"]
         text = msg.get_body(("plain",)).get_content()

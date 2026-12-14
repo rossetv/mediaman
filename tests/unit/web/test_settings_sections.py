@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -259,7 +260,6 @@ def test_a_secret_of_spaces_alone_never_replaces_the_stored_one(client, conn) ->
 @pytest.mark.parametrize(
     ("key", "label"),
     [
-        ("base_url", "Base URL"),
         ("plex_url", "Plex URL"),
         ("sonarr_public_url", "Sonarr Public URL"),
     ],
@@ -276,6 +276,13 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
     assert body["message"].startswith(label + " ")
     assert "can’t be found" in body["message"]
     assert key not in body["message"]
+
+
+def test_a_refused_base_url_is_named_as_the_page_names_it(client) -> None:
+    body = client.put("/api/settings", json={"base_url": "http://me:secret@192.168.1.5/"}).json()
+    assert body["error"] == "invalid_url"
+    assert body["message"].startswith("Base URL ")
+    assert "base_url" not in body["message"]
 
 
 def test_a_blocked_address_is_still_refused_by_the_page_name(client) -> None:
@@ -317,6 +324,15 @@ def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     html = env.get_template("settings/_sec_newsletter.html").render()
     assert html.index('id="btn-cancel-newsletter"') < html.index('id="btn-confirm-newsletter"')
+
+
+def test_the_weekly_email_is_a_card_of_users_and_has_no_section_of_its_own() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    users = env.get_template("settings/_sec_users.html").render(settings={})
+    assert "Send now" in users and "Guest subscribers" in users
+    assert users.index('id="user-list"') < users.index('id="setg-newsletter"')
+    pane = (Path(_TEMPLATE_DIR) / "panes" / "_settings.html").read_text()
+    assert '("newsletter"' not in pane
 
 
 def _cleanup(**settings: object) -> str:

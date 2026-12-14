@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.core.deleted_media import record_deleted_media
 from mediaman.crypto import generate_download_token, validate_poll_token
 from mediaman.services.arr import ArrError
 from mediaman.services.downloads.notifications import record_download_notification
@@ -19,6 +20,7 @@ from mediaman.web.routes.download import router as download_router
 from mediaman.web.routes.download import submit as _download_submit
 from tests.helpers.factories import (
     insert_admin_user,
+    insert_audit_log,
     insert_settings,
     insert_suggestion,
     insert_user_pick,
@@ -43,6 +45,21 @@ def _valid_token(
         recommendation_id=None,
         secret_key=secret_key,
     )
+
+
+def _remove(conn, action: str, actor: str | None = None) -> None:
+    """Record a removal of Dune (TMDB 42), as an eviction or an admin's deletion records it."""
+    audit_id = insert_audit_log(conn, media_item_id="777", action=action, actor=actor)
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="movie",
+        tmdb_id=42,
+        tvdb_id=None,
+        season_number=None,
+        title="Dune",
+    )
+    conn.commit()
 
 
 class TestDownloadPageGet:
@@ -409,6 +426,7 @@ class TestTwoPhaseConsumption:
         leaving the user stuck with 'link already used' on the next click."""
         from mediaman.services.infra import SafeHTTPError
 
+        _remove(conn, "evicted")
         app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)
 
@@ -450,6 +468,41 @@ class TestTwoPhaseConsumption:
             resp2 = client.post(f"/download/{token}")
         assert resp2.status_code == 200
         assert resp2.json()["ok"] is True
+
+    def _redownload(self, app_factory, conn, secret_key, templates_stub):
+        app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
+        token = generate_download_token(
+            email="test@example.com",
+            action="redownload",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+        radarr = MagicMock()
+        radarr.get_movie_by_tmdb.return_value = None
+        with patch("mediaman.web.routes.download.submit.build_radarr_from_db", return_value=radarr):
+            resp = TestClient(app).post(f"/download/{token}")
+        return resp, radarr
+
+    def test_an_evicted_title_is_fetched_again(self, app_factory, conn, secret_key, templates_stub):
+        _remove(conn, "evicted")
+        resp, radarr = self._redownload(app_factory, conn, secret_key, templates_stub)
+        assert resp.status_code == 200
+        radarr.add_movie.assert_called_once()
+
+    @pytest.mark.parametrize("removals", [[], [("evicted", None), ("deleted", "admin")]])
+    def test_a_title_that_is_not_evicted_now_is_not_fetched(
+        self, app_factory, conn, secret_key, templates_stub, removals
+    ):
+        for action, actor in removals:
+            _remove(conn, action, actor)
+        resp, radarr = self._redownload(app_factory, conn, secret_key, templates_stub)
+        assert resp.status_code == 410
+        assert "this link" in resp.json()["message"]
+        radarr.add_movie.assert_not_called()
+        assert not _download_tokens.is_token_used(conn, resp.request.url.path.rsplit("/", 1)[1])
 
 
 class TestPollingCapability:

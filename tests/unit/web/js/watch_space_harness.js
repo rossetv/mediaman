@@ -114,6 +114,7 @@ class Server {
     if (url.startsWith('/api/dashboard/reclaimable')) return this.recl;
     if (url === '/api/dashboard/evicted') return this.evicted;
     if (url === '/api/downloads') return this.downloads;
+    if (url === '/api/users/me/notifications') return { email: 'a@example.com', ready: true, mail_ready: true };
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
     if (url.startsWith('/api/dashboard/heaviest')) {
       const k = /kind=(\w+)/.exec(url)[1];
@@ -329,6 +330,14 @@ const scenarios = {
       rule: p.text('#space-rule'),
       last: p.text('.space-after'),
     };
+  },
+
+  // With Plex not set up the pane says so and sends an admin to set it up.
+  async plexNotSetUp() {
+    const p = await page((s) => { s.stats.show_storage = false; s.stats.plex_configured = false; });
+    await p.open();
+    const link = p.all('.space-empty a')[0];
+    return { words: p.text('.space-empty p'), link: link && [link.textContent, link.href] };
   },
 
   // The line that says what makes up the figure, with free space under what the disks keep free.

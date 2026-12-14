@@ -28,8 +28,21 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `trial`, `off` | Eviction off; `trial` is the old Trial run value saved by an earlier version, which reads as off |
 | `no_arr` | No Radarr or Sonarr set up; eviction off |
 | `upgrade` | The notice about the scheduled deletions called off |
+| `setup_partial` | Setup left half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 6 done" |
+| `fresh` | A new install: no account, no settings; open `/setup` and type the code `K7QM-3XB9` |
+| `fresh_closed`, `fresh_spent` | The same, once its 30 minutes have run out; once ten wrong codes were typed |
+| `mail` | Mail set up. amy (admin) and bob (viewer) have addresses and choices (amy: weekly and ready, not updates; bob: ready and updates, not weekly), two guest subscribers, and a request notification of bob's waiting |
+| `no_mail` | Mail set up. amy has an address; bob has none, so the add-your-email prompt shows after he signs in |
 
-Every state starts from nothing, so they switch in any order. Evicted titles, and two titles
+In every other state mail is not set up and nobody has an address.
+
+The `fresh` states are set only at start (`python -m tests.e2e.watch fresh`), and `python -m
+tests.e2e.watch` prints the code. In them plex.tv approves the sign-in on its second poll and
+owns one server at `plex.test:32400`; `/_watch/plex_tv?mode=no_server` (`app.plex_tv("no_server")`)
+makes it own none. Radarr (`radarr.test:7878`), Sonarr (`sonarr.test:8989`), NZBGet
+(`nzbget.test:6789`) and an SMTP server (`smtp.test`) answer any address and key.
+
+Every state but `fresh`'s starts from nothing, so they switch in any order. Evicted titles, and two titles
 amy deleted by hand (History's Deletions), are in all of them. Plex reports nothing playing
 until `app.play("Brass Sparrow", "bob")` (or `/_watch/play?title=...&user=...`) says otherwise;
 a playing title leaves its disk's line, and `play("")` stops everything.

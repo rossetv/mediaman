@@ -199,6 +199,23 @@ class PlexTv:
             raise PlexTvUnavailable("plex.tv sent an unreadable answer")
         return SignInToken(token)
 
+    def resources(self, token: SignInToken) -> list[object]:
+        """Every device the account can reach, with its connections and access tokens.
+
+        Raises PlexTvUnavailable, or SafeHTTPError with 401 when the token is refused.
+        """
+        try:
+            data = self._json("GET", "/resources", token=token, params={"includeHttps": "1"})
+        except SafeHTTPError as exc:
+            if exc.status_code == 401:
+                raise
+            raise self._unavailable("resources", exc) from None
+        except requests.RequestException as exc:
+            raise self._unavailable("resources", exc) from None
+        if not isinstance(data, list):
+            raise PlexTvUnavailable("plex.tv sent an unreadable answer")
+        return data
+
     def use_sign_in(self, token: SignInToken, server_id: str) -> SignIn:
         """Learn who signed in and that they may use *server_id*, then revoke the token."""
         identity: PlexIdentity | None = None

@@ -59,7 +59,7 @@ def test_the_plain_text_part_says_what_the_mail_says() -> None:
         "A map-maker leaves the coast.",
         "Directed by Li Ma",
         "Watch now (https://mm.example/watch#title=tmdb-movie-1)",
-        "You asked for this on mediaman, so we told you once it was there.",
+        "You get this because you asked for The Salt Road.",
     ]
 
 

@@ -32,6 +32,7 @@ _BASE_CSS = (
     "css/_settings.css",
     "css/_settings_pg.css",
     "css/_settings_pg_panels.css",
+    "css/_setup_checklist.css",
     "css/_profile.css",
     "css/_profile_plex.css",
     "css/_profile_picture.css",
@@ -62,6 +63,7 @@ _SIGNED_IN_ONLY = {
     "css/_settings.css",
     "css/_settings_pg.css",
     "css/_settings_pg_panels.css",
+    "css/_setup_checklist.css",
     "css/_profile.css",
     "css/_profile_plex.css",
     "css/_profile_picture.css",
@@ -153,6 +155,8 @@ BUNDLES: dict[str, tuple[str, ...]] = {
     "watch.js": _WATCH_JS,
     "watch-admin.js": _WATCH_ADMIN_JS,
     "watch-start.js": _WATCH_LAST_JS,
+    # Only a page that asks for an email loads it; saving one may need the password again.
+    "email-prompt.js": ("js/core/reauth.js", "js/email-prompt.js"),
     "tv.css": (
         "css/tv.css",
         "css/tv-app.css",

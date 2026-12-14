@@ -75,6 +75,8 @@
   min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill);
   font-size: 12px; font-weight: 600; color: #fff; background: var(--danger-solid);
 }
+/* The badge takes the row's room: its line wraps rather than being cut. */
+.stx-link:has(.stx-badge) .stx-link__sub { white-space: normal; }
 
 /* A section's own heading names it beside the list; on a narrow screen the pane's bar does. */
 .setg-pg .setg-block-hd { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
@@ -87,6 +89,8 @@
   .stx.is-in > .stx__nav { opacity: 1; visibility: visible; transform: none; }
   .stx-link[aria-current] { background: var(--s2); }
   .stx-link[aria-current] .stx-link__chev { opacity: 0; }
+  /* Beside the section, the badge stands in the chevron's place, so the line beside it fits. */
+  .stx-badge + .stx-link__chev { display: none; }
   .setg-pg .setg-block-hd h2 { display: block; }
 }
 @media (max-width: 699.98px) {

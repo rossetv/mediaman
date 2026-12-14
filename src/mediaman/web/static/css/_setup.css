@@ -1,0 +1,287 @@
+/* SETUP — the first-time setup on the sign-in page’s glass card. Only what is new is here; the
+   card, fields, busy button, message strip, pills, logo tiles and service rows are the app's own. */
+
+/* ── The card ── */
+.su-page { align-items: start; padding-top: max(48px, 8vh); }
+.su-card { max-width: 520px; padding: 32px 36px 28px; }
+.su-head { margin-bottom: 22px; }
+.su-head:has(> .su-brand:not([hidden])) { margin-bottom: 18px; }
+.su-brand { font-size: 26px; margin: 0; }
+.su-brand[hidden], .su-bar[hidden] { display: none; }
+.su-card[data-now="done"] .su-brand { justify-content: center; }
+
+/* ── The step bar: six labelled dots; on a phone "Step 2 of 6" and a thin bar ── */
+.su-dots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.su-dots > li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.su-dots > li + li::before {
+  content: ""; position: absolute; top: 10px; right: calc(50% + 15px); left: calc(-50% + 15px);
+  height: 2px; border-radius: 1px; background: var(--s4);
+  transition: background var(--dur) var(--ease-out);
+}
+.su-dots > li.is-done + li::before, .su-dots > li.is-skipped + li::before { background: color-mix(in srgb, var(--success) 55%, transparent); }
+.su-dot {
+  position: relative; z-index: 1; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 1.5px solid var(--t4); background: transparent;
+  transition: background var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.su-dot svg { display: none; width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.su-dot-l { font-size: 11.5px; font-weight: 500; color: var(--t3); letter-spacing: .01em; white-space: nowrap; transition: color var(--dur) var(--ease-out); }
+.su-dots > li.is-now .su-dot { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.su-dots > li.is-now .su-dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.su-dots > li.is-now .su-dot-l { color: var(--t1); }
+.su-dots > li.is-done .su-dot { border-color: var(--success); background: var(--success); }
+.su-dots > li.is-done .su-dot svg { display: block; opacity: 1; stroke: #08240f; }
+.su-dots > li.is-done .su-dot-l { color: var(--t2); }
+.su-dots > li.is-skipped .su-dot { border-style: dashed; border-color: var(--t3); }
+.su-dots > li.is-skipped .su-dot-l { color: var(--t3); }
+.su-bar-m { display: none; }
+
+/* ── A step ── */
+.su-step[hidden] { display: none; }
+.su-title { font: 600 24px/1.2 var(--font-display); letter-spacing: -.025em; margin: 0 0 6px; text-wrap: balance; }
+.su-title--c, .su-lede--c, .su-fine--c { text-align: center; }
+.su-lede { color: var(--t3); font-size: 14px; line-height: 1.5; margin: 0 0 22px; text-wrap: pretty; }
+.su-fine { color: var(--t3); font-size: 12.5px; line-height: 1.5; margin: 0; }
+.su-body > .login-msg { margin-bottom: 18px; }
+.su-hint { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--t3); text-wrap: pretty; transition: color var(--dur) var(--ease-out); }
+.su-hint.is-warn { color: var(--orange); }
+.su-hint.is-ok { color: var(--success); }
+.su-hint.is-bad { color: var(--danger-text); }
+.su-hint code, .su-fine code { font: 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--t2); background: var(--s2); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+.su-hint--pair { margin: -8px 0 14px; }
+.su-opt { margin-left: 6px; font-size: 10.5px; font-weight: 500; letter-spacing: .04em; color: var(--t3); text-transform: none; opacity: .85; }
+.su-lbl { display: block; font-size: 12px; color: var(--t3); margin-bottom: 6px; letter-spacing: .04em; text-transform: uppercase; font-weight: 600; }
+.su-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
+.su-pair--port { grid-template-columns: minmax(0, 1fr) 96px; }
+.su-card .login-field input::placeholder { color: var(--t3); opacity: .55; }
+/* Settings' .inp would size a secret's field apart from its neighbours: here every field is the sign-in page's. */
+.su-card .login-field .pwd-box > .inp { padding: 12px 46px 12px 14px; font-size: 15px; line-height: inherit; }
+@media (max-width: 640px), (pointer: coarse) { .su-card .login-field .pwd-box > .inp { font-size: 16px; } }
+.su-card .login-box.is-warn::before { opacity: 1; box-shadow: inset 0 0 0 1px var(--orange); }
+
+/* Every logo on the card, on the tile Settings draws it on. */
+.su-card .glyph { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; }
+.su-card .su-glyph-plain { background: rgb(255 255 255 / .09); color: var(--t2); }
+.su-glyph-plain .ico { font-size: 15px; }
+
+/* ── The buttons: Back at the left; Skip and Continue at the right ── */
+.su-acts { display: flex; align-items: center; gap: 8px; margin-top: 26px; }
+.su-acts .su-sp { flex: 1; }
+.su-acts .login-btn { width: auto; min-width: 148px; margin: 0; }
+.su-acts--c { justify-content: center; }
+.su-acts--c .login-btn, .su-step[data-step="welcome"] .login-btn, .su-stop .login-btn, .su-step[data-step="account"] .login-btn { width: 100%; }
+.login-btn:disabled { opacity: .45; cursor: not-allowed; }
+.login-btn:disabled:active { transform: none; }
+.su-back, .su-skip, .su-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 44px; padding: 0 14px; border-radius: var(--r-pill);
+  font-size: 14px; font-weight: 500; color: var(--t2); background: transparent;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.su-back { margin-left: -14px; }
+.su-link { min-height: 36px; padding: 0 10px; color: var(--accent-text); }
+.su-link--in { display: inline; min-height: 0; padding: 0; font-size: inherit; border-radius: 4px; }
+.su-link .ico { font-size: 11px; }
+a.su-link { text-decoration: none; }
+@media (hover: hover) {
+  .su-back:hover, .su-skip:hover { background: var(--s2); color: var(--t1); }
+  .su-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+
+/* ── Welcome ── */
+.su-need { background: var(--s2); border-radius: 14px; padding: 14px 16px 6px; }
+.su-need-h { font-size: 11px; font-weight: 600; color: var(--t3); text-transform: uppercase; letter-spacing: .12em; margin-bottom: 4px; }
+.su-need-list { list-style: none; margin: 0; padding: 0; }
+.su-need-list > li { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.su-need-list > li + li { border-top: 1px solid var(--hair); }
+.su-need-list b, .su-sum b { display: block; font-size: 14.5px; font-weight: 500; color: var(--t1); }
+.su-need-list small, .su-sum small { display: block; font-size: 12.5px; color: var(--t3); line-height: 1.4; margin-top: 1px; }
+
+/* The setup code from the log, and where to find it. */
+.su-code-field { margin: 18px 0 0; }
+.su-code-field input { font: 500 17px/1.3 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.su-code-field input::placeholder { letter-spacing: .12em; }
+.su-card .login-box.is-bad + .su-hint, .su-hint.is-bad { color: var(--danger-text); }
+.su-where { margin-top: 8px; font-size: 12.5px; color: var(--t3); }
+.su-where > summary { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; color: var(--accent-text); font-weight: 500; list-style: none; border-radius: 4px; }
+.su-where > summary::-webkit-details-marker { display: none; }
+.su-where > summary::after { content: ""; width: 6px; height: 6px; margin-left: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform var(--dur-fast) var(--ease-out); }
+.su-where[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+@media (hover: hover) { .su-where > summary:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.su-where ul { list-style: none; margin: 4px 0 0; padding: 10px 14px; background: var(--s2); border-radius: var(--r-sm); display: grid; gap: 6px; line-height: 1.45; }
+.su-where b { color: var(--t2); font-weight: 500; }
+.su-where code { font: 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--t2); background: rgb(0 0 0 / .3); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+
+/* The server's refusals before anything is asked. */
+.su-stop-ico { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 14px; color: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.su-stop-ico.is-bad { color: var(--danger-text); background: var(--rgba-danger-bg-soft); }
+.su-stop-ico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.su-stop .su-lede { margin-bottom: 16px; }
+.su-code { position: relative; margin-bottom: 14px; }
+.su-code pre { margin: 0; padding: 12px 84px 12px 14px; background: rgb(0 0 0 / .35); border: 1px solid var(--hair); border-radius: var(--r-sm); font: 12.5px/1.6 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--t1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.su-code .su-copy { position: absolute; top: 8px; right: 8px; min-height: 30px; }
+
+/* ── Inline checks ── */
+.su-check { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 2px; }
+.su-check-btn { position: relative; display: inline-grid; min-width: 96px; }
+.su-check-btn > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.su-check-btn .btn-spinner { width: 12px; height: 12px; margin: 0; border-color: var(--hair-hover); border-top-color: #fff; }
+.su-check-btn .btn-busy, .login-btn .btn-busy { opacity: 0; }
+.su-check.is-busy .su-check-btn .btn-label { opacity: 0; }
+.su-check.is-busy .su-check-btn .btn-busy { opacity: 1; }
+.su-check.is-busy .su-check-btn { cursor: progress; }
+.su-res { flex: 1 1 0; min-width: 0; font-size: 13px; line-height: 1.45; }
+.su-res:empty { display: none; }
+.su-res:has(> .login-msg) { flex-basis: 100%; }
+.su-res > .login-msg { margin: 0; }
+.su-ok { display: inline-flex; align-items: center; gap: 7px; color: var(--success); font-weight: 500; }
+.su-ok svg, .su-ok-badge svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.su-ok small { color: var(--t3); font-weight: 400; font-size: 12.5px; }
+
+/* ── Plex ── */
+.su-plex-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; min-height: 48px; padding: 10px 20px; border-radius: var(--r-pill);
+  background: var(--brand-plex); color: #1b1300; font-size: 15px; font-weight: 600; letter-spacing: -.005em;
+  transition: filter var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.su-plex-btn .logo { width: 20px; height: 20px; fill: currentColor; }
+.su-plex-btn:active { transform: scale(.97); }
+@media (hover: hover) { .su-plex-btn:hover { filter: brightness(1.08); } }
+.su-plex-note { margin-top: 10px; text-align: center; }
+.su-wait, .su-found { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--s2); }
+.su-plex[hidden], .su-wait[hidden], .su-found[hidden], .su-or[hidden], .su-manual[hidden], .su-plex-btn[hidden], .su-plex-note[hidden] { display: none; }
+.su-wait-ring { flex: none; width: 22px; height: 22px; margin: 6px; border-radius: 50%; border: 2px solid var(--s4); border-top-color: var(--brand-plex); animation: spin .9s linear infinite; }
+.su-wait-t, .su-found-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.su-wait-t b, .su-found-t b { font-size: 14.5px; font-weight: 500; }
+.su-wait-t span, .su-found-t span { font-size: 12.5px; color: var(--t3); line-height: 1.4; overflow-wrap: break-word; }
+.su-ok-badge { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 8px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; color: var(--success); background: var(--rgba-success-bg); background-image: var(--g-chip-floor); }
+.su-or { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; color: var(--t3); font-size: 12px; }
+.su-or::before, .su-or::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
+.su-manual { margin-top: 14px; }
+.su-plex > .login-msg { margin: 12px 0 0; }
+.su-check-btn[aria-disabled="true"] { cursor: progress; }
+
+/* ── Libraries ── */
+.su-libs { background: var(--s2); border-radius: 14px; padding: 14px 16px 16px; }
+.su-libs-hd { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; font-size: 13px; color: var(--t3); }
+.su-libs-hd b { color: var(--t2); font-weight: 500; }
+.su-libs-n { font-variant-numeric: tabular-nums; }
+.su-libs .lib-pill { font-size: 13.5px; padding: 8px 14px 8px 12px; display: inline-flex; align-items: center; gap: 7px; min-height: 38px; background: var(--s2); }
+.su-libs .lib-pill .ico { font-size: 12px; opacity: .8; }
+.su-libs .lib-pill-count { font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.su-libs .lib-pill.on .lib-pill-count { color: inherit; opacity: .75; }
+.su-libs .lib-pill.is-skel { width: var(--w, 110px); color: transparent; pointer-events: none; background: var(--s3); border-color: transparent; }
+.su-libs .lib-pill.is-skel::after { content: ""; }
+.su-libs > .login-msg { margin: 12px 0 0; }
+.su-libs .su-hint { margin-top: 12px; }
+
+/* ── Download apps: Settings' rows, here on the card's glass ── */
+.su-apps { border-radius: 14px; overflow: hidden; }
+.su-apps .intg-card { border-radius: 0; }
+.su-apps .intg-card:first-child { border-radius: 14px 14px 0 0; }
+.su-apps .intg-card:last-child { border-radius: 0 0 14px 14px; }
+.su-apps .intg-card-bd > .setg-fold-inner { padding: 6px var(--intg-gutter) 16px; }
+.su-apps .intg-card-hd .h-info .sub { white-space: normal; }
+.su-apps .login-field { margin-bottom: 14px; }
+.su-apps .login-field input { background: var(--s2); }
+.su-state { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: var(--r-pill); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.su-state[data-state="none"] { padding: 0; }
+.su-state svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.su-state[data-state="ok"] { color: var(--success); background: var(--rgba-success-bg); background-image: var(--g-chip-floor); }
+.su-state[data-state="err"] { color: var(--danger-text); background: var(--rgba-danger-bg); background-image: var(--g-chip-floor); }
+.su-state[data-state="warn"] { color: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.su-state[data-state="add"] { color: var(--t3); font-weight: 500; padding: 0; }
+
+/* ── Email ── */
+.su-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; margin-bottom: 18px; background: var(--s2); border-radius: 14px; }
+.su-seg > button {
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 6px 10px;
+  border-radius: 10px; font-size: 13.5px; font-weight: 500; color: var(--t2); white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.su-seg > button .glyph { width: 22px; height: 22px; border-radius: 6px; }
+.su-seg > button[aria-checked="true"] { background: var(--s4); color: var(--t1); box-shadow: inset 0 0 0 1px var(--hair-strong); }
+@media (hover: hover) { .su-seg > button[aria-checked="false"]:hover { background: var(--s2); color: var(--t1); } }
+.su-seg--sm { display: inline-grid; margin-bottom: 0; }
+.su-seg--sm > button { min-height: 36px; padding: 4px 16px; font-size: 13px; }
+.su-mail[hidden] { display: none; }
+.su-sec .su-hint { margin-top: 8px; }
+
+/* ── All set ── */
+.su-done-mark { display: grid; place-items: center; margin: 4px auto 16px; width: 60px; height: 60px; border-radius: 50%; background: var(--rgba-success-bg); }
+.su-done-mark svg { width: 40px; height: 40px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.su-done-mark circle { stroke: color-mix(in srgb, var(--success) 40%, transparent); stroke-width: 2; }
+.su-done-mark path { stroke: var(--success); stroke-width: 3.4; }
+.su-sum { list-style: none; margin: 0 0 16px; padding: 4px 16px; background: var(--s2); border-radius: 14px; }
+.su-sum > li { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; }
+.su-sum > li + li { border-top: 1px solid var(--hair); }
+.su-sum > li > span:nth-child(2) { flex: 1; min-width: 0; }
+.su-tag { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.su-tag svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.su-tag.is-ok { color: var(--success); }
+.su-tag.is-skip { color: var(--t3); font-weight: 500; }
+.su-tag.is-warn { color: var(--orange); }
+
+/* ── Single step from Overview ── */
+.su-single { display: flex; align-items: center; gap: 8px; }
+.su-single[hidden] { display: none; }
+.su-single-back { margin-left: -10px; color: var(--t2); }
+.su-single-l { margin-left: auto; font-size: 12px; color: var(--t3); }
+
+/* ── Phone ── */
+@media (max-width: 699.98px) {
+  .su-page { padding: 20px 12px 24px; }
+  .su-card { padding: 24px 20px 20px; border-radius: 18px; }
+  .su-dots { display: none; }
+  .su-bar-m { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 8px; font-size: 13px; color: var(--t3); }
+  .su-bar-m > span:first-child { color: var(--t2); font-weight: 500; }
+  .su-bar-name { justify-self: end; }
+  .su-track { grid-column: 1 / -1; height: 4px; margin-top: 6px; border-radius: 2px; background: var(--s3); overflow: hidden; }
+  .su-track > i { display: block; height: 100%; width: var(--p, 0%); border-radius: 2px; background: var(--accent); transition: width var(--dur-slow) var(--ease-out); }
+  .su-title { font-size: 22px; }
+  .su-acts { flex-direction: column; align-items: stretch; gap: 4px; margin-top: 22px; }
+  .su-acts .su-sp { display: none; }
+  .su-acts .login-btn { order: 1; width: 100%; }
+  .su-acts .su-skip { order: 2; }
+  .su-acts .su-back { order: 3; margin-left: 0; }
+  .su-pair, .su-pair--port { grid-template-columns: minmax(0, 1fr); }
+  .su-pair--port { grid-template-columns: minmax(0, 1fr) 88px; }
+  .su-seg > button { flex-direction: column; gap: 4px; min-height: 58px; font-size: 12.5px; }
+  .su-seg--sm > button { flex-direction: row; min-height: 44px; }
+}
+
+/* ── Touch: every target at least 44px; where the design is small text, only its hit area grows ── */
+@media (max-width: 699.98px), (pointer: coarse) {
+  .su-link { min-height: 44px; }
+  .su-link--in { display: inline-block; min-height: 0; padding: 15px 4px; margin: -15px -4px; }
+  .su-where > summary { min-height: 44px; margin-block: -6px; }
+  .su-code .su-copy::before { content: ""; position: absolute; inset: -8px -4px; }
+  .su-libs .lib-pill { min-height: 44px; }
+}
+
+/* ── Motion: the sign-in page's own, and none at all under reduced motion ── */
+@media (prefers-reduced-motion: no-preference) {
+  .su-card.is-arriving { animation: login-card-in calc(var(--dur) * 1.5) var(--ease-spring) backwards; }
+  .su-step.is-in .su-body > *, .su-step.is-in .su-acts { animation: login-rise var(--dur-slow) var(--ease-out) backwards; }
+  .su-step.is-in .su-body > :nth-child(2) { animation-delay: 30ms; }
+  .su-step.is-in .su-body > :nth-child(3) { animation-delay: 60ms; }
+  .su-step.is-in .su-body > :nth-child(n+4), .su-step.is-in .su-acts { animation-delay: 90ms; }
+  .su-step.is-out { animation: su-lift-out var(--dur-fast) var(--ease-exit) forwards; pointer-events: none; }
+  .su-res > *, .su-manual:not([hidden]), .su-wait:not([hidden]), .su-found:not([hidden]) { animation: login-msg-in var(--dur) var(--ease-out); }
+  .intg-card:not(.is-collapsed) > .intg-card-bd > * { animation: login-rise var(--dur-slow) var(--ease-out); }
+  .su-mail:not([hidden]) { animation: fade-in var(--dur) var(--ease-out); }
+  .su-done-mark { animation: su-pop var(--dur-slow) var(--ease-spring) backwards; }
+  .su-done-mark path { stroke-dasharray: 1 1.2; animation: su-draw var(--dur-slow) var(--delay-tick) var(--ease-out) backwards; }
+  .su-check.is-busy .su-check-btn .btn-busy, form[data-busy] .login-btn .btn-busy { animation: login-busy-in var(--dur-slow) var(--ease-out) backwards; }
+  .su-libs .lib-pill.is-skel { animation: loading-pulse 1.4s ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Nothing moves or fades here, the busy labels and spinners included: they swap at once. */
+  .su-card, .su-card *, .su-card *::before, .su-card *::after { animation: none !important; }
+  .su-dot, .su-dots > li::before, .su-track > i, .su-hint { transition: none !important; }
+}
+@keyframes su-lift-out { to { opacity: 0; transform: translateY(-8px); } }
+@keyframes su-pop { from { opacity: 0; transform: scale(.85); } }
+@keyframes su-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

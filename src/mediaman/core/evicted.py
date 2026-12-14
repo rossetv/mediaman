@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 
 def not_evicted(table: str = "media_items") -> str:
     """SQL true of a media_items row (named *table* in the query) unless its latest removal
@@ -23,3 +25,29 @@ def not_evicted(table: str = "media_items") -> str:
 
 
 NOT_EVICTED = not_evicted()
+
+
+def still_evicted(
+    conn: sqlite3.Connection, *, movie: bool, tmdb_id: int, season_number: int | None = None
+) -> bool:
+    """Whether the title *tmdb_id* (the one season *season_number*, where given) was evicted by
+    mediaman and nothing removed it after: an admin's deletion since makes it no longer one.
+
+    A removal of the same Plex item, or of the same show by its TVDB id, counts as one of it.
+    """
+    kind = "d.media_type = 'movie'" if movie else "d.media_type != 'movie'"
+    season = "(:season IS NULL OR d.season_number IS NULL OR d.season_number = :season)"
+    # rationale: kind and season are fixed SQL written above; values enter as parameters
+    row = conn.execute(
+        "WITH ev AS (SELECT a.id, a.media_item_id, d.tvdb_id FROM audit_log a"  # nosec B608
+        " JOIN deleted_media d ON d.audit_id = a.id WHERE a.action = 'evicted'"
+        f" AND d.tmdb_id = :tmdb AND {kind} AND {season})"
+        " SELECT a.action FROM audit_log a LEFT JOIN deleted_media d ON d.audit_id = a.id"
+        " WHERE a.action IN ('evicted', 'deleted')"
+        " AND (a.id IN (SELECT id FROM ev) OR a.media_item_id IN (SELECT media_item_id FROM ev)"
+        f" OR (d.tmdb_id = :tmdb AND {kind})"
+        f" OR ({kind} AND d.tvdb_id IN (SELECT tvdb_id FROM ev)))"
+        f" AND {season} ORDER BY a.id DESC LIMIT 1",
+        {"tmdb": tmdb_id, "season": season_number},
+    ).fetchone()
+    return row is not None and row[0] == "evicted"

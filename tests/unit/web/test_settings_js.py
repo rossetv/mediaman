@@ -232,8 +232,15 @@ def test_account_message_clears_on_edit_but_not_while_sending() -> None:
 
 def test_newsletter_panel_ignores_its_toggle_and_cancel_while_sending() -> None:
     out = _run("newsletterBusy")
-    assert out["whileSending"] == {"hidden": False, "toggle": "Close", "disabled": True}
-    assert out["afterwards"] == {"toggle": "Select recipients"}
+    assert out["whileSending"] == {"hidden": False, "toggle": "Send now", "disabled": True}
+    assert out["afterwards"] == {"toggle": "Send now"}
+
+
+def test_the_weekly_email_s_send_now_keeps_its_name_open_and_shut_and_says_which_it_is() -> None:
+    assert _run("newsletterToggle") == {
+        "open": ["Send now", "true"],
+        "shut": ["Send now", "false"],
+    }
 
 
 def test_newsletter_is_sent_only_after_confirming_how_many_people_get_it() -> None:
@@ -384,6 +391,35 @@ def test_each_refused_field_is_marked_with_its_reason_until_it_is_edited() -> No
     assert out["afterNextSave"] == unmarked
 
 
+def test_a_refused_address_is_left_out_and_the_other_edits_are_saved() -> None:
+    out = _run("urlRefusedOthersSaved")
+    reason = "Plex URL can’t be used: its server can’t be found, or mediaman may not connect to it."
+    mixed = out["mixed"]
+    assert mixed["sent"] == [
+        {"plex_url": "http://plex.bad", "site_name": "new"},
+        {"site_name": "new"},
+    ]
+    assert mixed["after"] == {
+        # what was typed stays in the field, marked with the server's reason
+        "plex": "http://plex.bad",
+        "invalid": "true",
+        "reason": reason,
+        "saved": {"plex_url": "http://plex.old", "site_name": "new"},
+        "status": "Saved, except Plex URL.",
+        "button": "Save Settings",
+        "danger": False,
+        "dirty": True,
+    }
+    assert out["mended"] is None
+    assert out["next"]["sent"] == [{"plex_url": "http://plex.good"}]
+    assert out["next"]["after"]["saved"] == {"plex_url": "http://plex.good", "site_name": "new"}
+    alone = out["alone"]
+    assert alone["sent"] == [{"plex_url": "http://plex.bad"}]
+    assert alone["after"]["invalid"] == "true"
+    assert alone["after"]["status"] == reason
+    assert alone["after"]["saved"]["plex_url"] == "http://plex.good"
+
+
 def test_a_number_outside_its_range_is_refused_before_it_is_sent() -> None:
     out = _run("rangeChecked")
     assert out["sentHigh"] == 0
@@ -494,9 +530,10 @@ def test_an_admin_changes_someones_email_in_their_row() -> None:
     }
     assert out["again"] == out["forgotten"] == "new@x.example"
     assert out["removed"] == {
-        "sub": "Joined 2 Jan",
+        "sub": "new@x.example · joined 2 Jan",
         "sent": ["/api/users/2/email", ""],
-        "errors": [],
+        "msg": "An email address can be changed but not removed.",
+        "open": True,
     }
 
 
@@ -556,15 +593,15 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     }
 
 
-def test_a_test_says_it_uses_the_saved_settings_while_its_card_is_edited() -> None:
+def test_a_test_says_test_and_tells_nothing_of_saved_settings_while_its_card_is_edited() -> None:
     out = _run("testWhileUnsaved")
     plain = ["Test", "Test"]
     assert out["clean"] == out["putBack"] == out["saved"] == out["discarded"] == plain
+    assert out["edited"] == out["afterTest"] == plain
     assert out["quiet"] == 0
-    # only the card that was edited
-    assert out["edited"] == out["afterTest"] == ["Test saved", "Test"]
-    assert out["textKept"] is True
-    assert len(out["told"]) == 1 and "Plex as last saved" in out["told"][0]
+    # a stale "Test saved" left in the button is put right by the next repaint
+    assert out["textKept"] is False
+    assert out["told"] == []
 
 
 def test_a_save_sends_only_the_settings_that_were_changed() -> None:
@@ -1347,13 +1384,15 @@ def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_field
     assert _run("mailFresh") == {"other": False}
 
 
-def test_over_another_providers_fields_the_email_test_says_to_save_first() -> None:
+def test_over_another_providers_fields_the_email_test_still_tests() -> None:
     out = _run("mailTestOther")
     assert out["saved"] == ["Test", None]
-    assert out["ses"] == ["Save to test Amazon SES", "true"]
-    assert out["posted"] == 0
-    assert out["said"] == ["Test checks saved settings. Save Amazon SES first, then test it."]
-    assert out["back"] == ["Test", None]
+    # neither blocked nor relabelled: the press goes to the server with the fields shown
+    assert out["ses"] == ["Test", None]
+    assert out["posted"] == 1
+    assert out["said"] == []
+    # the test is still under way when the saved provider is shown again
+    assert out["back"] == ["Testing…", None]
 
 
 def test_a_mail_provider_shut_while_coming_in_does_not_keep_coming_in() -> None:
@@ -1417,3 +1456,13 @@ def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_
     assert out["afterDown"] == "70px"
     # once they scroll past all of it, the room is gone
     assert out["released"] == ""
+
+
+def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
+    assert _run("userChips") == [
+        ["a@x.example", ["Weekly email", "Requests"], ""],
+        ["b@x.example", ["Requests"], "Change email"],
+        ["c@x.example", ["Weekly email"], "Change email"],
+        ["d@x.example", ["Emails off"], "Change email"],
+        ["No email", [], "Add email"],
+    ]

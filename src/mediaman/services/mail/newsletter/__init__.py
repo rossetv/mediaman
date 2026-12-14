@@ -1,4 +1,4 @@
-"""Weekly newsletter for subscribers — public entry point.
+"""Weekly newsletter — public entry point.
 
 Builds the weekly digest (what is new, what the AI recommends, what is coming, what was
 evicted to make room, and the storage line) and sends it through the mail provider. Called automatically at
@@ -38,7 +38,7 @@ from ._types import EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
 from .enrich import _annotate_rec_download_states
 from .render import _TEMPLATE_DIR, _build_subject, _get_jinja_env
 from .sent import WEEK, Sent, this_week, write_sent
-from .subscribers import _load_subscribers, _send_to_subscribers
+from .subscribers import _account_addresses, _load_subscribers, _send_to_subscribers
 from .summary import _load_recommendations, load_own_picks
 from .weekly import (
     count_evictions,
@@ -131,7 +131,10 @@ def send_newsletter(
     recipients: list[str] | None = None,
     mark_notified: bool = True,
 ) -> SendResult:
-    """Send the newsletter to subscribers or specific recipients.
+    """Send the newsletter to whoever gets the weekly email, or to specific recipients.
+
+    The weekly email goes to every user with an email who has it on, and to the guest
+    subscribers whose address is no user's (``weekly_recipients``).
 
     Nothing is sent when there is nothing to say: no new title, no pick, no title coming and
     no eviction in the window. The evictions listed are those that really happened, whatever
@@ -159,7 +162,9 @@ def send_newsletter(
     # and cannot straddle midnight.
     now = now_utc()
     week = this_week(conn, now) if mark_notified else Sent(now - WEEK, now, frozenset())
-    subscriber_emails = [e for e in subscriber_emails if e not in week.to]
+    # Capitals aside: an address once mailed from a guest row may now be a user's.
+    mailed = {address.lower() for address in week.to}
+    subscriber_emails = [e for e in subscriber_emails if e.lower() not in mailed]
     if not subscriber_emails:
         logger.debug("newsletter.skipped", extra={"reason": "sent_this_week"})
         return SendResult()
@@ -196,6 +201,7 @@ def send_newsletter(
         evicted_items=evicted_items,
         this_week_items=this_week_items,
         own_picks=own_picks,
+        members=_account_addresses(conn),
         storage=load_storage_line(conn, count_evictions(conn, since)),
         subject=_build_subject(new_items, more_new),
         preheader=_preheader(

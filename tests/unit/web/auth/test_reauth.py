@@ -12,6 +12,7 @@ from mediaman.web.auth.reauth import (
     cleanup_expired_reauth,
     grant_recent_reauth,
     has_recent_reauth,
+    reauth_seconds_left,
     reauth_window_seconds,
     revoke_all_reauth_for,
     revoke_reauth,
@@ -467,3 +468,52 @@ class TestRevokesCommitAndRollBack:
         assert revoke_all_reauth_for(conn, "alice") == 2
 
         assert _tickets_seen_elsewhere(db_path) == set()
+
+
+class TestGrantedWindow:
+    def test_a_long_grant_still_holds_past_the_default_window(self, conn, freezer, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_REAUTH_WINDOW_SECONDS", raising=False)
+        token = "c" * 64
+        grant_recent_reauth(conn, token, "alice", window_seconds=1800)
+        freezer.tick(timedelta(seconds=1700))
+        assert has_recent_reauth(conn, token, "alice") is True
+        assert 0 < reauth_seconds_left(conn, token, "alice") <= 100
+
+    def test_a_long_grant_ends_when_its_window_does(self, conn, freezer, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_REAUTH_WINDOW_SECONDS", raising=False)
+        token = "d" * 64
+        grant_recent_reauth(conn, token, "alice", window_seconds=1800)
+        freezer.tick(timedelta(seconds=1801))
+        assert has_recent_reauth(conn, token, "alice") is False
+
+    def test_a_default_grant_still_ends_at_five_minutes(self, conn, freezer, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_REAUTH_WINDOW_SECONDS", raising=False)
+        token = "e" * 64
+        grant_recent_reauth(conn, token, "alice")
+        freezer.tick(timedelta(seconds=299))
+        assert has_recent_reauth(conn, token, "alice") is True
+        freezer.tick(timedelta(seconds=2))
+        assert has_recent_reauth(conn, token, "alice") is False
+
+    def test_a_grant_longer_than_the_maximum_is_cut_to_it(self, conn, freezer, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_REAUTH_WINDOW_SECONDS", raising=False)
+        token = "f" * 64
+        grant_recent_reauth(conn, token, "alice", window_seconds=86_400)
+        freezer.tick(timedelta(seconds=1801))
+        assert has_recent_reauth(conn, token, "alice") is False
+
+    def test_a_stored_expiry_past_the_maximum_is_not_honoured(self, conn, freezer, monkeypatch):
+        monkeypatch.delenv("MEDIAMAN_REAUTH_WINDOW_SECONDS", raising=False)
+        token = "g" * 64
+        grant_recent_reauth(conn, token, "alice")
+        far = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+        conn.execute("UPDATE reauth_tickets SET expires_at = ?", (far,))
+        conn.commit()
+        freezer.tick(timedelta(seconds=1801))
+        assert has_recent_reauth(conn, token, "alice") is False
+
+    def test_a_per_call_limit_still_cuts_a_long_grant(self, conn, freezer):
+        token = "h" * 64
+        grant_recent_reauth(conn, token, "alice", window_seconds=1800)
+        freezer.tick(timedelta(seconds=120))
+        assert has_recent_reauth(conn, token, "alice", max_age_seconds=60) is False

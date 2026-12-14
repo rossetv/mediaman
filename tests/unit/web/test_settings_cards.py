@@ -189,18 +189,27 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
     assert {f"logo-{s}" for s in SERVICES} | {"logo-mailgun"} == _logos()
 
 
-def test_the_overview_shows_each_service_s_logo_and_links_to_its_row() -> None:
+def test_the_overview_shows_each_core_service_s_logo_and_links_to_its_row() -> None:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     html = env.get_template("settings/_sec_overview.html").render(settings={})
-    for service in SERVICES:
-        assert f'href="#intg-{service}"' in html, service
-        assert f'href="#logo-{MARKS.get(service, service)}"' in html, service
-    # Docker is optional: with no proxy address it has no tile.
-    assert re.search(r'<li[^>]*data-ov-service="docker"[^>]*\bhidden', html)
-    shown = env.get_template("settings/_sec_overview.html").render(
-        settings={"docker_proxy_url": "http://docker-proxy:2375"}
-    )
-    assert not re.search(r'<li[^>]*data-ov-service="docker"[^>]*\bhidden', shown)
+    core = ["plex", "radarr", "sonarr", "nzbget", "email"]
+    assert re.findall(r'data-ov-service="(\w+)"', html) == core
+    for service in core:
+        tile = html[html.index(f'data-ov-service="{service}"') :]
+        tile = tile[: tile.index("</li>")]
+        assert f'href="#intg-{service}"' in tile, service
+        assert f'href="#logo-{MARKS.get(service, service)}"' in tile, service
+
+
+def test_the_overview_lists_an_extra_once_under_extras_and_never_as_a_service() -> None:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    html = env.get_template("settings/_sec_overview.html").render(settings={})
+    extras = html[html.index('id="ov-extras-h"') :]
+    for service in ("tmdb", "omdb", "openai", "docker"):
+        assert html.count(f'href="#intg-{service}"') == 1, service
+        assert f'href="#intg-{service}"' in extras, service
+        assert f'href="#logo-{service}"' in extras, service
+    assert "OMDB" not in html
 
 
 @pytest.mark.parametrize(
@@ -301,7 +310,8 @@ def test_the_overview_says_it_is_checking_until_every_service_has_answered() -> 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
     out = _cards("testNames")
-    assert out["painted"] == [["Test", "Test Sonarr"], ["Test saved", "Test saved Radarr settings"]]
+    # A card holding edits is tested with them, so its button says Test like any other.
+    assert out["painted"] == [["Test", "Test Sonarr"], ["Test", "Test Radarr"]]
     # While it works it is named by what it shows.
     assert out["testing"] == ["Testing…", None]
     # A repaint while it works leaves it as it is.
