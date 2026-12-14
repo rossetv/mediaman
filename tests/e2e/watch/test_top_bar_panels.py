@@ -150,11 +150,20 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
                 " return [s.opacity, parseFloat(s.height)]; }"
             )
 
+        def veil_reaches(opacity: str) -> None:
+            # WebKit can report a finished fade's first value until its next frame of style.
+            page.wait_for_function(
+                "o => getComputedStyle(document.querySelector('.nav-glass'), '::before').opacity === o",
+                arg=opacity,
+                timeout=2000,
+            )
+
         opacity, _ = veil()
         assert opacity == "0"
         page.evaluate("() => window.scrollTo(0, 400)")
         page.wait_for_selector(".nav-glass.is-scrolled")
         capture.settle(page)
+        veil_reaches("1")
         opacity, tall = veil()
         bar = page.evaluate(_RECT, ".nav-glass")
         assert opacity == "1"
@@ -168,6 +177,7 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
         page.evaluate("() => window.scrollTo(0, 0)")
         page.wait_for_selector(".nav-glass:not(.is-scrolled)")
         capture.settle(page)
+        veil_reaches("0")
         assert veil()[0] == "0"
     finally:
         page.context.close()
