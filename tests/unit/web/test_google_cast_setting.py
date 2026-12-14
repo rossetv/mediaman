@@ -57,12 +57,12 @@ def _tvs_section(html: str) -> str:
     return html.split('id="setg-tvs"', 1)[1].split('class="setg-block"', 1)[0]
 
 
-def test_an_admin_is_told_what_the_switch_loads_and_what_each_way_needs(
+def test_an_admin_is_told_what_the_switch_loads_and_no_card_lists_what_each_way_needs(
     app, authed_client, conn
 ) -> None:
     html = authed_client(app, conn).get("/settings?pane=1").text
-    needs = html.split('id="tv-needs"', 1)[1].split("</ul>", 1)[0]
-    assert all(word in needs for word in ("Safari", "https", "Chrome"))
+    assert "What each needs" not in html
+    assert 'id="tv-needs"' not in html
     switch = html.split('aria-label="Allow Chromecast"', 1)[1].split(">", 1)[0]
     note = switch.split('aria-describedby="', 1)[1].split('"', 1)[0]
     assert "Loads Google’s cast scripts." in html.split(f'id="{note}"', 1)[1].split("</", 1)[0]
@@ -70,9 +70,9 @@ def test_an_admin_is_told_what_the_switch_loads_and_what_each_way_needs(
 
 def test_the_section_holds_no_older_tv_control_or_words(app, authed_client, conn) -> None:
     section = _tvs_section(authed_client(app, conn).get("/settings?pane=1").text)
-    assert 'id="tv-needs"' in section
     for gone in (
         "older",
+        "tv-needs",
         "btn-add-tv",
         'id="tv-add"',
         "tv_address",

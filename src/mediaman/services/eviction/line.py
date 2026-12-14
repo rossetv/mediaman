@@ -88,7 +88,7 @@ class DiskFigures:
     """One disk's storage.
 
     ``reclaimable_bytes`` is what evicting the line's evictable titles would free, and none while ``held_by`` says why it cannot be made: "untrusted", "stopped" (free space did
-    not rise after an eviction), or "limit" (today's limit has stopped eviction). With ``would_be`` (trial run or off) it is only what would
+    not rise after an eviction), or "limit" (today's limit has stopped eviction). With ``would_be`` (eviction off) it is only what would
     be reclaimable, and ``available_bytes`` is the whole free space; otherwise what free space
     plus reclaimable leaves above the keep-free amount. ``by_kind`` has movie, tv, anime and
     other, the space on the disk no tracked title holds, which is never reclaimable.

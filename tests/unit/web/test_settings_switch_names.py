@@ -23,14 +23,15 @@ def test_every_settings_switch_has_an_accessible_name(app_factory, authed_client
         assert re.search(r"aria-label(ledby)?=\"[^\"]+\"", tag), tag
 
 
-def test_the_cleanup_selector_has_an_accessible_name(app_factory, authed_client, conn):
+def test_the_eviction_switch_has_an_accessible_name(app_factory, authed_client, conn):
     app = app_factory(
         router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
     )
     html = authed_client(app, conn).get("/settings?pane=1").text
 
-    tag = re.search(r"<select\b[^>]*\bid=\"eviction_mode\"[^>]*>", html)
-    assert tag and re.search(r"aria-label=\"[^\"]+\"", tag.group(0))
+    tag = re.search(r"<span\b[^>]*data-target=\"eviction_mode\"[^>]*>", html)
+    assert tag and 'role="switch"' in tag.group(0)
+    assert re.search(r"aria-label=\"[^\"]+\"", tag.group(0))
 
 
 def test_settings_number_and_time_inputs_have_an_accessible_name(app_factory, authed_client, conn):

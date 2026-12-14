@@ -97,8 +97,6 @@ _DISK_AUDIT_ID = "_disk:"
 _RISE_READS = 3
 _RISE_WAIT_SECONDS = 2.5
 _DAYS_KEPT = timedelta(days=30)
-#: What the weekly mail and the panel read of a trial run.
-_TRIAL_WINDOW = timedelta(days=7)
 _LIBRARY_TYPES = frozenset({"movie", "show"})
 #: How long a delete Radarr/Sonarr accepted is waited on to take the files it left on disk.
 _ARR_DELETE_WAIT = timedelta(hours=72)
@@ -1001,41 +999,6 @@ def _trusted_again(conn: sqlite3.Connection, keys: Collection[str]) -> None:
             log_audit(conn, _DISK_AUDIT_ID + key, "eviction_resumed", "trusted")
 
 
-def _trial(
-    run: _Pass, disk: LibraryDisk, line: list[Candidate], incoming: DiskIncoming | None
-) -> None:
-    """Record the titles a pass that evicts would take from *disk*, each at most once a week."""
-    conn, key = run.conn, disk.disk_key
-    free = disk.free_bytes
-    evictable = [c for c in line if c.evictable]
-    left = left_today(conn, key, run.cfg, run.now)
-    plan = _plan(disk, free, run.cfg, incoming, sum(c.size_bytes for c in evictable), left)
-    short_at_start = plan.need - free
-    since = (run.now - _TRIAL_WINDOW).isoformat()
-    for candidate in evictable:
-        if free >= plan.need or (left is not None and candidate.size_bytes > left):
-            break
-        free += candidate.size_bytes
-        if left is not None:
-            left -= candidate.size_bytes
-        if not conn.execute(
-            "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action = 'evicted_trial' "
-            "AND created_at >= ?",
-            (candidate.media_item_id, since),
-        ).fetchone():
-            audit_id = log_audit(
-                conn,
-                candidate.media_item_id,
-                "evicted_trial",
-                plan.detail,
-                space_bytes=candidate.size_bytes,
-            )
-            _record_facts(
-                conn, audit_id, key, short_at_start, plan.for_title, run.cfg.keep_free_gb * GB
-            )
-    conn.commit()
-
-
 def _clear_notices_but_stopped(conn: sqlite3.Connection) -> None:
     """Clear the notices; a disk eviction stopped on stays so until an admin checks it again."""
     with conn:
@@ -1116,8 +1079,7 @@ def _one_pass(
         clock,
     )
     run.count_arr_freed()
-    if cfg.mode == "on":
-        run.finish_left_over(disks, report, playing)
+    run.finish_left_over(disks, report, playing)
 
     def lines() -> dict[str, list[Candidate]]:
         return {
@@ -1134,13 +1096,6 @@ def _one_pass(
     ]
     if check_ahead(conn, ahead, secret_key=secret_key, now=now):
         by_disk = lines()
-
-    if cfg.mode == "trial":
-        _clear_notices_but_stopped(conn)
-        for disk in disks:
-            if disk.trusted:
-                _trial(run, disk, by_disk[disk.disk_key], report.by_disk.get(disk.disk_key))
-        return
 
     _note_cannot_tell(conn, report.cannot_tell)
     missed = set()

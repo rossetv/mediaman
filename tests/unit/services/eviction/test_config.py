@@ -27,14 +27,14 @@ def test_nothing_saved_reads_the_defaults(conn):
 def test_saved_values_are_read(conn):
     _set(
         conn,
-        eviction_mode="trial",
+        eviction_mode="off",
         keep_free_gb="50",
         daily_limit_gb="400",
         daily_limit_on="false",
     )
     cfg = read_eviction_config(conn)
     assert (cfg.mode, cfg.keep_free_gb, cfg.daily_limit_gb, cfg.daily_limit_on) == (
-        "trial",
+        "off",
         50,
         400,
         False,
@@ -82,3 +82,9 @@ def test_recoverable_needs_a_url_and_a_key(conn):
 def test_recoverable_saved_off_stays_off_with_radarr(conn):
     _set(conn, radarr_url="http://r", radarr_api_key="k", evict_only_recoverable="false")
     assert read_eviction_config(conn).evict_only_recoverable is False
+
+
+def test_a_mode_saved_as_a_trial_run_reads_as_off(conn):
+    _set(conn, eviction_mode="trial", radarr_url="http://r", radarr_api_key="k")
+
+    assert read_eviction_config(conn).mode == "off"

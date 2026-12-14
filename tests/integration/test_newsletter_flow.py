@@ -211,25 +211,22 @@ def test_each_evicted_title_has_a_download_again_link_that_needs_no_sign_in(conn
     )
 
 
-def test_trial_mode_carries_the_banner_and_still_lists_what_was_really_evicted(conn):
+def test_a_mode_saved_as_a_trial_run_mails_as_off_with_no_trial_words(conn):
     _seed_week(conn)
-    for item in ("t1", "t2", "_disk:/media/tv"):
-        insert_audit_log(
-            conn,
-            media_item_id=item,
-            action="evicted_trial",
-            created_at=(_NOW - timedelta(days=1)).isoformat(),
-        )
+    insert_audit_log(
+        conn,
+        media_item_id="t1",
+        action="evicted_trial",
+        created_at=(_NOW - timedelta(days=1)).isoformat(),
+    )
     _mode(conn, "trial")
 
     (mail,) = _send(conn)
 
-    assert "A trial run" in mail["html"]
-    # Evicted before the trial run began: the eviction was real all the same.
     assert "Evicted Film" in mail["html"]
     assert "would be reclaimable" in mail["html"]
-    assert "In this trial run, 2 titles" in mail["html"]
-    assert mail["subject"].startswith("[Trial run]")
+    assert "trial run" not in mail["html"].lower()
+    assert "trial run" not in mail["subject"].lower()
 
 
 def test_with_eviction_off_the_week_s_evictions_stay_and_the_storage_line_says_would_be(conn):
@@ -274,7 +271,7 @@ def test_nothing_to_say_sends_nothing(conn):
     assert _send(conn) == []
 
 
-def test_in_trial_mode_a_week_with_only_real_evictions_still_sends_them(conn):
+def test_with_a_saved_trial_run_mode_a_week_with_only_real_evictions_still_sends_them(conn):
     insert_audit_log(
         conn,
         media_item_id="gone1",

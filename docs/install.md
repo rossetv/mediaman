@@ -281,11 +281,11 @@ Eviction is off until you name the folders it may delete from. Add your library 
 
 Each library also needs its folder, under Libraries & Paths in Settings. A library with no folder is never evicted from, so a setup upgraded without folders set evicts nothing.
 
-To see what it would do first, set Automatic eviction to Trial run, under Cleanup in Settings. It evicts nothing and records what it would have, in History and in the storage panel's Reclaimable tab. Off does nothing. Changing these asks for your password.
+Automatic eviction is a switch under Cleanup in Settings. Off evicts nothing, and the storage panel's Reclaimable tab shows what would be reclaimable with it on. Changing these asks for your password.
 
 | Setting, under Cleanup | Default | What it does |
 |---|---|---|
-| Automatic eviction | On | On, Trial run or Off |
+| Automatic eviction | On | On or Off |
 | Keep free on each disk | 20 GB | What a disk keeps free, plus room for what is arriving |
 | Most to evict in a day | 250 GB | Per disk. A download that needs more waits, and an admin can press Allow more today in the storage panel. Can be switched off. |
 | Only evict what can be downloaded again | On | Skips a title Radarr or Sonarr cannot find a copy of, or that has a hand-picked copy. Off, and cannot be turned on, with no Radarr or Sonarr. |
@@ -474,7 +474,7 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 | Signing in brings the sign-in page back | The cookie needs https: see [Sign in](#sign-in) |
 | Every request is refused | `MEDIAMAN_ALLOWED_HOSTS` does not hold the name you use |
 | `/readyz` answers 503 | The key is not the one of this database, or the scheduler has not started |
-| Nothing is evicted | `MEDIAMAN_DELETE_ROOTS` is not set; no library has a folder under Libraries & Paths; or one of its folders is refused (the log says which); or Automatic eviction is Off or on Trial run; or no title can be downloaded again |
+| Nothing is evicted | `MEDIAMAN_DELETE_ROOTS` is not set; no library has a folder under Libraries & Paths; or one of its folders is refused (the log says which); or Automatic eviction is Off; or no title can be downloaded again |
 | The video stalls behind a proxy | It buffers: see [Https](#https-and-a-reverse-proxy) |
 | One person's wrong passwords stop every device signing in, and the log says every client comes from one address | All devices arrive as that address. If it is your proxy, put it in `MEDIAMAN_TRUSTED_PROXIES`; with no proxy, and mediaman in a container on a bridge network, run it with `network_mode: host` |
 

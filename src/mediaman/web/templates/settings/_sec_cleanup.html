@@ -1,8 +1,9 @@
 {# Cleanup — when a title is evicted, and the figures it works from. #}
 {% import "_components.html" as c %}
 
+{# A mode saved as a trial run by an earlier version reads as off: nothing is evicted. #}
 {% set mode = (settings.get('eviction_mode') or 'on')|string|lower %}
-{% if mode not in ('on', 'trial', 'off') %}{% set mode = 'on' %}{% endif %}
+{% if mode not in ('on', 'off') %}{% set mode = 'off' if mode == 'trial' else 'on' %}{% endif %}
 {% set has_arr = (settings.get('radarr_url') and settings.get('radarr_api_key'))
                  or (settings.get('sonarr_url') and settings.get('sonarr_api_key')) %}
 {% set no = (False, 'false', 'False', 0, '0') %}
@@ -11,7 +12,7 @@
 
 {# What the first and last rows say with and without Radarr or Sonarr; overview.js swaps them as those are entered. #}
 {% set mode_sub = {
-  'arr': "On: titles are evicted when a disk needs room. Trial run: shows what would be evicted, and evicts nothing. Off: nothing is evicted, and a download waits when its disk is full.",
+  'arr': "When on, titles are evicted when a disk needs room. When off, nothing is evicted, and a download waits when its disk is full.",
   'noarr': "Off to start with: there is no Radarr or Sonarr set up, so an evicted title could not be downloaded again. You can still turn it on.",
 } %}
 {% set recoverable_sub = {
@@ -29,12 +30,11 @@
 
   {% call c.setg_card() %}
     {% call c.setg_row("Automatic eviction", mode_sub.arr if has_arr else mode_sub.noarr) %}
-      <select class="inp inp--sm" id="eviction_mode" aria-label="Automatic eviction"
-              data-sub-arr="{{ mode_sub.arr }}" data-sub-noarr="{{ mode_sub.noarr }}">
-        {% for value, name in (('on', 'On'), ('trial', 'Trial run'), ('off', 'Off')) %}
-        <option value="{{ value }}"{% if mode == value %} selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-      </select>
+      <span class="tog {% if mode == 'on' %}on{% endif %}" role="switch" tabindex="0" aria-label="Automatic eviction"
+            data-toggle data-target="eviction_mode" data-on-value="on" data-off-value="off"
+            data-sub-arr="{{ mode_sub.arr }}" data-sub-noarr="{{ mode_sub.noarr }}"
+            aria-checked="{{ 'true' if mode == 'on' else 'false' }}"></span>
+      <input type="hidden" id="eviction_mode" value="{{ mode }}">
     {% endcall %}
     {% call c.setg_row("Keep free on each disk", "Titles are evicted until this much is free again, on top of what is arriving. ZFS and btrfs pools want more: about a tenth of the pool.") %}
       <div class="thresh-field">
@@ -82,12 +82,6 @@
             data-toggle data-target="import_retry_enabled"
             aria-checked="{{ 'true' if import_retry else 'false' }}"></span>
       <input type="hidden" id="import_retry_enabled" value="{{ 'true' if import_retry else 'false' }}">
-    {% endcall %}
-    {% call c.setg_row("Downloads folder",
-                          "Where finished downloads are, as Radarr and Sonarr report them, mounted into mediaman read-write at the same path. When set, mediaman gives video files that came without an extension the right one so they import. Leave empty to only search again.") %}
-      <input class="inp inp--fluid" type="text" id="import_fix_folder" size="36" aria-label="Downloads folder"
-             value="{{ settings.get('import_fix_folder', '') or '' }}"
-             placeholder="/downloads/completed" autocomplete="off" spellcheck="false">
     {% endcall %}
   {% endcall %}
 

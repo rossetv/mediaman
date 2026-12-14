@@ -24,4 +24,13 @@
     </div>
   {% endcall %}
 
+  {% call c.setg_card() %}
+    {% call c.setg_row("Downloads folder",
+                          "The folder where your finished downloads land, as Radarr and Sonarr see it. mediaman needs to reach that same folder at the same path, and be allowed to change files in it. With it set, mediaman adds the missing ending (such as .mkv) to video files that came without one, so they can be imported. Leave it empty and mediaman only searches again.") %}
+      <input class="inp inp--fluid" type="text" id="import_fix_folder" size="36" aria-label="Downloads folder"
+             value="{{ settings.get('import_fix_folder', '') or '' }}"
+             placeholder="/downloads/completed" autocomplete="off" spellcheck="false">
+    {% endcall %}
+  {% endcall %}
+
 {% endcall %}

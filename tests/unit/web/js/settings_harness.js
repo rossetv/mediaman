@@ -2200,8 +2200,7 @@ const scenarios = {
     const page = h.add('div', { className: 'setg-pg' });
     const bar = h.add('div', { id: 'setg-savebar' });
     const save = h.add('button', { id: 'btn-save' }, bar);
-    const mode = h.add('select', { id: 'eviction_mode', value: 'on' }, page);
-    ['on', 'trial', 'off'].forEach((value) => h.add('option', { value }, mode));
+    const mode = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
     const keep = h.add('input', { id: 'keep_free_gb', value: '20', type: 'number' }, page);
     const limit = h.add('input', { id: 'daily_limit_gb', value: '250', type: 'number' }, page);
     const hidden = (id, value) => h.add('input', { id, value, type: 'hidden' }, page);
@@ -2213,6 +2212,7 @@ const scenarios = {
       Object.entries(more || {}).forEach(([k, v]) => node.setAttribute(k, v));
       return node;
     };
+    const modeTog = tog('eviction_mode', true, { 'data-on-value': 'on', 'data-off-value': 'off' });
     const limitTog = tog('daily_limit_on', true, { 'data-enables': 'daily_limit_gb' });
     const shut = tog('evict_only_recoverable', false, { 'aria-disabled': 'true' });
     const sent = [];
@@ -2225,7 +2225,7 @@ const scenarios = {
     const press = async () => { save.fire('click'); await h.flush(); h.drain(); return sent[sent.length - 1]; };
     const edit = (el, v) => { el.value = v; el.fire('input'); };
     const out = {};
-    mode.value = 'trial'; mode.fire('change');
+    modeTog.fire('click');
     edit(keep, '30');
     out.edited = await press();
     limitTog.fire('click');
@@ -2234,6 +2234,32 @@ const scenarios = {
     out.switchedOn = { disabled: limit.disabled, value: limitOn.value };
     shut.fire('click');
     out.shut = { on: shut.classList.contains('on'), value: recoverable.value };
+    return out;
+  },
+
+  // The side list's line follows the eviction switch as it is turned, and when Discard puts it back.
+  async sideLine() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const input = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
+    const tog = h.add('span', { className: 'tog on' }, page);
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
+    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
+    tog.setAttribute('aria-checked', 'true');
+    const item = h.add('a', { className: 'stx-link' });
+    item.setAttribute('data-sec', 'cleanup');
+    const line = h.add('span', { className: 'stx-link__sub' }, item);
+    h.ctx.MM.api = { get: () => Promise.reject({}) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    h.ctx.MM.settings.toggles.init();
+    const out = { start: line.textContent };
+    tog.fire('click');
+    out.turnedOff = line.textContent;
+    input.value = 'on';
+    h.ctx.MM.settings.toggles.sync();
+    out.discarded = line.textContent;
     return out;
   },
 
@@ -2252,7 +2278,9 @@ const scenarios = {
       control.setAttribute('data-sub-noarr', words + ' without');
       return [sub, control];
     };
-    const [modeSub] = row('mode', 'select', { id: 'eviction_mode' });
+    h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
+    const [modeSub, modeTog] = row('mode', 'span', { className: 'tog on' });
+    modeTog.setAttribute('data-toggle', ''); modeTog.setAttribute('data-target', 'eviction_mode');
     const input = h.add('input', { id: 'evict_only_recoverable', value: 'true', type: 'hidden' }, page);
     const [togSub, tog] = row('check', 'span', { className: 'tog on' });
     tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'evict_only_recoverable');
@@ -3312,7 +3340,7 @@ const scenarios = {
     const stats = (storage, mode) => ({ mode: mode || 'on', storage });
     return {
       on: await draw(stats(figures())),
-      trial: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'trial')),
+      off: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'off')),
       // free space under keep-free: the parts say what makes up the figure
       short: await draw(stats(figures({ above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30) }))),
       other: await draw(stats(figures({ kinds: { ...figures().kinds, other: kind(145, 0) } }))),

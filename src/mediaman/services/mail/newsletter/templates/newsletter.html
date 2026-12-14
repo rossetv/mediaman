@@ -73,7 +73,6 @@
 <table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
 {{ m.brand(report_date,base_url) }}
-{%- if trial %}<tr><td class="pad" style="padding:0 0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="warn" align="center" bgcolor="#fff2d6" style="background:#fff2d6;border-radius:12px;padding:12px 20px;color:#7a4b00;font-size:14px;font-weight:600;line-height:20px;{{ m.ff }}">{% if evicted_items %}A trial run now: nothing more is evicted while it lasts.{% else %}A trial run: nothing was really evicted this week.{% endif %}</td></tr></table></td></tr>{% endif %}
 <tr><td class="card" bgcolor="#ffffff" style="background:#ffffff;border-radius:18px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed">
 {%- set tr=this_week_items|selectattr("category","equalto","trending")|list %}{%- set picked=this_week_items|selectattr("category","equalto","personal")|list %}

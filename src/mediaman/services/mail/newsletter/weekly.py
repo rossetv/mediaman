@@ -313,11 +313,10 @@ def _size(n: int) -> str:
     return format_bytes(n).replace(".0 ", " ").replace(" ", _NBSP)
 
 
-def build_storage_line(storage: Storage, evicted: int, would_have: int = 0) -> StorageLine:
+def build_storage_line(storage: Storage, evicted: int) -> StorageLine:
     """The one storage line and the bar of what stays, what is reclaimable and what is free.
 
-    *evicted* is how many titles the week's evictions took, whatever the mode is now;
-    *would_have* how many a trial run would have taken, told only while it is one.
+    *evicted* is how many titles the week's evictions took, whatever the mode is now.
     """
     would = storage.would_be
     total = storage.total_bytes or 1
@@ -333,11 +332,6 @@ def build_storage_line(storage: Storage, evicted: int, would_have: int = 0) -> S
             f"{evicted} title{' was' if evicted == 1 else 's were'} evicted this week",
             "to make room.",
         ]
-    if would and would_have:
-        note += [
-            f"In this trial run, {would_have} title{'' if would_have == 1 else 's'}",
-            "would have been evicted.",
-        ]
     return {
         "free": _size(storage.free_bytes),
         "reclaimable": _size(storage.reclaimable_bytes),
@@ -352,21 +346,18 @@ def build_storage_line(storage: Storage, evicted: int, would_have: int = 0) -> S
     }
 
 
-def count_evictions(conn: sqlite3.Connection, since: datetime, *, trial: bool = False) -> int:
-    """How many titles were evicted since *since*, downloaded again or not; with *trial*, how
-    many a trial run would have evicted."""
+def count_evictions(conn: sqlite3.Connection, since: datetime) -> int:
+    """How many titles were evicted since *since*, downloaded again or not."""
     row = conn.execute(
         "SELECT COUNT(DISTINCT media_item_id) FROM audit_log "
-        "WHERE action = ? AND created_at >= ? "
+        "WHERE action = 'evicted' AND created_at >= ? "
         "AND media_item_id NOT LIKE '\\_disk:%' ESCAPE '\\'",
-        ("evicted_trial" if trial else "evicted", since.isoformat()),
+        (since.isoformat(),),
     ).fetchone()
     return int(row[0])
 
 
-def load_storage_line(
-    conn: sqlite3.Connection, evicted: int, would_have: int = 0
-) -> StorageLine | None:
+def load_storage_line(conn: sqlite3.Connection, evicted: int) -> StorageLine | None:
     """The storage line, or None when the disks cannot be read: the mail goes without it.
 
     What plays right now is left out of the figures: the line is a rough account of the week,
@@ -379,4 +370,4 @@ def load_storage_line(
         return None
     if not storage.total_bytes:
         return None
-    return build_storage_line(storage, evicted, would_have)
+    return build_storage_line(storage, evicted)

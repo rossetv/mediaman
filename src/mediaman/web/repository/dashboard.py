@@ -138,47 +138,6 @@ def fetch_evicted(conn: sqlite3.Connection, since: str, *, limit: int = -1) -> l
     ]
 
 
-def fetch_trial_evictions(conn: sqlite3.Connection, since: str) -> list[EvictedRow]:
-    """Return what a trial run would have evicted since *since*, newest first, each title once.
-
-    Those titles are still in the library, so they are read from it.
-    """
-    rows = conn.execute(
-        """
-        SELECT al.id, al.media_item_id, al.created_at, al.detail, al.space_reclaimed_bytes,
-               mi.title, mi.media_type, mi.tmdb_id, mi.tvdb_id, mi.season_number,
-               mi.plex_rating_key
-        FROM audit_log al
-        JOIN media_items mi ON mi.id = al.media_item_id
-        WHERE al.action = 'evicted_trial' AND al.created_at >= ?
-        ORDER BY al.created_at DESC, al.id DESC
-        """,
-        (since,),
-    ).fetchall()
-    seen: set[str] = set()
-    out: list[EvictedRow] = []
-    for r in rows:
-        if r["media_item_id"] in seen:
-            continue
-        seen.add(r["media_item_id"])
-        out.append(
-            EvictedRow(
-                audit_id=r["id"],
-                media_item_id=r["media_item_id"],
-                created_at=r["created_at"],
-                detail=r["detail"],
-                space_bytes=r["space_reclaimed_bytes"] or 0,
-                title=r["title"],
-                media_type=r["media_type"],
-                tmdb_id=r["tmdb_id"],
-                tvdb_id=r["tvdb_id"],
-                season_number=r["season_number"],
-                plex_rating_key=r["plex_rating_key"],
-            )
-        )
-    return out
-
-
 def fetch_last_evicted(conn: sqlite3.Connection) -> EvictedRow | None:
     """Return the latest eviction, or None when there has been none."""
     found = fetch_evicted(conn, "", limit=1)
@@ -379,7 +338,6 @@ __all__ = [
     "fetch_reclaimed_chart",
     "fetch_redownload_audit_rows",
     "fetch_title_facts",
-    "fetch_trial_evictions",
     "mark_upgrade_notice_seen",
     "read_meta",
     "sum_reclaimed_bytes",
