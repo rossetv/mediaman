@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from typing import cast
 from urllib.parse import quote
 
@@ -21,6 +22,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp
 
+from mediaman.db import get_db
+from mediaman.web.auth.password_hash import user_must_change_password
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
 from mediaman.web.responses import respond_failure
 
@@ -37,6 +40,18 @@ def _wants_html(path: str, accept: str) -> bool:
     return not path.startswith("/api/") and "text/html" in accept.lower()
 
 
+def _shut_out(request: Request) -> bool:
+    """Whether the signed-in person may reach nothing until they change their password."""
+    username = getattr(request.state, "username", None)
+    if username is None:
+        return False
+    try:
+        return user_must_change_password(get_db(), username)
+    except (RuntimeError, sqlite3.Error):
+        # Unknown: the page drawn as for nobody still serves anyone who opens it.
+        return True
+
+
 def _render(request: Request, status: int) -> Response | None:
     """The error page for *status*, or None when it cannot be drawn."""
     title, message = _MESSAGES[status]
@@ -45,7 +60,7 @@ def _render(request: Request, status: int) -> Response | None:
         return templates.TemplateResponse(
             request,
             "error.html",
-            {"status": status, "title": title, "message": message},
+            {"status": status, "title": title, "message": message, "shut_out": _shut_out(request)},
             status_code=status,
         )
     except Exception:

@@ -5,13 +5,16 @@
 
 {% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">{% endblock %}
 
+{# A person who must change their password first reaches no other page: no nav, remote or Play on. #}
+{% set signed_out_page = shut_out|default(false) %}
 {# The role is on the request only when it came with a valid session that could be read. #}
-{% block nav %}{% if request.state.user_role is defined %}{% include "_nav.html" %}{% endif %}{% endblock %}
+{% set in_app = not signed_out_page and request.state.user_role is defined %}
+{% block nav %}{% if in_app %}{% include "_nav.html" %}{% endif %}{% endblock %}
 
 {% block content %}
 <div class="login-page">
   <div class="login-card err-card">
-    {% if request.state.user_role is not defined %}
+    {% if not in_app %}
     <div class="login-brand err-brand"><a href="/" aria-label="mediaman">{{ icon("i-wordmark", "wordmark") }}</a></div>
     {% endif %}
     <div class="err-code" aria-hidden="true">{{ status }}</div>
