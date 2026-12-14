@@ -18,11 +18,17 @@ permissions:
 
 jobs:
   tests:
-    name: Tests
+    name: Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # Single supported version pinned directly (matches requires-python in
     # pyproject). To test multiple versions later (e.g. add 3.13), reintroduce
     # a `strategy.matrix.python-version` here and reference it below.
+    # The suite is cut into even slices (tests/conftest.py's --shard) run side by
+    # side; the coverage job joins their data and holds the threshold once.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -54,20 +60,68 @@ jobs:
         run: node --version
 
       - name: Run tests
-        # Coverage threshold lives in pyproject.toml ([tool.coverage.report]
-        # fail_under). Don't override it here — one source of truth.
+        # A slice covers only part of the code, so its own threshold is off here; the
+        # coverage job holds pyproject's fail_under on the joined data.
         # --maxfail bounds runtime when a refactor breaks many tests at once.
-        # -n auto spreads the ~2700 tests across the runner's CPUs (pytest-cov
+        # -n auto spreads the slice across the runner's CPUs (pytest-cov
         # combines per-worker coverage automatically). The suite is verified
         # parallel-safe; any test that depends on a live filesystem/clock
         # reading must pin it so it can't drift between workers.
-        run: pytest -q --cov=mediaman --cov-report=term-missing --maxfail=10 -n auto
+        env:
+          COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
+        run: >-
+          pytest -q --cov=mediaman --cov-report= --cov-fail-under=0 --maxfail=10 -n auto
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: .coverage.shard-${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage:
+    name: Coverage
+    needs: tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install coverage
+        run: pip install "coverage[toml]~=7.18"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: coverage-data
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Join and check coverage
+        # The threshold lives in pyproject.toml ([tool.coverage.report]
+        # fail_under). Don't override it here — one source of truth.
+        run: |
+          coverage combine coverage-data
+          coverage report
 
   e2e:
-    name: Browser tests (/tv)
+    name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # /tv in Chromium and WebKit against the app with fakes for Plex, Radarr and TMDB. Its own
-    # job, so the unit Tests job neither installs browsers nor waits for them.
+    # The pages in Chromium and WebKit against the app with fakes for Plex, Radarr and TMDB,
+    # cut into even slices run side by side. Its own jobs, so the unit Tests neither install
+    # browsers nor wait for them.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -104,7 +158,8 @@ jobs:
         run: playwright install-deps chromium webkit
 
       - name: Run browser tests
-        run: pytest -m e2e tests/e2e
+        # One test at a time: the tests that sample frames miss them on a busy machine.
+        run: pytest -m e2e tests/e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   lint:
     name: Lint (ruff)
@@ -282,7 +337,7 @@ jobs:
     name: Build (${{ matrix.platform.arch }})
     # Gate the image build on every check-job, not just tests. A lint or
     # bandit regression is not an excuse to ship.
-    needs: [tests, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
+    needs: [tests, coverage, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
