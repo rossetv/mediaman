@@ -53,7 +53,7 @@ jobs:
 
       # The packages are kept per runner image: an Ubuntu mirror that crawls has held a slice up
       # for over ten minutes, and a third-party source the image lists has failed apt-get update.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: ffmpeg-debs
         with:
           path: ~/ffmpeg-debs
@@ -70,11 +70,24 @@ jobs:
             sudo rm -f /etc/apt/sources.list.d/microsoft*
             sudo apt-get update
             mkdir -p ~/ffmpeg-debs/partial
-            sudo apt-get install -y --no-install-recommends --download-only \
-              -o Dir::Cache::archives="$HOME/ffmpeg-debs" ffmpeg
+            download=(apt-get install -y --no-install-recommends --download-only
+              -o "Dir::Cache::archives=$HOME/ffmpeg-debs" ffmpeg)
+            # The runner's first mirror crawls at times: what it has not sent in four minutes
+            # comes from Ubuntu's own archive, keeping what had come.
+            if ! sudo timeout 240 "${download[@]}"; then
+              echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt
+              sudo "${download[@]}"
+            fi
             sudo rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
           fi
           sudo apt-get install -y --no-install-recommends ~/ffmpeg-debs/*.deb
+
+      # Kept at once, so that a slice whose tests fail still spares the next run the download.
+      - if: steps.ffmpeg-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-debs.outputs.cache-primary-key }}
 
       - name: Confirm node is available
         # test_static_js_syntax.py shells out to `node --check` for every
