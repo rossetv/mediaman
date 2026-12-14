@@ -547,7 +547,7 @@ class TestSearchModel:
     @pytest.fixture(autouse=True)
     def _key(self, monkeypatch, conn):
         monkeypatch.setattr(client_mod, "_refused_key", None)
-        insert_settings(conn, openai_api_key="sk-test", openai_model="gpt-6.2-astra")
+        insert_settings(conn, openai_api_key="sk-test", openai_model="gpt-6.3-astra")
 
     def _models(self, conn, fake_http, fake_response, setting):
         """The model each kind of call is sent to, with the search model set to *setting*."""
@@ -567,7 +567,7 @@ class TestSearchModel:
         [
             (None, "gpt-6.1-terra"),
             ("gpt-6-luna", "gpt-6-luna"),
-            ("", "gpt-6.2-astra"),
+            ("", "gpt-6.3-astra"),
             ("gpt-5.5", "gpt-6.1-terra"),
         ],
     )
@@ -575,10 +575,17 @@ class TestSearchModel:
         self, conn, fake_http, fake_response, setting, search
     ):
         assert self._models(conn, fake_http, fake_response, setting) == {
-            "picks": "gpt-6.2-astra",
+            "picks": "gpt-6.3-astra",
             "answer": search,
             "phrases": search,
         }
+
+
+@pytest.mark.parametrize("key", ["openai_model", "openai_search_model"])
+def test_a_saved_gpt_6_2_astra_reads_as_6_3(conn, key):
+    insert_settings(conn, **{key: "gpt-6.2-astra"})
+    read = client_mod.get_openai_model if key == "openai_model" else client_mod.get_search_model
+    assert read(conn) == "gpt-6.3-astra"
 
 
 def test_each_call_logs_its_kind_model_time_and_tokens_but_not_the_prompt(

@@ -719,6 +719,12 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         resp = client.put("/api/settings", json={"openai_model": "gpt-evil"})
         assert resp.status_code == 422
 
+    @pytest.mark.parametrize("sent", ["gpt-6.3-astra", "gpt-6.2-astra"])
+    def test_put_saves_astra_as_the_latest_one(self, app_factory, authed_client, conn, sent):
+        client = _client(app_factory, authed_client, conn)
+        assert client.put("/api/settings", json={"openai_model": sent}).status_code == 200
+        assert client.get("/api/settings").json()["openai_model"] == "gpt-6.3-astra"
+
     @pytest.mark.parametrize(("value", "status"), [("gpt-evil", 422), ("", 200)])
     def test_put_takes_the_search_model_only_from_the_allowlist_or_empty(
         self, app_factory, authed_client, conn, value, status
