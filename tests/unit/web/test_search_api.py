@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1300,6 +1301,57 @@ class TestDownloadEndpoint:
         assert resp.json()["ok"] is False
         assert resp.json()["error"] == "'BB' has already been added"
         sonarr.add_series.assert_not_called()
+
+
+class TestAWriteThatFailsAfterTheDownloadAdd:
+    """The service took the add; a database that fails afterwards does not turn it into a crash."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_limiters(self):
+        from mediaman.web.routes.search import (
+            _DOWNLOAD_ADMIN_LIMITER,
+            _DOWNLOAD_IP_LIMITER,
+            _download_dedup,
+        )
+
+        _DOWNLOAD_ADMIN_LIMITER.reset()
+        _DOWNLOAD_IP_LIMITER.reset()
+        _download_dedup.clear()
+
+    def _post(self, client, kind: str):
+        arr = MagicMock()
+        arr.get_movie_by_tmdb.return_value = None
+        arr.lookup_series_by_tmdb.return_value = {"tvdbId": 999, "title": "Dune"}
+        arr.get_series_by_tvdb.return_value = None
+        builder = "build_radarr_from_db" if kind == "movie" else "build_sonarr_from_db"
+        with patch(f"mediaman.web.routes.search.download.{builder}", return_value=arr):
+            return client.post(
+                "/api/search/download",
+                json={"media_type": kind, "tmdb_id": 438631, "title": "Dune"},
+            )
+
+    @pytest.mark.parametrize("kind", ["movie", "tv"])
+    def test_a_failed_record_after_the_add_still_answers_that_it_was_asked_for(
+        self, authed_client, kind
+    ):
+        with patch(
+            "mediaman.web.routes.search.download.log_audit",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            resp = self._post(authed_client, kind)
+
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "message": "Asked for Dune"}
+
+    def test_a_failed_note_of_who_asked_still_answers_that_it_was_asked_for(self, authed_client):
+        with patch(
+            "mediaman.services.downloads.requested.record",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            resp = self._post(authed_client, "movie")
+
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
 
 
 class TestSearchQueryCap:

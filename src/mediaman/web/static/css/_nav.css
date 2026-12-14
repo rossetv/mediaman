@@ -772,7 +772,9 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     transition: transform var(--dur-slow) var(--ease-exit);
   }
   .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur-slow) var(--ease-out); }
-  .dl-pop__head { padding: 16px 12px 5px 20px; }
+  .dl-pop__grab { flex: none; height: 22px; margin: 0; }
+  .dl-pop__grab::before { top: 9px; }
+  .dl-pop__head { padding: 0 12px 5px 20px; }
   .dl-pop__title { font-size: 20px; }
   .dl-pop__sub { font-size: 13px; }
   .dl-pop__close { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin: -6px 0 0; border-radius: 50%; font-size: 16px; color: var(--t2); }
@@ -802,11 +804,12 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .profile-menu,
   .profile-menu[open],
   .profile-menu[open] .profile-panel,
-  /* An item whose own visibility eased would not take the focus yet. */
+  /* An item whose own visibility eased would not take the focus yet; a drawn part, such as the
+     handle's bar, would stay a frame after the sheet has gone. */
   .profile-menu *,
   .profile-btn > .ico,
   .nav-back > .ico { transition: none; }
-  /* The chip and its list only fade; the arc stands still. */
+  /* The chip only fades and the arc stands still; the list below closes at once, with no fade. */
   .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
   .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
   .dl-chip,
@@ -814,6 +817,16 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-pop,
   .dl-pop[open],
   .dl-pop__panel { transform: none; }
+  /* Shut, it is gone at once, not drawn on over the page until a fade that does not play ends,
+     nor a part of it for a frame as its visibility eases. */
+  .dl-pop,
+  .dl-pop[open],
+  .dl-pop *,
+  .dl-pop *::before,
+  .dl-pop *::after { transition: none; }
+  /* Let go of its handle, the sheet stands where it is put, back or shut, with no slide. */
+  .dl-pop__panel,
+  .dl-pop[open] .dl-pop__panel { transition-property: opacity; }
   .dl-chip.is-look .dl-chip__fill,
   .dl-chip.is-ready .dl-chip__ready,
   .dl-pop__bar.is-importing > i { animation: none; }

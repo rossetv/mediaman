@@ -870,6 +870,60 @@ def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
         page.context.close()
 
 
+@pytest.mark.parametrize("size", [(390, 844), (768, 1024)], ids=["390", "768x1024"])
+@pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
+def test_storage_a_slow_undo_moves_the_pane_end_once(
+    browser: Any, watch_state: WatchApp, size: tuple[int, int], reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "390" if size[0] == 390 else "1280", reduced, clock=False)
+    held: list[Any] = []
+    try:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        _panel(page)
+        _tab(page, "reclaimable")
+        page.click("[data-space-keep]")
+        page.wait_for_selector("#watch-keep-menu.is-open")
+        page.click("#watch-keep-menu [data-days='7']")
+        page.wait_for_selector(".ui-toast__action")
+        page.wait_for_function(_TOAST_CLEAR, arg=_NONE, timeout=5000)
+        page.route("**/api/media/*/unprotect", lambda route: held.append(route))
+        # Every frame from the press until the next toast is in and all is at rest.
+        page.evaluate(
+            """(sample) => {
+              const read = new Function('return (' + sample + ')')();
+              window.__rec = [];
+              const t0 = performance.now();
+              window.__fin = new Promise((resolve, reject) => {
+                const tick = () => {
+                  const f = read();
+                  window.__rec.push(f.bottom);
+                  if (f.said.includes('Keep undone') && f.leaving === 0 && !f.busy
+                      && f.opacities.every(o => o > 0.99)) resolve();
+                  else if (performance.now() - t0 > 15000) reject(new Error('it never settled'));
+                  else requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+              });
+            }""",
+            _UNDER,
+        )
+        page.click(".ui-toast__action")
+        # The answer is held well past the old toast's leaving.
+        page.wait_for_timeout(1200)
+        assert len(held) == 1
+        held[0].continue_()
+        page.evaluate("() => window.__fin")
+        ends = page.evaluate("() => window.__rec")
+        steps = [b - a for a, b in itertools.pairwise(ends) if a != b]
+        # One way only: never out and back again.
+        assert all(s > 0 for s in steps) or all(s < 0 for s in steps), ends
+        if reduced:
+            assert len(steps) <= 1, ends
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        page.context.close()
+
+
 def _button(page: Any) -> str:
     return _text(page, "#space-evicted .space-item[data-id] .space-go")
 

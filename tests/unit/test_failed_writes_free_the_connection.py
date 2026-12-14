@@ -251,7 +251,7 @@ _CASES = [
         None,
         _refuse("BEFORE UPDATE", "download_notifications", "WHEN NEW.notified = 1"),
         _no_email_notice,
-        True,
+        False,
     ),
 ]
 

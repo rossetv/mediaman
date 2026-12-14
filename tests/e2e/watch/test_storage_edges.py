@@ -605,3 +605,48 @@ def test_storage_a_kind_where_eviction_is_held_keeps_no_long_gap_above_the_bar(
         assert page.evaluate(_FIG_SPARE) < 2
     finally:
         page.context.close()
+
+
+# Each dot a reader sees in a heavy row's detail line, as [its left, its top, whether something of the
+# line follows it on its own line, whether something comes before it there]: a dot written in the line
+# or drawn before a part, left out where it falls outside what the line shows.
+_DOTS = """() => [...document.querySelectorAll('.space-layer:not(.is-off) .space-heavy__row > small')].flatMap(s => {
+  const clip = /inset\\(([^)]*)\\)/.exec(getComputedStyle(s).clipPath);
+  const shown = s.getBoundingClientRect().left + (clip ? parseFloat(clip[1].split(' ').pop()) : 0);
+  const parts = [];
+  for (const n of s.childNodes) {
+    const r = document.createRange();
+    r.selectNodeContents(n);
+    const text = n.textContent;
+    const at = text.indexOf('·');
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (at >= 0) { r.setStart(n, at); r.setEnd(n, at + 1); parts.push(['dot', r.getBoundingClientRect()]); }
+      continue;
+    }
+    const box = n.getBoundingClientRect();
+    if (getComputedStyle(n, '::before').content.includes('·')) {
+      parts.push(['dot', new DOMRect(box.left, box.top, parseFloat(getComputedStyle(n).fontSize), box.height)]);
+    }
+    parts.push(['word', box]);
+  }
+  return parts.flatMap(([kind, box], i) => {
+    if (kind !== 'dot' || box.left < shown - 0.5) return [];
+    const line = (p) => p && p[0] === 'word' && Math.abs(p[1].top - box.top) < 2;
+    return [[box.left, box.top, line(parts[i + 1]), parts.slice(0, i).some(line)]];
+  });
+})"""
+
+
+def test_storage_a_heavy_row_s_detail_that_wraps_leaves_no_dot_at_a_line_s_end_or_start(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _panel(page)
+        _kind(page, "tv")
+        details = page.evaluate(_DETAILS)
+        assert any(lines == 2 for _, lines in details), details
+        dots = page.evaluate(_DOTS)
+        assert dots and all(after and before for _, _, after, before in dots), dots
+    finally:
+        page.context.close()

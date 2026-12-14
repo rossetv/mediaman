@@ -158,3 +158,26 @@ def test_a_title_that_plays_now_is_deleted_only_after_a_second_yes(
     finally:
         page.unroute_all(behavior="ignoreErrors")
         page.context.close()
+
+
+def test_the_password_sheet_on_a_phone_hides_the_page_under_it(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = _open(browser, watch_state, "390")
+    try:
+        page.evaluate(
+            "() => { MM.reauth.openModal({ onSubmit: () => {}, confirmLabel: 'Confirm & delete' }); }"
+        )
+        page.wait_for_selector(".reauth-sheet")
+        capture.settle(page)
+        sheet = page.locator(".reauth-sheet").bounding_box()
+        # Inside its rounded corners.
+        box = {
+            "x": sheet["x"] + 24,
+            "y": sheet["y"] + 24,
+            "width": sheet["width"] - 48,
+            "height": sheet["height"] - 48,
+        }
+        assert capture.shows_through(page, ".reauth-backdrop", box) < 0.01
+    finally:
+        page.context.close()
