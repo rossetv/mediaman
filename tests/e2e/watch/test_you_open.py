@@ -141,3 +141,23 @@ def test_you_history_on_a_wide_screen_hides_what_is_under_it_with_or_without_blu
         assert ImageChops.difference(with_page, without).getextrema()[1] <= 10
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_the_profile_hub_row_opens_notification_settings(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.click(".profile-btn")
+        page.click('[data-you-go="profile/notifications"]')
+        view = page.locator('.you-view[data-view="profile/notifications"]')
+        view.wait_for(state="visible")
+        assert page.url.endswith("/profile/notifications")
+    finally:
+        context.close()
