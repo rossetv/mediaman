@@ -170,6 +170,11 @@
     {% endcall %}
   </div>
   {% endset %}
+  {# "gpt-6.3-astra" is shown as "GPT-6.3 Astra". #}
+  {% set model_options = [] %}
+  {% for m in openai_models or [] %}
+    {% set _ = model_options.append({"value": m, "label": "GPT-" ~ m[4:].split("-") | map("capitalize") | join(" ")}) %}
+  {% endfor %}
   {# A search model saved empty is the main one; never saved, the fast one. #}
   {{ c.service_card("openai", "OpenAI",
       "Powers AI media recommendations.",
@@ -183,27 +188,18 @@
           {"kind": "select", "id": "openai_model", "label": "Model",
            "sub": "Used for picks, and for search unless it has its own. Astra is the most capable; Terra and Luna are cheaper and faster.",
            "default": "gpt-6.2-sol",
-           "options": [
-             {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol"},
-             {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra"},
-             {"value": "gpt-6.1-terra", "label": "GPT-6.1 Terra"},
-             {"value": "gpt-6-luna", "label": "GPT-6 Luna"},
-           ] + ([{"value": settings.openai_model, "label": settings.openai_model ~ " (no longer offered)"}]
+           "options": model_options + ([{"value": settings.openai_model, "label": settings.openai_model ~ " (no longer offered)"}]
                 if settings and settings.openai_model
-                and settings.openai_model not in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+                and settings.openai_model not in openai_models
                 else [])},
           {"kind": "select", "id": "openai_search_model", "label": "Search model",
            "sub": "Answers and suggested phrases in search, where a faster model answers sooner.",
            "default": "" if settings and settings.openai_search_model == "" else "gpt-6.1-terra",
            "options": [
              {"value": "", "label": "Same as Model"},
-             {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol"},
-             {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra"},
-             {"value": "gpt-6.1-terra", "label": "GPT-6.1 Terra"},
-             {"value": "gpt-6-luna", "label": "GPT-6 Luna"},
-           ] + ([{"value": settings.openai_search_model, "label": settings.openai_search_model ~ " (no longer offered)"}]
+           ] + model_options + ([{"value": settings.openai_search_model, "label": settings.openai_search_model ~ " (no longer offered)"}]
                 if settings and settings.openai_search_model
-                and settings.openai_search_model not in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+                and settings.openai_search_model not in openai_models
                 else [])},
         ],
       ],

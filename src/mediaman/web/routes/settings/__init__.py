@@ -20,7 +20,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.services.infra import ConfigDecryptError
-from mediaman.services.openai.client import key_refused
+from mediaman.services.openai.client import OPENAI_MODELS, current_model, key_refused
 from mediaman.web.auth.middleware import resolve_admin_page_session
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
@@ -104,6 +104,11 @@ def settings_page(request: Request) -> Response:
     _libs_raw = settings.get("plex_libraries") or []
     plex_libraries_selected: list[str] = list(_libs_raw) if isinstance(_libs_raw, list) else []
 
+    for model_key in ("openai_model", "openai_search_model"):
+        saved = settings.get(model_key)
+        if isinstance(saved, str):
+            settings[model_key] = current_model(saved)
+
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
         request,
@@ -114,6 +119,7 @@ def settings_page(request: Request) -> Response:
             "plex_libraries_selected": plex_libraries_selected,
             "timezones": _timezones(),
             "openai_key_refused": openai_key_refused,
+            "openai_models": OPENAI_MODELS,
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

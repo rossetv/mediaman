@@ -49,7 +49,16 @@ _MAX_OUTPUT_TOKENS = 16_000
 logger = logging.getLogger(__name__)
 
 #: Models the settings page offers and the settings API accepts.
-OPENAI_MODELS: tuple[str, ...] = ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna")
+OPENAI_MODELS: tuple[str, ...] = ("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna")
+
+# Models OpenAI has since replaced under the same name; a saved choice reads as its successor.
+_SUCCEEDED = {"gpt-6.2-astra": "gpt-6.3-astra"}
+
+
+def current_model(model: str) -> str:
+    """*model*, or the model that replaced it when a saved choice is an old one."""
+    return _SUCCEEDED.get(model, model)
+
 
 # Also used when a stored choice is no longer offered, so an install that saved a
 # retired model keeps working instead of sending OpenAI a model it has dropped.
@@ -98,7 +107,7 @@ def get_openai_model(conn: sqlite3.Connection | None) -> str:
         return _DEFAULT_MODEL
     from mediaman.services.infra import get_string_setting
 
-    model = get_string_setting(conn, "openai_model", default=_DEFAULT_MODEL)
+    model = current_model(get_string_setting(conn, "openai_model", default=_DEFAULT_MODEL))
     return model if model in OPENAI_MODELS else _DEFAULT_MODEL
 
 
@@ -112,7 +121,8 @@ def get_search_model(conn: sqlite3.Connection | None) -> str:
         return _DEFAULT_SEARCH_MODEL
     if row[0] == "":
         return get_openai_model(conn)
-    return row[0] if row[0] in OPENAI_MODELS else _DEFAULT_SEARCH_MODEL
+    model = current_model(row[0])
+    return model if model in OPENAI_MODELS else _DEFAULT_SEARCH_MODEL
 
 
 def is_web_search_enabled(conn: sqlite3.Connection | None) -> bool:

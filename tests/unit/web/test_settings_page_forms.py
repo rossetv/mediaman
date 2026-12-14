@@ -150,3 +150,19 @@ def test_the_search_model_shows_the_fast_one_until_saved_as_the_main_ones(
 
     select = re.search(r'<select[^>]*id="openai_search_model".*?</select>', html, re.S).group(0)
     assert re.findall(r'<option value="([^"]*)" selected>', select) == [shown]
+
+
+@pytest.mark.parametrize("key", ["openai_model", "openai_search_model"])
+def test_the_model_lists_offer_astra_6_3_and_show_a_saved_6_2_as_it(
+    app_factory, authed_client, conn, key
+):
+    from tests.helpers.factories import insert_settings
+
+    insert_settings(conn, **{key: "gpt-6.2-astra"})
+    app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    html = authed_client(app, conn).get("/settings?pane=1").text
+
+    select = re.search(rf'<select[^>]*id="{key}".*?</select>', html, re.S).group(0)
+    assert "GPT-6.3 Astra" in select
+    assert "gpt-6.2-astra" not in select
+    assert re.findall(r'<option value="([^"]*)" selected>', select) == ["gpt-6.3-astra"]
