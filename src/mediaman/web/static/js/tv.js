@@ -1367,8 +1367,11 @@
       fetchHls();
       return;
     }
+    /* Demuxing in a worker keeps it off the page; the worker is a file of ours, as the CSP allows no
+       blob: one. One that fails to start, hls.js drops for demuxing in the page. */
+    var worker = body.getAttribute('data-hls-worker');
     // What has played is let go of: a TV has little memory, and a step back stays within this.
-    var h = hls = new window.Hls({ enableWorker: false, startPosition: place, maxBufferLength: 30, backBufferLength: 30 });
+    var h = hls = new window.Hls({ enableWorker: !!worker, workerPath: worker || null, startPosition: place, maxBufferLength: 30, backBufferLength: 30 });
     h.on(window.Hls.Events.ERROR, function (event, data) {
       if (h !== hls || !data.fatal) return;
       var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;

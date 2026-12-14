@@ -152,7 +152,15 @@ def _sanitise_title(title: str | None) -> str:
     return cleaned[:256]
 
 
-def _already_there(row: SuggestionDetail) -> JSONResponse:
+def _already_there(
+    conn: sqlite3.Connection, row: SuggestionDetail, mark: Callable[[], None]
+) -> JSONResponse:
+    """The refusal for a title the service already holds, marked as sent so its card says so."""
+    try:
+        with conn:
+            mark()
+    except sqlite3.Error:
+        logger.exception("'%s' could not be marked downloaded", row.title)
     return respond_failure(f"'{row.title}' has already been added", status=409)
 
 
@@ -186,36 +194,40 @@ def _add_rec_to_radarr(
         if exc.status_code in (409, 422) or (
             exc.status_code == 400 and radarr_holds_movie(client, tmdb_id)
         ):
-            return _already_there(row)
+            return _already_there(conn, row, mark)
         if not movie_add_landed(exc, client, tmdb_id):
             raise
         outcome = "added"
     if outcome == "already_tracked":
-        return _already_there(row)
+        return _already_there(conn, row, mark)
     if outcome == "bad_entry":
         return respond_failure(
             "The download service has this movie, but not in a way that can be used.", status=502
         )
     logger.info("Added movie '%s' (tmdb:%s) to Radarr", safe_title, tmdb_id)
-    with conn:
-        mark()
-        log_audit(
-            conn,
-            safe_title,
-            "downloaded",
-            f"Added '{safe_title}' to Radarr by {actor}",
-            actor=actor,
-        )
-        if notify_email:
-            record_download_notification(
+    try:
+        with conn:
+            mark()
+            log_audit(
                 conn,
-                email=notify_email,
-                title=safe_title,
-                media_type="movie",
-                tmdb_id=tmdb_id,
-                service="radarr",
-                username=actor,
+                safe_title,
+                "downloaded",
+                f"Added '{safe_title}' to Radarr by {actor}",
+                actor=actor,
             )
+            if notify_email:
+                record_download_notification(
+                    conn,
+                    email=notify_email,
+                    title=safe_title,
+                    media_type="movie",
+                    tmdb_id=tmdb_id,
+                    service="radarr",
+                    username=actor,
+                )
+    except sqlite3.Error:
+        # Radarr took the add: the answer says so, whatever could be noted of it.
+        logger.exception("'%s' was added to Radarr but could not be recorded", safe_title)
     return JSONResponse({"ok": True, "message": f"Asked for {safe_title}"})
 
 
@@ -267,7 +279,7 @@ def _add_rec_to_sonarr(
         return respond_failure("Invalid TVDB ID for this show", status=200)
     tracked = is_series_already_tracked(client, tvdb_id)
     if tracked and not picks.search_seasons:
-        return _already_there(row)
+        return _already_there(conn, row, mark)
     if tracked:
         resp = add_to_tracked_show(
             conn,
@@ -306,30 +318,34 @@ def _add_rec_to_sonarr(
         if exc.status_code in (409, 422) or (
             exc.status_code == 400 and sonarr_tracks_series(client, tvdb_id)
         ):
-            return _already_there(row)
+            return _already_there(conn, row, mark)
         if not series_add_landed(exc, client, tvdb_id):
             raise
     logger.info("Added series '%s' (tvdb:%d) to Sonarr", safe_title, tvdb_id)
-    with conn:
-        mark()
-        log_audit(
-            conn,
-            safe_title,
-            "downloaded",
-            f"Added '{safe_title}' to Sonarr by {actor}",
-            actor=actor,
-        )
-        if notify_email:
-            record_download_notification(
+    try:
+        with conn:
+            mark()
+            log_audit(
                 conn,
-                email=notify_email,
-                title=safe_title,
-                media_type="tv",
-                tmdb_id=tmdb_id,
-                tvdb_id=tvdb_id,
-                service="sonarr",
-                username=actor,
+                safe_title,
+                "downloaded",
+                f"Added '{safe_title}' to Sonarr by {actor}",
+                actor=actor,
             )
+            if notify_email:
+                record_download_notification(
+                    conn,
+                    email=notify_email,
+                    title=safe_title,
+                    media_type="tv",
+                    tmdb_id=tmdb_id,
+                    tvdb_id=tvdb_id,
+                    service="sonarr",
+                    username=actor,
+                )
+    except sqlite3.Error:
+        # Sonarr took the add: the answer says so, whatever could be noted of it.
+        logger.exception("'%s' was added to Sonarr but could not be recorded", safe_title)
     return JSONResponse({"ok": True, "message": f"Asked for {safe_title}"})
 
 
@@ -407,7 +423,10 @@ def _download(
         # A refusal is answered 200 here too: only its "ok" says it was asked for.
         if json.loads(bytes(answer.body)).get("ok") is True:
             media_type = "movie" if row.media_type == "movie" else "tv"
-            requested.record(conn, username, media_type, row.tmdb_id, now_utc())
+            try:
+                requested.record(conn, username, media_type, row.tmdb_id, now_utc())
+            except sqlite3.Error:
+                logger.exception("Who asked for '%s' could not be recorded", row.title)
         return answer
 
     except SafeHTTPError as exc:

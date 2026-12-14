@@ -6,7 +6,9 @@ routes, and what an older TV page still reads, against a fake Plex."""
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import UTC, datetime
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -230,6 +232,47 @@ def test_a_person_unpaired_by_a_trigger_stops_being_chosen(tv, home, conn):
     conn.commit()
     (viewer_id,) = conn.execute("SELECT viewer_id FROM tvs WHERE id = ?", (home,)).fetchone()
     assert viewer_id is None
+
+
+def test_a_tv_unused_for_half_a_year_is_refused_and_unpaired(tv, home, conn):
+    conn.execute("UPDATE tvs SET last_seen_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (home,))
+    conn.commit()
+
+    for resp in (tv.get("me"), tv.post("poll", {"ack": 0, "active": True})):
+        assert (resp.status_code, resp.json()["error"]) == (404, "not_found")
+    assert conn.execute("SELECT COUNT(*) FROM tvs WHERE id = ?", (home,)).fetchone()[0] == 0
+
+
+def test_a_tv_unpaired_for_being_unused_says_so_in_history(tv, home, conn):
+    conn.execute("UPDATE tvs SET last_seen_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (home,))
+    conn.commit()
+    (name,) = conn.execute("SELECT name FROM tvs WHERE id = ?", (home,)).fetchone()
+
+    tv.get("me")
+
+    rows = conn.execute(
+        "SELECT actor, detail FROM audit_log WHERE action = 'sec:tv.unpaired'"
+    ).fetchall()
+    assert len(rows) == 1
+    detail = json.loads(rows[0]["detail"][rows[0]["detail"].index("{") :])
+    assert detail == {"device": name, "user": "amy", "reason": "Not used for 180 days"}
+
+
+@pytest.mark.parametrize(
+    ("last_seen", "kept"),
+    [
+        ("2026-06-20T12:00:00+00:00", True),
+        ("2026-06-16T12:00:00+00:00", False),
+        (None, True),
+    ],
+)
+def test_a_token_lasts_180_days_from_when_the_tv_was_last_seen(tv, home, conn, last_seen, kept):
+    conn.execute("UPDATE tvs SET last_seen_at = ? WHERE id = ?", (last_seen, home))
+    conn.commit()
+    (token_hash,) = conn.execute("SELECT token_hash FROM tvs WHERE id = ?", (home,)).fetchone()
+    noon = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+
+    assert (repo.find_by_token(conn, token_hash, noon) is not None) is kept
 
 
 def test_every_device_write_is_a_post_the_csrf_check_lets_through_by_name():

@@ -10,11 +10,12 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from mediaman.services.mail.newsletter import SendResult
+from mediaman.web.routes import subscribers as subscribers_module
 from mediaman.web.routes.subscribers import _validate_email
 from mediaman.web.routes.subscribers import (
     router as subscribers_router,
 )
-from tests.helpers.factories import insert_subscriber
+from tests.helpers.factories import insert_settings, insert_subscriber
 
 _TEMPLATE_DIR = (
     Path(__file__).parent.parent.parent.parent / "src" / "mediaman" / "web" / "templates"
@@ -108,14 +109,27 @@ class TestNewsletterRecipientHeaderInjection:
 
         _NEWSLETTER_LIMITER.reset()
 
-    def test_crlf_recipient_rejected_but_valid_still_sent(self, app_factory, authed_client, conn):
+    def test_crlf_recipient_rejected_but_valid_still_sent(
+        self, app_factory, authed_client, conn, db_path
+    ):
         """A subscriber row with embedded \\r\\n is skipped; clean rows still send."""
+        insert_settings(
+            conn,
+            mailgun_domain="mg.example.com",
+            mailgun_api_key="key-testvalue",
+            mailgun_from_address="media@example.com",
+            base_url="http://mediaman.local",
+        )
         # Clean row
         _insert_subscriber(conn, "good@example.com")
         # Poisoned row — simulates a DB compromise writing CRLF into the email.
         _insert_subscriber(conn, "evil@example.com\r\nBcc: attacker@evil.com")
 
-        app = app_factory(subscribers_router, conn=conn, state_extras=_templates_state())
+        app = app_factory(
+            subscribers_router,
+            conn=conn,
+            state_extras={**_templates_state(), "db_path": str(db_path)},
+        )
         client = authed_client(app, conn)
 
         captured: dict = {}
@@ -131,10 +145,11 @@ class TestNewsletterRecipientHeaderInjection:
                     "recipients": ["good@example.com", "evil@example.com\r\nBcc: attacker@evil.com"]
                 },
             )
+            subscribers_module._send_thread.join(5)
 
         # The clean recipient must still get the send — the poisoned row
         # is skipped but does not abort the flow.
-        assert resp.status_code == 200
+        assert resp.status_code == 202
         assert captured["recipients"] == ["good@example.com"]
         for email in captured["recipients"]:
             assert "\r" not in email

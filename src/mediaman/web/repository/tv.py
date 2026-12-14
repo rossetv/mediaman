@@ -6,15 +6,21 @@ Only paired TVs count: a row of any other kind in the table is passed over every
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from mediaman.core.audit import security_event_or_raise
+from mediaman.core.time import now_utc, parse_iso_utc
+
+logger = logging.getLogger(__name__)
 
 MAX_TVS_PER_PERSON = 20
+# A TV not seen for this long is unpaired: its token is refused from then on.
+IDLE_DAYS = 180
 _DEFAULT_NAME = "TV"
 
 
@@ -54,10 +60,34 @@ def find(conn: sqlite3.Connection, tv_id: int) -> Tv | None:
     return _tv(conn.execute(f"{_SELECT} WHERE tvs.id = ? AND {_PAIRED}", (tv_id,)).fetchone())
 
 
-def find_by_token(conn: sqlite3.Connection, token_hash: str) -> Tv | None:
-    """The paired TV that holds the token."""
+def find_by_token(
+    conn: sqlite3.Connection, token_hash: str, now: datetime | None = None
+) -> Tv | None:
+    """The paired TV that holds the token; None, and the TV unpaired, where it was last seen more
+    than IDLE_DAYS ago. A TV never seen counts as seen now."""
     sql = f"{_SELECT} WHERE tvs.token_hash = ? AND {_PAIRED}"
-    return _tv(conn.execute(sql, (token_hash,)).fetchone())
+    tv = _tv(conn.execute(sql, (token_hash,)).fetchone())
+    seen = parse_iso_utc(tv.last_seen_at) if tv is not None else None
+    if tv is None or seen is None or (now or now_utc()) - seen <= timedelta(days=IDLE_DAYS):
+        return tv
+    # Inside a caller's transaction it is left for the next look: a commit here would end theirs.
+    if not conn.in_transaction:
+        with conn:
+            gone = conn.execute(
+                "DELETE FROM tvs WHERE id = ? AND token_hash = ? AND last_seen_at = ?",
+                (tv.id, tv.token_hash, tv.last_seen_at),
+            )
+            if gone.rowcount:
+                security_event_or_raise(
+                    conn,
+                    event="tv.unpaired",
+                    detail={
+                        **_which(tv.name, tv.owner),
+                        "reason": f"Not used for {IDLE_DAYS} days",
+                    },
+                )
+        logger.info("tv %d: unpaired after %d days unused", tv.id, IDLE_DAYS)
+    return None
 
 
 def is_paired(conn: sqlite3.Connection, token_hash: str, username: str) -> bool:
