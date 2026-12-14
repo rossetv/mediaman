@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.services.mail.choices import weekly_recipients
 from mediaman.web.auth.password_hash import get_user_email, set_user_email
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
@@ -235,6 +236,17 @@ class TestAnAddressOfSomeoneElse:
         assert self._set(viewer, "Casey@example.com").status_code == 200
         assert self._set(viewer, "").status_code == 400
         assert get_user_email(conn, "admin") == "Casey@example.com"
+
+    def test_an_address_given_up_is_not_mailed_as_a_guest(self, viewer, conn):
+        conn.execute("UPDATE admin_users SET email = 'Old@example.com' WHERE username = 'admin'")
+        conn.execute(
+            "INSERT INTO subscribers (email, active, created_at) VALUES ('old@example.com', 1, '2026')"
+        )
+        conn.commit()
+
+        assert self._set(viewer, "new@example.com").status_code == 200
+
+        assert "old@example.com" not in {r.address.lower() for r in weekly_recipients(conn)}
 
     def test_the_record_says_which_address_was_set_and_which_it_replaced(self, viewer, conn):
         self._set(viewer, "one@example.com")

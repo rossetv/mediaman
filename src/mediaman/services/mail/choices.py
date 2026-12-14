@@ -60,7 +60,8 @@ def apply_choices(
 ) -> bool:
     """Write the choices given (None leaves one as it is) inside the caller's transaction.
 
-    False when there is no such user.
+    Turning the weekly email off also takes the user's address off the guest list. False when
+    there is no such user.
     """
     given = {"weekly": weekly, "ready": ready, "updates": updates}
     changes = {_COLUMNS[name]: int(value) for name, value in given.items() if value is not None}
@@ -72,6 +73,16 @@ def apply_choices(
         f"UPDATE admin_users SET {assignments} WHERE username = ?",
         (*changes.values(), username),
     )
+    if weekly is False:
+        # Else the address's subscriber row would mail it again once no user holds it.
+        conn.execute(
+            "UPDATE subscribers SET active = 0 WHERE active = 1 AND email = ("
+            "SELECT email FROM admin_users WHERE username = ?) COLLATE NOCASE"
+            # Another user with the same address keeps their own choice.
+            " AND NOT EXISTS (SELECT 1 FROM admin_users o WHERE o.username != ?"
+            " AND o.email = subscribers.email COLLATE NOCASE)",
+            (username, username),
+        )
     return cursor.rowcount > 0
 
 

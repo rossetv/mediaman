@@ -364,6 +364,17 @@ def set_user_email(
             "UPDATE admin_users SET email = ? WHERE username = ?",
             (normalised, username),
         )
+        if (
+            previous is not None
+            and normalised is not None
+            and previous.lower() != normalised.lower()
+        ):
+            # Once no user holds it, the old address's subscriber row would mail it as a guest.
+            conn.execute(
+                "UPDATE subscribers SET active = 0 WHERE active = 1 AND email = ? COLLATE NOCASE"
+                " AND NOT EXISTS (SELECT 1 FROM admin_users WHERE email = ? COLLATE NOCASE)",
+                (previous, previous),
+            )
         if audit_actor is not None:
             from mediaman.core.audit import security_event_or_raise
 

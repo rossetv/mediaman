@@ -91,6 +91,24 @@ class TestWeeklyRecipients:
 
         assert weekly_recipients(conn) == [Recipient("amy@example.com", "amy", False)]
 
+    def test_turning_it_off_leaves_another_user_with_the_same_address_their_own(self, conn):
+        _user(conn, "amy", "amy@example.com")
+        _user(conn, "amy2", "AMY@example.com")
+        _subscriber(conn, "Amy@Example.com")
+
+        set_choices(conn, "amy", weekly=False)
+
+        assert weekly_recipients(conn) == [Recipient("AMY@example.com", "amy2", False)]
+
+    def test_an_address_a_user_turned_it_off_for_stays_off_once_no_user_has_it(self, conn):
+        _user(conn, "bob", "bob@example.com")
+        _subscriber(conn, "Bob@example.com")
+        set_choices(conn, "bob", weekly=False)
+
+        conn.execute("DELETE FROM admin_users WHERE username = 'bob'")
+
+        assert weekly_recipients(conn) == []
+
 
 def test_the_email_prompt_is_marked_done_for_its_session_alone(conn):
     _user(conn, "amy")
