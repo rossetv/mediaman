@@ -38,6 +38,14 @@ def log_snippet(text: str, limit: int = 200) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
+def mask_email(address: str | None) -> str:
+    """*address* for a log message: its first letter and its domain, ``"a***@example.com"``."""
+    if not address:
+        return ""
+    local, at, domain = address.rpartition("@")
+    return f"{local[:1]}***@{domain}" if at and local else "***"
+
+
 def title_from_audit_detail(detail: str | None, *, strict: bool = False) -> str:
     """Extract a media title from an ``audit_log.detail`` string.
 
@@ -108,16 +116,26 @@ def ensure_tz(dt: datetime | None) -> datetime:
 def format_bytes(n: int | None) -> str:
     """Return a human-readable byte-count string (e.g. ``"1.3 GB"``).
 
-    Renders floats with one decimal below 100, whole numbers above, and
-    handles negative / None inputs gracefully.
+    Renders one decimal below 100 and whole numbers above, drops a trailing
+    ``.0``, and handles negative / None inputs gracefully. A value that rounds
+    to 1024 of a unit is said in the next one: ``"1 GB"``, never ``"1024 MB"``.
     """
     if not n or n <= 0:
         return "0 B"
-    for unit, threshold in (("TB", 1 << 40), ("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
-        if n >= threshold:
-            value = n / threshold
-            return f"{value:.1f} {unit}" if value < 100 else f"{value:.0f} {unit}"
-    return f"{n} B"
+    units = (("B", 1), ("KB", 1 << 10), ("MB", 1 << 20), ("GB", 1 << 30), ("TB", 1 << 40))
+    i = max(k for k, (_, threshold) in enumerate(units) if n >= threshold)
+    if i == 0:
+        return f"{n} B"
+    text = _one_place(n / units[i][1])
+    if float(text) >= 1024 and i < len(units) - 1:
+        i += 1
+        text = _one_place(n / units[i][1])
+    return f"{text} {units[i][0]}"
+
+
+def _one_place(value: float) -> str:
+    text = f"{value:.1f}" if value < 100 else f"{value:.0f}"
+    return text.removesuffix(".0")
 
 
 def timeleft_seconds(timeleft: object) -> int | None:

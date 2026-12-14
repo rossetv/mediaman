@@ -213,9 +213,15 @@
 
   function bytes(n) {
     var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    if (!(n > 0)) return '0 B';
     var i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return (n < 100 && i ? n.toFixed(1) : Math.round(n)) + ' ' + units[i];
+    while (n >= Math.pow(1024, i + 1) && i < units.length - 1) i++;
+    if (!i) return n + ' B';
+    function onePlace(v) { return (v < 100 ? v.toFixed(1) : v.toFixed(0)).replace(/\.0$/, ''); }
+    var text = onePlace(n / Math.pow(1024, i));
+    // A value that rounds to 1024 of a unit is said in the next one.
+    if (parseFloat(text) >= 1024 && i < units.length - 1) text = onePlace(n / Math.pow(1024, ++i));
+    return text + ' ' + units[i];
   }
 
   MM.settings.rows = {

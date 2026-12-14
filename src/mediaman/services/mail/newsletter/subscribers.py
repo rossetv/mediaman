@@ -10,6 +10,7 @@ from urllib.parse import quote as _url_quote
 
 from requests.exceptions import RequestException
 
+from mediaman.core.format import mask_email
 from mediaman.crypto import generate_download_token, generate_unsubscribe_token
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.watch_catalog import SeenTitles
@@ -128,7 +129,7 @@ def _render_for_subscriber(
     unsub_url = (
         f"{base_url}/unsubscribe?token={_url_quote(unsub_token, safe='')}" if base_url else ""
     )
-    logger.debug("newsletter.unsub_url_minted", extra={"subscriber": email})
+    logger.debug("newsletter.unsub_url_minted", extra={"subscriber": mask_email(email)})
 
     # Build per-subscriber shallow copies so token URLs don't bleed between subscribers.
     # Without this, subscriber N's tokens overwrite subscriber N-1's in the shared dicts.
@@ -219,5 +220,5 @@ def _send_to_subscribers(
             mailgun.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
             successfully_sent.append(email)
         except (SafeHTTPError, RequestException, ValueError):
-            logger.exception("newsletter.send_failed", extra={"subscriber": email})
+            logger.exception("newsletter.send_failed", extra={"subscriber": mask_email(email)})
     return successfully_sent

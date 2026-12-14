@@ -246,6 +246,26 @@ def test_newsletter_is_sent_only_after_confirming_how_many_people_get_it() -> No
     assert out["asks"] == 3
 
 
+def test_a_newsletter_sent_in_the_background_is_followed_and_its_outcome_told_in_a_toast() -> None:
+    out = _run("newsletterFollows")
+    sent = out["sent"]
+    # nothing is told until the send is over, and the button waits for it
+    assert sent["sending"] == {"disabled": True, "told": 0}
+    assert sent["reads"] == 2
+    assert sent["said"] == {"ok": ["Sent to 2 recipients"], "err": []}
+    assert out["partly"]["said"]["err"] == ["Sent to 1 of 3 (2 failed)"]
+    assert out["failed"]["said"] == {"ok": [], "err": ["Mail refused"]}
+    for case in ("shapeless", "lost"):
+        assert out[case]["said"]["ok"] == [] and len(out[case]["said"]["err"]) == 1, case
+    # a send that was accepted and then lost track of is never put as one to try again
+    assert "History" in out["lost"]["said"]["err"][0]
+    # and it says when the send began, to find it in History by
+    assert re.search(r"A send started at \d{1,2}[:.]\d{2}", out["lost"]["said"]["err"][0])
+    for case, seen in out.items():
+        assert seen["disabled"] is False, case
+        assert "undefined" not in seen["shown"], case
+
+
 def test_panels_say_whether_they_are_open_and_give_the_focus_back() -> None:
     out = _run("panelToggles")
     ids = ("newsletter-send-panel", "add-user-fold")
@@ -1257,3 +1277,20 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
     assert out["retried"] == {"asked": 4, "pills": ["3"]}
+
+
+def test_a_size_reads_as_the_server_says_it() -> None:
+    from mediaman.core.format import format_bytes
+
+    sizes = [
+        512,
+        1024,
+        1536,
+        (1 << 20) - 1,
+        5 << 30,
+        int(99.96 * (1 << 30)),
+        (1 << 30) - 1,
+        (1 << 40) - 1,
+        int(1.27 * (1 << 40)),
+    ]
+    assert _run("bytes", json.dumps(sizes)) == [format_bytes(n) for n in sizes]

@@ -18,6 +18,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import logging
@@ -33,6 +34,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, NamedTuple
 
+import brotli
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -40,6 +42,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
+from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Scope
 
 from mediaman.bootstrap.crypto import bootstrap_crypto
@@ -51,8 +54,8 @@ from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
-from mediaman.web.bundles import build_bundles, preload_link
-from mediaman.web.encoding import takes_gzip
+from mediaman.web.bundles import build_bundles, minify, preload_link
+from mediaman.web.encoding import best_coding
 
 logger = logging.getLogger(__name__)
 
@@ -95,13 +98,52 @@ def _static_version(static_dir: Path, bundles: dict[str, bytes] | None = None) -
     return _StaticVersion(digest.hexdigest()[:12], read_at, files)
 
 
+@functools.cache
+def _encoded(body: bytes) -> dict[str | None, tuple[bytes, str]]:
+    """*body* as each coding sends it, by coding (None for as it is), each with its own ETag.
+
+    A cache never mixes two codings, as their tags differ. Brotli's quality 9 costs a
+    twentieth of 11's time at startup for 7% more bytes. Cached, since every app made in
+    one process serves the same bundles.
+    """
+    tag = hashlib.sha256(body).hexdigest()[:32]
+    return {
+        None: (body, f'"{tag}"'),
+        "gzip": (gzip.compress(body, 9, mtime=0), f'"{tag}-gzip"'),
+        "br": (brotli.compress(body, quality=9), f'"{tag}-br"'),
+    }
+
+
+#: A file larger than one chunk is streamed, which the compress middleware leaves as it is.
+_STREAMED_BYTES = 64 * 1024
+
+
+def _streamed_text(directory: str | os.PathLike[str] | None) -> dict[str, tuple[int, int, bytes]]:
+    """Each script and sheet under *directory* too big to go in one chunk, by real path.
+
+    Each with its size and mtime in nanoseconds, to tell it from a later edit, and its text.
+    """
+    found: dict[str, tuple[int, int, bytes]] = {}
+    for path in Path(directory).rglob("*") if directory else ():
+        if path.suffix in (".js", ".css") and path.is_file():
+            stat_result = path.stat()
+            if stat_result.st_size > _STREAMED_BYTES:
+                found[os.path.realpath(path)] = (
+                    stat_result.st_size,
+                    stat_result.st_mtime_ns,
+                    path.read_bytes(),
+                )
+    return found
+
+
 class _RevalidatedStaticFiles(StaticFiles):
     """Serve /static with ``no-cache``, or kept for good at ``?v=<version>``, on the 200 and the 304.
 
     A link from before an update carries an old version; for it a browser must
     check the ETag on every load, which costs a 304 for an unchanged file. Without
     a *version* every request is checked. *bundles* are served from memory at
-    their path, such as ``bundle/site.css``.
+    their path, such as ``bundle/site.css``, and so is a large script or sheet,
+    compressed at startup.
     """
 
     def __init__(
@@ -113,15 +155,11 @@ class _RevalidatedStaticFiles(StaticFiles):
     ) -> None:
         super().__init__(**kwargs)
         self._version = version
-        # Each bundle is compressed once; the gzip bytes carry their own ETag so a cache
-        # never mixes the two encodings.
-        self._bundles = {}
-        for path, body in (bundles or {}).items():
-            tag = hashlib.sha256(body).hexdigest()[:32]
-            self._bundles[path] = (
-                (body, f'"{tag}"'),
-                (gzip.compress(body, 9, mtime=0), f'"{tag}-gzip"'),
-            )
+        self._bundles = {path: _encoded(body) for path, body in (bundles or {}).items()}
+        self._streamed = {
+            path: (size, mtime_ns, _encoded(body))
+            for path, (size, mtime_ns, body) in _streamed_text(self.directory).items()
+        }
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         bundle = self._bundles.get(path)
@@ -129,8 +167,8 @@ class _RevalidatedStaticFiles(StaticFiles):
             return await super().get_response(path, scope)
         if scope["method"] not in ("GET", "HEAD"):
             raise HTTPException(status_code=405)
-        accepts = takes_gzip(Headers(scope=scope).get("accept-encoding", ""))
-        body, etag = bundle[1] if accepts else bundle[0]
+        coding = best_coding(Headers(scope=scope).get("accept-encoding", ""))
+        body, etag = bundle[coding]
         # Joined at startup, as the version was read, so the version names it for good.
         current = (
             self._version is not None
@@ -143,8 +181,8 @@ class _RevalidatedStaticFiles(StaticFiles):
         }
         if etag in Headers(scope=scope).get("if-none-match", ""):
             return Response(status_code=304, headers=headers)
-        if accepts:
-            headers["Content-Encoding"] = "gzip"
+        if coding:
+            headers["Content-Encoding"] = coding
         media_type = "text/css" if path.endswith(".css") else "text/javascript"
         return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
@@ -155,7 +193,9 @@ class _RevalidatedStaticFiles(StaticFiles):
         scope: Scope,
         status_code: int = 200,
     ) -> Response:
-        response = super().file_response(full_path, stat_result, scope, status_code)
+        response = self._compressed_file(full_path, stat_result, scope)
+        if response is None:
+            response = super().file_response(full_path, stat_result, scope, status_code)
         version = self._version
         # The version was read at startup; a file changed on disk since is not what it names.
         # The time tells a change made in the same tick of the file's clock as the read.
@@ -168,6 +208,30 @@ class _RevalidatedStaticFiles(StaticFiles):
         )
         response.headers["Cache-Control"] = _KEPT if current else "no-cache"
         return response
+
+    def _compressed_file(
+        self, full_path: str | os.PathLike[str], stat_result: os.stat_result, scope: Scope
+    ) -> Response | None:
+        """A large script or sheet as compressed at startup, or None to send the file as it is.
+
+        A range is of the plain file, and a file changed since startup is read afresh.
+        """
+        streamed = self._streamed.get(os.fspath(full_path))
+        if streamed is None or streamed[:2] != (stat_result.st_size, stat_result.st_mtime_ns):
+            return None
+        request = Headers(scope=scope)
+        coding = None if "range" in request else best_coding(request.get("accept-encoding", ""))
+        if coding is None:
+            response = super().file_response(full_path, stat_result, scope)
+            response.headers["Vary"] = "Accept-Encoding"
+            return response
+        body, etag = streamed[2][coding]
+        headers = {"ETag": etag, "Vary": "Accept-Encoding"}
+        if self.is_not_modified(Headers(headers), request):
+            return NotModifiedResponse(Headers(headers))
+        headers["Content-Encoding"] = coding
+        media_type = "text/css" if os.fspath(full_path).endswith(".css") else "text/javascript"
+        return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
 
 _TEMPLATE_DIR = Path(__file__).parent / "web" / "templates"
@@ -730,7 +794,7 @@ def create_app() -> FastAPI:
 
     version = None
     if _STATIC_DIR.is_dir():
-        bundles = build_bundles(_STATIC_DIR)
+        bundles = {path: minify(path, body) for path, body in build_bundles(_STATIC_DIR).items()}
         version = _static_version(_STATIC_DIR, bundles)
         app.mount(
             "/static",

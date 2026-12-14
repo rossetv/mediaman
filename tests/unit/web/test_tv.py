@@ -2675,6 +2675,17 @@ def test_the_tv_loads_the_hls_js_its_playback_was_tested_on(app):
     assert '"1.5.20"' in hls
 
 
+def test_the_tvs_hls_worker_is_of_the_hls_js_it_loads(app):
+    # A worker of another version drops the messages of the hls.js it serves, and the film hangs.
+    app.state.templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    app.include_router(tv_page_routes.router)
+    page = TestClient(app).get("/tv").text
+    worker = re.search(r'data-hls-worker="/(static/[^"?]+)\?v=', page)
+    assert worker is not None
+    text = (_TEMPLATE_DIR.parent / worker[1]).read_text()
+    assert set(re.findall(r"hls\.js version (\d+\.\d+\.\d+)", text)) == {"1.5.20"}
+
+
 # A TV page left open from an older mediaman names the poll's owner as who is starting a film.
 
 

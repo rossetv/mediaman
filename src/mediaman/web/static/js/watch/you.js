@@ -508,15 +508,20 @@
   /* What was waited for is no longer: at once, or, as the view fades in over it, when that is done. */
   function endWait(over) {
     var mine = turn;
+    var fade = null;
     function done() {
-      if (mine !== turn) return;
-      root.classList.remove('is-loading');
-      root.removeAttribute('data-wait');
+      if (mine === turn) {
+        root.classList.remove('is-loading');
+        root.removeAttribute('data-wait');
+      }
+      // Let go once the wait is down, so the next wait shows its bars whole.
+      if (fade) fade.cancel();
     }
     if (over && over.animate && !calm.matches) {
       var how = { duration: FADE_MS, easing: curve('--ease-out') };
       var skeleton = root.querySelector('.you__wait');
-      if (skeleton) skeleton.animate([{ opacity: 1 }, { opacity: 0 }], how);
+      // Held at nothing until the wait is taken down, or its last frame is drawn whole.
+      if (skeleton) fade = skeleton.animate([{ opacity: 1 }, { opacity: 0 }], { duration: how.duration, easing: how.easing, fill: 'forwards' });
       over.animate([{ opacity: 0 }, { opacity: 1 }], how).onfinish = done;
     } else {
       done();
