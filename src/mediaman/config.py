@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import logging
 import os
+import secrets
 import stat
 from dataclasses import dataclass, field
 
@@ -124,6 +126,53 @@ def _secret_from_env(name: str) -> tuple[str, str, str] | None:
     return None
 
 
+#: The key mediaman writes for itself when neither key variable is set.
+_KEY_FILE_NAME = "secret.key"
+
+
+def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
+    """Return the key kept in *data_dir*, writing a new one on a fresh install.
+
+    A new key is written only while no ``mediaman.db`` exists: an install
+    whose key went missing must not start on a new one, or every secret it
+    saved could no longer be read.
+    """
+    path = os.path.join(data_dir, _KEY_FILE_NAME)
+    where = f"The key in {path!r}"
+    if os.path.lexists(path):
+        return _read_secret_file("The key file", path), path, where
+    if os.path.lexists(os.path.join(data_dir, "mediaman.db")):
+        raise ConfigError(
+            "MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set, "
+            f"or put back {path}. {_GENERATE_HINT}"
+        )
+    key = secrets.token_hex(32)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        # rationale: a hard link publishes the whole file or fails, so two
+        # processes starting at once both end on the one key that won.
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return _read_secret_file("The key file", path), path, where
+    except OSError as exc:
+        raise ConfigError(
+            f"MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set: no key "
+            f"could be written to {path} ({exc.strerror}). {_GENERATE_HINT}"
+        ) from exc
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    logger.info("Wrote a new secret key to %s; back it up with the database", path)
+    return key, path, where
+
+
 def _check_secret_strength(where: str, secret: str, *, warn_patterned: bool = True) -> None:
     """Raise ConfigError naming *where* when *secret* fails the minimum-entropy bar; warn when it
     passes but follows a pattern, unless *warn_patterned* is false."""
@@ -191,7 +240,8 @@ def load_config() -> Config:
     and managed via the Settings UI.
 
     The secret key comes from ``MEDIAMAN_SECRET_KEY`` or from the file
-    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _secret_from_env).
+    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _secret_from_env); with
+    neither set, from ``<data_dir>/secret.key`` (see _data_dir_key).
     Either way it must pass a minimum-entropy check — the
     value is the root of every downstream security property (AES key
     derivation, HMAC token signing, session cookie integrity), so
@@ -204,11 +254,13 @@ def load_config() -> Config:
     Raises ConfigError with a clear message on any invalid value
     so operators see an actionable error rather than a cryptic crash.
     """
+    data_dir = os.environ.get("MEDIAMAN_DATA_DIR", "/data").strip()
+    if not data_dir:
+        raise ConfigError("MEDIAMAN_DATA_DIR must not be empty")
+
     current = _secret_from_env("MEDIAMAN_SECRET_KEY")
     if current is None:
-        raise ConfigError(
-            f"MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set. {_GENERATE_HINT}"
-        )
+        current = _data_dir_key(data_dir)
     secret_key, current_var, current_where = current
     _check_secret_strength(current_where, secret_key)
 
@@ -233,10 +285,6 @@ def load_config() -> Config:
         raise ConfigError(f"MEDIAMAN_PORT must be an integer, got {raw_port!r}") from exc
     if not (1 <= port <= 65535):
         raise ConfigError(f"MEDIAMAN_PORT must be between 1 and 65535, got {port}")
-
-    data_dir = os.environ.get("MEDIAMAN_DATA_DIR", "/data").strip()
-    if not data_dir:
-        raise ConfigError("MEDIAMAN_DATA_DIR must not be empty")
 
     # Empty string means "unset" — let cli_main fall through to
     # _resolve_bind_host() which is Docker-aware. That way a fresh
