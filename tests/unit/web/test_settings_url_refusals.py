@@ -72,3 +72,17 @@ def test_the_base_url_is_checked_for_its_form_only(client, conn, nothing_resolve
 def test_a_base_url_of_the_wrong_form_is_still_refused(url) -> None:
     resp = validate_url_fields({"base_url": url})
     assert resp is not None and resp.status_code == 400
+
+
+def test_a_name_that_does_not_resolve_is_told_apart_from_one_mediaman_may_not_use(
+    client, nothing_resolves
+) -> None:
+    body = client.put(
+        "/api/settings",
+        json={
+            "plex_url": "http://plexx.lan.invalid:32400",
+            "radarr_url": "http://169.254.169.254/",
+        },
+    ).json()
+    why = {d["loc"][1]: d.get("why") for d in body["detail"]}
+    assert why == {"plex_url": "not_found", "radarr_url": None}

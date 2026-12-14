@@ -5,7 +5,9 @@ does not inflate the package __init__.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import socket
 from collections.abc import Mapping
 from urllib.parse import urlparse as _urlparse
 
@@ -60,23 +62,45 @@ def _refusal(netloc: str) -> str:
     return "can’t be used: its server can’t be found, or mediaman may not connect to it."
 
 
-def _url_refusal(url_key: str, label: str, candidate: str) -> tuple[str, str] | None:
-    """The error code and message that refuse one URL field, or None when it may be saved."""
+def _not_found(host: str | None) -> bool:
+    """Whether *host* is a name no address is found for; never for an address typed as one."""
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    try:
+        socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+#: A refusal: its error code, its message, and ``not_found`` when the name has no address.
+_Refusal = tuple[str, str, str | None]
+
+
+def _url_refusal(url_key: str, label: str, candidate: str) -> _Refusal | None:
+    """The refusal of one URL field, or None when it may be saved."""
     if len(candidate) > 2048:
-        return "url_too_long", f"{label} is too long."
+        return "url_too_long", f"{label} is too long.", None
     try:
         parsed = _urlparse(candidate)
     except ValueError:
         parsed = None
     if not parsed or parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return "invalid_url", f"{label} must be an http:// or https:// address."
+        return "invalid_url", f"{label} must be an http:// or https:// address.", None
     # Its requests are built on this address: nothing may follow the path.
     if url_key == "docker_proxy_url" and ("?" in candidate or "#" in candidate):
-        return "invalid_url", f"{label} must not end in a query (?) or a fragment (#)."
+        return "invalid_url", f"{label} must not end in a query (?) or a fragment (#).", None
     # mediaman never connects to the base URL, it only builds links others open with it.
     if url_key == "base_url":
         if "@" in parsed.netloc:
-            return "invalid_url", f"{label} {_refusal(parsed.netloc)}"
+            return "invalid_url", f"{label} {_refusal(parsed.netloc)}", None
         return None
     # URL is validated pre-save against admin-typed input; no conn-derived allowlist applies here.
     if not is_safe_outbound_url(candidate):
@@ -85,7 +109,14 @@ def _url_refusal(url_key: str, label: str, candidate: str) -> tuple[str, str] | 
             url_key,
             _scrub_url_for_log(candidate),
         )
-        return "ssrf_blocked", f"{label} {_refusal(parsed.netloc)}"
+        # A mistyped name reads apart from an address mediaman may not use.
+        if "@" not in parsed.netloc and _not_found(parsed.hostname):
+            return (
+                "ssrf_blocked",
+                f"{label} can’t be used: its server can’t be found.",
+                "not_found",
+            )
+        return "ssrf_blocked", f"{label} {_refusal(parsed.netloc)}", None
     return None
 
 
@@ -96,7 +127,7 @@ def validate_url_fields(body: Mapping[str, object]) -> JSONResponse | None:
     The error and message are the first refused field's; ``detail`` lists every refused field,
     so the page can mark each one and save the rest without them.
     """
-    refused: list[tuple[str, str, str]] = []
+    refused: list[tuple[str, str, str, str | None]] = []
     for url_key, label in _URL_LABELS.items():
         if body.get(url_key):
             refusal = _url_refusal(url_key, label, str(body[url_key]).strip())
@@ -104,10 +135,13 @@ def validate_url_fields(body: Mapping[str, object]) -> JSONResponse | None:
                 refused.append((url_key, *refusal))
     if not refused:
         return None
-    _key, error, message = refused[0]
+    _key, error, message, _why = refused[0]
     return respond_err(
         error,
         status=400,
         message=message,
-        detail=[{"loc": ["body", key], "msg": text, "text": text} for key, _code, text in refused],
+        detail=[
+            {"loc": ["body", key], "msg": text, "text": text, **({"why": why} if why else {})}
+            for key, _code, text, why in refused
+        ],
     )
