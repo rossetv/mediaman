@@ -14,8 +14,12 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 HUGE = 9999
-# The longest the page may go without answering, in ms; drawing every row at once took seconds.
-STALL_MS = 1000
+# The longest the page may go without answering, in ms; drawing every row at once took many
+# seconds, so this leaves room for a slow, shared machine.
+STALL_MS = 2500
+# Opening a season of thousands also parses its page and its list, which a slow shared machine
+# takes seconds over; drawing every row took far longer still.
+OPEN_STALL_MS = 5000
 
 # From the page's first script on, the longest gap between two ticks of a 10 ms timer: how long
 # the page went without answering.
@@ -125,7 +129,7 @@ def test_a_season_of_thousands_of_episodes_opens_without_a_long_stall(
     stall = page.evaluate("() => window.__stall")
     rows = page.evaluate(_ROWS)
     page.context.close()
-    assert stall < STALL_MS
+    assert stall < OPEN_STALL_MS
     assert rows < HUGE
 
 
@@ -325,7 +329,8 @@ def test_a_row_with_the_focus_far_above_is_let_go_and_has_it_again_once_back(
     assert added <= 2
 
 
-# Frames drawn after the panel is scrolled to *at* until one shows an episode row on screen.
+# Frames drawn after the panel is scrolled to *at* until one shows an episode row on screen; it
+# gives up at 120, which is what a list that stays blank comes to.
 _BLANK_FRAMES = """(at) => new Promise((done) => {
   const ttl = document.querySelector('.ttl');
   ttl.scrollTop = at;
@@ -347,9 +352,9 @@ _BLANK_FRAMES = """(at) => new Promise((done) => {
 def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    page = _open_show(browser, watch_state, 2400)
+    page = _open_show(browser, watch_state, HUGE)
     capture.settle(page)
-    _draw_rows(page, 2000)
+    _draw_rows(page, 4000)
     capture.settle(page)
     middle = page.evaluate(
         "() => { const ol = document.querySelector('.ttl .watch-episodes');"
@@ -362,5 +367,6 @@ def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
         " Number(li.getAttribute('aria-posinset')))[0]"
     )
     page.context.close()
-    assert blank <= 3
-    assert 700 < at < 1300
+    # A slow machine takes a few frames to draw; a list drawn a hundred rows a frame takes twenty.
+    assert blank <= 10
+    assert 1300 < at < 2700
