@@ -759,6 +759,7 @@
   var asked = null;          // the play a key or the countdown has asked to go on from
   var askNote = '';
   var stopping = '';         // words over a film that was stopped, until the server ends it
+  var stopSent = false;      // a stop asked for, neither refused nor unanswered
   var endsAt = 0;            // of the countdown
   var tries = 0;             // of a play whose stream ended under it, by itself
   var triedPlay = null;
@@ -879,6 +880,7 @@
     asked = stop || what === 'cancel' ? null : id;
     if (what !== 'auto') askNote = '';
     if (stop) {
+      stopSent = true;
       stopping = 'Stopping';
       if (loaded) hold();
     }
@@ -896,6 +898,7 @@
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
       if (what === 'auto') autoAt = now() + 5000;
+      if (stop && status !== 200) stopSent = false;
       if (same && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
         if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
@@ -3073,6 +3076,7 @@
   }
 
   function back() {
+    if (play && stopping && !stopSent && /^(play|pause|load|soon)$/.test(shown)) { if (app()) backToApp(false); else ask('stop'); return true; }
     if (shown === 'play' && keepMark()) return true;
     if (shown === 'play' && !hidden) { hidden = true; hush(); return true; }
     if ((shown === 'play' || shown === 'pause') && app()) { if (!stopping) backToApp(false); return true; }

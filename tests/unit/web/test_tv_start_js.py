@@ -66,6 +66,13 @@ def test_a_pick_up_after_a_restart_that_never_starts_is_asked_for_again_and_neve
     assert out["buttons"] == ["Stop"]
 
 
+def test_back_after_a_stop_nobody_answered_sends_stop_again() -> None:
+    out = _run("stopUnanswered")
+    assert "Press Stop again" in out["said"]
+    assert out["asks"] == ["stop", "stop"]
+    assert "is ready" in out["then"]
+
+
 def test_a_step_held_down_shows_where_it_goes_and_seeks_there_once_it_is_let_go() -> None:
     out = _run("heldStep")
     # The first step goes at once; its repeats only move the place shown.
