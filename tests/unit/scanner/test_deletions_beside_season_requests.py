@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+from mediaman.scanner import deletions
 from mediaman.scanner.deletions import DeletionExecutor
 from mediaman.services.arr import _sonarr_methods, answer_within
 from mediaman.services.arr.base import ArrClient
@@ -19,6 +20,12 @@ from tests.unit.scanner.test_deletions_arr_and_roots import (  # noqa: F401
     conn,
     season,
 )
+
+
+@pytest.fixture(autouse=True)
+def _sonarr_holds_no_file(monkeypatch):
+    """These tests are of telling Sonarr of a deletion mediaman made itself."""
+    monkeypatch.setattr(deletions, "plan_season", lambda *_a, **_k: None)
 
 
 @pytest.fixture

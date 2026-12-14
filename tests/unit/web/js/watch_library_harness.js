@@ -148,7 +148,12 @@ function load(opts = {}) {
       confirm: (o) => { confirms.push(o); return Promise.resolve(confirmAnswer); },
     },
     MM: {
-      api: { post: api('post'), postForm: api('postForm'), get: api('get'), messageOf: (e, f) => (e && e.message) || f },
+      api: {
+        post: api('post'), postForm: api('postForm'), get: api('get'), messageOf: (e, f) => (e && e.message) || f,
+        APIError: class APIError extends Error {
+          constructor(error, message, status, issues, data) { super(message); this.name = 'APIError'; this.error = error; this.status = status; this.data = data || {}; }
+        },
+      },
       dom: { focusStillIn: (n) => { const a = doc.activeElement; return !a || a === doc.body || n.contains(a); } },
       modal: {
         setupDetail: (node, o) => ({
@@ -163,7 +168,7 @@ function load(opts = {}) {
   ctx.window = ctx;
   vm.createContext(ctx);
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/admin.js'].forEach(run);
+  ['core/dom.js', 'core/reauth.js', 'watch/core.js', 'watch/admin.js'].forEach(run);
   const cards = () => all.querySelectorAll('.watch-card');
   Object.assign(ctx.MMWatch, {
     search: { card: (it) => cardOf(doc, it) },
@@ -377,6 +382,76 @@ const scenarios = {
     reply.resolve({ ok: true });
     await settle();
     return { confirm: p.confirms[0], busy, keys: p.rowKeys(), toast: p.toasts[0].message, focus: p.doc.activeElement === more(p, 'id:m2'), fact: p.bar.fact };
+  },
+
+  /* The password prompt the delete asks for: its field typed into and its confirm button pressed. */
+  async deleteAsksForThePassword() {
+    const p = load();
+    const out = {};
+    p.serve(ROWS.slice(1));
+    const refuse = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'Enter your password again to go on deleting.', 403, null, { reauth_required: true }));
+    let due = true;
+    p.replies['post /api/media/m1/delete'] = () => (due ? refuse() : Promise.resolve({ ok: true }));
+    p.replies['post /api/auth/reauth'] = () => { due = false; return Promise.resolve({ ok: true }); };
+    press(p, 'id:m1', 'delete');
+    await settle();
+    const sheet = () => p.doc.querySelector('.reauth-sheet');
+    out.prompt = sheet() && { title: sheet().querySelector('.reauth-title').textContent, confirm: sheet().querySelectorAll('button')[1].textContent,
+      danger: sheet().querySelectorAll('button')[1].classList.contains('btn--danger') };
+    out.busyWhileAsking = p.row('id:m1').classList.contains('is-working');
+    sheet().querySelector('input').value = 'hunter2';
+    click(p.doc, sheet().querySelectorAll('button')[1]);
+    await settle();
+    out.calls = p.calls.map((c) => [c[1], c[2]]);
+    out.toast = p.toasts.map((t) => t.message);
+    out.keys = p.rowKeys();
+    out.errors = p.errors;
+    return out;
+  },
+
+  async deleteBackedOutOfThePassword() {
+    const p = load();
+    p.replies['post /api/media/m1/delete'] = () => Promise.reject(new p.ctx.MM.api.APIError('reauth_required', 'again', 403, null, { reauth_required: true }));
+    press(p, 'id:m1', 'delete');
+    await settle();
+    click(p.doc, p.doc.querySelector('.reauth-sheet').querySelectorAll('button')[0]);
+    await settle();
+    return { calls: p.calls.map((c) => c[1]), errors: p.errors, toasts: p.toasts.length, keys: p.rowKeys(), busy: look(p, 'id:m1').busy };
+  },
+
+  async deleteOfATitlePlaying() {
+    const out = {};
+    for (const answer of [true, false]) {
+      const p = load();
+      const words = 'Copperline is playing now. Delete it anyway?';
+      p.serve(answer ? ROWS.slice(1) : ROWS);
+      // The server deletes the title only when it is told to.
+      p.replies['post /api/media/m1/delete'] = () => (p.calls[p.calls.length - 1][2] && p.calls[p.calls.length - 1][2].even_if_playing
+        ? Promise.resolve({ ok: true })
+        : Promise.reject(new p.ctx.MM.api.APIError('playing', words, 409, null, { message: words })));
+      // The first confirm is the delete's own; the second is the one for a title that plays.
+      let asked = 0;
+      p.ctx.UIFeedback.confirm = (o) => { p.confirms.push(o); asked += 1; return Promise.resolve(asked === 1 ? true : answer); };
+      press(p, 'id:m1', 'delete');
+      await settle();
+      out[answer ? 'yes' : 'no'] = { calls: p.calls.map((c) => [c[1], c[2]]), confirms: p.confirms.map((c) => [c.title, c.body, c.confirmLabel, c.confirmVariant]),
+        toast: p.toasts.map((t) => t.message), errors: p.errors, keys: p.rowKeys(), busy: answer ? null : look(p, 'id:m1').busy };
+    }
+    return out;
+  },
+
+  async deleteWhilePlexUnreadable() {
+    const p = load();
+    const words = 'mediaman couldn’t check Plex. Delete it anyway?';
+    p.serve(ROWS.slice(1));
+    p.replies['post /api/media/m1/delete'] = () => (p.calls[p.calls.length - 1][2] && p.calls[p.calls.length - 1][2].even_if_playing
+      ? Promise.resolve({ ok: true })
+      : Promise.reject(new p.ctx.MM.api.APIError('playing', words, 409, null, { message: words, playing: true, plex_unreadable: true })));
+    let asked = 0;
+    p.ctx.UIFeedback.confirm = (o) => { p.confirms.push(o); asked += 1; return Promise.resolve(true); };
+    press(p, 'id:m1', 'delete');
+    await settle();
+    return { confirm: [p.confirms[1].title, p.confirms[1].body], calls: p.calls.map((c) => [c[1], c[2]]) };
   },
 
   async deleteRefused() {
