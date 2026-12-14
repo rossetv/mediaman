@@ -1267,6 +1267,7 @@ const scenarios = {
     const cancel = h.add('button', { id: 'btn-cancel-newsletter' }, panel);
     h.add('span', { id: 'newsletter-send-status' }, panel);
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
+    toggle.textContent = 'Send now';
     let finish;
     h.ctx.MM.api = {
       get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }])),
@@ -1288,6 +1289,30 @@ const scenarios = {
     await h.flush();
     cancel.fire('click');
     return { whileSending, afterwards: { toggle: toggle.textContent } };
+  },
+
+  // Send now opens the panel and shuts it again; Cancel inside is the panel's one dismiss.
+  async newsletterToggle() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
+    h.add('div', { id: 'subscriber-list' });
+    const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
+    h.add('div', { id: 'newsletter-recipient-list' }, panel);
+    h.add('button', { id: 'btn-confirm-newsletter' }, panel);
+    h.add('button', { id: 'btn-cancel-newsletter' }, panel);
+    h.add('span', { id: 'newsletter-send-status' }, panel);
+    const toggle = h.add('button', { id: 'btn-send-newsletter' });
+    toggle.textContent = 'Send now';
+    h.ctx.MM.api = { get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }])), messageOf: () => 'x' };
+    h.ctx.MM.settings.newsletter.init();
+    await h.flush();
+    const said = () => [toggle.textContent, toggle.getAttribute('aria-expanded')];
+    toggle.fire('click');
+    await h.flush();
+    const open = said();
+    toggle.fire('click');
+    h.drain();
+    return { open, shut: said() };
   },
 
   // The newsletter goes out only once a dialog naming how many people get it is confirmed.

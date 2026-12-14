@@ -56,7 +56,7 @@
         summary.textContent = !who.length
           ? 'Nobody gets the weekly email yet.'
           : (who.length === 1 ? '1 person gets' : who.length + ' people get') + ' the weekly email: ' +
-            users + ' with an account, ' + plural(guests, 'guest', 'guests') + '.';
+            (users ? users : 'none') + ' with an account, ' + (guests ? plural(guests, 'guest', 'guests') : 'no guests') + '.';
       }
 
       function loadSubscribers() {
@@ -240,9 +240,9 @@
         newsletterStatus.className = 'inline-form-msg';
       }
 
+      // Send now keeps its name open, as Add user does: Cancel inside is the panel's one dismiss.
       function paintToggle(open) {
         if (!btnSendNL) return;
-        btnSendNL.textContent = open ? 'Close' : 'Send now';
         btnSendNL.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
       if (btnSendNL && newsletterPanel) {

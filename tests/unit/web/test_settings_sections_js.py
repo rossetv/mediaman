@@ -133,7 +133,7 @@ def test_the_send_panel_asks_for_the_base_url_while_it_is_empty_and_escape_shuts
 
 def test_escape_on_the_button_that_opened_the_send_panel_shuts_it() -> None:
     out = _run("escapeFromOpener")
-    opened = {"open": True, "label": "Close", "expanded": "true", "focused": True}
+    opened = {"open": True, "label": "Send now", "expanded": "true", "focused": True}
     shut = {"open": False, "label": "Send now", "expanded": "false", "focused": True}
     assert out["before"] == opened
     # nothing happens while the send is under way, or for another key
@@ -217,6 +217,10 @@ def test_the_focus_of_a_recipient_taken_off_the_list_goes_to_the_one_beside_it()
     ]
     # and the page stays where it is
     assert out["still"] == [True, True, True]
+
+
+def test_the_weekly_email_summary_says_no_guests_in_place_of_a_count_of_none() -> None:
+    assert _run("weeklyNoGuests") == "1 person gets the weekly email: 1 with an account, no guests."
 
 
 def test_the_page_says_the_libraries_are_loading_until_plex_answers() -> None:

@@ -436,6 +436,12 @@ const scenarios = {
     return out;
   },
 
+  // A count of nobody is said in words.
+  async weeklyNoGuests() {
+    const p = await newsletter([], { users: [['amy', 'amy@example.com']] });
+    return p.id('newsletter-summary').textContent;
+  },
+
   // A guest that is really a user's address is refused with a sentence pointing to the users above.
   async guestIsUser() {
     const p = await newsletter([1]);
@@ -476,7 +482,7 @@ async function newsletter(people, who = {}) {
     const p = page([
       ['div', { id: 'subscriber-list' }],
       ['input', { id: 'new-subscriber-email' }], ['button', { id: 'btn-add-subscriber' }, 'Add'],
-      ['button', { id: 'btn-send-newsletter' }], ['p', { id: 'newsletter-summary' }],
+      ['button', { id: 'btn-send-newsletter' }, 'Send now'], ['p', { id: 'newsletter-summary' }],
       ['div', { id: 'newsletter-send-panel', class: 'setg-fold' },
         ['div', { id: 'newsletter-recipient-list' }], ['div', { id: 'newsletter-recipient-note' }],
         ['div', { id: 'newsletter-base-note' }],

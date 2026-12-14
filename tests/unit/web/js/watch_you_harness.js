@@ -349,6 +349,17 @@ const scenarios = {
     };
   },
 
+  // The weekly email's old address lands on Users, and the bar says so.
+  async oldWeekly() {
+    const out = {};
+    for (const u of ['/settings/newsletter', '/?you=settings/newsletter']) {
+      const p = open(u);
+      await p.settle();
+      out[u] = [p.at(), p.tab.entries.length];
+    }
+    return out;
+  },
+
   async loginRedirect() {
     const at = async (url) => {
       const p = open(url, { server: () => ({ status: 200, to: '/login' }) });

@@ -28,7 +28,7 @@
   var PATHS = ['profile', 'profile/picture', 'profile/email', 'profile/password', 'profile/plex', 'profile/devices',
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
-    'settings/integrations', 'settings/tvs', 'settings/newsletter', 'settings/users',
+    'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
     'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/openai',
     'settings/integrations/tmdb', 'settings/integrations/omdb'];
@@ -79,6 +79,8 @@
   function group(p) { return p.split('/')[0]; }
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
+    // The weekly email's section is now a card in Users, so its old address lands there.
+    if (p === 'settings/newsletter') p = 'settings/users';
     return PATHS.indexOf(p) === -1 ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
@@ -700,7 +702,10 @@
       return p === null ? null : clean(p);
     },
     open: function (p, how) {
-      if (allowed(p)) show(p, how);
+      if (!allowed(p)) return;
+      // An old or unknown place is shown as the one it lands on, in the bar too.
+      if (new URLSearchParams(address.location().search).get('you') !== p) address.replace('you', addressOf(p));
+      show(p, how);
     },
     close: function () { hide(); },
     leave: function (to) { return ask(to); }
