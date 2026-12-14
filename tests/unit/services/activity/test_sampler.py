@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from mediaman.services.activity import live_payload
 from mediaman.services.activity.sampler import DOCKER_EARLY, RETRY_AFTER, SIZE_EVERY, Sampler
 from mediaman.services.activity.sources import (
     DockerProxy,
@@ -18,6 +19,7 @@ from mediaman.services.activity.sources import (
     read_self,
 )
 from mediaman.web.repository.settings import write_settings
+from tests.helpers.factories import insert_media_item
 from tests.unit.services.activity.fakes import (
     DOCKER,
     NZB,
@@ -60,7 +62,7 @@ def own():
 @pytest.fixture
 def sampler(own):
     # Healthy fakes answer at once, so a long budget costs nothing and a busy machine passes.
-    return Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    return Sampler(read_own=own, cores=lambda: 10, budget=5.0, playing=frozenset)
 
 
 def server(conn, secret_key, **size: str) -> None:
@@ -499,3 +501,171 @@ def test_a_container_too_slow_to_answer_is_told_once_with_how_many_and_not_as_a_
     assert len(down) == 1 and "1 of 4 containers" in down[0]
     cut = [rec for rec in caplog.records if "transport error" in rec.getMessage()]
     assert cut and all(rec.levelname == "DEBUG" for rec in cut)
+
+
+def _own_player(own, playing):
+    """*playing*: rating keys, each watched by one person, or (user, key) pairs."""
+    plays = frozenset(p if isinstance(p, tuple) else (f"u-{p}", p) for p in playing)
+    return Sampler(read_own=own, cores=lambda: 10, budget=5.0, playing=lambda: plays)
+
+
+def test_a_title_on_mediamans_own_player_is_watched_and_its_bytes_are_not_mediamans(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    sampler = _own_player(own, {"own1"})
+    sampler.read(conn, secret_key, now=1000.0)
+    own.rx += 6_000_000  # what mediaman took in from Plex
+    own.tx += 4_000_000  # and sent on to the viewer
+    r = sampler.read(conn, secret_key, now=1002.0)
+
+    sessions = live_payload(conn, r, [])["sessions"]
+    assert [(s["title"], s["own"]) for s in sessions] == [
+        ("Brass Sparrow · S1 E3", False),
+        ("Kestrel Point", False),
+        ("Heron Lake", True),
+    ]
+    # Plex's two sessions stream 2 MB/s; mediaman's own viewer takes the 2 MB/s it sent.
+    assert r.point["watch"] == pytest.approx(2_000_000 + 2_000_000)
+    assert r.point["up"] == pytest.approx(2_000_000 + 2_000_000)
+    # What is left of mediaman's traffic is its own: what came in beyond what went out.
+    assert r.point["mm"] == pytest.approx(1_000_000)
+
+
+def test_with_nothing_on_mediamans_player_all_of_its_traffic_is_its_own(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    sampler = _own_player(own, set())
+    sampler.read(conn, secret_key, now=1000.0)
+    own.rx += 6_000_000
+    own.tx += 4_000_000
+    r = sampler.read(conn, secret_key, now=1002.0)
+
+    assert r.point["mm"] == pytest.approx(5_000_000)
+    assert r.point["watch"] == pytest.approx(2_000_000)
+    assert all(not s["own"] for s in live_payload(conn, r, [])["sessions"])
+
+
+def test_a_title_plex_already_lists_is_not_counted_again_for_mediamans_player(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    insert_media_item(conn, id="900", title="Kestrel Point", plex_rating_key="900")
+    r = _own_player(own, {"900"}).read(conn, secret_key, now=1000.0)
+
+    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]].count("Kestrel Point") == 1
+
+
+def test_an_episode_on_mediamans_player_is_named_by_its_show(conn, secret_key, stack, own):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(
+        conn,
+        id="season1",
+        title="Season 1",
+        media_type="season",
+        show_title="Quiet Harbour",
+        season_number=1,
+        plex_rating_key="season1",
+    )
+    conn.execute(
+        "UPDATE media_items SET episode_keys = ? WHERE id = 'season1'",
+        ('[{"key": "ep42", "episode": 2}]',),
+    )
+    conn.commit()
+    r = _own_player(own, {"ep42"}).read(conn, secret_key, now=1000.0)
+
+    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == ["Quiet Harbour"]
+
+
+def test_a_stream_plex_also_lists_is_still_taken_out_of_mediamans_own_traffic(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    sampler = _own_player(own, {"900"})  # Plex lists 900 too
+    sampler.read(conn, secret_key, now=1000.0)
+    own.rx += 6_000_000
+    own.tx += 4_000_000
+    r = sampler.read(conn, secret_key, now=1002.0)
+
+    assert r.point["mm"] == pytest.approx(1_000_000)
+    # The viewer is in Plex's own list: what mediaman sends on is not counted again.
+    assert r.point["watch"] == pytest.approx(2_000_000)
+
+
+def test_every_key_on_mediamans_player_is_a_title_even_when_some_are_unknown(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    r = _own_player(own, {"own1", "gone1", "gone2"}).read(conn, secret_key, now=1000.0)
+
+    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == [
+        "Heron Lake",
+        "A title",
+        "A title",
+    ]
+
+
+def test_two_people_on_one_title_are_two_watching_and_one_person_on_a_show_is_one(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    insert_media_item(conn, id="own2", title="Heron Lake", plex_rating_key="own2")
+    sampler = _own_player(own, {("amy", "own1"), ("bob", "own1"), ("cat", "own1"), ("cat", "own2")})
+    titles = [
+        s["title"]
+        for s in live_payload(conn, sampler.read(conn, secret_key, now=1000.0), [])["sessions"]
+    ]
+    assert titles == ["Heron Lake"] * 3
+
+
+def test_the_names_of_what_plays_are_looked_up_only_when_the_set_changes(
+    conn, secret_key, stack, own
+):
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
+    playing = {"own1"}
+    sampler = Sampler(
+        read_own=own,
+        cores=lambda: 10,
+        budget=5.0,
+        playing=lambda: frozenset((f"u-{k}", k) for k in playing),
+    )
+    scans: list[str] = []
+    conn.set_trace_callback(lambda sql: scans.append(sql) if "json_each" in sql else None)
+
+    sampler.read(conn, secret_key, now=1000.0)
+    sampler.read(conn, secret_key, now=1002.0)
+    sampler.read(conn, secret_key, now=1004.0)
+    assert len(scans) == 1
+    playing.add("own2")
+    sampler.read(conn, secret_key, now=1006.0)
+    assert len(scans) > 1
+
+
+def test_the_default_player_source_is_what_the_tvs_and_the_web_player_play(
+    conn, secret_key, stack, own, monkeypatch
+):
+    from mediaman.services.eviction import playing as eviction_playing
+
+    class _Keys:
+        def __init__(self, *keys: str) -> None:
+            self._keys = frozenset(keys)
+
+        def playing_items(self) -> frozenset[tuple[str, str]]:
+            return frozenset(("u", k) for k in self._keys)
+
+    def no_manager():
+        raise RuntimeError("nothing has played yet")
+
+    configure(conn, secret_key, docker=False, nzbget=False, plex=False)
+    monkeypatch.setattr(eviction_playing, "get_players", lambda: _Keys("tv1"))
+    monkeypatch.setattr(eviction_playing, "get_stream_manager", no_manager)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    assert len(sampler.read(conn, secret_key, now=1000.0).own) == 1
+
+    monkeypatch.setattr(eviction_playing, "get_stream_manager", lambda: _Keys("web1"))
+    assert len(sampler.read(conn, secret_key, now=1002.0).own) == 2

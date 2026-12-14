@@ -794,7 +794,7 @@ def _deleted(conn: sqlite3.Connection, swap: Swap) -> bool:
     Plex losing the item is no sign of it, as Plex drops an item whose file the service took
     away for a copy it did not put in."""
     row = conn.execute(
-        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action = 'deleted'"
+        "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action IN ('deleted', 'evicted')"
         " AND created_at >= ? LIMIT 1",
         (swap.media_id, swap.pressed_at),
     ).fetchone()

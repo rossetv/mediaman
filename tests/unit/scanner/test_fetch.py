@@ -7,6 +7,8 @@ protects history-fetch failures from orphan pruning.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from xml.etree.ElementTree import ParseError
 
@@ -135,6 +137,13 @@ class TestFetchShowLibrary:
         fetched = fetcher.fetch_library_items("20")
         assert fetched.items[0].media_type == "anime_season"
 
+    def test_a_season_in_an_anime_library_is_anime_though_its_metadata_does_not_say(self):
+        plex = _make_plex(seasons=[_make_season(is_anime=False)])
+        fetcher = PlexFetcher(
+            plex_client=plex, library_types={"20": "show"}, library_titles={"20": "anime"}
+        )
+        assert fetcher.fetch_library_items("20").items[0].media_type == "anime_season"
+
     def test_season_watch_history_error_excludes_season_and_records_skip(self):
         """Same fail-closed contract as the movie path.
 
@@ -175,3 +184,51 @@ class TestFetchShowLibrary:
         fetcher = PlexFetcher(plex_client=plex, library_types={"20": "show"})
         fetched = fetcher.fetch_library_items("20")
         assert fetched.items[0].library_id == "20"
+
+
+def _on_deck(plex, *items):
+    plex.server.library.sectionByID.return_value.onDeck.return_value = list(items)
+
+
+_PLAYED = datetime(2026, 6, 1, 20, 0, tzinfo=UTC)
+
+
+class TestPartWatched:
+    """A title part-watched on Plex counts as touched when it was last played."""
+
+    def test_a_film_part_watched_on_plex_is_watched_when_it_was_last_played(self):
+        plex = _make_plex(movies=[_make_movie("101"), _make_movie("102")])
+        _on_deck(
+            plex,
+            SimpleNamespace(
+                type="movie", ratingKey=101, viewOffset=1_200_000, lastViewedAt=_PLAYED
+            ),
+        )
+        fetched = PlexFetcher(plex_client=plex, library_types={"10": "movie"}).fetch_library_items(
+            "10"
+        )
+        by_key = {f.item["plex_rating_key"]: f.watch_history for f in fetched.items}
+        assert by_key == {"101": [{"viewed_at": _PLAYED}], "102": []}
+
+    def test_an_episode_part_watched_touches_its_season_but_the_next_one_up_does_not(self):
+        plex = _make_plex(seasons=[_make_season("201"), _make_season("202")])
+        _on_deck(
+            plex,
+            SimpleNamespace(
+                type="episode", parentRatingKey=201, viewOffset=60_000, lastViewedAt=_PLAYED
+            ),
+            SimpleNamespace(type="episode", parentRatingKey=202, viewOffset=0, lastViewedAt=None),
+        )
+        fetched = PlexFetcher(plex_client=plex, library_types={"20": "show"}).fetch_library_items(
+            "20"
+        )
+        by_key = {f.item["plex_rating_key"]: f.watch_history for f in fetched.items}
+        assert by_key == {"201": [{"viewed_at": _PLAYED}], "202": []}
+
+    def test_a_plex_that_cannot_list_what_is_part_watched_still_gives_the_library(self):
+        plex = _make_plex(movies=[_make_movie("101")])
+        plex.server.library.sectionByID.side_effect = requests.ConnectionError("refused")
+        fetched = PlexFetcher(plex_client=plex, library_types={"10": "movie"}).fetch_library_items(
+            "10"
+        )
+        assert [f.watch_history for f in fetched.items] == [[]]

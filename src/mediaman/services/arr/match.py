@@ -262,8 +262,8 @@ def verify_movie(
     if len(parents) != 1 or any((name, size) != arr_file for name, size, _ in tracked):
         return MatchResult(
             False,
-            "Plex has files for this movie that Radarr does not manage. Delete them by hand "
-            "or let a scheduled deletion handle it; nothing was deleted",
+            "Plex has files for this movie that Radarr does not manage. Delete them by hand; "
+            "nothing was deleted",
         )
     return _OK
 
@@ -334,7 +334,7 @@ def verify_season(
     if len(roots) != 1 or any((name, size) not in arr_files for name, size, _ in tracked):
         return MatchResult(
             False,
-            "Plex has files for this season that Sonarr does not manage. Delete them by hand "
-            "or let a scheduled deletion handle it; nothing was deleted",
+            "Plex has files for this season that Sonarr does not manage. Delete them by hand; "
+            "nothing was deleted",
         )
     return _OK
