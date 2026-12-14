@@ -184,3 +184,18 @@ def test_a_key_file_another_start_is_still_writing_is_waited_for(monkeypatch, no
     monkeypatch.setattr("mediaman.config.time.sleep", other_start_writes)
 
     assert load_config().secret_key == _OTHER_KEY
+
+
+@pytest.mark.parametrize(("mode", "warned"), [(0o600, False), (0o640, True), (0o604, True)])
+def test_a_key_file_others_can_read_is_warned_about_once(no_env_key, caplog, mode, warned):
+    key_file = no_env_key / "secret.key"
+    key_file.write_text(_GOOD_KEY + "\n")
+    key_file.chmod(mode)
+
+    with caplog.at_level("WARNING", logger="mediaman.config"):
+        assert load_config().secret_key == _GOOD_KEY
+
+    hits = [r.getMessage() for r in caplog.records if "chmod 600" in r.getMessage()]
+    assert len(hits) == (1 if warned else 0)
+    assert not warned or str(key_file) in hits[0]
+    assert stat.S_IMODE(os.stat(key_file).st_mode) == mode

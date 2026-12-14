@@ -105,6 +105,20 @@ class TestPatchOwnEmail:
         # never the text typed echoed back, nor the octet count
         assert typed not in message and "octets" not in message
 
+    def test_an_address_another_user_holds_is_answered_like_a_malformed_one(
+        self, app_factory, authed_client, conn
+    ):
+        client = _ticketed_client(app_factory, authed_client, conn)
+        insert_admin_user(conn, username="vic", role="viewer")
+        set_user_email(conn, "vic", "vic@example.com")
+
+        taken = client.patch("/api/users/me/email", json={"email": "VIC@example.com"})
+        malformed = client.patch("/api/users/me/email", json={"email": "rossetv"})
+
+        assert taken.status_code == malformed.status_code == 400
+        assert taken.json() == malformed.json()
+        assert get_user_email(conn, "admin") is None
+
     def test_without_reauth_returns_403_reauth_required(self, app_factory, authed_client, conn):
         app = _app(app_factory, conn)
         client = authed_client(app, conn, with_reauth=False)

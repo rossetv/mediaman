@@ -55,13 +55,16 @@ router = APIRouter()
 _EMAIL_MAX_OCTETS = 320
 
 
+_NOT_AN_ADDRESS = "That isn’t an email address. Check it and try again."
+
+
 def _email_refused(address: str, exc: ValueError) -> Response:
     """The answer to an address that cannot be stored, in words a person reads; the detail goes to the log."""
     logger.info("user.email_refused reason=%s", _sanitise_log_field(str(exc))[:200])
     if len(address.strip().encode("utf-8")) > _EMAIL_MAX_OCTETS:
         message = "That address is too long. Use a shorter one."
     else:
-        message = "That isn’t an email address. Check it and try again."
+        message = _NOT_AN_ADDRESS
     return respond_err("invalid_email", status=400, message=message)
 
 
@@ -347,8 +350,8 @@ def api_set_my_email(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Set or change the signed-in user's notification email; once set it cannot be removed.
-    Requires a recent reauth ticket, so a stolen session cookie alone cannot redirect download
-    alerts to an attacker's inbox.
+    Needs a recent reauth ticket. A sign-in made in the last few minutes counts as one, so a
+    stolen cookie is stopped only once that window has passed.
     """
     reserved = _reserve(
         request, _USER_MGMT_LIMITER, username, session_token, "user.email_update", audited=True
@@ -367,13 +370,9 @@ def api_set_my_email(
         _USER_MGMT_LIMITER.release(username, reserved)
         return _email_kept()
     except EmailTakenError:
-        # Counts, unlike other refused input: it tells that someone else has the address.
+        # Answered like a malformed address, so the reply never tells whose an address is.
         logger.warning("user.email_update_rejected actor=%s", _sanitise_log_field(username))
-        return respond_err(
-            "invalid_email",
-            status=400,
-            message="This address cannot be used here. Use another, or ask an admin.",
-        )
+        return respond_err("invalid_email", status=400, message=_NOT_AN_ADDRESS)
     except sqlite3.Error:
         logger.exception("user.email_update failed actor=%s", _sanitise_log_field(username))
         return respond_err(
