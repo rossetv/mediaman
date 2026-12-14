@@ -368,7 +368,17 @@ def api_send_newsletter(
             _NEWSLETTER_LIMITER.release(admin, reserved)
             return respond_err(fault[0], status=400, message=fault[1])
 
+        ip = get_client_ip(request)
+        # In History from the start: a restart mid-send never leaves it blank to be sent again.
+        security_event(
+            conn,
+            event="newsletter.started",
+            actor=admin,
+            ip=ip,
+            detail={"recipients": len(recipients)},
+        )
         _send_result = None
+        # Not a daemon, as the request's worker thread is: a graceful shutdown waits for the send.
         _send_thread = threading.Thread(
             target=_run_send,
             args=(
@@ -377,11 +387,11 @@ def api_send_newsletter(
                 recipients,
                 rejected,
                 admin,
-                get_client_ip(request),
+                ip,
                 reserved,
             ),
             name="newsletter-send",
-            daemon=True,
+            daemon=False,
         )
         _send_thread.start()
     return respond_ok({"status": "started"}, status=202)

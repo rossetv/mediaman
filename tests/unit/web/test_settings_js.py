@@ -259,6 +259,8 @@ def test_a_newsletter_sent_in_the_background_is_followed_and_its_outcome_told_in
         assert out[case]["said"]["ok"] == [] and len(out[case]["said"]["err"]) == 1, case
     # a send that was accepted and then lost track of is never put as one to try again
     assert "History" in out["lost"]["said"]["err"][0]
+    # and it says when the send began, to find it in History by
+    assert re.search(r"A send started at \d{1,2}[:.]\d{2}", out["lost"]["said"]["err"][0])
     for case, seen in out.items():
         assert seen["disabled"] is False, case
         assert "undefined" not in seen["shown"], case
