@@ -635,7 +635,8 @@ def _process_one_notification(
                 raise ValueError(
                     f"The mail provider refused the address: HTTP {exc.status_code}"
                 ) from exc
-            raise
+            # The provider's reply may name an address, so it is logged masked, not in a traceback.
+            raise MailTransportError(f"HTTP {exc.status_code}") from exc
         # A failed write must not release the claim, or the email would go out again.
         note_sent(row)
         record_sent(conn)
@@ -655,7 +656,7 @@ def _process_one_notification(
         # covers mail transport failures (SafeHTTPError, RequestException, MailTransportError),
         # Radarr/Sonarr errors (ArrError) and DB write failures (sqlite3.Error).
         if isinstance(exc, MailTransportError):
-            # No traceback: smtplib's errors name the recipient, and the reply says enough.
+            # No traceback: the provider's reply and smtplib's errors name addresses.
             logger.warning(
                 "Download notification id=%s to %s for '%s' failed, to be tried again: %s",
                 row_id,

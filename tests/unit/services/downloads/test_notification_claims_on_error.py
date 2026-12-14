@@ -337,6 +337,38 @@ def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
     assert "user@example.com" not in caplog.text
 
 
+def test_an_amazon_ses_refusal_tried_again_logs_one_masked_line(conn, mailgun, monkeypatch, caplog):
+    from mediaman.services.infra import SafeHTTPError
+
+    insert_settings(
+        conn,
+        mail_provider="ses",
+        ses_region="eu-west-1",
+        ses_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        ses_secret_access_key="ses-secret-test",
+        ses_from_address="noreply@test.example.com",
+    )
+    ses = MagicMock()
+    ses.send.side_effect = SafeHTTPError(
+        400,
+        '{"message":"Email address is not verified. The following identities failed the '
+        'check in region EU-WEST-1: bob@example.com"}',
+        "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
+    )
+    monkeypatch.setattr("mediaman.services.mail.ses.SesClient", lambda *a, **kw: ses)
+
+    _tick(conn)
+
+    assert _notified(conn) == [0, 0]
+    records = [r for r in caplog.records if "to be tried again" in r.getMessage()]
+    assert len(records) == 2
+    for record in records:
+        assert "HTTP 400" in record.getMessage()
+        assert "EU-WEST-1: b***@example.com" in record.getMessage()
+        assert record.exc_info is None
+    assert "bob@example.com" not in caplog.text
+
+
 def test_a_given_up_email_says_amazon_ses_s_reply_masked_too(conn, mailgun, monkeypatch, caplog):
     """The give-up line carries any provider's HTTP answer, not Mailgun's alone."""
     from mediaman.services.downloads import notifications

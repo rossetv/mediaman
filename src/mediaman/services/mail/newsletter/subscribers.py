@@ -220,14 +220,14 @@ def _send_to_subscribers(
         try:
             mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
             successfully_sent.append(email)
-        except MailTransportError as exc:
-            # No traceback: smtplib's errors name the recipient, and the reply says enough.
+        except (MailTransportError, SafeHTTPError) as exc:
+            # No traceback: the provider's reply and smtplib's errors name addresses.
             logger.warning(
                 "newsletter.send_failed subscriber=%s reply=%s",
                 mask_email(email),
                 describe_refusal(exc),
                 extra={"subscriber": mask_email(email)},
             )
-        except (SafeHTTPError, RequestException, ValueError):
+        except (RequestException, ValueError):
             logger.exception("newsletter.send_failed", extra={"subscriber": mask_email(email)})
     return successfully_sent

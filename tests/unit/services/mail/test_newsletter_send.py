@@ -667,3 +667,35 @@ class TestSendNewsletterThroughTheChosenProvider:
         )
         assert record.exc_info is None
         assert "alice@example.com" not in caplog.text
+
+    def test_an_amazon_ses_refusal_logs_one_masked_line_and_the_rest_still_go(
+        self, db_path, caplog
+    ):
+        from mediaman.services.infra import SafeHTTPError
+
+        conn = init_db(str(db_path))
+        _configure_ses(conn)
+        _add_subscriber(conn, "alice@example.com")
+        _add_subscriber(conn, "bob@example.com")
+        _add_new_title(conn)
+
+        def send(*, to, **_kwargs):
+            if to == "bob@example.com":
+                raise SafeHTTPError(
+                    400,
+                    '{"message":"Email address is not verified. The following identities '
+                    'failed the check in region EU-WEST-1: bob@example.com"}',
+                    "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
+                )
+
+        ses = MagicMock()
+        ses.send.side_effect = send
+        with patch(_PATCH_SES, return_value=ses):
+            result = send_newsletter(conn, _SECRET_KEY)
+
+        assert (result.sent, result.attempted) == (1, 2)
+        [record] = [r for r in caplog.records if "newsletter.send_failed" in r.getMessage()]
+        assert "reply=HTTP 400" in record.getMessage()
+        assert "EU-WEST-1: b***@example.com" in record.getMessage()
+        assert record.exc_info is None
+        assert "bob@example.com" not in caplog.text
