@@ -370,3 +370,75 @@ def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
     # A slow machine takes a few frames to draw; a list drawn a hundred rows a frame takes twenty.
     assert blank <= 10
     assert 1300 < at < 2700
+
+
+# Where the panel stands, and whether what has the focus is an episode row's control on screen.
+_FOCUS_ON_SCREEN = """() => {
+  const ttl = document.querySelector('.ttl');
+  const a = document.activeElement;
+  const r = a.getBoundingClientRect();
+  const v = ttl.getBoundingClientRect();
+  return [ttl.scrollTop, !!a.closest('.watch-eprow') && r.top >= v.top - 1 && r.bottom <= v.bottom + 1];
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+@pytest.mark.parametrize("key", ["Tab", "Shift+Tab"])
+def test_tab_from_a_list_whose_focused_row_was_let_go_stays_among_the_rows_on_screen(
+    browser: Any, watch_state: WatchApp, key: str
+) -> None:
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    page.locator(_row(3)).locator(".watch-ep").focus()
+    _draw_rows(page, 600)
+    page.locator(".ttl .watch-eprow").last.scroll_into_view_if_needed()
+    capture.settle(page)
+    held = page.evaluate("() => document.activeElement.className")
+    was = page.evaluate(_FOCUS_ON_SCREEN)[0]
+    page.keyboard.press(key)
+    page.wait_for_timeout(300)
+    now, on_screen = page.evaluate(_FOCUS_ON_SCREEN)
+    page.context.close()
+    assert held == "watch-episodes"
+    assert on_screen
+    assert abs(now - was) < 1
+
+
+# Scrolls the panel up by *step* (down if less than 0), a few frames at a time, *n* times, and gives
+# the most an episode row on screen moved against the scroll as rows were drawn or let go.
+_SCROLL = """async ([step, n]) => {
+  const ttl = document.querySelector('.ttl');
+  const ol = ttl.querySelector('.watch-episodes');
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  let most = 0;
+  for (let i = 0; i < n && (step < 0 || ttl.scrollTop > 0); i++) {
+    const v = ttl.getBoundingClientRect();
+    const seen = [...ol.children].filter((li) => {
+      const r = li.getBoundingClientRect();
+      return r.top > v.top && r.bottom < v.bottom;
+    });
+    const row = seen[Math.floor(seen.length / 2)];
+    const at = row && row.getAttribute('aria-posinset');
+    const top = row && row.getBoundingClientRect().top;
+    const st = ttl.scrollTop;
+    ttl.scrollTop = st - step;
+    const moved = ttl.scrollTop - st;
+    await frame(); await frame(); await frame();
+    const again = at && ol.querySelector(`[aria-posinset="${at}"]`);
+    if (again) most = Math.max(most, Math.abs(again.getBoundingClientRect().top - (top - moved)));
+  }
+  return most;
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_a_fast_scroll_up_a_huge_season_keeps_the_rows_on_screen_where_they_stand(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    page.evaluate(_SCROLL, [-2500, 80])
+    most = page.evaluate(_SCROLL, [2500, 110])
+    page.context.close()
+    # Rows drawn again above the screen eased in anew, which moved those on it by 1 to 8 px.
+    assert most < 0.5

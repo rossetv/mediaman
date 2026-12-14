@@ -1953,7 +1953,7 @@
     var season = body.querySelector('.ttl__season');
     if (season) fitTexts(season, keep && sec === keep ? season.querySelector('.ttl__season-about') : null);
     if (fresh) {
-      if (season) season.classList.add('is-arriving');
+      if (season) arriving(season);
       (old ? [] : toArray(main.children)).concat(toArray(body.children).slice(1)).forEach(function (n) {
         n.classList.add('is-swapping-in');
       });
@@ -4694,6 +4694,22 @@
       held = null;
       to.focus({ preventScroll: true });
     }
+    /* Tab from the list holding the focus goes to the rows on screen, not to its first drawn,
+       screens away: forward to the first, back to the last. */
+    ol.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab' || e.target !== ol || e.altKey || e.ctrlKey || e.metaKey) return;
+      var view = root.getBoundingClientRect();
+      var seen = toArray(ol.children).filter(function (li) {
+        var r = li.getBoundingClientRect();
+        return r.top >= view.top && r.bottom <= view.bottom;
+      });
+      var li = seen[e.shiftKey ? seen.length - 1 : 0];
+      var stops = li ? toArray(li.querySelectorAll('a, button')).filter(function (n) { return n.getClientRects().length; }) : [];
+      if (!stops.length) return;
+      e.preventDefault();
+      held = null;
+      stops[e.shiftKey ? stops.length - 1 : 0].focus({ preventScroll: true });
+    });
     function drop(gone) {
       hold(gone);
       gone.forEach(function (li) { li.remove(); });
@@ -4969,6 +4985,24 @@
     panel.appendChild(rows);
   }
 
+  /* *season* eases in, and once in is let be: else a row the list draws again, or that comes to
+     be among its first, would ease in anew, off its place as the list measures it. */
+  function arriving(season) {
+    season.classList.add('is-arriving');
+    function end(e) {
+      if (e.animationName !== 'ttl-ep-in') return;
+      var easing = season.getAnimations && season.getAnimations({ subtree: true }).some(function (a) {
+        return a.animationName === 'ttl-ep-in';
+      });
+      if (easing) return;
+      season.classList.remove('is-arriving');
+      season.removeEventListener('animationend', end);
+      season.removeEventListener('animationcancel', end);
+    }
+    season.addEventListener('animationend', end);
+    season.addEventListener('animationcancel', end);
+  }
+
   /* The season that leaves fades out over the one that comes, which eases in once it has gone
      (--ttl-after). It is never taken off the page before: what is easing in it would start over. */
   function crossfade(old, fresh) {
@@ -4977,14 +5011,14 @@
     old.before(fresh);
     fitTexts(fresh);
     if (!old.animate || core.reduceMotion()) {
-      fresh.classList.add('is-arriving');
+      arriving(fresh);
       old.remove();
       return;
     }
     var out = core.tokenMs('--dur-fast', 150);
     // Eased out, the old is all but gone two thirds of the way through.
     fresh.style.setProperty('--ttl-after', Math.round(out * 2 / 3) + 'ms');
-    fresh.classList.add('is-arriving');
+    arriving(fresh);
     old.style.top = fresh.offsetTop + 'px';
     old.classList.add('is-gone');
     old.setAttribute('aria-hidden', 'true');
