@@ -1587,6 +1587,8 @@
     heldOut = false;
     var from = position();
     if (!ready && byHls === false && sources()) byHls = true;
+    // Mended in place, it is not a break: the stream is still loaded anew before it is given up on.
+    if (decoded && hls && mends < 2) { mend(from); return; }
     netBroke = !decoded && (!breaks || netBroke);
     breaks += 1;
     // Plex's, once a poll sent since then is answered: with mediaman out of reach, it is not.
@@ -1624,7 +1626,6 @@
       show();
       return;
     }
-    if (decoded && hls && mends < 2) { mend(from); return; }
     reloadSoon(from);
   }
   /* A picture hls.js could not decode is mended where it stands, as hls.js advises: its decoder

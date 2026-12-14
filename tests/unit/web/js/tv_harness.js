@@ -3956,9 +3956,10 @@ const scenarios = {
     await t.step(5000);
     const moving = t.last('poll').body.report.state;
     const type = how === 'decode' || how === 'converted' ? 'media' : 'network';
-    // Its buffer runs out after the first failure.
+    // Its buffer runs out after the first failure. A converted stream is mended twice, then loaded
+    // anew, on each of its three loads.
     const fails = async () => {
-      for (let i = 0; i < 3; i += 1) { made[made.length - 1].fail(type); t.video.stuck = true; await t.step(1500); }
+      for (let i = 0; i < (how === 'converted' ? 9 : 3); i += 1) { made[made.length - 1].fail(type); t.video.stuck = true; await t.step(1500); }
     };
     await fails();
     if (how === 'again') {
