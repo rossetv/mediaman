@@ -34,7 +34,8 @@ _DELAY = """lib => {
 
 # Every frame: each card of the results or fading out of them, with how much of it shows (the
 # results' own dimming while they wait aside), how much of it shows apart from the grid's dimming
-# while the library is slow to answer, its box and its words' boxes; the headings; the "No
+# while the library is slow to answer, its box and its words' boxes; each results grid's own
+# opacity and whether it waits (aria-busy); the headings; the "No
 # matches" lines, and whether each is fading out. window.__lineAt is when a line first showed.
 _RECORD = """() => {
   const ids = new WeakMap();
@@ -51,7 +52,7 @@ _RECORD = """() => {
     return o;
   };
   const read = () => {
-    const f = { t: performance.now(), cards: [], heads: [], lines: [], leaving: [], over: 0 };
+    const f = { t: performance.now(), cards: [], grids: [], heads: [], lines: [], leaving: [], over: 0 };
     for (const c of document.querySelectorAll('.watch-card')) {
       const ghost = c.closest('.results-ghosts, .is-leaving');
       if (!ghost && !c.closest('#watch-results')) continue;
@@ -62,6 +63,10 @@ _RECORD = """() => {
       const title = skel ? '' : (c.querySelector('.watch-card__title') || c).textContent.trim();
       const own = ghost ? o : shows(c, c.closest('.results-grid'));
       f.cards.push({ id: id(c), title, skel, ghost: !!ghost, o, own, box: box(c), words });
+    }
+    for (const g of document.querySelectorAll('#watch-results .results-grid')) {
+      const busy = g.getAttribute('aria-busy') === 'true' || !!g.closest('[aria-busy="true"]');
+      f.grids.push({ id: id(g), o: parseFloat(getComputedStyle(g).opacity), busy });
     }
     for (const h of document.querySelectorAll('#watch-results .results-group__title')) {
       const o = shows(h, null);
@@ -239,8 +244,23 @@ def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_
 
     # All of them dim together while the library is slow to answer; neither of these fades as itself.
     for title in ("Orchard Hours", "Glass Orchard"):
-        least = min(max([c["own"] for c in f["cards"] if c["title"] == title] or [0]) for f in frames)
+        least = min(
+            max([c["own"] for c in f["cards"] if c["title"] == title] or [0]) for f in frames
+        )
         assert least > 0.9, f"{title} faded to {least:.2f} though it stays where it is"
+
+    # The grid itself dims only to its wait dim and only while it waits; once the wait is over it
+    # only comes back, so a swap that dims the grid as itself fails here.
+    dim = 0.5
+    seen: dict[int, float] = {}
+    for n, f in enumerate(frames):
+        for g in f["grids"]:
+            assert g["o"] >= dim - 0.01, f"frame {n}: the grid dimmed to {g['o']:.2f}"
+            before = seen.get(g["id"], 1.0)
+            assert g["busy"] or g["o"] >= before - 0.01, (
+                f"frame {n}: the grid dimmed from {before:.2f} to {g['o']:.2f} though nothing waits"
+            )
+            seen[g["id"]] = g["o"]
 
     def section(heads: list[dict], top: float) -> str:
         shown = sorted((h for h in heads if h["o"] > 0.3), key=lambda h: h["top"])
