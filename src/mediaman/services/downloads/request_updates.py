@@ -2,7 +2,8 @@
 
 Two mails go to the people waiting on a request row: "still looking", once the title has
 been searched for an hour and the row is an hour old, and "couldn't find it", once
-auto-abandon has stopped looking for it, which also closes the row so no ready mail follows.
+auto-abandon has stopped looking for it, which also closes the row so no ready mail follows,
+unless the row asked for a whole show of which more stays monitored.
 
 Each goes once per row. Its column is stamped before the send, and the stamp is taken back
 when the send fails so a later pass tries again; a crash between the two loses the mail
@@ -79,12 +80,29 @@ def _season_match(seasons: Sequence[int]) -> tuple[str, list[object]]:
     return f" AND (season_number IS NULL OR season_number IN ({marks}))", list(seasons)
 
 
+def _more_stays_monitored(card: Mapping[str, object], seasons: Sequence[int]) -> bool:
+    """Whether a season of the show other than Specials and *seasons* stays monitored, so a
+    whole-show request may still get its ready mail; True when the card does not say."""
+    stuck = card.get("stuck_seasons")
+    if not isinstance(stuck, list):
+        return True
+    return any(
+        isinstance(s, dict)
+        and s.get("monitored")
+        and isinstance(s.get("number"), int)
+        and s["number"] > 0
+        and s["number"] not in seasons
+        for s in stuck
+    )
+
+
 def close_given_up(
     conn: sqlite3.Connection, card: Mapping[str, object], seasons: Sequence[int] | None
 ) -> None:
-    """Close the waiting request rows of *card*'s title, which auto-abandon has just stopped
-    looking for, and owe each its "couldn't find it" mail. Of a show, only the rows of
-    *seasons* and the whole-show rows; *seasons* is None for a film.
+    """Owe the waiting request rows of *card*'s title, which auto-abandon has just stopped
+    looking for, their "couldn't find it" mail, and close them. Of a show, only the rows of
+    *seasons* and the whole-show rows; *seasons* is None for a film. A whole-show row stays
+    open while more of the show stays monitored, so its ready mail can still come.
 
     A row a ready-mail tick has claimed is closed too: the title has no file to send it for.
     A database error is logged, never raised, so the abandon stands.
@@ -94,13 +112,19 @@ def close_given_up(
         return
     where, params = match
     season_sql, season_params = ("", []) if seasons is None else _season_match(seasons)
+    keep_whole = seasons is not None and _more_stays_monitored(card, seasons)
+    keep = "(season_number IS NULL AND ?)"
     try:
         with conn:
             cur = conn.execute(
-                "UPDATE download_notifications SET notified = 1, claimed_at = NULL, "
-                f"gave_up_at = ?, gave_up_seasons = ? WHERE notified != 1 AND {STILL_LIVE} "
-                f"AND {where}{season_sql}",
+                "UPDATE download_notifications SET "
+                f"notified = CASE WHEN {keep} THEN notified ELSE 1 END, "
+                f"claimed_at = CASE WHEN {keep} THEN claimed_at END, "
+                "gave_up_at = ?, gave_up_seasons = ? "
+                f"WHERE notified != 1 AND {STILL_LIVE} AND {where}{season_sql}",
                 (
+                    keep_whole,
+                    keep_whole,
                     now_iso(),
                     json.dumps(sorted(seasons)) if seasons else None,
                     live_since(),
@@ -114,7 +138,7 @@ def close_given_up(
         )
         return
     if cur.rowcount:
-        logger.info("request updates: closed %d request(s) of an abandoned title", cur.rowcount)
+        logger.info("request updates: gave up %d request(s) of an abandoned title", cur.rowcount)
 
 
 def _seasons_looked_for(card: Mapping[str, object]) -> list[int]:
@@ -133,7 +157,8 @@ def _seasons_looked_for(card: Mapping[str, object]) -> list[int]:
 def _still_looking_due(
     conn: sqlite3.Connection, cards: Sequence[Mapping[str, object]], now: float
 ) -> list[ClaimedNotificationRow]:
-    """The waiting rows, an hour old, of the titles searched for an hour and not yet out."""
+    """The waiting rows, an hour old and not given up, of the titles searched for an hour and
+    not yet out."""
     asked_by = datetime.fromtimestamp(now - STILL_LOOKING_AFTER_SECONDS, UTC).isoformat()
     due: dict[int, ClaimedNotificationRow] = {}
     for card in cards:
@@ -151,7 +176,7 @@ def _still_looking_due(
         )
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM download_notifications WHERE notified = 0 "
-            f"AND {_LOOKING} IS NULL AND email LIKE '%@%' AND {STILL_LIVE} "
+            f"AND {_LOOKING} IS NULL AND gave_up_at IS NULL AND email LIKE '%@%' AND {STILL_LIVE} "
             f"AND julianday(created_at) <= julianday(?) AND {where}{season_sql}",
             (live_since(), asked_by, *params, *season_params),
         ).fetchall()
@@ -254,6 +279,9 @@ def _deliver(
             row.title,
         )
         return
+    except Exception:  # rationale: an unforeseen failure frees the claim for a later pass
+        _failed(conn, row, column, stamp)
+        return
     logger.info("Request update sent to %s for '%s'", mask_email(row.email), row.title)
 
 
@@ -298,9 +326,21 @@ def send_request_updates(
             row, template, label, suggestions, base_url=base_url, secret_key=secret_key, conn=conn
         )
 
-    for row, seasons in not_found:
-        label = season_label(row.season_number) or seasons_label(seasons)
-        _deliver(conn, mailgun, row, _NOT_FOUND, payload(row, "not_found.html", label))
-    for row in looking:
-        label = season_label(row.season_number)
-        _deliver(conn, mailgun, row, _LOOKING, payload(row, "still_looking.html", label))
+    jobs = [
+        (row, _NOT_FOUND, "not_found.html", season_label(row.season_number) or seasons_label(n))
+        for row, n in not_found
+    ]
+    jobs += [
+        (row, _LOOKING, "still_looking.html", season_label(row.season_number)) for row in looking
+    ]
+    for row, column, template, label in jobs:
+        try:
+            _deliver(conn, mailgun, row, column, payload(row, template, label))
+        except Exception:  # rationale: one row's mail must not stop every pass for the rest
+            logger.warning(
+                "Request update id=%s to %s for '%s' could not be built",
+                row.id,
+                mask_email(row.email),
+                row.title,
+                exc_info=True,
+            )

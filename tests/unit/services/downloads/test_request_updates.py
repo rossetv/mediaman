@@ -244,6 +244,73 @@ class TestCouldNotFind:
         assert mailgun.send.call_count == 2
         assert _row(conn, row_id)["gave_up_sent_at"] is not None
 
+    def test_a_give_up_older_than_a_week_is_no_longer_mailed(self, conn, mailgun):
+        stale = _ask(conn, email="old@example.com")
+        _ask(conn, email="new@example.com")
+        request_updates.close_given_up(conn, _film(), None)
+        conn.execute(
+            "UPDATE download_notifications SET gave_up_at = CASE WHEN id = ? THEN ? ELSE ? END",
+            (stale, _iso(8 * 24 * HOUR), _iso(6 * 24 * HOUR)),
+        )
+        conn.commit()
+
+        _pass(conn, [])
+
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["new@example.com"]
+
+    def test_a_whole_show_request_stays_open_while_more_of_it_is_monitored(self, conn, mailgun):
+        whole = _ask_show(conn)
+        given_up = _ask_show(conn, season_number=1)
+
+        request_updates.close_given_up(conn, _show(), [1])
+        _pass(conn, [_show()])
+        _pass(conn, [_show()])
+
+        assert sorted(_subjects(mailgun)) == [
+            "Couldn't find Severance season 1",
+            "Couldn't find Severance season 1",
+        ]
+        assert [_row(conn, i)["notified"] for i in (whole, given_up)] == [0, 1]
+        assert [r.id for r in _claim_pending_notifications(conn)] == [whole]
+
+    def test_a_whole_show_request_closes_once_the_rest_is_given_up_with_one_mail(
+        self, conn, mailgun
+    ):
+        whole = _ask_show(conn)
+        show = _show()
+        show["stuck_seasons"].append(
+            {"number": 0, "missing_episodes": 3, "aired": 1, "monitored": 1}
+        )
+
+        request_updates.close_given_up(conn, show, [1])
+        _pass(conn, [])
+        show["stuck_seasons"][0]["monitored"] = 0
+        request_updates.close_given_up(conn, show, [2])
+        _pass(conn, [])
+
+        assert _subjects(mailgun) == ["Couldn't find Severance season 1"]
+        assert _row(conn, whole)["notified"] == 1
+
+    def test_one_row_that_cannot_be_built_leaves_the_others_mailed(
+        self, conn, mailgun, monkeypatch
+    ):
+        broken = _ask(conn, email="broken@example.com")
+        _ask(conn, email="fine@example.com")
+        render = request_updates.build_update_payload
+
+        def render_or_fail(row, *args, **kwargs):
+            if row.id == broken:
+                raise KeyError("template")
+            return render(row, *args, **kwargs)
+
+        monkeypatch.setattr(request_updates, "build_update_payload", render_or_fail)
+        request_updates.close_given_up(conn, _film(), None)
+
+        _pass(conn, [])
+
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["fine@example.com"]
+        assert _row(conn, broken)["gave_up_sent_at"] is None
+
 
 class TestTwoPassesAtOnce:
     """A pass that finds a row due while another is mailing it sends nothing more."""
