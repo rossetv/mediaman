@@ -27,6 +27,7 @@
  *   MM.settings.integrations.recheck(keys, values) — called by savebar.js: the settings just stored
  *   MM.settings.integrations.mailFields(valueOf) — what the chosen mail provider needs to send
  *   MM.settings.integrations.mailKeys — every setting of every mail provider
+ *   MM.settings.integrations.mailOwn(valueOf) — every setting of the chosen mail provider, its choice too
  *   MM.settings.integrations.showMailProvider() — called by savebar.js after it puts values back
  */
 (function () {
@@ -41,8 +42,58 @@
     ses: ['ses_region', 'ses_access_key_id', 'ses_secret_access_key', 'ses_from_address'],
     smtp: ['smtp_host', 'smtp_from_address'],
   };
-  var MAIL_KEYS = ['mail_provider', 'smtp_port', 'smtp_security', 'smtp_username', 'smtp_password']
-    .concat(MAIL_FIELDS.mailgun, MAIL_FIELDS.ses, MAIL_FIELDS.smtp);
+  /* All a provider has to be set, what it needs to send and what it may have besides. */
+  var MAIL_OWN = {
+    mailgun: MAIL_FIELDS.mailgun,
+    ses: MAIL_FIELDS.ses,
+    smtp: MAIL_FIELDS.smtp.concat(['smtp_port', 'smtp_security', 'smtp_username', 'smtp_password']),
+  };
+  var MAIL_KEYS = ['mail_provider'].concat(MAIL_OWN.mailgun, MAIL_OWN.ses, MAIL_OWN.smtp);
+
+  /* The provider whose fields the card shows now; null before the page is first drawn. */
+  var shownMail = null;
+  /* Extra room under the list that keeps it from scrolling back, and what it was before. */
+  var held = null;
+
+  function reducedMotion() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  /* Another provider changes what is above and below the select. Scrolled back to where it stood, it stays
+     under the pointer; at the end of the list that needs room, kept until the person scrolls. */
+  function keepSelect(scroller, to) {
+    var slack = to - (scroller.scrollHeight - scroller.clientHeight);
+    if (slack > 0) {
+      var base = held && held.scroller === scroller ? held.base : scroller.style.paddingBottom;
+      var pad = parseFloat(window.getComputedStyle(scroller).paddingBottom) || 0;
+      scroller.style.paddingBottom = (pad + slack) + 'px';
+      if (!held || held.scroller !== scroller) {
+        held = { scroller: scroller, base: base };
+        scroller.addEventListener('scroll', function release() {
+          var extra = (parseFloat(scroller.style.paddingBottom) || 0) - (parseFloat(base) || 0);
+          if (scroller.scrollTop > scroller.scrollHeight - scroller.clientHeight - extra) return;
+          scroller.removeEventListener('scroll', release);
+          scroller.style.paddingBottom = base;
+          held = null;
+        }, { passive: true });
+      }
+    }
+    scroller.scrollTop = to;
+  }
+
+  function easeMailSwap(swap, was, scroller, select, from) {
+    var now = swap.offsetHeight;
+    if (scroller) {
+      var off = select.getBoundingClientRect().top - from;
+      if (off) keepSelect(scroller, scroller.scrollTop + off);
+    }
+    if (!was || was === now || !swap.animate || reducedMotion()) return;
+    var tokens = window.getComputedStyle(document.documentElement);
+    swap.animate(
+      [{ height: was + 'px', overflowY: 'clip' }, { height: now + 'px', overflowY: 'clip' }],
+      { duration: parseFloat(tokens.getPropertyValue('--dur-slow')) * 1000, easing: tokens.getPropertyValue('--ease-out').trim() }
+    );
+  }
 
   function mailProvider(valueOf) {
     var chosen = valueOf('mail_provider');
@@ -493,21 +544,85 @@
 
     mailFields: function (valueOf) { return MAIL_FIELDS[mailProvider(valueOf)]; },
     mailKeys: MAIL_KEYS,
+    mailOwn: function (valueOf) { return ['mail_provider'].concat(MAIL_OWN[mailProvider(valueOf)]); },
 
-    /* Shows the Email card's fields for the provider its select holds, and that provider's mark. */
+    /* Shows the Email card's fields for the provider its select holds. The card's mark follows the
+       choice; the overview's is the saved provider's, as is the status it sits beside. */
     showMailProvider: function () {
       var select = document.getElementById('mail_provider');
       if (!select) return;
       var provider = mailProvider(fieldValue);
+      var sb = MM.settings.savebar;
+      var kept = sb && sb.savedValue ? sb.savedValue('mail_provider') : undefined;
+      var saved = MAIL_FIELDS.hasOwnProperty(kept) ? kept : kept === undefined ? provider : 'mailgun';
+      var card = select.closest('.intg-card');
+      var swap = document.querySelector('.mail-swap');
+      var moves = !!swap && shownMail !== null && shownMail !== provider;
+      var scroller = moves && card ? card.closest('.stx__body') : null;
+      var was = moves ? swap.offsetHeight : 0;
+      var from = scroller ? select.getBoundingClientRect().top : 0;
       document.querySelectorAll('[data-shown-by="mail_provider"]').forEach(function (row) {
-        row.hidden = row.getAttribute('data-shown-for') !== provider;
+        if (!row.closest('.mail-set')) row.hidden = row.getAttribute('data-shown-for') !== provider;
       });
-      var mark = provider === 'mailgun' ? 'mailgun' : 'email';
+      document.querySelectorAll('.mail-set').forEach(function (set) {
+        var on = set.getAttribute('data-shown-for') === provider;
+        set.hidden = !on;
+        if (on && moves && MM.settings.rows) MM.settings.rows.enter(set);
+      });
+      var port = document.getElementById('smtp_port');
+      if (port) port.setAttribute('placeholder', fieldValue('smtp_security') === 'tls' ? '465' : '587');
+      if (card) card.classList.toggle('is-other-provider', provider !== saved);
+      if (moves) easeMailSwap(swap, was, scroller, select, from);
+      shownMail = provider;
       document.querySelectorAll('[data-mark-of="email"]').forEach(function (tile) {
+        var mark = (tile.closest('.intg-card') ? provider : saved) === 'mailgun' ? 'mailgun' : 'email';
         tile.className = tile.className.replace(/\bgy-[\w-]+/, 'gy-' + mark);
         var use = tile.querySelector('use');
         if (use) use.setAttribute('href', '#logo-' + mark);
       });
+    },
+
+    /* Each provider's rows stand in a set of their own, to show and fold as one. */
+    stackMailProviders: function () {
+      var rows = document.querySelectorAll('[data-shown-by="mail_provider"]');
+      if (!rows.length || rows[0].closest('.mail-set')) return;
+      var swap = document.createElement('div');
+      swap.className = 'mail-swap';
+      rows[0].parentNode.insertBefore(swap, rows[0]);
+      Object.keys(MAIL_FIELDS).forEach(function (provider) {
+        var set = document.createElement('div');
+        set.className = 'mail-set';
+        set.hidden = true;
+        set.setAttribute('data-shown-for', provider);
+        swap.appendChild(set);
+        rows.forEach(function (row) {
+          if (row.getAttribute('data-shown-for') !== provider) return;
+          row.hidden = false;
+          row.removeAttribute('hidden');
+          set.appendChild(row);
+        });
+      });
+    },
+
+    /* The person chose another provider: what was typed for the one left is let go, so it is neither
+       saved nor refused out of sight. */
+    changeMailProvider: function () {
+      var provider = mailProvider(fieldValue);
+      var sb = MM.settings.savebar;
+      var left = [];
+      Object.keys(MAIL_OWN).forEach(function (other) { if (other !== provider) left = left.concat(MAIL_OWN[other]); });
+      if (sb && sb.putBack) sb.putBack(left);
+      MM.settings.integrations.showMailProvider();
+      if (sb) sb.markDirty();
+    },
+
+    /* A field a save was refused for sits in a provider not shown: that provider is brought up. */
+    showField: function (field) {
+      var set = field && field.closest && field.closest('.mail-set');
+      var select = document.getElementById('mail_provider');
+      if (!set || !select || !set.hidden) return;
+      select.value = set.getAttribute('data-shown-for');
+      MM.settings.integrations.showMailProvider();
     },
 
     init: function () {
@@ -569,7 +684,10 @@
       });
 
       var mailSelect = document.getElementById('mail_provider');
-      if (mailSelect) mailSelect.addEventListener('change', self.showMailProvider);
+      if (mailSelect) mailSelect.addEventListener('change', self.changeMailProvider);
+      var mailSecurity = document.getElementById('smtp_security');
+      if (mailSecurity) mailSecurity.addEventListener('change', self.showMailProvider);
+      self.stackMailProviders();
       self.showMailProvider();
 
       autoTest(AUTO_CHECKS, fieldValue);

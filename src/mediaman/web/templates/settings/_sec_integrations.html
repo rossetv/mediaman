@@ -130,7 +130,7 @@
         {"shown_by": "mail_provider", "shown_for": "smtp", "shown": mail == "smtp", "fields": [
           {"kind": "text", "id": "smtp_host", "label": "Server", "name": "SMTP server",
            "placeholder": "smtp.example.com"},
-          {"kind": "text", "id": "smtp_port", "label": "Port", "name": "SMTP port", "optional": True,
+          {"kind": "text", "id": "smtp_port", "label": "Port", "name": "SMTP port", "optional": True, "inputmode": "numeric",
            "sub": "Empty for 587 with STARTTLS, 465 with TLS.",
            "placeholder": "587"},
         ]},

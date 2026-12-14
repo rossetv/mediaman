@@ -1297,3 +1297,59 @@ def test_a_size_reads_as_the_server_says_it() -> None:
         int(1.27 * (1 << 40)),
     ]
     assert _run("bytes", json.dumps(sizes)) == [format_bytes(n) for n in sizes]
+
+
+def test_choosing_another_mail_provider_drops_what_was_typed_for_the_one_left() -> None:
+    out = _run("mailSwitch")
+    assert out["start"] == ["mailgun"]
+    assert out["smtpShown"] == ["smtp"]
+    assert out["dirtyWhileSmtp"] is True
+    # what was typed for SMTP is gone, so it is not sent and cannot refuse a save of Amazon SES
+    assert out["hostLeft"] == "" and out["portLeft"] == ""
+    assert sorted(out["sent"]) == ["mail_provider", "ses_region"]
+    # typing for a provider and going back to the saved one leaves nothing unsaved
+    assert out["backBarOn"] is False
+    assert out["backHost"] == ""
+
+
+def test_the_card_and_overview_say_which_provider_the_status_is_of() -> None:
+    out = _run("mailSaved")
+    saved = {"other": False, "cardLogo": "#logo-mailgun", "overviewLogo": "#logo-mailgun"}
+    assert out["saved"] == saved
+    # the card holds another provider's fields, the overview still answers for the saved one
+    assert out["ses"] == {"other": True, "cardLogo": "#logo-email", "overviewLogo": "#logo-mailgun"}
+    assert out["back"] == saved
+    assert out["afterSave"] == {
+        "other": False,
+        "cardLogo": "#logo-email",
+        "overviewLogo": "#logo-email",
+    }
+
+
+def test_the_smtp_port_suggests_what_its_security_means() -> None:
+    assert _run("mailPort") == {"starttls": "587", "tls": "465", "again": "587"}
+
+
+def test_a_refused_field_of_a_hidden_mail_provider_brings_that_provider_up() -> None:
+    out = _run("mailRefusedHidden")
+    assert out["chosen"] == "smtp"
+    assert out["shown"] == ["smtp"]
+    assert out["invalid"] == "true"
+    assert out["focus"] == "smtp_host"
+
+
+def test_a_refused_field_is_given_the_servers_reason() -> None:
+    out = _run("fieldReasons")
+    assert out["smtp_port"] == "SMTP port must be a number from 1 to 65535."
+    assert out["ses_region"] == "Amazon SES region must be an AWS region, such as eu-west-1."
+    assert out["smtp_host"] == "SMTP server must be a host name or an IP address."
+    assert out["smtp_from_address"] == "SMTP from address must be an email address."
+
+
+def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_was() -> None:
+    out = _run("mailScroll")
+    # the list stays at the place the person was at, which it could not reach without room
+    assert out["after"] == out["end"] == 700
+    assert out["held"] == "100px"
+    # once they scroll, the room goes
+    assert out["released"] == ""

@@ -415,6 +415,18 @@
     if (MM.settings.integrations && MM.settings.integrations.showMailProvider) MM.settings.integrations.showMailProvider();
   }
 
+  // These settings go back to what was saved, and a refusal marked on them goes.
+  function putBack(keys) {
+    if (!saved) return;
+    var back = {};
+    keys.forEach(function (key) {
+      if (key in saved.values) back[key] = saved.values[key];
+      var field = document.getElementById(key);
+      if (field) unmark(field);
+    });
+    put(back);
+  }
+
   function restoreSaved() {
     if (!saved) return;
     put(saved.values);
@@ -446,6 +458,12 @@
     [/integer/i, 'must be a whole number.'],
     [/timezone/i, 'is not a time zone mediaman knows.'],
     [/must be one of/i, 'is not one of the choices offered.'],
+    [/must be a number from (\d+) to (\d+)/i, 'must be a number from $1 to $2.'],
+    [/must be an AWS region, such as ([\w-]+)/i, 'must be an AWS region, such as $1.'],
+    [/host name or an IP address/i, 'must be a host name or an IP address.'],
+    [/must be an email address/i, 'must be an email address.'],
+    [/must be capital letters and digits/i, 'must be capital letters and digits.'],
+    [/must be ASCII letters, digits and symbols/i, 'must be ASCII letters, digits and symbols.'],
   ];
 
   function inWords(names) {
@@ -500,6 +518,15 @@
 
   // The fields a save was refused for, each with its reason beside it, as [field, reason].
   var marked = [];
+
+  // A field refused in a part of the page not on show is brought into view first.
+  function showHidden(detail) {
+    (Array.isArray(detail) ? detail : []).forEach(function (d) {
+      var loc = Array.isArray(d.loc) ? d.loc.filter(function (p) { return p !== 'body'; }) : [];
+      var field = typeof loc[0] === 'string' && document.getElementById(loc[0]);
+      if (field && MM.settings.integrations && MM.settings.integrations.showField) MM.settings.integrations.showField(field);
+    });
+  }
 
   // A reason goes at the foot of the field's row, or else after the box the field sits in.
   function placeReason(field, reason) {
@@ -569,6 +596,7 @@
   // Every field a save was refused for is marked; the first is brought out from under the bar and focused.
   function showRefused(data) {
     stopKeepingClear();
+    showHidden(data && data.detail);
     var field = markRefused(data && data.detail)[0];
     if (!field) return false;
     field.focus({ preventScroll: true });
@@ -975,6 +1003,8 @@
     markDirty: markDirty,
     isEdited: isEdited,
     isDirty: isDirty,
+    putBack: putBack,
+    savedValue: function (key) { return saved ? saved.values[key] : undefined; },
     discardNow: function () { discardNow(); },
     save: function (fromKeyboard) { saveNow(fromKeyboard); },
   };

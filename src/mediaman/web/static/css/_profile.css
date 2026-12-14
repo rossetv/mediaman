@@ -38,6 +38,10 @@
 .yo-mini::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
 .yo-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t3); }
 .yo-note--center { text-align: center; }
+.yo-note .yo-link { color: var(--accent-text); font-weight: 500; border-radius: var(--r-xxs); }
+@media (hover: hover) {
+  .yo-note .yo-link:hover { text-decoration: underline; }
+}
 
 /* The hub: who this is, where to go, and the way out. */
 .yo-head { display: flex; align-items: center; gap: 16px; padding: 8px 4px 4px; }
