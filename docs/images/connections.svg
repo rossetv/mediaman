@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="560" viewBox="0 0 830 560" role="img" aria-labelledby="t d">
 <title id="t">What mediaman connects to</title>
-<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and Mailgun, TMDB, OMDb and OpenAI on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and evicts files from the media mount when a disk needs room.</desc>
+<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and OpenAI on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and evicts files from the media mount when a disk needs room.</desc>
 <style>
   .bg { fill: #fbfbfd; }
   .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
@@ -70,7 +70,7 @@
 <!-- right services -->
 <g>
   <rect class="opt" x="602" y="182" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="205">Mailgun</text><text class="s" x="782" y="205" text-anchor="end">optional</text><text class="s" x="618" y="224">sends the newsletter</text>
+  <text class="n" x="618" y="205">Email</text><text class="s" x="782" y="205" text-anchor="end">optional</text><text class="s" x="618" y="224">Mailgun, Amazon SES or SMTP</text>
   <rect class="opt" x="602" y="252" width="196" height="56" rx="10"/>
   <text class="n" x="618" y="275">TMDB</text><text class="s" x="782" y="275" text-anchor="end">optional</text><text class="s" x="618" y="294">metadata and posters</text>
   <rect class="opt" x="602" y="322" width="196" height="56" rx="10"/>
