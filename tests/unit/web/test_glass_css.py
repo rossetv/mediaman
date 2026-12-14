@@ -1047,7 +1047,8 @@ def test_a_toast_over_a_form_never_lies_on_its_controls_whatever_its_scroll(w: i
     if w >= 700:
         # A side panel: the form scrolls under any spot on it, so the toast stands off it.
         pane = {**style(".you", YOU), **_at(".you__panel", YOU, w, h)}
-        left = w - _length(pane["right"], w, {}) - _length(pane["width"], w, pane)
+        pane["--pad"] = f"{min(40, max(20, w * 0.04))}px"
+        left = w - _length(pane["right"], w, pane) - _length(pane["width"], w, pane)
         assert toast["right"] == "auto"
         assert _length(toast["left"], w, {}) + _length(toast["max-width"], w, {}) <= left
     elif pinned:

@@ -24,6 +24,21 @@
   pointer-events: none;
 }
 .nav-glass > * { pointer-events: auto; }
+/* Once the page has moved, what scrolls passes close under the islands: a layer of the page's own
+   colour, solid under them and fading out below, so no heading is cut off by a pill or reads
+   between them. It is the bar's own layer, as the bar itself holds what is fixed in it. */
+.nav-glass::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -20px;
+  background: linear-gradient(to bottom, var(--bg) calc(100% - 28px), color-mix(in srgb, var(--bg) 55%, transparent) calc(100% - 12px), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease-out);
+}
+.nav-glass.is-scrolled::before { opacity: 1; }
+.nav-glass.is-still::before { transition: none; }
 /* Glass is drawn by each island, never by the bar: it would hold what is fixed in it. */
 .nav-back,
 .nav-noscript,
@@ -418,13 +433,38 @@
   background: var(--g-opaque);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
-  border-radius: var(--r-lg);
+  border-radius: 20px;
   box-shadow: var(--g-inset), var(--g-shadow);
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 .dl-pop__panel:focus { outline: none; }
 .dl-pop[open] .dl-pop__panel { opacity: 1; transition: opacity var(--dur) var(--ease-out); }
-.dl-pop__head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 6px; }
+/* Above the list, so once the rows have scrolled up under it (dl-panel.js) it draws an edge, and a
+   soft shade, on them. */
+.dl-pop__head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 20px 5px;
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.dl-pop__head::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 14px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / .35), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.dl-pop__panel.is-scrolled .dl-pop__head { border-bottom-color: var(--hair-strong); }
+.dl-pop__panel.is-scrolled .dl-pop__head::after { opacity: 1; }
 .dl-pop__titles { flex: 1; min-width: 0; }
 .dl-pop__title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25; color: var(--t1); }
 .dl-pop__sub { margin: 2px 0 0; font-size: 12px; color: var(--t3); }
@@ -596,7 +636,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   backdrop-filter: var(--g-filter);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
-  border-radius: var(--r-lg);
+  border-radius: 20px;
   box-shadow: var(--g-inset), var(--g-shadow);
 }
 .profile-menu[open] .profile-panel {
@@ -652,7 +692,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     align-items: flex-end;
     justify-content: center;
     transform: none;
-    padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
+    padding: 0;
     transition: background-color var(--dur-fast) var(--ease-out),
                 visibility 0s linear var(--dur-fast);
   }
@@ -663,12 +703,11 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   }
   .profile-panel {
     width: 100%;
-    max-width: 520px;
     max-height: calc(100vh - 24px);
     max-height: calc(100dvh - 24px);
-    padding: 8px 12px;
-    border-width: 1px;
-    border-radius: var(--r-lg);
+    padding: 8px 12px max(8px, env(safe-area-inset-bottom, 0px));
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
     transform: translateY(24px);
     transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
   }
@@ -717,21 +756,23 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
     align-items: flex-end;
     justify-content: center;
     transform: none;
-    padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
+    padding: 0;
     transition: background-color var(--dur-slow) var(--ease-exit), visibility 0s linear var(--dur-slow);
   }
   .dl-pop[open] { background-color: var(--g-dim); transition: background-color var(--dur) var(--ease-out); }
   /* The sheet slides from the foot and back, as the Profile and Storage sheets do; it does not fade. */
   .dl-pop__panel {
     width: 100%;
-    max-width: 520px;
     max-height: calc(100dvh - 24px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
     opacity: 1;
-    transform: translateY(calc(100% + 8px));
+    transform: translateY(100%);
     transition: transform var(--dur-slow) var(--ease-exit);
   }
   .dl-pop[open] .dl-pop__panel { transform: none; transition: transform var(--dur-slow) var(--ease-out); }
-  .dl-pop__head { padding: 16px 12px 6px 20px; }
+  .dl-pop__head { padding: 16px 12px 5px 20px; }
   .dl-pop__title { font-size: 20px; }
   .dl-pop__sub { font-size: 13px; }
   .dl-pop__close { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin: -6px 0 0; border-radius: 50%; font-size: 16px; color: var(--t2); }
@@ -882,25 +923,15 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
 /* Phones: the brand, then round islands to press. */
 @media (max-width: 699.98px) {
   .nav-glass { gap: 8px; }
-  /* Once the page moves, what scrolls passes close under the islands' words: the whole bar turns
-     solid, so no heading reads through between or behind them, even blurred; at the top it is
-     clear again. It is drawn by a layer of its own, as the bar itself holds what is fixed in it,
-     and takes the islands' blur, calmed with theirs. */
+  /* Here the whole bar turns solid, with the islands' blur calmed: the headings pass closer under
+     it than on a screen with room between the islands. */
   .nav-glass::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
     inset: 0;
     background: var(--g-opaque);
     -webkit-backdrop-filter: var(--isle-blur);
     backdrop-filter: var(--isle-blur);
     border-bottom: 1px solid var(--g-edge);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--dur) var(--ease-out);
   }
-  .nav-glass.is-scrolled::before { opacity: 1; }
-  .nav-glass.is-still::before { transition: none; }
   /* Its field does not grow here, so its fill alone moves. */
   .nav-glass.wbar .watch-search::before { transition: background-color var(--dur-slow) var(--ease-out); }
   .nav-glass .brand { font-size: 20px; }

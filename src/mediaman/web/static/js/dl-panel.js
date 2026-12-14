@@ -21,6 +21,7 @@
   };
 
   var list = null;
+  var edged = null; // the list that already tells its panel when it has scrolled
   var admin = false;
   var page = null; // the last /api/downloads answer
   var coming = null; // the last Coming up, or null while unread
@@ -373,6 +374,11 @@
     return admin ? all : all.filter(function (i) { return i.mine === true; });
   }
 
+  /* The panel draws an edge under its header while the rows have scrolled up under it. */
+  function edge() {
+    if (list) list.parentNode.classList.toggle('is-scrolled', list.scrollTop > 0);
+  }
+
   function draw() {
     if (!list) return;
     var answer = page || fromStrip(false);
@@ -425,6 +431,7 @@
       // panel: on its row's link, Safari would draw the whole row as focused.
       (act || (focusAct ? null : link) || list.closest('.dl-pop__panel') || list).focus({ preventScroll: true });
     }
+    edge();
   }
 
   function ask() {
@@ -449,6 +456,10 @@
 
   function open(node, isAdmin) {
     list = node;
+    if (edged !== node) {
+      edged = node;
+      node.addEventListener('scroll', edge, { passive: true });
+    }
     admin = !!isAdmin;
     opening += 1;
     drawn = '';
@@ -466,6 +477,7 @@
   function close() {
     opening += 1;
     window.clearTimeout(timer);
+    if (list) list.parentNode.classList.remove('is-scrolled');
     list = null;
     armed = '';
     // A reopened panel starts from what the strip knows, not from the last opening's answers.

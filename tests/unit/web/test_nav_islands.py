@@ -100,7 +100,11 @@ def test_another_page_does_not_mark_watch_as_current() -> None:
 def test_the_bar_draws_no_row_of_its_own_and_lets_a_press_between_its_islands_through() -> None:
     css = _css(NAV)
 
-    assert not _of(".nav-glass::before", _outside(css))
+    # Its one layer (the fade under what has scrolled) is clear at rest, takes no press and blurs nothing.
+    layer = _of(".nav-glass::before", _outside(css))
+    assert "opacity: 0" in layer and "pointer-events: none" in layer
+    assert "backdrop-filter" not in layer
+    assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", _outside(css))
     own = _of(".nav-glass", _outside(css))
     assert "background" not in own
     assert "pointer-events: none" in own
@@ -108,14 +112,16 @@ def test_the_bar_draws_no_row_of_its_own_and_lets_a_press_between_its_islands_th
 
 
 def test_on_a_phone_the_whole_bar_turns_solid_once_scrolled_and_is_clear_at_the_top() -> None:
-    phone = _inside(_css(NAV), PHONE)
+    css = _css(NAV)
+    phone = _inside(css, PHONE)
     layer = _of(".nav-glass::before", phone)
     # The islands' blur, so it is calmed with theirs under a sheet over the whole screen.
     assert "backdrop-filter: var(--isle-blur)" in layer
     # Clear at the top, never in the way of a press, and fading in rather than snapping.
-    assert "opacity: 0" in layer and "pointer-events: none" in layer
-    assert "transition: opacity var(--dur) var(--ease-out)" in layer
-    assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", phone)
+    base = _of(".nav-glass::before", _outside(css))
+    assert "opacity: 0" in base and "pointer-events: none" in base
+    assert "transition: opacity var(--dur) var(--ease-out)" in base
+    assert "opacity: 1" in _of(".nav-glass.is-scrolled::before", _outside(css))
     assert "-webkit-backdrop-filter: var(--isle-blur)" in layer
     # Wholly opaque, so no heading passing under it reads through at all.
     assert "background: var(--g-opaque)" in layer
@@ -271,7 +277,7 @@ def test_the_downloads_panel_is_solid_and_on_a_phone_a_sheet_that_slides_from_th
     assert "background" not in sheet
     # It slides, as the Profile and Storage sheets do: it does not fade.
     assert sheet["opacity"] == "1"
-    assert sheet["transform"] == "translateY(calc(100% + 8px))"
+    assert sheet["transform"] == "translateY(100%)"
     assert style(".dl-pop[open] .dl-pop__panel", "_nav.css", PHONE)["transform"] == "none"
     assert style(".dl-pop[open]", "_nav.css", PHONE)["background-color"] == "var(--g-dim)"
 
@@ -292,7 +298,7 @@ def test_on_a_phone_the_bar_takes_no_blur_under_its_own_sheets_once_their_dim_is
 def test_a_page_put_back_scrolled_takes_the_bar_s_glass_with_no_fade() -> None:
     css = _css(NAV)
     # Until the person moves the page (nav.js), neither the bar's glass nor the brand's shadow fades.
-    assert "transition: none" in _of(".nav-glass.is-still::before", _inside(css, PHONE))
+    assert "transition: none" in _of(".nav-glass.is-still::before", _outside(css))
     assert "transition: none" in _of(".nav-glass.is-still .brand::before", _outside(css))
 
 

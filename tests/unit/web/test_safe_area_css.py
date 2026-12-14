@@ -20,7 +20,9 @@ def _last(prop: str, decls: str) -> str:
 
 
 def _px(value: str, insets: dict[str, int], **vars_: float) -> float:
-    """What a length comes to in pixels with *insets*, the custom properties given as *vars_*."""
+    """What a length comes to in pixels with *insets*, the custom properties given as *vars_*;
+    the page's side padding, --pad, at its narrowest unless given."""
+    vars_.setdefault("pad", max(20, insets["left"], insets["right"]))
     value = re.sub(r"env\(safe-area-inset-(\w+)(?:,[^()]*)?\)", lambda m: str(insets[m[1]]), value)
     value = re.sub(
         r"var\(--([\w-]+)(?:,\s*([^()]*))?\)",

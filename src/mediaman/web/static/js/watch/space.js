@@ -45,6 +45,7 @@
   var INK_W = 100; // the width the tab's pill is scaled from
   var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
   var IDLE_MS = 15000; // and otherwise, while the panel is open
+  var DONE_MS = 150; // keeps and deletes that end within this of each other ask for the figures once
   var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
   var PLAY_MS = 1300; // from Ready to Play
   var LEAVE_MS = 1400; // from Play to the row leaving the Evicted list
@@ -90,10 +91,12 @@
   var plural = core.plural;
   var GIB = 1024 * 1024 * 1024;
 
-  /* "1.17 TB", "445 GB", "20.5 GB": the meter's template writes sizes the same way. */
+  /* "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB": three figures at most, as the meter's
+     template writes them. */
   function size(n) {
     var gb = (n || 0) / GIB;
-    if (gb >= 1000) return (gb / 1024).toFixed(2).replace(/\.?0+$/, '') + ' TB';
+    var tb = gb / 1024;
+    if (gb >= 1000) return (tb >= 100 ? String(Math.round(tb)) : tb.toFixed(tb >= 10 ? 1 : 2).replace(/\.?0+$/, '')) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
     return (Math.round(gb * 10) / 10) + ' GB';
   }
@@ -403,7 +406,9 @@
     LISTED.forEach(function (k) {
       if (only && k !== only) return;
       var kind = stats.storage.kinds[k];
-      if (!kind || !kind.titles) { delete heavy[k]; return; }
+      if (!kind) { delete heavy[k]; return; }
+      // A kind with no titles has nothing to ask for: its list is empty, never on its way.
+      if (!kind.titles) { heavy[k] = { state: 'ok', items: [], titles: 0 }; return; }
       if (!heavy[k] || heavy[k].state !== 'ok') heavy[k] = { state: 'loading' };
       MM.api.get('/api/dashboard/heaviest?kind=' + k + '&limit=' + HEAVIEST).then(whenLanded).then(function (data) {
         if (gen !== heavyGen) return;
@@ -473,6 +478,19 @@
     if (idle()) return 'idle';
     var h = held(kind);
     return h === 'limit' ? 'limit' : h ? 'stopped' : 'room';
+  }
+
+  /* A kind that lies only on disks that cannot be read: the total leaves it out. */
+  function unread(k) {
+    var kind = stats.storage.kinds[k];
+    var on = (kind && kind.disks || []).map(diskOf).filter(Boolean);
+    return on.length > 0 && on.every(function (d) { return !d.readable; });
+  }
+
+  /* What is reclaimable is not known when the libraries have folders but no disk could be read. */
+  function blind() {
+    var s = stats.storage;
+    return s.configured && !s.disks.some(function (d) { return d.readable; });
   }
 
   function held(kind) {
@@ -1462,7 +1480,7 @@
     }
     var s = stats.storage;
     var shape = JSON.stringify([stats.show_storage, s.readable, s.configured, ORDER.map(function (k) { return !!s.kinds[k]; }),
-      s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
+      s.readable ? barKinds() : [], s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
     if (shape !== storageShape) {
       storageShape = shape;
       redraw(pane, drawStorage);
@@ -1534,8 +1552,10 @@
     var bar = Z.bar = el('div', 'space-bar');
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Disk space by kind');
-    var shown = ORDER.filter(function (k) { return s.kinds[k] && s.kinds[k].size_bytes > 0; });
-    shown.concat(['free']).forEach(function (k, i, list) {
+    var track = el('div', 'space-bar__track');
+    bar.append(track);
+    bar.addEventListener('click', pressBar, true);
+    barKinds().concat(['free']).forEach(function (k, i, list) {
       var cls = 'space-seg space-seg--' + k + ' space-c--' + (k === 'movie' ? 'movies' : k) + (i === 0 ? ' space-seg--first' : '') + (i === list.length - 1 ? ' space-seg--last' : '');
       var b;
       if (k === 'free') {
@@ -1554,9 +1574,39 @@
       }
       b.setAttribute('data-k', k);
       Z.segs.push(b);
-      bar.append(b);
+      track.append(b);
     });
     body.append(bar);
+  }
+
+  /* The kinds the bar draws: those with a size on a disk that can be read, the disks the total is of. */
+  function barKinds() {
+    var s = stats.storage;
+    return ORDER.filter(function (k) {
+      var kind = s.kinds[k];
+      if (!kind || !(kind.size_bytes > 0)) return false;
+      var on = (kind.disks || []).map(diskOf).filter(Boolean);
+      return !on.length || on.some(function (d) { return d.readable; });
+    });
+  }
+
+  /* A press by a pointer goes to the part under it, a part thinner than a finger taking the 44px
+     round its middle: so a press above or below the track, or on the edge of a thin part's
+     neighbour, still opens it. A key's press is the focused part's own. */
+  function pressBar(e) {
+    if (!e.detail) return;
+    var to = null;
+    var best = Infinity;
+    Z.segs.forEach(function (b) {
+      if (b.tagName !== 'BUTTON') return;
+      var r = b.getBoundingClientRect();
+      var reach = Math.max(r.width + 3, 44) / 2;
+      if (Math.abs(e.clientX - (r.left + r.width / 2)) <= reach && r.width < best) { to = b; best = r.width; }
+    });
+    var from = e.target.closest ? e.target.closest('.space-seg') : null;
+    if (to === from) return;
+    e.stopPropagation();
+    if (to) to.click();
   }
 
   function drawStats() {
@@ -1591,11 +1641,20 @@
     if (idle()) return 'Only what is free now: in a trial run, nothing is really evicted.';
     if (!s.configured) return 'All of it is free space: give each library a folder in Settings and mediaman can tell what is reclaimable.';
     var short = s.short_of_keep_free_bytes || 0;
+    var room = s.reclaimable_bytes;
+    var above = s.above_keep_free_bytes;
+    var keeps = s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes));
+    // A part that is nothing is said in words, never as "0 GB".
+    if (blind()) return 'Free space is known, but what is reclaimable is not: no disk could be read.';
     var head = short
-      ? (s.above_keep_free_bytes ? nb(size(s.above_keep_free_bytes)) + ' free above what each disk keeps free, plus ' : '') +
-        nb(size(s.reclaimable_bytes)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' +
-        (s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes))) + ' free'
-      : nb(size(s.above_keep_free_bytes)) + ' free above what each disk keeps free, plus ' + nb(size(s.reclaimable_bytes)) + ' reclaimable';
+      ? room
+        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') +
+          nb(size(room)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' + keeps + ' free'
+        : nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable'
+      : above && room ? nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(room)) + ' reclaimable'
+      : room ? nb(size(room)) + ' reclaimable; nothing is free above what each disk keeps free'
+      : above ? nb(size(above)) + ' free above what each disk keeps free; nothing is reclaimable'
+      : 'Nothing is free above what each disk keeps free, and nothing is reclaimable';
     var h = heldDisks();
     if (!h.length) return head + '.';
     var others = s.disks.length - h.length;
@@ -1608,12 +1667,14 @@
   function subOf(k) {
     var kind = stats.storage.kinds[k];
     if (k === 'other') return 'Not part of any title';
-    return plural(kind.titles || 0, KINDS[k].unit) + ' · ' + (kind.kept || 0) + ' kept';
+    if (!kind.titles) return 'No ' + KINDS[k].unit + 's yet';
+    return plural(kind.titles, KINDS[k].unit) + (kind.kept ? ' · ' + kind.kept + ' kept' : '');
   }
 
   function roomWords(k) {
     var key = roomKey(k);
     var kind = stats.storage.kinds[k];
+    if (unread(k)) return 'not in the total';
     if (key === 'none') return 'none reclaimable';
     if (key === 'stopped') return 'eviction stopped';
     if (key === 'limit') return 'held for today';
@@ -1621,11 +1682,13 @@
   }
 
   function keepsFree() {
-    var keeps = stats.storage.disks.map(function (d) { return d.keep_free_bytes; });
+    var disks = stats.storage.disks;
+    // A disk that cannot be read says nothing of what it keeps free.
+    var keeps = disks.filter(function (d) { return d.readable; }).map(function (d) { return d.keep_free_bytes; });
     if (idle()) return 'Nothing is held back now';
     if (!keeps.length) return 'Ready to use';
     var same = keeps.every(function (b) { return b === keeps[0]; });
-    return same ? (keeps.length > 1 ? 'Each disk keeps ' : 'The disk keeps ') + size(keeps[0]) + ' free' : 'Each disk keeps some free';
+    return same ? (disks.length > 1 ? 'Each disk keeps ' : 'The disk keeps ') + size(keeps[0]) + ' free' : 'Each disk keeps some free';
   }
 
   function allLayer() {
@@ -1649,8 +1712,8 @@
       var r = el('small', '', roomWords(k));
       add(sz, v, r);
       add(b, el('span', 'space-dot'), words, pics, sz, MM.dom.icon('i-chevron-right'));
-      b.addEventListener('click', function () { openKind(k); });
-      Z.cat[k] = { sub: sub, v: v, room: r };
+      b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') openKind(k); });
+      Z.cat[k] = { box: b, sub: sub, v: v, room: r };
       if (LISTED.indexOf(k) >= 0) peek(pics, k);
       box.append(b);
     });
@@ -1756,23 +1819,23 @@
   function heavyRow(k, item, max) {
     var a = item.ref ? titleLink(el('a', 'space-heavy__row'), item.ref, item.title) : el('div', 'space-heavy__row');
     a.classList.add(KINDS[k].cls);
-    var words = el('span', 'space-heavy__text');
     var sub = el('small');
     var tag = TAGS[item.tag] || TAGS.reclaimable;
     var stopped = item.tag === 'reclaimable' && (item.held || roomKey(k) === 'stopped' || roomKey(k) === 'limit');
-    add(sub, el('span', 'space-tag ' + tag[1], stopped ? 'Reclaimable, stopped' : tag[0]), text(' · '));
+    sub.append(el('span', 'space-tag ' + tag[1], stopped ? 'Reclaimable, stopped' : tag[0]));
     var bits = [];
     if (item.seasons) bits.push(plural(item.seasons, 'season'));
     if (item.tag === 'arrived_today') bits.push('Stays at least a day');
     else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
     else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
-    sub.append(bits.join(' · '));
+    // Each part whole, its dot kept at the end of a line, so a line too long breaks between parts.
+    bits.forEach(function (b) { add(sub, text('\u00a0· '), el('span', '', b)); });
     var line = el('span', 'space-line');
     var fill = el('span', 'space-line__fill' + (item.tag === 'reclaimable' && !stopped ? ' space-hatch' : ''));
     fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
     line.append(fill);
-    add(words, el('b', '', item.title), sub, line);
-    return add(a, poster(item.poster_url, item), words, el('span', 'space-heavy__size', size(item.size_bytes)));
+    // The size stands beside the title only, so the line under it and the bar run on under the size.
+    return add(a, poster(item.poster_url, item), el('b', '', item.title), el('span', 'space-heavy__size', size(item.size_bytes)), sub, line);
   }
 
   function keyOf(item) { return String(item.media_item_id); }
@@ -1804,6 +1867,7 @@
 
   function noneWords(k) {
     var unit = KINDS[k].unit + 's';
+    if (!cutting(k)) return 'No ' + unit + ' in the library yet.';
     return pinned === 'room' ? 'No ' + unit + ' are reclaimable now.' : 'Every one of these ' + unit + ' is reclaimable.';
   }
 
@@ -1899,6 +1963,45 @@
     document.dispatchEvent(new CustomEvent('mm:watch-admin', { detail: { phase: phase, action: 'delete', id: String(id) }, bubbles: true }));
   }
 
+  var DELETE_PASSWORD = {
+    title: 'Confirm it’s you',
+    descText: 'Enter your mediaman password to go on deleting.',
+    confirmLabel: 'Confirm & delete',
+    confirmVariant: 'danger'
+  };
+
+  /* The password prompt or the second yes was turned down: nothing was deleted, and nothing is wrong. */
+  function backedOut(err) {
+    return !!err && (err.error === 'reauth_cancelled' || err.error === 'delete_declined');
+  }
+
+  /* One request deletes the title: the first of its seasons by the address, the rest in the body, so
+     a show counts once against the day's limits. A few deletes in a day ask for the password again,
+     and a title that plays now is deleted only after a second yes. */
+  function postDelete(ids) {
+    var url = '/api/media/' + encodeURIComponent(ids[0]) + '/delete';
+    var more = ids.slice(1).map(String);
+    function send(playing) {
+      var body = {};
+      if (more.length) body.seasons = more;
+      if (playing) body.even_if_playing = true;
+      var go = function () { return MM.api.post(url, more.length || playing ? body : undefined); };
+      return MM.reauth ? MM.reauth.run(go, DELETE_PASSWORD) : go();
+    }
+    return send(false).catch(function (err) {
+      if (!err || err.error !== 'playing') throw err;
+      return window.UIFeedback.confirm({
+        title: err.data && err.data.plex_unreadable ? 'Couldn’t check Plex' : 'Playing now',
+        body: MM.api.messageOf(err, 'It is playing now. Delete it anyway?'),
+        confirmLabel: 'Delete anyway',
+        confirmVariant: 'danger'
+      }).then(function (ok) {
+        if (!ok) throw new MM.api.APIError('delete_declined', 'Declined', 0);
+        return send(true);
+      });
+    });
+  }
+
   /* An admin deletes a title from the list, after a yes: a show goes with all its seasons. Its row
      waits dimmed while it goes, then closes up; the figures follow. */
   function askDelete(k, item, slot) {
@@ -1916,21 +2019,9 @@
       var list = slot.parentNode;
       var to = slot.nextElementSibling || slot.previousElementSibling;
       var ids = item.media_ids.slice();
-      var done = [];
-      function next() {
-        if (!ids.length) return Promise.resolve();
-        var id = ids.shift();
-        adminSays('busy', id);
-        return MM.api.post('/api/media/' + encodeURIComponent(id) + '/delete').then(function () {
-          done.push(id);
-          adminSays('done', id);
-          return next();
-        }, function (err) {
-          adminSays('failed', id);
-          throw err;
-        });
-      }
-      next().then(function () {
+      ids.forEach(function (id) { adminSays('busy', id); });
+      postDelete(ids).then(function () {
+        ids.forEach(function (id) { adminSays('done', id); });
         forget(k, keyOf(item));
         var lost = slot.contains(document.activeElement) || document.activeElement === document.body;
         if (slot.isConnected && !slot.__going) slotLeaves(slot);
@@ -1941,10 +2032,21 @@
         if (layer && drill === k) patchHeavy(layer, k);
         core.toast('Deleted ' + item.title + '.', { variant: 'success' });
       }, function (err) {
+        // The seasons the server deleted before it stopped are not to be asked again.
+        var gone = (err && err.data && err.data.deleted) || [];
+        ids.forEach(function (id) { adminSays(gone.indexOf(String(id)) >= 0 ? 'done' : 'failed', id); });
         slot.classList.remove('is-deleting');
         slot.removeAttribute('aria-busy');
-        if (done.length) forget(k, keyOf(item));
-        core.toast('Couldn’t delete ' + item.title + '. ' + MM.api.messageOf(err, 'Try again.'), { variant: 'error' });
+        if (gone.length) forget(k, keyOf(item));
+        if (backedOut(err)) {
+          if (del && del.isConnected) del.focus({ preventScroll: true });
+          return;
+        }
+        var why = MM.api.messageOf(err, 'Try again.');
+        var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
+        core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
+          : part ? 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why
+          : 'Couldn’t delete ' + item.title + '. ' + why, { variant: 'error' });
         refreshQuietly();
       });
     });
@@ -2019,17 +2121,32 @@
     next.classList.add('is-off');
     Z.stage.append(next);
     void next.offsetWidth;
-    next.style.transitionDelay = '140ms';
+    // In as soon as the old one's 100ms fade has ended: never over it, never a beat of nothing between.
+    next.style.transitionDelay = '100ms';
     next.classList.remove('is-off');
-    setTimeout(function () { next.style.transitionDelay = ''; }, 500);
     old.forEach(function (o) {
       o.style.setProperty('--dx', -dx);
       o.style.transitionDuration = '100ms';
       o.style.transitionDelay = '0ms';
       o.classList.add('is-off');
       o.inert = true;
-      setTimeout(function () { o.remove(); }, 200);
     });
+    // Both fades start in this one style pass, and each layer's next step waits on its own fade, not
+    // on a clock: a slow frame can then never take the old layer away before the new one comes.
+    faded(next, function () { next.style.transitionDelay = ''; });
+    old.forEach(function (o) { faded(o, function () { o.remove(); }); });
+  }
+
+  /* *fn* once no transition of *node* is still to run; at once if none is. Looked for, not awaited:
+     a transition seeked past its end while held can go without a finish or cancel event. */
+  function faded(node, fn) {
+    void getComputedStyle(node).opacity;
+    (function look() {
+      var live = node.getAnimations && node.getAnimations().some(function (a) {
+        return a.transitionProperty && a.playState !== 'finished';
+      });
+      if (live) setTimeout(look, 50); else fn();
+    })();
   }
 
   /* From one kind's titles to another's, in the layer that is there: the back arrow and its words
@@ -2095,7 +2212,8 @@
     lightPart('');
     if (k && LISTED.indexOf(k) >= 0 && !quiet) loadParts(k);
     stay();
-    Z.bar.classList.toggle('has-active', !!k);
+    // A kind the bar does not draw (none of it on a disk that can be read) dims none of the rest.
+    Z.bar.classList.toggle('has-active', Z.segs.some(function (b) { return b.getAttribute('data-k') === k; }));
     Z.segs.forEach(function (b) {
       var on = b.getAttribute('data-k') === k;
       b.classList.toggle('is-active', on);
@@ -2104,6 +2222,7 @@
     var figIn = k ? Z.figKind : Z.figAll;
     var figOut = k ? Z.figAll : Z.figKind;
     var gone = figOut;
+    var tall = Z.fig.offsetHeight;
     if (k && was && !quiet) {
       // From one kind straight to another: what it said rolls away as the new words roll in.
       gone = Z.figKind.cloneNode(true);
@@ -2117,7 +2236,11 @@
       figOut.classList.remove('is-on');
       figIn.classList.add('is-on');
     }
-    if (!quiet) rollFigure(gone, figIn, gone !== figOut);
+    if (!quiet) {
+      rollFigure(gone, figIn, gone !== figOut);
+      // The clip takes the height of the figure that comes, with it, so what is below glides there.
+      if (Z.fig.offsetHeight !== tall) anim(Z.fig, [{ height: tall + 'px' }, { height: Z.fig.offsetHeight + 'px' }], dur());
+    }
     figOut.setAttribute('aria-hidden', 'true');
     figIn.setAttribute('aria-hidden', 'false');
     if (!quiet) {
@@ -2143,7 +2266,8 @@
       if (was.temp && was.gone !== gone) was.gone.remove();
       Z.roll = null;
     }
-    var h = gone.offsetHeight;
+    // The one going no longer sizes the clip: its own height is that of its words.
+    var h = gone.scrollHeight;
     var opts = { duration: dur(), easing: core.token('--ease-out', 'ease-out') };
     // A copy that is going stays where it ended until it is taken away, so it is never seen back in place.
     var a = anim(gone, [{ transform: 'translateY(' + y + 'px)', opacity: 1 }, { transform: 'translateY(' + -h + 'px)', opacity: 1 }], opts.duration, temp ? Object.assign({ fill: 'forwards' }, opts) : opts);
@@ -2247,20 +2371,31 @@
     countTo(Z.avail, s.available_bytes);
     Z.of.textContent = 'available of ' + size(s.total_bytes);
     say(Z.figLine, figLine());
+    Z.fig.classList.toggle('is-fixed', stats.mode === 'off' || idle() || !s.configured);
     if (k && Z.figKind.classList.contains('is-on')) kindFigure(k);
-    var none = k === 'other' || (!!kind && !kind.reclaimable_bytes);
+    // A kind on a disk where eviction is stopped or held: what of it is reclaimable is not known now.
+    var stopped = !!k && (roomKey(k) === 'stopped' || roomKey(k) === 'limit');
+    var h = heldDisks();
+    // What held or stopped disks would free, less what lies on a disk that cannot be read: that is
+    // not in the total, so no part of the whole is said to be more than it.
+    var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes - s.disks.reduce(function (n, d) {
+      return n + (d.readable ? 0 : d.evictable_bytes || 0);
+    }, 0));
+    var unknown = !k && !idle() && blind();
+    var nothing = !k && !idle() && !unknown && !s.reclaimable_bytes && !(h.length && heldBytes);
+    var none = k === 'other' || (!!kind && !kind.reclaimable_bytes && !stopped);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
     var st = Z.stat;
-    setStat(st.stays, k ? kind.size_bytes - room : s.stays_bytes, swap);
-    put(st.stays.cap, k === 'other' ? 'never evicted' : 'won’t be evicted', swap);
-    st.room.box.classList.toggle('is-none', none);
-    st.room.box.classList.toggle('is-dim', !none && (idle() || (!k && heldDisks().length > 0)));
-    setStat(st.room, none ? null : room, swap);
-    var h = heldDisks();
-    var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes);
-    (swap ? roll : say)(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
+    var out = !!k && unread(k);
+    st.stays.box.classList.toggle('is-dim', out);
+    setStat(st.stays, out ? null : k ? kind.size_bytes - room : s.stays_bytes, swap);
+    put(st.stays.cap, out ? 'not in the total' : k === 'other' ? 'never evicted' : stopped ? 'for now' : 'won’t be evicted', swap);
+    st.room.box.classList.toggle('is-none', none || nothing);
+    st.room.box.classList.toggle('is-dim', !none && !nothing && (unknown || stopped || idle() || (!k && h.length > 0)));
+    setStat(st.room, none || stopped || nothing || unknown ? null : room, swap);
+    (swap ? roll : say)(st.room.cap, none ? 'none of it' : unknown ? 'not checked' : nothing ? 'nothing to reclaim' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
-      : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' more is held' : ' more is stopped')
+      : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
       : 'evicted if needed');
     st.free.box.classList.toggle('is-none', !!k);
     setStat(st.free, k ? null : s.free_bytes, swap);
@@ -2284,13 +2419,19 @@
         var c = Z.cat[key];
         if (!c.v.isConnected) return;
         countTo(c.v, s.kinds[key].size_bytes);
+        // A kind with no titles has nothing to open.
+        if (LISTED.indexOf(key) >= 0 && !s.kinds[key].titles) c.box.setAttribute('aria-disabled', 'true'); else c.box.removeAttribute('aria-disabled');
+        // Nothing of it, or none of it in the total: drawn quieter than a kind that fills a part.
+        c.box.classList.toggle('is-empty', !s.kinds[key].size_bytes);
+        c.box.classList.toggle('is-unread', unread(key));
         say(c.sub, subOf(key));
         say(c.room, roomWords(key));
       });
     }
     if (Z.freeV && Z.freeV.isConnected) {
       countTo(Z.freeV, s.free_bytes);
-      Z.freePct.textContent = (s.free_bytes / total * 100).toFixed(1) + '%';
+      var pct = s.free_bytes / total * 100;
+      Z.freePct.textContent = !s.free_bytes ? '0%' : pct < 0.1 ? 'under 0.1%' : pct.toFixed(1) + '%';
       say(Z.freeSub, keepsFree());
     }
     if (Z.disk) {
@@ -2353,7 +2494,7 @@
       redraw(pane, function () { pane.append(failure('Couldn’t load what is reclaimable.', tryAgain)); });
       return;
     }
-    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, !!d.items.length]; }), recl.not_reclaimable.length > 0, stats.mode]);
+    var shape = JSON.stringify([recl.disks.map(function (d) { return [d.key, !!d.items.length]; }), recl.not_reclaimable.length > 0, stats.mode, recl.summary.titles > 0]);
     if (shape !== reclShape) {
       reclShape = shape;
       redraw(pane, drawReclaimable, function () { return pane.querySelector('.space-list-head__title'); });
@@ -2369,6 +2510,7 @@
     var small = pane.querySelector('.space-list-head small');
     if (!small) return;
     var c = small.querySelector('.space-count');
+    if (!c) return;
     countTo(c, recl.summary.bytes);
     say(small.querySelector('[data-n]'), String(recl.summary.titles));
     small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first';
@@ -2384,11 +2526,15 @@
     var t = el('h2', 'space-list-head__title', 'Reclaimable');
     t.tabIndex = -1;
     var small = el('small');
-    var n = el('span', '', String(recl.summary.titles));
-    n.setAttribute('data-n', '');
-    var c = el('span', 'space-count', size(recl.summary.bytes));
-    c.__bytes = recl.summary.bytes;
-    add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
+    if (recl.summary.titles) {
+      var n = el('span', '', String(recl.summary.titles));
+      n.setAttribute('data-n', '');
+      var c = el('span', 'space-count', size(recl.summary.bytes));
+      c.__bytes = recl.summary.bytes;
+      add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
+    } else {
+      small.textContent = 'Nothing is reclaimable now';
+    }
     pane.append(add(head, add(words, t, small)));
     recl.disks.forEach(function (d) {
       var sub = el('h3', 'space-sub', d.path);
@@ -3089,11 +3235,17 @@
     if (spaceMenu) spaceMenu.close(false);
   }
 
-  /* A keep or a delete in the list or a title's details changes the figures. */
+  /* A keep or a delete in the list or a title's details changes the figures: those that end
+     together, as a show's seasons do, ask for them once. */
+  var doneTimer = 0;
   document.addEventListener('mm:watch-admin', function (e) {
-    if (e.detail && e.detail.phase === 'done') refreshQuietly();
+    if (!e.detail || e.detail.phase !== 'done') return;
+    clearTimeout(doneTimer);
+    doneTimer = setTimeout(refreshQuietly, DONE_MS);
   });
 
-  if (document.readyState === 'complete') refreshQuietly();
-  else window.addEventListener('load', refreshQuietly);
+  // A panel opened by the address before the page loaded has asked already.
+  function firstLoad() { if (!refreshSeq) refreshQuietly(); }
+  if (document.readyState === 'complete') firstLoad();
+  else window.addEventListener('load', firstLoad);
 })();
