@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.mail.choices import weekly_recipients
+from mediaman.services.mail.choices import user_choices, weekly_recipients
 from mediaman.web.auth.password_hash import get_user_email, set_user_email
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
@@ -208,18 +208,28 @@ class TestAnAddressOfSomeoneElse:
     def _set(self, client, email):
         return client.patch("/api/users/me/email", json={"email": email})
 
-    def test_another_users_and_a_subscribers_are_refused_alike(self, viewer, conn):
-        user = self._set(viewer, " Casey@Example.com")
-        reader = self._set(viewer, "READER@example.com")
+    def test_another_users_is_refused_without_naming_them(self, viewer, conn):
+        resp = self._set(viewer, " Casey@Example.com")
 
-        assert user.status_code == reader.status_code == 400
-        assert user.json() == reader.json()
-        assert "casey" not in user.text.lower()
+        assert resp.status_code == 400
+        assert "casey" not in resp.text.lower()
         assert get_user_email(conn, "admin") is None
 
-    def test_an_address_that_left_the_newsletter_is_free(self, viewer, conn):
+    def test_a_guest_subscribers_is_taken_over_and_its_weekly_email_stays_on(self, viewer, conn):
+        assert self._set(viewer, "READER@example.com").status_code == 200
+
+        assert get_user_email(conn, "admin") == "READER@example.com"
+        assert user_choices(conn, "admin")["weekly"] is True
+        # Folded in, the guest row does not come back once the user is gone.
+        conn.execute("DELETE FROM admin_users WHERE username = 'admin'")
+        assert "reader@example.com" not in {r.address.lower() for r in weekly_recipients(conn)}
+
+    def test_an_address_that_left_the_newsletter_is_free_with_the_weekly_email_off(
+        self, viewer, conn
+    ):
         assert self._set(viewer, "Left@example.com").status_code == 200
         assert get_user_email(conn, "admin") == "Left@example.com"
+        assert user_choices(conn, "admin")["weekly"] is False
 
     def test_an_admin_may_take_their_own_newsletter_address_but_no_other_users(self, viewer, conn):
         conn.execute("UPDATE admin_users SET role = 'admin' WHERE username = 'admin'")
