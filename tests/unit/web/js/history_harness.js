@@ -611,6 +611,7 @@ const scenarios = {
       disk('eviction_limit', 'for:Paper Lanterns', { line_title: '/media/tv', summary: 'Making room for Paper Lanterns waits until tomorrow, or until an admin allows more' }),
       disk('eviction_allowed', 'allowed:268435456000', { actor: 'ana', avatar: '/a/1', line_title: '250 GB more', summary: '' }),
       disk('eviction_resumed', 'check_again', { actor: 'ana', avatar: '/a/1', line_title: '/media/tv', summary: 'Eviction goes on there from the next pass' }),
+      disk('eviction_resumed', 'trusted', { line_title: '/media/tv', summary: 'Eviction goes on there from the next pass' }),
       item(8, { ...sys, action: 'deletions_called_off', media_item_id: '_upgrade', detail: '15', line_title: '15 scheduled deletions', summary: 'Titles are now evicted only when a disk needs the room' }),
       item(9, { action: 're_downloaded', action_label: 're-downloaded', line_title: 'Copper Lane', summary: 'It was evicted on 9 December' }),
     ];

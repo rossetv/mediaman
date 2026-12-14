@@ -601,6 +601,12 @@ def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
             False,
         ),
         (
+            "mediaman can evict from /media/tv again",
+            "Eviction goes on there from the next pass",
+            "keep",
+            False,
+        ),
+        (
             "mediaman called off 15 scheduled deletions",
             "Titles are now evicted only when a disk needs the room",
             "keep",

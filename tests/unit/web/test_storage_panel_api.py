@@ -19,7 +19,7 @@ from mediaman.core.deleted_media import record_deleted_media
 from mediaman.core.time import now_utc
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.eviction.disks import disk_name, library_disks
-from mediaman.services.eviction.line import GB
+from mediaman.services.eviction.line import GB, eviction_day
 from mediaman.web.routes.dashboard import _data, _lists
 from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import (
@@ -392,7 +392,7 @@ class TestNotices:
     ):
         conn.execute(
             "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?)",
-            (world.tv, datetime.now(UTC).date().isoformat(), 250 * GB),
+            (world.tv, eviction_day(datetime.now(UTC)), 250 * GB),
         )
         conn.commit()
 
