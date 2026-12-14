@@ -1578,8 +1578,10 @@
   /* ── Languages: what the film has, and a way to add one before it is played ── */
   function languagesLine(key, title, ofShow) {
     var line = el('p', 'ttl__credit lp-langs');
-    line.hidden = true;
-    if (!window.MM.tracks || !window.MM.languages) return line;
+    if (!window.MM.tracks || !window.MM.languages) {
+      line.hidden = true;
+      return line;
+    }
     var url = '/api/watch/tracks/' + encodeURIComponent(key);
     var words = el('span', 'lp-langs-words');
     var add = button('ttl__retry lp-langs-add', 'Add a language');
@@ -1599,37 +1601,26 @@
       var has = window.MM.languages.summary(data);
       var said = (has.audio || 'audio language not marked') + ' · ' + has.subtitles;
       // Its last word never wraps to a line of its own.
-      words.textContent = said.charAt(0).toUpperCase() + said.slice(1).replace(/ (\S+)$/, '\u00a0$1');
-      shown(false);
+      words.textContent = said.charAt(0).toUpperCase() + said.slice(1).replace(/ (\S+)$/, ' $1');
+      shown('read');
     }
-    /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
+    /* One that could not be read says so, quietly; one Plex has nothing to play of, too. */
     function failed(err) {
-      if (err && err.status === 404) {
-        var hadFocus = document.activeElement === again;
-        line.hidden = true;
-        line.classList.remove('is-reading');
-        c.langsSaid = null;
-        if (hadFocus) titleEl.focus({ preventScroll: true });
-        return;
-      }
-      words.textContent = 'Couldn’t load the languages.';
-      shown(true);
+      var gone = !!err && err.status === 404;
+      words.textContent = gone ? 'Not found in Plex.' : 'Couldn’t load the languages.';
+      shown(gone ? 'gone' : 'failed');
     }
-    function shown(isFailed) {
+    /* The line keeps its rows whatever comes (see .lp-langs), so nothing under it moves. */
+    function shown(state) {
       var hadFocus = document.activeElement === again;
-      var coming = line.hidden;
       line.classList.remove('is-reading');
-      line.classList.toggle('is-failed', isFailed);
-      add.hidden = isFailed;
-      again.hidden = !isFailed;
-      line.hidden = false;
-      // Come where something still glides through, it waits till that has passed.
-      if (coming && clearIn(line) > 0) {
-        core.fadeIn(line);
-        comeClear(line);
-      }
-      c.langsSaid = { words: words.textContent, failed: isFailed };
-      if (hadFocus && !isFailed) add.focus({ preventScroll: true });
+      line.removeAttribute('aria-busy');
+      line.classList.toggle('is-failed', state !== 'read');
+      add.hidden = state !== 'read';
+      again.hidden = state !== 'failed';
+      c.langsSaid = { words: words.textContent, state: state };
+      if (hadFocus && state === 'read') add.focus({ preventScroll: true });
+      else if (hadFocus && state === 'gone') titleEl.focus({ preventScroll: true });
     }
     var reading = false;
     function read() {
@@ -1663,21 +1654,18 @@
       show(c.langs.data);
       return line;
     }
-    // Drawn again, it says what it said until it is read anew, so nothing under it moves.
+    // Drawn again, it says what it said until it is read anew; else a bar stands in for the words.
     if (c.langsSaid) {
       words.textContent = c.langsSaid.words;
-      shown(c.langsSaid.failed);
+      shown(c.langsSaid.state);
+    } else {
+      words.appendChild(skel('skel--line lp-langs-skel'));
+      words.appendChild(el('span', 'sr-only', 'Loading'));
+      line.classList.add('is-reading');
+      line.setAttribute('aria-busy', 'true');
     }
     if (drawn) c.readLangs = read;
-    else {
-      // Opened at its own address: its room is kept while Plex is asked, so nothing under it moves when it comes.
-      if (line.hidden) {
-        words.appendChild(skel('skel--line lp-langs-skel'));
-        line.classList.add('is-reading');
-        line.hidden = false;
-      }
-      read();
-    }
+    else read();
     return line;
   }
 

@@ -147,10 +147,11 @@ def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() ->
     assert came["add"] and not came["again"]
     # The focus goes on to Add a language, not to the page.
     assert "lp-langs-add" in came["focus"]
-    # A title Plex has nothing to play of has no line at all.
-    assert out["gone"] == [{"shown": False, "words": "", "add": True, "again": False}]
-    # Nor once a Try again finds it gone.
-    assert not out["goneOnRetry"][-1]["shown"]
+    # A title Plex has nothing to play of keeps its line, saying so, with nothing to press.
+    gone = {"shown": True, "words": "Not found in Plex.", "add": False, "again": False}
+    assert out["gone"] == [gone]
+    # As does one a Try again finds gone.
+    assert {k: out["goneOnRetry"][-1][k] for k in gone} == gone
     # And the focus that was on its Try again lands on the title, not the page.
     assert out["goneOnRetry"][-1]["focus"] == "ttl__title"
 
