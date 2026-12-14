@@ -195,3 +195,52 @@ def test_the_other_encodings_etag_does_not_give_a_304():
     assert _bundle_answer("gzip", squeezed).status_code == 200
     assert _bundle_answer("gzip", zipped).status_code == 304
     assert _bundle_answer("br", squeezed).status_code == 304
+
+
+_PLAYER = "vendor/hls/hls-1.5.min.js"
+
+
+@pytest.mark.parametrize(
+    ("accept", "coding"), [("gzip, deflate, br", "br"), ("gzip", "gzip"), ("identity", None)]
+)
+def test_a_large_static_script_is_sent_in_the_coding_the_browser_takes(client, accept, coding):
+    r = client.get(f"/static/{_PLAYER}", headers={"Accept-Encoding": accept})
+    assert r.status_code == 200
+    assert r.headers.get("content-encoding") == coding
+    assert "Accept-Encoding" in r.headers["vary"]
+    assert r.headers["Cache-Control"] == "no-cache"
+    assert r.content == (_STATIC_DIR / _PLAYER).read_bytes()
+
+
+def test_each_coding_of_a_large_static_script_has_its_own_etag_and_revalidates(client):
+    tags = {
+        accept: client.get(f"/static/{_PLAYER}", headers={"Accept-Encoding": accept}).headers[
+            "etag"
+        ]
+        for accept in ("br", "gzip", "identity")
+    }
+    assert len(set(tags.values())) == 3
+    for accept, tag in tags.items():
+        again = client.get(
+            f"/static/{_PLAYER}", headers={"Accept-Encoding": accept, "If-None-Match": tag}
+        )
+        assert again.status_code == 304
+        assert again.headers["etag"] == tag
+    other = client.get(
+        f"/static/{_PLAYER}", headers={"Accept-Encoding": "gzip", "If-None-Match": tags["br"]}
+    )
+    assert other.status_code == 200
+
+
+def test_a_large_static_script_sends_its_compressed_length_on_head(client):
+    r = client.head(f"/static/{_PLAYER}", headers={"Accept-Encoding": "br"})
+    assert r.status_code == 200
+    assert r.headers["content-encoding"] == "br"
+    assert int(r.headers["content-length"]) < (_STATIC_DIR / _PLAYER).stat().st_size
+
+
+def test_a_range_of_a_large_static_script_is_sent_as_it_is(client):
+    r = client.get(f"/static/{_PLAYER}", headers={"Accept-Encoding": "br", "Range": "bytes=0-99"})
+    assert r.status_code == 206
+    assert "content-encoding" not in r.headers
+    assert r.content == (_STATIC_DIR / _PLAYER).read_bytes()[:100]
