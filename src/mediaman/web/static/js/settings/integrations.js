@@ -4,7 +4,7 @@
  * Responsibilities:
  *   - Each service's answer: its row's dot (and the overview's tile), and why a check failed
  *   - A Save beside the Test of an open card that holds edits
- *   - Manual test buttons (<button data-test-service="…">), which test the saved settings
+ *   - Manual test buttons (<button data-test-service="…">), which test what their card holds
  *   - Auto-test configured services on page load, and those a save has changed
  *   - Plex library sync button (#btn-sync-library), with the server's reason on failure
  *   - Refresh of the shared picks (#btn-refresh-picks), with how long until the next
@@ -15,13 +15,14 @@
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
  *   MM.dom  (core/dom.js)
+ *   MM.reauth.run (core/reauth.js)
  *   MM.settings.savebar.isEdited (settings/savebar.js)
  *   MM.settings.overview.paintService (settings/overview.js)
  *   window.UIFeedback (toasts)
  *
  * Exposes:
  *   MM.settings.integrations.init()
- *   MM.settings.integrations.setConnStatus(service, tone, label)
+ *   MM.settings.integrations.setConnStatus(service, tone, label, typed)
  *   MM.settings.integrations.paintListCount()
  *   MM.settings.integrations.paintTests()   — called by savebar.js
  *   MM.settings.integrations.recheck(keys, values) — called by savebar.js: the settings just stored
@@ -48,12 +49,11 @@
     ses: MAIL_FIELDS.ses,
     smtp: MAIL_FIELDS.smtp.concat(['smtp_port', 'smtp_security', 'smtp_username', 'smtp_password']),
   };
-  var MAIL_NAMES = { mailgun: 'Mailgun', ses: 'Amazon SES', smtp: 'SMTP' };
   var MAIL_KEYS = ['mail_provider'].concat(MAIL_OWN.mailgun, MAIL_OWN.ses, MAIL_OWN.smtp);
 
   /* The provider whose fields the card shows now; null before the page is first drawn. */
   var shownMail = null;
-  /* Whether that is not the provider saved: the Email test then reads the saved one's settings. */
+  /* Whether that is not the provider saved. */
   var otherMail = false;
   /* Extra room under the list that keeps it from scrolling back, and what it was before. */
   var held = null;
@@ -225,6 +225,23 @@
      rate-limit burst cap when all 8 checks fire simultaneously on page load. */
   function needs(check, valueOf) {
     return typeof check.fields === 'function' ? check.fields(valueOf) : check.fields;
+  }
+
+  /* What a check of `service` reads, as its card holds it now; the shown mail provider's alone. */
+  function typedValues(service) {
+    var check = AUTO_CHECKS.filter(function (c) { return c.service === service; })[0];
+    if (!check) return {};
+    var keys = service === 'email'
+      ? MM.settings.integrations.mailOwn(fieldValue)
+      : needs(check, fieldValue).concat(check.also || []);
+    var out = {};
+    keys.forEach(function (id) {
+      if (!document.getElementById(id)) return;
+      var value = fieldValue(id);
+      // Spaces alone are no value; the server keeps a saved secret for an empty one.
+      out[id] = value.trim() ? value : '';
+    });
+    return out;
   }
 
   function autoTest(checks, valueOf) {
@@ -462,7 +479,7 @@
 
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
        and an optional service left unset shows nothing. */
-    setConnStatus: function (service, tone, label) {
+    setConnStatus: function (service, tone, label, typed) {
       var word = SHORT[tone] || label;
       var optional = AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
@@ -486,7 +503,7 @@
       if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word, optional);
       MM.settings.integrations.paintListCount();
       // OpenAI took the saved key, which the server has forgotten refusing.
-      if (service === 'openai' && tone === 'ok' && aiRefused) {
+      if (service === 'openai' && tone === 'ok' && aiRefused && !typed) {
         aiRefused = false;
         drawAiNeed();
       }
@@ -513,7 +530,7 @@
       item.setAttribute('aria-label', 'Integrations, ' + failureWords(f));
     },
 
-    /* A test reads the saved settings, so its button says so while its card holds other values. */
+    /* Whether the card of a Test holds values not saved: its test sends them, and a Save stands beside it. */
     hasEdits: function (btn) {
       var card = btn.closest('.intg-card');
       return !!(card && MM.settings.savebar) &&
@@ -524,13 +541,9 @@
       document.querySelectorAll('[data-test-service]').forEach(function (btn) {
         if (btn.disabled) return;
         var edited = MM.settings.integrations.hasEdits(btn);
-        // The check reads the saved provider, not the one shown: it is not offered for the shown one before it is saved.
-        var unsaved = btn.getAttribute('data-test-service') === 'email' && otherMail;
-        var label = unsaved ? 'Save to test ' + MAIL_NAMES[shownMail] : edited ? 'Test saved' : 'Test';
-        if (unsaved) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
         // Leaving a field for this button repaints it mid-press, and Safari drops the click if the text is replaced.
-        if (btn.textContent !== label) btn.textContent = label;
-        btn.setAttribute('aria-label', unsaved ? label : edited ? 'Test saved ' + serviceName(btn) + ' settings' : 'Test ' + serviceName(btn));
+        if (btn.textContent !== 'Test') btn.textContent = 'Test';
+        btn.setAttribute('aria-label', 'Test ' + serviceName(btn));
         if (btn.closest('.intg-acts')) drawSave(btn, edited);
       });
     },
@@ -657,29 +670,51 @@
         return name + ': ' + label;
       }
 
+      // Back as it was before a test whose password was not given: the saved settings' answer.
+      function untested(service, btn) {
+        btn.disabled = false;
+        self.paintTests();
+        var sb = MM.settings.savebar;
+        var savedOf = sb && sb.savedValue ? function (id) { return sb.savedValue(id); } : fieldValue;
+        autoTest(AUTO_CHECKS.filter(function (c) { return c.service === service; }), savedOf);
+      }
+
       function testService(service, btn) {
         var run = begin(service);
+        // Values the card holds and the server has not are tested in place of the saved ones.
+        var typed = !!btn && self.hasEdits(btn);
+        var card = btn && btn.closest('.intg-card');
         self.setConnStatus(service, 'untested', 'Testing…');
         if (btn) self.announce(service, '');
         if (btn) {
-          if (self.hasEdits(btn)) window.UIFeedback.toast('Testing ' + serviceName(btn) + ' as last saved. Save to test your changes.');
           // While it works the button is named by what it shows; the result is read out by the card.
           btn.disabled = true; btn.textContent = 'Testing…'; btn.removeAttribute('aria-label');
         }
-        MM.api.post('/api/settings/test/' + encodeURIComponent(service))
+        var url = '/api/settings/test/' + encodeURIComponent(service);
+        // A saved secret sent to an address typed in its place needs the password, as saving it would.
+        (typed ? MM.reauth.run(function () { return MM.api.post(url, typedValues(service)); }, {
+          title: 'Confirm it’s you',
+          descText: 'This test sends what is saved for ' + serviceName(btn) + ' to the address you typed.',
+          confirmLabel: 'Test',
+        }) : MM.api.post(url))
           .then(function (res) {
             if (!isNewest(service, run)) return;
-            self.setConnStatus(service, 'ok', 'Connected');
+            self.setConnStatus(service, 'ok', 'Connected', typed);
             if (btn) { btn.textContent = 'OK ✓'; self.announce(service, serviceName(btn) + ': Connected'); }
             // A pass that proves less than it seems says what is still unchecked.
             if (btn && res && res.message) window.UIFeedback.toast(res.message, { duration: 8000 });
           })
           .catch(function (err) {
             if (!isNewest(service, run)) return;
+            if (err && err.error === 'reauth_cancelled') { untested(service, btn); btn = null; return; }
             // MM.api rejects on ok:false too, so a failed test lands here.
             var label = setFailedStatus(service, err);
             // A throttled test did not fail; the button says to try again later.
             if (btn) { btn.textContent = (err && err.status === 429) ? 'Try later' : 'Failed'; self.announce(service, said(btn, label)); }
+            // Over another mail provider's fields the card's own line is hidden: its answer is told here.
+            if (btn && card && card.classList.contains('is-other-provider') && err && err.status !== 429) {
+              window.UIFeedback.toast(said(btn, label), { duration: 8000 });
+            }
           })
           .then(function () {
             // .then used as finally (broad browser compat).
@@ -695,10 +730,6 @@
 
       document.querySelectorAll('[data-test-service]').forEach(function (btn) {
         btn.addEventListener('click', function () {
-          if (btn.getAttribute('aria-disabled') === 'true') {
-            window.UIFeedback.toast('Test checks saved settings. Save ' + MAIL_NAMES[shownMail] + ' first, then test it.');
-            return;
-          }
           testService(btn.getAttribute('data-test-service'), btn);
         });
       });
