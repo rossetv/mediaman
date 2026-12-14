@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 from types import SimpleNamespace
 
@@ -159,3 +160,27 @@ def test_a_304_for_a_compressed_file_names_the_weak_tag_the_browser_holds():
     assert first.headers["content-encoding"] == "br"
     assert first.headers["etag"].startswith("W/")
     assert (again.status_code, again.headers["etag"]) == (304, first.headers["etag"])
+
+
+def test_an_event_stream_s_headers_go_before_its_first_event():
+    from mediaman.web.middleware.compress import CompressMiddleware
+
+    sent: list[str] = []
+
+    async def stream(scope, receive, send):
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", b"text/event-stream")],
+            }
+        )
+        sent.append("headers out" if sent == ["start"] else "headers held")
+
+    async def record(message):
+        sent.append("start" if message["type"] == "http.response.start" else "body")
+
+    scope = {"type": "http", "method": "GET", "headers": [(b"accept-encoding", b"br")]}
+    asyncio.run(CompressMiddleware(stream)(scope, None, record))
+
+    assert sent == ["start", "headers out"]

@@ -39,13 +39,20 @@ def _compress(body: bytes, coding: str) -> bytes:
     return gzip.compress(body, 6, mtime=0)
 
 
-def _compressible(start: Message, body: Message) -> bool:
+def _text_answer(start: Message) -> bool:
+    """Whether *start* opens a text answer with a body and no coding of its own."""
     headers = Headers(raw=start["headers"])
     return (
         start["status"] >= 200
         and start["status"] not in (204, 206, 304)
         and "content-encoding" not in headers
         and headers.get("content-type", "").split(";")[0].strip().lower() in _TEXT_TYPES
+    )
+
+
+def _whole_and_big_enough(body: Message) -> bool:
+    return (
+        body["type"] == "http.response.body"
         and not body.get("more_body", False)
         and len(body.get("body", b"")) >= _MIN_BYTES
     )
@@ -76,15 +83,17 @@ class CompressMiddleware:
         async def send_compressed(message: Message) -> None:
             nonlocal held
             if message["type"] == "http.response.start":
-                held = message
-                return
+                if message["status"] == 304:
+                    _keep_weak_tag(message, request.get("if-none-match", ""))
+                if _text_answer(message):
+                    # Held until the body shows whether the answer comes whole.
+                    held = message
+                    return
             start, held = held, None
             if start is None:
                 await send(message)
                 return
-            if start["status"] == 304:
-                _keep_weak_tag(start, request.get("if-none-match", ""))
-            elif message["type"] == "http.response.body" and _compressible(start, message):
+            if _whole_and_big_enough(message):
                 headers = MutableHeaders(raw=start["headers"])
                 vary = headers.get("vary", "")
                 if "accept-encoding" not in vary.lower():
