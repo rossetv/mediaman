@@ -289,6 +289,16 @@
   .you__bar { min-height: 52px; padding-top: 0; touch-action: none; }
   .you-view { left: 0; width: auto; padding-right: 16px; padding-left: 16px; }
 }
+/* Up to 1000 px a wide view covers the page nearly edge to edge, and a sheet that covers the page is
+   solid; every view is, so a step between views never changes the fill. */
+@media (min-width: 700px) and (max-width: 999.98px) {
+  .you { --you-glass: var(--g-opaque); }
+  .you__panel::before,
+  .you__frame-fill {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
 /* Phones on their side: the panel takes the height there is. */
 @media (max-height: 500px) and (min-width: 700px) {
   .you__panel { top: 8px; bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
