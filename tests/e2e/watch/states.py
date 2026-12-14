@@ -77,6 +77,16 @@ _TABLES = (
     "user_download_requests",
     "media_items",
     "ai_usage",
+    # What the app learned of each person as the last state was used: left, it is the taste
+    # the AI makes search phrases from, so a state with a provider keyed would ask it.
+    "plex_plays",
+    "played_titles",
+    "user_seen_titles",
+    "user_ratings",
+    "user_searches",
+    "user_ai_phrases",
+    "user_ai_answers",
+    "user_ai_runs",
 )
 
 
