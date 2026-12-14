@@ -20,6 +20,7 @@ from mediaman.db import (
     open_thread_connection,
     start_refresh_run,
 )
+from mediaman.services.ai.call import provider_name
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations.persist import refresh_recommendations
 from mediaman.services.openai.recommendations.throttle import (
@@ -112,15 +113,16 @@ def _run_refresh(db_path: str, secret_key: str, run_id: int, stop_event: threadi
     result: dict[str, object]
     manual_refresh_recorded = False
     try:
+        name = provider_name(thread_conn)
         try:
             count = refresh_recommendations(thread_conn, secret_key=thread_secret_key)
-            no_recs = "OpenAI returned no recommendations this time. Try again later."
+            no_recs = f"{name} returned no recommendations this time. Try again later."
         except OpenAIUnavailable as exc:
             count = 0
             no_recs = (
-                "OpenAI needs a working API key. Check the key, then try again."
+                f"{name} needs a working API key. Check the key, then try again."
                 if exc.refused
-                else "OpenAI didn’t answer. Try again in a few minutes."
+                else f"{name} didn’t answer. Try again in a few minutes."
             )
         if count > 0:
             result = {"ok": True, "count": count}

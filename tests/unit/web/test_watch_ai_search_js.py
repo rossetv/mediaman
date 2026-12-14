@@ -95,6 +95,11 @@ def test_without_the_ai_an_admin_is_told_what_it_needs_and_a_viewer_nothing() ->
     assert out["noKey"]["head"].startswith("AI could answer this")
     for who in ("admin", "noKey"):
         assert out[who]["link"] == "/settings#intg-openai"
+    # With Claude chosen, the admin is told of Claude's key and sent to its card.
+    assert out["claudeRefused"]["head"] == "Claude refused the key | Check it in the Claude card."
+    assert "Add a Claude key" in out["claudeNoKey"]["head"]
+    for who in ("claudeRefused", "claudeNoKey"):
+        assert out[who]["link"] == "/settings#intg-anthropic"
     # Switched off on purpose it is no news; a viewer has nothing to set.
     for who in ("off", "viewer"):
         assert (out[who]["shown"], out[who]["head"]) == (False, None)

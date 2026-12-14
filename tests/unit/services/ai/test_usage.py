@@ -25,3 +25,7 @@ def test_cost_prices_each_kind_of_token_at_the_models_rate(model, used, dollars)
 
 def test_a_model_with_no_known_price_has_no_estimate():
     assert cost("claude-opus-4-8", Usage(input=1_000)) is None
+
+
+def test_each_web_search_adds_its_fee_of_ten_dollars_a_thousand():
+    assert cost("claude-opus-5-5", Usage(input=1_000_000, web_searches=3)) == pytest.approx(4.03)

@@ -6,13 +6,19 @@ import sqlite3
 from collections.abc import Callable
 from typing import Literal
 
+from mediaman.services.ai import claude
 from mediaman.services.ai.claude import ask_claude
 from mediaman.services.ai.models import EFFORT_LEVELS
+from mediaman.services.openai import client as openai_client
 from mediaman.services.openai.client import OpenAIUnavailable, ask_openai, is_web_search_enabled
 
 #: What a call is for. picks: recommendations; research: recommendations from a web search;
 #: answer: search's answer in a person's own words, streamed; phrases: search's suggestions.
 Job = Literal["picks", "research", "answer", "phrases"]
+
+#: Whether the chosen provider's key can be sent: "ok", "no_key" when none is set, or
+#: "refused" when the provider refused the key now set.
+KeyState = Literal["ok", "no_key", "refused"]
 
 #: Raised when no answer came, whichever provider was asked; *refused* when the key was
 #: refused or none is set.
@@ -39,6 +45,25 @@ def get_provider(conn: sqlite3.Connection | None) -> str:
 
     provider = get_string_setting(conn, "ai_provider", default=DEFAULT_PROVIDER)
     return provider if provider in PROVIDERS else DEFAULT_PROVIDER
+
+
+def provider_name(conn: sqlite3.Connection | None) -> str:
+    """The chosen provider as people know it, for what they are told."""
+    return "Claude" if get_provider(conn) == "anthropic" else "OpenAI"
+
+
+def key_state(conn: sqlite3.Connection | None, secret_key: str | None = None) -> KeyState:
+    """Whether the chosen provider's key can be sent. A refusal is of the key it was given
+    for, within the hour, so a new key saved is sent again."""
+    if get_provider(conn) == "anthropic":
+        get_key, refused = claude.get_anthropic_key, claude.key_refused
+    else:
+        get_key, refused = openai_client.get_openai_key, openai_client.key_refused
+    try:
+        get_key(conn, secret_key)
+    except ValueError:
+        return "no_key"
+    return "refused" if refused(conn, secret_key) else "ok"
 
 
 def get_effort(conn: sqlite3.Connection | None, job: str) -> str:

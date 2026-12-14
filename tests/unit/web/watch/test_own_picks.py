@@ -14,10 +14,11 @@ from fastapi.testclient import TestClient
 from mediaman.core.time import now_iso, now_utc
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.ai import call as ai_call
+from mediaman.services.ai import claude
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError, SSRFRefused
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations import mix, prompts, user_picks
+from mediaman.services.openai.recommendations import mix, personal, prompts, user_picks
 from mediaman.services.openai.recommendations.reasons import SHARED_WHY
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
@@ -628,6 +629,31 @@ class TestRefresh:
         resp = people["amy"].post("/api/watch/picks/refresh")
         assert (resp.status_code, resp.json()["error"]) == (409, "unavailable")
         assert conn.execute("SELECT COUNT(*) FROM user_pick_runs").fetchone()[0] == 0
+
+    def test_a_claude_key_alone_makes_picks_when_claude_is_chosen(self, people, conn, openai):
+        self._play(conn, "amy", 5)
+        conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+
+        assert people["amy"].post("/api/watch/picks/refresh").status_code == 202
+        assert openai
+
+    def test_the_scan_makes_picks_with_a_claude_key_alone(self, people, conn, openai):
+        self._play(conn, "amy", 5)
+        conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+
+        assert personal.refresh_people(conn, None, secret_key="0123456789abcdef" * 4) == 1
+
+    def test_a_refused_claude_key_offers_no_refresh(self, people, conn, openai, monkeypatch):
+        self._play(conn, "amy", 5)
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+        monkeypatch.setattr(claude, "_refused_key", claude._digest("sk-ant"))
+        monkeypatch.setattr(claude, "_refused_at", monotonic())
+
+        mine = people["amy"].get("/api/watch/picks/refresh").json()["my_refresh"]
+        assert (mine["reason"], mine["provider"]) == ("unavailable", "Claude")
+        assert openai == []
 
     @pytest.mark.parametrize(
         ("plays", "setting", "reason"),

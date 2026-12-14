@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from time import monotonic
+
 import pytest
 
 from mediaman.db import init_db
-from mediaman.services.ai import call
+from mediaman.services.ai import call, claude
+from mediaman.services.openai import client as openai_client
 from tests.helpers.factories import insert_settings
 
 
@@ -86,3 +89,45 @@ def test_an_effort_not_known_is_the_jobs_default(conn, adapters):
     insert_settings(conn, ai_picks_effort="extreme")
     call.ask("picks", "i", "p", conn)
     assert adapters["openai"][0]["effort"] == "medium"
+
+
+@pytest.fixture
+def no_refusals(monkeypatch):
+    for module in (claude, openai_client):
+        monkeypatch.setattr(module, "_refused_key", None)
+        monkeypatch.setattr(module, "_refused_at", 0.0)
+
+
+def _refuse(monkeypatch, module, api_key):
+    monkeypatch.setattr(module, "_refused_key", module._digest(api_key))
+    monkeypatch.setattr(module, "_refused_at", monotonic())
+
+
+@pytest.mark.usefixtures("no_refusals")
+class TestKeyState:
+    def test_the_chosen_providers_key_alone_counts(self, conn):
+        insert_settings(conn, openai_api_key="sk-openai")
+        assert call.key_state(conn) == "ok"
+        insert_settings(conn, ai_provider="anthropic")
+        assert call.key_state(conn) == "no_key"
+        insert_settings(conn, anthropic_api_key="sk-ant")
+        assert call.key_state(conn) == "ok"
+
+    def test_a_refusal_counts_only_for_the_provider_that_refused(self, conn, monkeypatch):
+        insert_settings(conn, openai_api_key="sk-openai", anthropic_api_key="sk-ant")
+        _refuse(monkeypatch, claude, "sk-ant")
+        assert call.key_state(conn) == "ok"
+        insert_settings(conn, ai_provider="anthropic")
+        assert call.key_state(conn) == "refused"
+
+    def test_a_new_anthropic_key_is_not_held_by_the_old_ones_refusal(self, conn, monkeypatch):
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+        _refuse(monkeypatch, claude, "sk-ant")
+        conn.execute("UPDATE settings SET value = 'sk-ant-new' WHERE key = 'anthropic_api_key'")
+        assert call.key_state(conn) == "ok"
+
+
+def test_the_provider_is_named_as_people_know_it(conn):
+    assert call.provider_name(conn) == "OpenAI"
+    insert_settings(conn, ai_provider="anthropic")
+    assert call.provider_name(conn) == "Claude"

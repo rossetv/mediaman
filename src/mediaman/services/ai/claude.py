@@ -175,7 +175,14 @@ def _usage_of(messages: list[Any]) -> Usage | None:
         output=sum(u.output_tokens or 0 for u in used),
         cache_read=sum(u.cache_read_input_tokens or 0 for u in used),
         cache_write=sum(u.cache_creation_input_tokens or 0 for u in used),
+        web_searches=sum(_searches_of(u) for u in used),
     )
+
+
+def _searches_of(usage: Any) -> int:
+    tools = getattr(usage, "server_tool_use", None)
+    count = getattr(tools, "web_search_requests", None) if tools is not None else None
+    return count if isinstance(count, int) else 0
 
 
 def _check_stop(message: Any) -> None:

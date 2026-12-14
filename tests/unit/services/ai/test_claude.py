@@ -327,3 +327,19 @@ class TestUsageLog:
         with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
             claude.ask_claude("phrases", "i", "p", conn)
         assert any("AI usage job=phrases" in r.getMessage() for r in caplog.records)
+
+
+def test_the_web_searches_of_every_request_are_logged_and_priced(conn, sdk, caplog):
+    def searched(count, **kwargs):
+        message = _answer([], **kwargs)
+        message.usage.server_tool_use = SimpleNamespace(web_search_requests=count)
+        return message
+
+    paused = searched(2, stop="pause_turn")
+    sdk.beta.messages.create.side_effect = [paused, searched(1)]
+    with caplog.at_level(logging.INFO):
+        claude.ask_claude("research", "i", "p", conn, web_search=True)
+
+    line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
+    assert "web_searches=3" in line
+    assert "cost_usd=0.030000" in line

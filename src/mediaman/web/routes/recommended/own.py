@@ -12,9 +12,10 @@ from fastapi.responses import JSONResponse
 
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, open_thread_connection
+from mediaman.services.ai.call import key_state, provider_name
 from mediaman.services.arr.build import build_plex_from_db
 from mediaman.services.infra import ConfigDecryptError, SSRFRefused, get_bool_setting
-from mediaman.services.openai.client import OpenAIUnavailable, get_openai_key, key_refused
+from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations.personal import has_enough_plays, make_picks
 from mediaman.services.openai.recommendations.user_picks import RefreshState
@@ -31,11 +32,10 @@ def _state(conn: sqlite3.Connection, username: str, secret_key: str) -> RefreshS
     """Whether *username* may have their picks made now, with every reason there may be not."""
     if not get_bool_setting(conn, "suggestions_enabled", default=True):
         return RefreshState("disabled")
-    try:
-        get_openai_key(conn, secret_key)
-    except ValueError:
+    key = key_state(conn, secret_key)
+    if key == "no_key":
         return RefreshState("not_configured")
-    if key_refused(conn, secret_key):
+    if key == "refused":
         return RefreshState("unavailable")
     state = user_picks.refresh_state(conn, username, now_utc())
     if state.reason is None and not has_enough_plays(conn, username):
@@ -50,6 +50,8 @@ def my_refresh(conn: sqlite3.Connection, username: str, secret_key: str) -> dict
         "reason": state.reason,
         "next_available_at": state.next_available_at,
         "running": state.reason == "running",
+        # The AI the reasons are of, as people know it.
+        "provider": provider_name(conn),
     }
 
 

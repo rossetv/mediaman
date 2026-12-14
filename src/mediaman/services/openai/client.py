@@ -363,10 +363,16 @@ def _streamed(
     return completed[0]
 
 
-def _usage_of(usage: object) -> Usage | None:
-    """The Responses-API *usage*, its input counted without the tokens read from the cache."""
+def _usage_of(usage: object, output: object = None) -> Usage | None:
+    """The Responses-API *usage*, its input counted without the tokens read from the cache,
+    and the web searches of the answer's *output*."""
     if not isinstance(usage, dict):
         return None
+    searches = sum(
+        1
+        for item in (output if isinstance(output, list) else [])
+        if isinstance(item, dict) and item.get("type") == "web_search_call"
+    )
     details = usage.get("input_tokens_details")
     cached = details.get("cached_tokens") if isinstance(details, dict) else None
     cached = cached if isinstance(cached, int) else 0
@@ -379,6 +385,7 @@ def _usage_of(usage: object) -> Usage | None:
         output=output if isinstance(output, int) else 0,
         cache_read=cached,
         reasoning=reasoning if isinstance(reasoning, int) else None,
+        web_searches=searches,
     )
 
 
@@ -480,6 +487,7 @@ def ask_openai(
 
     started = monotonic()
     usage: object = None
+    output: object = None
     try:
         body, headers = _build_request(
             prompt,
@@ -499,6 +507,7 @@ def ask_openai(
             ).json()
         _refused_key = None
         usage = data.get("usage")
+        output = data.get("output")
         items = _parse_response(data)
     except (
         SafeHTTPError,
@@ -517,7 +526,7 @@ def ask_openai(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        log_usage(kind, "openai", model, monotonic() - started, _usage_of(usage))
+        log_usage(kind, "openai", model, monotonic() - started, _usage_of(usage, output))
     if items is None:
         raise OpenAIUnavailable
 

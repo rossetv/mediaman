@@ -9,6 +9,9 @@ from mediaman.services.ai.models import CACHE_WRITE_FACTOR, find
 
 logger = logging.getLogger(__name__)
 
+# What each web search costs, in US dollars: OpenAI and Anthropic both charge $10 for 1,000.
+WEB_SEARCH_FEE = 10 / 1000
+
 
 @dataclass(frozen=True)
 class Usage:
@@ -20,6 +23,7 @@ class Usage:
     cache_write: int = 0
     # Already counted in *output*; None where the provider does not report it.
     reasoning: int | None = None
+    web_searches: int = 0
 
 
 def cost(model_id: str, used: Usage) -> float | None:
@@ -33,7 +37,7 @@ def cost(model_id: str, used: Usage) -> float | None:
         + used.output * model.output
         + used.cache_read * model.cache_read
         + used.cache_write * model.input * CACHE_WRITE_FACTOR
-    ) / 1_000_000
+    ) / 1_000_000 + used.web_searches * WEB_SEARCH_FEE
 
 
 def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usage | None) -> None:
@@ -42,7 +46,7 @@ def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usag
     estimate = cost(model_id, used)
     logger.info(
         "AI usage job=%s provider=%s model=%s seconds=%.1f input=%d output=%d "
-        "cache_read=%d cache_write=%d reasoning=%s cost_usd=%s",
+        "cache_read=%d cache_write=%d reasoning=%s web_searches=%d cost_usd=%s",
         job,
         provider,
         model_id,
@@ -52,5 +56,6 @@ def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usag
         used.cache_read,
         used.cache_write,
         "-" if used.reasoning is None else used.reasoning,
+        used.web_searches,
         "-" if estimate is None else f"{estimate:.6f}",
     )

@@ -2,9 +2,9 @@
 for a question or like a title, and what fits an evening.
 
 Ordinary search is elsewhere and never waits for this. A question is answered in a
-background thread and polled for. Without a key of OpenAI or TMDB, or with a daily limit of
-0, nothing of the AI is offered; recent searches, Clear and the history switch work all the
-same.
+background thread and polled for. Without a key of the AI provider or TMDB, or with a daily
+limit of 0, nothing of the AI is offered; recent searches, Clear and the history switch work
+all the same.
 """
 
 from __future__ import annotations
@@ -28,10 +28,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.ai.call import key_state, provider_name
 from mediaman.services.infra import disk_cache, get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import search_assist as ai
-from mediaman.services.openai.client import OpenAIUnavailable, get_openai_key, key_refused
+from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
 from mediaman.services.openai.search_assist import tonight
 from mediaman.services.rate_limit import RateLimiter
@@ -167,12 +168,8 @@ def _secret(request: Request) -> str:
     return cast(str, request.app.state.config.secret_key)
 
 
-def _has_openai_key(request: Request, conn: sqlite3.Connection) -> bool:
-    try:
-        get_openai_key(conn, _secret(request))
-    except ValueError:
-        return False
-    return True
+def _has_ai_key(request: Request, conn: sqlite3.Connection) -> bool:
+    return key_state(conn, _secret(request)) != "no_key"
 
 
 def _tmdb(request: Request, conn: sqlite3.Connection) -> TmdbClient | None:
@@ -181,12 +178,8 @@ def _tmdb(request: Request, conn: sqlite3.Connection) -> TmdbClient | None:
 
 def _client(request: Request, conn: sqlite3.Connection) -> TmdbClient | None:
     """TMDB's client where the AI can be used: it answers only with titles TMDB knows. Not
-    while OpenAI is known to refuse the key."""
-    if (
-        repo.switched_off(conn)
-        or not _has_openai_key(request, conn)
-        or key_refused(conn, _secret(request))
-    ):
+    while the AI's provider is known to refuse the key."""
+    if repo.switched_off(conn) or key_state(conn, _secret(request)) != "ok":
         return None
     return _tmdb(request, conn)
 
@@ -254,17 +247,14 @@ def _of_another(request: Request, user_id: int, username: str) -> JSONResponse |
 
 def _why_off(request: Request, conn: sqlite3.Connection, username: str) -> str | None:
     """Why the AI is not offered, for an admin to be told what to set: "off" (a daily limit
-    of 0), "no_key", "refused" (OpenAI refused the key) or "no_tmdb". None for anyone else,
-    who has nothing to set."""
+    of 0), "no_key", "refused" (the AI's provider refused the key) or "no_tmdb". None for
+    anyone else, who has nothing to set."""
     if get_user_role(conn, username) != "admin":
         return None
     if repo.switched_off(conn):
         return "off"
-    if not _has_openai_key(request, conn):
-        return "no_key"
-    if key_refused(conn, _secret(request)):
-        return "refused"
-    return "no_tmdb"
+    key = key_state(conn, _secret(request))
+    return "no_tmdb" if key == "ok" else key
 
 
 def _unavailable(request: Request, conn: sqlite3.Connection, username: str) -> JSONResponse:
@@ -285,7 +275,7 @@ def _refused(refused: repo.Refused) -> JSONResponse:
 def _records(request: Request, conn: sqlite3.Connection, user_id: int) -> bool:
     """Whether the person's searches are kept: never where nothing could use them, since the
     switch that stops it is not shown there."""
-    return _has_openai_key(request, conn) and repo.uses_history(conn, user_id)
+    return _has_ai_key(request, conn) and repo.uses_history(conn, user_id)
 
 
 @router.get("/api/search/assist")
@@ -307,6 +297,8 @@ def api_assist(request: Request, username: str = Depends(get_current_user)) -> J
             # Tonight needs TMDB alone: the model has no part in it.
             "tonight": _tmdb(request, conn) is not None,
             "why": None if available else _why_off(request, conn, username),
+            # The AI the answers and reasons are of, as people know it.
+            "provider": provider_name(conn),
             "history": repo.uses_history(conn, user_id),
             "records": _records(request, conn, user_id),
             "recent": repo.recent_searches(conn, user_id, repo.RECENT_SHOWN),
@@ -362,7 +354,7 @@ def api_history(request: Request, username: str = Depends(get_current_user)) -> 
             "auto": repo.asks_on_its_own(conn, user_id),
             "tonight": repo.shows_tonight(conn, user_id),
             # Recommendations use it too, with neither TMDB nor the AI in search.
-            "available": _has_openai_key(request, conn),
+            "available": _has_ai_key(request, conn),
         }
     )
 
