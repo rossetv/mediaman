@@ -78,3 +78,20 @@ def test_the_web_address_needs_a_scheme_and_no_user_name(out: dict[str, Any]) ->
     assert not ftp["ok"]
     assert "user name and password" in creds["text"]
     assert good == {"ok": True}
+
+
+def test_a_passed_plex_check_names_the_server_and_its_version(out: dict[str, Any]) -> None:
+    assert out["plexOk"] == {
+        "ok": True,
+        "text": "Connected to Living room",
+        "sub": "Plex Media Server 1.41",
+    }
+    assert out["plexOkUnnamed"]["text"] == "Connected to Plex"
+
+
+def test_a_name_that_does_not_resolve_is_told_so_not_sent_to_the_scheme_hint(
+    out: dict[str, Any],
+) -> None:
+    text = out["notFound"]["text"]
+    assert text.startswith("mediaman couldn’t reach that name") and "plexx.lan" in text
+    assert "http://" not in text

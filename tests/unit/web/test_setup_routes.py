@@ -103,6 +103,15 @@ def test_an_admin_reaches_a_step_on_its_own(app, conn):
     assert "data-single" in resp.text
 
 
+@pytest.mark.parametrize(
+    ("query", "back"), [("single=1", "/settings/overview"), ("single=1&back=watch", "/")]
+)
+def test_a_step_on_its_own_goes_back_where_it_was_opened_from(app, conn, query, back):
+    resp = _signed_in(app, conn, "amy", "admin").get(f"/setup/plex?{query}")
+    assert f'data-return="{back}"' in resp.text
+    assert f'class="su-link su-single-back" href="{back}"' in resp.text
+
+
 def test_an_admin_is_sent_to_the_first_step_not_done(app, conn):
     resp = _signed_in(app, conn, "amy", "admin").get("/setup")
     assert resp.headers["location"] == "/setup/plex"

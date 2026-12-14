@@ -19,7 +19,7 @@
 {% include "settings/_logos.html" %}
 <div class="login-page login-page--signin su-page" id="su-page">
   <div class="mm-sky" aria-hidden="true"><i></i><i></i></div>
-  <div class="login-card su-card setg-pg" id="su-card" data-step="{{ step }}"{% if single %} data-single{% endif %}>
+  <div class="login-card su-card setg-pg" id="su-card" data-step="{{ step }}" data-return="{{ back[0] }}" data-port="{{ port }}"{% if single %} data-single{% endif %}>
 
     <div class="su-head">
       <div class="login-brand su-brand" id="su-brand"><span aria-label="mediaman" role="img"><svg class="ico wordmark" viewBox="0 -735 4210 970" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></span></div>
@@ -35,7 +35,7 @@
       </nav>
 
       <div class="su-single" id="su-single" hidden>
-        <a class="su-link su-single-back" href="/settings/overview"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg>Overview</a>
+        <a class="su-link su-single-back" href="{{ back[0] }}"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg>{{ back[1] }}</a>
         <span class="su-single-l">Finish setting up</span>
       </div>
     </div>

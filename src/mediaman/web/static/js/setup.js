@@ -77,6 +77,19 @@
 
   function fail(text, tone) { return { ok: false, tone: tone || 'bad', text: text }; }
 
+  /* "1.41" from Plex's "1.41.0.8992-8463ad060". */
+  function plexVersion(v) { return v ? 'Plex Media Server ' + String(v).split('.').slice(0, 2).join('.') : ''; }
+
+  /* Whether a refused save or check says the name in *key* has no address. */
+  function notFound(err, key) {
+    var detail = err && err.data && Array.isArray(err.data.detail) ? err.data.detail : [];
+    return detail.some(function (d) { return d && d.why === 'not_found' && d.loc && d.loc[d.loc.length - 1] === key; });
+  }
+
+  function notFoundWords(host) {
+    return 'mediaman couldn’t reach that name. Check the spelling of ' + host + ', or use the machine’s IP address, like 192.168.1.20.';
+  }
+
   /* The keys of *svc* as they are typed, for its check and its save. `read(key)` is a field's value. */
   function testBody(svc, read) {
     var keys = svc === 'email' ? ['mail_provider'].concat(MAIL_KEYS[read('mail_provider')] || []) : APP_KEYS[svc];
@@ -96,7 +109,10 @@
     var app = APPS[svc];
     var a = parse(typed[svc + '_url']);
     var where = a.host ? a.host + ':' + a.port : 'that address';
-    if (answer && answer.ok === true) return { ok: true, text: 'Connected to ' + app.name };
+    if (answer && answer.ok === true) {
+      if (svc === 'plex') return { ok: true, text: 'Connected to ' + (answer.name || 'Plex'), sub: plexVersion(answer.version) };
+      return { ok: true, text: 'Connected to ' + app.name };
+    }
     var err = answer || {};
     var code = String(err.error || '');
     if (err.status === 429) return fail(WAIT, 'wait');
@@ -105,6 +121,7 @@
     if (a.host && isLocal(a.host) && (code === 'connection_refused' || URL_REFUSED.indexOf(code) >= 0)) {
       return fail('Couldn’t reach ' + app.name + ' at ' + where + '. Inside mediaman, localhost is mediaman itself: use the machine’s address, like 192.168.1.20.');
     }
+    if (a.host && notFound(err, svc + '_url')) return fail(notFoundWords(a.host));
     if (URL_REFUSED.indexOf(code) >= 0) return fail(CANT_USE);
     if (code === 'connection_refused') return fail('Couldn’t reach ' + app.name + ' at ' + where + '. Check the address and port, and that ' + app.name + ' is running.');
     if (code === 'timeout') return fail(app.name + ' didn’t answer in time. Is the address right, and is the machine on?');
@@ -181,10 +198,12 @@
   var CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>';
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   var single = card.hasAttribute('data-single');
+  /* Where a step on its own goes back to: Overview, or Watch when Watch opened it. */
+  var RETURN = card.getAttribute('data-return') || '/settings/overview';
   var cur = null;
   var S = {
     code: '', hasUsers: false, done: {}, skipped: [], saved: {},
-    plex: null, server: '', libs: [], chosen: {}, libsState: 'new',
+    plex: null, server: '', version: '', libs: [], chosen: {}, libsState: 'new',
     apps: {}, mail: 'mailgun', mailRes: null
   };
 
@@ -221,7 +240,7 @@
   }
 
   function go(name, replace) {
-    var url = '/setup/' + name + (single ? '?single=1' : '');
+    var url = '/setup/' + name + (single ? '?single=1' + (RETURN === '/' ? '&back=watch' : '') : '');
     if (location.pathname + location.search !== url) history[replace ? 'replaceState' : 'pushState']({ step: name }, '', url);
     show(name);
   }
@@ -274,6 +293,7 @@
     if (name === 'done') {
       renderDone();
       MM.api.get('/api/settings').then(function (saved) { S.saved = saved || S.saved; renderDone(); }, function () {});
+      if (S.done.plex && (!S.server || !S.libs.length)) plexInfo().then(renderDone);
     }
   }
 
@@ -308,7 +328,8 @@
       var key = d && d.loc && d.loc[d.loc.length - 1];
       var input = key && document.getElementById(key);
       if (!input) return;
-      markField(input, key === 'base_url' ? baseUrl(input.value).text || 'That isn’t a web address mediaman can use.' : CANT_USE);
+      var host = d.why === 'not_found' && parse(input.value).host;
+      markField(input, key === 'base_url' ? baseUrl(input.value).text || 'That isn’t a web address mediaman can use.' : host ? notFoundWords(host) : CANT_USE);
       first = first || input;
     });
     if (first) { stepMsg(form, ''); first.focus(); return; }
@@ -355,7 +376,7 @@
   function saved(name) {
     S.done[name] = true;
     S.skipped = S.skipped.filter(function (s) { return s !== name; });
-    if (single) { location.href = '/settings/overview'; return; }
+    if (single) { location.href = RETURN; return; }
     go(ORDER[ORDER.indexOf(name) + 1]);
   }
 
@@ -402,8 +423,8 @@
       text: 'Someone has already set it up. If that wasn’t you, stop mediaman, delete its mediaman-data volume and start again.',
       code: '', fine: 'The account’s creation is in the audit history, with the address it came from.', btn: 'Go to sign in' },
     away: { tone: 'warn', title: 'Open mediaman at its home address',
-      text: 'To finish setup, open mediaman at its home address on your network, like http://192.168.1.20:8282, not through a proxy or tunnel.',
-      code: '', fine: 'Once your account is made, the proxy works as before.' }
+      text: 'To finish setup, open mediaman at its home address on your network, not through a proxy or tunnel.',
+      code: 'home', fine: 'Once your account is made, the proxy works as before.' }
   };
   var stopKind = '';
   function stop(kind) {
@@ -412,8 +433,10 @@
     $('#su-stop-ico').classList.toggle('is-bad', s.tone === 'bad');
     $('#su-stop-title').textContent = s.title;
     $('#su-stop-text').textContent = s.text;
-    $('#su-stop-code').hidden = !s.code;
-    $('#su-stop-code-text').textContent = s.code;
+    /* mediaman can't see its own address on the network from behind a proxy: the box holds its form. */
+    var code = s.code === 'home' ? 'http://<this machine’s address>:' + (card.getAttribute('data-port') || '8282') : s.code;
+    $('#su-stop-code').hidden = !code;
+    $('#su-stop-code-text').textContent = code;
     $('#su-stop-fine').textContent = s.fine;
     $('#su-reload .btn-label').textContent = s.btn || 'Check again';
     show('stop', true);
@@ -572,19 +595,39 @@
     $('#plex-note').hidden = view !== 'idle';
     $('#plex-wait').hidden = view !== 'wait';
     $('#plex-found').hidden = view !== 'found';
-    $('#plex-or').hidden = view === 'found' || view === 'wait';
+    $('#plex-or').hidden = view === 'found';
     if (view !== 'idle') $('#plex-fail').hidden = true;
+  }
+
+  /* The found card: the server's name, its address as saved, and its version where known. */
+  function plexFound() {
+    var a = parse(S.saved.plex_url);
+    $('#plex-found-name').textContent = S.server || 'Your Plex server';
+    $('#plex-found-sub').textContent = a.host ? a.host + ':' + a.port : '';
+    $('#plex-found-ver').textContent = plexVersion(S.version);
+    $('#plex-found-ver').hidden = !S.version;
+  }
+
+  /* The server's name and its libraries, from Plex, for a step that names them after a reload. */
+  var plexAsked = null;
+  function plexInfo() {
+    if (!plexAsked) {
+      plexAsked = MM.api.get('/api/plex/libraries').then(function (r) {
+        if (r && r.server) S.server = r.server;
+        if (r && Array.isArray(r.libraries) && !S.libs.length) S.libs = r.libraries.filter(function (l) { return l && l.id !== undefined; });
+      }, function () { plexAsked = null; });
+    }
+    return plexAsked;
   }
 
   function plexEnter() {
     if (signIn || !$('#plex-manual').hidden) return;
     if (S.done.plex && S.saved.plex_url) {
-      var a = parse(S.saved.plex_url);
       S.plex = S.plex || 'saved';
-      $('#plex-found-name').textContent = S.server || 'Plex is connected';
-      $('#plex-found-sub').textContent = a.host ? a.host + ':' + a.port : '';
+      plexFound();
       plexView('found');
       refreshNext('plex');
+      if (!S.server) plexInfo().then(function () { if (cur === stepEl('plex') && !$('#plex-found').hidden) plexFound(); });
     }
   }
 
@@ -683,9 +726,15 @@
         stopSignIn();
         S.plex = 'auto';
         S.server = r.server || '';
+        S.version = r.version || '';
         S.done.plex = true;
-        $('#plex-found-name').textContent = S.server || 'Your Plex server';
+        plexFound();
         $('#plex-found-sub').textContent = 'Found through your Plex sign-in';
+        /* The address it saved is in the settings, as Settings shows it. */
+        MM.api.get('/api/settings').then(function (saved) {
+          S.saved = saved || S.saved;
+          if (S.plex === 'auto' && !$('#plex-found').hidden) plexFound();
+        }, function () {});
         plexView('found');
         $('#plex-manual').hidden = true;
         refreshNext('plex');
@@ -738,9 +787,11 @@
     $('#lib-none').hidden = true;
     $('#lib-pills').innerHTML = [96, 108, 84, 76].map(function (w) { return '<span class="lib-pill is-skel" style="--w:' + w + 'px" aria-hidden="true">·</span>'; }).join('');
     $('#lib-count').textContent = 'Loading…';
-    $('#lib-from').innerHTML = S.server ? 'From <b>' + esc(S.server) + '</b>' : 'From your Plex server';
+    libFrom();
     refreshNext('libraries');
-    MM.api.get('/api/plex/libraries').then(function (r) {
+    MM.api.get('/api/plex/libraries?counts=1').then(function (r) {
+      if (r.server) S.server = r.server;
+      libFrom();
       S.libs = (r.libraries || []).filter(function (l) { return l && l.id !== undefined; });
       var saved = Array.isArray(S.saved.plex_libraries) ? S.saved.plex_libraries.map(String) : [];
       S.chosen = {};
@@ -768,6 +819,10 @@
     });
   }
 
+  function libFrom() {
+    $('#lib-from').innerHTML = S.server ? 'From <b>' + esc(S.server) + '</b>' : 'From your Plex server';
+  }
+
   function renderLibs() {
     if (!S.libs.length) {
       $('#lib-pills').innerHTML = '';
@@ -782,7 +837,8 @@
     $('#lib-pills').innerHTML = S.libs.map(function (l) {
       var on = Boolean(S.chosen[l.id]);
       var ico = l.type === 'movie' ? 'i-film' : l.type === 'show' ? 'i-tv' : 'i-folder-tree';
-      return '<button type="button" class="lib-pill' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-lib="' + esc(l.id) + '"><svg class="ico" aria-hidden="true"><use href="#' + ico + '"/></svg>' + esc(l.title) + '</button>';
+      var n = typeof l.count === 'number' ? '<span class="lib-pill-count">' + esc(l.count.toLocaleString('en-GB')) + '</span>' : '';
+      return '<button type="button" class="lib-pill' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-lib="' + esc(l.id) + '"><svg class="ico" aria-hidden="true"><use href="#' + ico + '"/></svg>' + esc(l.title) + n + '</button>';
     }).join('');
     libCount();
   }
@@ -819,6 +875,7 @@
       answer(svc, out);
     }
     MM.reauth.run(function () { return MM.api.post('/api/settings/test/' + svc, typed); }, REAUTH).then(function (r) {
+      if (svc === 'plex' && r && r.ok === true) { S.server = r.name || ''; S.version = r.version || ''; }
       done(checkWords(svc, r, typed));
     }, function (err) {
       done(checkWords(svc, err, typed));

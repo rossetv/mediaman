@@ -252,6 +252,15 @@ a.su-link { text-decoration: none; }
   .su-seg--sm > button { flex-direction: row; min-height: 44px; }
 }
 
+/* ── Touch: every target at least 44px; where the design is small text, only its hit area grows ── */
+@media (max-width: 699.98px), (pointer: coarse) {
+  .su-link { min-height: 44px; }
+  .su-link--in { display: inline-block; min-height: 0; padding: 15px 4px; margin: -15px -4px; }
+  .su-where > summary { min-height: 44px; margin-block: -6px; }
+  .su-code .su-copy::before { content: ""; position: absolute; inset: -8px -4px; }
+  .su-libs .lib-pill { min-height: 44px; }
+}
+
 /* ── Motion: the sign-in page's own, and none at all under reduced motion ── */
 @media (prefers-reduced-motion: no-preference) {
   .su-card.is-arriving { animation: login-card-in calc(var(--dur) * 1.5) var(--ease-spring) backwards; }

@@ -281,6 +281,15 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
             for key, kind, title in ((1, "movie", "Films"), (2, "show", "TV"), (3, "show", "Anime"))
         )
         return base._answer(200, f"<MediaContainer>{sections}</MediaContainer>", xml)
+    counting = query.get("X-Plex-Container-Size") == ["0"]
+    if counting and path in (
+        "/library/sections/1/all",
+        "/library/sections/2/all",
+        "/library/sections/3/all",
+    ):
+        # Asked with a page size of 0, for how many titles a library holds.
+        total = {"1": len(lib.MOVIES), "2": len(lib.SHOWS), "3": 0}[path.split("/")[3]]
+        return base._answer(200, f'<MediaContainer size="0" totalSize="{total}"/>', xml)
     if path == "/status/sessions":
         return base._answer(200, _sessions(), xml)
     if path == "/statistics/resources":
@@ -384,6 +393,7 @@ def _plex_tv(method: str, path: str) -> requests.Response:
         server = {
             "name": "Plex",
             "provides": "server",
+            "productVersion": "1.41.0.0",
             "owned": True,
             "accessToken": PLEX_TOKEN,
             "connections": [
