@@ -3949,6 +3949,7 @@
     var key = focusKey();
     var before = actions.querySelector('[data-ttl-act="primary"]');
     var lines = toArray(under.children).map(function (n) { return n.className.split(' ')[0]; });
+    var room = under.offsetHeight;
     slideUnder(actions, under, function () {
       actions.textContent = '';
       var drawn = el('div');
@@ -3964,7 +3965,12 @@
     // One state takes the place of another at once: a fade would leave the spot empty between them.
     var after = actions.querySelector('[data-ttl-act="primary"]');
     if (after && !before) core.fadeIn(after);
-    toArray(under.children).forEach(function (n) { if (lines.indexOf(n.className.split(' ')[0]) < 0) core.fadeIn(n); });
+    var opened = under.offsetHeight > room;
+    toArray(under.children).forEach(function (n) {
+      if (lines.indexOf(n.className.split(' ')[0]) >= 0) return;
+      n.classList.toggle('is-after-room', opened);
+      core.fadeIn(n);
+    });
     restoreFocus(key);
   }
 
@@ -3975,7 +3981,7 @@
       return n.getAnimations && n.getAnimations().some(function (a) { return a.animationName === 'fade-in' && a.playState !== 'finished'; });
     });
     var keep = toArray(drawn.children).map(function (n) {
-      var same = old.filter(function (o) { return o.className.replace(' fade-in', '') === n.className && o.textContent === n.textContent; })[0];
+      var same = old.filter(function (o) { return o.className.replace(' is-after-room', '').replace(' fade-in', '') === n.className && o.textContent === n.textContent; })[0];
       if (same) old.splice(old.indexOf(same), 1);
       return same || n;
     });
@@ -4692,23 +4698,27 @@
     panel.appendChild(rows);
   }
 
-  /* The season that leaves fades over the one that comes. It is never taken off the page
-     before: what is easing in it would start over. */
+  /* The season that leaves fades out over the one that comes, which eases in once it has gone
+     (--ttl-after). It is never taken off the page before: what is easing in it would start over. */
   function crossfade(old, fresh) {
     var last = old.parentNode.querySelector('.ttl__season.is-gone');
     if (last) last.remove();
     old.before(fresh);
     fitTexts(fresh);
-    fresh.classList.add('is-arriving');
     if (!old.animate || core.reduceMotion()) {
+      fresh.classList.add('is-arriving');
       old.remove();
       return;
     }
+    var out = core.tokenMs('--dur-fast', 150);
+    // Eased out, the old is all but gone two thirds of the way through.
+    fresh.style.setProperty('--ttl-after', Math.round(out * 2 / 3) + 'ms');
+    fresh.classList.add('is-arriving');
     old.style.top = fresh.offsetTop + 'px';
     old.classList.add('is-gone');
     old.setAttribute('aria-hidden', 'true');
     old.inert = true;
-    var fade = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: core.tokenMs('--dur', 200), fill: 'forwards' });
+    var fade = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: out, easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
     fade.onfinish = fade.oncancel = function () { old.remove(); };
   }
 

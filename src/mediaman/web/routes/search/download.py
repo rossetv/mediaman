@@ -120,6 +120,12 @@ def _is_duplicate_download(
         return False
 
 
+def _reset_download_dedup_for_tests() -> None:
+    """Forget every recent submission, so a test can repeat one it already made."""
+    with _download_dedup_lock:
+        _download_dedup.clear()
+
+
 def _release_download(
     username: str,
     tmdb_id: int,
