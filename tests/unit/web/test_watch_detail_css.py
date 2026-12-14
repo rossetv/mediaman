@@ -395,3 +395,10 @@ def test_an_evicted_season_is_drained_until_it_is_ticked() -> None:
     drained = _of('.season-chip.is-evicted:not([aria-checked="true"])')
     assert "background: transparent" in drained
     assert "border-color: var(--hair-strong)" in drained
+
+
+def test_a_seasons_rows_stand_in_a_block_with_their_gap_not_in_a_flex_column() -> None:
+    # WebKit lays every item of a flex column out twice: a jump into a long season drew its
+    # hundred rows in twice the time.
+    assert "display:" not in _of(".ttl .watch-episodes")
+    assert "margin-top: 4px" in _of(".ttl .watch-eprow + .watch-eprow")
