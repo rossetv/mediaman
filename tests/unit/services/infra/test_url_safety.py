@@ -588,6 +588,43 @@ class TestIsSafeOutboundUrlAllowlist:
             allowed_hosts=frozenset(),
         )
 
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "email.eu-west-1.amazonaws.com",
+            "email.us-east-1.amazonaws.com",
+            "email.ap-southeast-2.amazonaws.com",
+            "email.us-gov-west-1.amazonaws.com",
+            "EMAIL.EU-WEST-1.AMAZONAWS.COM.",
+        ],
+    )
+    def test_amazon_ses_in_any_region_passes_an_empty_allowlist(self, clean_dns, host):
+        assert is_safe_outbound_url(
+            f"https://{host}/v2/email/outbound-emails", allowed_hosts=frozenset()
+        )
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "email.eu-west-1.amazonaws.com.evil.example",
+            "evil-email.eu-west-1.amazonaws.com",
+            "s3.eu-west-1.amazonaws.com",
+            "email.eu-west.amazonaws.com",
+            "email.xx-west-1.amazonaws.com",
+            "email.cn-north-1.amazonaws.com.cn",
+            "x.email.eu-west-1.amazonaws.com",
+            "email.eu-west-1.amazonaws.com@evil.example",
+        ],
+    )
+    def test_only_the_ses_endpoint_of_a_real_region_name_is_let_through(self, clean_dns, host):
+        assert not is_safe_outbound_url(f"https://{host}/", allowed_hosts=frozenset())
+
+    def test_an_ses_endpoint_that_resolves_inside_is_still_refused(self, fake_dns):
+        fake_dns(["169.254.169.254"])
+        assert not is_safe_outbound_url(
+            "https://email.eu-west-1.amazonaws.com/", allowed_hosts=frozenset()
+        )
+
     def test_amazon_poster_host_accepted_private_ip_host_refused(self, fake_dns):
         """An Amazon poster CDN passes the allowlist+resolve
         path, while a private-IP-resolving off-allowlist host is refused."""

@@ -1,7 +1,7 @@
 """SSRF guard for admin-configured outbound service URLs.
 
 Mediaman accepts URLs from the admin settings page (Radarr, Sonarr,
-Plex, NZBGet, Mailgun webhook base URL, etc.) and then makes outbound
+Plex, NZBGet, etc.) and then makes outbound
 HTTP requests to them. If an attacker lands an admin session they can
 point those URLs at cloud-metadata endpoints (AWS IMDS, GCP metadata)
 or internal admin panels and read the response back through mediaman.
@@ -26,8 +26,9 @@ Two layers of defence
    ``allowed_outbound_hosts``, which reads the current
    ``plex_url`` / ``radarr_url`` / ``sonarr_url`` / ``nzbget_url`` and
    the configured integration URLs out of the ``settings`` table.
-   Mailgun's regional hostnames are pinned statically — they are not
-   loaded from the settings table.
+   Mailgun's regional hostnames are pinned statically, and Amazon SES's
+   ``email.<region>.amazonaws.com`` is allowed for every AWS region
+   name — neither is loaded from the settings table.
 
 Hostnames are resolved via ``socket.getaddrinfo`` and *every* returned
 address is checked against the deny list, so an attacker cannot smuggle
@@ -71,6 +72,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import sqlite3
 from urllib.parse import urlparse
 
@@ -114,15 +116,22 @@ PINNED_EXTERNAL_HOSTS: frozenset[str] = frozenset(
         "images.amazon.com",
         # OMDb fallback metadata.
         "www.omdbapi.com",
-        # Mailgun — US default and EU region (operator picks one via
-        # ``mailgun_region``; we trust both because either may be in use
-        # without a fresh restart after toggling regions).
+        # Mailgun — US and EU regions; the client tries the other when
+        # one answers that the domain is not there.
         "api.mailgun.net",
         "api.eu.mailgun.net",
         # OpenAI recommendations.
         "api.openai.com",
     }
 )
+
+#: A commercial or GovCloud AWS region name, such as ``eu-west-1`` or ``us-gov-west-1``.
+AWS_REGION_PATTERN = r"(?:af|ap|ca|eu|il|me|mx|sa|us)-(?:gov-)?[a-z]+-[0-9]{1,2}"
+
+#: Amazon SES's API in any such region, the one host per region the SES client
+#: calls. Matched whole, so no other name under amazonaws.com, and nothing that
+#: merely starts with one, is let through.
+_SES_HOST_RE = re.compile(rf"email\.{AWS_REGION_PATTERN}\.amazonaws\.com")
 
 #: Settings-table keys whose values are URLs that should be treated as
 #: trusted outbound destinations when the allowlist is enforced.
@@ -201,11 +210,12 @@ def _host_in_allowlist(hostname: str, allowed_hosts: frozenset[str] | set[str]) 
     """Return True if *hostname* is in *allowed_hosts*.
 
     Comparison is case-insensitive and ignores a trailing dot. The
-    pinned external hosts are merged in here so callers that pass an
-    integration-only set still allow TMDB/OMDb/Mailgun/OpenAI.
+    pinned external hosts and the Amazon SES endpoints are merged in here so
+    callers that pass an integration-only set still allow TMDB/OMDb/Mailgun/
+    SES/OpenAI.
     """
     h = hostname.lower().rstrip(".")
-    if h in PINNED_EXTERNAL_HOSTS:
+    if h in PINNED_EXTERNAL_HOSTS or _SES_HOST_RE.fullmatch(h):
         return True
     return h in {a.lower().rstrip(".") for a in allowed_hosts}
 

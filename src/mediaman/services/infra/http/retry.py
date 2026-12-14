@@ -172,7 +172,7 @@ def _compute_delay(
     ``"fixed"`` indexes into ``_RETRY_BACKOFFS`` (0.5s, 1.0s) — the
     schedule used by the mediaman outbound callers.
     ``"full"`` returns ``random.uniform(0, 2**attempt)`` — full-jitter
-    exponential backoff used by the mailgun POST path so a thundering
+    exponential backoff used by the mail POST paths (Mailgun, SES) so a thundering
     herd of failed sends doesn't synchronise on the retry window.  The
     expected sleep is ``E[uniform(0, 2**attempt)] = 2**(attempt-1)``
     seconds, starting at 0.5s for the first retry.
@@ -339,15 +339,15 @@ def dispatch_loop(
             a callable to avoid a circular import with ``client``.
         jitter_strategy: ``"fixed"`` (default) uses ``_RETRY_BACKOFFS``;
             ``"full"`` uses full-jitter exponential backoff
-            ``uniform(0, 2**attempt)`` for callers (e.g. mailgun) that want a
+            ``uniform(0, 2**attempt)`` for callers (e.g. the mail clients) that want a
             wider sleep envelope so retries don't synchronise.
         retryable_statuses: Override ``_RETRYABLE_STATUSES`` for callers
-            with a different transient-set (mailgun uses only ``429``).  ``None``
+            with a different transient-set (the mail clients use only ``429``).  ``None``
             uses the default set.
         retry_transport_error: Decides, for each transport exception, whether
             it is worth another attempt.  ``None`` (default) retries every
             transport exception, as before.  A caller whose request must not
-            be repeated once it may have been sent (mailgun) passes a
+            be repeated once it may have been sent (a mail send) passes a
             predicate that accepts only failures before the request left.
 
     Returns:
