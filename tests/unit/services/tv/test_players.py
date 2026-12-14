@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from mediaman.services.tv.players import (
@@ -416,3 +418,13 @@ def test_a_start_from_no_known_place_leaves_none(players, how):
     _again(players, first, start_s, key=key)
     players.stop(TV)
     assert [left.position_s for left in players.drain()] == [None]
+
+
+def test_what_each_tv_plays_is_told_with_whose_it_is(players):
+    _start(players, _play(key="101"))
+    theirs = replace(_play(key="202"), user="bob", user_id=BOB)
+    players.poll("another", ack=0, active=False, report=None)
+    players.begin("another", theirs, over=None)
+    players.loaded("another", theirs.id, stream_id="theirs", url="/ticket", tracks={})
+
+    assert players.playing_items() == {("amy", "101"), ("bob", "202")}
