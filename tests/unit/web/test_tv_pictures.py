@@ -6,10 +6,14 @@ what a picture that could not be had says."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
+from starlette.responses import Response
 
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
+from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.watch import image_api
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import (  # noqa: F401
@@ -87,3 +91,52 @@ def test_a_tv_picture_plex_cannot_give_now_is_kept_nowhere_and_says_when_to_ask_
     assert resp.status_code == 503
     assert "no-store" in _directives(resp)
     assert int(resp.headers["Retry-After"]) >= 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "served"),
+    [
+        ("", 1920),
+        ("1920", 1920),
+        ("1280", 1280),
+        ("700", 1280),
+        ("5000", 1920),
+        ("0", 1920),
+        ("x", 1920),
+    ],
+)
+def test_a_tvs_backdrop_is_sized_to_the_width_asked_and_never_to_an_odd_one(
+    tv, home, app, monkeypatch, cache, asked, served
+):
+    widths = []
+
+    def art(config, rating_key, scope, width=1920, request=None):
+        widths.append(width)
+        return Response(b"jpeg", media_type="image/jpeg")
+
+    monkeypatch.setattr(tv_routes, "_serve_art", art)
+    monkeypatch.setattr(tv_routes, "is_poster_key_allowed", lambda *args: True)
+    address = _img(tv, app, "plex-art", "101") + (f"&w={asked}" if asked else "")
+    assert tv.client.get(address).status_code == 200
+    assert widths == [served]
+
+
+@pytest.mark.parametrize(("asked", "served"), [(None, 1920), ("1280", 1280), ("9999", 1920)])
+def test_the_backdrop_of_what_plays_is_sized_to_the_width_asked(monkeypatch, asked, served):
+    widths = []
+
+    def art(config, rating_key, scope, width=1920, request=None):
+        widths.append(width)
+        return Response(b"jpeg", media_type="image/jpeg")
+
+    class _Players:
+        def art(self, play_id):
+            return "amy", "101", False
+
+    class _Request:
+        app = SimpleNamespace(state=SimpleNamespace(config=None))
+
+    monkeypatch.setattr(tv_routes, "_serve_art", art)
+    monkeypatch.setattr(tv_routes, "get_players", lambda: _Players())
+    assert tv_routes.device_art(_Request(), "p1", asked).status_code == 200  # type: ignore[arg-type]
+    assert widths == [served]

@@ -861,6 +861,30 @@ def test_a_held_ticket_is_limited_by_its_own_stream_alone(alice, tv, monkeypatch
     assert tv.get(other).status_code == 200
 
 
+def test_a_tv_asking_again_for_a_segment_that_stalled_can_still_read_its_playlist(
+    alice, tv, monkeypatch
+):
+    url = _cast(alice)["url"]
+    monkeypatch.setattr(cast._STREAM_LIMITER, "_max_attempts", 3)
+    segment = _segment_url(url)
+    assert [tv.get(segment).status_code for _ in range(12)] == [200] * 12
+    assert tv.get(url).status_code == 200
+
+
+def test_the_segments_of_one_stream_are_limited_by_their_own_budget(alice, tv, monkeypatch):
+    # Ten a second from a TV asking again covers its retries; more is what a leaked ticket could do.
+    assert (cast._SEGMENT_LIMITER._max_attempts, cast._SEGMENT_LIMITER._window) == (600, 60)
+    url = _cast(alice)["url"]
+    monkeypatch.setattr(cast._SEGMENT_LIMITER, "_max_attempts", 2)
+    segment = _segment_url(url)
+    assert [tv.get(segment).status_code for _ in range(2)] == [200, 200]
+    refused = tv.get(segment)
+    assert refused.status_code == 429
+    assert int(refused.headers["retry-after"]) >= 1
+    assert refused.headers["access-control-allow-origin"] == "*"
+    assert tv.get(url).status_code == 200
+
+
 def _fill(client) -> dict:
     started = [_cast(client, key) for key in ("101", "102", "103")]
     assert _start(client, "104").status_code == 429

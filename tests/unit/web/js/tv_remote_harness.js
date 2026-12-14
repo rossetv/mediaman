@@ -2251,6 +2251,22 @@ const scenarios = {
     await settle();
     return { remote, other: seen() };
   },
+  // A card wider than the remote's column of controls, as a narrow remote has it: where it is put.
+  async cardInColumn() {
+    const p = await page({ sheet: true });
+    Object.assign(p.win, { innerWidth: 1440, innerHeight: 900 });
+    await p.open();
+    const btn = p.$('#tv-remote [data-play-on]');
+    btn.getBoundingClientRect = () => ({ left: 660, right: 780, top: 60, bottom: 100, width: 120, height: 40 });
+    btn.getClientRects = () => [1];
+    const card = p.$('#tv-remote [data-sheet]');
+    card.getBoundingClientRect = () => ({ left: 470, right: 830, top: 40, bottom: 760, width: 360, height: 720 });
+    card.getClientRects = () => [1];
+    p.win.getComputedStyle = (el) => Object.assign({ getPropertyValue: () => '' }, el === card ? { paddingLeft: '16px', paddingRight: '16px' } : {});
+    await p.press('#tv-remote [data-play-on]');
+    const sheet = p.$('.play-on');
+    return { left: sheet.style.left, width: sheet.style.width };
+  },
   // The sheet while Chrome looks for a Chromecast, once none has answered, and drawn again.
   async sheetNoCast() {
     const p = await page({ sheet: true });
@@ -3863,7 +3879,7 @@ scenarios.cardGrows = async () => {
       shape: shape && runs(shape).filter((a) => 'left' in a.frames[0]).map((a) => [box(a.frames[0]), box(a.frames[a.frames.length - 1])]),
       card: runs(card).map((a) => Object.keys(a.frames[0]).sort().join()),
       clip: (runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [{}] }).frames[0].clipPath || null,
-      readable: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 1).map((f) => f.offset)[0],
+      unseen: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop(),
     };
     await p.pass(500);
     await p.press('[data-po-close]');
@@ -3871,10 +3887,43 @@ scenarios.cardGrows = async () => {
     const closes = {
       shape: back && runs(back).filter((a) => 'left' in a.frames[0]).map((a) => box(a.frames[a.frames.length - 1])),
       card: runs(card).map((a) => Object.keys(a.frames[a.frames.length - 1]).sort().join()),
+      // Where the words are gone, and where the glass starts back.
+      gone: (runs(card).find((a) => 'opacity' in a.frames[0]) || { frames: [] }).frames.filter((f) => f.opacity === 0).map((f) => f.offset)[0],
+      moves: back && runs(back).filter((a) => 'left' in a.frames[0]).map((a) => a.frames.filter((f) => f.left === a.frames[0].left).map((f) => f.offset || 0).pop())[0],
     };
     out[still ? 'still' : 'moves'] = { opens, closes };
   }
   return out;
+};
+
+/* A card growing where the browser can or cannot draw the remote's spring (CSS linear()): how its
+   glass and the cut of its words move, and when its words are first seen. */
+scenarios.cardGrowsEased = async (can, push = 'cubic-bezier(.32, .72, 0, 1)') => {
+  const linear = can === 'linear';
+  const p = await page();
+  const mv = moving(p);
+  const css = { '--rem-spring': 'linear(0, .3, .7, .95, 1.02, 1, 1)', '--ease-push': push, '--ease-out': 'ease-out' };
+  const drawn = p.win.getComputedStyle;
+  p.win.getComputedStyle = (el) => ({ ...drawn(el), getPropertyValue: (k) => css[k] || '', opacity: '1', borderTopLeftRadius: '20px' });
+  p.win.CSS = { supports: (_, v) => linear || !/^linear\(/.test(v) };
+  await p.open();
+  await mv.end();
+  p.$('[data-menu="quality"]').getBoundingClientRect = () => ({ left: 600, top: 700, width: 90, height: 46, right: 690, bottom: 746 });
+  const card = p.$('[data-po]');
+  card.getBoundingClientRect = () => ({ left: 475, top: 400, width: 340, height: 346, right: 815, bottom: 746 });
+  await p.press('[data-menu="quality"]');
+  const runs = (el) => mv.live().filter((a) => a.el === el);
+  const glass = runs(p.$('.tv-card-shape')).find((a) => 'left' in a.frames[0]);
+  const clip = runs(card).find((a) => 'clipPath' in a.frames[0]);
+  const words = runs(card).find((a) => 'opacity' in a.frames[0]);
+  return {
+    glass: { easing: glass.how.easing, duration: glass.how.duration },
+    clip: { easing: clip.how.easing, duration: clip.how.duration, offsets: clip.frames.map((f) => f.offset ?? null) },
+    fade: words.how.duration,
+    // When, in ms, the words start to show, and when they are read whole.
+    shows: words.frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop() * words.how.duration,
+    read: words.frames.find((f) => f.opacity === 1).offset * words.how.duration,
+  };
 };
 
 /* Another's play: the pill names whose it is apart from the TV, which a phone leaves out. */

@@ -178,7 +178,7 @@ def test_the_title_s_hero_draws_no_fill_past_its_fading_foot() -> None:
                 assert decls.get("background", "none") == "none", sel
     fill = style(".ttl__hero::before", "_watch_detail.css")
     assert fill["background"].startswith("linear-gradient(")
-    foot = style(".ttl__hero::after", "_watch_detail.css")["mask-image"]
+    foot = style(".ttl__hero > :is(.ttl__hero-skel, .ttl__art)", "_watch_detail.css")["mask-image"]
     assert fill["mask-image"] == fill["-webkit-mask-image"] == foot
     assert foot.startswith("linear-gradient(0deg, transparent,")
 

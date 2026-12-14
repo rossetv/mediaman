@@ -5,6 +5,8 @@
  * and `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did; the
  * answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, or `waitMs` where given, so
  * as to say it is slow rather than out of reach.
+ * Each ask says the screen's width (X-TV-Width), which the pictures mediaman gives are sized to;
+ * TV.api.width() is that width.
  * Only tv.js's poll decides that the TV is unpaired: a 404 here never forgets the token. A 409
  * viewer_gone or no_viewer (the chosen person is no longer one of this TV's) goes to
  * TV.people.gone(error) as well, where people.js has set it.
@@ -27,6 +29,9 @@
   function token() {
     try { return localStorage.getItem('mm-tv'); } catch (e) { return null; }
   }
+
+  // The screen's width in its own pixels: a smaller screen is sent smaller pictures.
+  function width() { return Math.round((window.innerWidth || 0) * (window.devicePixelRatio || 1)); }
 
   function send(method, path, body, done, waitMs, quiet) {
     var xhr = new XMLHttpRequest(), over = false;
@@ -52,6 +57,7 @@
     };
     xhr.open(method, BASE + path, true);
     xhr.setRequestHeader('X-TV-Token', token() || '');
+    xhr.setRequestHeader('X-TV-Width', String(width()));
     if (method === 'POST') {
       xhr.setRequestHeader('Content-Type', 'application/json');
       xhr.send(JSON.stringify(body || {}));
@@ -85,6 +91,7 @@
 
   TV.api = {
     get: get,
+    width: width,
     ahead: ahead,
     forget: function () { early = {}; },
     post: function (path, body, done, waitMs) { send('POST', path, body, done, waitMs); },

@@ -7,6 +7,7 @@ that can be killed and started again on the same data, with Plex starting stream
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -17,10 +18,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from PIL import Image
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.e2e.conftest import VIEWPORT, Server, Tv
@@ -129,6 +131,42 @@ def test_no_picture_is_wider_than_the_size_drawn(tv):
         and p["natural"] > next((w for w in WIDTHS if w >= p["drawn"]), WIDTHS[-1])
     ]
     assert pictures and too_big == []
+
+
+def test_a_720p_tv_is_sent_posters_no_wider_than_its_screen_draws_them(tv):
+    # Its browser draws the 1920 px stage at two thirds.
+    tv.page.set_viewport_size({"width": 1280, "height": 720})
+    # A wider copy may stand in the first time, while Plex sizes the picture.
+    _home(tv)
+    _home(tv)
+    posters = tv.page.evaluate(
+        """() => [...document.querySelectorAll('.tvc img, .tvh-poster')]
+            .filter(i => i.complete && i.naturalWidth).map(i => ({
+            src: i.src, natural: i.naturalWidth, drawn: i.getBoundingClientRect().width}))"""
+    )
+    too_big = [p for p in posters if p["natural"] > next(w for w in WIDTHS if w >= p["drawn"])]
+    assert posters and too_big == []
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
+def test_the_first_rows_focused_card_and_caption_end_inside_the_title_safe_area(tv, size):
+    tv.page.set_viewport_size({"width": size[0], "height": size[1]})
+    _home(tv)
+    bottom = tv.page.evaluate(
+        """() => Math.max(...[TV.focus.current(), ...TV.focus.current().querySelectorAll('*')]
+            .map(n => n.getBoundingClientRect().bottom))"""
+    )
+    assert 0 < bottom <= 0.95 * size[1]
+
+
+def test_the_row_below_the_first_shows_nothing_at_the_foot_of_a_720p_screen(tv):
+    tv.page.set_viewport_size({"width": 1280, "height": 720})
+    _home(tv)
+    before = len(tv.errors)
+    shot = tv.page.screenshot(clip={"x": 0, "y": 719, "width": 1280, "height": 1})
+    # WebKit's shot puts a stylesheet of Playwright's in the page, which the page's policy refuses.
+    tv.errors[before:] = [e for e in tv.errors[before:] if "Refused to apply a stylesheet" not in e]
+    assert Image.open(io.BytesIO(shot)).convert("L").getextrema()[1] <= 8
 
 
 def test_the_dpad_moves_across_rows_into_a_title_and_back(tv):
@@ -506,6 +544,14 @@ def test_a_tv_playing_when_mediaman_is_killed_goes_on_where_it_was_once_mediaman
     assert back["start_s"] == 910 and back["by"] == "amy" and back["url"]
     assert mediaman.data.joinpath("escaped.log").read_text() == ""
     http.dispose()
+
+
+def test_a_720p_tv_is_sent_backdrops_no_wider_than_its_screen_draws_them(tv):
+    tv.page.set_viewport_size({"width": 1280, "height": 720})
+    _home(tv)
+    art = [r for r in tv.requests if "/plex-art/" in r.url]
+    widths = {parse_qs(urlsplit(r.url).query).get("w", [""])[0] for r in art}
+    assert art and widths == {"1280"}
 
 
 if __name__ == "__main__":

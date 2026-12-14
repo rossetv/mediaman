@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 from collections.abc import Callable, Coroutine
@@ -84,6 +85,8 @@ _MAKING_LOCK = threading.Lock()
 # Per TV token: keeps and their undo are writes, held to fewer than the reads.
 _KEEPS = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
+# A width a TV or a page says: a few ASCII digits, never a digit int() refuses or a number past use.
+_WIDTH = re.compile(r"[0-9]{1,5}")
 _PLEX_PICTURE = re.compile(r"/api/(?:poster|watch/thumb)/([0-9]{1,18})(?:\?(.*))?")
 _TMDB_PICTURE = re.compile(
     r"(?:https://image\.tmdb\.org/t/p|/api/watch/img/tmdb|/api/img/tmdb)"
@@ -95,6 +98,9 @@ _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
 # wide on the TV's 1920 px screen, and an episode's still (thumb_url) on a card 420 px wide.
 _PLEX_POSTER_WIDTH = 300
 _PLEX_STILL_WIDTH = 600
+# The app draws a 1920 px stage, scaled to the screen: a smaller screen is sent smaller Plex pictures.
+_STAGE_WIDTH = 1920
+_LEAST_SCALE = 0.25
 #: Keys whose value is a picture: one this TV cannot be given an address for is left out.
 _PICTURE_KEYS = frozenset(
     {
@@ -158,20 +164,41 @@ _RequestsViewer = Annotated[Viewer | Response, Depends(_allowed(lambda: tv_viewe
 # ── pictures and cards ──
 
 
-def _tmdb_kind(size: str) -> str:
+def _tmdb_kind(size: str, scale: float = 1.0) -> str:
+    """The TMDB size for a picture the page asks for at *size*, on a screen *scale* of the stage."""
     width = int(size[1:]) if size[:1] == "w" and size[1:].isdigit() else None
     if size == "original" or (width is not None and width > _TMDB_WIDTHS[-1]):
-        return "tmdb-w1280"
-    if width is None:
-        return "tmdb-w500"
-    return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= width)}"
+        width = _TMDB_WIDTHS[-1]
+    elif width is None:
+        width = 500
+    return f"tmdb-w{next(w for w in _TMDB_WIDTHS if w >= math.ceil(width * scale))}"
+
+
+def _scale(request: Request) -> float:
+    """The share of the app's stage the TV's screen is, by the width its page says it has."""
+    width = request.headers.get("x-tv-width", "")
+    if not _WIDTH.fullmatch(width):
+        return 1.0
+    return min(1.0, max(_LEAST_SCALE, int(width) / _STAGE_WIDTH))
+
+
+def _art(request: Request, held: repo.Tv, key: str, scale: float) -> str:
+    """This TV's address of a title's Plex backdrop, at the width its screen draws the stage."""
+    address = tv_viewer.img_url(request, held, "plex-art", key)
+    return f"{address}&w={round(_STAGE_WIDTH * scale)}"
 
 
 def _picture(
-    request: Request, held: repo.Tv, value: str, *, named: bool, still: bool = False
+    request: Request,
+    held: repo.Tv,
+    value: str,
+    *,
+    named: bool,
+    still: bool = False,
+    scale: float = 1.0,
 ) -> str | None:
-    """This TV's address of the picture *value* names, a *still* of an episode or not; None for
-    one it has no address for."""
+    """This TV's address of the picture *value* names, a *still* of an episode or not, for a
+    screen *scale* of the stage; None for one it has no address for."""
     if (plex := _PLEX_PICTURE.fullmatch(value)) is not None:
         query = parse_qs(plex.group(2) or "")
         if "source" in query:
@@ -179,30 +206,33 @@ def _picture(
         kind = {None: "plex", "art": "plex-art"}.get(query.get("kind", [None])[0])
         if kind is None:
             return None
-        address = tv_viewer.img_url(request, held, kind, plex.group(1))
         if kind == "plex-art":
-            return address
+            return _art(request, held, plex.group(1), scale)
+        address = tv_viewer.img_url(request, held, kind, plex.group(1))
         asked = query.get("w", [""])[0]
         least = _PLEX_STILL_WIDTH if still else _PLEX_POSTER_WIDTH
         # The web page's narrower width would blur on the TV's wider cards.
-        width = max(int(asked), least) if asked.isdigit() else least
-        return f"{address}&w={width}"
+        width = max(int(asked), least) if _WIDTH.fullmatch(asked) else least
+        return f"{address}&w={math.ceil(width * scale)}"
     if (tmdb := _TMDB_PICTURE.fullmatch(value)) is not None:
-        return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1)), tmdb.group(2))
+        return tv_viewer.img_url(request, held, _tmdb_kind(tmdb.group(1), scale), tmdb.group(2))
     if named and (path := _TMDB_PATH.fullmatch(value)) is not None:
-        return tv_viewer.img_url(request, held, "tmdb-w342", path.group(1))
+        return tv_viewer.img_url(request, held, _tmdb_kind("w342", scale), path.group(1))
     return None
 
 
-def _pictures(request: Request, held: repo.Tv, value: Any, key: str = "") -> Any:
-    """*value* with every picture address in it made this TV's own."""
+def _pictures(
+    request: Request, held: repo.Tv, value: Any, key: str = "", scale: float = 1.0
+) -> Any:
+    """*value* with every picture address in it made this TV's own, for a screen *scale* of the
+    stage."""
     if isinstance(value, dict):
-        return {k: _pictures(request, held, v, k) for k, v in value.items()}
+        return {k: _pictures(request, held, v, k, scale) for k, v in value.items()}
     if isinstance(value, list):
-        return [_pictures(request, held, v, key) for v in value]
+        return [_pictures(request, held, v, key, scale) for v in value]
     if isinstance(value, str):
         named = key in _PICTURE_KEYS
-        shown = _picture(request, held, value, named=named, still=key == "thumb_url")
+        shown = _picture(request, held, value, named=named, still=key == "thumb_url", scale=scale)
         if shown is not None or named:
             return shown
     return value
@@ -214,7 +244,7 @@ def _body(answer: Response) -> Any:
 
 def _relay(request: Request, viewer: Viewer, answer: Response, **extra: Any) -> Response:
     """The twin's *answer* as the TV is given it: its pictures this TV's own."""
-    shown = _pictures(request, viewer.tv, _body(answer))
+    shown = _pictures(request, viewer.tv, _body(answer), scale=_scale(request))
     if isinstance(shown, dict):
         shown.update(extra)
     relayed = JSONResponse(shown, status_code=answer.status_code)
@@ -337,15 +367,17 @@ def _card(
         state, done = raw.get("state"), raw.get("percent")
     year = raw.get("year")
     poster = raw.get("poster_url")
+    if isinstance(poster, str):
+        poster = _picture(request, held, poster, named=True, scale=_scale(request))
     return {
         "ref": ref,
         "rating_key": rating_key,
         "title": str(raw.get("title") or ""),
         "year": year if isinstance(year, int) and not isinstance(year, bool) else None,
         "kind": "show" if show else "movie",
-        "poster": _picture(request, held, poster, named=True) if isinstance(poster, str) else None,
+        "poster": poster if isinstance(poster, str) else None,
         "backdrop": (
-            tv_viewer.img_url(request, held, "plex-art", ref.partition("-")[2])
+            _art(request, held, ref.partition("-")[2], _scale(request))
             if ref.startswith(("movie-", "show-"))
             else None
         ),
@@ -610,7 +642,7 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     kind, _, key = ref.partition("-")
     if kind in ("movie", "show") and not body.get("backdrop_url"):
         # With no TMDB backdrop, Plex's own: the Watch page's banner shows it too.
-        extra["backdrop_url"] = tv_viewer.img_url(request, viewer.tv, "plex-art", key)
+        extra["backdrop_url"] = _art(request, viewer.tv, key, _scale(request))
     download = body.get("download")
     if isinstance(download, dict) and download.get("state"):
         # Said as Home's cards say it.

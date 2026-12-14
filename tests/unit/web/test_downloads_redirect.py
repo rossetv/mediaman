@@ -337,9 +337,12 @@ def test_a_stale_answer_without_javascript_never_says_downloads_cannot_be_checke
     assert "check downloads" not in shown
 
 
-def test_a_stale_answer_still_seeds_the_scripted_row_with_its_outage(
+def test_a_stale_answer_never_seeds_the_scripted_row_but_holds_its_room(
     signed_in, downloading, asked, monkeypatch
 ):
+    """Old only because nobody asked lately: the row must not open on titles that may be long
+    gone, nor say that downloads cannot be checked, before its first answer; but its room is
+    kept, so a download still there does not push the rows under it down at the first poll."""
     import json
 
     _held_answer(monkeypatch, 12 * 60)
@@ -347,7 +350,38 @@ def test_a_stale_answer_still_seeds_the_scripted_row_with_its_outage(
     html = signed_in("viewer").get("/").text
     seed = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
 
-    assert seed["downloading"]["outage"]
+    assert seed["downloading"] is None
+    assert html.count("dlx-skel__card") == 1
+
+
+def test_a_long_old_answer_holds_no_room_for_the_scripted_row(
+    signed_in, downloading, asked, monkeypatch
+):
+    """Hours old, the downloads it names have likely finished: reserving their room would only
+    collapse at the first poll."""
+    import json
+
+    _held_answer(monkeypatch, 2 * 60 * 60)
+
+    html = signed_in("viewer").get("/").text
+    seed = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
+
+    assert seed["downloading"] is None
+    assert html.count("dlx-skel__card") == 0
+
+
+def test_a_recent_answer_holds_its_room_without_seeding_the_scripted_row(
+    signed_in, downloading, asked, monkeypatch
+):
+    import json
+
+    _held_answer(monkeypatch, 5 * 60)
+
+    html = signed_in("viewer").get("/").text
+    seed = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
+
+    assert seed["downloading"] is None
+    assert html.count("dlx-skel__card") == 1
 
 
 def test_a_stale_answer_without_javascript_still_says_a_check_that_failed(
