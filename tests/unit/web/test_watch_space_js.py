@@ -332,3 +332,33 @@ def test_a_show_that_is_playing_is_sent_again_whole_once_it_is_confirmed():
         {"seasons": ["12", "13"], "even_if_playing": True},
     ]
     assert out["toasts"] == ["Deleted Dockside."]
+
+
+def test_a_title_plex_could_not_be_asked_about_is_asked_about_as_plex_unchecked():
+    out = _run("deletePlayingUnknown")
+    assert out["asked"][1][0] == "Couldn’t check Plex"
+    assert out["toasts"] == ["Deleted Sundial."]
+
+
+def test_a_show_only_partly_deleted_says_it_was_only_partly_deleted():
+    out = _run("deleteShowPartly")
+    assert len(out["toasts"]) == 1
+    toast = out["toasts"][0]
+    assert (
+        "Dockside" in toast and "1 of 3 seasons" in toast and "Sonarr refused the delete." in toast
+    )
+    assert not toast.startswith("Couldn’t delete")
+
+
+def test_deletes_ending_together_ask_for_the_figures_once():
+    out = _run("deleteDoneAskedOnce")
+    assert out["toasts"] == ["Deleted Dockside."]
+    assert out["show"] == 1
+    assert out["burst"] == 1
+
+
+def test_nothing_reclaimable_anywhere_is_said_in_words_not_as_0_gb():
+    out = _run("nothingToReclaim")
+    assert "0 GB" not in out["room"] and "evicted if needed" not in out["room"]
+    assert "nothing to reclaim" in out["room"]
+    assert out["none"] is True

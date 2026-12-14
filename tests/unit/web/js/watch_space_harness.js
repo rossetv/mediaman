@@ -266,7 +266,7 @@ async function page(setup = () => {}) {
     async run(ms) { timers.filter((t) => t.fn && t.ms <= ms).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
     /* Every animation that is running comes to its end, as the time for it passing would. */
     async finishAnimations() { animations.splice(0).forEach((a) => a.finish()); await settle(); },
-    async refresh() { doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done' } }); await settle(); },
+    async refresh() { doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done' } }); await p.run(150); },
     text: (sel) => (one(sel) ? one(sel).textContent.replace(/ /g, ' ') : null),
     line: (key) => all('[data-line="' + key + '"] .space-item').filter((li) => !li.inert).map((li) => li.querySelector('.space-item__title').textContent.replace(/ /g, ' ')),
     evictedRows: () => all('#space-evicted .space-item').filter((li) => !li.inert).map((li) => li.querySelector('.space-item__title').textContent.replace(/\u00a0/g, ' ')),
@@ -649,6 +649,51 @@ scenarios.deleteShowInOneRequest = () => deleting({ kind: 'tv', replies: [],
   items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
 scenarios.deleteShowPlaying = () => deleting({ kind: 'tv', replies: [PLAYING],
   items: [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })] });
+
+const SHOW = [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })];
+scenarios.deletePlayingUnknown = () => deleting({ replies: [{ ...PLAYING, data: { playing: true, plex_unreadable: true },
+  message: 'mediaman couldn’t check whether Sundial is playing on Plex. Delete it anyway?' }] });
+scenarios.deleteShowPartly = () => deleting({ kind: 'tv', items: SHOW,
+  replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11'] }, message: 'Sonarr refused the delete.' }] });
+
+/* A show's seasons all deleted at once, then two titles' deletes ending a moment apart: the figures are asked for once each time. */
+scenarios.deleteDoneAskedOnce = async () => {
+  const p = await page((s) => { s.heavy.tv = SHOW; s.deletes = []; });
+  p.ctx.MM.reauth = null;
+  await p.open();
+  await p.click(p.one('.space-cat[data-k="tv"]'));
+  await settled(p);
+  const stats = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+  await p.run(1000);
+  const before = stats();
+  await p.click(p.one('.space-heavy__del'));
+  await settled(p);
+  await settled(p);
+  const soon = stats() - before;
+  await p.run(1000);
+  const show = stats() - before;
+  const mid = stats();
+  ['a', 'b'].forEach((id) => p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'delete', id } }));
+  await p.later(60);
+  p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: 'c' } });
+  await p.run(1000);
+  return { soon, show, burst: stats() - mid, toasts: p.toasts.map((t) => t.message) };
+};
+
+/* Nothing is reclaimable anywhere: the Reclaimable figure says so in words. */
+scenarios.nothingToReclaim = async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    st.reclaimable_bytes = 0;
+    st.evictable_bytes = 0;
+    st.available_bytes = st.above_keep_free_bytes;
+    st.disks.forEach((d) => { d.reclaimable_bytes = 0; d.evictable_bytes = 0; });
+    Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
+  });
+  await p.open();
+  const room = p.one('.space-stat[data-part="room"]');
+  return { room: room.textContent.replace(/ /g, ' '), none: room.classList.contains('is-none') };
+};
 
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
