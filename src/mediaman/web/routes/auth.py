@@ -29,6 +29,7 @@ from mediaman.web.auth.password_hash import (
     user_must_change_password,
 )
 from mediaman.web.auth.password_policy import is_strong
+from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.auth.return_path import safe_return_path
 from mediaman.web.auth.session_store import (
     create_session,
@@ -95,6 +96,8 @@ def login_page(
     out: str = Query(default=""),
     next_page: str = Query(default="", alias="next"),
 ) -> Response:
+    if get_db().execute("SELECT 1 FROM admin_users LIMIT 1").fetchone() is None:
+        return RedirectResponse("/setup", status_code=302)
     # Whoever is signed in already goes on to the page they asked for. Not when the address
     # says why they are here: a page sends its person here when a call of its own is refused,
     # and sending them back to it would go round for ever.
@@ -285,6 +288,8 @@ def login_submit(
         client_ip=client_ip,
         remember=remember,
     )
+    # Typing the password just now is a fresh proof, so a sensitive action needs no second prompt.
+    grant_recent_reauth(conn, token, username)
     # The cookie is replaced, whoever it was of; what the person had under way goes on.
     if replaced and replaced_user:
         if replaced_user == username:
