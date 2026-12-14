@@ -1,5 +1,5 @@
-"""tv.js under node: a stream that never starts, a picture hls.js fails to decode, and a step
-back or on held down."""
+"""tv.js under node: a stream that never starts, a picture hls.js fails to decode, a stream that
+ends early, a Stop nobody answered, and a step back or on held down."""
 
 from __future__ import annotations
 
@@ -56,6 +56,14 @@ def test_a_decoding_error_is_mended_in_place_before_the_stream_is_loaded_anew() 
     assert out["streams"] == 1 and out["asks"] == [] and out["errors"] == []
     # Attached anew, the video is played on.
     assert out["resumed"]
+
+
+def test_a_pick_up_after_a_restart_that_never_starts_is_asked_for_again_and_never_given_up_on() -> None:
+    out = _run("slowPickUp")
+    assert "is starting it" in out["starting"]
+    assert out["errors"] == 0 and "didn&rsquo;t start" not in out["says"]
+    assert out["asks"][0] == "resume" and out["asks"].count("again") >= 2
+    assert out["buttons"] == ["Stop"]
 
 
 def test_a_step_held_down_shows_where_it_goes_and_seeks_there_once_it_is_let_go() -> None:

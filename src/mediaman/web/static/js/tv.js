@@ -615,6 +615,7 @@
     var at = lost && was && loaded === was.play_id ? position() : lastPlace({ play_id: lost && lost.id, start_s: null });
     var paused = was ? !wanted : lost && lost.paused;
     if (lost && was && loaded === was.play_id) still();
+    if (got.play && (mode === 'resuming' || (boot && boot !== got.boot))) pickUpKey = got.play.rating_key;
     playing(got.play);
     if (lost) resume(lost, at, paused, got.boot, Boolean(was));
     else if (was && !got.play && boot !== got.boot) restarted(was);
@@ -682,6 +683,7 @@
   var resumingFrom = false;  // whether mediaman restarted, rather than the network dropped out
   var askAgain = null;       // the pick-up mediaman did not answer, asked again as it next answers
   var pickingUp = false;     // the film that was lost goes on over its own last picture, until it plays
+  var pickUpKey = null;      // the title picked up, whose start is never given up on, until it plays
 
   var storedAt = 0;
 
@@ -777,6 +779,7 @@
     var was = play;
     play = next;
     if (!next) {
+      pickUpKey = null;
       cutAt = cutSeen = cutTries = 0;
       clearTimeout(againTimer);
       againTimer = null;
@@ -1650,6 +1653,7 @@
     begunThere = true;
   }
   function begun() {
+    pickUpKey = null;
     begunOf = play && play.play_id;
     begunKey = play && play.rating_key;
     // It plays again: no start again is waited for.
@@ -2651,6 +2655,8 @@
   function startGivenUp() {
     startAt = now();
     if (copyFailed(true)) return;
+    // Playback goes on after a restart, however long Plex takes: its start is asked for again.
+    if (play.rating_key === pickUpKey) { ask('again', true); return; }
     broken = true;
     if (!breaks || netBroke) cutOffOf = play.play_id;
     tell();

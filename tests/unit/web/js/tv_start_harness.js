@@ -116,6 +116,26 @@ const SCENARIOS = {
     await t.step(1500);
     return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors };
   },
+  // A film picked up after a restart, on a page opened again, whose stream never plays: asked for
+  // again rather than given up on.
+  async slowPickUp() {
+    const t = tv({ kept: 'old' });
+    t.store['mm-tv-resume'] = JSON.stringify({ ticket: 'ticket-p1', id: 'p1', boot: 'a', title: 'Glass Orchard', paused: false });
+    t.store['mm-tv-place'] = 'p1 1500';
+    t.now = null;
+    t.answers.poll = () => ready({ boot: 'b', play: t.now, resume: t.now ? 'ticket-' + t.now.play_id : null });
+    let n = 1;
+    t.answers.ask = () => { n += 1; t.now = film({ play_id: 'p' + n, state: 'loading', start_s: 1500 }); return { ok: true }; };
+    t.video.stuck = true;
+    t.run();
+    let starting = '';
+    for (let s = 0; s < 400; s += 1) {
+      await t.step(1000);
+      if (s === 5) starting = t.says();
+    }
+    const states = t.paths('poll').map((c) => c.body.report).filter(Boolean).map((r) => r.state);
+    return { starting, asks: asks(t), errors: states.filter((s) => s === 'error').length, says: t.says(), buttons: buttonsOf(t) };
+  },
   // Right held down for three seconds with the controls away, its repeats as a remote sends them.
   async heldStep() {
     const t = tv({ kept: 'old' });
