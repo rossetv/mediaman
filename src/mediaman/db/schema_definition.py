@@ -997,6 +997,15 @@ CREATE TABLE IF NOT EXISTS copy_checks (
     reason TEXT
 );
 
+-- The AI calls of each month (YYYY-MM, UTC) by provider, and their estimated cost in US dollars.
+CREATE TABLE IF NOT EXISTS ai_usage (
+    month TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (month, provider)
+);
+
 CREATE TABLE IF NOT EXISTS eviction_meta (
     key TEXT PRIMARY KEY,
     value TEXT

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 
+from mediaman.core.time import now_utc
+from mediaman.db import write_transaction
 from mediaman.services.ai.models import CACHE_WRITE_FACTOR, find
 
 logger = logging.getLogger(__name__)
@@ -40,8 +44,18 @@ def cost(model_id: str, used: Usage) -> float | None:
     ) / 1_000_000 + used.web_searches * WEB_SEARCH_FEE
 
 
-def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usage | None) -> None:
-    """One line for each call, answered or not; a call that used nothing known logs zeros."""
+def log_usage(
+    job: str,
+    provider: str,
+    model_id: str,
+    seconds: float,
+    used: Usage | None,
+    conn: sqlite3.Connection | None = None,
+) -> None:
+    """One line for each call, answered or not; a call that used nothing known logs zeros.
+    With *conn*, a call that used tokens is added to its month's count and cost."""
+    if conn is not None and used is not None:
+        _record(conn, provider, cost(model_id, used) or 0.0, now_utc())
     used = used or Usage()
     estimate = cost(model_id, used)
     logger.info(
@@ -59,3 +73,30 @@ def log_usage(job: str, provider: str, model_id: str, seconds: float, used: Usag
         used.web_searches,
         "-" if estimate is None else f"{estimate:.6f}",
     )
+
+
+def _month(now: datetime) -> str:
+    return now.strftime("%Y-%m")
+
+
+def _record(conn: sqlite3.Connection, provider: str, estimate: float, now: datetime) -> None:
+    try:
+        with write_transaction(conn):
+            conn.execute(
+                "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, ?, 1, ?) "
+                "ON CONFLICT (month, provider) DO UPDATE SET calls = calls + 1, "
+                "cost_usd = cost_usd + excluded.cost_usd",
+                (_month(now), provider, estimate),
+            )
+    # rationale: the count is for the settings page; a call that was answered stays answered.
+    except sqlite3.Error:
+        logger.warning("AI usage not counted", exc_info=True)
+
+
+def month_usage(conn: sqlite3.Connection, now: datetime) -> dict[str, dict[str, float]]:
+    """The calls and estimated cost in US dollars of each provider in the month of *now*
+    (UTC), for the providers called in it."""
+    rows = conn.execute(
+        "SELECT provider, calls, cost_usd FROM ai_usage WHERE month = ?", (_month(now),)
+    ).fetchall()
+    return {row[0]: {"calls": row[1], "cost_usd": row[2]} for row in rows}

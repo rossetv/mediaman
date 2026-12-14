@@ -319,7 +319,7 @@ def ask_claude(
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
         served = getattr(message, "model", None) or model
-        log_usage(job, "anthropic", served, monotonic() - started, _usage_of(sent))
+        log_usage(job, "anthropic", served, monotonic() - started, _usage_of(sent), conn)
     if items is None:
         raise OpenAIUnavailable
     return screen_web_items(items) if web_search else items
