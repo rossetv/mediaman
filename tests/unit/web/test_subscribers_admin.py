@@ -590,6 +590,47 @@ class TestSendNewsletterInBackground:
         assert len(calls) == 1
         assert len(self._audit_rows(conn)) == 1
 
+    def test_a_send_is_in_history_from_the_moment_it_starts(self, authed_client, app):
+        """A restart mid-send must not leave History blank, or the admin may send it again."""
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        _insert_subscriber(conn, "other@example.com")
+        go, _calls, send = self._held_send()
+
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            authed_client.post(
+                "/api/newsletter/send",
+                json={"recipients": ["reader@example.com", "other@example.com"]},
+            )
+            during = conn.execute(
+                "SELECT actor, detail FROM audit_log WHERE action = 'sec:newsletter.started'"
+            ).fetchall()
+            go.set()
+            _finished(authed_client)
+
+        assert len(during) == 1
+        assert during[0]["actor"] == "testadmin"
+        assert '"recipients":2' in during[0]["detail"].replace(" ", "")
+        assert len(self._audit_rows(conn)) == 1
+
+    def test_a_send_is_not_cut_off_when_the_server_stops(self, authed_client, app):
+        """Python waits for a thread that is not a daemon before it exits."""
+        from mediaman.web.routes import subscribers
+
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        go, _calls, send = self._held_send()
+
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            authed_client.post("/api/newsletter/send", json={"recipients": ["reader@example.com"]})
+            daemon = subscribers._send_thread.daemon
+            go.set()
+            _finished(authed_client)
+
+        assert daemon is False
+
     def test_a_viewer_cannot_read_how_a_send_went(self, app):
         conn = app.state.db
         create_user(conn, "reader", "testpass123", enforce_policy=False, role="viewer")

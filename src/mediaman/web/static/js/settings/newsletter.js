@@ -474,12 +474,17 @@
       var MAX_FAILURES = 4;
       var STATUS_URL = '/api/newsletter/send/status';
 
-      var LOST = 'Couldn’t tell whether the weekly email went out. Check History before sending again.';
+      // The server puts the send in History as it starts, so the time it began finds it there.
+      function lostSince(at) {
+        var when = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return 'A send started at ' + when + '. Check History before sending again.';
+      }
 
       // Resolves with the send's outcome; once the send is accepted, losing track of it is never
       // put as "try again", which could mail everyone twice.
       function followSend() {
         var failures = 0;
+        var LOST = lostSince(new Date());
         return new Promise(function (resolve) {
           function tick() {
             MM.api.get(STATUS_URL).then(function (st) {
