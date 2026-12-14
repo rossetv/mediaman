@@ -7,6 +7,8 @@ and api_send_newsletter in mediaman.web.routes.subscribers.
 from __future__ import annotations
 
 import sqlite3
+import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -71,6 +73,31 @@ def _reset_subscriber_limiter():
 
 def _insert_subscriber(conn, email: str, active: int = 1) -> None:
     insert_subscriber(conn, email=email, active=active)
+
+
+def _configure_mail(conn) -> None:
+    for key, value in (
+        ("mailgun_domain", "mg.example.com"),
+        ("mailgun_api_key", "key-testvalue"),
+        ("mailgun_from_address", "media@example.com"),
+        ("base_url", "http://mediaman.local"),
+    ):
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, 'x')",
+            (key, value),
+        )
+    conn.commit()
+
+
+def _finished(client) -> dict:
+    """The outcome of the send the last POST started, once it is over."""
+    from mediaman.web.routes import subscribers
+
+    if subscribers._send_thread is not None:
+        subscribers._send_thread.join(5)
+    status = client.get("/api/newsletter/send/status").json()
+    assert status["status"] == "done", status
+    return status["result"]
 
 
 class TestListSubscribers:
@@ -215,6 +242,7 @@ class TestSendNewsletter:
 
     def test_sends_to_active_subscribers(self, authed_client, app):
         conn = app.state.db
+        _configure_mail(conn)
         _insert_subscriber(conn, "reader@example.com", active=1)
 
         with patch("mediaman.services.mail.newsletter.send_newsletter") as mock_send:
@@ -223,9 +251,9 @@ class TestSendNewsletter:
                 "/api/newsletter/send",
                 json={"recipients": ["reader@example.com"]},
             )
+            body = _finished(authed_client)
 
-        assert resp.status_code == 200
-        body = resp.json()
+        assert resp.status_code == 202
         assert body["ok"] is True
         assert body["sent_to"] == 1
         mock_send.assert_called_once()
@@ -244,6 +272,7 @@ class TestSendNewsletter:
         assert resp.json()["ok"] is False
 
     def test_rejected_requests_do_not_use_up_the_send_limiter(self, authed_client, app):
+        _configure_mail(app.state.db)
         _insert_subscriber(app.state.db, "ok@example.com")
         for _ in range(3):
             resp = authed_client.post("/api/newsletter/send", json={"recipients": []})
@@ -255,7 +284,8 @@ class TestSendNewsletter:
             resp = authed_client.post(
                 "/api/newsletter/send", json={"recipients": ["ok@example.com"]}
             )
-        assert resp.status_code == 200
+            _finished(authed_client)
+        assert resp.status_code == 202
 
     def test_rejects_unknown_recipients(self, authed_client, app):
         """Recipients not in the subscribers table must be silently dropped."""
@@ -291,8 +321,9 @@ class TestSendNewsletter:
         )
         assert resp.status_code in (302, 303, 401, 403)
 
-    def test_send_failure_returns_502(self, authed_client, app):
+    def test_a_send_that_fails_reports_the_failure(self, authed_client, app):
         conn = app.state.db
+        _configure_mail(conn)
         _insert_subscriber(conn, "ok@example.com", active=1)
 
         import requests as _requests
@@ -301,13 +332,15 @@ class TestSendNewsletter:
             "mediaman.services.mail.newsletter.send_newsletter",
             side_effect=_requests.ConnectionError("SMTP failure"),
         ):
-            resp = authed_client.post(
+            authed_client.post(
                 "/api/newsletter/send",
                 json={"recipients": ["ok@example.com"]},
             )
+            result = _finished(authed_client)
 
-        assert resp.status_code == 502
-        assert resp.json()["ok"] is False
+        assert result["ok"] is False
+        assert result["error"] == "send_failed"
+        assert result["message"]
 
 
 class TestSendNewsletterOutcome:
@@ -323,17 +356,7 @@ class TestSendNewsletterOutcome:
 
     @staticmethod
     def _configure(conn, *, with_content=True):
-        for key, value in (
-            ("mailgun_domain", "mg.example.com"),
-            ("mailgun_api_key", "key-testvalue"),
-            ("mailgun_from_address", "media@example.com"),
-            ("base_url", "http://mediaman.local"),
-        ):
-            conn.execute(
-                "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, 'x')",
-                (key, value),
-            )
-        conn.commit()
+        _configure_mail(conn)
         if with_content:
             insert_media_item(
                 conn, id="mi1", title="Movie", plex_rating_key="rk1", added_at=now_utc()
@@ -351,7 +374,11 @@ class TestSendNewsletterOutcome:
             patch("mediaman.services.arr.build.build_radarr_from_db", return_value=None),
             patch("mediaman.services.arr.build.build_sonarr_from_db", return_value=None),
         ):
-            return client.post("/api/newsletter/send", json={"recipients": recipients})
+            resp = client.post("/api/newsletter/send", json={"recipients": recipients})
+            if resp.status_code != 202:
+                return resp
+            result = _finished(client)
+        return SimpleNamespace(status_code=resp.status_code, json=lambda: result)
 
     @staticmethod
     def _audit_rows(conn):
@@ -452,8 +479,8 @@ class TestSendNewsletterOutcome:
 
         resp = self._send(authed_client, ["a@example.com"], mailgun)
 
-        assert resp.status_code == 502
         assert resp.json()["ok"] is False
+        assert resp.json()["error"] == "send_failed"
         assert not self._audit_rows(conn)
 
     def test_a_partial_failure_reports_the_count_that_went_out(self, authed_client, app):
@@ -468,7 +495,7 @@ class TestSendNewsletterOutcome:
 
         resp = self._send(authed_client, ["good@example.com", "bad@example.com"], mailgun)
 
-        assert resp.status_code == 200
+        assert resp.status_code == 202
         assert resp.json()["sent_to"] == 1
         assert resp.json()["failed"] == 1
         assert '"sent_to":1' in self._audit_rows(conn)[0]["detail"]
@@ -482,12 +509,96 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"], mailgun)
 
         body = resp.json()
-        assert resp.status_code == 200
+        assert resp.status_code == 202
         assert body["ok"] is True
         assert body["sent_to"] == 0
         assert "nothing to send" in body["message"].lower()
         mailgun.send.assert_not_called()
         assert not self._audit_rows(conn)
+
+
+class TestSendNewsletterInBackground:
+    """A send runs after the answer, so the request is never held for as long as the mail takes."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_newsletter_limiter(self):
+        from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
+
+        NEWSLETTER_LIMITER.reset()
+        yield
+        NEWSLETTER_LIMITER.reset()
+
+    @staticmethod
+    def _held_send():
+        """A send_newsletter stand-in that waits until let go, and counts its calls."""
+        go = threading.Event()
+        calls = []
+
+        def send(**kwargs):
+            calls.append(kwargs["recipients"])
+            go.wait(5)
+            return SendResult(sent=1, attempted=1)
+
+        return go, calls, send
+
+    @staticmethod
+    def _audit_rows(conn):
+        return conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'sec:newsletter.sent'"
+        ).fetchall()
+
+    def test_the_answer_comes_before_the_mail_has_gone_and_the_send_still_finishes(
+        self, authed_client, app
+    ):
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        go, calls, send = self._held_send()
+
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            resp = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            )
+            during = authed_client.get("/api/newsletter/send/status").json()
+            go.set()
+            result = _finished(authed_client)
+
+        assert (resp.status_code, resp.json()["status"]) == (202, "started")
+        assert during["status"] == "running"
+        assert result == {"ok": True, "sent_to": 1}
+        assert calls == [["reader@example.com"]]
+        assert len(self._audit_rows(conn)) == 1
+
+    def test_a_second_send_while_one_runs_joins_it_and_mails_nobody_twice(self, authed_client, app):
+        conn = app.state.db
+        _configure_mail(conn)
+        _insert_subscriber(conn, "reader@example.com")
+        go, calls, send = self._held_send()
+
+        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+            first = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            )
+            second = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            )
+            go.set()
+            _finished(authed_client)
+
+        assert first.json()["status"] == "started"
+        assert (second.status_code, second.json()["status"]) == (202, "running")
+        assert len(calls) == 1
+        assert len(self._audit_rows(conn)) == 1
+
+    def test_a_viewer_cannot_read_how_a_send_went(self, app):
+        conn = app.state.db
+        create_user(conn, "reader", "testpass123", enforce_policy=False, role="viewer")
+        client = TestClient(app)
+        client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "reader"))
+
+        resp = client.get("/api/newsletter/send/status", follow_redirects=False)
+
+        assert resp.status_code in (302, 303, 401, 403)
 
 
 class TestResolveNewsletterRecipients:
@@ -601,6 +712,7 @@ class TestSubscriberAuditEvents:
         NEWSLETTER_LIMITER.reset()
 
         conn = app.state.db
+        _configure_mail(conn)
         _insert_subscriber(conn, "letter@example.com", active=1)
         with patch(
             "mediaman.services.mail.newsletter.send_newsletter",
@@ -610,7 +722,8 @@ class TestSubscriberAuditEvents:
                 "/api/newsletter/send",
                 json={"recipients": ["letter@example.com"]},
             )
-        assert resp.status_code == 200
+            _finished(authed_client)
+        assert resp.status_code == 202
 
         rows = conn.execute(
             "SELECT detail FROM audit_log WHERE action = 'sec:newsletter.sent'"
