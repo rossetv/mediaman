@@ -136,6 +136,25 @@ const SCENARIOS = {
     const states = t.paths('poll').map((c) => c.body.report).filter(Boolean).map((r) => r.state);
     return { starting, asks: asks(t), errors: states.filter((s) => s === 'error').length, says: t.says(), buttons: buttonsOf(t) };
   },
+  // Stop is not answered, and Back is pressed over the paused film it leaves.
+  async stopUnanswered() {
+    const t = tv({ kept: 'old' });
+    t.answers.poll = () => ready({ play: t.now });
+    t.now = film();
+    t.run();
+    await t.step(50);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(3000);
+    t.answers.ask = [0, null];
+    t.key(STOP);
+    await t.step(12000);
+    const said = t.says();
+    t.answers.ask = () => { t.now = null; return { ok: true }; };
+    t.key(BACK);
+    await t.step(2000);
+    return { said, asks: asks(t), then: t.says() };
+  },
   // Right held down for three seconds with the controls away, its repeats as a remote sends them.
   async heldStep() {
     const t = tv({ kept: 'old' });
