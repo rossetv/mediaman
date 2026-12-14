@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from mediaman.app_factory import _STATIC_DIR, _RevalidatedStaticFiles, _static_version, create_app
 from mediaman.db import set_connection
 from mediaman.web import register_security_middleware
+from mediaman.web.auth.password_hash import create_user
 from mediaman.web.bundles import BUNDLES
 
 _KINDS = {
@@ -88,7 +89,12 @@ def get_page(conn, secret_key, authed_client):
         app = create_app()
         app.state.config = SimpleNamespace(secret_key=secret_key)
         app.state.db = conn
-        client = authed_client(app, conn) if signed_in else TestClient(app)
+        if signed_in:
+            client = authed_client(app, conn)
+        else:
+            # With no user at all, the sign-in page hands over to first-time setup.
+            create_user(conn, "admin", "password1234", enforce_policy=False)
+            client = TestClient(app)
         page = client.get(path, follow_redirects=False)
         assert "text/html" in page.headers["content-type"]
         panes = [u for a in _PANE_ASSETS.findall(page.text) for u in a.split()]
