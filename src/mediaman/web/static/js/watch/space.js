@@ -1828,8 +1828,7 @@
     if (item.tag === 'arrived_today') bits.push('Stays at least a day');
     else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
     else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
-    // Each part whole, its dot kept at the end of a line, so a line too long breaks between parts.
-    bits.forEach(function (b) { add(sub, text('\u00a0· '), el('span', '', b)); });
+    bits.forEach(function (b) { add(sub, el('span', '', b)); });
     var line = el('span', 'space-line');
     var fill = el('span', 'space-line__fill' + (item.tag === 'reclaimable' && !stopped ? ' space-hatch' : ''));
     fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
