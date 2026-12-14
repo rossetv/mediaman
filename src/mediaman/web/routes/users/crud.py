@@ -55,7 +55,8 @@ router = APIRouter()
 _EMAIL_MAX_OCTETS = 320
 
 
-_NOT_AN_ADDRESS = "That isn’t an email address. Check it and try again."
+#: Also the answer to an address another user holds: it says neither which it was nor whose.
+_REFUSED_ADDRESS = "That address can’t be used here. Check it, or use another."
 
 
 def _email_refused(address: str, exc: ValueError) -> Response:
@@ -64,7 +65,7 @@ def _email_refused(address: str, exc: ValueError) -> Response:
     if len(address.strip().encode("utf-8")) > _EMAIL_MAX_OCTETS:
         message = "That address is too long. Use a shorter one."
     else:
-        message = _NOT_AN_ADDRESS
+        message = _REFUSED_ADDRESS
     return respond_err("invalid_email", status=400, message=message)
 
 
@@ -370,9 +371,8 @@ def api_set_my_email(
         _USER_MGMT_LIMITER.release(username, reserved)
         return _email_kept()
     except EmailTakenError:
-        # Answered like a malformed address, so the reply never tells whose an address is.
         logger.warning("user.email_update_rejected actor=%s", _sanitise_log_field(username))
-        return respond_err("invalid_email", status=400, message=_NOT_AN_ADDRESS)
+        return respond_err("invalid_email", status=400, message=_REFUSED_ADDRESS)
     except sqlite3.Error:
         logger.exception("user.email_update failed actor=%s", _sanitise_log_field(username))
         return respond_err(

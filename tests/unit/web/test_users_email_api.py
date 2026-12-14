@@ -86,14 +86,14 @@ class TestPatchOwnEmail:
     def test_invalid_email_returns_400_and_keeps_existing(self, app_factory, authed_client, conn):
         client = _ticketed_client(app_factory, authed_client, conn)
         set_user_email(conn, "admin", "ops@example.com")
-        resp = client.patch("/api/users/me/email", json={"email": "rossetv"})
+        resp = client.patch("/api/users/me/email", json={"email": "not-an-address"})
         assert resp.status_code == 400
         assert resp.json()["error"] == "invalid_email"
         assert get_user_email(conn, "admin") == "ops@example.com"
 
     @pytest.mark.parametrize(
         ("typed", "says"),
-        [("not-an-address", "isn’t an email address"), ("é" * 200 + "@x.com", "too long")],
+        [("not-an-address", "can’t be used here"), ("é" * 200 + "@x.com", "too long")],
         ids=["no at sign", "over 320 octets"],
     )
     def test_a_refused_address_is_answered_in_plain_words(
@@ -113,7 +113,7 @@ class TestPatchOwnEmail:
         set_user_email(conn, "vic", "vic@example.com")
 
         taken = client.patch("/api/users/me/email", json={"email": "VIC@example.com"})
-        malformed = client.patch("/api/users/me/email", json={"email": "rossetv"})
+        malformed = client.patch("/api/users/me/email", json={"email": "not-an-address"})
 
         assert taken.status_code == malformed.status_code == 400
         assert taken.json() == malformed.json()
@@ -340,7 +340,7 @@ class TestAnAdminSetsSomeoneElses:
 
     def test_an_address_refused_for_another_user_is_answered_in_plain_words(self, client, vic):
         message = self._set(client, vic, "not-an-address").json()["message"]
-        assert "isn’t an email address" in message
+        assert "can’t be used here" in message
         assert "not-an-address" not in message
 
     def test_an_address_that_is_none_is_refused_and_the_old_one_stays(self, client, vic, conn):
