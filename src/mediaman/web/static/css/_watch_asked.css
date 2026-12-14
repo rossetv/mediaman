@@ -99,6 +99,14 @@
   .asked-state > .ico { width: 10px; font-size: 9px; }
   .asked-state__dot { margin: 0 2px; }
 }
+/* Where a card is narrowest, 112 px with a mouse below 600 px and from 117 px on a touch screen just
+   past it, "Arrived 13 days ago" still fits whole. */
+@media (max-width: 599.98px) and (hover: hover) and (pointer: fine),
+  (min-width: 600px) and (max-width: 659.98px) and (hover: none),
+  (min-width: 600px) and (max-width: 659.98px) and (pointer: coarse) {
+  .asked-state { font-size: 10.5px; letter-spacing: -.02em; }
+  .asked-state__dot { margin: 0; }
+}
 @media (max-width: 599.98px) {
   .asked-line { margin-bottom: 10px; font-size: 12px; }
   .asked-new { left: 6px; }
