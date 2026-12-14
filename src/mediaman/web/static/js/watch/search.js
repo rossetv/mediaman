@@ -1582,6 +1582,21 @@
       ai.record(q);
     }
 
+    /* The words of *text* at their starts, each led by a space, to find one where a word begins. */
+    function wordStarts(text) {
+      return ' ' + String(text || '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
+        .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    }
+
+    /* What a press on a title keeps of *q*: the title's name, when *q* was the start of a word of it. */
+    function pickedAs(q, node) {
+      var link = node.closest('[data-title-ref]');
+      var card = node.closest('.watch-card');
+      var shown = card && card.querySelector('.watch-card__title');
+      var name = ((link && link.getAttribute('data-title')) || (shown && shown.textContent) || '').trim();
+      return name && wordStarts(name).indexOf(wordStarts(q)) > -1 ? name : q;
+    }
+
     /* ── Titles like one ── */
 
     function likeFace(poster) {
@@ -2726,7 +2741,7 @@
     });
     results.addEventListener('click', function (e) {
       var q = input.value.trim();
-      if (view === 'results' && q === ownWords && e.target.closest('.watch-suggestion, [data-title-ref], .ask-top')) record(q);
+      if (view === 'results' && q === ownWords && e.target.closest('.watch-suggestion, [data-title-ref], .ask-top')) record(pickedAs(q, e.target));
     });
     veil.addEventListener('click', leaveSheet);
     clear.addEventListener('click', function () {

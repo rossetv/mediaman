@@ -397,6 +397,8 @@
   padding: 10px 12px; font-size: 14px;
   border-radius: var(--r-sm);
   min-height: 44px;
+  /* In the scrolling list a row keeps its height, so a wrapped address never spills into the next. */
+  flex-shrink: 0;
   background: transparent;
   transition: background var(--dur-fast) var(--ease-out);
 }

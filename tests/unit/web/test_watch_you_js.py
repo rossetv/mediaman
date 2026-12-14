@@ -118,6 +118,23 @@ def test_each_group_and_each_asset_loads_once_styles_then_scripts_in_order() -> 
     ]
 
 
+def test_a_group_s_scripts_are_all_fetched_at_once_and_run_in_their_order() -> None:
+    out = _run("scriptsAtOnce")
+    scripts = ["/static/js/a.js", "/static/js/b.js", "/static/js/c.js"]
+    # Each is fetched before any has loaded, not once the one before it has.
+    assert out["preloads"] == [[src, "script", 0] for src in scripts]
+    assert out["assets"] == scripts
+    assert out["loaded"] == scripts
+    assert out["shown"] is True
+
+
+def test_a_group_whose_script_failed_runs_its_scripts_in_order_when_asked_again() -> None:
+    out = _run("scriptFailsThenRetried")
+    assert out["failed"] == {"loaded": ["/static/js/a.js"], "shown": False, "toasts": 1}
+    assert out["loaded"] == ["/static/js/a.js", "/static/js/b.js", "/static/js/c.js"]
+    assert out["shown"] is True
+
+
 def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
     out = _run("hideTimer")
     assert 260 in out["full"]

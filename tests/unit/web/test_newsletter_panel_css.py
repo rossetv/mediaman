@@ -21,3 +21,9 @@ def test_the_select_buttons_wrap_rather_than_clip_in_a_narrow_box() -> None:
     button = style(".setg-pg .recipient-toggles .btn", PANELS)
     assert row["flex-wrap"] == "wrap"
     assert button["white-space"] == "normal" and button["max-width"] == "100%"
+
+
+def test_a_recipient_row_keeps_its_height_in_the_scrolling_list() -> None:
+    # A row squeezed to fit the list's height lets a wrapped address spill over the next row.
+    assert style(".setg-pg .recipient-list", PANELS)["flex-direction"] == "column"
+    assert style(".setg-pg .recipient-item", PANELS)["flex-shrink"] == "0"
