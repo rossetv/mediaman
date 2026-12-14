@@ -29,6 +29,9 @@ class TestFormatBytes:
     def test_bytes(self):
         assert format_bytes(500) == "500 B"
 
+    def test_a_fraction_of_a_byte_is_said_in_bytes(self):
+        assert format_bytes(0.5) == "0.5 B"  # type: ignore[arg-type]
+
     def test_kilobytes(self):
         assert format_bytes(2048) == "2 KB"
 

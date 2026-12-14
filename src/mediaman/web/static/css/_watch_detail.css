@@ -598,6 +598,28 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* Languages that could not be read: quiet words, and a Try again that keeps the line's height and,
    wrapped, starts in line with the words. */
 .lp-langs.is-failed > .lp-langs-words { color: var(--t3); }
+/* The words come from Plex after the page is drawn, and may be a few or many, so the line is the
+   same height whatever they say: Languages and its button, then the words in two lines, cut short
+   past that (the chooser names every one). Nothing under it moves when they come. */
+.ttl__main > .ttl__credit.lp-langs:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
+  row-gap: 10px; max-width: 68ch;
+}
+.lp-langs > .ttl__credit-label { grid-area: 1 / 1; }
+.lp-langs > .lp-langs-add, .lp-langs > .lp-langs-again { grid-area: 1 / 2; }
+/* Wider, where the line stops short of the page's edge, its button follows the label as a
+   director's name does, rather than standing alone at an edge nothing else shares. */
+@media (min-width: 700px) {
+  .ttl__main > .ttl__credit.lp-langs:not([hidden]) { grid-template-columns: auto minmax(0, 1fr); }
+  .lp-langs > .lp-langs-add, .lp-langs > .lp-langs-again { justify-self: start; margin-inline-start: -4px; }
+}
+.lp-langs > .lp-langs-words {
+  grid-area: 2 / 1 / 3 / 3; display: -webkit-box; height: 2lh; overflow: hidden;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+/* While Plex is asked: a bar about as long as the usual words, and Add a language's place kept. */
+.lp-langs-skel { width: 16em; max-width: 100%; margin-block: calc((1lh - 12px) / 2); }
+.lp-langs.is-reading > .lp-langs-add { visibility: hidden; }
 .lp-langs-again { margin: -12px -4px; }
 /* Their 44px boxes reach 12px into the lines around them, so the ring is drawn round the words
    alone and, wrapped, keeps clear of the line above. */

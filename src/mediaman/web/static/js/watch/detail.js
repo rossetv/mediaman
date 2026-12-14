@@ -1578,8 +1578,10 @@
   /* ── Languages: what the film has, and a way to add one before it is played ── */
   function languagesLine(key, title, ofShow) {
     var line = el('p', 'ttl__credit lp-langs');
-    line.hidden = true;
-    if (!window.MM.tracks || !window.MM.languages) return line;
+    if (!window.MM.tracks || !window.MM.languages) {
+      line.hidden = true;
+      return line;
+    }
     var url = '/api/watch/tracks/' + encodeURIComponent(key);
     var words = el('span', 'lp-langs-words');
     var add = button('ttl__retry lp-langs-add', 'Add a language');
@@ -1597,37 +1599,49 @@
       var state = Object.assign({ key: key, title: title, series: ofShow, wholeSeason: ofShow }, data);
       chooser.set(state);
       var has = window.MM.languages.summary(data);
-      var said = (has.audio || 'audio language not marked') + ' · ' + has.subtitles;
+      /* Audio counted past a few languages, as subtitles are, so the line keeps to its two rows:
+         read as subtitles, the audio tracks give their names, folded the same way. */
+      var heard = window.MM.languages.summary({ subtitle_tracks: (data.audio_tracks || []).filter(function (t) { return !t.commentary; }) }).all;
+      var audio = heard ? 'audio in ' + heard.length + ' languages' : has.audio;
+      var said = (audio || 'audio language not marked') + ' · ' + has.subtitles;
       // Its last word never wraps to a line of its own.
       words.textContent = said.charAt(0).toUpperCase() + said.slice(1).replace(/ (\S+)$/, '\u00a0$1');
-      shown(false);
+      shown('read');
     }
-    /* A title Plex has nothing to play of has no line; one that could not be read says so, quietly. */
+    /* One that could not be read says so, quietly; one Plex has nothing to play of, too. */
     function failed(err) {
-      if (err && err.status === 404) {
-        var hadFocus = document.activeElement === again;
-        line.hidden = true;
-        c.langsSaid = null;
-        if (hadFocus) titleEl.focus({ preventScroll: true });
-        return;
-      }
-      words.textContent = 'Couldn’t load the languages.';
-      shown(true);
+      var gone = !!err && err.status === 404;
+      words.textContent = gone ? 'Not found in Plex.' : 'Couldn’t load the languages.';
+      shown(gone ? 'gone' : 'failed');
     }
-    function shown(isFailed) {
+    /* The line keeps its rows whatever comes (see .lp-langs), so nothing under it moves. */
+    function shown(state) {
+      var hadFocus = document.activeElement === again || document.activeElement === words;
+      words.removeAttribute('tabindex');
+      line.classList.remove('is-reading');
+      line.removeAttribute('aria-busy');
+      line.classList.toggle('is-failed', state !== 'read');
+      add.hidden = state !== 'read';
+      again.hidden = state !== 'failed';
+      c.langsSaid = { words: words.textContent, state: state };
+      if (hadFocus && state === 'read') add.focus({ preventScroll: true });
+      else if (hadFocus && state === 'gone') titleEl.focus({ preventScroll: true });
+      else if (hadFocus) again.focus({ preventScroll: true });
+    }
+    /* A bar stands in for the words while Plex is asked; the focus on a Try again waits on it. */
+    function waiting() {
       var hadFocus = document.activeElement === again;
-      var coming = line.hidden;
-      line.classList.toggle('is-failed', isFailed);
-      add.hidden = isFailed;
-      again.hidden = !isFailed;
-      line.hidden = false;
-      // Come where something still glides through, it waits till that has passed.
-      if (coming && clearIn(line) > 0) {
-        core.fadeIn(line);
-        comeClear(line);
+      words.textContent = '';
+      words.appendChild(skel('skel--line lp-langs-skel'));
+      words.appendChild(el('span', 'sr-only', 'Loading'));
+      line.classList.add('is-reading');
+      line.classList.remove('is-failed');
+      line.setAttribute('aria-busy', 'true');
+      again.hidden = true;
+      if (hadFocus) {
+        words.setAttribute('tabindex', '-1');
+        words.focus({ preventScroll: true });
       }
-      c.langsSaid = { words: words.textContent, failed: isFailed };
-      if (hadFocus && !isFailed) add.focus({ preventScroll: true });
     }
     var reading = false;
     function read() {
@@ -1649,6 +1663,8 @@
     }
     again.addEventListener('click', function (e) {
       e.stopPropagation();
+      if (reading) return;
+      waiting();
       read();
     });
     add.addEventListener('click', function (e) {
@@ -1661,10 +1677,12 @@
       show(c.langs.data);
       return line;
     }
-    // Drawn again, it says what it said until it is read anew, so nothing under it moves.
+    // Drawn again, it says what it said until it is read anew; else a bar stands in for the words.
     if (c.langsSaid) {
       words.textContent = c.langsSaid.words;
-      shown(c.langsSaid.failed);
+      shown(c.langsSaid.state);
+    } else {
+      waiting();
     }
     if (drawn) c.readLangs = read;
     else read();
