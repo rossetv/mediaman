@@ -33,7 +33,9 @@ _STYLE = "([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop]"
 PHONES = {"402": (402, 874), "440": (440, 956)}
 
 
-def _open(browser: Any, app: WatchApp, viewport: str, reduced: bool = False) -> Any:
+def _open(
+    browser: Any, app: WatchApp, viewport: str, reduced: bool = False, path: str = "/"
+) -> Any:
     if viewport in PHONES:
         width, height = PHONES[viewport]
         context = browser.new_context(
@@ -49,9 +51,33 @@ def _open(browser: Any, app: WatchApp, viewport: str, reduced: bool = False) -> 
             browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
         )
     page = context.new_page()
-    page.goto(f"{app.url}/")
+    page.goto(f"{app.url}{path}")
     capture.settle(page)
     return page
+
+
+# The sheet over the frames just after a release: where it stands, how opaque, whether it shows.
+_LEAVING = """async ([wrap, sel]) => {
+  const frames = [];
+  for (let i = 0; i < 12; i++) {
+    const panel = document.querySelector(sel);
+    frames.push({
+      top: panel.getBoundingClientRect().top,
+      opacity: parseFloat(getComputedStyle(panel).opacity),
+      shown: getComputedStyle(document.querySelector(wrap)).visibility === 'visible',
+    });
+    await new Promise(r => requestAnimationFrame(r));
+  }
+  return frames;
+}"""
+
+
+def _left_from_where_it_was_dropped(frames: list[dict[str, Any]], rest_top: float) -> None:
+    """Under reduced motion a sheet dragged shut never stands back at rest while it shows, and it
+    is gone or fading by the end of the frames."""
+    shown = [f for f in frames if f["shown"]]
+    assert all(f["top"] > rest_top + 150 for f in shown), frames
+    assert not frames[-1]["shown"] or frames[-1]["opacity"] < 0.9, frames
 
 
 def _open_you(page: Any) -> None:
@@ -278,6 +304,8 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
         assert grab.bounding_box()["y"] > handle_top + 150
         page.mouse.up()
         if reduced:
+            frames = page.evaluate(_LEAVING, [".dl-pop", ".dl-pop__panel"])
+            _left_from_where_it_was_dropped(frames, rest_top=handle_top)
             moving = page.evaluate(
                 "() => document.querySelector('.dl-pop__panel').getAnimations()"
                 ".filter(a => a.transitionProperty === 'transform').length"
@@ -288,5 +316,35 @@ def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
         # It opens again at rest, not where the drag left it.
         _open_downloads(page)
         assert abs(grab.bounding_box()["y"] - handle_top) < 1
+        assert page.evaluate(_STYLE, [".dl-pop__panel", "opacity"]) == "1"
+    finally:
+        page.context.close()
+
+
+def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_leaves_from_where_it_was_dropped(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390", reduced=True, path="/pair")
+    try:
+        page.click(".profile-btn")
+        page.wait_for_selector(".profile-menu[open]")
+        capture.settle(page)
+        rest_top = page.evaluate(_RECT, ".profile-panel")["top"]
+        box = page.locator(".profile-panel > .profile-handle").bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 200, steps=8)
+        assert page.evaluate(_RECT, ".profile-panel")["top"] > rest_top + 150
+        page.mouse.up()
+        frames = page.evaluate(_LEAVING, [".profile-menu", ".profile-panel"])
+        _left_from_where_it_was_dropped(frames, rest_top=rest_top)
+        page.wait_for_selector(".profile-menu:not([open])", state="attached")
+        assert page.evaluate("() => document.activeElement.classList.contains('profile-btn')")
+        page.click(".profile-btn")
+        page.wait_for_selector(".profile-menu[open]")
+        capture.settle(page)
+        assert abs(page.evaluate(_RECT, ".profile-panel")["top"] - rest_top) < 1
+        assert page.evaluate(_STYLE, [".profile-panel", "opacity"]) == "1"
     finally:
         page.context.close()
