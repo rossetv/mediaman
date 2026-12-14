@@ -187,12 +187,11 @@ jobs:
     name: Browser tests
     needs: changes
     if: needs.changes.outputs.browser == 'true'
-    # A pull request runs them in Chromium only, a push to main in every engine, and neither runs
-    # the tests that judge motion frame by frame: Nightly runs everything.
+    # A pull request runs them in every engine, as main does, so a WebKit failure shows before the
+    # merge. Neither runs the tests that judge motion frame by frame: Nightly runs everything.
     uses: ./.github/workflows/browser-tests.yml
     with:
-      engine: ${{ github.event_name == 'pull_request' && 'chromium' || '' }}
-      shards: ${{ github.event_name == 'pull_request' && '[1, 2, 3]' || '[1, 2, 3, 4, 5, 6]' }}
+      shards: "[1, 2, 3, 4, 5, 6]"
 
   lint:
     name: Lint (ruff)

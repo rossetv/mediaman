@@ -9,11 +9,6 @@ on:
         description: "The slices to run, as a JSON list: [1, 2, 3] cuts the tests in three"
         required: true
         type: string
-      engine:
-        description: "One engine to run them in (chromium or webkit); every engine when empty"
-        required: false
-        type: string
-        default: ""
       frames:
         description: "Also run the tests that judge motion frame by frame"
         required: false
@@ -53,6 +48,5 @@ jobs:
         # One test at a time: the tests that sample frames miss them on a busy machine.
         env:
           MARKS: ${{ inputs.frames && 'e2e' || 'e2e and not frames' }}
-          ENGINE: ${{ inputs.engine }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: python3 -m pytest -m "$MARKS" tests/e2e ${ENGINE:+--engine "$ENGINE"} --shard "$SHARD"
+        run: python3 -m pytest -m "$MARKS" tests/e2e --shard "$SHARD"
