@@ -244,6 +244,31 @@ class TestSendNewsletterWithNewTitles:
 
         assert (result.sent, result.attempted) == (0, 1)
 
+    def test_a_refused_address_is_logged_masked_and_the_rest_still_go(self, db_path, caplog):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "alice@example.com")
+        _add_subscriber(conn, "bob@example.com")
+        _add_new_title(conn)
+
+        def send(*, to, **_kwargs):
+            if to == "alice@example.com":
+                raise ValueError("bad recipient")
+
+        mock_mailgun_instance = MagicMock()
+        mock_mailgun_instance.send.side_effect = send
+        with (
+            patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance),
+            caplog.at_level("DEBUG", logger="mediaman.services.mail.newsletter"),
+        ):
+            result = send_newsletter(conn, _SECRET_KEY)
+
+        assert (result.sent, result.attempted) == (1, 2)
+        logged = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+        assert "alice@example.com" not in logged
+        assert "bob@example.com" not in logged
+        assert "a***@example.com" in logged
+
     def test_multiple_subscribers_each_get_an_email(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)

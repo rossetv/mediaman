@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from mediaman.core.audit import security_event, security_event_or_raise
+from mediaman.core.format import mask_email
 from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
 from mediaman.db import get_db
@@ -157,7 +158,7 @@ def api_add_subscriber(
             message="This address has unsubscribed.",
         )
 
-    logger.info("Subscriber added: %s by %s", email, _sanitise_log_field(username))
+    logger.info("Subscriber added: %s by %s", mask_email(email), _sanitise_log_field(username))
     security_event(
         conn,
         event="subscriber.added",
@@ -194,7 +195,7 @@ def api_remove_subscriber(
             detail={"id": subscriber_id, "email": email},
         )
 
-    logger.info("Subscriber removed: %s by %s", email, _sanitise_log_field(username))
+    logger.info("Subscriber removed: %s by %s", mask_email(email), _sanitise_log_field(username))
     return respond_ok()
 
 
@@ -398,7 +399,7 @@ def unsubscribe_confirm(
     sub_status = find_subscriber_status_by_email(conn, email_from_token)
 
     if sub_status is None:
-        logger.info("Unsubscribe link used for unknown email: %s", email_from_token)
+        logger.info("Unsubscribe link used for unknown email: %s", mask_email(email_from_token))
         return _render_result(
             request,
             _UNSUB_CONFIRMATION_MSG,
@@ -416,7 +417,7 @@ def unsubscribe_confirm(
                 ip=get_client_ip(request),
                 detail={"id": sub_id},
             )
-        logger.info("Unsubscribed via link: %s", email_from_token)
+        logger.info("Unsubscribed via link: %s", mask_email(email_from_token))
 
     return _render_result(
         request,
