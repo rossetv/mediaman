@@ -490,3 +490,56 @@ def test_top_bar_islands_turn_back_to_glass_on_the_same_frame_with_reduced_motio
         assert frames[0] != frames[-1]
     finally:
         page.context.close()
+
+
+_METER = """() => ({
+  fit: ['is-snug', 'is-tight'].filter(c => document.querySelector('.wbar').classList.contains(c)),
+  words: getComputedStyle(document.querySelector('.space-meter__free')).display !== 'none',
+  island: Math.round(document.querySelector('.nav-end').getBoundingClientRect().width),
+})"""
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("way", ["tab", "escape", "tap"])
+def test_top_bar_meter_gets_its_words_back_once_a_phone_search_is_left(
+    browser: Any, watch_state: WatchApp, way: str, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "390", reduced)
+    try:
+        before = page.evaluate(_METER)
+        assert before["words"] and "is-tight" not in before["fit"]
+        page.tap(".watch-search__input")
+        page.wait_for_selector(".watch-search.is-focus")
+        capture.settle(page)
+        if way == "tab":
+            page.keyboard.press("Tab")
+        elif way == "escape":
+            page.keyboard.press("Escape")
+        else:
+            page.touchscreen.tap(8, 830)
+        page.wait_for_selector(".watch-search:not(.is-focus, .is-open, .is-shutting)")
+        capture.settle(page)
+        page.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+        assert page.evaluate(_METER) == before
+    finally:
+        page.context.close()
+
+
+def test_top_bar_downloads_sheet_shut_by_turning_the_phone_gives_the_focus_back_to_the_pill(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _open_downloads(page)
+        assert page.evaluate(
+            "() => document.querySelector('.dl-pop').contains(document.activeElement)"
+        )
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        page.wait_for_function(
+            "() => document.activeElement.classList.contains('dl-chip')", timeout=3000
+        )
+    finally:
+        page.context.close()
