@@ -276,6 +276,17 @@ def _deliver(
         _failed(conn, row, column, stamp, describe_refusal(exc))
         return
     except MailTransportError as exc:
+        if _refused_for_good(exc, row.email):
+            logger.warning(
+                "Request update id=%s to %s for '%s' cannot be sent — giving it up: %s",
+                row.id,
+                mask_email(row.email),
+                row.title,
+                describe_refusal(exc),
+            )
+            if column == _LOOKING:
+                _give_up(conn, row)
+            return
         _failed(conn, row, column, stamp, describe_refusal(exc))
         return
     except requests.RequestException:

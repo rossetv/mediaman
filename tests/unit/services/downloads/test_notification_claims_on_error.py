@@ -301,7 +301,7 @@ def test_a_given_up_address_is_masked_however_mailgun_echoes_it(conn, mailgun, c
 def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
     conn, mailgun, monkeypatch, caplog
 ):
-    """An SMTP failure, even a refused recipient, may be the setup's: it is tried again."""
+    """An SMTP refusal that is policy, not the address, may be the setup's: it is tried again."""
     import smtplib
 
     from mediaman.services.mail.sending import MailTransportError
@@ -315,7 +315,7 @@ def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
 
     def refuse(**_kwargs):
         refused = smtplib.SMTPRecipientsRefused(
-            {"user@example.com": (550, b"5.1.1 <user@example.com> unknown")}
+            {"user@example.com": (550, b"5.7.1 <user@example.com> relay denied")}
         )
         raise MailTransportError("SMTPRecipientsRefused") from refused
 
@@ -332,7 +332,7 @@ def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
     records = [r for r in caplog.records if "to be tried again" in r.getMessage()]
     assert len(records) == 2
     for record in records:
-        assert record.getMessage().endswith(": 550 5.1.1 <u***@example.com> unknown")
+        assert record.getMessage().endswith(": 550 5.7.1 <u***@example.com> relay denied")
         assert record.exc_info is None
     assert "user@example.com" not in caplog.text
 

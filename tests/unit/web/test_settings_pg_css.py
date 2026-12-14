@@ -344,3 +344,14 @@ def test_a_users_temporary_password_folds_out_across_the_whole_row() -> None:
     assert (
         style(".setg-pg .usr-row .usr-fold", "_settings_pg_panels.css")["grid-column"] == "1 / -1"
     )
+
+
+def test_the_answer_over_the_select_keeps_its_room_when_another_provider_is_shown() -> None:
+    # taken out of the layout, the reason and the header's pill would move the select from under the pointer
+    for selector in (
+        ".setg-pg .intg-card.is-other-provider .intg-why",
+        ".setg-pg .intg-card.is-other-provider .intg-card-hd .conn",
+    ):
+        rule = _declarations(selector)
+        assert "visibility: hidden" in rule
+        assert "display: none" not in rule

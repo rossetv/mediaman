@@ -177,12 +177,23 @@
     );
   }
 
+  // What was typed for a mail provider that is not shown stays where it is, but it is not counted, checked
+  // or sent: it counts again when that provider is shown.
+  function isHeld(el) {
+    var set = el.closest('.mail-set');
+    return !!set && set.hidden;
+  }
+
+  function liveControls() {
+    return settingsControls().filter(function (el) { return !isHeld(el); });
+  }
+
   function valueOf(el) {
     return (el.type === 'checkbox' || el.type === 'radio') ? el.checked : el.value;
   }
 
   function isEdited(el) {
-    return !!saved && el.id in saved.values && (el.id in unsure || saved.values[el.id] !== valueOf(el));
+    return !!saved && !isHeld(el) && el.id in saved.values && (el.id in unsure || saved.values[el.id] !== valueOf(el));
   }
 
   // What the server sent for a control, which a browser going back to the page may have put typed text over.
@@ -198,7 +209,9 @@
 
   function snapshot(read) {
     var values = {};
-    settingsControls().forEach(function (el) { values[el.id] = (read || valueOf)(el); });
+    settingsControls().forEach(function (el) {
+      values[el.id] = !read && saved && isHeld(el) && el.id in saved.values ? saved.values[el.id] : (read || valueOf)(el);
+    });
     var disk = MM.settings.diskThresholds ? MM.settings.diskThresholds.state() : null;
     return { values: values, disk: disk };
   }
@@ -282,7 +295,7 @@
   function putBackMasks() {
     var back = {};
     var onlyAsterisks = {};
-    settingsControls().forEach(function (el) {
+    liveControls().forEach(function (el) {
       if (!isSecret(el.id) || el.value === saved.values[el.id] || !isMaskEdit(el.value)) return;
       back[el.id] = saved.values[el.id];
       onlyAsterisks[el.id] = /^\*+$/.test(el.value.trim());
@@ -405,9 +418,10 @@
     return { sent: sent, kept: notPutBack };
   }
 
-  function put(values) {
+  // What is held for a provider not shown is put back only by `all`: Discard, which puts back everything.
+  function put(values, all) {
     settingsControls().forEach(function (el) {
-      if (!(el.id in values) || valueOf(el) === values[el.id]) return;
+      if (!(el.id in values) || valueOf(el) === values[el.id] || (!all && isHeld(el))) return;
       if (el.type === 'checkbox' || el.type === 'radio') el.checked = values[el.id];
       else el.value = values[el.id];
     });
@@ -417,7 +431,7 @@
 
   function restoreSaved() {
     if (!saved) return;
-    put(saved.values);
+    put(saved.values, true);
     if (saved.disk && MM.settings.diskThresholds) MM.settings.diskThresholds.restore(saved.disk);
     paintTests();
   }
@@ -446,6 +460,12 @@
     [/integer/i, 'must be a whole number.'],
     [/timezone/i, 'is not a time zone mediaman knows.'],
     [/must be one of/i, 'is not one of the choices offered.'],
+    [/must be a number from (\d+) to (\d+)/i, 'must be a number from $1 to $2.'],
+    [/must be an AWS region, such as ([\w-]+)/i, 'must be an AWS region, such as $1.'],
+    [/host name or an IP address/i, 'must be a host name or an IP address.'],
+    [/must be an email address/i, 'must be an email address.'],
+    [/must be capital letters and digits/i, 'must be capital letters and digits.'],
+    [/must be ASCII letters, digits and symbols/i, 'must be ASCII letters, digits and symbols.'],
   ];
 
   function inWords(names) {
@@ -501,6 +521,15 @@
   // The fields a save was refused for, each with its reason beside it, as [field, reason].
   var marked = [];
 
+  // A field refused in a part of the page not on show is brought into view first.
+  function showHidden(detail) {
+    (Array.isArray(detail) ? detail : []).forEach(function (d) {
+      var loc = Array.isArray(d.loc) ? d.loc.filter(function (p) { return p !== 'body'; }) : [];
+      var field = typeof loc[0] === 'string' && document.getElementById(loc[0]);
+      if (field && MM.settings.integrations && MM.settings.integrations.showField) MM.settings.integrations.showField(field);
+    });
+  }
+
   // A reason goes at the foot of the field's row, or else after the box the field sits in.
   function placeReason(field, reason) {
     var row = field.closest('.setg-row');
@@ -547,7 +576,7 @@
 
   // Number fields whose value is outside the min and max the page gives them, as a refusal's detail.
   function outOfRange() {
-    return settingsControls().filter(function (el) { return el.type === 'number' && el.value !== '' && !el.disabled; })
+    return liveControls().filter(function (el) { return el.type === 'number' && el.value !== '' && !el.disabled; })
       .map(function (el) {
         var n = Number(el.value);
         var min = el.getAttribute('min');
@@ -572,7 +601,8 @@
     var field = markRefused(data && data.detail)[0];
     if (!field) return false;
     field.focus({ preventScroll: true });
-    var row = field.closest('.setg-row') || field;
+    // The row holds the reason too, which sits under the field.
+    var row = field.closest('.setg-row') || field.closest('.fld-row') || field;
     var scroller = row.closest('.stx__body') || window;
     if (!savebar || !window.ResizeObserver) { row.scrollIntoView({ block: 'nearest' }); return true; }
     // The bar takes a frame or more to settle around the error, and the page's room for it lags behind,
@@ -667,6 +697,8 @@
 
     // A refusal of fields is mended in the fields: Save, not Try again, until they are edited.
     function refuse(msg, data) {
+      // Brought up first: showing it is an edit, which would take the reason off the bar again.
+      showHidden(data && data.detail);
       setSaveError(msg);
       if (!showRefused(data) || !saveBtn) return;
       saveBtn.classList.remove('btn--danger');
@@ -760,7 +792,7 @@
     // A field the page marks required, emptied since it was saved: the server would keep what it has and
     // say it saved. One whose stored value it could not show is left alone.
     function emptiedRequired() {
-      return settingsControls().filter(function (el) {
+      return liveControls().filter(function (el) {
         return el.getAttribute('required') !== null && valueOf(el) === '' && saved.values[el.id] !== '';
       });
     }
@@ -975,6 +1007,7 @@
     markDirty: markDirty,
     isEdited: isEdited,
     isDirty: isDirty,
+    savedValue: function (key) { return saved ? saved.values[key] : undefined; },
     discardNow: function () { discardNow(); },
     save: function (fromKeyboard) { saveNow(fromKeyboard); },
   };

@@ -321,6 +321,95 @@ function plexPage(refusal) {
   return p;
 }
 
+// The Email card as the page serves it, with the scripts that keep it. `served` is what is saved.
+async function mailPage(served, scrolls) {
+  const h = build();
+  const scroller = scrolls ? h.add('div', { className: 'stx__body' }) : null;
+  const page = h.add('div', { className: 'setg-pg' }, scroller);
+  const tile = (parent, label) => {
+    const t = h.add('span', { className: 'glyph gy-mailgun' }, parent);
+    t.setAttribute('data-mark-of', 'email');
+    const use = h.add('use', {}, t);
+    use.setAttribute('href', '#logo-mailgun');
+    return use;
+  };
+  const overview = h.add('div', { className: 'ov-row' }, page);
+  const overviewUse = tile(overview);
+  const card = h.add('div', { className: 'intg-card', id: 'intg-email' }, page);
+  const hd = h.add('div', { className: 'intg-card-hd' }, card);
+  const cardUse = tile(hd);
+  const pill = h.add('span', { className: 'conn err' }, hd);
+  pill.setAttribute('data-conn', 'email');
+  const bd = h.add('div', { className: 'intg-card-bd' }, card);
+  const why = h.add('p', { className: 'intg-why' }, bd);
+  const mail = served.mail_provider || 'mailgun';
+  const select = h.add('select', { id: 'mail_provider', value: mail }, bd);
+  ['mailgun', 'ses', 'smtp'].forEach((v) => {
+    const o = h.add('option', { value: v }, select);
+    if (v === mail) o.setAttribute('selected', '');
+  });
+  const secure = {};
+  const row = (provider, ...fields) => {
+    const r = h.add('div', { className: 'fld-row' }, bd);
+    r.setAttribute('data-shown-by', 'mail_provider');
+    r.setAttribute('data-shown-for', provider);
+    if (mail !== provider) r.hidden = true;
+    fields.forEach((id) => {
+      if (id === 'smtp_security') {
+        const sel = h.add('select', { id, value: served[id] || 'starttls' }, r);
+        ['starttls', 'tls'].forEach((v) => {
+          const o = h.add('option', { value: v }, sel);
+          if (v === sel.value) o.setAttribute('selected', '');
+        });
+        return;
+      }
+      const input = h.add('input', { id, value: served[id] || '', type: 'text' }, r);
+      if (id === 'smtp_port') input.setAttribute('placeholder', '587');
+    });
+  };
+  row('mailgun', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address');
+  row('ses', 'ses_region', 'ses_from_address');
+  row('smtp', 'smtp_host', 'smtp_port');
+  row('smtp', 'smtp_security', 'smtp_from_address');
+  const test = h.add('button', { className: 'btn-test', textContent: 'Test' }, bd);
+  test.setAttribute('data-test-service', 'email');
+  const bar = h.add('div', { id: 'setg-savebar' });
+  const save = h.add('button', { id: 'btn-save' }, bar);
+  h.add('button', { id: 'btn-discard' }, bar);
+  h.add('span', { id: 'save-status' }, bar);
+  const sent = [];
+  const posts = [];
+  const toasts = [];
+  const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, fail: null };
+  const never = () => new Promise(() => {});
+  h.ctx.MM.api = {
+    get: never, post: (u) => { posts.push(u); return never(); }, messageOf: () => 'x',
+    put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return m.fail ? Promise.reject({ status: 422, data: { detail: m.fail } }) : Promise.resolve({ status: 'saved' }); },
+  };
+  h.ctx.MM.reauth = { run: (f) => f() };
+  h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
+  h.ctx.UIFeedback.toast = (t) => toasts.push(t);
+  h.doc.documentElement.style = { setProperty() {} };
+  h.ctx.ResizeObserver = function () { this.observe = () => {}; this.disconnect = () => {}; };
+  ['core/dom.js', 'settings/rows.js', 'settings/integrations.js', 'settings/savebar.js', 'settings/general.js'].forEach((f) => h.load(f));
+  h.ctx.MM.settings.integrations.init();
+  h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
+  const el = (id) => h.doc.getElementById(id);
+  return Object.assign(m, {
+    el, sent: () => Object.keys(sent[sent.length - 1] || {}),
+    value: (id) => el(id).value,
+    barOn: () => bar.classList.contains('on'),
+    // the provider whose fields are on show
+    shown: () => h.doc.querySelectorAll('[data-shown-for]').filter((r) => !r.hidden && !(r.parentNode && r.parentNode.hidden)).map((r) => r.getAttribute('data-shown-for')).filter((v, i, all) => all.indexOf(v) === i),
+    choose: (v) => { select.value = v; select.fire('change'); },
+    type: (id, v) => { el(id).value = v; el(id).fire('input'); },
+    save: async () => { save.fire('click'); await h.flush(); h.drain(); await h.flush(); },
+    discard: async () => { el('btn-discard').fire('click'); await h.flush(); },
+    status: () => el('save-status').textContent,
+    sets: () => h.doc.querySelectorAll('.mail-set'),
+  });
+}
+
 const scenarios = {
   // Sizes said by rows.bytes, for the byte counts given as a JSON list.
   async bytes() {
@@ -3353,6 +3442,217 @@ const scenarios = {
     };
   },
 
+
+  // The Email card with Mailgun, Amazon SES and SMTP; `served` is what is saved.
+  // Each provider's rows stand in their own place, and only the chosen one's is on show.
+  async mailSwitch() {
+    const out = {};
+    const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com' });
+    out.start = m.shown();
+    // typing in SMTP, then choosing Amazon SES instead
+    m.choose('smtp');
+    out.smtpShown = m.shown();
+    m.type('smtp_host', 'not a host!');
+    m.type('smtp_port', '99999');
+    out.dirtyWhileSmtp = m.barOn();
+    m.choose('ses');
+    out.hostLeft = m.value('smtp_host');
+    out.portLeft = m.value('smtp_port');
+    m.type('ses_region', 'eu-west-1');
+    await m.save();
+    out.sent = m.sent();
+    out.afterSaveBarOn = m.barOn();
+    // what was typed comes back, and counts again, when its provider is shown
+    m.choose('smtp');
+    out.smtpBack = m.value('smtp_host');
+    out.smtpBackBarOn = m.barOn();
+    m.choose('ses');
+    out.leftAgainBarOn = m.barOn();
+    // Discard puts back everything saved, what is held for a provider not shown too
+    m.choose('smtp');
+    m.type('smtp_host', 'other.example.com');
+    m.choose('ses');
+    m.type('ses_region', 'us-east-1');
+    await m.discard();
+    m.choose('smtp');
+    out.discardedHost = m.value('smtp_host');
+    return out;
+  },
+
+  // At the end of a list, a card that gets shorter does not scroll the list back from under the pointer.
+  async mailScroll() {
+    const m = await mailPage({ mail_provider: 'mailgun' }, true);
+    const swap = m.h.doc.querySelector('.mail-swap');
+    const box = m.scroller;
+    box.style.paddingBottom = '';
+    const height = { mailgun: 100, ses: 100, smtp: 200 };
+    let raw = 0;
+    const tall = () => height[m.shown()[0]];
+    const room = () => 1000 + tall() + (parseFloat(box.style.paddingBottom) || 0) - 500;
+    // reading the swap's height lays the page out, which holds a scroll to what the page can reach
+    Object.defineProperty(swap, 'offsetHeight', { get: () => { raw = Math.min(raw, room()); return tall(); } });
+    Object.defineProperty(box, 'scrollTop', { get: () => Math.min(raw, room()), set: (v) => { raw = v; } });
+    Object.defineProperty(box, 'scrollHeight', { get: () => room() + 500 });
+    Object.defineProperty(box, 'clientHeight', { get: () => 500 });
+    m.el('mail_provider').getBoundingClientRect = () => ({ top: 800 - box.scrollTop, bottom: 830 - box.scrollTop });
+    box.scrollTop = 1e6;
+    m.choose('smtp');
+    box.scrollTop = 1e6;
+    const out = { end: box.scrollTop };
+    m.choose('mailgun');
+    out.after = box.scrollTop;
+    out.held = box.style.paddingBottom;
+    // the list's height has not yet settled when the scroll to the held place is told: that is no leaving it
+    height.mailgun = 400;
+    box.fire('scroll');
+    out.heldWhileSettling = box.style.paddingBottom;
+    height.mailgun = 100;
+    // a small step up gives back that much room only; a step down keeps what is left
+    box.scrollTop = 670;
+    box.fire('scroll');
+    out.afterStep = box.style.paddingBottom;
+    box.scrollTop = 680;
+    box.fire('scroll');
+    out.afterDown = box.style.paddingBottom;
+    box.scrollTop = 300;
+    box.fire('scroll');
+    out.released = box.style.paddingBottom;
+    return out;
+  },
+
+  // What the card says about its saved provider is not said above another provider's fields.
+  async mailSaved() {
+    const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com', mailgun_api_key: '****' });
+    const look = () => ({
+      other: m.card.classList.contains('is-other-provider'),
+      cardLogo: m.cardUse.getAttribute('href'),
+      overviewLogo: m.overviewUse.getAttribute('href'),
+    });
+    const out = { saved: look() };
+    m.choose('ses');
+    out.ses = look();
+    m.choose('mailgun');
+    out.back = look();
+    m.choose('ses');
+    m.type('ses_region', 'eu-west-1');
+    await m.save();
+    out.afterSave = look();
+    return out;
+  },
+
+  // A card with nothing set up has no answer to hide: it goes on saying so over another provider's fields.
+  async mailFresh() {
+    const m = await mailPage({});
+    m.choose('smtp');
+    return { other: m.card.classList.contains('is-other-provider') };
+  },
+
+  // The Email test reads the saved provider, so over another one's fields the button says to save first.
+  async mailTestOther() {
+    const m = await mailPage({ mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com' });
+    const look = () => [m.test.textContent, m.test.getAttribute('aria-disabled')];
+    const out = { saved: look() };
+    m.choose('ses');
+    out.ses = look();
+    m.posts.length = 0;
+    m.test.fire('click');
+    out.posted = m.posts.length;
+    out.said = m.toasts;
+    m.choose('smtp');
+    out.back = look();
+    return out;
+  },
+
+  // A provider's rows shut in the middle of coming in do not keep coming in.
+  async mailEntering() {
+    const m = await mailPage({ mail_provider: 'mailgun' });
+    const entering = () => m.sets().filter((s) => s.classList.contains('is-entering')).map((s) => s.getAttribute('data-shown-for'));
+    m.choose('smtp');
+    const first = entering();
+    m.choose('ses');
+    const out = { first, second: entering() };
+    m.choose('smtp');
+    out.third = entering();
+    return out;
+  },
+
+  // The port field suggests what its security choice means.
+  async mailPort() {
+    const m = await mailPage({ mail_provider: 'smtp', smtp_security: 'starttls' });
+    const out = { starttls: m.el('smtp_port').getAttribute('placeholder') };
+    m.el('smtp_security').value = 'tls';
+    m.el('smtp_security').fire('change');
+    out.tls = m.el('smtp_port').getAttribute('placeholder');
+    m.el('smtp_security').value = 'starttls';
+    m.el('smtp_security').fire('change');
+    out.again = m.el('smtp_port').getAttribute('placeholder');
+    return out;
+  },
+
+  // A refusal of a field of a provider that is not shown brings that provider up, with the field marked.
+  async mailRefusedHidden() {
+    const m = await mailPage({ mail_provider: 'mailgun' });
+    m.fail = [{ loc: ['body', 'smtp_host'], msg: 'Value error, SMTP host must be a host name or an IP address' }];
+    m.type('mailgun_domain', 'mg.example.com');
+    // with no resize observer the refused row is scrolled to at once
+    delete m.h.ctx.ResizeObserver;
+    await m.save();
+    return {
+      revealed: m.h.doc.revealed.map((r) => r[0]),
+      chosen: m.value('mail_provider'),
+      shown: m.shown(),
+      invalid: m.el('smtp_host').getAttribute('aria-invalid'),
+      focus: m.h.doc.activeElement && m.h.doc.activeElement.id,
+      status: m.status(),
+    };
+  },
+
+  // Bringing up the refused provider keeps what was typed for the one left, as choosing it would.
+  async mailRefusedKeepsTyping() {
+    const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com' });
+    m.fail = [{ loc: ['body', 'smtp_host'], msg: 'Value error, SMTP host must be a host name or an IP address' }];
+    m.type('mailgun_domain', 'typed.example.com');
+    m.type('smtp_host', 'not a host!');
+    await m.save();
+    return {
+      chosen: m.value('mail_provider'),
+      domain: m.value('mailgun_domain'),
+      invalid: m.el('smtp_host').getAttribute('aria-invalid'),
+    };
+  },
+
+  // What the server says is wrong with a field is said, in the field's own words.
+  async fieldReasons() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    const save = h.add('button', { id: 'btn-save' }, bar);
+    h.add('span', { id: 'save-status' }, bar);
+    const keys = { smtp_port: 'SMTP port', ses_region: 'Amazon SES region', smtp_host: 'SMTP server', smtp_from_address: 'SMTP from address' };
+    Object.entries(keys).forEach(([id, label]) => h.add('input', { id, value: '', type: 'text' }, page).setAttribute('aria-label', label));
+    h.ctx.MM.api = { messageOf: () => 'x' };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
+    h.doc.documentElement.style = { setProperty() {} };
+    h.load('settings/savebar.js');
+    h.ctx.MM.settings.savebar.init({});
+    const detail = [
+      ['smtp_port', 'Value error, SMTP port must be a number from 1 to 65535'],
+      ['ses_region', 'Value error, Amazon SES region must be an AWS region, such as eu-west-1'],
+      ['smtp_host', 'Value error, SMTP host must be a host name or an IP address'],
+      ['smtp_from_address', 'Value error, From address must be an email address'],
+    ].map(([id, msg]) => ({ loc: ['body', id], msg }));
+    const out = {};
+    for (const d of detail) {
+      h.ctx.MM.api = { put: () => Promise.reject({ status: 422, data: { detail: [d] } }), messageOf: () => 'x' };
+      const field = h.doc.getElementById(d.loc[1]);
+      field.value = 'x'; field.fire('input');
+      save.fire('click');
+      await h.flush();
+      out[d.loc[1]] = h.doc.getElementById('save-status').textContent;
+    }
+    return out;
+  },
 
 };
 

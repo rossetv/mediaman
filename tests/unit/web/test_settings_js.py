@@ -1306,3 +1306,97 @@ def test_a_size_reads_as_the_server_says_it() -> None:
         int(1.27 * (1 << 40)),
     ]
     assert _run("bytes", json.dumps(sizes)) == [format_bytes(n) for n in sizes]
+
+
+def test_another_mail_provider_keeps_what_was_typed_for_the_one_left_out_of_the_save() -> None:
+    out = _run("mailSwitch")
+    assert out["start"] == ["mailgun"]
+    assert out["smtpShown"] == ["smtp"]
+    assert out["dirtyWhileSmtp"] is True
+    # what was typed for SMTP stays in its fields, but is not sent and cannot refuse a save of Amazon SES
+    assert out["hostLeft"] == "not a host!" and out["portLeft"] == "99999"
+    assert sorted(out["sent"]) == ["mail_provider", "ses_region"]
+    # held typing leaves nothing unsaved while its provider is not shown
+    assert out["afterSaveBarOn"] is False
+    # shown again, it is there and counts
+    assert out["smtpBack"] == "not a host!"
+    assert out["smtpBackBarOn"] is True
+    assert out["leftAgainBarOn"] is False
+    # Discard puts back what was saved, in the provider not shown as well
+    assert out["discardedHost"] == ""
+
+
+def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_fields() -> None:
+    assert _run("mailFresh") == {"other": False}
+
+
+def test_over_another_providers_fields_the_email_test_says_to_save_first() -> None:
+    out = _run("mailTestOther")
+    assert out["saved"] == ["Test", None]
+    assert out["ses"] == ["Save to test Amazon SES", "true"]
+    assert out["posted"] == 0
+    assert out["said"] == ["Test checks saved settings. Save Amazon SES first, then test it."]
+    assert out["back"] == ["Test", None]
+
+
+def test_a_mail_provider_shut_while_coming_in_does_not_keep_coming_in() -> None:
+    out = _run("mailEntering")
+    assert out == {"first": ["smtp"], "second": ["ses"], "third": ["smtp"]}
+
+
+def test_the_card_and_overview_say_which_provider_the_status_is_of() -> None:
+    out = _run("mailSaved")
+    saved = {"other": False, "cardLogo": "#logo-mailgun", "overviewLogo": "#logo-mailgun"}
+    assert out["saved"] == saved
+    # the card holds another provider's fields, the overview still answers for the saved one
+    assert out["ses"] == {"other": True, "cardLogo": "#logo-email", "overviewLogo": "#logo-mailgun"}
+    assert out["back"] == saved
+    assert out["afterSave"] == {
+        "other": False,
+        "cardLogo": "#logo-email",
+        "overviewLogo": "#logo-email",
+    }
+
+
+def test_the_smtp_port_suggests_what_its_security_means() -> None:
+    assert _run("mailPort") == {"starttls": "587", "tls": "465", "again": "587"}
+
+
+def test_a_refused_field_of_a_hidden_mail_provider_brings_that_provider_up() -> None:
+    out = _run("mailRefusedHidden")
+    assert out["chosen"] == "smtp"
+    assert out["shown"] == ["smtp"]
+    assert out["invalid"] == "true"
+    assert out["focus"] == "smtp_host"
+    # the row holds the reason under the field, so it is the row that is brought out from under the bar
+    assert out["revealed"] == ["fld-row"]
+    # the bar says why, as it does for a refusal over a field in view
+    assert out["status"].endswith("host must be a host name or an IP address.")
+
+
+def test_bringing_up_a_refused_mail_provider_keeps_what_was_typed_for_the_one_left() -> None:
+    out = _run("mailRefusedKeepsTyping")
+    assert out["chosen"] == "smtp"
+    assert out["domain"] == "typed.example.com"
+    assert out["invalid"] == "true"
+
+
+def test_a_refused_field_is_given_the_servers_reason() -> None:
+    out = _run("fieldReasons")
+    assert out["smtp_port"] == "SMTP port must be a number from 1 to 65535."
+    assert out["ses_region"] == "Amazon SES region must be an AWS region, such as eu-west-1."
+    assert out["smtp_host"] == "SMTP server must be a host name or an IP address."
+    assert out["smtp_from_address"] == "SMTP from address must be an email address."
+
+
+def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_was() -> None:
+    out = _run("mailScroll")
+    # the list stays at the place the person was at, which it could not reach without room
+    assert out["after"] == out["end"] == 700
+    assert out["held"] == "100px"
+    assert out["heldWhileSettling"] == "100px"
+    # a small step up gives back only that much room, and a step down keeps the rest
+    assert out["afterStep"] == "70px"
+    assert out["afterDown"] == "70px"
+    # once they scroll past all of it, the room is gone
+    assert out["released"] == ""

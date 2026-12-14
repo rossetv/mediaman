@@ -335,6 +335,8 @@ def _smtp_failure(exc: MailTransportError) -> JSONResponse:
     cause = exc.__cause__
     if str(exc) == "refused by SSRF guard":
         return _failure("ssrf_refused", "That address isn’t allowed.")
+    if str(exc) == "host not found":
+        return _failure("host_not_found", "That server name could not be found.")
     if isinstance(cause, smtplib.SMTPAuthenticationError):
         return _failure("auth_failed", "The server refused the user name or password.")
     if isinstance(cause, TimeoutError):

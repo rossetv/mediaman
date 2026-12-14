@@ -19,7 +19,7 @@
  *   MM.dom  (core/dom.js)
  *   window.UIFeedback (confirm dialog, toasts)
  *   MM.settings.rows (settings/rows.js)
- *   MM.settings.integrations.mailFields, .mailKeys (settings/integrations.js)
+ *   MM.settings.integrations.mailFields, .mailOwn, .mailKeys (settings/integrations.js)
  *
  * Exposes:
  *   MM.settings.newsletter.init()
@@ -255,7 +255,7 @@
       var baseNote = document.getElementById('newsletter-base-note');
       function setupNeeds() {
         var needs = [];
-        var setupFields = [field('mail_provider')].concat(mailFields(), [baseUrlField]);
+        var setupFields = MM.settings.integrations.mailOwn(fieldText).map(field).concat([baseUrlField]);
         if (mailFields().some(function (f) { return f && !f.value.trim(); })) {
           needs.push('set up Email under Integrations');
         }

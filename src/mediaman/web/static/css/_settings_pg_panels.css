@@ -263,6 +263,15 @@
   color: var(--danger-text); background: var(--rgba-danger-bg); background-image: var(--g-chip-floor);
 }
 .setg-pg .intg-card .intg-why.is-warn { color: var(--warning); background-color: var(--rgba-warning-bg); }
+/* The answer of a check is of the saved provider: it is not said over the fields of another. Their room
+   is kept, so the select under them stays where the pointer is. */
+.setg-pg .intg-card.is-other-provider .intg-why,
+.setg-pg .intg-card.is-other-provider .intg-card-hd .conn { visibility: hidden; }
+/* The Email card's rows for each provider fold as one; the chosen provider's come in as a row added in place does. */
+.setg-pg .intg-card-bd .mail-swap { margin-top: 14px; }
+.setg-pg .intg-card-bd .mail-set[hidden] { display: none; }
+.setg-pg .intg-card-bd .mail-set > .fld-row + .fld-row { margin-top: 14px; }
+.setg-pg .intg-card-bd .mail-set.is-entering { animation: setg-row-in var(--dur-slow) var(--ease-out); }
 .setg-pg .intg-card .intg-acts { align-items: center; }
 .setg-pg .intg-card .intg-acts .btn-test,
 .setg-pg .intg-card .intg-acts .intg-save {

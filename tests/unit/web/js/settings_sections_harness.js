@@ -313,6 +313,25 @@ const scenarios = {
     return out;
   },
 
+  // A typed value of any field of the chosen provider waits for a save, and a field of another does not.
+  async unsavedMail() {
+    const p = await newsletter();
+    const note = () => p.id('newsletter-base-note').textContent;
+    const edited = new Set();
+    p.ctx.MM.settings.savebar = { isEdited: (f) => edited.has(f.id) };
+    p.id('mail_provider').value = 'smtp';
+    p.fire(p.id('mail_provider'), 'change');
+    p.id('smtp_host').value = 'x'; p.id('smtp_from_address').value = 'x';
+    p.fire(p.id('smtp_host'), 'input');
+    const out = { none: note() };
+    for (const id of ['smtp_port', 'smtp_security', 'smtp_username', 'smtp_password', 'mailgun_domain']) {
+      edited.clear(); edited.add(id);
+      p.fire(p.id('smtp_host'), 'input');
+      out[id] = note();
+    }
+    return out;
+  },
+
   // The panel names everything missing, as the server does, and says a typed value waits for a save.
   async setupNotes() {
     const p = await newsletter();
@@ -444,6 +463,7 @@ async function newsletter(people) {
       ['input', { id: 'ses_region' }], ['input', { id: 'ses_access_key_id' }],
       ['input', { id: 'ses_secret_access_key' }], ['input', { id: 'ses_from_address' }],
       ['input', { id: 'smtp_host' }], ['input', { id: 'smtp_from_address' }],
+      ['input', { id: 'smtp_port' }], ['select', { id: 'smtp_security' }], ['input', { id: 'smtp_username' }], ['input', { id: 'smtp_password' }],
     ], ['rows', 'integrations', 'newsletter']);
     p.id('base_url').value = 'https://media.example.com';
     ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'].forEach((id) => { p.id(id).value = 'x'; });

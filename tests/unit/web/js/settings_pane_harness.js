@@ -13,6 +13,8 @@ Node.prototype.click = function () { click(this.ownerDocument, this); };
 // A browser can neither scroll to nor focus what is inside the pane's view until the pane shows it.
 const hidden = (n) => !n.ownerDocument.live && !!n.closest('.you-view');
 Node.prototype.scrollIntoView = function () { if (!hidden(this)) this.ownerDocument.revealed.push(this.id); };
+// What was scrolled by hand: only the section's body, as scrolling a card into view would move the views.
+Node.prototype.scrollTo = function () { if (!hidden(this)) this.ownerDocument.scrolled.push(this.className); };
 Node.prototype.focus = function () { if (!hidden(this)) this.ownerDocument.activeElement = this; };
 // Each animation asked for, by the element's class, its frames and its timing.
 const animations = [];
@@ -48,6 +50,7 @@ function pane(opts) {
   const doc = makeDocument();
   doc.readyState = 'complete';
   doc.revealed = [];
+  doc.scrolled = [];
   const p = { doc, gone: [], guards: {}, said: [], shown: 'settings', wide: !!opts.wide, widths: [] };
   // Watch is the page under the pane: its search box is outside the fragment.
   doc.body.appendChild(build(doc, ['input', { id: 'search-input', type: 'search' }]));
@@ -151,6 +154,7 @@ const scenarios = {
       open: !card.classList.contains('is-collapsed'),
       focused: p.doc.activeElement === card.querySelector('.intg-fold'),
       revealed: p.doc.revealed,
+      scrolled: p.doc.scrolled,
     };
   },
   // The old in-page link to the OpenAI card, pressed in General.
@@ -165,6 +169,7 @@ const scenarios = {
     return {
       prevented,
       revealed: p.doc.revealed,
+      scrolled: p.doc.scrolled,
       gone: p.gone,
       on: p.on() && p.on().getAttribute('data-sec'),
       open: !card.classList.contains('is-collapsed'),

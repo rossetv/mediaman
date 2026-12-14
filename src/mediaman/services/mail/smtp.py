@@ -20,8 +20,13 @@ from requests.utils import DEFAULT_CA_BUNDLE_PATH
 
 from mediaman.core.email_validation import validate_email_address as _validate_recipient
 from mediaman.services.infra import resolve_safe_outbound_url
+from mediaman.services.infra._url_safety_blocks import _host_is_metadata
 from mediaman.services.mail.plaintext import html_to_text
-from mediaman.services.mail.sending import MailTransportError, validate_header_value
+from mediaman.services.mail.sending import (
+    MailTransportError,
+    fold_subject,
+    validate_header_value,
+)
 
 #: How the connection is made safe: STARTTLS on a plain port, or TLS from the first byte.
 SMTP_SECURITY = ("starttls", "tls")
@@ -119,8 +124,19 @@ class SmtpClient:
     def _addresses(self) -> tuple[str, ...]:
         """Every address the SSRF guard checked, in the resolver's order."""
         literal = f"[{self._host}]" if ":" in self._host else self._host
-        safe, _, pinned = resolve_safe_outbound_url(f"https://{literal}:{self._port}")
+        safe, host, pinned = resolve_safe_outbound_url(f"https://{literal}:{self._port}")
         if not safe:
+            # The guard refuses a name it cannot look up like one it refuses by policy, so a
+            # name it did not refuse before DNS is looked up again to tell the two apart.
+            if host is not None and not _host_is_metadata(host):
+                try:
+                    socket.getaddrinfo(self._host, self._port)
+                except socket.gaierror as exc:
+                    if exc.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", None)):
+                        raise MailTransportError("host not found", server=self._server) from exc
+                    raise MailTransportError("host lookup failed", server=self._server) from exc
+                except OSError:
+                    pass
             raise MailTransportError("refused by SSRF guard", server=self._server)
         return pinned or (self._host,)
 
@@ -167,6 +183,7 @@ class SmtpClient:
         self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None
     ) -> EmailMessage:
         _validate_recipient(to)
+        subject = fold_subject(subject)
         validate_header_value(subject, "subject")
         msg = EmailMessage(policy=_POLICY)
         msg["From"] = self._from

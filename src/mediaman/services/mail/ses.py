@@ -16,6 +16,7 @@ from mediaman.services.mail import sigv4
 from mediaman.services.mail.plaintext import html_to_text
 from mediaman.services.mail.sending import (
     MailTransportError,
+    fold_subject,
     request_never_left,
     validate_header_value,
 )
@@ -40,7 +41,7 @@ _PRINTABLE_ASCII = re.compile(r"[ -~]*")
 
 # What SES answers a SendEmail without Content: it checks a request's shape before the key's
 # permission or the from address, so this answer proves the key and its region, nothing more.
-_NO_CONTENT = re.compile(r"value at 'content' failed to satisfy constraint", re.IGNORECASE)
+_NO_CONTENT = re.compile(r"at 'content' failed to satisfy", re.IGNORECASE)
 
 
 class SesCheckError(MailTransportError):
@@ -65,6 +66,10 @@ def _check_failure(exc: SafeHTTPError) -> SesCheckError:
     if exc.status_code == 403:
         if "security token" in text:
             return SesCheckError("auth_failed", "Amazon SES doesn’t know this access key ID.")
+        if "signature expired" in text or "not yet current" in text:
+            return SesCheckError(
+                "clock_skew", "This server’s clock is off, so Amazon SES refused the signature."
+            )
         if "signature" in text:
             return SesCheckError(
                 "auth_failed", "The secret access key doesn’t match the access key ID."
@@ -145,6 +150,7 @@ class SesClient:
     ) -> dict[str, object]:
         """The ``SendEmail`` request body for one message."""
         _validate_recipient(to)
+        subject = fold_subject(subject)
         validate_header_value(subject, "subject")
         simple: dict[str, object] = {
             "Subject": {"Data": subject, "Charset": "UTF-8"},

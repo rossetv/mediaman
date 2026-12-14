@@ -65,6 +65,17 @@ def validate_header_value(value: str, field: str) -> None:
         raise ValueError(f"Header field '{field}' contains illegal characters")
 
 
+# Line separators beyond CR and LF that Python's email package refuses in a header value.
+_SUBJECT_SEPARATORS = str.maketrans(dict.fromkeys("\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029", " "))
+
+
+def fold_subject(subject: str) -> str:
+    """*subject* with the line separators other than CR and LF turned into spaces, so a title
+    that holds one still goes out. CR and LF are left for ``validate_header_value`` to refuse.
+    """
+    return subject.translate(_SUBJECT_SEPARATORS)
+
+
 def request_never_left(exc: Exception) -> bool:
     """True when the failure happened before the request was sent, so a retry cannot duplicate it.
 

@@ -156,6 +156,15 @@ def test_the_send_panel_asks_for_what_the_chosen_mail_provider_needs() -> None:
     assert out["unset"] == ""
 
 
+def test_the_send_panel_waits_for_a_save_of_every_field_of_the_chosen_provider() -> None:
+    out = _run("unsavedMail")
+    assert out["none"] == ""
+    for field in ("smtp_port", "smtp_security", "smtp_username", "smtp_password"):
+        assert out[field].startswith("Save Settings first"), field
+    # a field of a provider that is not chosen does not count
+    assert out["mailgun_domain"] == ""
+
+
 def test_the_send_panel_names_what_is_missing_as_the_server_does() -> None:
     out = _run("setupNotes")
     mail = "set up Email under Integrations"

@@ -289,6 +289,7 @@
      narrow:    True to cap a text input at the width of a secret field (default False)
      options:   list of {"value", "label"} dicts (select only; required for select)
      default:   fallback value when settings dict has no entry (select only)
+     inputmode: the keyboard a phone offers (text only; optional)
      name:      the input's accessible name, when "<title> <label>" would not read well
    A row with a single field is rendered .fld-row--full; two-field rows lay
    out side-by-side. A row may instead be {"fields": [...], "shown_by": id, "shown_for": value,
@@ -318,7 +319,7 @@
       {% else %}
         <input class="inp{% if f.narrow %} inp--lg{% endif %}" id="{{ f.id }}" type="text"
                value="{{ settings.get(f.id, '') if settings else '' }}"
-               placeholder="{{ f.placeholder|default('') }}" aria-label="{{ name }}">
+               placeholder="{{ f.placeholder|default('') }}"{% if f.inputmode %} inputmode="{{ f.inputmode }}"{% endif %} aria-label="{{ name }}">
       {% endif %}
     {% endcall %}
     {% endfor %}

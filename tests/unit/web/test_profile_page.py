@@ -429,7 +429,7 @@ def test_only_an_admins_profile_has_a_list_of_other_peoples_tvs(
     ("role", "ready", "says"),
     [
         ("admin", True, "Where download alerts go"),
-        ("admin", False, "Set it up under Email in Settings"),
+        ("admin", False, "Set it up in Settings, under Integrations"),
         ("viewer", True, "Where download alerts go"),
         ("viewer", False, "Ask an admin"),
     ],
@@ -458,6 +458,8 @@ def test_the_email_row_says_when_mail_is_not_set_up(
     assert says in sub
     assert ("Where download alerts go" in sub) == ready
     assert ("Settings" in sub) == (not ready and role == "admin")
+    # only an admin is sent to the Email card; a viewer is never given a link to Settings
+    assert ('href="/?you=settings/integrations/email"' in sub) == (not ready and role == "admin")
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import enum
 import logging
+import re
+import smtplib
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -295,18 +297,44 @@ def _build_mailer(
 
 # Mailgun's 400 for a recipient it cannot parse. Every other refusal (the from-address, the
 # domain, the key) is about the setup, so it is retried rather than lose every waiting email.
-# Amazon SES and SMTP give no answer that is surely about the recipient alone, so theirs are
-# all retried.
+# Amazon SES gives no answer that is surely about the recipient alone, so its are all retried.
 _MAILGUN_BAD_RECIPIENT = "'to' parameter is not a valid address"
 
+# An SMTP server's enhanced status code. Only 5.1.x (bad mailbox, address or domain) says the
+# address itself is the trouble; a bare 550, a full mailbox (5.2.x), a block or a policy
+# refusal (5.7.x) may pass on a later try.
+_ENHANCED_CODE = re.compile(r"\b5\.(\d)\.\d+\b")
 
-def _refused_for_good(exc: SafeHTTPError, email: str) -> bool:
-    """True when Mailgun turned the recipient address down in a way no later try would change."""
-    return (
-        exc.status_code == 400
-        and _MAILGUN_BAD_RECIPIENT in exc.body_snippet.lower()
-        and "@" in email
-    )
+
+def _smtp_refuses_address(code: int, reply: bytes | str) -> bool:
+    """True for a 5xx reply that carries an explicit 5.1.x code: the address will not be taken."""
+    if not 500 <= code <= 599:
+        return False
+    text = reply.decode("utf-8", "replace") if isinstance(reply, bytes) else reply
+    found = _ENHANCED_CODE.search(text)
+    return found is not None and found.group(1) == "1"
+
+
+def _refused_for_good(exc: BaseException, email: str) -> bool:
+    """True when the provider turned the recipient address down in a way no later try would
+    change: Mailgun's bad-address 400, or an SMTP server's permanent refusal of the recipient.
+    """
+    if "@" not in email:
+        return False
+    if isinstance(exc, SafeHTTPError):
+        return exc.status_code == 400 and _MAILGUN_BAD_RECIPIENT in exc.body_snippet.lower()
+    cause = exc.__cause__ if isinstance(exc, MailTransportError) else None
+    if isinstance(cause, smtplib.SMTPRecipientsRefused):
+        return all(_smtp_refuses_address(code, reply) for code, reply in cause.recipients.values())
+    if isinstance(cause, smtplib.SMTPDataError):
+        found = _ENHANCED_CODE.search(_said_by(cause))
+        return found is not None and found.group(1) == "1" and cause.smtp_code >= 500
+    return False
+
+
+def _said_by(exc: smtplib.SMTPResponseException) -> str:
+    reply = exc.smtp_error
+    return reply.decode("utf-8", "replace") if isinstance(reply, bytes) else str(reply)
 
 
 def _give_up(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> bool:
@@ -637,6 +665,10 @@ def _process_one_notification(
                 ) from exc
             # The provider's reply may name an address, so it is logged masked, not in a traceback.
             raise MailTransportError(f"HTTP {exc.status_code}") from exc
+        except MailTransportError as exc:
+            if _refused_for_good(exc, email):
+                raise ValueError("The mail server refused the address") from exc
+            raise
         # A failed write must not release the claim, or the email would go out again.
         note_sent(row)
         record_sent(conn)
