@@ -57,11 +57,11 @@ Open `http://<host>:8282` in a browser, and set it up there: the first person in
 The first time, the page asks for a setup code. It is in the output of `docker logs mediaman`:
 
 - It works for 30 minutes after mediaman starts. After too many wrong tries a new one is printed a minute later; `docker compose restart mediaman` prints one at once.
-- The code is what protects setup, so open the page from your home network by its IP address, as in `http://192.168.1.20:8282`. Setup refuses a name unless it is in `MEDIAMAN_ALLOWED_HOSTS`, and a proxy mediaman is not told to trust. It works only until the first admin exists.
+- The code is what protects setup, so open the page from your home network by its IP address, as in `http://192.168.1.20:8282`, or by a name in `MEDIAMAN_ALLOWED_HOSTS`, if you set it: mediaman then refuses an address not in it. Setup refuses any other name, and a proxy mediaman is not told to trust. It works only until the first admin exists.
 
 The password needs 12 characters or more, with three of lowercase, uppercase, digits and symbols, or 20 or more as a phrase of several words. One that is common, holds the username, repeats a few characters or is mostly a run such as 12345 is refused.
 
-mediaman makes its secret key in `/data/secret.key` on first start. It encrypts the tokens and passwords you enter in Settings, and without it they cannot be read. Back it up on its own, apart from the database: whoever holds one backup with both can read them.
+mediaman makes its secret key in `/data/secret.key` on first start. It encrypts the tokens and passwords you enter in Settings, and without it they cannot be read. Back it up on its own, apart from the database, as under [Backup, update, roll back](#backup-update-roll-back): whoever holds one backup with both can read them.
 
 Behind https, delete the `MEDIAMAN_FORCE_SECURE_COOKIES` line and run `docker compose up -d`: the session cookie is then `Secure` and named `__Host-session_token`. With the line, it is `session_token`, as a browser takes a `__Host-` cookie only when it is `Secure`.
 
@@ -118,7 +118,7 @@ secrets:
     file: ./mediaman.key
 ```
 
-Then, if `.env` holds a `MEDIAMAN_SECRET_KEY` line, put `#` in front of it, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, and back it up with the data volume. The copy in `/data/secret.key` is no longer read; leave it.
+Then, if `.env` holds a `MEDIAMAN_SECRET_KEY` line, put `#` in front of it, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, and back it up apart from the data volume. The copy in `/data/secret.key` is no longer read; leave it.
 
 ### Moving from `docker run`
 
@@ -143,6 +143,8 @@ docker update --restart=no mediaman-old
 
 The last line keeps the old container from starting again by itself and taking the port. It stops at the first step that fails. If that was `docker compose up -d`, put the file right and run the last two lines again. If it was earlier and mediaman is stopped, `docker start mediaman` (after `docker rename mediaman-old mediaman`, if it was renamed already) and begin again. A `MEDIAMAN_SECRET_KEY` exported in your shell wins over `.env`: `unset` it first.
 
+This `mediaman-data.tgz` holds the key as well. Once the new one works, delete it, and back up as under [Backup, update, roll back](#backup-update-roll-back).
+
 To go back:
 
 ```bash
@@ -150,7 +152,13 @@ docker compose down
 docker rename mediaman-old mediaman
 ```
 
-If the new one had started, put the backup back now, with the `docker run` line that has `tar xzf` under [Backup, update, roll back](#backup-update-roll-back) and your own `/data`. Then:
+If the new one had started, put the backup back now, with your own `/data` in place of `mediaman-data`:
+
+```bash
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data'
+```
+
+Then:
 
 ```bash
 docker start mediaman
@@ -373,21 +381,24 @@ Plex gets no watched marks, progress or history from mediaman. Trailers play fro
 
 ## Backup, update, roll back
 
-Everything is in the `mediaman-data` volume, the key mediaman made (`/data/secret.key`) included. If you set the key yourself, in `.env` or `mediaman.key`, back that up too. Stop mediaman first:
+Everything is in the `mediaman-data` volume. Keep the key mediaman made (`/data/secret.key`) in a file of its own, somewhere other than the database backup, such as a password manager: whoever has both can read the passwords and tokens in Settings. If you set the key yourself, in `.env` or `mediaman.key`, keep that apart the same way. Stop mediaman first:
 
 ```bash
 docker compose stop
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-data.tgz -C /data .
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-data.tgz --exclude=./secret.key -C /data .
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-key.tgz -C /data ./secret.key
 docker compose start
 ```
 
-To put it back, into a new volume or an old one:
+Move `mediaman-key.tgz` away from `mediaman-data.tgz`. To put both back, into a new volume or an old one:
 
 ```bash
 docker compose down
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data'
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data && tar xzf /backup/mediaman-key.tgz -C /data'
 docker compose up -d
 ```
+
+With no `/data/secret.key`, as when you set the key yourself from the first start, leave out the second `docker run` line, and the `&& tar xzf /backup/mediaman-key.tgz -C /data` at the end of the line that puts it back.
 
 To update, back up, then:
 
@@ -395,7 +406,7 @@ To update, back up, then:
 docker compose pull && docker compose up -d
 ```
 
-There are no version numbers: `latest` is the newest build, and each one is also tagged `sha-` and its full commit. To go back, set `image: rossetv/mediaman:sha-<commit>`, put back the backup from before the update, and run `docker compose up -d`.
+There are no version numbers: `latest` is the newest build, and each one is also tagged `sha-` and its full commit. To go back, set `image: rossetv/mediaman:sha-<commit>`, put back both backup files from before the update, and run `docker compose up -d`.
 
 mediaman does not start on a database too old for it. The error names the image to start once, or the two to start in order, to bring it up to date; they are for amd64 only.
 
