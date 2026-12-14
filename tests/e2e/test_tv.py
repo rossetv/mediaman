@@ -324,6 +324,69 @@ def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in
     assert [url for _, url in tv.failed if "/api/tv/device/img/" not in url] == []
 
 
+# ── a season of thousands of episodes ──
+
+HUGE = 9999
+# A remote's presses, about eight a second.
+REMOTE_MS = 125
+# The longest a frame may take while the presses land; painting every card of the row took
+# seconds a frame, so this leaves room for a slow, shared machine.
+FRAME_GAP_MS = 1000
+# The longest gap between two frames from now on.
+_FRAME_GAPS = """() => {
+  window.__gap = 0;
+  let last = performance.now();
+  const tick = (t) => { window.__gap = Math.max(window.__gap, t - last); last = t; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}"""
+
+# The focused episode's place in its season, counted from 1; 0 off the episodes.
+_EPISODE = """() => {
+  const at = TV.focus.current();
+  return at.closest('.is-eps') ? [...at.parentNode.children].indexOf(at) + 1 : 0;
+}"""
+
+
+def _swell(route) -> None:
+    """A season's episodes, told as thousands."""
+    answer = route.fetch()
+    data = json.loads(answer.text())
+    one = (data.get("episodes") or [None])[0] if isinstance(data, dict) else None
+    if not one:
+        route.fulfill(response=answer)
+        return
+    data["episodes"] = [
+        {**one, "number": n, "title": f"Episode {n}", "key": f"{one['key']}{n:05d}", "state": None}
+        for n in range(1, HUGE + 1)
+    ]
+    route.fulfill(response=answer, body=json.dumps(data))
+
+
+def test_presses_along_a_season_of_thousands_land_one_episode_each_without_a_hang(evicted_tv):
+    tv = evicted_tv
+    found = tv.page.context.request.get(
+        f"{tv.server.url}/api/tv/device/app/search?q=long", headers={"X-TV-Token": tv.token}
+    ).json()
+    ref = next(r["ref"] for r in found["library"] if r["title"] == "The Long Coast")
+    tv.page.route("**/api/tv/device/app/title/**", _swell)
+    _home(tv)
+    tv.page.evaluate(f"() => TV.screen.push('title', {{ ref: {ref!r}, title: 'The Long Coast' }})")
+    tv.page.wait_for_selector(
+        f".is-eps .tvt-card:nth-child({HUGE})", state="attached", timeout=30000
+    )
+    tv.focus_shown()
+    while tv.page.evaluate(_EPISODE) != 1:
+        tv.press("ArrowDown")
+    tv.page.evaluate(_FRAME_GAPS)
+    presses = 12
+    for _ in range(presses):
+        tv.page.keyboard.press("ArrowRight")
+        tv.page.wait_for_timeout(REMOTE_MS)
+    tv.focus_shown()
+    assert tv.page.evaluate(_EPISODE) == presses + 1
+    assert tv.page.evaluate("() => window.__gap") < FRAME_GAP_MS
+
+
 # ── mediaman killed while a TV plays, and started again ──
 
 TRANSCODE = "/video/:/transcode/universal"
