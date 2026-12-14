@@ -606,11 +606,10 @@ def _process_one_notification(
         _clear_backoff(int(row_id))
         logger.info("Download notification sent to %s for '%s'", mask_email(email), title)
 
-    except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error, ValueError):
+    except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error):
         # rationale: outer boundary — scheduler must survive a single bad row;
         # covers Mailgun transport failures (SafeHTTPError, RequestException),
-        # Radarr/Sonarr errors (ArrError), DB write failures (sqlite3.Error) and
-        # a row whose data cannot be used (ValueError, e.g. a malformed address).
+        # Radarr/Sonarr errors (ArrError) and DB write failures (sqlite3.Error).
         logger.exception(
             "Failed to process download notification id=%s to %s for '%s'",
             row_id,
@@ -624,6 +623,17 @@ def _process_one_notification(
         # otherwise a transient Mailgun outage strands the row at
         # ``notified=2`` forever.
         _release_claim(conn, row)
+    except ValueError:
+        # Data no try can send, such as a malformed address (requests' own ValueErrors go above).
+        logger.warning(
+            "Download notification id=%s to %s for '%s' cannot be sent — giving it up",
+            row_id,
+            mask_email(email),
+            title,
+        )
+        with conn:
+            conn.execute("UPDATE download_notifications SET notified=1 WHERE id=?", (row_id,))
+        _clear_backoff(int(row_id))
 
 
 def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> None:
