@@ -60,11 +60,13 @@ class TestMailgunClient:
         client.send(to="user@example.com", subject="Test", html="<p>Hi</p>", unsubscribe_url=url)
         data = fake_http.calls[0][2]["data"]
         assert data["h:List-Unsubscribe"] == f"<{url}>"
+        assert data["h:List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
 
     def test_send_without_an_unsubscribe_url_sets_no_header(self, client, fake_http, fake_response):
         fake_http.queue("POST", fake_response(status=200, content=b""))
         client.send(to="user@example.com", subject="Test", html="<p>Hi</p>")
         assert "h:List-Unsubscribe" not in fake_http.calls[0][2]["data"]
+        assert "h:List-Unsubscribe-Post" not in fake_http.calls[0][2]["data"]
 
     def test_send_refuses_an_unsubscribe_url_that_could_inject_a_header(self, client):
         with pytest.raises(ValueError):
