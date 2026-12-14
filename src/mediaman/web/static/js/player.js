@@ -71,6 +71,10 @@
   var AUTO_KBPS = 8000;
   /* Each person's own on a device several sign in on. */
   var ME = (document.getElementById('tv-mini') || { getAttribute: function () { return ''; } }).getAttribute('data-me');
+  var HLS_WORKER = root.getAttribute('data-hls-worker') || null;
+  /* Seconds of played video kept behind the place: skips back and a chapter or so behind play
+     from it, and a laptop or phone has the memory for it. */
+  var BACK_BUFFER_S = 90;
   var QUALITY_KEY = 'mediaman.watch.quality' + (ME ? '.' + ME : '');
   var FAILED_KEY = 'mediaman.watch.failed';  // sorts of original this browser could not decode, as "sort@ms"
   var FAILED_KEPT_MS = 7 * 24 * 3600 * 1000; // a browser is updated, and may decode it then
@@ -185,6 +189,7 @@
   var THUMB_TRIES = 3;
   /* How close an open menu may come to the left of the window. */
   var MENU_EDGE = 12;
+  var MENU_MIN_H = 132; // px: a menu's head and two rows, however short the window
   /* The cut at a band's end is this wide, as in the CSS. */
   var BAND_CUT_PX = 2;
   /* The skip button stays this long; after that it comes and goes with the controls. */
@@ -1901,9 +1906,13 @@
     playlistUrl = playlist;
     measured = false;
     var h = new Hls({
-      enableWorker: false,
+      /* The page's CSP allows no blob: worker, so hls.js is given its worker as a file of ours. */
+      enableWorker: !!HLS_WORKER,
+      workerPath: HLS_WORKER,
       startPosition: pos,
       maxBufferLength: 30,
+      /* What has played is let go of past this, not kept for the whole episode. */
+      backBufferLength: BACK_BUFFER_S,
       preferManagedMediaSource: true,
       xhrSetup: function (xhr, url) {
         if (!/\/seg\//.test(url)) return;
@@ -2417,6 +2426,10 @@
     restartStream(true);
   }
 
+  /* While the next-episode card counts down, the play key is the Play button: it plays this one again. */
+  function playKeyIsButton() { return countdownTimer !== null && !shown(els.message); }
+  var cancelFocusedByCard = false; // the card put the focus on its Cancel, not the person
+
   /* Where the next-episode card waits only the Play button plays this one again. */
   function togglePlay(byButton) {
     if (onTv()) return;
@@ -2427,9 +2440,10 @@
     }
     if (aimS !== null) land();
     if (countdownTimer !== null && !(byButton && overCreditsCard())) {
-      /* The video is over, or its credits play under the card: the countdown is what stops. */
+      /* The video is over, or its credits play under the card: the countdown stops, and Play
+         itself, as it says, plays the episode again. */
       hideUpnext();
-      return;
+      if (!byButton) return;
     }
     if (!byButton && upnextOpen()) return;
     if (swapping || (!hasPlayed && video.paused && !video.ended && root.classList.contains('is-loading'))) {
@@ -2561,7 +2575,8 @@
     var loading = wantPlaying && root.classList.contains('is-loading');
     /* New tracks are a pause in the picture, not in the play: only the spinner over it says so. */
     var busy = loading && !trackHold;
-    var paused = shown(els.message) || ((video.paused || video.ended) && !loading && countdownTimer === null);
+    /* Ended is shown as such though the next episode counts down: Play there stops the count and plays again. */
+    var paused = shown(els.message) || (!loading && (video.ended || (video.paused && countdownTimer === null)));
     setName(els.play, paused ? 'Play' : 'Pause', 'Space');
     if (loading) els.play.setAttribute('aria-busy', 'true');
     else els.play.removeAttribute('aria-busy');
@@ -3421,13 +3436,29 @@
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
   }
-  /* A menu that opens up from its control, near the left of a narrow window, would open past
-     it: it is moved in, as far as it must. */
+  /* A menu that opens from its control near either side of a narrow window would open past it:
+     it is moved in, as far as it must, clear of a notch too. In a short window it stops short of
+     the title above it, though never shorter than a few rows where the window has room for them. */
   function keepInside(menu) {
     menu.style.marginRight = '';
+    menu.style.maxHeight = '';
     if (!window.getComputedStyle || window.getComputedStyle(menu).position !== 'absolute') return;
-    var left = menu.getBoundingClientRect().left;
-    if (left < MENU_EDGE) menu.style.marginRight = (left - MENU_EDGE) + 'px';
+    var safe = window.getComputedStyle(root);
+    var edge = MENU_EDGE + (parseFloat(safe.getPropertyValue('--player-safe-left')) || 0);
+    var end = window.innerWidth - MENU_EDGE - (parseFloat(safe.getPropertyValue('--player-safe-right')) || 0);
+    var box = menu.getBoundingClientRect();
+    if (box.left < edge) menu.style.marginRight = (box.left - edge) + 'px';
+    else if (box.right > end) menu.style.marginRight = Math.min(box.right - end, box.left - edge) + 'px';
+    if (menu.closest('.player-top') || !menu.offsetParent) return;
+    var head = 0;
+    Array.prototype.forEach.call(q('.player-top').children, function (el) {
+      if (el.getClientRects().length) head = Math.max(head, el.getBoundingClientRect().bottom);
+    });
+    /* Its place in the layout, not where its opening animation has it now. */
+    var top = menu.offsetParent.getBoundingClientRect().top + menu.offsetTop;
+    var foot = top + menu.offsetHeight;
+    // The few rows it keeps may cover the title, never reach past the top of the window.
+    if (head && top < head + MENU_EDGE) menu.style.maxHeight = Math.max(Math.min(MENU_MIN_H, foot - MENU_EDGE), foot - head - MENU_EDGE) + 'px';
   }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }
@@ -3706,7 +3737,10 @@
     if (e.pointerType === 'mouse') showControls();
   });
   /* Keyboard focus must never land on controls that cannot be seen. */
-  root.addEventListener('focusin', showControls);
+  root.addEventListener('focusin', function (e) {
+    if (e.target !== els.upnextCancel) cancelFocusedByCard = false;
+    showControls();
+  });
 
   /* A click on the picture plays or pauses; a tap shows or hides the controls.
      With a menu open either only closes it; at the end of the video neither
@@ -3773,7 +3807,7 @@
     }
     showControls();
     /* Option and Tab is how Safari reaches the buttons. */
-    if (e.key === 'Tab') focusByPointer = false;
+    if (e.key === 'Tab') focusByPointer = cancelFocusedByCard = false;
     if (e.ctrlKey || e.metaKey || e.altKey || onTv() || opening() || lostShown) return;
     var tag = e.target && e.target.tagName;
     var onControl = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT';
@@ -3797,13 +3831,13 @@
       }
     }
     if (e.key === ' ' || e.key === 'Spacebar') {
-      if (onControl) {
+      if (onControl && !(cancelFocusedByCard && e.target === els.upnextCancel && playKeyIsButton())) {
         /* Space presses a control the keyboard is on, not one the mouse left the focus on. */
         if (!focusByPointer || !e.target.closest('.player-chrome, .player-rate')) return;
         e.target.blur();
       }
       e.preventDefault();
-      if (!e.repeat) togglePlay(false);
+      if (!e.repeat) togglePlay(playKeyIsButton());
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       if (els.rate.contains(e.target)) {
         e.preventDefault();
@@ -3822,7 +3856,7 @@
       stepVolume(e.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
     } else if (e.key === 'k' || e.key === 'K') {
       e.preventDefault();
-      if (!e.repeat) togglePlay(false);
+      if (!e.repeat) togglePlay(playKeyIsButton());
     } else if (e.key === 'c' || e.key === 'C') {
       var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
         return wrap && wrap.querySelector('[data-av-btn]');
@@ -4255,7 +4289,10 @@
     showControls();
     if (!counts) return;
     // Whoever wants the next episode need only wait: a press is for staying.
-    if (!(els.rate && els.rate.contains(document.activeElement))) els.upnextCancel.focus({ preventScroll: true });
+    if (!(els.rate && els.rate.contains(document.activeElement))) {
+      els.upnextCancel.focus({ preventScroll: true });
+      cancelFocusedByCard = document.activeElement === els.upnextCancel;
+    }
     var until = Date.now() + COUNTDOWN_S * 1000;
     var count = function () {
       var left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
@@ -5494,9 +5531,10 @@
   }
 
   /* A row of controls with no room for them all gives up the mute first, as the phone's own
-     buttons mute too, then shortens its pills, and last gives up the skips, as the bar seeks. */
+     buttons mute too, then shortens its pills, then reaches out to the screen's edges, and last
+     gives up the skips, as the bar seeks. */
   var controlRow = q('.player-controls');
-  var FITS = ['is-snug', 'is-tight', 'is-crowded'];
+  var FITS = ['is-snug', 'is-tight', 'is-to-edge', 'is-crowded'];
   function fitRow() {
     FITS.forEach(function (name) { controlRow.classList.remove(name); });
     for (var i = 0; i < FITS.length && controlRow.scrollWidth > controlRow.clientWidth; i++) controlRow.classList.add(FITS[i]);
@@ -5569,6 +5607,7 @@
       pressNote = null;
     },
     closed: function () { sayPress(); },
+    placed: keepInside,
     pick: pickTracks,
     loud: pickLoud,
   }) : null;

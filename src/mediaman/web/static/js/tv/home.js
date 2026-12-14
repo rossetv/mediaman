@@ -23,7 +23,7 @@
   var NEAR = 2;                  // rows either side of the focus whose pictures are kept
   var SLIDE_MS = 250;            // as long as tv-rows.css's slide of the rows
   // Stage lines, as tv-rows.css draws them: the first row's top, and where a lower row comes to.
-  var FIRST_LINE = 560, TOP_LINE = 170, STAGE_HEIGHT = 1080;
+  var FIRST_LINE = 510, TOP_LINE = 170, STAGE_HEIGHT = 1080;
   var KIND = { movie: 'Film', show: 'Show' };
   var LOOKS = ['tv-rest', 'tv-d1', 'tv-d2', 'tv-d3'];
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };

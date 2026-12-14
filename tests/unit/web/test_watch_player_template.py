@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -99,6 +100,29 @@ def test_hls_loads_before_the_player_script():
     _, page = _render(EPISODE)
     srcs = [a["src"] for t, a in page.elements if t == "script" and a.get("src")]
     assert srcs.index("/static/vendor/hls/hls.min.js?v=") < srcs.index("/static/js/player.js?v=")
+
+
+def test_the_hls_worker_the_player_names_is_one_of_its_static_files():
+    _, page = _render(EPISODE)
+    worker = page.player()["data-hls-worker"] or ""
+    assert worker.startswith("/static/") and worker.endswith("?v=")
+    assert (TEMPLATES.parent / worker.removesuffix("?v=").removeprefix("/")).is_file()
+
+
+def test_the_hls_worker_the_player_names_is_of_the_same_hls_js_as_the_page_loads():
+    _, page = _render(EPISODE)
+    hls = next(
+        a["src"] for t, a in page.elements if t == "script" and "/hls" in (a.get("src") or "")
+    )
+    worker = page.player()["data-hls-worker"] or ""
+
+    def version(url: str) -> str:
+        text = (TEMPLATES.parent / url.removesuffix("?v=").removeprefix("/")).read_text()
+        found = re.findall(r"hls\.js version (\d+\.\d+\.\d+)", text)
+        assert len(set(found)) == 1, url
+        return found[0]
+
+    assert version(worker) == version(hls)
 
 
 def test_the_ways_to_a_tv_load_before_the_player_and_googles_only_where_allowed():
