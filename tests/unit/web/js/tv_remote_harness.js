@@ -3879,12 +3879,7 @@ scenarios.cardGrows = async () => {
       shape: shape && runs(shape).filter((a) => 'left' in a.frames[0]).map((a) => [box(a.frames[0]), box(a.frames[a.frames.length - 1])]),
       card: runs(card).map((a) => Object.keys(a.frames[0]).sort().join()),
       clip: (runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [{}] }).frames[0].clipPath || null,
-      readable: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 1).map((f) => f.offset)[0],
       unseen: (runs(card).find((a) => 'opacity' in a.frames[0] && a.frames.length > 2) || { frames: [] }).frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop(),
-      // Where the cut is first whole.
-      whole: ((runs(card).find((a) => 'clipPath' in a.frames[0]) || { frames: [] }).frames
-        .map((f, n, all) => [f.offset === undefined ? n / (all.length - 1) : f.offset, f.clipPath])
-        .find(([, c]) => /^inset\(0px 0px 0px 0px/.test(c)) || [null])[0],
     };
     await p.pass(500);
     await p.press('[data-po-close]');
@@ -3899,6 +3894,35 @@ scenarios.cardGrows = async () => {
     out[still ? 'still' : 'moves'] = { opens, closes };
   }
   return out;
+};
+
+/* A card growing where the browser can or cannot draw the remote's spring (CSS linear()): how its
+   glass and the cut of its words move, and when its words are first seen. */
+scenarios.cardGrowsEased = async (can) => {
+  const linear = can === 'linear';
+  const p = await page();
+  const mv = moving(p);
+  const css = { '--rem-spring': 'linear(0, .3, .7, .95, 1.02, 1, 1)', '--ease-push': 'cubic-bezier(.32, .72, 0, 1)', '--ease-out': 'ease-out' };
+  const drawn = p.win.getComputedStyle;
+  p.win.getComputedStyle = (el) => ({ ...drawn(el), getPropertyValue: (k) => css[k] || '', opacity: '1', borderTopLeftRadius: '20px' });
+  p.win.CSS = { supports: (_, v) => linear || !/^linear\(/.test(v) };
+  await p.open();
+  await mv.end();
+  p.$('[data-menu="quality"]').getBoundingClientRect = () => ({ left: 600, top: 700, width: 90, height: 46, right: 690, bottom: 746 });
+  const card = p.$('[data-po]');
+  card.getBoundingClientRect = () => ({ left: 475, top: 400, width: 340, height: 346, right: 815, bottom: 746 });
+  await p.press('[data-menu="quality"]');
+  const runs = (el) => mv.live().filter((a) => a.el === el);
+  const glass = runs(p.$('.tv-card-shape')).find((a) => 'left' in a.frames[0]);
+  const clip = runs(card).find((a) => 'clipPath' in a.frames[0]);
+  const words = runs(card).find((a) => 'opacity' in a.frames[0]);
+  return {
+    glass: { easing: glass.how.easing, duration: glass.how.duration },
+    clip: { easing: clip.how.easing, duration: clip.how.duration, offsets: clip.frames.map((f) => f.offset ?? null) },
+    // When, in ms, the words start to show, and when they are read whole.
+    shows: words.frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop() * words.how.duration,
+    read: words.frames.find((f) => f.opacity === 1).offset * words.how.duration,
+  };
 };
 
 /* Another's play: the pill names whose it is apart from the TV, which a phone leaves out. */
