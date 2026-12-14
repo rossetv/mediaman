@@ -305,29 +305,33 @@ def _submit_movie(
         if not landed:
             logger.exception("Failed to add movie")
             return _refused(conn, actor, "Radarr", exc)
-    with conn:
-        if notify_email is not None:
-            _record_dn(
+    try:
+        with conn:
+            if notify_email is not None:
+                _record_dn(
+                    conn,
+                    email=notify_email,
+                    title=body.title,
+                    media_type="movie",
+                    tmdb_id=body.tmdb_id,
+                    service="radarr",
+                    username=actor,
+                )
+            else:
+                logger.info(
+                    "search.download_notification_skipped reason=no_admin_email media=movie tmdb=%s",
+                    body.tmdb_id,
+                )
+            log_audit(
                 conn,
-                email=notify_email,
-                title=body.title,
-                media_type="movie",
-                tmdb_id=body.tmdb_id,
-                service="radarr",
-                username=actor,
+                body.title,
+                "downloaded",
+                f"Added '{body.title}' to Radarr by {actor} [tmdb:{body.tmdb_id}]",
+                actor=actor,
             )
-        else:
-            logger.info(
-                "search.download_notification_skipped reason=no_admin_email media=movie tmdb=%s",
-                body.tmdb_id,
-            )
-        log_audit(
-            conn,
-            body.title,
-            "downloaded",
-            f"Added '{body.title}' to Radarr by {actor} [tmdb:{body.tmdb_id}]",
-            actor=actor,
-        )
+    except sqlite3.Error:
+        # Radarr took the add: the answer says so, whatever could be noted of it.
+        logger.exception("'%s' was added to Radarr but could not be recorded", body.title)
     return JSONResponse({"ok": True, "message": f"Asked for {body.title}"})
 
 
@@ -418,30 +422,34 @@ def _submit_tv(
         if not landed:
             logger.exception("Failed to add series")
             return _refused(conn, actor, "Sonarr", exc)
-    with conn:
-        if notify_email is not None:
-            _record_dn(
+    try:
+        with conn:
+            if notify_email is not None:
+                _record_dn(
+                    conn,
+                    email=notify_email,
+                    title=body.title,
+                    media_type="tv",
+                    tmdb_id=body.tmdb_id,
+                    tvdb_id=tvdb_id,
+                    service="sonarr",
+                    username=actor,
+                )
+            else:
+                logger.info(
+                    "search.download_notification_skipped reason=no_admin_email media=tv tmdb=%s",
+                    body.tmdb_id,
+                )
+            log_audit(
                 conn,
-                email=notify_email,
-                title=body.title,
-                media_type="tv",
-                tmdb_id=body.tmdb_id,
-                tvdb_id=tvdb_id,
-                service="sonarr",
-                username=actor,
+                body.title,
+                "downloaded",
+                f"Added '{body.title}' to Sonarr by {actor}",
+                actor=actor,
             )
-        else:
-            logger.info(
-                "search.download_notification_skipped reason=no_admin_email media=tv tmdb=%s",
-                body.tmdb_id,
-            )
-        log_audit(
-            conn,
-            body.title,
-            "downloaded",
-            f"Added '{body.title}' to Sonarr by {actor}",
-            actor=actor,
-        )
+    except sqlite3.Error:
+        # Sonarr took the add: the answer says so, whatever could be noted of it.
+        logger.exception("'%s' was added to Sonarr but could not be recorded", body.title)
     return JSONResponse({"ok": True, "message": f"Asked for {body.title}"})
 
 
@@ -474,7 +482,10 @@ def api_download(
         _release_download(username, body.tmdb_id, body.media_type, _dedup_token(body))
     # A 409 says the title is on its way already: it is theirs to follow too.
     if resp.status_code < 400 or resp.status_code == 409:
-        requested.record(conn, username, body.media_type, body.tmdb_id, now_utc())
+        try:
+            requested.record(conn, username, body.media_type, body.tmdb_id, now_utc())
+        except sqlite3.Error:
+            logger.exception("Who asked for '%s' could not be recorded", body.title)
     # A 409 says the Arr holds the title, which the held view may not yet show.
     if resp.status_code < 400 or resp.status_code == 409:
         watch_catalog.invalidate()
