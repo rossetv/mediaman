@@ -607,6 +607,12 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 }
 .lp-langs > .ttl__credit-label { grid-area: 1 / 1; }
 .lp-langs > .lp-langs-add, .lp-langs > .lp-langs-again { grid-area: 1 / 2; }
+/* Wider, where the line stops short of the page's edge, its button follows the label as a
+   director's name does, rather than standing alone at an edge nothing else shares. */
+@media (min-width: 700px) {
+  .ttl__main > .ttl__credit.lp-langs:not([hidden]) { grid-template-columns: auto minmax(0, 1fr); }
+  .lp-langs > .lp-langs-add, .lp-langs > .lp-langs-again { justify-self: start; margin-inline-start: -4px; }
+}
 .lp-langs > .lp-langs-words {
   grid-area: 2 / 1 / 3 / 3; display: -webkit-box; height: 2lh; overflow: hidden;
   -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;

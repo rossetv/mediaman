@@ -156,6 +156,23 @@ def test_languages_that_fail_to_come_say_so_quietly_and_come_on_a_try_again() ->
     assert out["goneOnRetry"][-1]["focus"] == "ttl__title"
 
 
+def test_a_film_s_languages_line_counts_audio_past_three_languages_as_it_does_subtitles() -> None:
+    many, few = _run("languagesManyAudio")
+    assert many == "Audio in 10 languages · subtitles in 7\u00a0languages"
+    assert few == "English, French and Spanish audio · English\u00a0subtitles"
+
+
+def test_a_try_again_says_at_once_that_the_languages_are_loading_and_keeps_the_focus() -> None:
+    out = _run("languagesRetryWaits")
+    waiting = out["waiting"]
+    assert waiting["busy"] == "true" and waiting["bar"] and "Loading" in waiting["words"]
+    assert "Couldn’t" not in waiting["words"] and not waiting["again"]
+    # The focus waits on the line, then goes on to Add a language.
+    assert "lp-langs-words" in waiting["focus"]
+    assert out["came"]["busy"] is None and not out["came"]["bar"]
+    assert "lp-langs-add" in out["came"]["focus"]
+
+
 def test_try_again_pressed_twice_asks_for_the_languages_once() -> None:
     # The first load, then one more however many presses come before its answer.
     assert _run("languagesAgainTwice")["asked"] == 2

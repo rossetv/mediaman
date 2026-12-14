@@ -51,14 +51,44 @@ _SEEN = """() => {
   return { tops: window.__tops, shifts: window.__shifts - window.__shiftsBefore };
 }"""
 
-LANGS = ["en", "fr", "es", "de", "ja"]
+LANGS = ["en", "fr", "es", "de", "ja", "it", "pt", "pl", "ru", "ko", "nl", "sv", "zh", "ar"]
+
+# Its words as cut to its two lines: whether they overflow them, and its words' box's height in lines.
+_WORDS = """() => {
+  const w = document.querySelector('.lp-langs-words');
+  const line = parseFloat(getComputedStyle(w).lineHeight);
+  return { cut: w.scrollHeight > w.clientHeight + 1, lines: Math.round(w.clientHeight / line), text: w.textContent };
+}"""
 
 
 def _tracks(n: int) -> dict[str, list[dict[str, str]]]:
     return {
         "audio_tracks": [{"id": str(i), "language": c} for i, c in enumerate(LANGS[:n], 1)],
-        "subtitle_tracks": [{"id": str(i), "language": c} for i, c in enumerate(LANGS[:n], 11)],
+        "subtitle_tracks": [{"id": str(i), "language": c} for i, c in enumerate(LANGS[:n], 101)],
     }
+
+
+# Three of each, by names too long for two lines at a phone's width, so the words must be cut.
+_LONG = [
+    "Norwegian Bokmål (Norway)",
+    "Chinese (Traditional, Hong Kong)",
+    "Portuguese (Brazil, dubbed)",
+]
+LONG = {
+    "audio_tracks": [{"id": str(i), "language_name": n} for i, n in enumerate(_LONG, 1)],
+    "subtitle_tracks": [{"id": str(i), "language_name": n} for i, n in enumerate(_LONG, 11)],
+}
+
+
+def _answer_and_watch(page: Any, route: Any, tracks: dict[str, Any]) -> dict[str, Any]:
+    """Answers the held languages with *tracks* while the cast's top is watched; what it saw."""
+    page.evaluate(_WATCH_CAST)
+    page.wait_for_timeout(300)
+    real = route.fetch()
+    route.fulfill(response=real, json={**real.json(), **tracks})
+    page.wait_for_selector(".lp-langs:not(.is-reading)", timeout=5_000)
+    page.wait_for_timeout(300)
+    return page.evaluate(_SEEN)
 
 
 def _film(browser: Any, app: WatchApp, width: int) -> tuple[Any, Any, list[Any]]:
@@ -117,5 +147,39 @@ def test_a_deep_linked_film_s_languages_line_says_it_is_loading_till_they_come(
         page.wait_for_selector(".lp-langs:not([aria-busy])", timeout=5_000)
         assert "Loading" not in line.text_content()
         assert "audio" in line.text_content()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width", [390, 440])
+def test_a_film_with_many_languages_names_its_subtitles_within_two_lines_and_moves_nothing(
+    browser: Any, watch_app: WatchApp, width: int
+) -> None:
+    context, page, held = _film(browser, watch_app, width)
+    try:
+        seen = _answer_and_watch(page, held[0], _tracks(len(LANGS)))
+        words = page.evaluate(_WORDS)
+
+        assert f"subtitles in {len(LANGS)}" in words["text"]
+        assert not words["cut"], words
+        assert max(seen["tops"]) - min(seen["tops"]) <= 1, seen["tops"]
+        assert seen["shifts"] < 0.001
+    finally:
+        context.close()
+
+
+def test_a_summary_too_long_for_two_lines_is_cut_short_and_moves_nothing(
+    browser: Any, watch_app: WatchApp
+) -> None:
+    context, page, held = _film(browser, watch_app, 390)
+    try:
+        seen = _answer_and_watch(page, held[0], LONG)
+        words = page.evaluate(_WORDS)
+
+        assert words["cut"] and words["lines"] == 2, words
+        assert max(seen["tops"]) - min(seen["tops"]) <= 1, seen["tops"]
+        assert seen["shifts"] < 0.001
+        # The words cut from sight are still there for a screen reader.
+        assert _LONG[-1] in words["text"]
     finally:
         context.close()
