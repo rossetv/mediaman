@@ -114,6 +114,7 @@ markers = [
     "unit: Unit tests (fast, no I/O)",
     "integration: Integration tests (module boundaries)",
     "e2e: /tv in real browsers (tests/e2e); run with -m e2e once Playwright's browsers are installed",
+    "frames: a browser test that judges motion frame by frame; CI runs these nightly, -m 'e2e and not frames' leaves them out",
 ]
 # The e2e tests need browsers, so a plain run leaves them out; `-m e2e` runs them.
 addopts = "-q --tb=short --strict-markers --strict-config -m 'not e2e'"

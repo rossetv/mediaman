@@ -1237,7 +1237,7 @@ const scenarios = {
 
   // A send the server runs in the background is followed to its end, which a toast then tells.
   async newsletterFollows() {
-    const run = async (statuses) => {
+    const run = async (statuses, started = { ok: true, status: 'started' }) => {
       const h = build();
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
       h.add('div', { id: 'subscriber-list' });
@@ -1255,7 +1255,7 @@ const scenarios = {
           const next = statuses.shift();
           return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
         },
-        post: () => Promise.resolve({ ok: true, status: 'started' }),
+        post: () => Promise.resolve(started),
         messageOf: (e, words) => words,
       };
       Object.assign(h.ctx.UIFeedback, {
@@ -1276,7 +1276,7 @@ const scenarios = {
         await h.flush();
       }
       return {
-        sending, said, reads: reads.length, disabled: confirm.disabled,
+        sending, said, reads: reads.length, urls: reads, disabled: confirm.disabled,
         shown: [status.textContent, confirm.textContent].concat(said.ok, said.err).join(' | '),
       };
     };
@@ -1286,6 +1286,10 @@ const scenarios = {
       failed: await run([{ status: 'done', result: { ok: false, error: 'send_failed', message: 'Mail refused' } }]),
       shapeless: await run([{ status: 'done', result: { ok: true } }]),
       lost: await run([{ status: 'idle' }, { status: 'idle' }, { status: 'idle' }]),
+      named: await run(
+        [{ status: 'running' }, { status: 'done', result: { ok: true, sent_to: 2 } }],
+        { ok: true, status: 'started', send_id: 'a b' },
+      ),
     };
   },
 

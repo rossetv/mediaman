@@ -97,6 +97,7 @@ def _shift(transform: str) -> float:
     return float(m.group(1).split(",")[5]) if m else 0.0
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
 def test_a_fact_shown_at_ready_reads_its_new_value_with_no_blank_frame(
     browser: Any, watch_state: WatchApp
@@ -123,6 +124,7 @@ def test_a_fact_shown_at_ready_reads_its_new_value_with_no_blank_frame(
     assert arriving_split == []
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
 def test_a_part_moved_over_half_the_screen_at_ready_leaves_and_arrives_and_does_not_glide(
@@ -149,6 +151,7 @@ def test_a_part_moved_over_half_the_screen_at_ready_leaves_and_arrives_and_does_
     assert "ttl__askseasons" in left
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
 def test_the_thumbs_stay_on_screen_through_ready(browser: Any, watch_state: WatchApp) -> None:
     frames = _to_ready(browser, watch_state, RATED_SHOW, asked_late=True)
@@ -156,6 +159,7 @@ def test_the_thumbs_stay_on_screen_through_ready(browser: Any, watch_state: Watc
     assert {f["rate"] for f in frames} == {"shown"}
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
 def test_under_reduced_motion_ready_changes_the_page_with_nothing_moving_or_fading(
     browser: Any, watch_state: WatchApp

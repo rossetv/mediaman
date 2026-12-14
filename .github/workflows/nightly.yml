@@ -1,0 +1,19 @@
+name: Nightly
+
+# Every browser test in every engine, the ones that judge motion frame by frame among them. Those
+# are left out of the runs on pushes and pull requests, where a busy runner drops frames.
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Browser tests
+    uses: ./.github/workflows/browser-tests.yml
+    with:
+      frames: true
+      shards: "[1, 2, 3, 4, 5, 6, 7, 8]"
