@@ -312,7 +312,6 @@ def set_user_email(
     username: str,
     email: str | None,
     *,
-    allow_subscriber: bool = False,
     audit_actor: str | None = None,
     audit_ip: str = "",
 ) -> None:
@@ -342,8 +341,7 @@ def set_user_email(
             passes.
 
     A guest subscriber's address is folded in: the guest row goes inactive and the user's
-    weekly email stays on unless they chose otherwise. *allow_subscriber* no longer changes
-    anything.
+    weekly email stays on unless they chose otherwise.
     """
     from mediaman.core.email_validation import validate_email_address
 

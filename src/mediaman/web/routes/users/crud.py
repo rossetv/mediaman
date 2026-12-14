@@ -424,7 +424,6 @@ def api_set_user_email(
             conn,
             target_username,
             body.email,
-            allow_subscriber=True,
             audit_actor=admin,
             audit_ip=client_ip,
         )

@@ -53,7 +53,7 @@ def conn(db_path):
 
 def _user(conn, username: str, email: str) -> None:
     create_user(conn, username, "TestPass!12345", enforce_policy=False, role="viewer")
-    set_user_email(conn, username, email, allow_subscriber=True)
+    set_user_email(conn, username, email)
 
 
 def _send(conn, at: datetime = _MONDAY) -> dict[str, dict]:
