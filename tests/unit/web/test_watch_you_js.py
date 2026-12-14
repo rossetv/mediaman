@@ -20,7 +20,11 @@ def _run(scenario: str) -> dict:
 
 def test_the_notification_settings_link_opens_its_own_view() -> None:
     out = _run("notificationsLink")
-    assert (out["at"], out["title"], out["upHidden"]) == ("/profile/notifications", "Notification settings", False)
+    assert (out["at"], out["title"], out["upHidden"]) == (
+        "/profile/notifications",
+        "Notification settings",
+        False,
+    )
 
 
 def test_back_closes_a_deep_linked_pane_and_stays_on_watch() -> None:
