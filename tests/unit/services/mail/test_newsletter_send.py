@@ -258,6 +258,49 @@ class TestSendNewsletterWithNewTitles:
         sent_to = {call.kwargs["to"] for call in mock_mailgun_instance.send.call_args_list}
         assert sent_to == {"alice@example.com", "bob@example.com"}
 
+    def _history_rows(self, conn):
+        return conn.execute(
+            "SELECT detail FROM audit_log WHERE action = 'sec:newsletter.sent'"
+        ).fetchall()
+
+    def test_the_weekly_send_leaves_a_history_row_with_how_many_got_it(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "alice@example.com")
+        _add_subscriber(conn, "bob@example.com")
+        _add_new_title(conn)
+
+        with patch(_PATCH_MAILGUN, return_value=MagicMock()):
+            send_newsletter(conn, _SECRET_KEY)
+
+        (row,) = self._history_rows(conn)
+        assert '"sent_to":2' in row["detail"]
+        assert "alice@example.com" not in row["detail"]
+
+    def test_a_weekly_send_that_reaches_nobody_leaves_no_row(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "alice@example.com")
+        _add_new_title(conn)
+
+        down = MagicMock()
+        down.send.side_effect = requests.ConnectionError("Mailgun is down")
+        with patch(_PATCH_MAILGUN, return_value=down):
+            send_newsletter(conn, _SECRET_KEY)
+
+        assert self._history_rows(conn) == []
+
+    def test_an_admin_s_send_leaves_its_row_to_the_caller(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _add_subscriber(conn, "alice@example.com")
+        _add_new_title(conn)
+
+        with patch(_PATCH_MAILGUN, return_value=MagicMock()):
+            send_newsletter(conn, _SECRET_KEY, mark_notified=False)
+
+        assert self._history_rows(conn) == []
+
 
 class TestSendNewsletterRecipientOverride:
     @pytest.fixture(autouse=True)
