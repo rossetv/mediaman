@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="719" viewBox="0 0 830 719" role="img" aria-label="App jobs call one AI entry point, which reads the provider from settings and hands each job to the OpenAI or Claude adapter; every call is logged with its tokens and cost">
+<style>
+svg{--page:#ffffff;--box:#ffffff;--border:#d1d9e0;--fg:#1f2328;--quiet:#59636e;--line:#6e7781;--blue:#0969da;--tint:#ddf4ff;--red:#cf222e}
+@media (prefers-color-scheme: dark){svg{--page:#0d1117;--box:#0d1117;--border:#3d444d;--fg:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--blue:#4493f8;--tint:#121d2f;--red:#f85149}}
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}
+.page{fill:var(--page)}
+.fg{fill:var(--fg)}.quiet{fill:var(--quiet)}.blue{fill:var(--blue)}.red{fill:var(--red)}
+.box{fill:var(--box);stroke:var(--border);stroke-width:1}
+.box.changed{stroke:var(--blue);stroke-width:1.5}
+.box.new{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}
+.pill{fill:var(--box);stroke:var(--border);stroke-width:1}
+.tag{fill:var(--box);stroke:var(--blue);stroke-width:1}
+.tagnew{fill:var(--tint);stroke:var(--blue);stroke-width:1}
+.lit{fill:none;stroke:var(--fg);stroke-width:2}
+.litred{fill:none;stroke:var(--red);stroke-width:2}
+.line{fill:none;stroke:var(--line);stroke-width:1.25;stroke-linejoin:round}
+.head{fill:none;stroke:var(--line);stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.dot{fill:var(--fg)}
+.dotred{fill:var(--red)}
+[style^="animation-name"]{opacity:0;animation-duration:18s;animation-timing-function:linear;animation-iteration-count:infinite}
+[data-rest]{opacity:1}
+@keyframes k0{0%{opacity:0}0.00%{opacity:0}0.83%{opacity:1}32.22%{opacity:1}33.06%{opacity:0}100%{opacity:0}}
+@keyframes k1{0%{opacity:0}33.33%{opacity:0}34.17%{opacity:1}65.56%{opacity:1}66.39%{opacity:0}100%{opacity:0}}
+@keyframes k2{0%{opacity:0}66.67%{opacity:0}67.50%{opacity:1}98.89%{opacity:1}99.72%{opacity:0}100%{opacity:0}}
+@keyframes k3{0%{opacity:0}0.28%{opacity:0}1.11%{opacity:1}10.56%{opacity:1}11.39%{opacity:0}100%{opacity:0}}
+@keyframes k4{0%{opacity:0}10.28%{opacity:0}11.11%{opacity:1}21.67%{opacity:1}22.50%{opacity:0}100%{opacity:0}}
+@keyframes k5{0%{opacity:0}21.39%{opacity:0}22.22%{opacity:1}32.22%{opacity:1}33.06%{opacity:0}100%{opacity:0}}
+@keyframes k6{0%{opacity:0}33.61%{opacity:0}34.44%{opacity:1}42.22%{opacity:1}43.06%{opacity:0}100%{opacity:0}}
+@keyframes k7{0%{opacity:0}41.94%{opacity:0}42.78%{opacity:1}56.67%{opacity:1}57.50%{opacity:0}100%{opacity:0}}
+@keyframes k8{0%{opacity:0}56.39%{opacity:0}57.22%{opacity:1}65.56%{opacity:1}66.39%{opacity:0}100%{opacity:0}}
+@keyframes k9{0%{opacity:0}66.94%{opacity:0}67.78%{opacity:1}85.00%{opacity:1}85.83%{opacity:0}100%{opacity:0}}
+@keyframes k10{0%{opacity:0}84.72%{opacity:0}85.56%{opacity:1}92.22%{opacity:1}93.06%{opacity:0}100%{opacity:0}}
+@keyframes k11{0%{opacity:0}91.94%{opacity:0}92.78%{opacity:1}98.89%{opacity:1}99.72%{opacity:0}100%{opacity:0}}
+@keyframes k12{0%{opacity:0}0.00%{opacity:0}0.83%{opacity:1}4.44%{opacity:1}5.28%{opacity:0}38.89%{opacity:0}39.72%{opacity:1}43.33%{opacity:1}44.17%{opacity:0}66.67%{opacity:0}67.50%{opacity:1}71.11%{opacity:1}71.94%{opacity:0}92.50%{opacity:0}93.33%{opacity:1}98.89%{opacity:1}99.72%{opacity:0}100%{opacity:0}}
+@keyframes k13{0%{opacity:0}3.33%{opacity:0}4.17%{opacity:1}10.56%{opacity:1}11.39%{opacity:0}42.22%{opacity:0}43.06%{opacity:1}49.44%{opacity:1}50.28%{opacity:0}70.00%{opacity:0}70.83%{opacity:1}77.22%{opacity:1}78.06%{opacity:0}89.17%{opacity:0}90.00%{opacity:1}93.33%{opacity:1}94.17%{opacity:0}100%{opacity:0}}
+@keyframes k14{0%{opacity:0}4.72%{opacity:0}5.56%{opacity:1}7.78%{opacity:1}8.61%{opacity:0}33.61%{opacity:0}34.44%{opacity:1}42.22%{opacity:1}43.06%{opacity:0}43.61%{opacity:0}44.44%{opacity:1}46.67%{opacity:1}47.50%{opacity:0}71.39%{opacity:0}72.22%{opacity:1}74.44%{opacity:1}75.28%{opacity:0}100%{opacity:0}}
+@keyframes k15{0%{opacity:0}88.06%{opacity:0}88.89%{opacity:1}98.89%{opacity:1}99.72%{opacity:0}100%{opacity:0}}
+@keyframes k16{0%{opacity:0}48.61%{opacity:0}49.44%{opacity:1}53.33%{opacity:1}54.17%{opacity:0}56.39%{opacity:0}57.22%{opacity:1}61.11%{opacity:1}61.94%{opacity:0}100%{opacity:0}}
+@keyframes k17{0%{opacity:0}23.61%{opacity:0}24.44%{opacity:1}32.22%{opacity:1}33.06%{opacity:0}60.28%{opacity:0}61.11%{opacity:1}65.56%{opacity:1}66.39%{opacity:0}100%{opacity:0}}
+@keyframes k18{0%{opacity:0}9.72%{opacity:0}10.56%{opacity:1}14.44%{opacity:1}15.28%{opacity:0}18.61%{opacity:0}19.44%{opacity:1}24.44%{opacity:1}25.28%{opacity:0}100%{opacity:0}}
+@keyframes k19{0%{opacity:0}76.94%{opacity:0}77.78%{opacity:1}88.89%{opacity:1}89.72%{opacity:0}100%{opacity:0}}
+@keyframes k20{0%{opacity:0}52.50%{opacity:0}53.33%{opacity:1}55.56%{opacity:1}56.39%{opacity:0}100%{opacity:0}}
+@keyframes k21{0%{opacity:0}13.61%{opacity:0}14.44%{opacity:1}17.22%{opacity:1}18.06%{opacity:0}100%{opacity:0}}
+@keyframes k22{0%{opacity:0}80.28%{opacity:0}81.11%{opacity:1}83.33%{opacity:1}84.17%{opacity:0}100%{opacity:0}}
+@keyframes k23{0%{opacity:0}92.50%{opacity:0}93.33%{opacity:1}98.89%{opacity:1}99.72%{opacity:0}100%{opacity:0}}
+@keyframes k24{0%{opacity:1}35.83%{opacity:1}36.67%{opacity:0}66.11%{opacity:0}66.94%{opacity:1}100%{opacity:1}}
+@keyframes k25{0%{opacity:0}35.83%{opacity:0}36.67%{opacity:1}66.11%{opacity:1}66.94%{opacity:0}100%{opacity:0}}
+@keyframes k26{0%{opacity:0}88.06%{opacity:0}88.89%{opacity:1}98.89%{opacity:1}99.72%{opacity:0}100%{opacity:0}}
+@keyframes k27{0%{opacity:1}79.72%{opacity:1}80.56%{opacity:0}90.00%{opacity:0}90.83%{opacity:1}100%{opacity:1}}
+@keyframes k28{0%{opacity:0}80.28%{opacity:0}81.11%{opacity:1}90.00%{opacity:1}90.83%{opacity:0}100%{opacity:0}}
+@keyframes k29{0%{opacity:0;transform:translate(0px,0px)}1.00%{opacity:0;transform:translate(0px,0px)}1.11%{opacity:1;transform:translate(0px,0px)}4.17%{opacity:1;transform:translate(91px,0px)}4.83%{opacity:0;transform:translate(91px,0px)}39.89%{opacity:0;transform:translate(0px,0px)}40.00%{opacity:1;transform:translate(0px,0px)}43.06%{opacity:1;transform:translate(91px,0px)}43.72%{opacity:0;transform:translate(91px,0px)}67.67%{opacity:0;transform:translate(0px,0px)}67.78%{opacity:1;transform:translate(0px,0px)}70.83%{opacity:1;transform:translate(91px,0px)}71.50%{opacity:0;transform:translate(91px,0px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k30{0%{opacity:0;transform:translate(0px,0px)}5.44%{opacity:0;transform:translate(0px,0px)}5.56%{opacity:1;transform:translate(0px,0px)}7.78%{opacity:1;transform:translate(-91px,0px)}8.44%{opacity:0;transform:translate(-91px,0px)}44.33%{opacity:0;transform:translate(0px,0px)}44.44%{opacity:1;transform:translate(0px,0px)}46.67%{opacity:1;transform:translate(-91px,0px)}47.33%{opacity:0;transform:translate(-91px,0px)}72.11%{opacity:0;transform:translate(0px,0px)}72.22%{opacity:1;transform:translate(0px,0px)}74.44%{opacity:1;transform:translate(-91px,0px)}75.11%{opacity:0;transform:translate(-91px,0px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k31{0%{opacity:0;transform:translate(0px,0px)}7.67%{opacity:0;transform:translate(0px,0px)}7.78%{opacity:1;transform:translate(0px,0px)}8.09%{opacity:1;transform:translate(0px,31px)}10.24%{opacity:1;transform:translate(211px,31px)}10.56%{opacity:1;transform:translate(211px,62px)}11.22%{opacity:0;transform:translate(211px,62px)}74.33%{opacity:0;transform:translate(0px,0px)}74.44%{opacity:1;transform:translate(0px,0px)}74.76%{opacity:1;transform:translate(0px,31px)}76.91%{opacity:1;transform:translate(211px,31px)}77.22%{opacity:1;transform:translate(211px,62px)}77.89%{opacity:0;transform:translate(211px,62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k32{0%{opacity:0;transform:translate(0px,0px)}11.56%{opacity:0;transform:translate(0px,0px)}11.67%{opacity:1;transform:translate(0px,0px)}14.44%{opacity:1;transform:translate(0px,62px)}15.11%{opacity:0;transform:translate(0px,62px)}78.22%{opacity:0;transform:translate(0px,0px)}78.33%{opacity:1;transform:translate(0px,0px)}81.11%{opacity:1;transform:translate(0px,62px)}81.78%{opacity:0;transform:translate(0px,62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k33{0%{opacity:0;transform:translate(0px,0px)}16.56%{opacity:0;transform:translate(0px,0px)}16.67%{opacity:1;transform:translate(0px,0px)}19.44%{opacity:1;transform:translate(0px,-62px)}20.11%{opacity:0;transform:translate(0px,-62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k34{0%{opacity:0;transform:translate(0px,0px)}83.22%{opacity:0;transform:translate(0px,0px)}83.33%{opacity:1;transform:translate(0px,0px)}86.11%{opacity:1;transform:translate(0px,-62px)}86.78%{opacity:0;transform:translate(0px,-62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k35{0%{opacity:0;transform:translate(0px,0px)}22.11%{opacity:0;transform:translate(0px,0px)}22.22%{opacity:1;transform:translate(0px,0px)}24.44%{opacity:1;transform:translate(-91px,0px)}25.11%{opacity:0;transform:translate(-91px,0px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k36{0%{opacity:0;transform:translate(0px,0px)}46.56%{opacity:0;transform:translate(0px,0px)}46.67%{opacity:1;transform:translate(0px,0px)}46.90%{opacity:1;transform:translate(0px,31px)}49.21%{opacity:1;transform:translate(-311px,31px)}49.44%{opacity:1;transform:translate(-311px,62px)}50.11%{opacity:0;transform:translate(-311px,62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k37{0%{opacity:0;transform:translate(0px,0px)}51.00%{opacity:0;transform:translate(0px,0px)}51.11%{opacity:1;transform:translate(0px,0px)}53.33%{opacity:1;transform:translate(0px,62px)}54.00%{opacity:0;transform:translate(0px,62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k38{0%{opacity:0;transform:translate(0px,0px)}54.89%{opacity:0;transform:translate(0px,0px)}55.00%{opacity:1;transform:translate(0px,0px)}57.22%{opacity:1;transform:translate(0px,-62px)}57.89%{opacity:0;transform:translate(0px,-62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k39{0%{opacity:0;transform:translate(0px,0px)}58.78%{opacity:0;transform:translate(0px,0px)}58.89%{opacity:1;transform:translate(0px,0px)}61.11%{opacity:1;transform:translate(91px,0px)}61.78%{opacity:0;transform:translate(91px,0px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k40{0%{opacity:0;transform:translate(0px,0px)}86.56%{opacity:0;transform:translate(0px,0px)}86.67%{opacity:1;transform:translate(0px,0px)}88.89%{opacity:1;transform:translate(0px,-62px)}89.56%{opacity:0;transform:translate(0px,-62px)}100%{opacity:0;transform:translate(0px,0px)}}
+@keyframes k41{0%{opacity:0;transform:translate(0px,0px)}90.17%{opacity:0;transform:translate(0px,0px)}90.28%{opacity:1;transform:translate(0px,0px)}93.33%{opacity:1;transform:translate(-91px,0px)}94.00%{opacity:0;transform:translate(-91px,0px)}100%{opacity:0;transform:translate(0px,0px)}}
+@media (prefers-reduced-motion: reduce){[style^="animation-name"]{animation:none!important}}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1,1 L9,5 L1,9" class="head"/></marker></defs>
+<rect width="830" height="719" class="page"/>
+<text x="24" y="34" font-size="18" font-weight="600" class="fg" textLength="349.2">How an AI call flows, on OpenAI or Claude</text>
+<rect x="24" y="52" width="155.3" height="22" rx="11" class="pill"/>
+<rect x="24" y="52" width="155.3" height="22" rx="11" class="lit" style="animation-name:k0"/>
+<text x="36" y="67" font-size="12" font-weight="500" class="fg" textLength="131.3">Usual: picks on Claude</text>
+<rect x="187.3" y="52" width="132.2" height="22" rx="11" class="pill"/>
+<rect x="187.3" y="52" width="132.2" height="22" rx="11" class="lit" style="animation-name:k1"/>
+<text x="199.3" y="67" font-size="12" font-weight="500" class="fg" textLength="108.2">Switching provider</text>
+<rect x="327.5" y="52" width="137" height="22" rx="11" class="pill"/>
+<rect x="327.5" y="52" width="137" height="22" rx="11" class="lit" style="animation-name:k2"/>
+<text x="339.5" y="67" font-size="12" font-weight="500" class="fg" textLength="113">Failure: key refused</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="582" style="animation-name:k3">Usual: a picks job reaches the entry point, which reads Claude and the job’s model from settings</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="553.5" style="animation-name:k4">Usual: the Claude adapter streams the call; on a repeat, the stable prefix is read from cache</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="458.4" style="animation-name:k5">Usual: tokens, cache reads and writes, and cost are written to the usage log</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="395.7" style="animation-name:k6">Switching provider: the admin picks OpenAI in Settings and saves</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="496.6" style="animation-name:k7">Switching provider: the next job goes to the OpenAI adapter, with no other change</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="388.8" style="animation-name:k8">Switching provider: its tokens and cost are logged the same way</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="251.3" style="animation-name:k9">Failure: Claude refuses the key with a 401</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="474.9" style="animation-name:k10">Failure: the adapter records the refusal, and Settings shows the key as refused</text>
+<text x="24" y="106" font-size="13" class="quiet" textLength="473.6" style="animation-name:k11">Failure: calls are not retried every time; AI features say the key needs attention</text>
+<rect x="24" y="132" width="200" height="140" rx="8" class="box changed"/>
+<rect x="24" y="132" width="200" height="140" rx="8" class="lit" style="animation-name:k12"/>
+<text x="38" y="160" font-size="15" font-weight="600" class="fg" textLength="63">App jobs</text>
+<text x="38" y="182" font-size="13" class="quiet" textLength="133.3">Picks, search answers</text>
+<text x="38" y="201" font-size="13" class="quiet" textLength="128.9">and summaries. Each</text>
+<text x="38" y="220" font-size="13" class="quiet" textLength="105.1">now calls the one</text>
+<text x="38" y="239" font-size="13" class="quiet" textLength="69.5">entry point.</text>
+<rect x="142" y="122" width="68" height="20" rx="10" class="tag"/>
+<text x="151" y="136" font-size="12" font-weight="500" class="blue" textLength="50">changed</text>
+<rect x="315" y="132" width="200" height="140" rx="8" class="box new"/>
+<rect x="315" y="132" width="200" height="140" rx="8" class="lit" style="animation-name:k13"/>
+<text x="329" y="160" font-size="15" font-weight="600" class="fg" textLength="96.9">AI entry point</text>
+<text x="329" y="182" font-size="13" class="quiet" textLength="108">Reads the chosen</text>
+<text x="329" y="201" font-size="13" class="quiet" textLength="131.3">provider and the job’s</text>
+<text x="329" y="220" font-size="13" class="quiet" textLength="151.1">model from settings, and</text>
+<text x="329" y="239" font-size="13" class="quiet" textLength="104.7">hands the job on.</text>
+<rect x="459.3" y="122" width="41.7" height="20" rx="10" class="tagnew"/>
+<text x="468.3" y="136" font-size="12" font-weight="500" class="blue" textLength="23.7">new</text>
+<rect x="606" y="132" width="200" height="140" rx="8" class="box changed"/>
+<rect x="606" y="132" width="200" height="140" rx="8" class="lit" style="animation-name:k14"/>
+<rect x="606" y="132" width="200" height="140" rx="8" class="litred" style="animation-name:k15"/>
+<text x="620" y="160" font-size="15" font-weight="600" class="fg" textLength="100.7">Settings store</text>
+<text x="620" y="182" font-size="13" class="quiet" textLength="132.1">Both keys, encrypted,</text>
+<text x="620" y="201" font-size="13" class="quiet" textLength="146.8">the provider choice, and</text>
+<text x="620" y="220" font-size="13" class="quiet" textLength="139.5">the model for each job.</text>
+<rect x="724" y="122" width="68" height="20" rx="10" class="tag"/>
+<text x="733" y="136" font-size="12" font-weight="500" class="blue" textLength="50">changed</text>
+<rect x="24" y="334" width="200" height="178" rx="8" class="box changed"/>
+<rect x="24" y="334" width="200" height="178" rx="8" class="lit" style="animation-name:k16"/>
+<text x="38" y="362" font-size="15" font-weight="600" class="fg" textLength="112.6">OpenAI adapter</text>
+<text x="38" y="384" font-size="13" class="quiet" textLength="103.3">OpenAI SDK with</text>
+<text x="38" y="403" font-size="13" class="quiet" textLength="129.1">structured outputs. A</text>
+<text x="38" y="422" font-size="13" class="quiet" textLength="144">stable prompt prefix, so</text>
+<text x="38" y="441" font-size="13" class="quiet" textLength="121.5">OpenAI caches it on</text>
+<text x="38" y="460" font-size="13" class="quiet" textLength="46.6">its own.</text>
+<rect x="142" y="324" width="68" height="20" rx="10" class="tag"/>
+<text x="151" y="338" font-size="12" font-weight="500" class="blue" textLength="50">changed</text>
+<rect x="315" y="334" width="200" height="178" rx="8" class="box new"/>
+<rect x="315" y="334" width="200" height="178" rx="8" class="lit" style="animation-name:k17"/>
+<text x="329" y="362" font-size="15" font-weight="600" class="fg" textLength="71.3">Usage log</text>
+<text x="329" y="384" font-size="13" class="quiet" textLength="135.7">One row for every call:</text>
+<text x="329" y="403" font-size="13" class="quiet" textLength="146">provider, model and job,</text>
+<text x="329" y="422" font-size="13" class="quiet" textLength="147.8">tokens in and out, cache</text>
+<text x="329" y="441" font-size="13" class="quiet" textLength="130">reads and writes, and</text>
+<text x="329" y="460" font-size="13" class="quiet" textLength="153.9">cost. Sums up this month</text>
+<text x="329" y="479" font-size="13" class="quiet" textLength="68.1">in Settings.</text>
+<rect x="459.3" y="324" width="41.7" height="20" rx="10" class="tagnew"/>
+<text x="468.3" y="338" font-size="12" font-weight="500" class="blue" textLength="23.7">new</text>
+<rect x="606" y="334" width="200" height="178" rx="8" class="box new"/>
+<rect x="606" y="334" width="200" height="178" rx="8" class="lit" style="animation-name:k18"/>
+<rect x="606" y="334" width="200" height="178" rx="8" class="litred" style="animation-name:k19"/>
+<text x="620" y="362" font-size="15" font-weight="600" class="fg" textLength="109.6">Claude adapter</text>
+<text x="620" y="384" font-size="13" class="quiet" textLength="137.3">Official anthropic SDK,</text>
+<text x="620" y="403" font-size="13" class="quiet" textLength="121.8">every call streamed.</text>
+<text x="620" y="422" font-size="13" class="quiet" textLength="153.1">Adaptive thinking at each</text>
+<text x="620" y="441" font-size="13" class="quiet" textLength="117.1">job’s effort. Prompt</text>
+<text x="620" y="460" font-size="13" class="quiet" textLength="152.9">caching: the stable prefix</text>
+<text x="620" y="479" font-size="13" class="quiet" textLength="116.9">first, cache_control</text>
+<text x="620" y="498" font-size="13" class="quiet" textLength="43.6">after it.</text>
+<rect x="750.3" y="324" width="41.7" height="20" rx="10" class="tagnew"/>
+<text x="759.3" y="338" font-size="12" font-weight="500" class="blue" textLength="23.7">new</text>
+<rect x="24" y="574" width="200" height="121" rx="8" class="box"/>
+<rect x="24" y="574" width="200" height="121" rx="8" class="lit" style="animation-name:k20"/>
+<text x="38" y="602" font-size="15" font-weight="600" class="fg" textLength="81.3">OpenAI API</text>
+<text x="38" y="624" font-size="13" class="quiet" textLength="149.2">Runs the chosen OpenAI</text>
+<text x="38" y="643" font-size="13" class="quiet" textLength="124.6">model, and caches a</text>
+<text x="38" y="662" font-size="13" class="quiet" textLength="139.6">repeated prompt prefix</text>
+<text x="38" y="681" font-size="13" class="quiet" textLength="65.3">on its own.</text>
+<rect x="606" y="574" width="200" height="121" rx="8" class="box"/>
+<rect x="606" y="574" width="200" height="121" rx="8" class="lit" style="animation-name:k21"/>
+<rect x="606" y="574" width="200" height="121" rx="8" class="litred" style="animation-name:k22"/>
+<text x="620" y="602" font-size="15" font-weight="600" class="fg" textLength="78.3">Claude API</text>
+<text x="620" y="624" font-size="13" class="quiet" textLength="146.7">Runs the chosen Claude</text>
+<text x="620" y="643" font-size="13" class="quiet" textLength="118.6">model; a repeat call</text>
+<text x="620" y="662" font-size="13" class="quiet" textLength="94.9">reads the prefix</text>
+<text x="620" y="681" font-size="13" class="quiet" textLength="71.9">from cache.</text>
+<text x="38" y="262" font-size="12" font-weight="500" class="red" textLength="132.5" style="animation-name:k23">AI: key needs attention</text>
+<text x="620" y="243" font-size="12" font-weight="500" class="fg rest" textLength="95.8" data-rest="1" style="animation-name:k24">Provider: Claude</text>
+<text x="620" y="243" font-size="12" font-weight="500" class="blue" textLength="98.2" style="animation-name:k25">Provider: OpenAI</text>
+<text x="620" y="262" font-size="12" font-weight="500" class="red" textLength="114.9" style="animation-name:k26">Claude key: refused</text>
+<path d="M224,190 L315,190" class="line" marker-end="url(#head)"/>
+<text x="269.5" y="182" font-size="12" class="quiet" text-anchor="middle" textLength="27.4">a job</text>
+<path d="M315,214 L224,214" class="line" marker-end="url(#head)"/>
+<text x="269.5" y="232" font-size="12" class="quiet" text-anchor="middle" textLength="40.2">answer</text>
+<path d="M606,202 L515,202" class="line" marker-end="url(#head)"/>
+<text x="560.5" y="180" font-size="12" class="quiet" text-anchor="middle" textLength="49.6">provider,</text>
+<text x="560.5" y="194" font-size="12" class="quiet" text-anchor="middle" textLength="34.8">model</text>
+<path d="M385,272 L385,303 L74,303 L74,334" class="line" marker-end="url(#head)"/>
+<text x="229.5" y="295" font-size="12" class="quiet" text-anchor="middle" textLength="66.5">job + model</text>
+<path d="M445,272 L445,303 L656,303 L656,334" class="line" marker-end="url(#head)"/>
+<text x="550.5" y="295" font-size="12" class="quiet" text-anchor="middle" textLength="104.9">job + model, effort</text>
+<path d="M726,334 L726,272" class="line" marker-end="url(#head)"/>
+<text x="734" y="307" font-size="12" class="quiet" textLength="66">key refused</text>
+<path d="M224,423 L315,423" class="line" marker-end="url(#head)"/>
+<text x="269.5" y="415" font-size="12" class="quiet" text-anchor="middle" textLength="69">tokens, cost</text>
+<path d="M606,423 L515,423" class="line" marker-end="url(#head)"/>
+<text x="560.5" y="401" font-size="12" class="quiet" text-anchor="middle" textLength="41.3">tokens,</text>
+<text x="560.5" y="415" font-size="12" class="quiet" text-anchor="middle" textLength="65.3">cache, cost</text>
+<path d="M74,512 L74,574" class="line" marker-end="url(#head)"/>
+<text x="82" y="547" font-size="12" class="quiet" textLength="43">request</text>
+<path d="M174,574 L174,512" class="line" marker-end="url(#head)"/>
+<text x="182" y="547" font-size="12" class="quiet" textLength="40.2">answer</text>
+<path d="M656,512 L656,574" class="line" marker-end="url(#head)"/>
+<text x="648" y="539" font-size="12" class="quiet" text-anchor="end" textLength="53.1">streamed</text>
+<text x="648" y="555" font-size="12" class="quiet" text-anchor="end" textLength="43">request</text>
+<path d="M756,574 L756,512" class="line" marker-end="url(#head)"/>
+<text x="748" y="547" font-size="12" class="quiet" text-anchor="end" textLength="40.2" data-rest="1" style="animation-name:k27">answer</text>
+<text x="748" y="547" font-size="12" font-weight="600" class="red" text-anchor="end" textLength="22" style="animation-name:k28">401</text>
+<circle cx="224" cy="190" r="4.5" class="dot" style="animation-name:k29"/>
+<circle cx="606" cy="202" r="4.5" class="dot" style="animation-name:k30"/>
+<circle cx="445" cy="272" r="4.5" class="dot" style="animation-name:k31"/>
+<circle cx="656" cy="512" r="4.5" class="dot" style="animation-name:k32"/>
+<circle cx="756" cy="574" r="4.5" class="dot" style="animation-name:k33"/>
+<circle cx="756" cy="574" r="4.5" class="dotred" style="animation-name:k34"/>
+<circle cx="606" cy="423" r="4.5" class="dot" style="animation-name:k35"/>
+<circle cx="385" cy="272" r="4.5" class="dot" style="animation-name:k36"/>
+<circle cx="74" cy="512" r="4.5" class="dot" style="animation-name:k37"/>
+<circle cx="174" cy="574" r="4.5" class="dot" style="animation-name:k38"/>
+<circle cx="224" cy="423" r="4.5" class="dot" style="animation-name:k39"/>
+<circle cx="726" cy="334" r="4.5" class="dotred" style="animation-name:k40"/>
+<circle cx="315" cy="214" r="4.5" class="dotred" style="animation-name:k41"/>
+</svg>
