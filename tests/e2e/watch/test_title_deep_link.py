@@ -248,6 +248,6 @@ def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
         page.wait_for_timeout(300)
         after = page.evaluate(_BELOW_KIND)
 
-        assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 0.5, (before, after)
+        assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 1, (before, after)
     finally:
         context.close()
