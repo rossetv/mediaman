@@ -301,7 +301,8 @@ def test_the_overview_says_it_is_checking_until_every_service_has_answered() -> 
 
 def test_a_test_buttons_name_follows_its_words() -> None:
     out = _cards("testNames")
-    assert out["painted"] == [["Test", "Test Sonarr"], ["Test saved", "Test saved Radarr settings"]]
+    # A card holding edits is tested with them, so its button says Test like any other.
+    assert out["painted"] == [["Test", "Test Sonarr"], ["Test", "Test Radarr"]]
     # While it works it is named by what it shows.
     assert out["testing"] == ["Testing…", None]
     # A repaint while it works leaves it as it is.

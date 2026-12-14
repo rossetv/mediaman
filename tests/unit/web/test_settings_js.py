@@ -585,15 +585,15 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     }
 
 
-def test_a_test_says_it_uses_the_saved_settings_while_its_card_is_edited() -> None:
+def test_a_test_says_test_and_tells_nothing_of_saved_settings_while_its_card_is_edited() -> None:
     out = _run("testWhileUnsaved")
     plain = ["Test", "Test"]
     assert out["clean"] == out["putBack"] == out["saved"] == out["discarded"] == plain
+    assert out["edited"] == out["afterTest"] == plain
     assert out["quiet"] == 0
-    # only the card that was edited
-    assert out["edited"] == out["afterTest"] == ["Test saved", "Test"]
-    assert out["textKept"] is True
-    assert len(out["told"]) == 1 and "Plex as last saved" in out["told"][0]
+    # a stale "Test saved" left in the button is put right by the next repaint
+    assert out["textKept"] is False
+    assert out["told"] == []
 
 
 def test_a_save_sends_only_the_settings_that_were_changed() -> None:
@@ -1359,13 +1359,15 @@ def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_field
     assert _run("mailFresh") == {"other": False}
 
 
-def test_over_another_providers_fields_the_email_test_says_to_save_first() -> None:
+def test_over_another_providers_fields_the_email_test_still_tests() -> None:
     out = _run("mailTestOther")
     assert out["saved"] == ["Test", None]
-    assert out["ses"] == ["Save to test Amazon SES", "true"]
-    assert out["posted"] == 0
-    assert out["said"] == ["Test checks saved settings. Save Amazon SES first, then test it."]
-    assert out["back"] == ["Test", None]
+    # neither blocked nor relabelled: the press goes to the server with the fields shown
+    assert out["ses"] == ["Test", None]
+    assert out["posted"] == 1
+    assert out["said"] == []
+    # the test is still under way when the saved provider is shown again
+    assert out["back"] == ["Testing…", None]
 
 
 def test_a_mail_provider_shut_while_coming_in_does_not_keep_coming_in() -> None:
