@@ -73,10 +73,19 @@ def find_by_token(
     # Inside a caller's transaction it is left for the next look: a commit here would end theirs.
     if not conn.in_transaction:
         with conn:
-            conn.execute(
+            gone = conn.execute(
                 "DELETE FROM tvs WHERE id = ? AND token_hash = ? AND last_seen_at = ?",
                 (tv.id, tv.token_hash, tv.last_seen_at),
             )
+            if gone.rowcount:
+                security_event_or_raise(
+                    conn,
+                    event="tv.unpaired",
+                    detail={
+                        **_which(tv.name, tv.owner),
+                        "reason": f"Not used for {IDLE_DAYS} days",
+                    },
+                )
         logger.info("tv %d: unpaired after %d days unused", tv.id, IDLE_DAYS)
     return None
 

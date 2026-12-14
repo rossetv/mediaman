@@ -6,6 +6,7 @@ routes, and what an older TV page still reads, against a fake Plex."""
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime
 
@@ -240,6 +241,21 @@ def test_a_tv_unused_for_half_a_year_is_refused_and_unpaired(tv, home, conn):
     for resp in (tv.get("me"), tv.post("poll", {"ack": 0, "active": True})):
         assert (resp.status_code, resp.json()["error"]) == (404, "not_found")
     assert conn.execute("SELECT COUNT(*) FROM tvs WHERE id = ?", (home,)).fetchone()[0] == 0
+
+
+def test_a_tv_unpaired_for_being_unused_says_so_in_history(tv, home, conn):
+    conn.execute("UPDATE tvs SET last_seen_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (home,))
+    conn.commit()
+    (name,) = conn.execute("SELECT name FROM tvs WHERE id = ?", (home,)).fetchone()
+
+    tv.get("me")
+
+    rows = conn.execute(
+        "SELECT actor, detail FROM audit_log WHERE action = 'sec:tv.unpaired'"
+    ).fetchall()
+    assert len(rows) == 1
+    detail = json.loads(rows[0]["detail"][rows[0]["detail"].index("{") :])
+    assert detail == {"device": name, "user": "amy", "reason": "Not used for 180 days"}
 
 
 @pytest.mark.parametrize(
