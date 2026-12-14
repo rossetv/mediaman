@@ -67,6 +67,8 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "anthropic_search_model",
         "ai_picks_effort",
         "ai_search_effort",
+        "anthropic_picks_effort",
+        "anthropic_search_effort",
         "ai_questions_per_day",
         "ai_everyone_per_day",
         "auto_abandon_enabled",

@@ -26,8 +26,10 @@ from pydantic import (
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
 from mediaman.scanner.runner import DAY_SETTING_RANGES
 from mediaman.services.ai.models import (
+    ANTHROPIC,
     ANTHROPIC_MODELS,
     EFFORT_LEVELS,
+    OPENAI,
     OPENAI_MODELS,
     current_model,
 )
@@ -191,9 +193,11 @@ class SettingsUpdate(BaseModel):
     # Allowlisted like the OpenAI models: for recommendations, and for search.
     anthropic_model: Annotated[str | None, Field(max_length=32)] = None
     anthropic_search_model: Annotated[str | None, Field(max_length=32)] = None
-    # How long the model thinks, for recommendations and for search, whichever provider answers.
+    # How long the model thinks, for recommendations and for search: OpenAI's, then Claude's.
     ai_picks_effort: Annotated[str | None, Field(max_length=8)] = None
     ai_search_effort: Annotated[str | None, Field(max_length=8)] = None
+    anthropic_picks_effort: Annotated[str | None, Field(max_length=8)] = None
+    anthropic_search_effort: Annotated[str | None, Field(max_length=8)] = None
     ai_questions_per_day: int | None = None
     ai_everyone_per_day: int | None = None
 
@@ -331,6 +335,8 @@ class SettingsUpdate(BaseModel):
         "anthropic_search_model",
         "ai_picks_effort",
         "ai_search_effort",
+        "anthropic_picks_effort",
+        "anthropic_search_effort",
         mode="before",
     )
     @classmethod
@@ -444,11 +450,22 @@ class SettingsUpdate(BaseModel):
             raise ValueError(f"the model must be one of {list(offered)}")
         return v
 
-    @field_validator("ai_picks_effort", "ai_search_effort", mode="after")
+    @field_validator(
+        "ai_picks_effort",
+        "ai_search_effort",
+        "anthropic_picks_effort",
+        "anthropic_search_effort",
+        mode="after",
+    )
     @classmethod
-    def validate_effort(cls, v: str | None) -> str | None:
-        if v is not None and v not in EFFORT_LEVELS:
-            raise ValueError(f"the effort must be one of {list(EFFORT_LEVELS)}")
+    def validate_effort(cls, v: str | None, info: ValidationInfo) -> str | None:
+        """Only a level one of the provider's models takes."""
+        if v is None:
+            return v
+        models = ANTHROPIC if (info.field_name or "").startswith("anthropic") else OPENAI
+        offered = [e for e in EFFORT_LEVELS if any(e in m.efforts for m in models)]
+        if v not in offered:
+            raise ValueError(f"the effort must be one of {offered}")
         return v
 
     @field_validator("import_fix_folder", mode="before")

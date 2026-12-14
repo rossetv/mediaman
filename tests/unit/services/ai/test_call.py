@@ -72,18 +72,34 @@ def test_web_search_is_used_only_when_the_setting_allows_it(conn, adapters, prov
     assert [a["web_search"] for a in adapters[provider]] == [False, True, False]
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
-def test_each_job_sends_the_effort_of_its_setting(conn, adapters, provider):
+@pytest.mark.parametrize(
+    ("provider", "picks", "search"),
+    [
+        ("openai", "ai_picks_effort", "ai_search_effort"),
+        ("anthropic", "anthropic_picks_effort", "anthropic_search_effort"),
+    ],
+)
+def test_each_job_sends_the_effort_of_its_providers_setting(
+    conn, adapters, provider, picks, search
+):
     insert_settings(conn, ai_provider=provider)
     jobs = ("picks", "research", "answer", "phrases")
     for job in jobs:
         call.ask(job, "i", "p", conn)
-    insert_settings(conn, ai_picks_effort="high", ai_search_effort="none")
+    insert_settings(conn, **{picks: "high", search: "max"})
     for job in jobs:
         call.ask(job, "i", "p", conn)
 
     efforts = [a["effort"] for a in adapters[provider]]
-    assert efforts == ["medium", "medium", "low", "low", "high", "high", "none", "none"]
+    assert efforts == ["medium", "medium", "low", "low", "high", "high", "max", "max"]
+
+
+def test_a_switch_of_provider_does_not_carry_one_providers_effort_to_the_other(conn, adapters):
+    insert_settings(conn, ai_picks_effort="high", anthropic_picks_effort="low")
+    call.ask("picks", "i", "p", conn)
+    insert_settings(conn, ai_provider="anthropic")
+    call.ask("picks", "i", "p", conn)
+    assert (adapters["openai"][0]["effort"], adapters["anthropic"][0]["effort"]) == ("high", "low")
 
 
 def test_an_effort_not_known_is_the_jobs_default(conn, adapters):
@@ -139,7 +155,7 @@ def test_the_settings_list_recommends_what_a_call_takes_when_nothing_is_saved(ui
     listed = catalogue()
     assert listed["anthropic"]["defaults"][ui_job] == {
         "model": claude.get_model(None, job),
-        "effort": call.get_effort(None, job),
+        "effort": call.get_effort(None, job, "anthropic"),
     }
     assert listed["openai"]["defaults"][ui_job]["model"] == (
         openai_client.get_openai_model(None)

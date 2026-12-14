@@ -29,12 +29,11 @@ PROVIDERS = ("openai", "anthropic")
 PROVIDER_NAMES = {"openai": "OpenAI", "anthropic": "Claude"}
 DEFAULT_PROVIDER = "openai"
 
-# The setting of each job's thinking effort, and its level when none is saved.
-_EFFORT_SETTINGS: dict[str, tuple[str, str]] = {
-    "picks": ("ai_picks_effort", EFFORT_DEFAULTS["picks"]),
-    "research": ("ai_picks_effort", EFFORT_DEFAULTS["picks"]),
-    "answer": ("ai_search_effort", EFFORT_DEFAULTS["search"]),
-    "phrases": ("ai_search_effort", EFFORT_DEFAULTS["search"]),
+# Each provider's setting of each job's thinking effort, so a switch of provider keeps the
+# effort chosen for each; the OpenAI ones were the only ones once and keep their names.
+_EFFORT_SETTINGS: dict[str, dict[str, str]] = {
+    "openai": {"picks": "ai_picks_effort", "search": "ai_search_effort"},
+    "anthropic": {"picks": "anthropic_picks_effort", "search": "anthropic_search_effort"},
 }
 
 
@@ -67,14 +66,16 @@ def key_state(conn: sqlite3.Connection | None, secret_key: str | None = None) ->
     return "refused" if refused(conn, secret_key) else "ok"
 
 
-def get_effort(conn: sqlite3.Connection | None, job: str) -> str:
-    """The thinking effort saved for *job*; its default when none, or one not known, is."""
-    key, default = _EFFORT_SETTINGS[job]
+def get_effort(conn: sqlite3.Connection | None, job: str, provider: str = DEFAULT_PROVIDER) -> str:
+    """The thinking effort *provider* has saved for *job*; the job's default when none, or
+    one not known, is. Picks and research share a setting, as do answer and phrases."""
+    pair = "picks" if job in openai_client.MAIN_JOBS else "search"
+    default = EFFORT_DEFAULTS[pair]
     if conn is None:
         return default
     from mediaman.services.infra import get_string_setting
 
-    level = get_string_setting(conn, key, default=default)
+    level = get_string_setting(conn, _EFFORT_SETTINGS[provider][pair], default=default)
     return level if level in EFFORT_LEVELS else default
 
 
@@ -110,8 +111,9 @@ def ask(
     Raises AIUnavailable when no answer came: see ``ask_openai`` and ``ask_claude``.
     """
     web_search_active = web_search and is_web_search_enabled(conn)
-    effort = get_effort(conn, job)
-    if get_provider(conn) == "anthropic":
+    provider = get_provider(conn)
+    effort = get_effort(conn, job, provider)
+    if provider == "anthropic":
         return ask_claude(
             job,
             instructions,

@@ -10,7 +10,10 @@ import anthropic
 import httpx2
 import pytest
 
+from mediaman.app_factory import create_app
+from mediaman.db import set_connection
 from mediaman.services.ai import claude
+from mediaman.services.ai.models import ANTHROPIC, OPENAI
 from mediaman.services.ai.usage import Usage, log_usage
 from mediaman.services.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.web.routes.settings import router, testers
@@ -78,6 +81,10 @@ def test_the_anthropic_key_is_stored_encrypted_and_read_back_masked(client, conn
         ("anthropic_search_model", "claude-evil", 422),
         ("ai_picks_effort", "high", 200),
         ("ai_search_effort", "extreme", 422),
+        ("ai_search_effort", "none", 200),
+        ("anthropic_picks_effort", "xhigh", 200),
+        # No Claude model answers with no thinking at all.
+        ("anthropic_search_effort", "none", 422),
     ],
 )
 def test_a_model_or_effort_is_taken_only_from_what_is_offered(client, conn, field, value, status):
@@ -193,3 +200,18 @@ def test_the_settings_page_is_given_each_providers_refusal_the_choice_and_this_m
 
 def test_with_nothing_chosen_the_settings_page_says_openai(client):
     assert client.get("/settings?pane=1").json()["settings"]["ai_provider"] == "openai"
+
+
+def test_every_template_can_list_the_models_of_each_provider(conn):
+    set_connection(conn)
+    env = create_app().state.templates.env
+    listed = env.from_string(
+        "{% for p in ['openai', 'anthropic'] %}{{ ai_models[p].defaults.picks.model }} "
+        "{{ ai_models[p].models | length }} {% endfor %}"
+    ).render()
+    assert listed.split() == [
+        "gpt-6.2-sol",
+        str(len(OPENAI)),
+        "claude-sonnet-5-5",
+        str(len(ANTHROPIC)),
+    ]
