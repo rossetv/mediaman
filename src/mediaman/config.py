@@ -140,9 +140,17 @@ def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
     """
     path = os.path.join(data_dir, _KEY_FILE_NAME)
     where = f"The key in {path!r}"
+    has_db = os.path.lexists(os.path.join(data_dir, "mediaman.db"))
     if os.path.lexists(path):
-        return _read_secret_file("The key file", path), path, where
-    if os.path.lexists(os.path.join(data_dir, "mediaman.db")):
+        found = _wait_for_key(path)
+        if has_db or not _abandoned(found):
+            return _read_secret_file("The key file", path), path, where
+        # A first start killed between creating the file and writing its key left it empty.
+        with contextlib.suppress(OSError):
+            if found is not None and os.lstat(path).st_ino == found.st_ino:
+                os.unlink(path)
+        logger.warning("Found %s empty and unwritten; writing a new key", path)
+    elif has_db:
         raise ConfigError(
             "MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set, "
             f"or put back {path}. {_GENERATE_HINT}"
@@ -198,19 +206,41 @@ def _write_key_exclusive(path: str, key: str) -> bool:
     return True
 
 
-def _read_written_key(path: str) -> str:
-    """Read the key another start is writing to *path*, waiting briefly while it is empty.
+#: An empty key file this old has no start still writing to it.
+_ABANDONED_KEY_SECONDS = 10.0
+
+
+def _wait_for_key(path: str) -> os.stat_result | None:
+    """The key file's lstat once it holds something, or after a brief wait while it stays empty.
 
     Without a hard link the file appears before its key is in it, so a start
     that lost the race can find it empty for a moment.
     """
+    found = None
     for _ in range(40):
         try:
-            if os.path.getsize(path) > 0:
-                break
+            found = os.lstat(path)
         except OSError:
+            return None
+        if found.st_size > 0:
             break
         time.sleep(0.05)
+    return found
+
+
+def _abandoned(found: os.stat_result | None) -> bool:
+    """Whether *found* is an empty regular file no start has written to for a while."""
+    return (
+        found is not None
+        and stat.S_ISREG(found.st_mode)
+        and found.st_size == 0
+        and time.time() - found.st_mtime > _ABANDONED_KEY_SECONDS
+    )
+
+
+def _read_written_key(path: str) -> str:
+    """Read the key another start is writing to *path*, waiting briefly while it is empty."""
+    _wait_for_key(path)
     return _read_secret_file("The key file", path)
 
 

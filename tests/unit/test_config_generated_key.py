@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import time
 
 import pytest
 
@@ -140,3 +141,46 @@ def test_without_hard_links_a_start_that_loses_the_race_takes_the_winners_key(
 
     assert load_config().secret_key == _OTHER_KEY
     assert (no_env_key / "secret.key").read_text().strip() == _OTHER_KEY
+
+
+def _empty_key_file(data_dir, age_seconds: float):
+    key_file = data_dir / "secret.key"
+    key_file.write_bytes(b"")
+    then = time.time() - age_seconds
+    os.utime(key_file, (then, then))
+    return key_file
+
+
+@pytest.fixture
+def no_waiting(monkeypatch):
+    monkeypatch.setattr("mediaman.config.time.sleep", lambda _s: None)
+
+
+def test_an_empty_key_file_left_by_a_killed_first_start_is_replaced(no_env_key, no_waiting):
+    key_file = _empty_key_file(no_env_key, age_seconds=60)
+
+    cfg = load_config()
+
+    assert key_file.read_text().strip() == cfg.secret_key
+    assert len(cfg.secret_key) == 64
+
+
+def test_an_empty_key_file_beside_a_database_still_refuses_to_start(no_env_key, no_waiting):
+    key_file = _empty_key_file(no_env_key, age_seconds=60)
+    (no_env_key / "mediaman.db").write_bytes(b"")
+
+    with pytest.raises(ConfigError, match="empty"):
+        load_config()
+
+    assert key_file.read_bytes() == b""
+
+
+def test_a_key_file_another_start_is_still_writing_is_waited_for(monkeypatch, no_env_key):
+    key_file = _empty_key_file(no_env_key, age_seconds=0)
+
+    def other_start_writes(_seconds):
+        key_file.write_text(_OTHER_KEY + "\n")
+
+    monkeypatch.setattr("mediaman.config.time.sleep", other_start_writes)
+
+    assert load_config().secret_key == _OTHER_KEY
