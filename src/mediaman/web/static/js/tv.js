@@ -945,7 +945,6 @@
   var byHls = null;          // whether hls.js plays, once it is known
   var wanted = true;         // whether it is to play, rather than be paused
   var ready = false;
-  var toFrame = false;       // hls.js's film waits for its first frame to come, or to be put on it, before it plays
   var there = false;         // at its place
   var place = 0;
   var puts = 0, putAt = 0;   // times it was put there, and when last
@@ -1326,11 +1325,10 @@
     heldOut = false;
     landed();
     loaded = null;
-    ready = toFrame = there = blocked = stalled = broken = reloadDue = mending = false;
+    ready = there = blocked = stalled = broken = reloadDue = mending = false;
     overAt = null;
     aim = null;
     clearTimeout(aimTimer);
-    clearTimeout(landTimer);
     if (hls) { hls.destroy(); hls = null; }
     if (video.getAttribute('src')) {
       try { video.pause(); } catch (e) { /* Nothing played. */ }
@@ -1381,7 +1379,6 @@
       broke(media);
     });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
-    h.on(window.Hls.Events.FRAG_BUFFERED, function () { if (h === hls) goHeld(); });
     h.loadSource(url);
     h.attachMedia(video);
   }
@@ -1426,49 +1423,6 @@
     if (wanted) go();
   }
 
-  /* A stream may hold its first frame a moment after where the film stands, its sound starting
-     before its picture. Played from there, it stalls till hls.js seeks over the gap as it plays: a
-     seek Linux WebKit can leave unfinished, so the film never starts. So hls.js's film waits,
-     paused, till it holds a frame, and is put on that frame first, where a seek left hanging can be
-     made again. Whether it must wait. */
-  var LEAP_S = 2;
-  // A browser lands a hair before a frame it was put on, its clock rounder than the stream's.
-  var LANDED_S = 0.01;
-  var LAND_MS = 1000;
-  var landTimer = null;
-  function waitsForFrame() {
-    if (!hls || !video.paused) return false;
-    // hls.js puts it at its place as the first piece comes: that seek is let finish.
-    if (video.seeking) { landSoon(); return true; }
-    var got = video.buffered, at = video.currentTime;
-    if (!got || typeof got.length !== 'number') return false;
-    if (!got.length) return true;
-    for (var i = 0; i < got.length; i++) {
-      if (got.start(i) <= at + LANDED_S && got.end(i) > at) return false;
-      if (got.start(i) > at && got.start(i) - at <= LEAP_S) {
-        video.currentTime = got.start(i);
-        landSoon();
-        return true;
-      }
-    }
-    return false;
-  }
-  /* Linux WebKit drops, now and then, a seek made as the stream first comes: it stays seeking for
-     ever. Put there again, it most often lands. */
-  function landSoon() {
-    clearTimeout(landTimer);
-    var mine = loaded;
-    landTimer = setTimeout(function () {
-      if (mine !== loaded || !toFrame || !video.seeking) return;
-      // Seeking, the video tells where it is going.
-      video.currentTime = video.currentTime;
-      landSoon();
-    }, LAND_MS);
-  }
-  function goHeld() {
-    if (toFrame && wanted && !video.seeking) go();
-  }
-
   function go() {
     wanted = true;
     blocked = false;
@@ -1476,8 +1430,6 @@
     movedAt = now();
     var mine = loaded;
     if (overAt !== null) return;
-    toFrame = waitsForFrame();
-    if (toFrame) { show(); return; }
     var promise = video.play();
     if (promise && promise.then) {
       promise.then(function () {
@@ -1773,7 +1725,6 @@
   });
   video.addEventListener('canplay', atPlace);
   video.addEventListener('seeked', atPlace);
-  video.addEventListener('seeked', goHeld);
   video.addEventListener('playing', function () {
     // It plays from the start for a moment before it is at its place.
     if (loaded && !video.seeking) begun();
