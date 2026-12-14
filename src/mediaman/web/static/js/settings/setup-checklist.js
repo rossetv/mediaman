@@ -3,8 +3,11 @@
  *
  * Reads /api/setup/state and lists each setup step with its state. A step still to do, or
  * skipped, links to /setup/<step>?single=1, which sets it up on its own and comes back.
- * The card stays hidden for anyone the answer holds no progress for. Once every step is done
- * it says "All set" the first time it is shown in this browser, and stays hidden after that.
+ * A step done says what is connected: from the card's data-on-* values, and from Plex for
+ * the server's and the libraries' names. Overview's item in the section list carries the
+ * count of steps still open. The card stays hidden for anyone the answer holds no progress
+ * for. Once every step is done it says "All set" the first time it is shown in this browser,
+ * and stays hidden after that.
  *
  * Loaded with the Settings pane, after the pane is in the page.
  *
@@ -12,7 +15,7 @@
  *   MM.api  (core/api.js), MM.dom.el (core/dom.js)
  *
  * Exposes:
- *   MM.settings.setupChecklist.render(card, progress)
+ *   MM.settings.setupChecklist.render(card, progress, plex)
  *   MM.settings.setupChecklist.mount()
  */
 (function () {
@@ -24,7 +27,7 @@
   var ALL_SET_SEEN = 'mm.setup.allSetSeen';
 
   var STEPS = {
-    account: ['Admin account', 'Who signs in and looks after mediaman.'],
+    account: ['Your account', 'Who signs in and looks after mediaman.'],
     plex: ['Plex', 'Where your films and shows are.'],
     libraries: ['Libraries', 'Which of them mediaman looks after.'],
     apps: ['Download apps', 'Radarr, Sonarr or NZBGet, to fetch what people ask for.'],
@@ -47,10 +50,53 @@
     return glyph ? glyph.cloneNode(true) : null;
   }
 
-  function render(card, progress) {
+  function list(names) {
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '';
+  }
+
+  function host(url) {
+    try { return url ? new URL(url).hostname : ''; } catch (e) { return ''; }
+  }
+
+  /* What a done step has connected, in a few words; empty where it is not known. */
+  function connected(card, name, plex) {
+    var on = function (key) { return card.getAttribute('data-on-' + key) || ''; };
+    if (name === 'account') return on('user') ? 'Signed in as ' + on('user') : '';
+    if (name === 'plex') return [plex && plex.server, host(on('plex-url'))].filter(Boolean).join(' · ');
+    if (name === 'libraries') {
+      var ids = [];
+      try { ids = JSON.parse(on('libraries') || '[]').map(String); } catch (e) { /* none known */ }
+      var names = ((plex && plex.libraries) || []).filter(function (l) { return ids.indexOf(String(l.id)) >= 0; })
+        .map(function (l) { return l.title; });
+      return names.length ? list(names) : ids.length ? ids.length + (ids.length === 1 ? ' library' : ' libraries') : '';
+    }
+    if (name === 'email') return on('email') ? 'Sends with ' + on('email') : '';
+    return on(name);
+  }
+
+  /* Overview's item in the section list: a count of the steps still open, gone when none is. */
+  function badge(open) {
+    var item = document.querySelector('.stx-link[data-sec="overview"]');
+    if (!item) return;
+    var mark = item.querySelector('.stx-badge');
+    if (!open) {
+      if (mark) mark.remove();
+      item.removeAttribute('aria-label');
+      return;
+    }
+    if (!mark) {
+      mark = MM.dom.el('span', 'stx-badge');
+      item.insertBefore(mark, item.querySelector('.stx-link__chev'));
+    }
+    mark.textContent = String(open);
+    item.setAttribute('aria-label', 'Overview, ' + (open === 1 ? 'one setup step' : open + ' setup steps') + ' left');
+  }
+
+  function render(card, progress, plex) {
     var steps = ((progress && progress.steps) || []).filter(function (s) { return STEPS[s.name]; });
     var done = steps.filter(function (s) { return s.state === 'done'; }).length;
     var allSet = steps.length > 0 && done === steps.length;
+    badge(steps.length - done);
     if (!steps.length || (allSet && stored())) {
       card.hidden = true;
       return;
@@ -65,9 +111,9 @@
     bar.max = steps.length;
     bar.value = done;
     bar.setAttribute('aria-label', done + ' of ' + steps.length + ' done');
-    var list = card.querySelector('[data-setup-steps]');
-    list.textContent = '';
-    list.hidden = allSet;
+    var rows = card.querySelector('[data-setup-steps]');
+    rows.textContent = '';
+    rows.hidden = allSet;
     steps.forEach(function (s) {
       var words = STEPS[s.name];
       var ok = s.state === 'done';
@@ -75,11 +121,12 @@
         ? el('span', 'setup-card-tick', [MM.dom.icon('i-check'), 'Done'])
         : el('a', 'btn btn--primary btn--sm', 'Set up',
             { href: '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
-      list.appendChild(el('li', 'setup-card-row' + (ok ? ' is-done' : ''), [
+      var line = ok ? connected(card, s.name, plex) || words[1] : s.state === 'skipped' ? 'Skipped. ' + words[1] : words[1];
+      rows.appendChild(el('li', 'setup-card-row' + (ok ? ' is-done' : ''), [
         tile(card, s.name),
         el('span', 'setup-card-text', [
           el('span', 'setup-card-name', words[0]),
-          el('span', 'setup-card-why', s.state === 'skipped' ? 'Skipped. ' + words[1] : words[1])
+          el('span', 'setup-card-why', line)
         ]),
         end
       ].filter(Boolean)));
@@ -91,7 +138,16 @@
     var card = document.querySelector('[data-setup-checklist]');
     if (!card) return;
     MM.api.get('/api/setup/state').then(function (state) {
-      render(card, state && state.progress);
+      var progress = state && state.progress;
+      render(card, progress);
+      var named = ((progress && progress.steps) || []).some(function (s) {
+        return (s.name === 'plex' || s.name === 'libraries') && s.state === 'done';
+      });
+      // The server's and the libraries' names are Plex's: asked for only while the card shows them.
+      if (!named || card.hidden || card.querySelector('[data-setup-steps]').hidden) return;
+      MM.api.get('/api/plex/libraries').then(function (r) {
+        if (r && Array.isArray(r.libraries) && r.libraries.length) render(card, progress, r);
+      }, function () {});
     }, function () { card.hidden = true; });
   }
 

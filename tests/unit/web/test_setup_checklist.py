@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import jinja2
@@ -21,7 +22,7 @@ def _run(scenario: str) -> dict:
 
 def test_the_card_counts_the_steps_done_and_links_each_one_still_open() -> None:
     out = _run("partly")
-    assert out["asked"] == ["/api/setup/state"]
+    assert out["asked"] == ["/api/setup/state", "/api/plex/libraries"]
     assert out["hidden"] is False
     assert out["count"] == "3 of 6 done"
     assert out["bar"] == [3, 6]
@@ -40,6 +41,32 @@ def test_each_row_has_its_step_s_tile_and_every_open_step_says_set_up() -> None:
     rows = _run("partly")["rows"]
     assert [r["tile"] for r in rows] == ["account", "plex", "libraries", "apps", "email", "address"]
     assert [r["end"] for r in rows] == ["Done", "Done", "Done", "Set up", "Set up", "Set up"]
+
+
+def test_a_done_step_says_what_is_connected() -> None:
+    why = {r["text"]: r["why"] for r in _run("partly")["rows"]}
+    assert why["Your account"] == "Signed in as amy"
+    assert why["Plex"] == "Living room · 192.168.1.10"
+    assert why["Libraries"] == "Films and TV"
+
+
+def test_with_plex_not_answering_a_done_step_still_says_what_mediaman_knows() -> None:
+    why = {r["text"]: r["why"] for r in _run("plexDown")["rows"]}
+    assert why["Plex"] == "192.168.1.10"
+    assert why["Libraries"] == "2 libraries"
+
+
+def test_plex_is_not_asked_while_neither_plex_step_is_done() -> None:
+    out = _run("appsDone")
+    assert out["asked"] == ["/api/setup/state"]
+    assert {r["text"]: r["why"] for r in out["rows"]}["Download apps"] == "Radarr and Sonarr"
+
+
+def test_overview_in_the_section_list_counts_the_steps_still_open() -> None:
+    out = _run("partly")
+    assert (out["badge"], out["badgeLabel"]) == ("3", "Overview, 3 setup steps left")
+    finished = _run("finished")
+    assert (finished["badge"], finished["badgeLabel"]) == (None, None)
 
 
 def test_all_done_says_all_set_once_and_the_card_is_gone_after() -> None:
@@ -69,3 +96,45 @@ def test_overview_holds_the_card_hidden_until_it_has_progress() -> None:
     html = env.get_template("settings/_sec_overview.html").render(settings={})
     assert "data-setup-checklist hidden" in html
     assert "Finish setting up" in html
+
+
+def _overview(settings: dict) -> str:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    return env.get_template("settings/_sec_overview.html").render(settings=settings)
+
+
+def test_extras_list_only_what_is_not_set_up_yet() -> None:
+    fresh = _overview({})
+    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', fresh) == [
+        "Add TMDB",
+        "Add OMDb",
+        "Add OpenAI",
+        "Add Library folders",
+        "Add Docker",
+    ]
+    some = _overview(
+        {
+            "tmdb_read_token": "****",
+            "disk_thresholds": {"1": {"path": "/media/films", "threshold": 90}},
+            "eviction_mode": "off",
+        }
+    )
+    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', some) == [
+        "Add OMDb",
+        "Add OpenAI",
+        "Turn on Cleanup",
+        "Add Docker",
+    ]
+
+
+def test_extras_go_once_everything_in_them_is_set_up() -> None:
+    html = _overview(
+        {
+            "tmdb_read_token": "****",
+            "omdb_api_key": "****",
+            "openai_api_key": "****",
+            "disk_thresholds": {"1": {"path": "/media/films"}},
+            "docker_proxy_url": "http://docker-proxy:2375",
+        }
+    )
+    assert "ov-extras" not in html
