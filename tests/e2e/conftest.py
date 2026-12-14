@@ -7,6 +7,7 @@ fetched the browsers.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import socket
@@ -19,6 +20,11 @@ from pathlib import Path
 import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+
+# Without Playwright, as in the unit tests' job, none of the browser tests is even imported: one
+# that imports Playwright at its top would otherwise stop the whole collection.
+if importlib.util.find_spec("playwright") is None:
+    collect_ignore_glob = ["*"]
 
 ROOT = Path(__file__).resolve().parents[2]
 VIEWPORT = {"width": 1920, "height": 1080}
