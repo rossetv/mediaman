@@ -129,13 +129,18 @@ def test_the_hero_s_picture_and_its_shades_fade_out_at_its_foot_into_the_glass_b
                 "var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), "
             ), sels
         elif ".cry-shade > i > i" in sels and "background" in decls:
-            # What is carried over the page's hero fades into the glass as the page's does.
-            assert decls["background"].startswith(
-                "var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), "
-            ), sels
+            assert decls["background"].startswith("linear-gradient(0deg, var(--ttl-shade), "), sels
             carried += 1
     assert heads >= 2
     assert carried == 1
+    # What is carried over the page's hero fades into the glass as the page's does, its tone over
+    # the scrim rather than in its fade, and in the plate's tint, so never lighter than the plate.
+    tone = style(".cry-shade > b", DETAIL)["background"]
+    assert re.fullmatch(
+        r"linear-gradient\(0deg, color-mix\(in srgb, var\(--g-opaque\) .*var\(--cry-at, 0\).*, #000\), "
+        r"transparent var\(--ttl-foot\)\)",
+        tone,
+    ), tone
     # The carried scrim stays whole to the foot, as the page's does: the picture under it does not
     # fade there, so a scrim that thinned would leave it lighter than the glass that covers it.
     assert "mask-image" not in style(".cry-shade > i::before", DETAIL)
