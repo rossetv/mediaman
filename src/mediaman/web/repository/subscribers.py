@@ -74,7 +74,9 @@ def find_subscriber_by_id(conn: sqlite3.Connection, subscriber_id: int) -> str |
 def find_subscriber_status_by_email(
     conn: sqlite3.Connection, email: str
 ) -> tuple[int, bool] | None:
-    row = conn.execute("SELECT id, active FROM subscribers WHERE email = ?", (email,)).fetchone()
+    row = conn.execute(
+        "SELECT id, active FROM subscribers WHERE email = ? COLLATE NOCASE", (email,)
+    ).fetchone()
     if row is None:
         return None
     return row["id"], bool(row["active"])

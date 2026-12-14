@@ -159,6 +159,18 @@ class TestUnsubscribeRoute:
         assert row is not None
         assert row["active"] == 0
 
+    def test_a_guest_stored_in_mixed_case_is_unsubscribed(self, client, app, secret_key):
+        conn = app.state.db
+        _insert_subscriber(conn, "Guest@Example.com")
+        token = generate_unsubscribe_token(email="Guest@Example.com", secret_key=secret_key)
+
+        asked = client.get(f"/unsubscribe?token={token}")
+        client.post("/unsubscribe", data={"token": token})
+
+        assert "already" not in asked.text.lower()
+        row = conn.execute("SELECT active FROM subscribers").fetchone()
+        assert row["active"] == 0
+
     def test_a_users_unsubscribe_turns_their_weekly_choice_off(self, client, app, secret_key):
         conn = app.state.db
         _add_user(conn, "reader", "Reader@example.com")
