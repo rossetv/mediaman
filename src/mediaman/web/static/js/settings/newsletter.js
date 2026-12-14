@@ -482,12 +482,14 @@
 
       // Resolves with the send's outcome; once the send is accepted, losing track of it is never
       // put as "try again", which could mail everyone twice.
-      function followSend() {
+      // An older server names no send; its status read then follows the latest one.
+      function followSend(sendId) {
+        var url = sendId ? STATUS_URL + '?send_id=' + encodeURIComponent(sendId) : STATUS_URL;
         var failures = 0;
         var LOST = lostSince(new Date());
         return new Promise(function (resolve) {
           function tick() {
-            MM.api.get(STATUS_URL).then(function (st) {
+            MM.api.get(url).then(function (st) {
               failures = 0;
               if (st.status === 'running') { setTimeout(tick, POLL_MS); return; }
               resolve(st.status === 'done' && st.result ? st.result : { ok: false, message: LOST });
@@ -536,7 +538,7 @@
         rows.reveal(newsletterStatus);
         MM.api.post('/api/newsletter/send', { recipients: recipients })
           .then(function (data) {
-            return data.status === 'started' ? followSend() : data;
+            return data.status === 'started' ? followSend(data.send_id) : data;
           })
           .then(told, function (err) {
             enableConfirm();
