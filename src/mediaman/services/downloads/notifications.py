@@ -612,7 +612,8 @@ def _process_one_notification(
     secret_key: str = "",
 ) -> None:
     """Check availability, send the email to the current address of whoever asked, and mark
-    one claimed row; one whose user turned ready emails off is closed unsent.
+    one claimed row. One that is ready while its user has no address, or has turned ready
+    emails off, is closed unsent; one still downloading waits.
 
     Releases the claim back to notified=0 on any failure so a later tick retries.
     Genuine arr failures get exponential backoff; items still downloading get the short
@@ -624,10 +625,6 @@ def _process_one_notification(
 
     try:
         email, wanted = addressee(conn, row, "ready")
-        if "@" not in email:
-            # The user who asked has no email yet: the row waits for one until it expires.
-            _release_claim(conn, row)
-            return
         row = replace(row, email=email)
         ready, movie = _check_arr_availability(
             row,
@@ -656,6 +653,13 @@ def _process_one_notification(
             # here; it is reserved for genuine *arr reachability failures.
             _record_poll_attempt(int(row_id), now_dt)
             _release_claim(conn, row)
+            return
+
+        if "@" not in email:
+            # Mailed later, when an address is added, it would no longer be news.
+            logger.info("Download notification id=%s closed unsent: no email address", row_id)
+            if _give_up(conn, row):
+                _clear_backoff(int(row_id))
             return
 
         if not wanted:

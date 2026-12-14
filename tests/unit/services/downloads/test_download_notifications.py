@@ -1902,10 +1902,10 @@ class TestReadyMailFollowsTheUser:
     def tick(self, conn, monkeypatch):
         from unittest.mock import MagicMock
 
-        from mediaman.services.downloads import _notification_backoff
+        from mediaman.services.downloads import notifications
         from mediaman.services.downloads.notifications import check_download_notifications
 
-        monkeypatch.setattr(_notification_backoff, "_is_backed_off", lambda *a: False)
+        monkeypatch.setattr(notifications, "_is_backed_off", lambda *a: False)
         insert_settings(
             conn,
             mailgun_domain="test.example.com",
@@ -1926,6 +1926,7 @@ class TestReadyMailFollowsTheUser:
             check_download_notifications(conn, secret_key="x" * 64)
             return mailgun
 
+        run.radarr = radarr
         return run
 
     @staticmethod
@@ -1973,17 +1974,31 @@ class TestReadyMailFollowsTheUser:
         assert mailgun.send.call_count == 0
         assert self._notified(conn, row_id) == 1
 
-    def test_a_user_with_no_email_gets_nothing_and_the_row_waits_for_one(self, conn, tick):
+    def test_a_user_with_no_email_waits_while_it_downloads(self, conn, tick):
         self._user(conn, None)
         row_id = self._ask(conn, email="")
+        radarr = tick.radarr
+        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": False}]
 
         mailgun = tick()
         assert mailgun.send.call_count == 0
         assert self._notified(conn, row_id) == 0
 
         conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": True}]
         tick()
         assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["casey@example.com"]
+
+    def test_a_user_with_no_email_when_it_is_ready_is_never_mailed_it(self, conn, tick):
+        self._user(conn, None)
+        row_id = self._ask(conn, email="")
+
+        mailgun = tick()
+        assert self._notified(conn, row_id) == 1
+
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        tick()
+        assert mailgun.send.call_count == 0
 
     def test_the_foot_says_why_and_links_the_users_notification_settings(self, conn, tick):
         self._user(conn, "new@example.com")
