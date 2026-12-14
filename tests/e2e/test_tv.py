@@ -403,7 +403,9 @@ def test_presses_along_a_season_of_thousands_land_one_episode_each_without_a_han
 
 TRANSCODE = "/video/:/transcode/universal"
 FILM = "1000"  # the stand-in library's first film
-# Three seconds of H.264 and AAC in MPEG-TS, the film's one segment.
+# Three seconds of H.264 and AAC in MPEG-TS, the film's one segment. Its audio and video start on
+# the same timestamp: a gap at the start makes hls.js seek over it, a seek Linux WebKit's
+# GStreamer media can leave unfinished, so the film never plays.
 FILM_TS = Path(__file__).with_name("film.ts")
 HLS_WORKER = "/static/vendor/hls/hls-1.5.worker.js"
 
