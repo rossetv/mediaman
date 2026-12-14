@@ -93,6 +93,7 @@ from mediaman.web.routes.settings.testers import (
     _TIMED_OUT,
     _failure,
     is_not_plex_reply,
+    plain_text,
 )
 from mediaman.web.routes.settings.testers import (
     SERVICE_TESTER_KEYS as _SERVICE_TESTER_KEYS,
@@ -423,12 +424,13 @@ def api_update_settings(
 
 
 def _resolve_tester_dispatch(
-    service: str, admin: str, *, auto: bool
+    service: str, admin: str, *, auto: bool, cached: bool = True
 ) -> tuple[Callable[[dict[str, object]], JSONResponse] | None, JSONResponse | None]:
     """Look up service's tester and gate cache and rate-limit replies. Returns (tester, None)
     to proceed with a fresh run, or (None, response) for unknown-service, cache-hit and
     rate-limit replies. Cache hits bypass the limiter so a settings page reload does not eat
     the per-minute budget, and a check the page makes by itself (*auto*) has a budget of its own.
+    With *cached* False the cache is not read.
     """
     tester = _SERVICE_TESTERS.get(service)
     if tester is None:
@@ -441,9 +443,9 @@ def _resolve_tester_dispatch(
             status=400,
             message=f"Unknown service: {service!r}",
         )
-    cached = _cache_get(service)
-    if cached is not None:
-        payload, status_code = cached
+    hit = _cache_get(service) if cached else None
+    if hit is not None:
+        payload, status_code = hit
         return None, JSONResponse(payload, status_code=status_code)
     limiter = _SETTINGS_AUTO_TEST_LIMITER if auto else _SETTINGS_TEST_LIMITER
     if not limiter.check(admin):
@@ -513,14 +515,72 @@ def _cache_tester_response(service: str, response: JSONResponse, generation: int
     return response
 
 
+def _typed_values(service: str, body: SettingsUpdate | None) -> dict[str, str]:
+    """The values typed into service's card that its tester reads; empty for a test of the
+    saved settings."""
+    if body is None:
+        return {}
+    keys = _SERVICE_TESTER_KEYS.get(service, set())
+    sent = body.model_dump(exclude_none=True)
+    return {key: str(value) for key, value in sent.items() if key in keys}
+
+
+def _is_destination(key: str) -> bool:
+    """Whether key names where a tester sends its secret; every other host is fixed."""
+    return key.endswith("_url") or key == "smtp_host"
+
+
+def _lay_over_saved(
+    typed: dict[str, str], saved: dict[str, object]
+) -> tuple[dict[str, object], bool]:
+    """Return the saved settings with what was typed laid over them, and whether a saved
+    secret goes to a destination other than the saved one. A masked or blank secret keeps
+    the saved one; the sentinel that would delete it on a save tests without it."""
+    settings = dict(saved)
+    for key, value in typed.items():
+        if key in SECRET_FIELDS:
+            if value == SECRET_CLEAR_SENTINEL:
+                settings.pop(key, None)
+                continue
+            if value.strip() in ("", SECRET_PLACEHOLDER):
+                continue
+        settings[key] = value
+    secrets_reused = any(
+        settings.get(key) and settings.get(key) == saved.get(key)
+        for key in SECRET_FIELDS & settings.keys()
+    )
+    moved = any(
+        _is_destination(key) and value.strip() not in ("", str(saved.get(key) or "").strip())
+        for key, value in typed.items()
+    )
+    return settings, secrets_reused and moved
+
+
+def _test_reauth_required(admin: str, service: str) -> JSONResponse:
+    logger.warning(
+        "settings.test_rejected user=%s service=%s reason=reauth_required",
+        _sanitise_log_field(admin),
+        service,
+    )
+    return respond_err(
+        "reauth_required",
+        status=403,
+        message="Enter your password to send a saved key to a new address.",
+        reauth_required=True,
+    )
+
+
 @router.post("/api/settings/test/{service}")
 def api_test_service(
     service: str,
     request: Request,
+    body: SettingsUpdate | None = None,
     auto: bool = False,
     admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
-    """Test connectivity for a named service using the stored settings.
+    """Test connectivity for a named service using the stored settings, with any values the
+    request body holds laid over them.
 
     One endpoint dispatches through _SERVICE_TESTERS (service name to tester); unknown names
     return 400. Layered on top:
@@ -531,19 +591,39 @@ def api_test_service(
     * Decryption is limited to the keys the tester needs (see _SERVICE_TESTER_KEYS),
       avoiding a plaintext exposure window for every secret.
     * Each tester runs under a hard _TESTER_TIMEOUT_SECONDS cap.
+    * Typed values pass the save's URL checks first. Their result is neither read from nor
+      put in the cache, which holds the saved settings' results. A saved secret sent to a
+      typed address other than the saved one needs a recent reauth, as saving it would.
     """
     conn = get_db()
     config = request.app.state.config
     if service == "openai" and key_refused(conn, config.secret_key):
         # A passing result kept from before the refusal must not hide it.
         _invalidate_test_cache_for_keys({"openai_api_key"})
-    tester, short_circuit = _resolve_tester_dispatch(service, admin, auto=auto)
+    typed = _typed_values(service, body)
+    typed_settings: dict[str, object] | None = None
+    if typed:
+        url_err = _validate_url_fields(typed)
+        if url_err is not None:
+            return url_err
+        saved, decrypt_err = _load_tester_settings(service, conn, config.secret_key)
+        if decrypt_err is not None:
+            return decrypt_err
+        typed_settings, moved = _lay_over_saved(typed, saved or {})
+        if moved and not has_recent_reauth(conn, session_token, admin):
+            return _test_reauth_required(admin, service)
+    tester, short_circuit = _resolve_tester_dispatch(
+        service, admin, auto=auto, cached=typed_settings is None
+    )
     if short_circuit is not None:
         return short_circuit
     if tester is None:  # _resolve_tester_dispatch guarantees one or the other
         raise RuntimeError(
             f"tester is None for service={service!r} after dispatch — invariant violated"
         )
+
+    if typed_settings is not None:
+        return _run_tester_with_timeout(service, tester, typed_settings)
 
     generation = _cache_generation(service)
     settings, decrypt_err = _load_tester_settings(service, conn, config.secret_key)
@@ -559,7 +639,10 @@ def api_test_service(
 
 
 @router.get("/api/plex/libraries")
-def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
+def api_plex_libraries(
+    request: Request, counts: bool = False, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Plex's libraries and the server's name; with ``?counts=1``, how many titles each holds."""
     conn = get_db()
     config = request.app.state.config
     try:
@@ -571,8 +654,10 @@ def api_plex_libraries(request: Request, admin: str = Depends(get_current_admin)
                 message="Plex URL and token are not set up.",
                 libraries=[],
             )
-        libraries = client.get_libraries()
-        return JSONResponse({"libraries": libraries})
+        libraries = client.get_libraries(counts=counts)
+        return JSONResponse(
+            {"libraries": libraries, "server": plain_text(client.server.friendlyName, 80)}
+        )
     except (
         SafeHTTPError,
         SSRFRefused,

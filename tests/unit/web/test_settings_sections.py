@@ -260,7 +260,6 @@ def test_a_secret_of_spaces_alone_never_replaces_the_stored_one(client, conn) ->
 @pytest.mark.parametrize(
     ("key", "label"),
     [
-        ("base_url", "Base URL"),
         ("plex_url", "Plex URL"),
         ("sonarr_public_url", "Sonarr Public URL"),
     ],
@@ -277,6 +276,13 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
     assert body["message"].startswith(label + " ")
     assert "can’t be found" in body["message"]
     assert key not in body["message"]
+
+
+def test_a_refused_base_url_is_named_as_the_page_names_it(client) -> None:
+    body = client.put("/api/settings", json={"base_url": "http://me:secret@192.168.1.5/"}).json()
+    assert body["error"] == "invalid_url"
+    assert body["message"].startswith("Base URL ")
+    assert "base_url" not in body["message"]
 
 
 def test_a_blocked_address_is_still_refused_by_the_page_name(client) -> None:

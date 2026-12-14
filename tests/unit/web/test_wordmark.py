@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 import mediaman.web
 from mediaman.app_factory import create_app
 from mediaman.db import set_connection
+from mediaman.web.auth.password_hash import create_user
 
 _WEB = Path(mediaman.web.__file__).parent
 _TEMPLATES = Jinja2Templates(directory=str(_WEB / "templates"))
@@ -25,6 +26,8 @@ _FROM_SPRITE = '<use href="#i-wordmark"/>'
 def client(conn):
     # The sign-in page reads whether it offers Keep me signed in.
     set_connection(conn)
+    # With no user at all, the sign-in page hands over to first-time setup.
+    create_user(conn, "admin", "password1234", enforce_policy=False)
     return TestClient(create_app(), headers={"Accept": "text/html"})
 
 

@@ -40,6 +40,8 @@ def main() -> None:
         lines = [f"mediaman in state {args.state!r} at {app.url}"]
         for who, person in app.people.items():
             lines.append(f"  {person['role']:<6}  {who} / {person['password']}")
+        if args.state in states.FRESH:
+            lines.append(f"  setup code: {states.SETUP_CODE[:4]}-{states.SETUP_CODE[4:]}")
         lines.append(f"  states: {', '.join(states.STATES)}  ({app.url}/_watch/state/<name>)")
         lines.append(f"  server log: {Path(data) / 'server.log'}")
         print("\n".join(lines), flush=True)

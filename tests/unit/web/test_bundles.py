@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.app_factory import _STATIC_DIR, create_app
 from mediaman.db import set_connection
+from mediaman.web.auth.password_hash import create_user
 from mediaman.web.bundles import BUNDLES, build_bundles
 from tests.helpers.assets import loaded_files
 
@@ -27,6 +28,7 @@ _SIGNED_IN = {
     "css/_profile_plex.css",
     "css/_settings_pg.css",
     "css/_settings_pg_panels.css",
+    "css/_setup_checklist.css",
     "css/_profile.css",
     "css/_profile_picture.css",
     "js/downloading.js",
@@ -60,7 +62,12 @@ def page(conn, secret_key, authed_client):
         app = create_app()
         app.state.config = SimpleNamespace(secret_key=secret_key)
         app.state.db = conn
-        browser = authed_client(app, conn) if signed_in else TestClient(app)
+        if signed_in:
+            browser = authed_client(app, conn)
+        else:
+            # With no user at all, the sign-in page hands over to first-time setup.
+            create_user(conn, "admin", "password1234", enforce_policy=False)
+            browser = TestClient(app)
         return browser.get(path, follow_redirects=False)
 
     return _get
@@ -154,7 +161,9 @@ def test_a_style_bundle_is_served_smaller_with_only_comments_and_spaces_taken_ou
 
 @pytest.mark.parametrize("path", ["/login", "/keep/x", "/download/x", "/unsubscribe", "/nope"])
 def test_a_signed_out_page_loads_nothing_only_a_signed_in_page_uses(page, path):
-    html = page(path, signed_in=False).text
+    resp = page(path, signed_in=False)
+    assert not resp.is_redirect
+    html = resp.text
     assert 'id="tv-mini"' not in html
     assert _SIGNED_IN.isdisjoint(loaded_files(html))
 
@@ -181,3 +190,7 @@ def test_a_page_preloads_the_first_stylesheet_and_script_it_names(page, path, si
 def test_a_bundle_given_other_files_is_served_at_a_new_version(version, monkeypatch):
     monkeypatch.setitem(BUNDLES, "tv.css", BUNDLES["tv.css"][:-1])
     assert create_app().state.templates.env.globals["static_v"] != version
+
+
+def test_the_setup_checklist_is_in_no_bundle_so_only_the_settings_pane_loads_it():
+    assert not any("js/settings/setup-checklist.js" in files for files in BUNDLES.values())

@@ -1492,7 +1492,7 @@
     var s = stats.storage;
     Z = { segs: [] };
     if (!stats.show_storage) {
-      pane.append(empty('i-plug', 'Connect Plex to get started', 'Add your Plex URL and token in Settings.', ['Open Settings', '/settings']));
+      pane.append(empty('i-plug', 'Connect Plex to get started', 'Then this shows how full your disks are.', ['Set up Plex', '/setup/plex?single=1&back=watch']));
       return;
     }
     var body = Z.body = el('div', 'space-body');

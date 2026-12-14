@@ -38,9 +38,17 @@ STATES = (
     "off",
     "no_arr",
     "upgrade",
+    "fresh",  # no account yet: the first-visit setup, its code printed in the log
+    "fresh_closed",  # ... after its 30 minutes have run out
+    "fresh_spent",  # ... after ten wrong codes
+    "setup_partial",  # amy has Plex and libraries; apps and email are skipped
     "mail",
     "no_mail",
 )
+#: The states of an install with no account: set only at start, as nobody exists to sign in.
+FRESH = ("fresh", "fresh_closed", "fresh_spent")
+#: The setup code the stand-in prints at the start of a fresh state.
+SETUP_CODE = "K7QM3XB9"
 DOWNLOAD_STEPS = ("queued", "downloading", "ready")
 # Seconds after the state is applied that each making-room step lands, when played by itself.
 MAKING_ROOM_EVERY = 2.0
@@ -90,6 +98,10 @@ class World:
     playing: list[tuple[str, str]] = field(default_factory=list)
     #: the Plex key of each evicted title that has come back since the state began
     returned: set[str] = field(default_factory=set)
+    #: how plex.tv answers a sign-in: "approve", or "no_server" for an account that owns none
+    plex_tv: str = "approve"
+    #: how many times the PIN has been asked about since it was made
+    pin_polls: int = 0
     state: str = ""
     _base: datetime = field(default_factory=lambda: _at(lib.NOW))
     _started: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -973,6 +985,11 @@ def _upgrade(conn: sqlite3.Connection, world: World) -> None:
     conn.execute("UPDATE eviction_meta SET value = 'pending' WHERE key = 'upgrade_notice'")
 
 
+def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
+    """Plex and the libraries are saved; apps and email were skipped, and the address is left."""
+    _set(conn, "setup_skipped", '["apps", "email"]')
+
+
 def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """Mail set up or not, nobody with an address or choices, no guest subscribers, and the
     add-your-email prompt unanswered; the state adds what it shows."""
@@ -1033,6 +1050,10 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "off": _off,
     "no_arr": _no_arr,
     "upgrade": _upgrade,
+    "fresh": lambda conn, world: None,
+    "fresh_closed": lambda conn, world: None,
+    "fresh_spent": lambda conn, world: None,
+    "setup_partial": _setup_partial,
     "mail": _mail,
     "no_mail": _no_mail,
 }
@@ -1044,6 +1065,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")
     world.start_clock(lib.NOW)
     world.state, world.steps, world.playing, world.returned = name, [], [], set()
+    world.plex_tv, world.pin_polls = "approve", 0
     world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
     world.arr = _arr_lists()
     conn.commit()
@@ -1064,7 +1086,10 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     finally:
         conn.rollback()
         conn.execute("PRAGMA foreign_keys=ON")
-    _settings(conn, secret_key, arr=name != "no_arr")
+    if name in FRESH:
+        conn.commit()
+        return
+    _settings(conn, secret_key, arr=name not in ("no_arr", "setup_partial"))
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)

@@ -13,6 +13,12 @@ from tests.unit.web.test_viewer_route_enumeration import _ORIGIN, _concrete, _ro
 #: ticket, the TV's own device calls, and the redirect of the old /watch address.
 _OPEN = {
     ("GET", "/healthz"),
+    # First-time setup: each answers only while the setup guards allow it.
+    ("GET", "/api/setup/state"),
+    ("POST", "/api/setup/code"),
+    ("POST", "/api/setup/account"),
+    ("GET", "/setup"),
+    ("GET", "/setup/{step}"),
     ("GET", "/readyz"),
     ("GET", "/login"),
     ("POST", "/login"),

@@ -1,0 +1,52 @@
+"""A service card's Test sends what the card holds when it holds values not saved."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).parent / "js" / "settings_test_typed_harness.js"
+
+
+@pytest.fixture(scope="module")
+def out() -> dict:
+    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_typed_values_are_sent_and_the_button_says_test(out) -> None:
+    typed = out["typed"]
+    assert typed["posts"] == [
+        ["/api/settings/test/plex", {"plex_url": "http://10.0.0.9:32400", "plex_token": "typed"}]
+    ]
+    assert typed["button"]["label"] == "Test"
+    assert typed["toasts"] == []
+    assert "ok" in typed["pill"].split()
+
+
+def test_a_card_with_no_edits_tests_the_saved_settings(out) -> None:
+    assert out["clean"]["posts"] == [["/api/settings/test/plex"]]
+    assert out["clean"]["asked"] == []
+
+
+def test_a_shut_password_dialog_puts_back_the_saved_settings_answer(out) -> None:
+    cancelled = out["cancelled"]
+    assert len(cancelled["asked"]) == 1
+    assert cancelled["posts"] == [["/api/settings/test/plex?auto=1"]]
+    assert cancelled["button"] == {"label": "Test", "after": "Test", "disabled": False}
+    assert "ok" in cancelled["pill"].split()
+
+
+def test_another_mail_provider_is_tested_with_its_own_fields_and_says_why_it_failed(out) -> None:
+    other = out["otherMail"]
+    assert other["button"]["label"] == "Test"
+    [(url, body)] = other["posts"]
+    assert url == "/api/settings/test/email"
+    assert body["mail_provider"] == "smtp" and body["smtp_host"] == "mail.example.com"
+    assert body["smtp_password"] == ""
+    assert not any(key.startswith("mailgun") for key in body)
+    assert len(other["toasts"]) == 1 and "Can’t reach it." in other["toasts"][0]

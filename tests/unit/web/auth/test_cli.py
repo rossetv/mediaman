@@ -216,6 +216,9 @@ class TestCreateUserCli:
         """A missing MEDIAMAN_SECRET_KEY prints an actionable error."""
         # Deliberately do NOT call _enable_config — load_config() will raise.
         monkeypatch.delenv("MEDIAMAN_SECRET_KEY", raising=False)
+        # An existing database with no key file is an install that lost its key.
+        (tmp_path / "mediaman.db").touch()
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
         monkeypatch.setattr(
             sys,
             "argv",

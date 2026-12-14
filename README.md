@@ -109,7 +109,8 @@ services:
     ports:
       - "8282:8282"
     environment:
-      MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY:?run the line that makes .env}
+      # Plain http on a home network. Delete this line behind https.
+      MEDIAMAN_FORCE_SECURE_COOKIES: "false"
     volumes:
       - mediaman-data:/data
       - /path/to/your/media:/media
@@ -119,14 +120,13 @@ volumes:
     name: mediaman-data
 ```
 
-Then, in that folder, make the key, start [`rossetv/mediaman`](https://hub.docker.com/r/rossetv/mediaman) and create the first admin:
+Then start [`rossetv/mediaman`](https://hub.docker.com/r/rossetv/mediaman) and read its setup code:
 
 ```bash
-[ -f .env ] || (umask 077 && echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" > .env)
 docker compose up -d
-docker compose exec mediaman mediaman-create-user
+docker logs mediaman
 ```
 
-Keep `.env`: your settings cannot be read without its key. If you later [move the key to a file](docs/install.md#the-key-in-a-file), keep that file instead. Open `http://localhost:8282` in Chrome or Firefox; for Safari or another machine, see [Sign in](docs/install.md#sign-in). Then [connect Plex and the rest](docs/install.md#connect-your-services). The guide also covers https, eviction, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
+Open `http://<host>:8282` in a browser, type the code, and make the admin account there. The code works for 30 minutes after start, from your home network. mediaman makes its secret key in `/data`; keep that folder backed up. The [guide](docs/install.md) covers connecting Plex and the rest, https, eviction, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
 
 mediaman is under the [MIT licence](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).

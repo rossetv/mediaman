@@ -1,0 +1,48 @@
+{# 0 · Welcome, with the setup code from the log; and in its place, why setup cannot start from here. #}
+<form class="su-step" data-step="welcome" novalidate hidden>
+  <div class="su-body">
+    <h1 class="su-title">Let’s get mediaman ready</h1>
+    <p class="su-lede">It takes about five minutes. Anything you skip waits for you in Settings.</p>
+    <div class="su-need">
+      <div class="su-need-h">What you need</div>
+      <ul class="su-need-list" role="list">
+        <li><span class="glyph gy-plex" aria-hidden="true"><svg class="logo"><use href="#logo-plex"/></svg></span>
+          <span><b>Your Plex sign-in</b><small>To find your server and its libraries.</small></span></li>
+        <li><span class="glyph su-glyph-plain" aria-hidden="true"><svg class="ico"><use href="#i-download"/></svg></span>
+          <span><b>Radarr, Sonarr and NZBGet</b><small>Their addresses and keys, if you use them. Optional.</small></span></li>
+      </ul>
+    </div>
+    <div class="login-field su-code-field">
+      <label for="su-code">Setup code</label>
+      <div class="login-box"><input id="su-code" type="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="32" placeholder="K7QM-4XWD" aria-describedby="su-code-hint"></div>
+      <p class="su-hint" id="su-code-hint" data-base="mediaman wrote a setup code in its log when it started. It looks like K7QM-4XWD.">mediaman wrote a setup code in its log when it started. It looks like K7QM-4XWD.</p>
+      <details class="su-where">
+        <summary>Where do I find it?</summary>
+        <ul role="list">
+          <li><b>Docker Desktop:</b> Containers → mediaman → Logs.</li>
+          <li><b>Portainer:</b> Containers → mediaman → Logs.</li>
+          <li><b>Terminal:</b> <code>docker compose logs mediaman</code></li>
+        </ul>
+      </details>
+    </div>
+  </div>
+  <div class="su-acts">
+    <button type="submit" class="login-btn su-next"><span class="btn-label">Get started</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking the code…</span></button>
+  </div>
+</form>
+
+<form class="su-step su-stop" data-step="stop" novalidate hidden>
+  <div class="su-body">
+    <div class="su-stop-ico" id="su-stop-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg></div>
+    <h1 class="su-title" id="su-stop-title">Can’t sign you in here</h1>
+    <p class="su-lede" id="su-stop-text"></p>
+    <div class="su-code" id="su-stop-code" hidden>
+      <pre><code id="su-stop-code-text"></code></pre>
+      <button type="button" class="btn-test su-copy" id="su-copy">Copy</button>
+    </div>
+    <p class="su-fine" id="su-stop-fine"></p>
+  </div>
+  <div class="su-acts">
+    <button type="submit" class="login-btn su-reload" id="su-reload"><span class="btn-label">Check again</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking…</span></button>
+  </div>
+</form>

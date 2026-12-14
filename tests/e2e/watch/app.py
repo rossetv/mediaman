@@ -78,6 +78,11 @@ class WatchApp:
         timed steps then land by themselves, ``states.MAKING_ROOM_EVERY`` seconds apart."""
         return self._call(f"/_watch/state/{name}", **({"play": "true"} if play else {}))
 
+    def plex_tv(self, mode: str) -> None:
+        """How the fake plex.tv answers a sign-in: ``approve`` (the default), or ``no_server``,
+        for an account that owns no Plex server."""
+        self._call("/_watch/plex_tv", mode=mode)
+
     def step(self) -> str | None:
         """Take the state's next timed step; what it did, or None once none is left."""
         did: str | None = self._call("/_watch/step")["did"]
