@@ -87,17 +87,17 @@ It asks for the username and password. `--username NAME` skips the first questio
 
 ### The key in a file
 
-`docker inspect` shows a container's environment, and with it the key. To keep it out, give mediaman the key as a file. With mediaman running, copy its key into `mediaman.key`:
+`docker inspect` shows a container's environment, and with it the key. To keep it out, give mediaman the key as a file. With mediaman running, copy its key, from `MEDIAMAN_SECRET_KEY` or else the `/data/secret.key` it made, into `mediaman.key`:
 
 ```bash
-[ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman printenv MEDIAMAN_SECRET_KEY > mediaman.key) && [ -s mediaman.key ] && echo ok
+[ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman sh -c 'printenv MEDIAMAN_SECRET_KEY || cat /data/secret.key' > mediaman.key) && [ -s mediaman.key ] && echo ok
 ```
 
 It prints `ok` only when it made the file and the file holds a key. If it prints nothing, stop here and change nothing else. If `mediaman.key` was there already, do not touch it: it may be the only copy of your key. If the line made it but left it empty, `[ -s mediaman.key ] || rm mediaman.key` removes it only while it is empty; then look at why `docker compose exec` failed.
 
 mediaman runs as user 1000 and must be able to read the file. If `id -u` does not print 1000, run `sudo chown 1000 mediaman.key`.
 
-In `docker-compose.yml`, replace the `MEDIAMAN_SECRET_KEY` line, and add `secrets:` under `mediaman:` and at the end of the file:
+In `docker-compose.yml`, replace the `MEDIAMAN_SECRET_KEY` line if there is one, and add `secrets:` under `mediaman:` and at the end of the file:
 
 ```yaml
 services:
@@ -112,11 +112,11 @@ secrets:
     file: ./mediaman.key
 ```
 
-Then put `#` in front of the `MEDIAMAN_SECRET_KEY` line in `.env`, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, as you kept `.env`, and back it up with `.env`.
+Then, if `.env` holds a `MEDIAMAN_SECRET_KEY` line, put `#` in front of it, so it is kept but not used, and run `docker compose up -d`. With both set, mediaman does not start. Once you have signed in and Settings shows your services, remove that line. Keep `mediaman.key` safe, and back it up with the data volume. The copy in `/data/secret.key` is no longer read; leave it.
 
 ### Moving from `docker run`
 
-If you started mediaman with `docker run`, do not make a new key: the database opens only with the one your container has. Make a folder with the `docker-compose.yml` above, and in it:
+If you started mediaman with `docker run`, do not make a new key: the database opens only with the one your container has, from `MEDIAMAN_SECRET_KEY` or `/data/secret.key`. Make a folder with the `docker-compose.yml` above, and in it:
 
 - your own mounts, port and `-e` settings;
 - `external: true` under `name: mediaman-data`. If your `/data` is mounted from elsewhere, use that in the file and in the backup line below;
@@ -125,7 +125,7 @@ If you started mediaman with `docker run`, do not make a new key: the database o
 If that folder already has a `.env`, rename it, and afterwards add back any other lines it held. Then, with mediaman running:
 
 ```bash
-key=$(docker exec mediaman printenv MEDIAMAN_SECRET_KEY) && [ -n "$key" ] && [ ! -e .env ] &&
+key=$(docker exec mediaman sh -c 'printenv MEDIAMAN_SECRET_KEY || cat /data/secret.key') && [ -n "$key" ] && [ ! -e .env ] &&
 docker pull rossetv/mediaman &&
 docker stop mediaman &&
 docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-data.tgz -C /data . &&
@@ -367,7 +367,7 @@ Plex gets no watched marks, progress or history from mediaman. Trailers play fro
 
 ## Backup, update, roll back
 
-Everything is in the `mediaman-data` volume and in `.env`, or `mediaman.key` if you moved the key to a file. Back up both, with mediaman stopped:
+Everything is in the `mediaman-data` volume, the key mediaman made (`/data/secret.key`) included. If you set the key yourself, in `.env` or `mediaman.key`, back that up too. Stop mediaman first:
 
 ```bash
 docker compose stop
@@ -395,24 +395,32 @@ mediaman does not start on a database too old for it. The error names the image 
 
 ### Change the key
 
-To change the key, for example because someone else may have seen `.env`, keep the old one beside the new one for a while. What you entered in Settings, and the links in emails already sent, then keep working. If the key is in `mediaman.key`, as under [The key in a file](#the-key-in-a-file), steps 2, 3 and 5 are under [Change a key kept in a file](#change-a-key-kept-in-a-file).
+To change the key, for example because someone else may have seen it, keep the old one beside the new one for a while. What you entered in Settings, and the links in emails already sent, then keep working. If the key is in `mediaman.key`, as under [The key in a file](#the-key-in-a-file), steps 2, 3 and 5 are under [Change a key kept in a file](#change-a-key-kept-in-a-file).
 
 1. Back up, as above.
-2. In `.env`, rename `MEDIAMAN_SECRET_KEY` to `MEDIAMAN_SECRET_KEY_PREVIOUS`. Then add a new key:
+2. If the key is the one mediaman made in `/data/secret.key`, with no `.env` yet, make one that holds the old key and a new one:
+
+   ```bash
+   old=$(docker compose exec -T mediaman sh -c 'printenv MEDIAMAN_SECRET_KEY || cat /data/secret.key') && [ -n "$old" ] && [ ! -e .env ] && (umask 077 && printf "MEDIAMAN_SECRET_KEY=%s\nMEDIAMAN_SECRET_KEY_PREVIOUS=%s\n" "$(openssl rand -hex 32)" "$old" > .env) && echo ok
+   ```
+
+   It prints `ok` when it made the file. If you already keep the key in `.env`, rename `MEDIAMAN_SECRET_KEY` there to `MEDIAMAN_SECRET_KEY_PREVIOUS`, then add a new key:
 
    ```bash
    echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" >> .env
    ```
 
-3. If your `docker-compose.yml` has `env_file:`, as the longer one in the repository does, skip this step. Otherwise add a line under `environment:`, below `MEDIAMAN_SECRET_KEY`. In the file under [Start it](#start-it):
+3. If your `docker-compose.yml` has `env_file:`, as the longer one in the repository does, skip this step. Otherwise add two lines under `environment:`. In the file under [Start it](#start-it):
 
    ```yaml
+         MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY}
          MEDIAMAN_SECRET_KEY_PREVIOUS: ${MEDIAMAN_SECRET_KEY_PREVIOUS:-}
    ```
 
    In a file whose lines there begin with `-`:
 
    ```yaml
+         - MEDIAMAN_SECRET_KEY=${MEDIAMAN_SECRET_KEY}
          - MEDIAMAN_SECRET_KEY_PREVIOUS=${MEDIAMAN_SECRET_KEY_PREVIOUS:-}
    ```
 
@@ -425,7 +433,7 @@ To change the key, for example because someone else may have seen `.env`, keep t
 
    It names the settings it changed. It changes all of them or none, and you can run it again. Until it has run, the log warns that settings are still under the old key.
 
-5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, and download links 14 days.
+5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. The new key stays in `.env` from now on, so back `.env` up too. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, and download links 14 days.
 
 If you forget, the old key stops opening links on its own 181 days after mediaman first started with it, and the log asks you to remove it. What you entered in Settings still reads with it after that, so you are never locked out of Settings.
 
@@ -468,12 +476,12 @@ In step 5, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` line and the `mediaman
 
 | Variable | Default | What it does |
 |---|---|---|
-| `MEDIAMAN_SECRET_KEY` | required, or the file below | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
-| `MEDIAMAN_SECRET_KEY_FILE` | none | A file that holds the key, in place of `MEDIAMAN_SECRET_KEY`: see [The key in a file](#the-key-in-a-file). Setting both stops the start. |
+| `MEDIAMAN_SECRET_KEY` | none: mediaman makes `/data/secret.key` on first start | 64 or more hex characters, or 43 or more of URL-safe base64. A weak one stops the start. |
+| `MEDIAMAN_SECRET_KEY_FILE` | none | A file that holds the key, in place of `MEDIAMAN_SECRET_KEY` and `/data/secret.key`: see [The key in a file](#the-key-in-a-file). Setting both stops the start. |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS` | none | The old key, only while you [change the key](#change-the-key). It must be as strong, and not the same. |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` | none | A file that holds the old key, in place of `MEDIAMAN_SECRET_KEY_PREVIOUS`. Setting both stops the start. |
 | `MEDIAMAN_DELETE_ROOTS` | none: nothing is evicted | Folders eviction may delete from, separated by `:` |
-| `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure` | `false` allows signing in over plain http, and turns HSTS off |
+| `MEDIAMAN_FORCE_SECURE_COOKIES` | always `Secure`; `false` in the compose file above | `false` allows signing in over plain http, and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Addresses of your reverse proxies, separated by commas |
 | `REQUESTS_CA_BUNDLE` | the public CAs in the image | A file of the CAs mediaman trusts for https to your services and the internet; see [Https to your services](#https-to-your-services) |
 
