@@ -292,15 +292,16 @@ def _build_mailgun_client(
     return client
 
 
-# Answers that say the key, the domain or the moment is wrong, not the address.
-_MAILGUN_TRANSIENT_4XX = frozenset({401, 403, 404, 408, 429})
+# Mailgun's 400 for a recipient it cannot parse. Every other refusal (the from-address, the
+# domain, the key) is about the setup, so it is retried rather than lose every waiting email.
+_MAILGUN_BAD_RECIPIENT = "'to' parameter is not a valid address"
 
 
 def _refused_for_good(exc: SafeHTTPError, email: str) -> bool:
-    """True when Mailgun turned the address down in a way no later try would change."""
+    """True when Mailgun turned the recipient address down in a way no later try would change."""
     return (
-        400 <= exc.status_code < 500
-        and exc.status_code not in _MAILGUN_TRANSIENT_4XX
+        exc.status_code == 400
+        and _MAILGUN_BAD_RECIPIENT in exc.body_snippet.lower()
         and "@" in email
     )
 
