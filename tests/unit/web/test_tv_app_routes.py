@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import threading
-import time
 from concurrent.futures import Future
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -358,9 +357,8 @@ def test_a_slow_row_never_holds_up_home_and_comes_later_from_app_row(
     monkeypatch.setattr(tv_app, "api_watch_next", slow(real_next))
     monkeypatch.setattr(tv_app, "api_watch_recommended", slow(tv_app.api_watch_recommended))
     try:
-        began = time.monotonic()
+        # Home waiting on them would end only as their waits run out, and send them made.
         rows = tv.get("app/home").json()["rows"]
-        assert time.monotonic() - began < 3
     finally:
         release.set()
     by_id = {row["id"]: row for row in rows}
@@ -398,24 +396,26 @@ def test_a_row_still_being_made_is_not_begun_again_by_the_next_home(tv, home, li
 
 
 def test_home_answers_in_time_when_the_downloads_list_hangs(tv, home, library, monkeypatch):
-    release = threading.Event()
+    release, gave_up = threading.Event(), threading.Event()
 
     def hangs(*args, **kwargs):
-        release.wait(10)
+        if not release.wait(10):
+            gave_up.set()
         raise RuntimeError("down")
 
     monkeypatch.setattr(tv_app, "_ROW_DEADLINE_S", 0.3)
-    monkeypatch.setattr(strip, "WAIT_S", 1.0)
+    # Whoever waits on the list waits until it gives up.
+    monkeypatch.setattr(strip, "WAIT_S", 30.0)
     monkeypatch.setattr(downloads_strip, "_make", hangs)
     try:
-        began = time.monotonic()
-        rows = tv.get("app/home").json()["rows"]
-        took = time.monotonic() - began
+        rows = {row["id"]: row for row in tv.get("app/home").json()["rows"]}
+        waited = gave_up.is_set()
     finally:
         release.set()
     # Each of the rows with cards used to wait on the list on its own.
-    assert took < 0.9
-    assert {row["id"] for row in rows} >= {"recent", "movies"}
+    assert not waited
+    for row_id in ("recent", "movies"):
+        assert rows[row_id]["items"] and "pending" not in rows[row_id]
 
 
 def test_a_late_row_fetched_while_home_is_still_making_it_is_not_made_twice(

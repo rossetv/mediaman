@@ -21,14 +21,39 @@ from mediaman.services.watch_catalog import _arr
 PAGE_S = 0.3
 # Longer than a page waits, as a big library is.
 MOVIES_S = 0.6
-# What a page may take over its limit to answer.
-SLACK_S = 0.2
 QUEUED = ("queued", 0)
+
+
+class _Hold:
+    """Radarr's films held back until let go; a page that waited on them ends only as the hold
+    runs out."""
+
+    def __init__(self) -> None:
+        self.let_go = threading.Event()
+        self.let_go.set()
+        self.ran_out = threading.Event()
+
+    def wait(self) -> None:
+        if not self.let_go.wait(10):
+            self.ran_out.set()
+
+
+_HOLD = _Hold()
+# How long each page said it would wait for the view, None for as long as it takes.
+_WAITS: list[float | None] = []
+
+
+class _TimedFuture(Future):
+    def result(self, timeout=None):
+        if threading.current_thread() is threading.main_thread():
+            _WAITS.append(timeout)
+        return super().result(timeout)
 
 
 class _SlowRadarr(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path.startswith("/api/v3/movie"):
+            _HOLD.wait()
             time.sleep(MOVIES_S)
             body: object = [{"tmdbId": 7, "hasFile": False, "monitored": True}]
         else:
@@ -53,7 +78,9 @@ def slow_radarr(monkeypatch):
         _arr.arr_build, "build_radarr_from_db", lambda *_: ArrClient(RADARR_SPEC, url, "k")
     )
     monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_: None)
+    monkeypatch.setattr(_arr, "Future", _TimedFuture)
     yield
+    _HOLD.let_go.set()
     _end_builds()
     server.shutdown()
     server.server_close()
@@ -66,26 +93,38 @@ def _end_builds():
 
 
 def _page(now, seconds=PAGE_S):
-    started = time.monotonic()
     with answer_within(seconds):
-        view = catalog.arr_view(None, "k", clock=lambda: now[0])
-    return view, time.monotonic() - started
+        return catalog.arr_view(None, "k", clock=lambda: now[0])
+
+
+def _held_pages(now, count):
+    """*count* pages made while Radarr holds its films back; whether any waited on them, held or
+    set to wait longer than its own limit."""
+    _HOLD.ran_out.clear()
+    _HOLD.let_go.clear()
+    _WAITS.clear()
+    try:
+        views = [_page(now) for _ in range(count)]
+        assert _WAITS, "no page waited for the view at all"
+        longer = any(wait is None or wait > PAGE_S for wait in _WAITS)
+        return views, _HOLD.ran_out.is_set() or longer
+    finally:
+        _HOLD.let_go.set()
+        _end_builds()
 
 
 def test_a_radarr_slower_than_a_page_keeps_its_state_on_every_page_after_the_first(slow_radarr):
     now = [1000.0]
-    _view, took = _page(now)
-    assert took < PAGE_S + SLACK_S
-    _end_builds()
+    _views, waited = _held_pages(now, 1)
+    assert not waited
 
     for _ in range(2):
         now[0] += _arr.TTL_S + 1
-        for _ in range(3):
-            view, took = _page(now)
+        views, waited = _held_pages(now, 3)
+        assert not waited
+        for view in views:
             assert view.state("movie", 7) == QUEUED
             assert view.answers_for("movie")
-            assert took < PAGE_S + SLACK_S
-        _end_builds()
 
 
 def test_a_longer_caller_joining_a_page_s_build_is_not_cut_short_by_it(slow_radarr):
@@ -94,7 +133,7 @@ def test_a_longer_caller_joining_a_page_s_build_is_not_cut_short_by_it(slow_rada
     owner = threading.Thread(target=lambda: _page(now), daemon=True)
     owner.start()
     time.sleep(0.05)
-    joiner = threading.Thread(target=lambda: joined.append(_page(now, 5.0)[0]), daemon=True)
+    joiner = threading.Thread(target=lambda: joined.append(_page(now, 5.0)), daemon=True)
     joiner.start()
     owner.join(5)
     joiner.join(5)
