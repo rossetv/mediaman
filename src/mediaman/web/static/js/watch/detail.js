@@ -4784,12 +4784,17 @@
       watch();
       return true;
     }
+    /* A drawn row's height with the gap after it, on average. */
+    function rowHeight() {
+      var rows = ol.children;
+      return (rows[rows.length - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+    }
     /* Scrolled far into the room of the rows let go of above, as by the scroll bar: the rows
        there, as near as their height tells, are drawn at once in place of those drawn. */
     function jump() {
       if (!shown() || ol.inert) return false;
       var rows = ol.children;
-      var tall = (rows[rows.length - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+      var tall = rowHeight();
       var into = root.getBoundingClientRect().top - ol.getBoundingClientRect().top;
       var from = Math.max(0, Math.min(first - 1, Math.floor(into / tall) - ROWS_NEAR));
       drop(toArray(rows));
@@ -4812,7 +4817,10 @@
       if (!first) return;
       var top = ol.firstElementChild.getBoundingClientRect().top;
       var view = root.getBoundingClientRect();
-      if (top > view.bottom + ROWS_NEAR_PX ? jump() : top > view.top - ROWS_NEAR_PX && back()) onScroll();
+      // Rows one draw back reaches are drawn back, those drawn staying where they stand, however
+      // far a scroll a slow engine tells late has gone; only further does the list start afresh.
+      var far = top - view.top > ROWS_AT_ONCE * rowHeight();
+      if (far ? jump() : top > view.top - ROWS_NEAR_PX && back()) onScroll();
     }
     function onScroll() {
       if (looking) return;

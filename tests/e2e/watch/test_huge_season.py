@@ -444,6 +444,43 @@ def test_a_fast_scroll_up_a_huge_season_keeps_the_rows_on_screen_where_they_stan
     assert most < 0.5
 
 
+# Scrolls the panel up until the first row drawn stands just under its top, then at once a screen
+# and 2000 px further, as a slow engine tells of two scrolls as one; that row's place, and where
+# the second scroll put it.
+_TOLD_LATE = """() => {
+  const ttl = document.querySelector('.ttl');
+  const first = ttl.querySelector('.watch-eprow');
+  ttl.scrollTop += first.getBoundingClientRect().top - ttl.getBoundingClientRect().top - 100;
+  const st = ttl.scrollTop, was = first.getBoundingClientRect().top;
+  ttl.scrollTop -= ttl.clientHeight + 2000;
+  return [first.getAttribute('aria-posinset'), was - (ttl.scrollTop - st)];
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_rows_a_late_told_scroll_left_in_reach_are_drawn_back_and_stay_where_they_stand(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    _draw_rows(page, 1000)
+    capture.settle(page)
+    at, put = page.evaluate(_TOLD_LATE)
+    # The rows above it come.
+    page.wait_for_function(
+        f"() => Number(document.querySelector('.ttl .watch-eprow').getAttribute('aria-posinset')) < {at}",
+        timeout=10000,
+    )
+    page.wait_for_timeout(300)
+    now = page.evaluate(
+        f"() => document.querySelector(\"{_row(int(at))}\")?.getBoundingClientRect().top ?? null"
+    )
+    page.context.close()
+    # Drawn afresh from the rows' height on average, it stood several px off.
+    assert now is not None
+    assert abs(now - put) < 0.5, (now, put)
+
+
 # Scrolls the panel so that the first row wholly in it starts just under its top, behind the bar
 # that stays there on a phone; that row's place, and the bar's foot.
 _ROW_UNDER_BAR = """() => {
