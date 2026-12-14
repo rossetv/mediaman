@@ -67,7 +67,9 @@ def _redownload_season(
         message = f"Added {what} to Sonarr"
     email = get_user_email(conn, username)
     if email is None:
-        logger.info("Re-download recorded with no email address: the requesting admin gets no ready email")
+        logger.info(
+            "Re-download recorded with no email address: the requesting admin gets no ready email"
+        )
     record_redownload(
         conn,
         audit_id=_redownload_audit_id(
