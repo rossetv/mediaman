@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import log_audit
 from mediaman.core.deleted_media import DeletedMedia, fill_show_tvdb_id
+from mediaman.core.evicted import still_evicted
 from mediaman.core.format import mask_email
 from mediaman.core.time import now_utc
 from mediaman.crypto import generate_poll_token, validate_download_token
@@ -522,6 +523,21 @@ def _claim_token(token: str, exp_value: float) -> JSONResponse | None:
     return None
 
 
+def _still_evicted(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> bool:
+    """Whether the title a Download-again link names is one mediaman evicted and nobody
+    removed since; the link may be with someone who may not fetch anything else."""
+    tmdb_id = payload.get("tmdb")
+    if not isinstance(tmdb_id, int):
+        return False
+    season = deleted_season(conn, payload)
+    return still_evicted(
+        conn,
+        movie=payload.get("mt") == "movie",
+        tmdb_id=tmdb_id,
+        season_number=season.season_number if season else None,
+    )
+
+
 def _build_dl_payload(
     conn: sqlite3.Connection,
     token: str,
@@ -662,6 +678,8 @@ def download_submit(request: Request, token: str) -> JSONResponse:
     if payload is None:  # _validate_token_request guarantees one or the other
         raise RuntimeError("payload is None after validate_token_request — invariant violated")
     exp_value = payload.get("exp", 0)
+    if payload.get("act") == "redownload" and not _still_evicted(conn, payload):
+        return respond_failure("This title can’t be fetched from this link any more", status=410)
     # Before the claim: a failed read must not leave the link used.
     actor = get_optional_user_from_token(read_session_token(request), request=request)
     # Phase 1 of the 2-phase reservation: claim the token in the DB
