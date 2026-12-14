@@ -1,0 +1,271 @@
+"""First-time setup: the page, what it may offer, the setup code and the first account.
+
+The routes check who may use them themselves: with no users yet, the guards in
+`mediaman.services.setup.guard` and the setup code decide; once an account exists, only an
+admin reaches any step, and the account step answers 409 for ever.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from typing import Annotated, cast
+
+import bcrypt
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import Response
+
+from mediaman.core.audit import security_event_or_raise
+from mediaman.core.time import now_iso
+from mediaman.db import get_db
+from mediaman.services.rate_limit import get_client_ip, peer_is_trusted, trusted_proxies
+from mediaman.services.setup import code, guard
+from mediaman.services.setup.guard import Refusal
+from mediaman.services.setup.progress import read_progress
+from mediaman.web.auth._password_hash_helpers import (
+    BCRYPT_ROUNDS,
+    _prepare_bcrypt_input,
+    _sanitise_log_field,
+)
+from mediaman.web.auth.middleware import (
+    LANDING_PATH,
+    get_optional_user_from_token,
+    resolve_admin_page_session,
+)
+from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.auth.password_policy import password_issues
+from mediaman.web.auth.reauth import grant_recent_reauth
+from mediaman.web.auth.session_store import create_session, keep_signed_in, remembered_until
+from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
+from mediaman.web.models._common import _MAX_PASSWORD_LEN
+from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.users.passwords import rules_of
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+#: Every step of the page, in order.
+PAGE_STEPS = ("welcome", "account", "plex", "libraries", "apps", "email", "address", "done")
+#: The steps that make the first account, open only while there are no users.
+_FIRST_STEPS = ("welcome", "account")
+#: Long enough for the whole setup, so its saves of addresses and keys ask for no password.
+SETUP_REAUTH_SECONDS = 1800
+
+_REFUSAL_STATUS: dict[Refusal, int] = {"taken": 409, "away": 403, "closed": 403, "spent": 403}
+
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+class _CodeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: Annotated[str, Field(max_length=32)]
+
+
+class _AccountBody(_CodeBody):
+    username: Annotated[str, Field(max_length=64)]
+    password: Annotated[str, Field(max_length=_MAX_PASSWORD_LEN)]
+    remember: bool = False
+
+
+def _cookie_kept(request: Request) -> bool:
+    """Whether the browser will keep the session cookie: one marked Secure is dropped over
+    plain http from any host but localhost.
+    """
+    if not is_request_secure(request) or request.url.scheme == "https":
+        return True
+    peer = request.client.host if request.client else None
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if proto == "https" and peer_is_trusted(peer, trusted_proxies()):
+        return True
+    return (request.url.hostname or "") in _LOCAL_HOSTS
+
+
+def _signed_in_admin(request: Request, conn: sqlite3.Connection) -> str | None:
+    username = get_optional_user_from_token(read_session_token(request), request=request)
+    if username is None or get_user_role(conn, username) != "admin":
+        return None
+    return username
+
+
+def _refused(why: Refusal) -> Response:
+    return respond_err(why, status=_REFUSAL_STATUS[why])
+
+
+def _checked_code(typed: str) -> Response | None:
+    """None when *typed* is the live code, otherwise the answer that says why not."""
+    result = code.check(typed)
+    if result == "ok":
+        return None
+    if result == "spent":
+        return _refused("spent")
+    return respond_err("wrong_code", status=400, tries_left=code.tries_left())
+
+
+def _create_first_admin(conn: sqlite3.Connection, username: str, password: str, ip: str) -> bool:
+    """Make *username* the first account, an admin, with its audit row; False if one exists.
+
+    The check that nobody has an account and the insert share one ``BEGIN IMMEDIATE``, so of two
+    sent at once only the first wins. The hash is made before the write lock is taken.
+    """
+    password_hash = bcrypt.hashpw(
+        _prepare_bcrypt_input(password), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)
+    ).decode()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if guard.has_users(conn):
+            return False
+        conn.execute(
+            "INSERT INTO admin_users "
+            "(username, password_hash, created_at, must_change_password, role) "
+            "VALUES (?, ?, ?, 0, 'admin')",
+            (username, password_hash, now_iso()),
+        )
+        security_event_or_raise(
+            conn,
+            event="user.created",
+            actor=username,
+            ip=ip,
+            detail={"new_username": username, "role": "admin", "via": "setup"},
+        )
+    return True
+
+
+@router.get("/api/setup/state")
+def setup_state(request: Request) -> Response:
+    """What the setup page may offer whoever asks.
+
+    ``refused`` says why an account cannot be made from here now (``taken``, ``away``,
+    ``closed``, ``spent``), or is null when it can. ``progress`` is there for an admin only.
+    """
+    conn = get_db()
+    why = guard.refusal(conn, request)
+    if why is None:
+        code.remind()
+    data: dict[str, object] = {
+        "has_users": guard.has_users(conn),
+        "refused": why,
+        "cookie_kept": _cookie_kept(request),
+        "admin": False,
+    }
+    if _signed_in_admin(request, conn) is not None:
+        data["admin"] = True
+        data["progress"] = read_progress(conn)
+    return respond_ok(data)
+
+
+@router.post("/api/setup/code")
+def setup_code(request: Request, body: _CodeBody) -> Response:
+    """Check the setup code typed on the welcome step; the account step checks it again."""
+    why = guard.refusal(get_db(), request)
+    if why is not None:
+        return _refused(why)
+    return _checked_code(body.code) or respond_ok()
+
+
+@router.post("/api/setup/account")
+def setup_account(request: Request, body: _AccountBody) -> Response:
+    """Make the first account, an admin, and sign it in.
+
+    Every guard and the code are checked again here: this is the check that counts.
+    """
+    conn = get_db()
+    why = guard.refusal(conn, request)
+    if why is not None:
+        return _refused(why)
+    wrong = _checked_code(body.code)
+    if wrong is not None:
+        return wrong
+
+    username = body.username.strip()
+    if len(username) < 3 or not username.isprintable():
+        return respond_err(
+            "invalid_username",
+            status=400,
+            message="Username must be between 3 and 64 characters",
+            field="username",
+        )
+    issues = password_issues(body.password, username=username)
+    if issues:
+        return respond_err(
+            "weak_password",
+            status=400,
+            message="Password does not meet the strength policy",
+            issues=issues,
+            field="password",
+            rules=rules_of(issues),
+        )
+
+    client_ip = get_client_ip(request)
+    try:
+        made = _create_first_admin(conn, username, body.password, client_ip)
+    except sqlite3.Error:
+        logger.exception("setup.account failed user=%s", _sanitise_log_field(username))
+        return respond_err(
+            "internal_error", status=500, message="Couldn’t make the account. Try again."
+        )
+    if not made:
+        return _refused("taken")
+    code.kill()
+    logger.info("setup.admin_created user=%s ip=%s", _sanitise_log_field(username), client_ip)
+
+    remember = body.remember and keep_signed_in(conn) != "off"
+    token = create_session(
+        conn,
+        username,
+        user_agent=request.headers.get("user-agent", ""),
+        client_ip=client_ip,
+        remember=remember,
+    )
+    grant_recent_reauth(conn, token, username, window_seconds=SETUP_REAUTH_SECONDS)
+    response = respond_ok({"username": username})
+    set_session_cookie(
+        response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)
+    )
+    return response
+
+
+def _render(request: Request, step: str, single: bool) -> Response:
+    templates = cast(Jinja2Templates, request.app.state.templates)
+    return templates.TemplateResponse(
+        request,
+        "setup.html",
+        {"step": step, "steps": PAGE_STEPS, "single": single},
+    )
+
+
+@router.get("/setup")
+def setup_page(request: Request) -> Response:
+    return _setup_step(request, None)
+
+
+@router.get("/setup/{step}")
+def setup_step_page(request: Request, step: str) -> Response:
+    if step not in PAGE_STEPS:
+        raise HTTPException(status_code=404)
+    return _setup_step(request, step)
+
+
+def _setup_step(request: Request, step: str | None) -> Response:
+    """With no users, the first steps; then, for an admin only, the step asked for.
+
+    ``/setup`` itself, and the first steps once an account exists, go to the first step neither
+    done nor skipped, or to Watch once setup is finished. ``?single=1`` is one step on its own.
+    """
+    conn = get_db()
+    if not guard.has_users(conn):
+        if step is None or step in _FIRST_STEPS:
+            return _render(request, step or "welcome", False)
+        return RedirectResponse("/setup", status_code=302)
+    resolved = resolve_admin_page_session(request)
+    if isinstance(resolved, RedirectResponse):
+        return resolved
+    if step is None or step in _FIRST_STEPS:
+        progress = read_progress(conn)
+        if progress["finished"]:
+            return RedirectResponse(LANDING_PATH, status_code=302)
+        return RedirectResponse(f"/setup/{progress['next'] or 'done'}", status_code=302)
+    return _render(request, step, request.query_params.get("single") == "1")

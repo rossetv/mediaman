@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% set signed_out_page = true %}
+
+{% block title %}Set up · mediaman{% endblock %}
+
+{% block content %}
+<div class="setup-page" data-step="{{ step }}"{% if single %} data-single{% endif %}>
+  <h1 class="sr-only">Set up mediaman</h1>
+</div>
+{% endblock %}
