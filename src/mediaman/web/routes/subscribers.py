@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+import threading
 from typing import cast
 
 import requests
@@ -19,7 +20,7 @@ from mediaman.core.audit import security_event, security_event_or_raise
 from mediaman.core.format import mask_email
 from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
-from mediaman.db import get_db
+from mediaman.db import get_db, open_thread_connection
 from mediaman.services.infra import SafeHTTPError, get_string_setting
 from mediaman.services.mail.mailgun import load_mailgun_client
 from mediaman.services.mail.newsletter import NewsletterConfigError
@@ -199,8 +200,8 @@ def api_remove_subscriber(
     return respond_ok()
 
 
-def _setup_fault_answer(conn: sqlite3.Connection, secret_key: str) -> JSONResponse | None:
-    """Name everything a send is waiting for in settings, or None when the settings are fine.
+def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
+    """(code, message) naming everything a send is waiting for in settings, or None.
 
     The newsletter panel words the same needs the same way, so what it says before a send
     and what the answer says after one agree.
@@ -221,79 +222,61 @@ def _setup_fault_answer(conn: sqlite3.Connection, secret_key: str) -> JSONRespon
         code = "mailgun_not_configured"
     else:
         code = "base_url_missing" if not base_url else "base_url_invalid"
-    return respond_err(code, status=400, message=f"{text[0].upper()}{text[1:]} first")
+    return code, f"{text[0].upper()}{text[1:]} first"
 
 
-@router.post("/api/newsletter/send")
-def api_send_newsletter(
-    request: Request,
-    body: _SendNewsletterBody,
-    admin: str = Depends(get_current_admin),
-) -> JSONResponse:
+_SEND_FAILED: dict[str, object] = {
+    "ok": False,
+    "error": "send_failed",
+    "message": "Couldn’t send the newsletter. Try again.",
+}
+
+# Mediaman runs one worker process, so the send under way and the last one's outcome live
+# here; both are read and written under the lock so a status read never sees them torn.
+_send_lock = threading.Lock()
+_send_thread: threading.Thread | None = None
+_send_result: dict[str, object] | None = None
+
+
+def _send_outcome(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    recipients: list[str],
+    rejected: int,
+    admin: str,
+    ip: str,
+    reserved: float,
+) -> dict[str, object]:
+    """Send the newsletter and say how it went, in the envelope the status read returns."""
     from mediaman.services.mail.newsletter import send_newsletter
-
-    conn = get_db()
-
-    raw_recipients = body.recipients
-
-    if not raw_recipients:
-        return respond_err("no_recipients", status=400, message="No recipients selected")
-
-    config = request.app.state.config
-
-    recipients, rejected = _resolve_newsletter_recipients(conn, raw_recipients)
-
-    if not recipients:
-        logger.warning(
-            "newsletter.send_no_valid_recipients user=%s rejected=%d",
-            _sanitise_log_field(admin),
-            rejected,
-        )
-        return respond_err(
-            "no_valid_recipients", status=400, message="No matching active subscribers"
-        )
-
-    reserved = _NEWSLETTER_LIMITER.reserve(admin)
-    if reserved is None:
-        logger.warning("newsletter.send_throttled user=%s", _sanitise_log_field(admin))
-        return too_many(_NEWSLETTER_LIMITER, admin, "Too many sends.")
 
     try:
         result = send_newsletter(
-            conn=conn,
-            secret_key=config.secret_key,
-            recipients=recipients,
-            mark_notified=False,
+            conn=conn, secret_key=secret_key, recipients=recipients, mark_notified=False
         )
-    except (
-        SafeHTTPError,
-        requests.RequestException,
-        NewsletterConfigError,
-        ValueError,
-        sqlite3.Error,
-    ) as exc:
-        if isinstance(exc, NewsletterConfigError):
-            _NEWSLETTER_LIMITER.release(admin, reserved)
-            fault = _setup_fault_answer(conn, config.secret_key)
-            if fault is not None:
-                return fault
+    except NewsletterConfigError:
+        _NEWSLETTER_LIMITER.release(admin, reserved)
+        fault = _setup_fault(conn, secret_key)
+        if fault is None:
+            logger.exception("Manual newsletter send failed")
+            return _SEND_FAILED
+        return {"ok": False, "error": fault[0], "message": fault[1]}
+    except (SafeHTTPError, requests.RequestException, ValueError, sqlite3.Error):
         logger.exception("Manual newsletter send failed")
-        return respond_err(
-            "send_failed", status=502, message="Couldn’t send the newsletter. Try again."
-        )
+        return _SEND_FAILED
 
     if not result.configured:
         _NEWSLETTER_LIMITER.release(admin, reserved)
-        return _setup_fault_answer(conn, config.secret_key) or respond_err(
-            "mailgun_not_configured", status=400, message="Set up Email (Mailgun) first"
+        code, message = _setup_fault(conn, secret_key) or (
+            "mailgun_not_configured",
+            "Set up Email (Mailgun) first",
         )
+        return {"ok": False, "error": code, "message": message}
     if result.attempted == 0:
-        return respond_ok({"sent_to": 0, "message": "Nothing to send right now"})
+        return {"ok": True, "sent_to": 0, "message": "Nothing to send right now"}
     if result.sent == 0:
         logger.error("Manual newsletter send failed for all %d recipients", result.attempted)
-        return respond_err(
-            "send_failed", status=502, message="Couldn’t send the newsletter. Try again."
-        )
+        return _SEND_FAILED
 
     logger.info(
         "Manual newsletter sent to %d of %d recipients by %s (rejected=%d)",
@@ -306,13 +289,113 @@ def api_send_newsletter(
         conn,
         event="newsletter.sent",
         actor=admin,
-        ip=get_client_ip(request),
+        ip=ip,
         detail={"sent_to": result.sent, "rejected": rejected},
     )
-    reply: dict[str, object] = {"sent_to": result.sent}
+    outcome: dict[str, object] = {"ok": True, "sent_to": result.sent}
     if result.sent < result.attempted:
-        reply["failed"] = result.attempted - result.sent
-    return respond_ok(reply)
+        outcome["failed"] = result.attempted - result.sent
+    return outcome
+
+
+def _run_send(
+    db_path: str,
+    secret_key: str,
+    recipients: list[str],
+    rejected: int,
+    admin: str,
+    ip: str,
+    reserved: float,
+) -> None:
+    """Run one send on its own thread and connection, and keep its outcome for the status read."""
+    global _send_result
+    outcome = _SEND_FAILED
+    try:
+        conn = open_thread_connection(db_path)
+        try:
+            outcome = _send_outcome(conn, secret_key, recipients, rejected, admin, ip, reserved)
+        finally:
+            conn.close()
+    except (
+        Exception
+    ):  # rationale: background job runner; the page must hear an answer whatever went wrong.
+        logger.exception("Manual newsletter send failed")
+    finally:
+        with _send_lock:
+            _send_result = outcome
+
+
+@router.post("/api/newsletter/send")
+def api_send_newsletter(
+    request: Request,
+    body: _SendNewsletterBody,
+    admin: str = Depends(get_current_admin),
+) -> JSONResponse:
+    """Start a send in the background and answer at once; the page follows it through
+    GET /api/newsletter/send/status. A press while a send runs joins that send.
+    """
+    global _send_thread, _send_result
+    conn = get_db()
+
+    if not body.recipients:
+        return respond_err("no_recipients", status=400, message="No recipients selected")
+
+    config = request.app.state.config
+
+    recipients, rejected = _resolve_newsletter_recipients(conn, body.recipients)
+
+    if not recipients:
+        logger.warning(
+            "newsletter.send_no_valid_recipients user=%s rejected=%d",
+            _sanitise_log_field(admin),
+            rejected,
+        )
+        return respond_err(
+            "no_valid_recipients", status=400, message="No matching active subscribers"
+        )
+
+    with _send_lock:
+        if _send_thread is not None and _send_thread.is_alive():
+            return respond_ok({"status": "running"}, status=202)
+
+        reserved = _NEWSLETTER_LIMITER.reserve(admin)
+        if reserved is None:
+            logger.warning("newsletter.send_throttled user=%s", _sanitise_log_field(admin))
+            return too_many(_NEWSLETTER_LIMITER, admin, "Too many sends.")
+
+        fault = _setup_fault(conn, config.secret_key)
+        if fault is not None:
+            _NEWSLETTER_LIMITER.release(admin, reserved)
+            return respond_err(fault[0], status=400, message=fault[1])
+
+        _send_result = None
+        _send_thread = threading.Thread(
+            target=_run_send,
+            args=(
+                request.app.state.db_path,
+                config.secret_key,
+                recipients,
+                rejected,
+                admin,
+                get_client_ip(request),
+                reserved,
+            ),
+            name="newsletter-send",
+            daemon=True,
+        )
+        _send_thread.start()
+    return respond_ok({"status": "started"}, status=202)
+
+
+@router.get("/api/newsletter/send/status")
+def api_send_newsletter_status(admin: str = Depends(get_current_admin)) -> JSONResponse:
+    """Whether a send is under way, and once it is over, how it went."""
+    with _send_lock:
+        if _send_thread is not None and _send_thread.is_alive():
+            return JSONResponse({"status": "running"})
+        if _send_result is not None:
+            return JSONResponse({"status": "done", "result": _send_result})
+    return JSONResponse({"status": "idle"})
 
 
 def _render_result(
