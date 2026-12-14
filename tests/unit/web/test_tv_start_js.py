@@ -66,6 +66,15 @@ def test_a_pick_up_after_a_restart_that_never_starts_is_asked_for_again_and_neve
     assert out["buttons"] == ["Stop"]
 
 
+def test_a_stream_that_ends_far_from_the_films_end_is_loaded_anew_not_ended() -> None:
+    out = _run("endsAt", "30")
+    assert "ended" not in out["states"] and out["loads"] >= 2
+
+
+def test_a_stream_that_ends_at_the_films_end_ends_it() -> None:
+    assert "ended" in _run("endsAt", "2878")["states"]
+
+
 def test_back_after_a_stop_nobody_answered_sends_stop_again() -> None:
     out = _run("stopUnanswered")
     assert "Press Stop again" in out["said"]

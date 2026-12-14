@@ -59,7 +59,8 @@
   var WAIT_LONG_MS = 60000;
   var START_SLOW_MS = 15000; // a film still starting after this offers Stop
   var START_GIVE_UP_MS = 120000; // and is given up on after this
-  var QUIET_MS = 30000;      // with no key for this long, the page may load itself anew
+  var QUIET_MS = 30000;
+  var SHORT_END_S = 60;      // the end of a stream this far short of the film's length is not its end      // with no key for this long, the page may load itself anew
 
   var body = document.body;
   var stage = document.getElementById('s');
@@ -1740,7 +1741,10 @@
     tell();
   });
   video.addEventListener('ended', function () {
-    if (loaded && ready) finish();
+    if (!loaded || !ready) return;
+    // A segment that would not play can end the stream early: far from the film's end, that is a break.
+    if (play.duration_s && position() < play.duration_s - SHORT_END_S) broke(false);
+    else finish();
   });
   video.addEventListener('error', function () {
     if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());

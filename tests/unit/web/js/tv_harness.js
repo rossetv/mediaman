@@ -3447,6 +3447,7 @@ const scenarios = {
   },
   async upnext() {
     const t = await playing();
+    t.video.time = 2879;
     t.video.ended = true;
     t.video.fire('ended');
     await t.step(1200);
