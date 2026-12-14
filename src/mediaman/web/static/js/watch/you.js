@@ -76,12 +76,9 @@
 
   /* ── Paths and addresses ── */
 
-  var scrollTo = null;
   function group(p) { return p.split('/')[0]; }
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
-    // Not a view of its own: Profile, scrolled to its Notification settings once it is in place.
-    if (p === 'profile/notifications') { scrollTo = 'notifications'; return 'profile'; }
     return PATHS.indexOf(p) === -1 ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
@@ -347,6 +344,8 @@
   /* ── On show ── */
 
   function viewOf(p) {
+    // Email lives with the Notification settings now; an old address still lands there.
+    if (p === 'profile/email' && !views.querySelector('.you-view[data-view="profile/email"]')) p = 'profile/notifications';
     for (var q = p; q; q = q.split('/').slice(0, -1).join('/')) {
       var v = views.querySelector('.you-view[data-view="' + q + '"]');
       if (v) return v;
@@ -561,9 +560,6 @@
     if (from !== to) resize(w0, dir > 0 ? from : to, dir);
     if (how !== 'start' && was) keepFocus(was, to);
     tell('mm:you-shown', group(p), p);
-    var target = scrollTo && document.getElementById(scrollTo);
-    scrollTo = null;
-    if (target) target.scrollIntoView({ block: 'start' });
     if (p === 'profile') idle(function () { prefetch('history'); prefetch('settings'); });
   }
 
