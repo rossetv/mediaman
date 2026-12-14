@@ -82,6 +82,7 @@ def test_choosing_a_provider_with_no_key_keeps_the_one_saved_until_a_key_is_type
     typed = out["typed"]
     assert typed["provider"] == "anthropic" and typed["dirty"] == 1
     assert (typed["anthropic"]["button"], typed["anthropic"]["off"]) == ("Save key", False)
+    assert typed["anthropic"]["note"].startswith("Save the key to switch to Claude.")
     # An emptied field is no key: OpenAI stays the one sent.
     assert out["emptied"]["provider"] == "openai"
     assert out["back"]["provider"] == "openai" and out["back"]["openai"]["shown"]

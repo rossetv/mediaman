@@ -1,8 +1,9 @@
 """The models each AI provider offers, most capable first, as the settings page shows them
 and the cost estimate prices them.
 
-Everything here is as the providers publish it; a value they do not publish is None.
-Prices are standard-tier US dollars per million tokens, for prompts of ordinary length.
+Everything here is as the providers publish it, but for ``picks_output``, measured on this
+server; a value they do not publish is None. Prices are standard-tier US dollars per million
+tokens, for prompts of ordinary length.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ class Model:
     cache_read: float | None
     # The levels of thinking effort it takes, least first.
     efforts: tuple[str, ...]
+    # The tokens a run of picks writes at medium effort, thinking and all, for the cost estimate.
+    picks_output: int
     # Anthropic re-runs a declined request on another model only for these.
     fallbacks: bool = False
 
@@ -52,6 +55,7 @@ OPENAI: tuple[Model, ...] = (
         output=40.00,
         cache_read=0.40,
         efforts=_LOW_TO_MAX,
+        picks_output=7_000,
     ),
     Model(
         id="gpt-6.2-sol",
@@ -65,6 +69,7 @@ OPENAI: tuple[Model, ...] = (
         output=10.00,
         cache_read=0.10,
         efforts=_LOW_TO_MAX,
+        picks_output=2_350,
     ),
     Model(
         id="gpt-6.1-terra",
@@ -78,6 +83,7 @@ OPENAI: tuple[Model, ...] = (
         output=5.00,
         cache_read=0.05,
         efforts=EFFORT_LEVELS,
+        picks_output=2_000,
     ),
     Model(
         id="gpt-6-luna",
@@ -91,6 +97,7 @@ OPENAI: tuple[Model, ...] = (
         output=0.50,
         cache_read=0.01,
         efforts=EFFORT_LEVELS,
+        picks_output=1_800,
     ),
 )
 
@@ -107,6 +114,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=40.00,
         cache_read=0.20,
         efforts=_LOW_TO_MAX,
+        picks_output=7_000,
         fallbacks=True,
     ),
     Model(
@@ -121,6 +129,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=20.00,
         cache_read=0.20,
         efforts=_LOW_TO_MAX,
+        picks_output=5_800,
         fallbacks=True,
     ),
     Model(
@@ -135,6 +144,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=10.00,
         cache_read=0.10,
         efforts=_LOW_TO_MAX,
+        picks_output=2_350,
         fallbacks=True,
     ),
     Model(
@@ -149,6 +159,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=0.50,
         cache_read=0.01,
         efforts=_LOW_TO_MAX,
+        picks_output=1_800,
     ),
 )
 

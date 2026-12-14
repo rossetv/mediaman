@@ -56,14 +56,10 @@
   };
   /* A month of this server's use, from measured runs: about 10 runs of picks of 800 tokens in, and
      for search about 20 phrase calls and 150 answers of 440 tokens in and 1,300 out, at the job's
-     default effort. A model's picks write as much as it thinks: what each wrote, thinking and all. */
+     default effort. A model's picks write as much as it thinks: its picks_output, thinking and all. */
   var MONTH = {
     picks: { runs: 10, tokensIn: 800, tokensOut: 2350, base: 'medium' },
     search: { runs: 170, tokensIn: 440, tokensOut: 1300, base: 'low' },
-  };
-  var PICKS_OUT = {
-    'gpt-6.3-astra': 7000, 'gpt-6.2-sol': 2350, 'gpt-6.1-terra': 2000, 'gpt-6-luna': 1800,
-    'claude-fable-5-2': 7000, 'claude-opus-5-5': 5800, 'claude-sonnet-5-5': 2350, 'claude-haiku-5-5': 1800,
   };
   var CHECK = '<span class="ai2-radio" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.4 5 8.8 9.6 3.4"/></svg></span>';
 
@@ -112,7 +108,7 @@
   /* An estimate in US dollars of a month of *job* on *m* at *effort*. */
   function monthly(m, job, effort) {
     var j = MONTH[job];
-    var out = (job === 'picks' ? PICKS_OUT[m.id] || j.tokensOut : j.tokensOut) *
+    var out = (job === 'picks' ? m.picks_output || j.tokensOut : j.tokensOut) *
       (EFFORT[effort] || EFFORT[j.base]).mult / EFFORT[j.base].mult;
     return j.runs * (j.tokensIn * m.input + out * m.output) / 1e6;
   }
@@ -211,9 +207,9 @@
     } else if (has && !typed && failed[p]) {
       note = { cls: 'is-err', role: 'alert', parts: [failed[p]] };
     } else if (!has && using && using !== p) {
-      note = { cls: '', parts: [bold('Paste a key to switch to ' + NAMES[p] + '.'), ' ' + NAMES[using] + ' keeps answering until it is saved. Get one at ', link(p), '.'] };
+      note = { cls: '', parts: [bold((typed ? 'Save the key' : 'Paste a key') + ' to switch to ' + NAMES[p] + '.'), ' ' + NAMES[using] + ' keeps answering until it is saved. Get one at ', link(p), '.'] };
     } else if (!has) {
-      note = { cls: '', parts: [bold('Paste a key to turn the AI on.'), ' Get one at ', link(p), '.'] };
+      note = { cls: '', parts: [bold((typed ? 'Save the key' : 'Paste a key') + ' to turn the AI on.'), ' Get one at ', link(p), '.'] };
     } else if (tested[p] && !changed) {
       note = { cls: 'is-quiet is-ok', role: 'status', parts: ['The key works.'] };
     } else if (using !== p && savedProvider() !== p) {

@@ -22,7 +22,7 @@ from starlette.responses import Response
 from mediaman.core.time import now_utc
 from mediaman.services.ai import claude
 from mediaman.services.ai.call import get_provider, key_state, provider_name
-from mediaman.services.ai.models import OPENAI_MODELS, current_model
+from mediaman.services.ai.models import current_model
 from mediaman.services.ai.usage import month_usage
 from mediaman.services.infra import ConfigDecryptError
 from mediaman.services.openai import client as openai_client
@@ -130,8 +130,6 @@ def settings_page(request: Request) -> Response:
             "settings": settings,
             "plex_libraries_selected": plex_libraries_selected,
             "timezones": _timezones(),
-            "openai_key_refused": ai_key_refused["openai"],
-            "openai_models": OPENAI_MODELS,
             # Each provider's key refused, the chosen provider's key "ok", "no_key" or
             # "refused", and the calls and cost of this month by provider.
             "ai_key_refused": ai_key_refused,
