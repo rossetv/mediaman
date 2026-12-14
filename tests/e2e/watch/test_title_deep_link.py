@@ -251,3 +251,38 @@ def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
         assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 1, (before, after)
     finally:
         context.close()
+
+
+# How far the foot of a title's buttons sits below the kind line above its title.
+_BUTTONS_FOOT = """() => document.querySelector('.ttl__actions').getBoundingClientRect().bottom
+  - document.querySelector('.ttl__kind').getBoundingClientRect().top"""
+
+
+@pytest.mark.parametrize("width", [390, 768, 1280, 1920])
+def test_a_deep_linked_film_s_button_placeholders_take_the_room_of_its_buttons(
+    browser: Any, watch_app: WatchApp, width: int
+) -> None:
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("bob"), clock=False
+    )
+    held: list[Any] = []
+    context.route("**/api/watch/title/*", lambda route: held.append(route))
+    page = context.new_page()
+    page.set_viewport_size({"width": width, "height": 900})
+    try:
+        page.goto(f"{watch_app.url}{FILM}")
+        page.wait_for_selector(".ttl__title-skel", timeout=10_000)
+        assert held, "the title was not asked for"
+        page.wait_for_timeout(HELD_MS)
+        before = page.evaluate(_BUTTONS_FOOT)
+
+        real = held[0].fetch()
+        # Most films have a trailer, which the placeholders keep room for.
+        held[0].fulfill(response=real, json={**real.json(), "trailer_key": "aBcDeFgHiJk"})
+        page.wait_for_selector(".ttl__actions .ttl__trailer", timeout=5_000)
+        page.wait_for_timeout(300)
+        after = page.evaluate(_BUTTONS_FOOT)
+
+        assert abs(after - before) <= 1, (before, after)
+    finally:
+        context.close()

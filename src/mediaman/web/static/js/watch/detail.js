@@ -1408,10 +1408,11 @@
       actions.appendChild(skel('skel--pill ttl__play-on'));
     }
     var search = window.MMWatch.search;
-    if (search && search.canLike && search.canLike(cur.ref)) actions.appendChild(skel('skel--pill', '205px')).style.minWidth = '181px'; // as its words are on a phone
-    actions.appendChild(skel('skel--pill', '158px')); // Trailer
-    var isShow = cur.kind === 'show';
-    if (held) actions.appendChild(skel('skel--pill', isShow ? '234px' : '200px')).style.minWidth = isShow ? '217px' : '175px'; // Watched
+    var like = search && search.canLike && search.canLike(cur.ref) && actions.appendChild(skel('skel--pill', '205px'));
+    if (like) like.style.minWidth = '181px'; // as its words are on a phone
+    var trailer = actions.appendChild(skel('skel--pill', '158px'));
+    // Watched: round, beside the first button after Play, as fillActions puts it.
+    if (held) (like || trailer).after(skel('skel--pill mk-title'));
     main.appendChild(actions);
     var under = el('div', 'ttl__under');
     // Its card says how far it was watched, as the page is about to.
