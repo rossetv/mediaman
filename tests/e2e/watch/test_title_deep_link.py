@@ -216,12 +216,19 @@ def test_a_long_unbroken_word_in_a_film_s_overview_stays_within_a_phone_s_width(
         context.close()
 
 
-# How far the title and the lines under it sit below the kind line above the title. The head's
-# own foot moves with what else fills in, so only these distances say whether the title's
-# placeholder kept the room of its line.
-_BELOW_KIND = """() => {
-  const top = (s) => document.querySelector(s).getBoundingClientRect().top;
-  return ['.ttl__title', '.ttl__tagline', '.ttl__meta'].map((s) => top(s) - top('.ttl__kind'));
+# How far the title and the lines under it sit below the kind line above the title, once what
+# moves them has finished: the kind line rises as it fades in. The head's own foot moves with
+# what else fills in, so only these distances say whether the title's placeholder kept the room
+# of its line.
+_BELOW_KIND = """async () => {
+  const parts = ['.ttl__kind', '.ttl__title', '.ttl__tagline', '.ttl__meta'].map((s) => document.querySelector(s));
+  const moving = document.getAnimations().filter((a) => {
+    const t = a.effect && a.effect.target;
+    return t && parts.some((p) => t === p || t.contains(p));
+  });
+  await Promise.all(moving.map((a) => a.finished.catch(() => null)));
+  const top = (n) => n.getBoundingClientRect().top;
+  return parts.slice(1).map((n) => top(n) - top(parts[0]));
 }"""
 
 
@@ -245,10 +252,9 @@ def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
 
         held[0].continue_()
         page.wait_for_function("() => !document.querySelector('.ttl__title-skel')", timeout=5_000)
-        page.wait_for_timeout(300)
         after = page.evaluate(_BELOW_KIND)
 
-        assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 1, (before, after)
+        assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 0.5, (before, after)
     finally:
         context.close()
 
