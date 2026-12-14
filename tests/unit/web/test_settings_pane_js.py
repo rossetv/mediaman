@@ -51,13 +51,16 @@ def test_an_integrations_address_opens_and_focuses_its_card() -> None:
     assert out["on"] == "integrations"
     assert out["open"] is True
     assert out["focused"] is True
-    assert out["revealed"] == ["intg-openai"]
+    # The card is brought up by the section's own body, never by scrolling the pane's views sideways.
+    assert out["revealed"] == []
+    assert out["scrolled"] == ["stx__body"]
 
 
 def test_the_old_link_to_the_openai_card_steps_to_it_and_opens_it() -> None:
     out = _run("openaiLink")
     assert out["prevented"] is True
-    assert out["revealed"] == ["intg-openai"]
+    assert out["revealed"] == []
+    assert out["scrolled"] == ["stx__body"]
     assert out["gone"] == ["settings/integrations/openai"]
     assert (out["on"], out["open"], out["focused"]) == ("integrations", True, True)
 

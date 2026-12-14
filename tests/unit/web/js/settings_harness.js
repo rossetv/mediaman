@@ -367,23 +367,28 @@ async function mailPage(served, scrolls) {
       if (id === 'smtp_port') input.setAttribute('placeholder', '587');
     });
   };
-  row('mailgun', 'mailgun_domain', 'mailgun_from_address');
+  row('mailgun', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address');
   row('ses', 'ses_region', 'ses_from_address');
   row('smtp', 'smtp_host', 'smtp_port');
   row('smtp', 'smtp_security', 'smtp_from_address');
+  const test = h.add('button', { className: 'btn-test', textContent: 'Test' }, bd);
+  test.setAttribute('data-test-service', 'email');
   const bar = h.add('div', { id: 'setg-savebar' });
   const save = h.add('button', { id: 'btn-save' }, bar);
   h.add('button', { id: 'btn-discard' }, bar);
   h.add('span', { id: 'save-status' }, bar);
   const sent = [];
-  const m = { h, card, why, pill, cardUse, overviewUse, scroller, fail: null };
+  const posts = [];
+  const toasts = [];
+  const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, fail: null };
   const never = () => new Promise(() => {});
   h.ctx.MM.api = {
-    get: never, post: never, messageOf: () => 'x',
+    get: never, post: (u) => { posts.push(u); return never(); }, messageOf: () => 'x',
     put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return m.fail ? Promise.reject({ status: 422, data: { detail: m.fail } }) : Promise.resolve({ status: 'saved' }); },
   };
   h.ctx.MM.reauth = { run: (f) => f() };
   h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
+  h.ctx.UIFeedback.toast = (t) => toasts.push(t);
   h.doc.documentElement.style = { setProperty() {} };
   h.ctx.ResizeObserver = function () { this.observe = () => {}; this.disconnect = () => {}; };
   ['core/dom.js', 'settings/rows.js', 'settings/integrations.js', 'settings/savebar.js', 'settings/general.js'].forEach((f) => h.load(f));
@@ -399,6 +404,9 @@ async function mailPage(served, scrolls) {
     choose: (v) => { select.value = v; select.fire('change'); },
     type: (id, v) => { el(id).value = v; el(id).fire('input'); },
     save: async () => { save.fire('click'); await h.flush(); h.drain(); await h.flush(); },
+    discard: async () => { el('btn-discard').fire('click'); await h.flush(); },
+    status: () => el('save-status').textContent,
+    sets: () => h.doc.querySelectorAll('.mail-set'),
   });
 }
 
@@ -3425,12 +3433,21 @@ const scenarios = {
     m.type('ses_region', 'eu-west-1');
     await m.save();
     out.sent = m.sent();
-    // typing in a provider, then back to the saved one: nothing is left to save
+    out.afterSaveBarOn = m.barOn();
+    // what was typed comes back, and counts again, when its provider is shown
     m.choose('smtp');
-    m.type('smtp_host', 'mail.example.com');
+    out.smtpBack = m.value('smtp_host');
+    out.smtpBackBarOn = m.barOn();
     m.choose('ses');
-    out.backBarOn = m.barOn();
-    out.backHost = m.value('smtp_host');
+    out.leftAgainBarOn = m.barOn();
+    // Discard puts back everything saved, what is held for a provider not shown too
+    m.choose('smtp');
+    m.type('smtp_host', 'other.example.com');
+    m.choose('ses');
+    m.type('ses_region', 'us-east-1');
+    await m.discard();
+    m.choose('smtp');
+    out.discardedHost = m.value('smtp_host');
     return out;
   },
 
@@ -3457,6 +3474,11 @@ const scenarios = {
     m.choose('mailgun');
     out.after = box.scrollTop;
     out.held = box.style.paddingBottom;
+    // the list's height has not yet settled when the scroll to the held place is told: that is no leaving it
+    height.mailgun = 400;
+    box.fire('scroll');
+    out.heldWhileSettling = box.style.paddingBottom;
+    height.mailgun = 100;
     box.scrollTop = 300;
     box.fire('scroll');
     out.released = box.style.paddingBottom;
@@ -3465,7 +3487,7 @@ const scenarios = {
 
   // What the card says about its saved provider is not said above another provider's fields.
   async mailSaved() {
-    const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com' });
+    const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com', mailgun_api_key: '****' });
     const look = () => ({
       other: m.card.classList.contains('is-other-provider'),
       cardLogo: m.cardUse.getAttribute('href'),
@@ -3480,6 +3502,42 @@ const scenarios = {
     m.type('ses_region', 'eu-west-1');
     await m.save();
     out.afterSave = look();
+    return out;
+  },
+
+  // A card with nothing set up has no answer to hide: it goes on saying so over another provider's fields.
+  async mailFresh() {
+    const m = await mailPage({});
+    m.choose('smtp');
+    return { other: m.card.classList.contains('is-other-provider') };
+  },
+
+  // The Email test reads the saved provider, so over another one's fields the button says to save first.
+  async mailTestOther() {
+    const m = await mailPage({ mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com' });
+    const look = () => [m.test.textContent, m.test.getAttribute('aria-disabled')];
+    const out = { saved: look() };
+    m.choose('ses');
+    out.ses = look();
+    m.posts.length = 0;
+    m.test.fire('click');
+    out.posted = m.posts.length;
+    out.said = m.toasts;
+    m.choose('smtp');
+    out.back = look();
+    return out;
+  },
+
+  // A provider's rows shut in the middle of coming in do not keep coming in.
+  async mailEntering() {
+    const m = await mailPage({ mail_provider: 'mailgun' });
+    const entering = () => m.sets().filter((s) => s.classList.contains('is-entering')).map((s) => s.getAttribute('data-shown-for'));
+    m.choose('smtp');
+    const first = entering();
+    m.choose('ses');
+    const out = { first, second: entering() };
+    m.choose('smtp');
+    out.third = entering();
     return out;
   },
 
@@ -3501,17 +3559,21 @@ const scenarios = {
     const m = await mailPage({ mail_provider: 'mailgun' });
     m.fail = [{ loc: ['body', 'smtp_host'], msg: 'Value error, SMTP host must be a host name or an IP address' }];
     m.type('mailgun_domain', 'mg.example.com');
+    // with no resize observer the refused row is scrolled to at once
+    delete m.h.ctx.ResizeObserver;
     await m.save();
     return {
+      revealed: m.h.doc.revealed.map((r) => r[0]),
       chosen: m.value('mail_provider'),
       shown: m.shown(),
       invalid: m.el('smtp_host').getAttribute('aria-invalid'),
       focus: m.h.doc.activeElement && m.h.doc.activeElement.id,
+      status: m.status(),
     };
   },
 
-  // Bringing up the refused provider lets go of what was typed for the one left, as choosing it would.
-  async mailRefusedLeavesTyping() {
+  // Bringing up the refused provider keeps what was typed for the one left, as choosing it would.
+  async mailRefusedKeepsTyping() {
     const m = await mailPage({ mail_provider: 'mailgun', mailgun_domain: 'mg.example.com' });
     m.fail = [{ loc: ['body', 'smtp_host'], msg: 'Value error, SMTP host must be a host name or an IP address' }];
     m.type('mailgun_domain', 'typed.example.com');

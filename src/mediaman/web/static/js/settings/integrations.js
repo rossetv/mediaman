@@ -48,10 +48,13 @@
     ses: MAIL_FIELDS.ses,
     smtp: MAIL_FIELDS.smtp.concat(['smtp_port', 'smtp_security', 'smtp_username', 'smtp_password']),
   };
+  var MAIL_NAMES = { mailgun: 'Mailgun', ses: 'Amazon SES', smtp: 'SMTP' };
   var MAIL_KEYS = ['mail_provider'].concat(MAIL_OWN.mailgun, MAIL_OWN.ses, MAIL_OWN.smtp);
 
   /* The provider whose fields the card shows now; null before the page is first drawn. */
   var shownMail = null;
+  /* Whether that is not the provider saved: the Email test then reads the saved one's settings. */
+  var otherMail = false;
   /* Extra room under the list that keeps it from scrolling back, and what it was before. */
   var held = null;
 
@@ -60,7 +63,7 @@
   }
 
   /* Another provider changes what is above and below the select. Scrolled back to where it stood, it stays
-     under the pointer; at the end of the list that needs room, kept until the person scrolls. */
+     under the pointer; at the end of the list that needs room, kept until the person scrolls up from it. */
   function keepSelect(scroller, to) {
     var slack = to - (scroller.scrollHeight - scroller.clientHeight);
     if (slack > 0) {
@@ -68,16 +71,17 @@
       var pad = parseFloat(window.getComputedStyle(scroller).paddingBottom) || 0;
       scroller.style.paddingBottom = (pad + slack) + 'px';
       if (!held || held.scroller !== scroller) {
-        held = { scroller: scroller, base: base };
+        held = { scroller: scroller, base: base, at: to };
+        // The page's own scroll to `at` and the settling of the swap's height are no leaving of it.
         scroller.addEventListener('scroll', function release() {
-          var extra = (parseFloat(scroller.style.paddingBottom) || 0) - (parseFloat(base) || 0);
-          if (scroller.scrollTop > scroller.scrollHeight - scroller.clientHeight - extra) return;
+          if (scroller.scrollTop >= held.at - 1) return;
           scroller.removeEventListener('scroll', release);
           scroller.style.paddingBottom = base;
           held = null;
         }, { passive: true });
       }
     }
+    if (held && held.scroller === scroller) held.at = to;
     scroller.scrollTop = to;
   }
 
@@ -101,10 +105,10 @@
   }
 
   /* What the Email check needs: Mailgun's is checked without its from address, as it always was. */
-  function mailCheckFields(valueOf) {
-    var provider = mailProvider(valueOf);
+  function mailCheckOf(provider) {
     return provider === 'mailgun' ? ['mailgun_domain', 'mailgun_api_key'] : MAIL_FIELDS[provider];
   }
+  function mailCheckFields(valueOf) { return mailCheckOf(mailProvider(valueOf)); }
 
   /* `fields` are what a service must have to be checked (or a function of the settings that
      returns them), `also` what else its check reads. An `optional` one left unset is out of the
@@ -513,10 +517,13 @@
       document.querySelectorAll('[data-test-service]').forEach(function (btn) {
         if (btn.disabled) return;
         var edited = MM.settings.integrations.hasEdits(btn);
-        var label = edited ? 'Test saved' : 'Test';
+        // The check reads the saved provider, not the one shown: it is not offered for the shown one before it is saved.
+        var unsaved = btn.getAttribute('data-test-service') === 'email' && otherMail;
+        var label = unsaved ? 'Save to test ' + MAIL_NAMES[shownMail] : edited ? 'Test saved' : 'Test';
+        if (unsaved) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
         // Leaving a field for this button repaints it mid-press, and Safari drops the click if the text is replaced.
         if (btn.textContent !== label) btn.textContent = label;
-        btn.setAttribute('aria-label', edited ? 'Test saved ' + serviceName(btn) + ' settings' : 'Test ' + serviceName(btn));
+        btn.setAttribute('aria-label', unsaved ? label : edited ? 'Test saved ' + serviceName(btn) + ' settings' : 'Test ' + serviceName(btn));
         if (btn.closest('.intg-acts')) drawSave(btn, edited);
       });
     },
@@ -556,6 +563,8 @@
       var kept = sb && sb.savedValue ? sb.savedValue('mail_provider') : undefined;
       var saved = MAIL_FIELDS.hasOwnProperty(kept) ? kept : kept === undefined ? provider : 'mailgun';
       var card = select.closest('.intg-card');
+      // Nothing saved to send with has no answer to hide: the pill goes on saying "Not set up".
+      var setUp = !sb || !sb.savedValue || mailCheckOf(saved).every(function (id) { return sb.savedValue(id); });
       var swap = document.querySelector('.mail-swap');
       var moves = !!swap && shownMail !== null && shownMail !== provider;
       var scroller = moves && card ? card.closest('.stx__body') : null;
@@ -567,11 +576,14 @@
       document.querySelectorAll('.mail-set').forEach(function (set) {
         var on = set.getAttribute('data-shown-for') === provider;
         set.hidden = !on;
+        // A set shut mid-entrance never finishes it.
+        set.classList.remove('is-entering');
         if (on && moves && MM.settings.rows) MM.settings.rows.enter(set);
       });
       var port = document.getElementById('smtp_port');
       if (port) port.setAttribute('placeholder', fieldValue('smtp_security') === 'tls' ? '465' : '587');
-      if (card) card.classList.toggle('is-other-provider', provider !== saved);
+      otherMail = provider !== saved;
+      if (card) card.classList.toggle('is-other-provider', otherMail && setUp);
       if (moves) easeMailSwap(swap, was, scroller, select, from);
       shownMail = provider;
       document.querySelectorAll('[data-mark-of="email"]').forEach(function (tile) {
@@ -604,20 +616,16 @@
       });
     },
 
-    /* The person chose another provider: what was typed for the one left is let go, so it is neither
-       saved nor refused out of sight. */
+    /* The person chose another provider: what was typed for the one left stays in its fields, out of
+       what is saved, until that provider is shown again. */
     changeMailProvider: function () {
-      var provider = mailProvider(fieldValue);
       var sb = MM.settings.savebar;
-      var left = [];
-      Object.keys(MAIL_OWN).forEach(function (other) { if (other !== provider) left = left.concat(MAIL_OWN[other]); });
-      if (sb && sb.putBack) sb.putBack(left);
       MM.settings.integrations.showMailProvider();
       if (sb) sb.markDirty();
     },
 
     /* A field a save was refused for sits in a provider not shown: that provider is chosen, as if by
-       the person, so what was typed for the one left is let go. */
+       the person. */
     showField: function (field) {
       var set = field && field.closest && field.closest('.mail-set');
       var select = document.getElementById('mail_provider');
@@ -680,6 +688,7 @@
 
       document.querySelectorAll('[data-test-service]').forEach(function (btn) {
         btn.addEventListener('click', function () {
+          if (btn.getAttribute('aria-disabled') === 'true') { window.UIFeedback.toast(btn.textContent + '.'); return; }
           testService(btn.getAttribute('data-test-service'), btn);
         });
       });

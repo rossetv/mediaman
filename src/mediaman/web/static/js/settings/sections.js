@@ -61,7 +61,15 @@
     var fold = card && card.querySelector('.intg-fold');
     if (!fold) return;
     if (card.classList.contains('is-collapsed')) fold.click();
-    card.scrollIntoView({ block: 'start', behavior: still() ? 'auto' : 'smooth' });
+    // Only the section's own body is scrolled: scrolling the card into view would move the pane's views
+    // sideways while a section is still being pushed in.
+    var body = card.closest('.stx__body');
+    if (body) {
+      body.scrollTo({
+        top: body.scrollTop + card.getBoundingClientRect().top - body.getBoundingClientRect().top,
+        behavior: still() ? 'auto' : 'smooth'
+      });
+    }
     fold.focus({ preventScroll: true });
   }
 

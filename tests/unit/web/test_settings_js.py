@@ -1299,17 +1299,40 @@ def test_a_size_reads_as_the_server_says_it() -> None:
     assert _run("bytes", json.dumps(sizes)) == [format_bytes(n) for n in sizes]
 
 
-def test_choosing_another_mail_provider_drops_what_was_typed_for_the_one_left() -> None:
+def test_another_mail_provider_keeps_what_was_typed_for_the_one_left_out_of_the_save() -> None:
     out = _run("mailSwitch")
     assert out["start"] == ["mailgun"]
     assert out["smtpShown"] == ["smtp"]
     assert out["dirtyWhileSmtp"] is True
-    # what was typed for SMTP is gone, so it is not sent and cannot refuse a save of Amazon SES
-    assert out["hostLeft"] == "" and out["portLeft"] == ""
+    # what was typed for SMTP stays in its fields, but is not sent and cannot refuse a save of Amazon SES
+    assert out["hostLeft"] == "not a host!" and out["portLeft"] == "99999"
     assert sorted(out["sent"]) == ["mail_provider", "ses_region"]
-    # typing for a provider and going back to the saved one leaves nothing unsaved
-    assert out["backBarOn"] is False
-    assert out["backHost"] == ""
+    # held typing leaves nothing unsaved while its provider is not shown
+    assert out["afterSaveBarOn"] is False
+    # shown again, it is there and counts
+    assert out["smtpBack"] == "not a host!"
+    assert out["smtpBackBarOn"] is True
+    assert out["leftAgainBarOn"] is False
+    # Discard puts back what was saved, in the provider not shown as well
+    assert out["discardedHost"] == ""
+
+
+def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_fields() -> None:
+    assert _run("mailFresh") == {"other": False}
+
+
+def test_over_another_providers_fields_the_email_test_says_to_save_first() -> None:
+    out = _run("mailTestOther")
+    assert out["saved"] == ["Test", None]
+    assert out["ses"] == ["Save to test Amazon SES", "true"]
+    assert out["posted"] == 0
+    assert out["said"] == ["Save to test Amazon SES."]
+    assert out["back"] == ["Test", None]
+
+
+def test_a_mail_provider_shut_while_coming_in_does_not_keep_coming_in() -> None:
+    out = _run("mailEntering")
+    assert out == {"first": ["smtp"], "second": ["ses"], "third": ["smtp"]}
 
 
 def test_the_card_and_overview_say_which_provider_the_status_is_of() -> None:
@@ -1336,12 +1359,16 @@ def test_a_refused_field_of_a_hidden_mail_provider_brings_that_provider_up() -> 
     assert out["shown"] == ["smtp"]
     assert out["invalid"] == "true"
     assert out["focus"] == "smtp_host"
+    # the row holds the reason under the field, so it is the row that is brought out from under the bar
+    assert out["revealed"] == ["fld-row"]
+    # the bar says why, as it does for a refusal over a field in view
+    assert out["status"].endswith("host must be a host name or an IP address.")
 
 
-def test_bringing_up_a_refused_mail_provider_lets_go_of_what_was_typed_for_the_one_left() -> None:
-    out = _run("mailRefusedLeavesTyping")
+def test_bringing_up_a_refused_mail_provider_keeps_what_was_typed_for_the_one_left() -> None:
+    out = _run("mailRefusedKeepsTyping")
     assert out["chosen"] == "smtp"
-    assert out["domain"] == "mg.example.com"
+    assert out["domain"] == "typed.example.com"
     assert out["invalid"] == "true"
 
 
@@ -1358,5 +1385,6 @@ def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_
     # the list stays at the place the person was at, which it could not reach without room
     assert out["after"] == out["end"] == 700
     assert out["held"] == "100px"
+    assert out["heldWhileSettling"] == "100px"
     # once they scroll, the room goes
     assert out["released"] == ""
