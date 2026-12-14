@@ -384,6 +384,35 @@ def test_each_refused_field_is_marked_with_its_reason_until_it_is_edited() -> No
     assert out["afterNextSave"] == unmarked
 
 
+def test_a_refused_address_is_left_out_and_the_other_edits_are_saved() -> None:
+    out = _run("urlRefusedOthersSaved")
+    reason = "Plex URL can’t be used: its server can’t be found, or mediaman may not connect to it."
+    mixed = out["mixed"]
+    assert mixed["sent"] == [
+        {"plex_url": "http://plex.bad", "site_name": "new"},
+        {"site_name": "new"},
+    ]
+    assert mixed["after"] == {
+        # what was typed stays in the field, marked with the server's reason
+        "plex": "http://plex.bad",
+        "invalid": "true",
+        "reason": reason,
+        "saved": {"plex_url": "http://plex.old", "site_name": "new"},
+        "status": "Saved, except Plex URL.",
+        "button": "Save Settings",
+        "danger": False,
+        "dirty": True,
+    }
+    assert out["mended"] is None
+    assert out["next"]["sent"] == [{"plex_url": "http://plex.good"}]
+    assert out["next"]["after"]["saved"] == {"plex_url": "http://plex.good", "site_name": "new"}
+    alone = out["alone"]
+    assert alone["sent"] == [{"plex_url": "http://plex.bad"}]
+    assert alone["after"]["invalid"] == "true"
+    assert alone["after"]["status"] == reason
+    assert alone["after"]["saved"]["plex_url"] == "http://plex.good"
+
+
 def test_a_number_outside_its_range_is_refused_before_it_is_sent() -> None:
     out = _run("rangeChecked")
     assert out["sentHigh"] == 0

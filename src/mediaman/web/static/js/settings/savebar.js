@@ -498,6 +498,19 @@
 
   var NO_ADMIN = 'You no longer have admin access. Reload the page.';
 
+  var URL_REFUSALS = ['ssrf_blocked', 'invalid_url', 'url_too_long'];
+
+  // The keys of `payload` a refusal of addresses names, or none when it is no such refusal or
+  // nothing else would be left to save.
+  function refusedAddresses(err, payload) {
+    var data = err && err.status === 400 && err.data;
+    if (!data || URL_REFUSALS.indexOf(data.error) === -1 || !Array.isArray(data.detail)) return [];
+    var keys = data.detail.map(function (d) { return Array.isArray(d.loc) ? d.loc[d.loc.length - 1] : null; })
+      .filter(function (key) { return typeof key === 'string' && key in payload; });
+    var rest = Object.keys(payload).filter(function (key) { return keys.indexOf(key) === -1 && key !== 'plex_libraries_base'; });
+    return rest.length ? keys : [];
+  }
+
   // Turn FastAPI 422 bodies into a one-line human summary.
   function summariseSaveError(data, statusCode) {
     // A 403 left over once the password re-check has had its turn: this account is no admin now.
@@ -878,33 +891,58 @@
       clearedSecrets(sent).forEach(function (key) { payload[key] = CLEAR_SECRET; });
       if ('plex_libraries' in payload) payload.plex_libraries_base = saved.disk.libs;
 
+      // The server stores all or nothing, so addresses it refuses are left out and the rest sent again.
+      var refusal = null;
+      var refusedKeys = [];
+      // What a save can have stored: the sent values, but the refused addresses as they were saved before.
+      function storable() {
+        var values = Object.assign({}, sent.values);
+        refusedKeys.forEach(function (key) { values[key] = saved.values[key]; });
+        return { values: values, disk: sent.disk };
+      }
       (done ? Promise.resolve({ status: 'saved' }) : MM.reauth.run(function () {
-        return putSettings(payload);
+        return putSettings(payload).catch(function (err) {
+          var keys = refusedAddresses(err, payload);
+          if (!keys.length) throw err;
+          refusal = err.data;
+          refusedKeys = refusedKeys.concat(keys);
+          payload = Object.assign({}, payload);
+          keys.forEach(function (key) { delete payload[key]; });
+          return putSettings(payload);
+        });
       }, { title: 'Confirm it’s you' }))
         .then(function (data) {
           saving = false;
           var ignored = (data.ignored || []).filter(function (k) { return k !== 'status'; });
 
           unsure = {};
+          var stored = storable();
           // A save may store more than this page sent, such as another page's choices.
           var merged = sent.disk && 'plex_libraries' in data;
-          saved = { values: sent.values, disk: merged ? MM.settings.diskThresholds.fromServer(data) : sent.disk };
-          show(saved, sent);
+          saved = { values: stored.values, disk: merged ? MM.settings.diskThresholds.fromServer(data) : sent.disk };
+          show(saved, stored);
           recheck(Object.keys(payload));
           if (('plex_url' in payload || 'plex_token' in payload) && MM.settings.diskThresholds) MM.settings.diskThresholds.loadLibraries();
           if (MM.settings.newsletter && MM.settings.newsletter.settingsSaved) MM.settings.newsletter.settingsSaved();
           refreshOverviewHero();
-          var edited = changedKeys(saved, snapshot()).length > 0;
-          var partial = edited || kept.length > 0;
+          var page = snapshot();
+          var edited = changedKeys(saved, page).some(function (key) {
+            return refusedKeys.indexOf(key) === -1 || page.values[key] !== sent.values[key];
+          });
+          var partial = edited || kept.length > 0 || refusedKeys.length > 0;
+          var except = refusedKeys.map(fieldLabel).concat(edited ? ['what you changed since'] : []);
+          // Brought up first: showing it is an edit, which would take the reason off the bar again.
+          if (refusal) showHidden(refusal.detail);
           saveBtn.textContent = partial ? SAVE_LABEL : 'Saved ✓';
           savebar.classList.add(partial ? 'is-partial' : 'is-saved');
           if (statusEl) {
             statusEl.textContent = partial
-              ? (edited ? 'Saved, except what you changed since.' : 'Saved.') + (kept.length ? ' ' + leftAsStored(kept) : '')
+              ? (except.length ? 'Saved, except ' + inWords(except) + '.' : 'Saved.') + (kept.length ? ' ' + leftAsStored(kept) : '')
               : ignored.length ? 'Saved · ignored unknown: ' + ignored.join(', ') : 'Settings saved';
           }
           leftOut = kept;
-          if (edited) { reenable(hadFocus); return; }
+          if (refusal) showRefused(refusal);
+          if (edited || refusedKeys.length) { reenable(hadFocus); return; }
           if (msgEl) msgEl.textContent = 'No unsaved changes';
           giveFocusBack(fromKeyboard);
           // What was left out takes as long to read as a toast that names it.
@@ -931,7 +969,7 @@
           // With no answer, or the server's own failure, the settings may be stored all the same.
           if (!err || !err.status || err.status >= 500) {
             unchecked = unchecked.concat(Object.keys(payload));
-            rememberUnsure(sent);
+            rememberUnsure(storable());
           }
           if (err && err.status) {
             // Reconstruct a minimal data envelope so summariseSaveError can

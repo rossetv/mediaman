@@ -3654,6 +3654,68 @@ const scenarios = {
     return out;
   },
 
+  // An address the server refuses holds back only itself: the rest is sent again without it and saved.
+  async urlRefusedOthersSaved() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    const save = h.add('button', { id: 'btn-save', className: 'btn btn--primary' }, bar);
+    h.add('button', { id: 'btn-discard' }, bar);
+    const status = h.add('span', { id: 'save-status' }, bar);
+    const plexRow = h.add('div', { className: 'setg-row' }, page);
+    const plex = h.add('input', { id: 'plex_url', value: 'http://plex.old', type: 'text' }, plexRow);
+    plex.setAttribute('aria-label', 'Plex URL');
+    const nameRow = h.add('div', { className: 'setg-row' }, page);
+    const name = h.add('input', { id: 'site_name', value: 'old', type: 'text' }, nameRow);
+    const REASON = 'Plex URL can’t be used: its server can’t be found, or mediaman may not connect to it.';
+    const sent = [];
+    h.ctx.MM.api = {
+      put: (u, b) => {
+        sent.push(Object.assign({}, b));
+        if (b.plex_url === 'http://plex.bad') {
+          return Promise.reject({ status: 400, data: { ok: false, error: 'ssrf_blocked', message: REASON,
+            detail: [{ loc: ['body', 'plex_url'], msg: REASON, text: REASON }] } });
+        }
+        return Promise.resolve({ status: 'saved' });
+      },
+      messageOf: () => 'x',
+    };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.load('settings/savebar.js');
+    const sb = h.ctx.MM.settings.savebar;
+    sb.init({ getPayload: () => ({ plex_url: plex.value, site_name: name.value }) });
+    const look = () => {
+      const reason = h.doc.getElementById('plex_url-refused');
+      return {
+        plex: plex.value,
+        invalid: plex.getAttribute('aria-invalid'),
+        reason: reason ? reason.textContent : null,
+        saved: { plex_url: sb.savedValue('plex_url'), site_name: sb.savedValue('site_name') },
+        status: status.textContent,
+        button: save.textContent,
+        danger: save.classList.contains('btn--danger'),
+        dirty: sb.isDirty(),
+      };
+    };
+    plex.value = 'http://plex.bad'; plex.fire('input');
+    name.value = 'new'; name.fire('input');
+    save.fire('click');
+    await h.flush();
+    const mixed = { sent: sent.splice(0), after: look() };
+    // the refused field mended on its own is all that is sent next
+    plex.value = 'http://plex.good'; plex.fire('input');
+    const mended = look().invalid;
+    save.fire('click');
+    await h.flush();
+    const next = { sent: sent.splice(0), after: look() };
+    // with nothing else to save, a refusal is shown as it always was, with one request
+    plex.value = 'http://plex.bad'; plex.fire('input');
+    save.fire('click');
+    await h.flush();
+    const alone = { sent: sent.splice(0), after: look() };
+    return { mixed, mended, next, alone };
+  },
+
 };
 
 scenarios[process.argv[2]]().then((out) => console.log(JSON.stringify(out)));
