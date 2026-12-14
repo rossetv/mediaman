@@ -31,6 +31,7 @@ class FakeDisk:
         self.files: dict[str, int] = {}
         self.rises = True
         self.readable = True
+        self.trusted = True
 
     def free(self, folder: str) -> int | None:
         if not self.readable:
@@ -42,7 +43,9 @@ class FakeDisk:
         )
 
     def library(self) -> LibraryDisk:
-        return LibraryDisk(str(self.root), ("1",), (str(self.root),), 1000 * GB, self.base, True)
+        return LibraryDisk(
+            str(self.root), ("1",), (str(self.root),), 1000 * GB, self.base, self.trusted
+        )
 
 
 @pytest.fixture
@@ -373,11 +376,11 @@ def _with_radarr(monkeypatch, radarr: _Radarr) -> _Radarr:
     return radarr
 
 
-def _asked_radarr_with_real_marks(conn, path: str, key: str = "film") -> None:
+def _asked_radarr_with_real_marks(conn, path: str, key: str = "film", asked_at=NOW) -> None:
     """Line up the film's eviction as Radarr accepted it: asked to delete, the files not yet gone."""
     from mediaman.scanner.repository.scheduled_actions import schedule_eviction
 
-    action_id = schedule_eviction(conn, key, "keep_free:x", NOW.isoformat())
+    action_id = schedule_eviction(conn, key, "keep_free:x", asked_at.isoformat())
     stat, folder = os.stat(path), os.stat(os.path.dirname(path))
     mark = [stat.st_ino, 0, folder.st_ino, stat.st_size]
     record = {"paths": [], "bytes": 0, "sizes": {}, "left": None, "arr": {path: mark}}
@@ -418,6 +421,26 @@ def test_a_left_over_eviction_radarr_took_is_kept_and_booked_once_its_files_go(
 
 def _evicted_bytes(conn) -> int:
     return conn.execute("SELECT COALESCE(SUM(evicted_bytes), 0) FROM eviction_days").fetchone()[0]
+
+
+def test_what_radarr_took_from_a_disk_not_trusted_is_counted_once_the_disk_is(
+    conn, disk, monkeypatch
+):
+    _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film)
+    _pass(conn)
+    os.unlink(film)
+
+    disk.trusted = False
+    _pass(conn)
+    assert _evicted_bytes(conn) == 0
+
+    disk.trusted = True
+    _pass(conn)
+    day = conn.execute("SELECT disk_key, evicted_bytes FROM eviction_days").fetchall()
+    assert [tuple(row) for row in day] == [(str(disk.root), 10 * GB)]
 
 
 def test_left_over_evictions_whose_files_went_together_count_every_byte_towards_the_day(
@@ -483,6 +506,23 @@ def test_a_left_over_eviction_settled_by_a_later_eviction_counts_in_the_same_pas
     _pass(conn)
     assert sorted(a[0] for a in _audits(conn, "evicted")) == ["film", "next"]
     assert _evicted_bytes(conn) == 20 * GB
+
+
+def test_a_left_over_eviction_radarr_took_long_ago_but_left_on_disk_is_let_go(
+    conn, disk, monkeypatch
+):
+    radarr = _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film, asked_at=NOW - timedelta(days=4))
+
+    _pass(conn)
+
+    assert os.path.exists(film)
+    assert radarr.deleted == []
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+    assert _audits(conn, "evicted") == []
+    assert [a[0] for a in _audits(conn, "delete_incomplete")] == ["film"]
 
 
 def test_a_left_over_eviction_radarr_still_holds_is_dropped_with_its_mark(conn, disk, monkeypatch):

@@ -23,10 +23,10 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cached_property
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from mediaman.core.audit import log_audit
-from mediaman.core.time import now_iso, now_utc
+from mediaman.core.time import now_iso, now_utc, parse_iso_utc
 from mediaman.scanner.arr_dates import ArrDateCache
 from mediaman.scanner.deletions import DeletionExecutor, DeletionResult
 from mediaman.scanner.repository.scheduled_actions import (
@@ -99,6 +99,8 @@ _DAYS_KEPT = timedelta(days=30)
 #: What the weekly mail and the panel read of a trial run.
 _TRIAL_WINDOW = timedelta(days=7)
 _LIBRARY_TYPES = frozenset({"movie", "show"})
+#: How long a delete Radarr/Sonarr accepted is waited on to take the files it left on disk.
+_ARR_DELETE_WAIT = timedelta(hours=72)
 #: The disks that did not answer in the last pass: a drive waking from sleep can miss one deadline.
 _unanswered: set[str] = set()
 
@@ -455,12 +457,20 @@ class _Pass:
 
     def count_arr_freed(self) -> None:
         """Count to the day it was seen gone what Radarr/Sonarr took of an eviction; the
-        deletion pass that saw it, or startup recovery, credits it to the row alone."""
+        deletion pass that saw it, or startup recovery, credits it to the row alone.
+
+        What no trusted disk holds stays noted for a later pass to count, rather than being
+        lost or charged to a folder that is not a disk."""
         conn = self.conn
-        for path, seen, size in take_arr_freed(conn):
-            disk = disk_of_path(path, list(self.disks))
-            if disk is not None and size:
-                _count_evicted(conn, disk.disk_key, size, datetime.fromisoformat(seen))
+        disks = list(self.disks)
+
+        def place(path: str) -> str | None:
+            disk = disk_of_path(path, disks)
+            return disk.disk_key if disk is not None and disk.trusted else None
+
+        for disk_key, seen, size in take_arr_freed(conn, place):
+            if size:
+                _count_evicted(conn, disk_key, size, datetime.fromisoformat(seen))
         conn.commit()
 
     def all_held(self, disk: LibraryDisk) -> bool:
@@ -482,8 +492,10 @@ class _Pass:
         of the disk, the line and what plays now. So is one whose files are all still on disk
         though Radarr/Sonarr was asked to delete them, when its title plays now or its disk no
         longer needs the room, and the service still holds them. One the service may have
-        taken is kept and not carried out again, for the files' going to be booked. One that removed part of
-        its title waits, kept, while its title plays, and is finished by a later pass.
+        taken is kept and not carried out again, for the files' going to be booked, until it has
+        waited long enough with the files still there and the service holding none of them: it is
+        dropped then, its files left as they are, and the title goes back to the line. One that
+        removed part of its title waits, kept, while its title plays, and is finished by a later pass.
         """
         conn = self.conn
         for action_id in fetch_eviction_ids(conn):
@@ -491,7 +503,7 @@ class _Pass:
         conn.commit()
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
-                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
+                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key, sa.execute_at "
                 "FROM scheduled_actions sa "
                 "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
@@ -503,7 +515,11 @@ class _Pass:
             deletion = fetch_deletion(conn, action_id)
             plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
-                if self._arr_may_have_taken(deletion):
+                answer = self._arr_answer(deletion)
+                if answer == "gone" and self._waited_out(row[3]):
+                    self._let_go(deletion)
+                    continue
+                if answer != "holds":
                     continue
                 if plays or not self._needs_room(disk, report):
                     drop_eviction(conn, action_id)
@@ -519,19 +535,20 @@ class _Pass:
                 _count_evicted(conn, disk.disk_key, freed, self.now)
                 conn.commit()
 
-    def _arr_may_have_taken(self, row: DeletionRow) -> bool:
-        """Whether a delete Radarr/Sonarr was asked for of *row* may have been taken: the
-        service no longer holds the title's files, or cannot be asked.
+    def _arr_answer(self, row: DeletionRow) -> Literal["holds", "gone", "unsure"]:
+        """Whether a delete Radarr/Sonarr was asked for of *row* may have been taken: "holds"
+        when it was not asked or still holds the title's files, "gone" when it holds none of
+        them, and "unsure" when it cannot be asked.
 
         A delete it accepted takes the files whatever mediaman does after.
         """
         if not row.arr_removal:
-            return False
+            return "holds"
         movie = row.media_type == "movie"
         service = "Radarr" if movie else "Sonarr"
         client = self.clients[service]
         if client is None:
-            return service in self.unusable_arrs
+            return "unsure" if service in self.unusable_arrs else "holds"
         # No write may be held through the request below.
         self.conn.commit()
         try:
@@ -552,7 +569,7 @@ class _Pass:
                 )
             )
         except ArrRefused:
-            return False
+            return "holds"
         # rationale: a service that cannot answer may have taken the delete; ask again next pass
         except Exception:
             logger.warning(
@@ -561,8 +578,32 @@ class _Pass:
                 row.title,
                 exc_info=True,
             )
-            return True
-        return plan is None
+            return "unsure"
+        return "gone" if plan is None else "holds"
+
+    def _waited_out(self, asked_at: str | None) -> bool:
+        """Whether a delete asked at *asked_at* has had its time to take the files."""
+        asked = parse_iso_utc(asked_at)
+        return asked is not None and self.now - asked >= _ARR_DELETE_WAIT
+
+    def _let_go(self, row: DeletionRow) -> None:
+        """Drop the eviction of a title whose files a delete Radarr/Sonarr accepted long ago
+        left on disk, so the title goes back to the line; its files are left as they are."""
+        service = "Radarr" if row.media_type == "movie" else "Sonarr"
+        if drop_eviction(self.conn, row.id):
+            log_audit(
+                self.conn,
+                row.media_item_id,
+                "delete_incomplete",
+                f"Not deleted: {row.title} — {service} took the delete but left its files on "
+                "disk; mediaman stopped waiting for it",
+            )
+            logger.warning(
+                "eviction: %s left the files of %r after taking their delete; letting it go",
+                service,
+                row.title,
+            )
+        self.conn.commit()
 
     def _needs_room(self, disk: LibraryDisk | None, report: IncomingReport) -> bool:
         """Whether *disk* can be told to have less free than it needs, were every download

@@ -882,16 +882,18 @@ def drop_unstarted_eviction(conn: sqlite3.Connection, action_id: int) -> None:
     )
 
 
-def drop_eviction(conn: sqlite3.Connection, action_id: int) -> None:
-    """Drop the eviction row while no removal of it runs, whatever its record holds.
+def drop_eviction(conn: sqlite3.Connection, action_id: int) -> bool:
+    """Drop the eviction row while no removal of it runs, whatever its record holds; whether
+    it was dropped.
 
     Does not commit.
     """
-    conn.execute(
+    cursor = conn.execute(
         "DELETE FROM scheduled_actions WHERE id = ? AND action = ? "
         "AND (delete_status IS NULL OR delete_status = 'pending')",
         (action_id, DELETION_ACTION),
     )
+    return cursor.rowcount == 1
 
 
 def fetch_eviction_ids(conn: sqlite3.Connection) -> list[int]:
@@ -935,20 +937,39 @@ def note_arr_freed(conn: sqlite3.Connection, action_id: int, freed: Mapping[str,
     )
 
 
-def take_arr_freed(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
-    """Return each noted file Radarr/Sonarr took of an eviction, as (path, seen gone at, bytes),
-    and forget them. Does not commit."""
+def take_arr_freed(
+    conn: sqlite3.Connection, place: Callable[[str], str | None]
+) -> list[tuple[str, str, int]]:
+    """Return each noted file Radarr/Sonarr took of an eviction that *place* gives a disk key,
+    as (disk key, seen gone at, bytes), and forget those; the files it cannot place stay noted.
+
+    The notes are read and forgotten under the write lock, held until the caller commits, so a
+    note written meanwhile is neither lost nor taken twice. Does not commit.
+    """
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     rows = conn.execute(
         "SELECT key, value FROM eviction_meta WHERE key LIKE ?", (f"{_ARR_FREED_KEY}%",)
     ).fetchall()
-    conn.execute("DELETE FROM eviction_meta WHERE key LIKE ?", (f"{_ARR_FREED_KEY}%",))
     taken: list[tuple[str, str, int]] = []
     for row in rows:
+        left: dict[str, Any] = {}
         try:
-            noted = json.loads(row["value"])
-            taken.extend((str(path), str(seen), int(size)) for path, (seen, size) in noted.items())
+            for path, (seen, size) in json.loads(row["value"]).items():
+                disk_key = place(str(path))
+                if disk_key is None:
+                    left[path] = [seen, size]
+                else:
+                    taken.append((disk_key, str(seen), int(size)))
         except (ValueError, TypeError, AttributeError):
             logger.warning("eviction: a malformed note of freed bytes is dropped: %s", row["key"])
+            left = {}
+        if left:
+            conn.execute(
+                "UPDATE eviction_meta SET value = ? WHERE key = ?", (json.dumps(left), row["key"])
+            )
+        else:
+            conn.execute("DELETE FROM eviction_meta WHERE key = ?", (row["key"],))
     return taken
 
 
