@@ -52,11 +52,13 @@ def _log_banner(code: str) -> None:
     _last_logged = time.monotonic()
     rule = "=" * 72
     logger.warning(
-        "\n%s\nmediaman is ready to set up. Open http://<this machine's address>:%s and type "
-        "this setup code: %s\nIt works for 30 minutes; restart mediaman for a new one.\n%s",
+        "\n%s\nmediaman is ready to set up. Open http://<this machine's address>:<the port you "
+        "published> and type this setup code: %s\n"
+        "(mediaman itself listens on port %s.) It works for 30 minutes; restart mediaman for a new "
+        "one.\n%s",
         rule,
-        _port,
         formatted(code),
+        _port,
         rule,
     )
 

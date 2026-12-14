@@ -20,7 +20,8 @@ def test_the_code_is_printed_as_a_warning_with_its_dash(caplog):
     with caplog.at_level(logging.WARNING, logger="mediaman.services.setup.code"):
         made = code.issue(8282)
     assert f"{made[:4]}-{made[4:]}" in caplog.text
-    assert ":8282" in caplog.text
+    assert "the port you published" in caplog.text
+    assert ":8282" not in caplog.text
 
 
 @pytest.mark.parametrize("dress", [str.lower, lambda c: f" {c[:4]} - {c[4:]} "])
