@@ -12,6 +12,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   --ttl-bar: 56px;  /* holds Close, over a trailer on a phone */
   --ttl-shade: rgb(0 0 0 / .5); /* under the heading, at its darkest */
   --ttl-foot: 16px;  /* where the hero's picture and its shades fade into the glass below */
+  --ttl-glass-foot: linear-gradient(0deg, var(--g-opaque), transparent var(--ttl-foot));
   --ttl-gap: 16px;  /* between a playing trailer and the buttons under it, on a phone */
   position: fixed;
   inset: 0;
@@ -109,7 +110,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: var(--g-solid); /* on the sheet's glass: no second layer of it */
+  background: var(--g-opaque); /* on the sheet's glass: no second layer of it, and nothing under it shows */
   opacity: 0;
   transition: opacity var(--dur) var(--ease-out);
 }
@@ -216,11 +217,11 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   background: var(--g-hero-scrim);
   transition: opacity var(--dur) var(--ease-out);
 }
-/* The picture and its scrim fade out at the hero's foot, so the glass below carries up into it
-   instead of meeting a dark edge. The blurred fill is scaled 1.2 from its middle: its foot lies
-   past the hero's by a twelfth of its height. */
+/* The picture fades out at the hero's foot, so the glass below carries up into it instead of
+   meeting a dark edge; its shades are covered by the glass there (.ttl__head::before), as a shade
+   that thinned with the picture would leave a light band. The blurred fill is scaled 1.2 from its
+   middle: its foot lies past the hero's by a twelfth of its height. */
 .ttl__hero::before,
-.ttl__hero::after,
 .ttl__hero > :is(.ttl__hero-skel, .ttl__art) {
   -webkit-mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot));
   mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot));
@@ -264,13 +265,14 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 /* The shade rises with the text, whatever height it takes, and runs the hero's full width: under
-   the scrim, a picture lighter than the glass below still leaves the words 4.5:1. */
+   the scrim, a picture lighter than the glass below still leaves the words 4.5:1. At the hero's
+   foot the glass's own tone rises over the picture and every shade on it, so they fade as one. */
 .ttl__head::before {
   content: "";
   position: absolute;
   z-index: -1;
   inset: -72px -100vw -12px;
-  background: linear-gradient(0deg, transparent, var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent);
+  background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent);
   pointer-events: none;
 }
 .ttl__kind { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); min-height: 1em; }
@@ -423,7 +425,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .cry-shade { position: absolute; z-index: 0; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
 .cry-shade > i { position: absolute; }
 /* The hero's scrim: its side half past the hero too, as far as the picture goes past it on its way,
-   its foot half on the hero alone, fading out at its foot as the hero's does. */
+   its foot half on the hero alone. Whole to its foot, as the hero's is: the picture under it does
+   not fade there, and the glass's tone (> i > i) covers both. */
 .cry-shade > i::before {
   content: "";
   position: absolute;
@@ -432,11 +435,15 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   background-position: 0 100vh, 0 0;
   background-size: 100% calc(100% - 200vh), 100% 100%;
   background-repeat: no-repeat;
-  -webkit-mask-image: linear-gradient(0deg, #000 100vh, transparent 100vh, #000 calc(100vh + var(--ttl-foot)));
-  mask-image: linear-gradient(0deg, #000 100vh, transparent 100vh, #000 calc(100vh + var(--ttl-foot)));
 }
 .cry-shade > i::after { content: ""; position: absolute; inset: 100% 0 -100vh; background: var(--g-solid); }
-.cry-shade > i > i { position: absolute; inset: auto 0 0; background: linear-gradient(0deg, transparent, var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent); }
+.cry-shade > i > i { position: absolute; inset: auto 0 0; background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent); }
+/* The preview's picture, scaled over the hero, leaves its last row of pixels past its own foot: a
+   light line there, where the hero's picture is glass. */
+.pv.is-carried .pv__media {
+  -webkit-mask-image: linear-gradient(0deg, transparent 1px, #000 1px);
+  mask-image: linear-gradient(0deg, transparent 1px, #000 1px);
+}
 .cry-under { position: absolute; z-index: 1; top: -1px; left: -1px; background: var(--s2); contain: strict; }
 .cry-ghost { position: absolute !important; z-index: 4; margin: 0; opacity: 1 !important; transform: none !important; pointer-events: none; }
 .cry-move { transform-origin: 0 0 !important; will-change: transform, opacity; }
@@ -484,6 +491,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   /* The mark beside the button before it, as Play on a TV is beside Play; beside both, after them. */
   .ttl__actions > :has(+ .mk-title):not(.ttl__play-on) { flex-basis: calc(100% - 54px); }
   .ttl__actions > :first-child:has(+ .ttl__play-on:not([hidden]) + .mk-title) { flex-basis: calc(100% - 108px); }
+  /* Beside Play while Play on a TV waits to know of a TV, so the row does not fold up when it does. */
+  .ttl__actions > :first-child:has(+ .ttl__play-on[hidden] + .mk-title) { flex-basis: calc(100% - 54px); }
 }
 
 /* The title's mark: round, by Play on a TV, with the same glass; watched, a soft blue with a check
@@ -706,6 +715,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-pick__out > .fade-in { animation-delay: var(--dur); animation-fill-mode: backwards; }
 /* In its place at once, the room it takes opening below as it comes: never a blank line meanwhile. */
 .ttl__under > .fade-in { animation-duration: var(--dur-fast); }
+/* A line that opens room waits for what is below to move out of its way (watch/detail.js). */
+.ttl__under > .fade-in.is-after-room { animation-delay: var(--dur-fast); animation-fill-mode: backwards; }
 .season-pick__out > p,
 .ttl__under > .ttl__error { scroll-margin: 80px 0 16px; }
 .season-pick__summary strong { color: var(--t1); font-weight: 500; }
@@ -1004,14 +1015,18 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__season.is-gone { position: absolute; inset-inline: -12px; bottom: 0; overflow: hidden; padding-inline: 12px; pointer-events: none; }
 .ttl__seasonsec { position: relative; }
 @keyframes ttl-ep-in { from { opacity: 0; transform: translateY(8px); } }
-.ttl__season.is-arriving > .ttl__season-about { animation: fade-in var(--dur) var(--ease-out) backwards; }
-.ttl__season.is-arriving .watch-eprow:nth-child(-n+7) { animation: ttl-ep-in var(--dur-slow) var(--ease-out) backwards; }
-.ttl__season.is-arriving .watch-eprow:nth-child(2) { animation-delay: 25ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(3) { animation-delay: 50ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(4) { animation-delay: 75ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(5) { animation-delay: 100ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(6) { animation-delay: 125ms; }
-.ttl__season.is-arriving .watch-eprow:nth-child(7) { animation-delay: 150ms; }
+/* A season that takes another's place comes once that one has gone (--ttl-after, watch/detail.js),
+   so the two lists are never seen over each other. */
+@keyframes ttl-unseen { from { visibility: hidden; } }
+.ttl__season.is-arriving { animation: ttl-unseen 0s var(--ttl-after, 0s) backwards; }
+.ttl__season.is-arriving > .ttl__season-about { animation: fade-in var(--dur) var(--ease-out) var(--ttl-after, 0s) backwards; }
+.ttl__season.is-arriving .watch-eprow:nth-child(-n+7) { animation: ttl-ep-in var(--dur-slow) var(--ease-out) var(--ttl-after, 0s) backwards; }
+.ttl__season.is-arriving .watch-eprow:nth-child(2) { animation-delay: calc(var(--ttl-after, 0s) + 25ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(3) { animation-delay: calc(var(--ttl-after, 0s) + 50ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(4) { animation-delay: calc(var(--ttl-after, 0s) + 75ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(5) { animation-delay: calc(var(--ttl-after, 0s) + 100ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(6) { animation-delay: calc(var(--ttl-after, 0s) + 125ms); }
+.ttl__season.is-arriving .watch-eprow:nth-child(7) { animation-delay: calc(var(--ttl-after, 0s) + 150ms); }
 /* Rows still to come, in place of the season's, but only when the wait is long enough to notice. */
 .ttl__season.is-waiting > :not(.ttl__season-wait) { opacity: 0; transition: opacity var(--dur) var(--ease-out) .3s; }
 .ttl__season-wait { position: absolute; overflow: hidden; animation: fade-in var(--dur) var(--ease-out) .3s backwards; pointer-events: none; }
@@ -1181,7 +1196,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 @media (max-width: 639.98px) {
   .ttl__head::before {
     inset-block: -40px -14px;
-    background: linear-gradient(0deg, transparent, var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 64px), color-mix(in srgb, var(--ttl-shade) 55%, transparent) calc(100% - 40px), color-mix(in srgb, var(--ttl-shade) 20%, transparent) calc(100% - 16px), transparent);
+    background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 64px), color-mix(in srgb, var(--ttl-shade) 55%, transparent) calc(100% - 40px), color-mix(in srgb, var(--ttl-shade) 20%, transparent) calc(100% - 16px), transparent);
   }
 }
 

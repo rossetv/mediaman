@@ -34,7 +34,7 @@ def library(conn, tmp_path, monkeypatch):
             _Usage(1000 * GB, 900 * GB, 100 * GB) if str(p).startswith(str(folder)) else real(p)
         ),
     )
-    monkeypatch.setattr(_room, "_sessions", lambda *_: [])
+    monkeypatch.setattr(_room, "plex_sessions", lambda *_: [])
     for key, value in (
         ("plex_libraries", ["1"]),
         ("disk_thresholds", {"1": {"path": str(folder), "threshold": 90}}),
@@ -75,7 +75,7 @@ def test_with_plex_unreadable_no_room_to_be_made_is_counted(conn, library, monke
     def down(*_):
         raise OSError("plex is down")
 
-    monkeypatch.setattr(_room, "_sessions", down)
+    monkeypatch.setattr(_room, "plex_sessions", down)
 
     # The evictor removes nothing while Plex cannot say what plays: the caller reads free space.
     assert _room.available_on(conn, "k", [library]) is None

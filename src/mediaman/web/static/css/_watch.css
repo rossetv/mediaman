@@ -22,7 +22,6 @@
 .watch-btn--play:focus-visible,
 .watch-btn--grey:focus-visible,
 .watch-pill:focus-visible,
-.watch-back:focus-visible,
 .watch-card__link:focus-visible,
 .watch-ep:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-btn--play .ico { font-size: 13px; }
@@ -237,7 +236,7 @@
 }
 .watch-banner__title--long { --title-lines: 7; font-size: 36px; line-height: 1.1; text-wrap: balance; }
 .watch-banner__title--longest { --title-lines: 8; font-size: 26px; line-height: 1.15; letter-spacing: -.01em; text-wrap: balance; }
-.watch-banner__line { font-size: 15px; color: var(--t2); }
+.watch-banner__line { font-size: 15px; color: var(--t2); text-wrap: pretty; } /* no word left alone on its last line */
 .watch-banner__line--short { display: none; }
 @media (max-width: 599.98px) {
   .watch-banner__line--long { display: none; }
@@ -799,13 +798,11 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-empty .watch-actions { justify-content: center; margin-top: 10px; }
 
 /* Show and movie pages */
+/* A page shorter than the glow draws it to its own foot, where it has faded out, not cut off. */
 .watch-detail {
   background: radial-gradient(ellipse at 80% 0%, var(--hero-lo) 0%, var(--bg) 60%) no-repeat;
-  background-size: 100% 620px;
+  background-size: 100% min(620px, 100%);
 }
-.watch-detail__top { padding: 20px var(--pad) 0; }
-.watch-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-@media (hover: hover) { .watch-back:hover { color: var(--accent-hi); } }
 .watch-hero__info { display: flex; flex-direction: column; gap: 12px; max-width: 720px; min-width: 0; }
 .watch-seasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .watch-seasons.watch-row__scroll { flex-wrap: nowrap; margin: 0; padding-block: 6px; }
@@ -980,7 +977,6 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-keep:active { transform: scale(.97); }
 .watch-keep:active::before { background: color-mix(in srgb, var(--t1) 30%, transparent); }
 .watch-keep-menu__item:active { background: var(--s2); color: var(--t1); }
-.watch-back:active { opacity: .6; }
 .watch-btn--play:active { background: color-mix(in srgb, var(--t1) 70%, transparent); }
 .watch-btn--grey:active { background: color-mix(in srgb, var(--t1) 30%, transparent); }
 .watch-notice__retry:active,

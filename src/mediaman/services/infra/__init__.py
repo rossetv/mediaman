@@ -1,7 +1,7 @@
 """Shared infrastructure — SSRF-safe HTTP client, rate-limit infrastructure, path safety, and storage.
 
 Sub-packages: ``http`` (DNS-pinning, retry, streaming, SafeHTTPClient),
-``storage`` (TOCTOU-hardened ``delete_path`` deletion), ``path_safety``
+``storage`` (TOCTOU-hardened file deletion), ``path_safety``
 (allowlist parsing and containment checks), ``settings_reader``
 (settings-row fetch + decryption helpers), ``url_safety`` (outbound URL
 validation guard).
@@ -55,7 +55,6 @@ from mediaman.services.infra.settings_reader import (
 from mediaman.services.infra.storage import (
     DeletionRefused,
     TrackedFilesResult,
-    delete_path,
     delete_tracked_files,
     get_aggregate_disk_usage,
     get_directory_size,
@@ -81,7 +80,6 @@ __all__ = [
     "SafeHTTPError",
     "TrackedFilesResult",
     "allowed_outbound_hosts",
-    "delete_path",
     "delete_tracked_files",
     "disk_usage_allowed_roots",
     "get_aggregate_disk_usage",

@@ -1,0 +1,4 @@
+{# The nav of a page that could not open what was asked for: its way back leads where the person was. #}
+{% extends "_nav.html" %}
+{% from "_components.html" import icon %}
+{% block nav_center %}<a class="nav-back" href="{{ back_href or '/' }}">{{ icon("i-chevron-left") }}Watch</a>{% endblock %}

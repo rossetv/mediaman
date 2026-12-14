@@ -12,6 +12,7 @@ import requests
 from mediaman.bootstrap.scan_jobs import _recover_stuck_deletions_at_boot
 from mediaman.core.delete_root_state import read_delete_root_state
 from mediaman.db import init_db
+from mediaman.scanner import deletions
 from mediaman.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.services.infra.storage import deletion as storage
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
@@ -147,6 +148,12 @@ def _not_found():
 
 
 class TestVerifiedUnmonitor:
+    @pytest.fixture(autouse=True)
+    def _radarr_and_sonarr_hold_no_file(self, monkeypatch):
+        """These tests are of telling Radarr/Sonarr of a deletion mediaman made itself."""
+        monkeypatch.setattr(deletions, "plan_movie", lambda *_a, **_k: None)
+        monkeypatch.setattr(deletions, "plan_season", lambda *_a, **_k: None)
+
     def test_a_deleted_movie_matching_radarr_is_unmonitored_without_deleting_files(
         self, conn, movie
     ):

@@ -108,8 +108,22 @@ def live_payload(
                 "transcode": s.transcode,
                 "local": s.local,
                 "rate": s.rate,
+                "own": False,
             }
             for s in reading.sessions
+        ]
+        + [
+            {
+                "user": "",
+                "device": "mediaman",
+                "kind": "web",
+                "title": title,
+                "transcode": False,
+                "local": True,
+                "rate": 0,
+                "own": True,
+            }
+            for title in reading.own
         ],
         "work": _work(conn),
     }

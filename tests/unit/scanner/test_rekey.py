@@ -2502,6 +2502,9 @@ _FILMS = [f"o{i}" for i in range(6)]
 class _FilmPlex:
     """A movie library listing *films*; *on_history* runs once, after the list was read."""
 
+    # Nothing is part-watched on this Plex.
+    server = MagicMock(**{"library.sectionByID.return_value.onDeck.return_value": []})
+
     def __init__(self, films, on_history=None):
         self._films = films
         self._on_history = on_history
@@ -2898,6 +2901,9 @@ def _show_season(show, number, *, prefix="", folder=None, files="", episodes=(1,
 
 class _ShowPlex:
     """Lists *films* and *seasons*; *watched* says when the plays of each key were."""
+
+    # Nothing is part-watched on this Plex.
+    server = MagicMock(**{"library.sectionByID.return_value.onDeck.return_value": []})
 
     def __init__(self, films=(), seasons=(), no_history=(), watched=()):
         self._films, self._seasons, self._no_history = films, seasons, no_history

@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 HOLD_S = 4.0
 # An answer older than this is how things last were.
 STALE_S = 30.0
+# Downloads run long: a gap shorter than this usually means they still run, so room is held for them.
+HOLD_ROOM_S = 15 * 60
 # A caller with no better to fall back on waits this long for the answer being made.
 WAIT_S = 3.0
 # A finished download is offered this long: the person has had time to see it, and what is not
