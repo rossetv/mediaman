@@ -1,0 +1,75 @@
+/* Add your email: a centred dialog, and on a phone a sheet from the bottom as the pane's sheets are.
+   Over the pane and a title's page, under the password dialog and the toasts. */
+.ep {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) + 8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(20px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+}
+.ep[hidden] { display: none; }
+.ep.is-closing { pointer-events: none; }
+.ep__veil { position: absolute; inset: 0; background: var(--g-dim); animation: modal-in var(--dur) var(--ease-out); }
+.ep.is-closing .ep__veil { animation: modal-out var(--dur-fast) var(--ease-out) forwards; }
+.ep__panel {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: modal-sheet-in var(--dur) var(--ease-out);
+}
+.ep.is-closing .ep__panel { animation: modal-sheet-out var(--dur-fast) var(--ease-out) forwards; }
+.ep__grab { display: none; }
+.ep__body { display: flex; flex-direction: column; padding: 24px; }
+.ep__title { margin: 0 0 6px; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.ep__lede { margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: var(--t2); text-wrap: pretty; }
+.ep__field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.ep__label { font-size: 13px; font-weight: 600; color: var(--t2); }
+/* One line is always kept for the answer, so an error does not move the switches. */
+.ep__msg { min-height: 20px; font-size: 13px; line-height: 20px; color: var(--t3); }
+.ep__msg.is-err { color: var(--danger-text); }
+.ep__field .inp[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 24%, transparent); }
+.ep__group .yo-row { min-height: 56px; }
+.ep__group .yo-row__label > span { display: block; font-size: 14.5px; line-height: 1.3; }
+.ep__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.ep__actions .btn { min-width: 96px; }
+.ep.is-saving :is(.ep__lede, .ep__field, .ep__group) { opacity: .6; transition: opacity var(--dur-fast) var(--ease-out); }
+
+@media (max-width: 699.98px) {
+  .ep { align-items: flex-end; padding: 0; }
+  .ep__veil { animation: none; background: var(--g-veil); opacity: 0; transition: opacity var(--dur-slow) var(--ease-out); }
+  .ep.is-open .ep__veil { opacity: 1; }
+  .ep.is-closing .ep__veil { animation: none; opacity: 0; transition-duration: var(--dur-fast); }
+  .ep__panel {
+    max-width: none;
+    max-height: calc(100% - max(16px, env(safe-area-inset-top, 0px) + 8px));
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    animation: none;
+    transform: translateY(100%);
+    transition: transform var(--dur-slow) var(--ease-exit);
+  }
+  .ep.is-open .ep__panel { transform: none; transition: transform var(--dur-slow) var(--ease-push); }
+  .ep.is-closing .ep__panel { animation: none; transform: translateY(100%); }
+  .ep__panel.is-dragged { transition: none; }
+  .ep__grab { display: block; height: 18px; touch-action: none; cursor: grab; }
+  .ep__grab::after { content: ""; display: block; width: 36px; height: 5px; margin: 0 auto; border-radius: var(--r-pill); background: var(--hair-hover); transform: translateY(7px); }
+  .ep__body { padding: 4px 20px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .ep__actions { flex-direction: column-reverse; gap: 4px; }
+  .ep__actions .btn { width: 100%; min-height: 50px; }
+  .ep__actions .btn--ghost { border-color: transparent; color: var(--t2); }
+  .ep .inp { font-size: 16px; }
+}
+
+/* Under reduced motion it is there at once and gone at once. */
+@media (prefers-reduced-motion: reduce) {
+  .ep__veil, .ep__panel, .ep.is-closing .ep__veil, .ep.is-closing .ep__panel { animation: none; transition: none; }
+  .ep.is-closing { visibility: hidden; }
+}

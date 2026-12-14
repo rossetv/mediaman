@@ -1,0 +1,34 @@
+{# Add your email: for someone with no email on a server that can send mail. email-prompt.js opens it
+   on load where `due`, and on asking (MM.emailPrompt.open) otherwise. #}
+{% from "_components.html" import icon %}
+{% macro choice(key, tone, glyph, label, sub) -%}
+<div class="yo-row">
+  <span class="yo-row__ico yo-ico--{{ tone }}">{{ icon(glyph) }}</span>
+  <div class="yo-row__label"><span id="ep-{{ key }}-lbl">{{ label }}</span><small id="ep-{{ key }}-sub">{{ sub }}</small></div>
+  <button type="button" class="tog on" role="switch" aria-checked="true" data-choice="{{ key }}" aria-labelledby="ep-{{ key }}-lbl" aria-describedby="ep-{{ key }}-sub"></button>
+</div>
+{%- endmacro %}
+<div class="ep" id="email-prompt" role="dialog" aria-modal="true" aria-labelledby="ep-title" data-due="{{ 'true' if due else 'false' }}" hidden>
+  <div class="ep__veil" data-ep-later></div>
+  <section class="ep__panel modal-sheet">
+    <div class="ep__grab" aria-hidden="true"></div>
+    <form class="ep__body" id="ep-form" novalidate>
+      <h2 class="ep__title" id="ep-title">Add your email</h2>
+      <p class="ep__lede">mediaman can email you when something you asked for is ready, and send a weekly round-up of what’s new and what’s leaving.</p>
+      <div class="ep__field">
+        <label class="ep__label" for="ep-email">Email address</label>
+        <input class="inp" type="email" id="ep-email" name="email" autocomplete="email" inputmode="email" placeholder="you@example.com" spellcheck="false" aria-describedby="ep-msg" aria-invalid="false" data-modal-focus>
+        <span class="ep__msg" id="ep-msg" aria-live="polite">Only used for the emails below.</span>
+      </div>
+      <div class="yo-group ep__group" role="group" aria-label="What to email you">
+        {{ choice("weekly", "orange", "i-envelope", "Weekly email", "What’s new and what’s leaving, once a week.") }}
+        {{ choice("ready", "green", "i-circle-check", "When something I asked for is ready", "One email when it’s in the library.") }}
+        {{ choice("updates", "blue", "i-magnifying-glass", "Updates while it’s being searched for", "Only if it’s still looking after an hour, or can’t be found.") }}
+      </div>
+      <div class="ep__actions">
+        <button type="button" class="btn btn--ghost" data-ep-later>Not now</button>
+        <button type="submit" class="btn btn--primary" id="ep-save"><span class="btn-spinner" aria-hidden="true" hidden></span><span class="ep__save-label">Save</span></button>
+      </div>
+    </form>
+  </section>
+</div>

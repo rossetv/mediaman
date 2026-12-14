@@ -27,6 +27,12 @@
   <link rel="stylesheet" href="/static/bundle/site.css?v={{ static_v }}">
   <script src="/static/bundle/site.js?v={{ static_v }}" defer></script>
   {% endif %}
+  {# The add-your-email prompt (template_context.py says where it is drawn): its own files, loaded by no other page. #}
+  {% set email_prompt = email_prompt|default(none) if in_session else none %}
+  {% if email_prompt %}
+  <link rel="stylesheet" href="/static/css/_email_prompt.css?v={{ static_v }}">
+  <script src="/static/bundle/email-prompt.js?v={{ static_v }}" defer></script>
+  {% endif %}
   {% block head %}{% endblock %}
 </head>
 {% set cast_on = request is defined and request.state and request.state.google_cast and request.state.google_cast_account %}
@@ -39,5 +45,6 @@
   </main>
   {% if in_session %}{% include "_play_on.html" %}{% include "_tv_remote.html" %}{% endif %}
   {% block overlays %}{% endblock %}
+  {% if email_prompt %}{% with due = email_prompt == "ask" %}{% include "_email_prompt.html" %}{% endwith %}{% endif %}
 </body>
 </html>
