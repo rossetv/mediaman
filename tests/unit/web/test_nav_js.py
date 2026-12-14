@@ -221,8 +221,13 @@ def test_the_handle_drags_the_sheet_shut_or_lets_it_spring_back() -> None:
     # slow and under the distance
     assert (out["slow"]["open"], out["slow"]["transform"]) == (True, "")
     assert (out["upward"]["open"], out["upward"]["follow"]) == (True, ["translateY(0px)"])
-    # reduced motion shuts it without the slide
-    assert (out["still"]["open"], out["still"]["transform"]) == (False, "")
+    # reduced motion shuts it without the slide: it fades from where it was let go
+    still = out["still"]
+    assert (still["open"], still["transform"], still["opacity"]) == (
+        False,
+        "translateY(120px)",
+        "0",
+    )
 
 
 def test_a_short_quick_flick_shuts_the_sheet_even_after_a_pause() -> None:
@@ -236,6 +241,7 @@ def test_each_opening_after_a_drag_starts_from_rest_unseen() -> None:
     assert out["log"] == [
         "transition=none",
         "transform=",
+        "opacity=",
         "layout",
         "transition=",
         "open",
