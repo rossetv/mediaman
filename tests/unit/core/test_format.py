@@ -9,6 +9,7 @@ from mediaman.core.format import (
     ensure_tz,
     format_bytes,
     format_day_month,
+    mask_email,
     parse_iso_utc,
     relative_day_label,
     title_from_audit_detail,
@@ -56,6 +57,17 @@ class TestFormatBytes:
 
     def test_terabytes_past_1024_stay_in_terabytes(self):
         assert format_bytes(2048 * 1024**4) == "2048 TB"
+
+
+class TestMaskEmail:
+    def test_keeps_the_first_letter_and_the_domain(self):
+        assert mask_email("amy.pond@example.com") == "a***@example.com"
+
+    def test_a_value_with_no_at_sign_is_hidden_whole(self):
+        assert mask_email("not-an-address") == "***"
+
+    def test_none_is_empty(self):
+        assert mask_email(None) == ""
 
 
 class TestParseIsoUtc:

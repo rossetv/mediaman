@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, cast
 
 import requests
 
+from mediaman.core.format import mask_email
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.services.arr._types import RadarrMovie
 from mediaman.services.arr.base import ArrError
@@ -603,7 +604,7 @@ def _process_one_notification(
         # Successful send — drop any backoff/poll-throttle state we may
         # have built up for this row during a previous outage or wait.
         _clear_backoff(int(row_id))
-        logger.info("Download notification sent to %s for '%s'", email, title)
+        logger.info("Download notification sent to %s for '%s'", mask_email(email), title)
 
     except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error):
         # rationale: outer boundary — scheduler must survive a single bad row;
