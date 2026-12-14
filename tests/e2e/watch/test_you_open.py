@@ -49,3 +49,27 @@ def test_you_open_loading_bars_stay_hidden_once_their_fade_ends(
         assert after["display"] == "none" or after["opacity"] == 0
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_you_loading_bars_show_again_for_a_slow_group_after_the_fade(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        # History never comes, prefetched or asked for, so the pane has to wait for it.
+        page.route("**/history?pane=1*", lambda route: None)
+        assert page.evaluate(_AFTER_FADE) is not None, "the loading bars never faded"
+        page.locator('.you-view.is-on [data-you-go="history"]:visible').first.click()
+        page.wait_for_selector(".you.is-loading .you__wait", state="visible", timeout=3000)
+        page.wait_for_function(
+            "() => Number(getComputedStyle(document.querySelector('.you__wait')).opacity) === 1",
+            timeout=3000,
+        )
+    finally:
+        context.close()
