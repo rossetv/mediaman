@@ -20,7 +20,9 @@ from mediaman.web.repository.avatars import avatar_url
 logger = logging.getLogger(__name__)
 
 #: Watch and a title's page: never the player, the TV app, sign-in or a page opened from an emailed link.
-_PROMPT_PAGES = re.compile(r"/(watch/(movie|show)/[^/]+)?")
+_PROMPT_PAGES = re.compile(r"/(movie/[^/]+|show/[^/]+(/[^/]+)?)?")
+#: The Profile views with an add-email form of their own, which the prompt would only repeat.
+_OWN_EMAIL_FORMS = ("profile/email", "profile/notifications")
 
 EmailPrompt = Literal["ask"] | None
 
@@ -54,6 +56,8 @@ def _email_prompt(request: Request, conn: sqlite3.Connection, username: str) -> 
     """Drawn for someone with no email, on a server that can send mail, on Watch alone, until the
     session has answered it."""
     if not _PROMPT_PAGES.fullmatch(request.url.path) or get_user_email(conn, username):
+        return None
+    if request.query_params.get("you", "").strip("/") in _OWN_EMAIL_FORMS:
         return None
     if load_mailer(conn, request.app.state.config.secret_key) is None:
         return None

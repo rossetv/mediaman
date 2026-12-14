@@ -26,7 +26,9 @@ def _request(username: str | None, path: str = "/", token: str | None = None) ->
     state = {} if username is None else {"username": username}
     headers = [(b"cookie", f"{HOST_SESSION_COOKIE}={token}".encode())] if token else []
     app = SimpleNamespace(state=SimpleNamespace(config=SimpleNamespace(secret_key="k")))
-    return Request({"type": "http", "path": path, "headers": headers, "state": state, "app": app})
+    path, _, query = path.partition("?")
+    scope = {"type": "http", "path": path, "query_string": query.encode(), "headers": headers}
+    return Request({**scope, "state": state, "app": app})
 
 
 def test_the_signed_in_person_s_picture_is_theirs(conn):
@@ -84,7 +86,9 @@ def _prompt(username: str, path: str = "/", token: str | None = None) -> str | N
     return signed_in_avatar(_request(username, path, token))["email_prompt"]
 
 
-@pytest.mark.parametrize("path", ["/", "/watch/movie/12", "/watch/show/7"])
+@pytest.mark.parametrize(
+    "path", ["/", "/movie/dune-2021-12", "/show/severance-7", "/show/severance-7/season-2"]
+)
 def test_someone_with_no_email_is_asked_for_one_on_watch(robin, mail_set_up, path):
     assert _prompt("robin", path, robin) == "ask"
 
@@ -113,6 +117,11 @@ def test_nobody_is_asked_where_the_server_cannot_send_mail(robin, mail_set_up):
 )
 def test_no_other_page_asks(robin, mail_set_up, path):
     assert _prompt("robin", path, robin) is None
+
+
+@pytest.mark.parametrize("you", ["profile/notifications", "profile/email"])
+def test_nobody_is_asked_over_the_profile_view_that_adds_an_email(robin, mail_set_up, you):
+    assert _prompt("robin", f"/?you={you}", robin) is None
 
 
 def test_the_watch_page_draws_the_prompt_with_its_files_only_while_it_is_due(
