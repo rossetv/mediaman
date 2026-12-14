@@ -2590,3 +2590,23 @@ def test_a_part_moving_over_half_the_screen_fades_out_and_in_where_a_short_move_
 
 def test_a_film_back_before_the_scan_says_where_its_place_is_kept() -> None:
     assert "Your place is kept: 41 minutes in." in _evicted("keptOnOpen")["under"]
+
+
+def test_a_huge_season_draws_its_rows_as_the_focus_or_the_screen_nears_them() -> None:
+    out = _run("hugeSeason")
+    huge = out["huge"]
+    assert huge["opened"] == {"rows": 100, "watching": [["100"]]}
+    assert huge["first"] == ["1", "250"]
+    assert huge["focusFar"]["rows"] == 100
+    assert huge["focusNear"] == {"rows": 200, "watching": [["200"]]}
+    assert huge["scrolledNear"] == {"rows": 250, "watching": []}
+    assert huge["last"] == "Ep 250"
+    # Drawn anew after a mark, it keeps every row it had, so nothing on screen moves.
+    assert huge["drawnAnew"] == {"rows": 250, "anew": True, "watching": []}
+
+
+def test_a_season_of_up_to_a_hundred_episodes_is_drawn_whole_and_counted_as_ever() -> None:
+    assert _run("hugeSeason")["usual"] == {
+        "opened": {"rows": 100, "watching": []},
+        "first": [None, None],
+    }

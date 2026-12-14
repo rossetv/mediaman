@@ -1870,6 +1870,8 @@
     var key = focusKey();
     var line = body.querySelector('.watch-seasons');
     var lineAt = line ? line.scrollLeft : null;
+    var rows = drawnFor === cur && body.querySelector('.watch-episodes');
+    var rowsWere = rows ? rows.children.length : 0;
     root.removeAttribute('aria-busy');
     renderHead(d, fresh, old);
     // Drawn again where it stands: what is still true stays in view, and the facts shown stay till they are read anew.
@@ -1917,7 +1919,7 @@
       return;
     }
     if (!d.in_library) placeSeasons();
-    if (d.in_library && d.kind !== 'movie' && d.episodes && d.episodes.length) body.appendChild(episodesSection(d));
+    if (d.in_library && d.kind !== 'movie' && d.episodes && d.episodes.length) body.appendChild(episodesSection(d, rowsWere));
     else cur.seasonLoading = null;
     if (d.in_library) placeSeasons();
     if (window.MMWatch.collection && drawn) {
@@ -4533,9 +4535,12 @@
     return b;
   }
 
-  /* Which texts are cut off, and how high each is in full, for it to ease open. */
-  function fitNow(panel) {
-    toArray(panel.querySelectorAll('.ttl-clamp')).map(function (text) {
+  /* Which texts in *within* (a node, or a list of them) are cut off, and how high each is in full,
+     for it to ease open. */
+  function fitNow(within) {
+    [].concat(within).reduce(function (all, n) {
+      return all.concat(toArray(n.querySelectorAll('.ttl-clamp')));
+    }, []).map(function (text) {
       return [text, text.scrollHeight, parseFloat(getComputedStyle(text).lineHeight)];
     }).forEach(function (one) {
       one[0].style.setProperty('--full', one[1] + 'px');
@@ -4558,15 +4563,56 @@
     }).observe(panel);
   }
 
-  function episodeList(episodes, label) {
+  /* A season's rows are drawn this many at a time: a season up to that whole, and a longer one's
+     rest as the list's end nears the screen or the focus nears its last rows. */
+  var ROWS_AT_ONCE = 100;
+  var ROWS_NEAR = 10;
+
+  /* *atLeast*: how many rows to draw at once, as many as were drawn when the list is drawn anew. */
+  function episodeList(episodes, label, atLeast) {
     var ol = el('ol', 'watch-episodes');
     ol.setAttribute('aria-label', label);
-    episodes.forEach(function (e) { ol.appendChild(episodeRow(e)); });
+    var whole = episodes.length <= ROWS_AT_ONCE || typeof IntersectionObserver !== 'function';
+    var drawn = 0;
+    function more(n) {
+      var to = Math.min(episodes.length, drawn + n);
+      var fresh = [];
+      for (; drawn < to; drawn++) {
+        var li = episodeRow(episodes[drawn]);
+        if (!whole) {
+          // Those still to come are counted all the same.
+          li.setAttribute('aria-posinset', String(drawn + 1));
+          li.setAttribute('aria-setsize', String(episodes.length));
+        }
+        fresh.push(li);
+        ol.appendChild(li);
+      }
+      return fresh;
+    }
+    more(whole ? episodes.length : Math.max(ROWS_AT_ONCE, atLeast || 0));
+    if (drawn === episodes.length) return ol;
+    var near = new IntersectionObserver(function (seen) {
+      if (seen.some(function (one) { return one.isIntersecting; })) grow();
+    }, { root: root, rootMargin: '0px 0px 1500px 0px' });
+    function grow() {
+      near.disconnect();
+      if (!ol.isConnected) return;
+      var fresh = more(ROWS_AT_ONCE);
+      if (typeof ResizeObserver === 'function') fitNow(fresh);
+      if (drawn < episodes.length) near.observe(ol.lastElementChild);
+      else ol.removeEventListener('focusin', toward);
+    }
+    function toward(e) {
+      var li = e.target.closest('.watch-eprow');
+      if (li && drawn - Number(li.getAttribute('aria-posinset')) < ROWS_NEAR) grow();
+    }
+    ol.addEventListener('focusin', toward);
+    near.observe(ol.lastElementChild);
     return ol;
   }
 
   /* The season on show: what is said of it, and its episodes. */
-  function seasonPanel(s, episodes) {
+  function seasonPanel(s, episodes, atLeast) {
     var about = (cur.picked && cur.pickedAbout) || s || {};
     var name = s ? seasonName(s) : 'Season';
     var panel = el('div', 'ttl__season');
@@ -4578,7 +4624,7 @@
     box.appendChild(line);
     sayOfSeason(box, about, name);
     panel.appendChild(box);
-    panel.appendChild(episodeList(episodes, name + ' episodes'));
+    panel.appendChild(episodeList(episodes, name + ' episodes', atLeast));
     return panel;
   }
 
@@ -4747,7 +4793,8 @@
 
   function seasonName(s) { return s.name || 'Season ' + s.number; }
 
-  function episodesSection(d) {
+  /* *atLeast*: the rows the season on show had drawn, for it to be drawn anew as far. */
+  function episodesSection(d, atLeast) {
     var sec = el('section', 'ttl__seasonsec');
     if (cur.room) sec.style.marginTop = cur.room + 'px';
     var head = el('div', 'ttl__sec-head');
@@ -4787,7 +4834,7 @@
       viewport.appendChild(nav);
       sec.appendChild(viewport);
     }
-    var panel = seasonPanel(shown, cur.picked || d.episodes);
+    var panel = seasonPanel(shown, cur.picked || d.episodes, atLeast);
     if (cur.seasonLoading) seasonWaits(panel, true);
     sec.appendChild(panel);
     return sec;
