@@ -779,8 +779,6 @@
 .setg-pg .tv-pair-at { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 /* Where focus lands once the last TV is unpaired; the words, not a control, so no ring. */
 .setg-pg #tv-list-wrap:focus { outline: none; }
-.setg-pg .tv-needs { list-style: none; margin: 0; padding: 0; }
-.setg-pg .tv-needs > .setg-row:first-child { border-top: 0; }
 .setg-pg .tv-sure.is-leaving { pointer-events: none; animation: tv-go var(--dur) var(--ease-out) forwards; }
 @keyframes tv-come { from { opacity: 0; transform: translateY(6px); } }
 @keyframes tv-go { to { opacity: 0; transform: translateY(6px); } }

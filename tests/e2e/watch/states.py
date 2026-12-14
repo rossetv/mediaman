@@ -34,7 +34,7 @@ STATES = (
     "limit",
     "limit_allowed",
     "untrusted",
-    "trial",
+    "trial",  # an old value, saved by an earlier version: reads as off
     "off",
     "no_arr",
     "upgrade",
@@ -941,6 +941,7 @@ def _untrusted(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _trial(conn: sqlite3.Connection, world: World) -> None:
+    """A trial run saved by an earlier version, which now reads as off."""
     from mediaman.core.audit import log_audit
 
     _set(conn, "eviction_mode", "trial")

@@ -105,7 +105,6 @@ class TestNewsletterSkipsMintWithoutTmdb:
             preheader="",
             base_url="https://mm.example.com",
             secret_key=_SECRET,
-            trial=False,
             template=_FakeTemplate(),
             mailer=mailgun_stub,
             report_date="2026-05-01",

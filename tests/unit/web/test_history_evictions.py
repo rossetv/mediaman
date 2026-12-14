@@ -74,7 +74,7 @@ def test_an_eviction_says_the_room_kept_free_then_though_the_setting_changed_sin
     assert item["summary"].startswith("To keep 50 GB free on /media/movies")
 
 
-def test_a_trial_run_says_what_would_have_been_evicted(client, conn):
+def test_a_record_from_an_old_trial_run_still_says_what_would_have_been_evicted(client, conn):
     _evicted(conn, "Windward", "keep_free:/media/movies", action="evicted_trial", gb=20)
 
     [item] = _items(client)

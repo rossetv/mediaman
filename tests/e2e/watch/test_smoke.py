@@ -48,7 +48,7 @@ def test_smoke_usual_state_is_the_made_up_library(watch_app: WatchApp) -> None:
 @pytest.mark.parametrize(
     ("state", "mode", "available_gb", "held"),
     [
-        ("trial", "trial", 45.0, {}),
+        ("trial", "off", 45.0, {}),
         ("untrusted", "on", 493.0, {"/media/tv": "untrusted"}),
         ("limit", "on", 493.0, {"/media/tv": "limit"}),
     ],
@@ -91,18 +91,20 @@ def test_smoke_the_download_held_for_room_is_one_the_viewer_asked_for(
     assert [(i["title"], i["mine"]) for i in items] == [(title, True)]
 
 
-@pytest.mark.parametrize(
-    ("state", "season"),
-    [("usual", "The Long Coast · Season 2"), ("trial", "Dockside · Season 2")],
-)
-def test_smoke_an_evicted_season_is_named_with_its_show_once(
-    watch_app: WatchApp, state: str, season: str
-) -> None:
-    watch_app.state(state)
+def test_smoke_an_evicted_season_is_named_with_its_show_once(watch_app: WatchApp) -> None:
+    season = "The Long Coast · Season 2"
+    watch_app.state("usual")
     groups = _api(watch_app, "/api/dashboard/evicted")["groups"]
     titles = [i["title"] for g in groups for i in g["items"] if i["season_number"] is not None]
     assert season in titles
     assert all(t.count("Season") == 1 and " · " in t for t in titles), titles
+
+
+def test_smoke_a_saved_trial_run_lists_nothing_as_evicted(watch_app: WatchApp) -> None:
+    watch_app.state("trial")
+    groups = _api(watch_app, "/api/dashboard/evicted")["groups"]
+    titles = [i["title"] for g in groups for i in g["items"]]
+    assert not [t for t in titles if t.startswith("Dockside")], titles
 
 
 def test_smoke_a_stopped_disk_names_the_season_with_its_show(watch_app: WatchApp) -> None:

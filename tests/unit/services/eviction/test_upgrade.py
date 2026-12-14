@@ -120,7 +120,7 @@ def test_a_deletion_that_took_all_its_files_is_booked_as_deleted_and_one_part_do
     ("settings", "roots", "expected"),
     [
         ({}, True, "off"),
-        ({**_ARR, "dry_run": "true"}, True, "trial"),
+        ({**_ARR, "dry_run": "true"}, True, "off"),
         (_ARR, False, "off"),
         (_ARR, True, "on"),
         ({"sonarr_url": "http://sonarr", "sonarr_api_key": "key"}, True, "on"),
@@ -138,11 +138,23 @@ def test_the_mode_follows_what_cleanup_was(conn, monkeypatch, settings, roots, e
 
 
 def test_a_mode_already_saved_is_kept(conn):
-    _old_install(conn, eviction_mode="trial")
+    _old_install(conn, eviction_mode="off", **_ARR)
 
     run_upgrade(conn)
 
-    assert _mode(conn) == "trial"
+    assert _mode(conn) == "off"
+
+
+def test_a_saved_trial_mode_becomes_off_on_every_run(conn):
+    _old_install(conn, eviction_mode="trial", **_ARR)
+
+    run_upgrade(conn)
+    assert _mode(conn) == "off"
+
+    conn.execute("UPDATE settings SET value = 'trial' WHERE key = 'eviction_mode'")
+    conn.commit()
+    run_upgrade(conn)
+    assert _mode(conn) == "off"
 
 
 def test_it_runs_once(conn):

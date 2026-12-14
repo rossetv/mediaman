@@ -170,7 +170,6 @@ _SETTINGS_IDS = [
     "tmdb_read_token",
     "omdb_api_key",
     "tv-list-wrap",
-    "tv-needs",
     "subscriber-list",
     "new-subscriber-email",
     "btn-add-subscriber",

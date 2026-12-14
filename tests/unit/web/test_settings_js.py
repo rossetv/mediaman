@@ -1176,8 +1176,8 @@ def test_right_now_says_what_makes_up_the_figure_when_free_space_is_under_keep_f
     )
 
 
-def test_a_trial_run_or_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
-    out = _run("storageFigures")["trial"]
+def test_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
+    out = _run("storageFigures")["off"]
     assert _plain(out["big"]) == "45 GB available of 0.98 TB"
     assert out["key"][1] == "Would be reclaimable"
     assert "300 GB would be reclaimable" in _plain(out["words"])
@@ -1200,9 +1200,18 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
     assert "all of it free space" in folder["words"]
 
 
+def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
+    out = _run("sideLine")
+    assert out == {
+        "start": "Evict only when a disk needs room",
+        "turnedOff": "Automatic eviction is off",
+        "discarded": "Evict only when a disk needs room",
+    }
+
+
 def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
     out = _run("evictionSave")
-    assert out["edited"] == {"eviction_mode": "trial", "keep_free_gb": 30}
+    assert out["edited"] == {"eviction_mode": "off", "keep_free_gb": 30}
     # the day's limit cannot be typed over while it is off, and the switch is saved as it is drawn
     assert out["switchedOff"] == {
         "disabled": True,

@@ -129,11 +129,9 @@ def render_to_fit(
     return html
 
 
-def _build_subject(new_items: list[NewTitleItem], more_new: int, trial: bool) -> str:
+def _build_subject(new_items: list[NewTitleItem], more_new: int) -> str:
     """Names what is new: the first title, then how many more; the plain name when nothing is."""
     if not new_items:
-        subject = "This week on mediaman"
-    else:
-        rest = len(new_items) + more_new - 1
-        subject = f"New this week: {new_items[0]['title']}" + (f" and {rest} more" if rest else "")
-    return f"[Trial run] {subject}" if trial else subject
+        return "This week on mediaman"
+    rest = len(new_items) + more_new - 1
+    return f"New this week: {new_items[0]['title']}" + (f" and {rest} more" if rest else "")

@@ -298,10 +298,10 @@ class TestEvictionSettingsValidation:
         from mediaman.web.models.settings import SettingsUpdate
 
         m = SettingsUpdate(
-            eviction_mode="trial",
+            eviction_mode="off",
             keep_free_gb=20,
             daily_limit_gb=250,
             daily_limit_on=False,
             evict_only_recoverable=True,
         )
-        assert m.eviction_mode == "trial"
+        assert m.eviction_mode == "off"

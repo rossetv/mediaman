@@ -70,7 +70,6 @@ _BOTH_TABS = ("storage", "reclaimable")
 _NOTICE_TABS = {
     "making_room": _BOTH_TABS,
     "waiting": _BOTH_TABS,
-    "trial": _BOTH_TABS,
     "off": _BOTH_TABS,
 }
 
@@ -420,9 +419,7 @@ def _notices(
         if n.kind == "cannot_tell":
             out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
     has_arr = arr_is_configured(conn)
-    if cfg.mode == "trial":
-        out.append(_notice_dict("trial"))
-    elif cfg.mode == "off":
+    if cfg.mode == "off":
         out.append(_notice_dict("off", no_arr=not has_arr))
     if not has_arr and cfg.mode != "off":
         out.append(_notice_dict("no_arr"))
@@ -432,9 +429,9 @@ def _notices(
 
 
 def _foot(cfg: EvictionConfig, states: dict[str, str], names: dict[str, str]) -> dict[str, Any]:
-    """What the panel's foot says first: trial, off, a disk stopped or held, a download waiting, else idle."""
-    if cfg.mode in ("trial", "off"):
-        return {"state": cfg.mode, "disk": None}
+    """What the panel's foot says first: off, a disk stopped or held, a download waiting, else idle."""
+    if cfg.mode == "off":
+        return {"state": "off", "disk": None}
     for wanted, name in (
         (("untrusted", "stopped"), "stopped"),
         (("limit",), "limit"),

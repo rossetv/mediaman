@@ -124,7 +124,6 @@
 
   var NOTES = {
     on: 'Automatic eviction is on: reclaimable titles are evicted only when a disk needs room.',
-    trial: 'Trial run: nothing is evicted. What would be reclaimable is drawn hatched.',
     off: 'Automatic eviction is off: nothing is evicted, and a download waits when its disk is full.',
   };
 
@@ -237,15 +236,14 @@
 
   var SIDE_LINES = {
     on: 'Evict only when a disk needs room',
-    trial: 'Trial run: nothing is evicted',
     off: 'Automatic eviction is off',
   };
 
   // The side list says what the switch is set to, as it is turned.
   function paintSideLine() {
-    var mode = document.getElementById('eviction_mode');
+    var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
     var line = document.querySelector('.stx-link[data-sec="cleanup"] .stx-link__sub');
-    if (mode && line && SIDE_LINES[mode.value]) line.textContent = SIDE_LINES[mode.value];
+    if (tog && line) line.textContent = SIDE_LINES[tog.getAttribute('aria-checked') === 'true' ? 'on' : 'off'];
   }
 
   // Whether Radarr or Sonarr has both its address and its key entered on the page.
@@ -269,7 +267,7 @@
     if (!tog || !input) return;
     var entered = arrEntered();
     sayRow(tog, entered);
-    sayRow(document.getElementById('eviction_mode'), entered);
+    sayRow(document.querySelector('[data-toggle][data-target="eviction_mode"]'), entered);
     tog.setAttribute('aria-disabled', entered ? 'false' : 'true');
     if (!entered && tog.classList.contains('on')) {
       tog.classList.remove('on');
@@ -280,8 +278,6 @@
   }
 
   function wireCleanup() {
-    var mode = document.getElementById('eviction_mode');
-    if (mode) mode.addEventListener('change', paintSideLine);
     ['radarr_url', 'radarr_api_key', 'sonarr_url', 'sonarr_api_key'].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) node.addEventListener('input', function () { paintRecoverable(true); });
@@ -356,5 +352,6 @@
     init: init,
     refreshOverviewHero: refreshOverviewHero,
     paintService: paintService,
+    paintSideLine: paintSideLine,
   };
 })();
