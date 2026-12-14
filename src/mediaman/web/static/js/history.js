@@ -405,6 +405,7 @@
         out.icon = act[2];
         out.after = typeof act[3] === 'function' ? act[3](item) : act[3];
         if (item.action.indexOf('delete_root') === 0) out.object = 'delete folder';
+        if (item.action === 'eviction_resumed' && item.detail === 'trusted') out.verb = 'can evict from';
         if (item.action === 'eviction_waiting') {
           // A download waiting is the line's subject; a disk waiting is one mediaman keeps room on.
           if (/^for:/.test(item.detail)) out.bare = true;

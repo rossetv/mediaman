@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.db import init_db
+from mediaman.scanner import deletions
 from mediaman.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.services.infra.storage import deletion as storage
 from tests.helpers.factories import (
@@ -498,7 +499,7 @@ class TestEmptyFilePathParking:
         """A pending deletion whose ``file_path`` is empty must not cycle
         forever between 'deleting' and 'pending'.
 
-        ``delete_path("")`` always refuses and recovery always resets it to
+        The removal always refuses ``""`` and recovery always resets it to
         pending, so without intervention the row livelocks invisibly. The
         executor must park it: drop the scheduled action and write a
         permanent-failure audit the operator can see.
@@ -522,7 +523,7 @@ class TestEmptyFilePathParking:
 
     def test_whitespace_only_path_is_parked(self, conn, tmp_path, monkeypatch):
         """A path that is only whitespace is as undeletable as an empty one
-        (``delete_path`` refuses it) and must be parked, not cycled.
+        (the removal refuses it) and must be parked, not cycled.
         """
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
         _insert_media(conn, media_id="ws1", file_path="   ")
@@ -1524,6 +1525,11 @@ class TestKeepAndClearAroundARemoval:
 
 class TestKeepBetweenClaimAndRemoval:
     """A keep landing while the pass checks the disk after its claim must stop the removal."""
+
+    @pytest.fixture(autouse=True)
+    def _sonarr_holds_no_file(self, monkeypatch):
+        """The removal here is mediaman's own; one through Sonarr is tested beside it."""
+        monkeypatch.setattr(deletions, "plan_season", lambda *_a, **_k: None)
 
     def _change_once_claimed(self, monkeypatch, other, path, media_id, change):
         """Run *change* the first time the pass checks tracked file *path* while *media_id* is claimed."""

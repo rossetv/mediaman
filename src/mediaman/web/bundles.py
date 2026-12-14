@@ -119,7 +119,12 @@ _WATCH_JS = (
     "js/watch/carry.js",
     "js/watch/preview.js",
 )
-_WATCH_ADMIN_JS = ("js/watch/admin.js", "js/watch/space.js", "js/watch/activity.js")
+_WATCH_ADMIN_JS = (
+    "js/core/reauth.js",
+    "js/watch/admin.js",
+    "js/watch/space.js",
+    "js/watch/activity.js",
+)
 _WATCH_LAST_JS = (
     "js/watch/explore.js",
     "js/watch/watchnext.js",

@@ -1085,17 +1085,17 @@
       fillSubs(w.subs, []);
     } else {
       var n = d.sessions.length;
-      setText(w.sub, 'Plex · ' + (n ? plural(n, 'person', 'people') + ' watching' : 'Nobody watching'));
+      setText(w.sub, n ? plural(n, 'person', 'people') + ' watching' : 'Nobody watching');
       count(w.val, p.watch || 0, rate);
       fillSubs(w.subs, d.sessions.map(function (st, i) {
         return {
           key: 'w' + st.user + st.device + i,
           icon: KIND_ICON[st.kind] || 'i-tv',
-          name: st.user + ' · ' + st.device,
+          name: st.own ? 'mediaman player' : st.user + ' · ' + st.device,
           tag: st.local ? 'Home' : 'Away',
           away: !st.local,
-          sub: st.title + ' · ' + (st.transcode ? 'Transcoding' : 'Direct play') + ' · ' + mbps(st.rate),
-          num: st.rate,
+          sub: st.own ? st.title : st.title + ' · ' + (st.transcode ? 'Transcoding' : 'Direct play') + ' · ' + mbps(st.rate),
+          num: st.own ? undefined : st.rate,
           fmt: rate
         };
       }));

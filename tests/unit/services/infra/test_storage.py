@@ -4,12 +4,17 @@ import pytest
 
 from mediaman.services.infra import (
     DeletionRefused,
-    delete_path,
+    delete_tracked_files,
     get_aggregate_disk_usage,
     get_directory_size,
     get_disk_usage_for_paths,
 )
 from mediaman.services.infra.storage import unavailable_folder
+
+
+def _remove(path, allowed_roots):
+    """Remove *path* as the deletion pass removes a tracked file."""
+    return delete_tracked_files([{"path": str(path), "size": 0}], allowed_roots=allowed_roots)
 
 
 def _tree(top):
@@ -20,20 +25,21 @@ def _tree(top):
     }
 
 
-class TestDeletePath:
+class TestRemoval:
     def test_deletes_file(self, tmp_path):
         f = tmp_path / "test.txt"
         f.write_text("content")
         assert f.exists()
-        delete_path(str(f), allowed_roots=[str(tmp_path)])
+        _remove(str(f), [str(tmp_path)])
         assert not f.exists()
 
-    def test_deletes_directory(self, tmp_path):
+    def test_a_folder_given_as_a_file_is_refused(self, tmp_path):
         d = tmp_path / "subdir"
         d.mkdir()
         (d / "file.txt").write_text("content")
-        delete_path(str(d), allowed_roots=[str(tmp_path)])
-        assert not d.exists()
+        with pytest.raises(DeletionRefused, match="not a regular file"):
+            _remove(d, [str(tmp_path)])
+        assert (d / "file.txt").exists()
 
     def test_nonexistent_path_is_noop(self, tmp_path):
         root = tmp_path / "movies"
@@ -42,7 +48,7 @@ class TestDeletePath:
         (film / "poster.jpg").write_text("p")
         before = _tree(tmp_path)
 
-        delete_path(str(film / "Film.mkv"), allowed_roots=[str(root)])
+        _remove(str(film / "Film.mkv"), [str(root)])
 
         assert _tree(tmp_path) == before
 
@@ -270,27 +276,27 @@ class TestDiskUsageForPaths:
         assert agg == {"total_bytes": 0, "used_bytes": 0, "free_bytes": 0}
 
 
-class TestDeletePathValidation:
+class TestRemovalValidation:
     def test_refuses_root_path(self):
         # ``/media`` is a forbidden root — caught at allowlist validation.
         with pytest.raises(DeletionRefused, match="system / mount-root"):
-            delete_path("/", allowed_roots=["/media"])
+            _remove("/", ["/media"])
 
     def test_refuses_etc_path(self):
         # ``/media`` is a forbidden root — caught at allowlist validation.
         with pytest.raises(DeletionRefused, match="system / mount-root"):
-            delete_path("/etc/passwd", allowed_roots=["/media"])
+            _remove("/etc/passwd", ["/media"])
 
     def test_allows_path_under_allowed_root(self, tmp_path):
-        target = tmp_path / "movie"
-        target.mkdir()
-        (target / "file.mkv").write_text("data")
-        delete_path(str(target), allowed_roots=[str(tmp_path)])
+        target = tmp_path / "movie" / "file.mkv"
+        target.parent.mkdir()
+        target.write_text("data")
+        _remove(target, [str(tmp_path)])
         assert not target.exists()
 
     def test_refuses_path_traversal(self, tmp_path):
         with pytest.raises(DeletionRefused, match="strict descendant"):
-            delete_path(str(tmp_path / ".." / "etc"), allowed_roots=[str(tmp_path)])
+            _remove(str(tmp_path / ".." / "etc"), [str(tmp_path)])
 
     def test_nonexistent_path_under_allowed_root(self, tmp_path):
         """Non-existent path under an allowed root should silently return, touching nothing."""
@@ -300,7 +306,7 @@ class TestDeletePathValidation:
         (tmp_path / "outside.txt").write_text("o")
         before = _tree(tmp_path)
 
-        delete_path(str(root / "does-not-exist"), allowed_roots=[str(root)])
+        _remove(str(root / "does-not-exist"), [str(root)])
 
         assert _tree(tmp_path) == before
 
@@ -309,22 +315,15 @@ class TestDeletePathValidation:
         sibling = tmp_path / "media-backup"
         sibling.mkdir()
         with pytest.raises(DeletionRefused, match="strict descendant"):
-            delete_path(str(sibling), allowed_roots=[str(tmp_path / "media")])
-
-    def test_rejects_missing_allowed_roots(self, tmp_path):
-        """Calling without allowed_roots must raise — prevents accidental bypass."""
-        target = tmp_path / "anywhere"
-        target.mkdir()
-        with pytest.raises(DeletionRefused, match="requires allowed_roots"):
-            delete_path(str(target))
+            _remove(str(sibling), [str(tmp_path / "media")])
 
     def test_empty_allowed_roots_refuses_deletion(self, tmp_path):
         """An empty allowlist must fail closed — no deletion ever happens."""
-        target = tmp_path / "anywhere"
-        target.mkdir()
-        (target / "f.txt").write_text("data")
+        target = tmp_path / "anywhere" / "f.txt"
+        target.parent.mkdir()
+        target.write_text("data")
         with pytest.raises(DeletionRefused, match="not configured") as refused:
-            delete_path(str(target), allowed_roots=[])
+            _remove(target, [])
 
         assert "MEDIAMAN_DELETE_ROOTS" in str(refused.value)
         assert "setting" not in str(refused.value)
@@ -332,10 +331,10 @@ class TestDeletePathValidation:
         assert target.exists()
 
 
-class TestDeletePathSymlinkSafety:
-    """Regression tests for the TOCTOU / symlink hardening in delete_path.
+class TestRemovalSymlinkSafety:
+    """Regression tests for the symlink hardening of the removal.
 
-    Each case builds a crafted layout and proves _safe_rmtree refuses to
+    Each case builds a crafted layout and proves the removal refuses to
     escape the allowed root.
     """
 
@@ -351,32 +350,10 @@ class TestDeletePathSymlinkSafety:
         link.symlink_to(real)
 
         with pytest.raises(DeletionRefused, match="symlink"):
-            delete_path(str(link), allowed_roots=[str(root)])
+            _remove(str(link), [str(root)])
         # Real target untouched.
         assert real.exists()
         assert (real / "f.txt").exists()
-
-    def test_refuses_symlink_discovered_mid_walk(self, tmp_path):
-        """A nested symlink swapped in under the target directory must
-        not cause the walker to follow it and delete outside the root."""
-        root = tmp_path / "media"
-        root.mkdir()
-        outside = tmp_path / "outside"
-        outside.mkdir()
-        (outside / "important.txt").write_text("keep me")
-
-        target = root / "todelete"
-        target.mkdir()
-        (target / "a.txt").write_text("junk")
-        (target / "escape").symlink_to(outside)
-
-        delete_path(str(target), allowed_roots=[str(root)])
-
-        # The deletion target is gone.
-        assert not target.exists()
-        # The outside tree is untouched — only the link entry disappeared.
-        assert outside.exists()
-        assert (outside / "important.txt").exists()
 
     def test_refuses_broken_symlink_root(self, tmp_path):
         """A delete root that is a *broken* symlink must still be refused.
@@ -389,23 +366,7 @@ class TestDeletePathSymlinkSafety:
         link_root.symlink_to(tmp_path / "does-not-exist")
 
         with pytest.raises(DeletionRefused, match="symlink"):
-            delete_path(str(link_root / "f.txt"), allowed_roots=[str(link_root)])
-
-    def test_a_symlinked_root_met_at_removal_names_the_variable_to_set_roots(self, tmp_path):
-        from mediaman.services.infra.storage.deletion import _safe_rmtree
-
-        real_root = tmp_path / "real_root"
-        real_root.mkdir()
-        link_root = tmp_path / "link_root"
-        link_root.symlink_to(real_root)
-        target = link_root / "sub"
-        target.mkdir()
-
-        with pytest.raises(DeletionRefused, match="symlink") as refused:
-            _safe_rmtree(target, [link_root, real_root])
-
-        assert "MEDIAMAN_DELETE_ROOTS" in str(refused.value)
-        assert "setting" not in str(refused.value)
+            _remove(str(link_root / "f.txt"), [str(link_root)])
 
     def test_refuses_root_that_is_itself_a_symlink(self, tmp_path):
         """A delete root that is a symlink is a
@@ -416,75 +377,21 @@ class TestDeletePathSymlinkSafety:
         link_root = tmp_path / "link_root"
         link_root.symlink_to(real_root)
 
-        target = real_root / "sub"
-        target.mkdir()
-        (target / "inner.txt").write_text("x")
+        target = real_root / "sub" / "inner.txt"
+        target.parent.mkdir()
+        target.write_text("x")
 
         # Root is the symlink, target is inside its resolved content.
         with pytest.raises(DeletionRefused, match="symlink") as refused:
-            delete_path(str(target), allowed_roots=[str(link_root)])
+            _remove(target, [str(link_root)])
 
         assert "MEDIAMAN_DELETE_ROOTS" in str(refused.value)
         assert "setting" not in str(refused.value)
         # Target is untouched.
         assert target.exists()
 
-    def test_cross_device_symlink_entry_refused(self, tmp_path, monkeypatch):
-        """A symlink entry whose lstat reports a different device must be
-        refused, not silently unlinked.
 
-        The device check now runs *before* the symlink short-circuit, so a
-        swapped-in entry that lstat reports as both a symlink AND on a foreign
-        device trips the device guard. We simulate the foreign device by
-        wrapping ``os.lstat`` to override ``st_dev`` for the planted entry.
-        """
-        import os
-        import stat as _stat
-
-        root = tmp_path / "media"
-        root.mkdir()
-        target = root / "todelete"
-        target.mkdir()
-        evil = target / "evil"
-        evil.symlink_to(tmp_path / "elsewhere")
-
-        real_lstat = os.lstat
-
-        def fake_lstat(path, *, dir_fd=None):
-            st = real_lstat(path, dir_fd=dir_fd)
-            if path == "evil" and dir_fd is not None and _stat.S_ISLNK(st.st_mode):
-                # Force a foreign device id on the planted symlink entry.
-                fields = list(st)
-                fields[2] = st.st_dev + 1  # st_dev is index 2 in stat_result
-                return os.stat_result(fields)
-            return st
-
-        monkeypatch.setattr(os, "lstat", fake_lstat)
-
-        with pytest.raises(DeletionRefused, match="different device"):
-            delete_path(str(target), allowed_roots=[str(root)])
-
-    def test_allows_valid_nested_tree_inside_root(self, tmp_path):
-        """Happy path: a regular nested directory tree inside the root
-        is fully removed."""
-        root = tmp_path / "media"
-        root.mkdir()
-        target = root / "show" / "season 1"
-        target.mkdir(parents=True)
-        (target / "s01e01.mkv").write_bytes(b"x" * 100)
-        (target / "s01e02.mkv").write_bytes(b"x" * 100)
-        nested = target / "subs"
-        nested.mkdir()
-        (nested / "en.srt").write_text("subs")
-
-        delete_path(str(target), allowed_roots=[str(root)])
-
-        assert not target.exists()
-        # Parent still there — we only removed the target.
-        assert (root / "show").exists()
-
-
-class TestDeletePathStrictDescendant:
+class TestRemovalStrictDescendant:
     """Regression tests for the strict-descendant rule.
 
     A target *equal* to a configured root must always be refused — the
@@ -499,7 +406,7 @@ class TestDeletePathStrictDescendant:
         root.mkdir()
         (root / "important.mkv").write_text("keep")
         with pytest.raises(DeletionRefused, match="strict descendant"):
-            delete_path(str(root), allowed_roots=[str(root)])
+            _remove(str(root), [str(root)])
         # Root and its contents survive.
         assert root.exists()
         assert (root / "important.mkv").exists()
@@ -518,7 +425,7 @@ class TestDeletePathStrictDescendant:
         # forms must be rejected as equal-to-root.
         configured_root = root / "."
         with pytest.raises(DeletionRefused, match="strict descendant"):
-            delete_path(str(root), allowed_roots=[str(configured_root)])
+            _remove(str(root), [str(configured_root)])
         assert root.exists()
 
     def test_refuses_when_allowed_roots_contains_filesystem_root(self):
@@ -526,7 +433,7 @@ class TestDeletePathStrictDescendant:
         with pytest.raises(DeletionRefused, match="system / mount-root"):
             # Even an obviously-non-existent path must be refused before
             # the OS gets near it.
-            delete_path("/something/inside", allowed_roots=["/"])
+            _remove("/something/inside", ["/"])
 
     def test_refuses_when_allowed_roots_contains_data(self):
         """``/data`` as a delete root is forbidden — refuse before any IO.
@@ -535,12 +442,12 @@ class TestDeletePathStrictDescendant:
         that level would wipe the database, sessions, and configuration.
         """
         with pytest.raises(DeletionRefused, match="system / mount-root"):
-            delete_path("/data/db.sqlite", allowed_roots=["/data"])
+            _remove("/data/db.sqlite", ["/data"])
 
     def test_refuses_when_allowed_roots_contains_usr(self):
         """``/usr`` as a delete root is forbidden — refuse before any IO."""
         with pytest.raises(DeletionRefused, match="system / mount-root"):
-            delete_path("/usr/bin/python", allowed_roots=["/usr"])
+            _remove("/usr/bin/python", ["/usr"])
 
     def test_refuses_when_allowed_roots_contains_etc(self):
         """``/etc`` as a delete root is rejected.
@@ -551,17 +458,17 @@ class TestDeletePathStrictDescendant:
         message is an acceptable fail-closed response.
         """
         with pytest.raises(DeletionRefused, match="system / mount-root|symlink"):
-            delete_path("/etc/passwd", allowed_roots=["/etc"])
+            _remove("/etc/passwd", ["/etc"])
 
     def test_refuses_when_allowed_roots_contains_var(self):
         """``/var`` as a delete root is rejected (real-dir or symlink)."""
         with pytest.raises(DeletionRefused, match="system / mount-root|symlink"):
-            delete_path("/var/log/syslog", allowed_roots=["/var"])
+            _remove("/var/log/syslog", ["/var"])
 
     def test_refuses_relative_root(self):
         """A relative path in allowed_roots is a configuration error."""
         with pytest.raises(DeletionRefused, match="absolute path"):
-            delete_path("relative/path", allowed_roots=["relative"])
+            _remove("relative/path", ["relative"])
 
     def test_refuses_root_traversal_in_config(self):
         """``/data/../`` style root must be caught after resolution.
@@ -572,7 +479,7 @@ class TestDeletePathStrictDescendant:
         """
         # Construct a token that resolves to a forbidden path.
         with pytest.raises(DeletionRefused, match="system / mount-root|symlink"):
-            delete_path("/should/not/run", allowed_roots=["/data/.."])
+            _remove("/should/not/run", ["/data/.."])
 
     def test_refuses_symlink_root_at_validation(self, tmp_path):
         """A symlinked allowed-root entry must be caught at validation, before IO."""
@@ -582,7 +489,7 @@ class TestDeletePathStrictDescendant:
         link_root = tmp_path / "link"
         link_root.symlink_to(real_root)
         with pytest.raises(DeletionRefused, match="symlink"):
-            delete_path(str(link_root / "f.txt"), allowed_roots=[str(link_root)])
+            _remove(str(link_root / "f.txt"), [str(link_root)])
         # Real root still intact.
         assert real_root.exists()
         assert (real_root / "f.txt").exists()
@@ -600,7 +507,7 @@ class TestDeletePathStrictDescendant:
         target_dir.mkdir()
         (target_dir / "1.mkv").write_text("x")
         with pytest.raises(DeletionRefused, match="strict descendant"):
-            delete_path(str(tmp_path), allowed_roots=[str(tmp_path)])
+            _remove(str(tmp_path), [str(tmp_path)])
         # Mount-root contents survive.
         assert target_dir.exists()
         assert (target_dir / "1.mkv").exists()
@@ -608,18 +515,17 @@ class TestDeletePathStrictDescendant:
     def test_allows_strict_descendant(self, tmp_path):
         """Sanity check: a strict descendant deletion still works."""
         root = tmp_path / "library"
-        root.mkdir()
-        target = root / "movie"
-        target.mkdir()
-        (target / "f.mkv").write_text("data")
-        delete_path(str(target), allowed_roots=[str(root)])
+        target = root / "movie" / "f.mkv"
+        target.parent.mkdir(parents=True)
+        target.write_text("data")
+        _remove(target, [str(root)])
         assert not target.exists()
         assert root.exists()
 
     def test_refuses_relative_target_path(self, tmp_path):
         """Target paths must be absolute — relative paths anchor on CWD."""
         with pytest.raises(DeletionRefused, match="absolute"):
-            delete_path("relative/target", allowed_roots=[str(tmp_path)])
+            _remove("relative/target", [str(tmp_path)])
 
     def test_picks_longest_matching_root(self, tmp_path):
         """When two roots share a parent, the most-specific one wins.
@@ -640,12 +546,12 @@ class TestDeletePathStrictDescendant:
 
         # Both orderings must work — picking the more general parent is
         # the bug; picking the most-specific descendant is the fix.
-        delete_path(str(target), allowed_roots=[str(outer), str(inner)])
+        _remove(str(target), [str(outer), str(inner)])
         assert not target.exists()
 
         # Same again with the inner mounted first.
         target.write_text("data")
-        delete_path(str(target), allowed_roots=[str(inner), str(outer)])
+        _remove(str(target), [str(inner), str(outer)])
         assert not target.exists()
 
 
@@ -661,7 +567,7 @@ class TestForbiddenRootsMacOS:
     @pytest.mark.parametrize("root", ["/private", "/private/tmp", "/private/var", "/private/etc"])
     def test_private_subtrees_refused(self, root):
         with pytest.raises(DeletionRefused, match="system / mount-root"):
-            delete_path(f"{root}/somefile", allowed_roots=[root])
+            _remove(f"{root}/somefile", [root])
 
 
 class TestGetDirectorySize:
@@ -703,32 +609,3 @@ class TestGetDirectorySize:
 
         # Only here.bin counts; the symlinked sibling tree is skipped.
         assert get_directory_size(str(root)) == 100
-
-
-class TestSafeRmtreeIsPrivate:
-    """``_safe_rmtree`` must not be reachable from the public package surface."""
-
-    def test_not_in_storage_barrel_all(self):
-        from mediaman.services.infra import storage
-
-        assert "_safe_rmtree" not in storage.__all__
-
-    def test_not_reexported_from_infra_top_level(self):
-        import mediaman.services.infra as infra
-
-        assert not hasattr(infra, "_safe_rmtree")
-
-    def test_symlinked_allowed_root_refused_via_delete_path(self, tmp_path):
-        """The only public entry, ``delete_path``, still refuses a symlinked
-        allowed-root — single entry point, defence intact."""
-        real_root = tmp_path / "real"
-        real_root.mkdir()
-        target = real_root / "sub"
-        target.mkdir()
-        (target / "f.txt").write_text("x")
-        link_root = tmp_path / "link"
-        link_root.symlink_to(real_root, target_is_directory=True)
-
-        with pytest.raises(DeletionRefused, match="symlink"):
-            delete_path(str(target), allowed_roots=[str(link_root)])
-        assert target.exists()

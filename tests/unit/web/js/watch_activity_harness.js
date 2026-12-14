@@ -280,6 +280,13 @@ const scenarios = {
     };
   },
 
+  async ownPlayer() {
+    const own = { user: '', device: 'mediaman', kind: 'web', title: 'Heron Lake', transcode: false, local: true, rate: 0, own: true };
+    const p = await page({ live: { sources: { plex: 'ok', nzbget: 'off', docker: 'ok' }, downloads: null, sessions: [own] } });
+    await p.open();
+    return { say: p.text('.act-say'), sub: p.text('.act-row.act-c--plex .act-row__sub'), list: p.text('.act-row.act-c--plex .act-sub') };
+  },
+
   async plexDown() {
     const p = await page({ live: { sources: { plex: 'down', nzbget: 'ok', docker: 'ok' }, sessions: [] } });
     await p.open();

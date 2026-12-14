@@ -148,6 +148,8 @@ def test_a_disk_is_named_by_what_its_libraries_hold_and_by_its_key_once_gone(
 
     assert sorted(d.name for d in disks) == ["Films", "TV & Anime"]
     assert disk_name(anime, disks) == "TV & Anime"
+    # A folder that was a disk of its own while it could not be read.
+    assert disk_name(tv, disks) == "TV & Anime"
     assert disk_name("/old/disk", disks) == "/old/disk"
 
 

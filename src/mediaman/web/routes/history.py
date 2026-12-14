@@ -5,6 +5,7 @@ import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, tzinfo
 from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -13,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.core.format import format_bytes, title_from_audit_detail
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
 from mediaman.scanner.repository.audit import (
     AuditRow,
@@ -21,6 +23,8 @@ from mediaman.scanner.repository.audit import (
 )
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
+from mediaman.services.eviction.line import scan_zone
+from mediaman.services.eviction.playing import own_plays
 from mediaman.services.plex_link import sync
 from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
 from mediaman.web.history_text import (
@@ -273,7 +277,10 @@ def _security_detail(detail: str | None, actor: str | None) -> str:
 
 
 def _build_item(
-    r: AuditRow, keep_free_gb: int | None = None, facts: EvictionFacts | None = None
+    r: AuditRow,
+    keep_free_gb: int | None = None,
+    facts: EvictionFacts | None = None,
+    zone: tzinfo = UTC,
 ) -> dict[str, object]:
     action = r.action
     is_security = isinstance(action, str) and action.startswith("sec:")
@@ -321,6 +328,7 @@ def _build_item(
         space_impact=space_impact,
         keep_free_gb=keep_free_gb,
         facts=facts,
+        zone=zone,
     )
     return {
         "id": r.id,
@@ -485,6 +493,7 @@ def _eviction_facts(
     entries: Sequence[repo.Entry],
     username: str,
     disks: Sequence[LibraryDisk],
+    zone: tzinfo,
 ) -> dict[int, EvictionFacts]:
     """What the records hold beside each evicted title's event and each download that waited,
     with where *username* had got to in an evicted title, and when a title that was downloaded
@@ -509,10 +518,12 @@ def _eviction_facts(
             if fact.path and e.id not in recorded and (e.detail or "").startswith("for:"):
                 found = disk_of_path(fact.path, list(disks))
                 disk = found.name if found else ""
-            out[e.id] = eviction_facts(fact, disk, recorded.get(e.id), places.get(e.media_item_id))
+            out[e.id] = eviction_facts(
+                fact, disk, recorded.get(e.id), places.get(e.media_item_id), zone
+            )
     for e in waited:
         if e.id in recorded:
-            out[e.id] = eviction_facts(None, "", recorded[e.id])
+            out[e.id] = eviction_facts(None, "", recorded[e.id], zone=zone)
     for e in rows:
         if e.action == "re_downloaded" and (at := repo.evicted_before(conn, e.id, e.media_item_id)):
             out[e.id] = EvictionFacts(evicted_at=at)
@@ -531,15 +542,18 @@ def _items(
         if any(not isinstance(e, repo.Play) and e.action in named for e in entries)
         else []
     )
-    facts = _eviction_facts(conn, entries, viewer.username, disks)
+    zone = scan_zone(conn)
+    facts = _eviction_facts(conn, entries, viewer.username, disks, zone)
+    playing = own_plays() if any(isinstance(e, repo.Play) for e in entries) else set()
+    now = now_utc()
     items = []
     for entry in entries:
         if isinstance(entry, repo.Play):
-            item, who = play_item(entry), whose[entry.ref]
+            item, who = play_item(entry, playing, now), whose[entry.ref]
         else:
             fact = facts.get(entry.id)
             kept = fact.keep_free_gb if fact and fact.keep_free_gb is not None else keep_free_gb
-            item = _build_item(_in_disk_names(entry, disks), kept, fact)
+            item = _build_item(_in_disk_names(entry, disks), kept, fact, zone)
             who = whose[entry.id]
             if not viewer.is_admin:
                 item = own_item(item, viewer.username)
