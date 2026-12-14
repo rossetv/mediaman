@@ -123,7 +123,7 @@ def format_bytes(n: int | None) -> str:
     if not n or n <= 0:
         return "0 B"
     units = (("B", 1), ("KB", 1 << 10), ("MB", 1 << 20), ("GB", 1 << 30), ("TB", 1 << 40))
-    i = max(k for k, (_, threshold) in enumerate(units) if n >= threshold)
+    i = max((k for k, (_, threshold) in enumerate(units) if n >= threshold), default=0)
     if i == 0:
         return f"{n} B"
     text = _one_place(n / units[i][1])

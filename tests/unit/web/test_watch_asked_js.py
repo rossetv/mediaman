@@ -36,8 +36,8 @@ def test_each_title_says_where_it_is_and_one_that_just_came_is_marked() -> None:
         "Almost ready",
         "Downloading",
         "Looking for it",
-        "Coming 14 December",
-        "Coming 1 Mar 2027",
+        "Coming 14 Dec",
+        "Coming Mar 2027",
         "Not out yet",
     ]
     assert out["states"][:6] == ["new", "new", "new", "ready", "new", "ready"]

@@ -211,6 +211,30 @@ const scenarios = {
     return { label: await said({ label: 'English' }, []), named: await said({ language_name: 'Français', label: 'Track 1' }, ['en']),
       none: await said({ label: 'Track 1' }, ['en', 'es']), bare: await said({}, []) };
   },
+  // Ten audio languages, a commentary among them, and seven subtitles: each counted.
+  async languagesManyAudio() {
+    const audio = ['en', 'fr', 'es', 'de', 'ja', 'it', 'pt', 'pl', 'ru', 'ko'].map((language, i) => ({ id: String(i + 20), language: language, commentary: false }));
+    audio.push({ id: '40', language: 'nl', commentary: true });
+    const { p } = await openAdd('movie-120', '120', ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl'], audio);
+    const few = await openAdd('movie-120', '120', ['en'], audio.slice(0, 3));
+    return [p.q('.lp-langs-words').textContent, few.p.q('.lp-langs-words').textContent];
+  },
+  /* Try again pressed from the keyboard: the line as it waits on the answer, and then as it has it. */
+  async languagesRetryWaits() {
+    const { p } = await languagesAnswering([503]);
+    let answer;
+    p.routes['/api/watch/tracks/120'] = () => new Promise((resolve) => { answer = resolve; });
+    const line = p.q('.lp-langs');
+    const again = p.q('.lp-langs-again');
+    again.focus();
+    click(p.doc, again);
+    const seen = () => ({ busy: line.getAttribute('aria-busy'), words: line.querySelector('.lp-langs-words').textContent,
+      bar: !!line.querySelector('.lp-langs-skel'), again: !again.hidden, focus: p.doc.activeElement.className });
+    const waiting = seen();
+    answer({ audio: '1', subtitle: null, remembered: false, defaults: {}, audio_tracks: [{ id: '1', language: 'en', commentary: false }], subtitle_tracks: [] });
+    await settle();
+    return { waiting, came: seen() };
+  },
   async languagesMany() {
     return addLanguage('movie-120', '120', null, ['en', 'fr', 'de', 'es', 'it', 'pt', 'en']);
   },

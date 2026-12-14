@@ -61,8 +61,9 @@
   function comingText(item) {
     var date = dateOf(item);
     if (!date) return 'Not out yet';
-    if (date.year === new Date(Date.now()).getFullYear()) return 'Coming ' + date.day + ' ' + date.month;
-    return 'Coming ' + date.day + ' ' + date.month.slice(0, 3) + ' ' + date.year;
+    // Short enough for the narrowest card; a later year's day is on the poster's calendar leaf.
+    if (date.year === new Date(Date.now()).getFullYear()) return 'Coming ' + date.day + ' ' + date.month.slice(0, 3);
+    return 'Coming ' + date.month.slice(0, 3) + ' ' + date.year;
   }
 
   /* [what it says, its icon or null for a dot] */
