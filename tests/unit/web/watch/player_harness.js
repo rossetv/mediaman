@@ -5414,6 +5414,7 @@ const scenarios = {
       click: () => press(p.video),
       touch: () => press(p.video, 'touch'),
       space: () => key(' '),
+      k: () => key('k'),
       escape: () => key('Escape'),
       button: () => press(p.q('[data-play]')),
     };

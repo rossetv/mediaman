@@ -2426,6 +2426,10 @@
     restartStream(true);
   }
 
+  /* While the next-episode card counts down, the play key is the Play button: it plays this one again. */
+  function playKeyIsButton() { return countdownTimer !== null && !shown(els.message); }
+  var cancelFocusedByCard = false; // the card put the focus on its Cancel, not the person
+
   /* Where the next-episode card waits only the Play button plays this one again. */
   function togglePlay(byButton) {
     if (onTv()) return;
@@ -3731,7 +3735,10 @@
     if (e.pointerType === 'mouse') showControls();
   });
   /* Keyboard focus must never land on controls that cannot be seen. */
-  root.addEventListener('focusin', showControls);
+  root.addEventListener('focusin', function (e) {
+    if (e.target !== els.upnextCancel) cancelFocusedByCard = false;
+    showControls();
+  });
 
   /* A click on the picture plays or pauses; a tap shows or hides the controls.
      With a menu open either only closes it; at the end of the video neither
@@ -3798,7 +3805,7 @@
     }
     showControls();
     /* Option and Tab is how Safari reaches the buttons. */
-    if (e.key === 'Tab') focusByPointer = false;
+    if (e.key === 'Tab') focusByPointer = cancelFocusedByCard = false;
     if (e.ctrlKey || e.metaKey || e.altKey || onTv() || opening() || lostShown) return;
     var tag = e.target && e.target.tagName;
     var onControl = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT';
@@ -3822,13 +3829,13 @@
       }
     }
     if (e.key === ' ' || e.key === 'Spacebar') {
-      if (onControl) {
+      if (onControl && !(cancelFocusedByCard && e.target === els.upnextCancel && playKeyIsButton())) {
         /* Space presses a control the keyboard is on, not one the mouse left the focus on. */
         if (!focusByPointer || !e.target.closest('.player-chrome, .player-rate')) return;
         e.target.blur();
       }
       e.preventDefault();
-      if (!e.repeat) togglePlay(false);
+      if (!e.repeat) togglePlay(playKeyIsButton());
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       if (els.rate.contains(e.target)) {
         e.preventDefault();
@@ -3847,7 +3854,7 @@
       stepVolume(e.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP);
     } else if (e.key === 'k' || e.key === 'K') {
       e.preventDefault();
-      if (!e.repeat) togglePlay(false);
+      if (!e.repeat) togglePlay(playKeyIsButton());
     } else if (e.key === 'c' || e.key === 'C') {
       var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
         return wrap && wrap.querySelector('[data-av-btn]');
@@ -4280,7 +4287,10 @@
     showControls();
     if (!counts) return;
     // Whoever wants the next episode need only wait: a press is for staying.
-    if (!(els.rate && els.rate.contains(document.activeElement))) els.upnextCancel.focus({ preventScroll: true });
+    if (!(els.rate && els.rate.contains(document.activeElement))) {
+      els.upnextCancel.focus({ preventScroll: true });
+      cancelFocusedByCard = document.activeElement === els.upnextCancel;
+    }
     var until = Date.now() + COUNTDOWN_S * 1000;
     var count = function () {
       var left = Math.max(0, Math.ceil((until - Date.now()) / 1000));

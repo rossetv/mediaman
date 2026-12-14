@@ -617,17 +617,18 @@ def test_cancel_under_reduced_motion_hides_the_card_at_once(markup):
     assert out["afterClick"]["hidden"] is True
 
 
-@pytest.mark.parametrize("way", ["click", "touch", "space", "escape"])
+@pytest.mark.parametrize("way", ["click", "touch", "escape"])
 def test_a_stop_during_the_countdown_stays_at_the_end_and_never_replays(markup, way):
     out = run(markup, "upnext_stops")
     assert out[way] == {"counting": "Play", "replayed": 0, "leaving": True, "after": "Play"}
     assert out["href"] == "/watch/play/1"
 
 
-def test_play_during_the_countdown_stops_it_and_plays_the_episode_again(markup):
+@pytest.mark.parametrize("way", ["button", "space", "k"])
+def test_play_during_the_countdown_stops_it_and_plays_the_episode_again(markup, way):
     out = run(markup, "upnext_stops")
-    assert out["button"]["counting"] == "Play"
-    assert (out["button"]["replayed"], out["button"]["leaving"]) == (1, True)
+    assert out[way]["counting"] == "Play"
+    assert (out[way]["replayed"], out[way]["leaving"]) == (1, True)
     assert out["href"] == "/watch/play/1"
 
 
