@@ -90,7 +90,7 @@ It asks for the username and password. `--username NAME` skips the first questio
 `docker inspect` shows a container's environment, and with it the key. To keep it out, give mediaman the key as a file. With mediaman running, copy its key, from `MEDIAMAN_SECRET_KEY` or else the `/data/secret.key` it made, into `mediaman.key`:
 
 ```bash
-[ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman sh -c 'printenv MEDIAMAN_SECRET_KEY || cat /data/secret.key' > mediaman.key) && [ -s mediaman.key ] && echo ok
+[ ! -e mediaman.key ] && (umask 077 && docker compose exec -T mediaman sh -c 'k=$(printenv MEDIAMAN_SECRET_KEY); [ -n "$k" ] && echo "$k" || cat /data/secret.key' > mediaman.key) && [ -s mediaman.key ] && echo ok
 ```
 
 It prints `ok` only when it made the file and the file holds a key. If it prints nothing, stop here and change nothing else. If `mediaman.key` was there already, do not touch it: it may be the only copy of your key. If the line made it but left it empty, `[ -s mediaman.key ] || rm mediaman.key` removes it only while it is empty; then look at why `docker compose exec` failed.
@@ -125,7 +125,7 @@ If you started mediaman with `docker run`, do not make a new key: the database o
 If that folder already has a `.env`, rename it, and afterwards add back any other lines it held. Then, with mediaman running:
 
 ```bash
-key=$(docker exec mediaman sh -c 'printenv MEDIAMAN_SECRET_KEY || cat /data/secret.key') && [ -n "$key" ] && [ ! -e .env ] &&
+key=$(docker exec mediaman sh -c 'k=$(printenv MEDIAMAN_SECRET_KEY); [ -n "$k" ] && echo "$k" || cat /data/secret.key') && [ -n "$key" ] && [ ! -e .env ] &&
 docker pull rossetv/mediaman &&
 docker stop mediaman &&
 docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-data.tgz -C /data . &&
@@ -401,7 +401,7 @@ To change the key, for example because someone else may have seen it, keep the o
 2. If the key is the one mediaman made in `/data/secret.key`, with no `.env` yet, make one that holds the old key and a new one:
 
    ```bash
-   old=$(docker compose exec -T mediaman sh -c 'printenv MEDIAMAN_SECRET_KEY || cat /data/secret.key') && [ -n "$old" ] && [ ! -e .env ] && (umask 077 && printf "MEDIAMAN_SECRET_KEY=%s\nMEDIAMAN_SECRET_KEY_PREVIOUS=%s\n" "$(openssl rand -hex 32)" "$old" > .env) && echo ok
+   old=$(docker compose exec -T mediaman sh -c 'k=$(printenv MEDIAMAN_SECRET_KEY); [ -n "$k" ] && echo "$k" || cat /data/secret.key') && [ -n "$old" ] && [ ! -e .env ] && (umask 077 && printf "MEDIAMAN_SECRET_KEY=%s\nMEDIAMAN_SECRET_KEY_PREVIOUS=%s\n" "$(openssl rand -hex 32)" "$old" > .env) && echo ok
    ```
 
    It prints `ok` when it made the file. If you already keep the key in `.env`, rename `MEDIAMAN_SECRET_KEY` there to `MEDIAMAN_SECRET_KEY_PREVIOUS`, then add a new key:
