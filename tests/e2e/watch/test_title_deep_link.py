@@ -214,3 +214,40 @@ def test_a_long_unbroken_word_in_a_film_s_overview_stays_within_a_phone_s_width(
         assert right <= width, (right, width)
     finally:
         context.close()
+
+
+# How far the title and the lines under it sit below the kind line above the title. The head's
+# own foot moves with what else fills in, so only these distances say whether the title's
+# placeholder kept the room of its line.
+_BELOW_KIND = """() => {
+  const top = (s) => document.querySelector(s).getBoundingClientRect().top;
+  return ['.ttl__title', '.ttl__tagline', '.ttl__meta'].map((s) => top(s) - top('.ttl__kind'));
+}"""
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920])
+def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
+    browser: Any, watch_app: WatchApp, width: int
+) -> None:
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("bob"), clock=False
+    )
+    held: list[Any] = []
+    context.route("**/api/watch/title/*", lambda route: held.append(route))
+    page = context.new_page()
+    page.set_viewport_size({"width": width, "height": 900})
+    try:
+        page.goto(f"{watch_app.url}{FILM}")
+        page.wait_for_selector(".ttl__title-skel", timeout=10_000)
+        assert held, "the title was not asked for"
+        page.wait_for_timeout(HELD_MS)  # the page's own opening motion is over
+        before = page.evaluate(_BELOW_KIND)
+
+        held[0].continue_()
+        page.wait_for_function("() => !document.querySelector('.ttl__title-skel')", timeout=5_000)
+        page.wait_for_timeout(300)
+        after = page.evaluate(_BELOW_KIND)
+
+        assert max(abs(a - b) for a, b in zip(after, before)) <= 0.5, (before, after)
+    finally:
+        context.close()
