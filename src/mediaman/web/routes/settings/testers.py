@@ -16,11 +16,13 @@ import time
 from collections.abc import Callable
 from typing import Protocol
 
+import anthropic
 import requests as _requests
 from defusedxml.ElementTree import ParseError
 from fastapi.responses import JSONResponse
 from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
+from mediaman.services.ai.claude import clear_refusal as clear_claude_refusal
 from mediaman.services.downloads.nzbget import NzbgetError
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
 from mediaman.services.mail.provider import (
@@ -90,6 +92,7 @@ SERVICE_TESTER_KEYS: dict[str, set[str]] = {
     "docker": {"docker_proxy_url"},
     "email": set(MAIL_SETTING_KEYS),
     "openai": {"openai_api_key"},
+    "anthropic": {"anthropic_api_key"},
     "tmdb": {"tmdb_read_token"},
     "omdb": {"omdb_api_key"},
 }
@@ -413,6 +416,33 @@ def test_openai(settings: dict[str, object]) -> JSONResponse:
     if json.loads(bytes(response.body)).get("ok") is True:
         clear_openai_refusal(api_key)
     return response
+
+
+@_register("anthropic")
+def test_anthropic(settings: dict[str, object]) -> JSONResponse:
+    api_key = str(settings.get("anthropic_api_key") or "")
+    if not api_key:
+        return respond_failure("Anthropic API key is required", status=200)
+    if not _API_KEY_RE.match(api_key):
+        return _failure("auth_failed: API key contains invalid characters", _BAD_KEY_CHARS)
+    try:
+        with anthropic.Anthropic(
+            api_key=api_key, max_retries=0, timeout=anthropic.Timeout(15.0, connect=5.0)
+        ) as client:
+            client.models.list(limit=1)
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+        return _failure("auth_failed", _REJECTED)
+    except anthropic.APITimeoutError:
+        return _failure("timeout", _TIMED_OUT)
+    except anthropic.APIConnectionError:
+        return _failure("connection_refused", _UNREACHABLE)
+    except anthropic.APIStatusError as exc:
+        return _failure(
+            f"other: HTTP {exc.status_code}",
+            f"The service answered with an error (HTTP {exc.status_code}).",
+        )
+    clear_claude_refusal(api_key)
+    return JSONResponse({"ok": True})
 
 
 @_register("tmdb")

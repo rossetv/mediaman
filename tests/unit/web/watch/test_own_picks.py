@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.time import now_iso, now_utc
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.ai import call as ai_call
+from mediaman.services.ai import claude
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError, SSRFRefused
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations import prompts, user_picks
+from mediaman.services.openai.recommendations import mix, personal, prompts, user_picks
 from mediaman.services.openai.recommendations.reasons import SHARED_WHY
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
@@ -461,8 +463,8 @@ class TestRefresh:
 
         sent: list[str] = []
 
-        def call(prompt, conn, use_web_search=False, *, secret_key=None):
-            sent.append(prompt)
+        def call(job, instructions, prompt, conn, *, secret_key=None, schema=None):
+            sent.append(f"{instructions}\n{prompt}")
             return [{"title": "Glass Onion", "media_type": "movie", "reason": "A heist."}]
 
         # The refusal is process-wide; one left by an earlier test would stop every refresh here.
@@ -470,8 +472,8 @@ class TestRefresh:
         monkeypatch.setattr(openai_client, "_refused_at", 0.0)
         monkeypatch.setattr(own.threading, "Thread", AtOnce)
         monkeypatch.setattr(own, "build_plex_from_db", lambda *_a: None)
-        monkeypatch.setattr(prompts, "call_openai", call)
-        monkeypatch.setattr(prompts, "ask_openai", call)
+        monkeypatch.setattr(prompts, "ask", call)
+        monkeypatch.setattr(mix, "ask", call)
         monkeypatch.setattr("mediaman.services.media_meta.omdb.fetch_ratings", lambda *_a, **_k: {})
         monkeypatch.setattr(
             FakeTmdb,
@@ -570,7 +572,7 @@ class TestRefresh:
         self, people, conn, openai, monkeypatch
     ):
         self._play(conn, "amy", 5)
-        monkeypatch.setattr(prompts, "ask_openai", lambda *_a, **_k: [])
+        monkeypatch.setattr(prompts, "ask", lambda *_a, **_k: [])
         people["amy"].post("/api/watch/picks/refresh")
 
         status = people["amy"].get("/api/watch/picks/refresh").json()
@@ -592,7 +594,7 @@ class TestRefresh:
 
         self._play(conn, "amy", 5)
         monkeypatch.setattr(openai_client._OPENAI_CLIENT, "post", post)
-        monkeypatch.setattr(prompts, "ask_openai", openai_client.ask_openai)
+        monkeypatch.setattr(prompts, "ask", ai_call.ask)
         people["amy"].post("/api/watch/picks/refresh")
 
         status = people["amy"].get("/api/watch/picks/refresh").json()
@@ -606,7 +608,7 @@ class TestRefresh:
 
         self._play(conn, "amy", 5)
         monkeypatch.setattr(openai_client._OPENAI_CLIENT, "post", post)
-        monkeypatch.setattr(prompts, "ask_openai", openai_client.ask_openai)
+        monkeypatch.setattr(prompts, "ask", ai_call.ask)
         people["amy"].post("/api/watch/picks/refresh")
         # Refused meanwhile, by another call.
         monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-test"))
@@ -627,6 +629,31 @@ class TestRefresh:
         resp = people["amy"].post("/api/watch/picks/refresh")
         assert (resp.status_code, resp.json()["error"]) == (409, "unavailable")
         assert conn.execute("SELECT COUNT(*) FROM user_pick_runs").fetchone()[0] == 0
+
+    def test_a_claude_key_alone_makes_picks_when_claude_is_chosen(self, people, conn, openai):
+        self._play(conn, "amy", 5)
+        conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+
+        assert people["amy"].post("/api/watch/picks/refresh").status_code == 202
+        assert openai
+
+    def test_the_scan_makes_picks_with_a_claude_key_alone(self, people, conn, openai):
+        self._play(conn, "amy", 5)
+        conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+
+        assert personal.refresh_people(conn, None, secret_key="0123456789abcdef" * 4) == 1
+
+    def test_a_refused_claude_key_offers_no_refresh(self, people, conn, openai, monkeypatch):
+        self._play(conn, "amy", 5)
+        insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+        monkeypatch.setattr(claude, "_refused_key", claude._digest("sk-ant"))
+        monkeypatch.setattr(claude, "_refused_at", monotonic())
+
+        mine = people["amy"].get("/api/watch/picks/refresh").json()["my_refresh"]
+        assert (mine["reason"], mine["provider"]) == ("unavailable", "Claude")
+        assert openai == []
 
     @pytest.mark.parametrize(
         ("plays", "setting", "reason"),

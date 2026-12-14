@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
+from tests.helpers.templates import with_app_globals
 
 
 class _Form(HTMLParser):
@@ -45,7 +46,7 @@ class _Form(HTMLParser):
 def test_each_field_that_can_be_refused_has_the_place_its_reason_is_said_in(
     app_factory, authed_client, conn, router, path, form, fields
 ):
-    templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    templates = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
     app = app_factory(router, conn=conn, state_extras={"templates": templates})
     found = _Form(form)
     found.feed(authed_client(app, conn).get(path).text)

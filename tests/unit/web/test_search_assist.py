@@ -15,10 +15,11 @@ from fastapi.testclient import TestClient
 
 from mediaman.core.time import now_utc
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.ai import call as ai_call
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations import personal, prompts
+from mediaman.services.openai.recommendations import mix, personal, prompts
 from mediaman.services.openai.recommendations.taste import read_taste
 from mediaman.services.openai.search_assist import answers, phrases, tonight
 from mediaman.services.rate_limit import RateLimiter
@@ -110,16 +111,16 @@ class Model:
 
     def __init__(self) -> None:
         self.prompts: list[str] = []
-        #: What else each call asked for: its kind, reasoning effort and the like.
+        #: What else each call asked for: its job, schema and the like.
         self.asked: list[dict] = []
         self.items: list[dict] = []
         self.meanwhile = lambda conn: None
         self.error: Exception | None = None
 
-    def __call__(self, prompt, conn, use_web_search=False, *, secret_key=None, **kw):
-        assert not use_web_search
-        self.prompts.append(prompt)
-        self.asked.append(kw)
+    def __call__(self, job, instructions, prompt, conn, *, secret_key=None, **kw):
+        assert not kw.get("web_search")
+        self.prompts.append(f"{instructions}\n{prompt}")
+        self.asked.append({"job": job, **kw})
         self.meanwhile(conn)
         if self.error is not None:
             raise self.error
@@ -182,8 +183,8 @@ def tmdb(monkeypatch):
 @pytest.fixture
 def model(monkeypatch):
     fake = Model()
-    monkeypatch.setattr(phrases, "call_openai", fake)
-    monkeypatch.setattr(answers, "ask_openai", fake)
+    monkeypatch.setattr(phrases, "ask", fake)
+    monkeypatch.setattr(answers, "ask", fake)
     return fake
 
 
@@ -480,11 +481,12 @@ class TestPhrases:
         amy.get(BASE)
         assert len(model.prompts) == 2
 
-    def test_phrases_are_asked_for_with_brief_thinking(self, amy, model):
+    def test_phrases_are_asked_for_as_their_own_job_held_to_their_schema(self, amy, model):
         _search(amy, "heist")
         _six(model)
         amy.get(BASE)
-        assert model.asked[-1]["effort"] == "low"
+        assert model.asked[-1]["job"] == "phrases"
+        assert model.asked[-1]["schema"] is phrases.SCHEMA
 
     def test_a_failed_try_is_not_made_again_that_day(self, amy, model):
         _search(amy, "heist")
@@ -699,7 +701,7 @@ class TestAsk:
         def post(*_a, **_k):
             raise exc
 
-        monkeypatch.setattr(answers, "ask_openai", openai_client.ask_openai)
+        monkeypatch.setattr(answers, "ask", ai_call.ask)
         monkeypatch.setattr(openai_client, "_refused_key", None)
         monkeypatch.setattr(openai_client._OPENAI_CLIENT, "post", post)
 
@@ -967,8 +969,8 @@ class TestRuns:
         self, amy, conn, model, monkeypatch
     ):
         monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: None)
-        monkeypatch.setattr(prompts, "call_openai", model)
-        monkeypatch.setattr(prompts, "ask_openai", model)
+        monkeypatch.setattr(prompts, "ask", model)
+        monkeypatch.setattr(mix, "ask", model)
         _own(conn, 1, 2, 3, 5, 6)
         for tmdb_id in (1, 2, 3, 5, 6):
             _play(conn, str(100 + tmdb_id))

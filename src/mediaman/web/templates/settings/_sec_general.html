@@ -76,13 +76,14 @@
     {% endcall %}
   {% endcall %}
 
-  {% call c.setg_card(title="AI features", sub="GPT-powered recommendations surfaced in the weekly email and on Watch.") %}
+  {% call c.setg_card(title="AI features", sub="AI recommendations in the weekly email and on Watch.") %}
     {% set sugg_on = settings.get('suggestions_enabled', True) not in (False, 'false', 'False', 0, '0') %}
+    {% set ai_name = ai_provider_name or 'OpenAI' %}
     {# Hand-made rather than setg_row: the fold comes after the switch, so on a phone the switch stays by its words. #}
     <div class="setg-row">
       <div>
         <div class="setg-row-lbl">AI recommendations</div>
-        <div class="setg-row-sub"><p id="setg-ai-sub">OpenAI makes picks for each person, and new and popular picks for everyone, using your key. It never gets an account name. Turning this off stops both kinds of picks, but people can still ask in search.</p></div>
+        <div class="setg-row-sub"><p id="setg-ai-sub">{{ ai_name }} makes picks for each person, and new and popular picks for everyone, using your key. It never gets an account name. Turning this off stops both kinds of picks, but people can still ask in search.</p></div>
       </div>
       <div>
         <span class="tog {% if sugg_on %}on{% endif %}" role="switch" tabindex="0" aria-label="AI recommendations" aria-describedby="setg-ai-sub"
@@ -90,21 +91,21 @@
               aria-checked="{{ 'true' if sugg_on else 'false' }}"></span>
         <input type="hidden" id="suggestions_enabled" value="{{ 'true' if sugg_on else 'false' }}">
       </div>
-      {% set ai_need = 'refused' if openai_key_refused else ('key' if sugg_on and not settings.get('openai_api_key') else '') %}
+      {% set ai_need = 'refused' if ai_key_state == 'refused' else ('key' if sugg_on and ai_key_state == 'no_key' else '') %}
       <div class="setg-row-sub ai-need{% if ai_need %} is-open{% endif %}" id="setg-ai-need" data-need="{{ ai_need }}">
         <div><p role="status">
-          {%- if ai_need == 'refused' %}OpenAI refused the key. Check it in the <a href="#intg-openai">OpenAI card</a>.
-          {%- elif ai_need %}Needs an <a href="#intg-openai">OpenAI key</a>.{% endif -%}
+          {%- if ai_need == 'refused' %}{{ ai_name }} refused the key. Check it in the <a href="#intg-ai">AI card</a>.
+          {%- elif ai_need %}Needs {{ 'an' if ai_name == 'OpenAI' else 'a' }} <a href="#intg-ai">{{ ai_name }} key</a>.{% endif -%}
         </p></div>
       </div>
       <details class="setg-row-sub fold-more" id="setg-ai-more">
-        <summary id="setg-ai-more-toggle">What OpenAI gets {{ c.icon("i-chevron-down") }}</summary>
+        <summary id="setg-ai-more-toggle">What {{ ai_name }} gets {{ c.icon("i-chevron-down") }}</summary>
         <div>
           <p class="fold-more-head">Always:</p>
           <ul class="fold-more-list">
             <li>The titles each person played or marked as watched. That includes plays in Plex’s own apps once they link their Plex account.</li>
             <li>Their recent picks.</li>
-            <li>The titles OpenAI suggested before, with their year, description and reason, for it to choose from.</li>
+            <li>The titles {{ ai_name }} suggested before, with their year, description and reason, for it to choose from.</li>
             <li>For each person’s picks, which of the titles they played led to each one it suggested.</li>
             <li>The Plex server owner’s stars in Plex, once they link their Plex account. No one else’s stars.</li>
             <li>When someone asks in search, their question. When what they type reads as a request, it is sent once they pause typing, unless their Ask AI as I type is off.</li>

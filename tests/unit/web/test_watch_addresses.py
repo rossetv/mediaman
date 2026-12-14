@@ -94,6 +94,14 @@ def test_a_screen_address_answers_head_like_the_root(signed_in):
     assert signed_in("viewer").head("/show/severance-9530/season-2").status_code == 200
 
 
+@pytest.mark.parametrize(("old", "new"), [("scheduled", "reclaimable"), ("deleted", "evicted")])
+def test_a_renamed_storage_tab_address_leads_to_its_new_one(signed_in, old, new):
+    resp = signed_in("admin").get(f"/storage/{old}")
+
+    assert resp.status_code == 301
+    assert resp.headers["location"] == f"/storage/{new}"
+
+
 @pytest.mark.parametrize("path", _NOWHERE)
 def test_a_path_with_no_screen_is_not_found(signed_in, path):
     assert signed_in("admin").get(path).status_code == 404
@@ -107,8 +115,8 @@ def test_a_path_with_no_screen_is_not_found(signed_in, path):
         "/library",
         "/settings",
         "/storage",
-        "/storage/scheduled",
-        "/storage/deleted",
+        "/storage/reclaimable",
+        "/storage/evicted",
         "/storage/activity",
     ],
 )

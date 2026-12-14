@@ -8,7 +8,7 @@
  *   - Auto-test configured services on page load, and those a save has changed
  *   - Plex library sync button (#btn-sync-library), with the server's reason on failure
  *   - Refresh of the shared picks (#btn-refresh-picks), with how long until the next
- *   - The line by the AI switch (#setg-ai-need): a key to save, or the one OpenAI refused
+ *   - The line by the AI switch (#setg-ai-need): a key to save, or the one the provider in use refused
  *   - The section list's badge counting the services whose check failed
  *   - The Email card's fields and mark, for the provider chosen in it
  *
@@ -18,6 +18,7 @@
  *   MM.reauth.run (core/reauth.js)
  *   MM.settings.savebar.isEdited (settings/savebar.js)
  *   MM.settings.overview.paintService (settings/overview.js)
+ *   MM.settings.ai (settings/ai.js) — the AI card, told how its provider answers
  *   window.UIFeedback (toasts)
  *
  * Exposes:
@@ -117,9 +118,13 @@
   }
   function mailCheckFields(valueOf) { return mailCheckOf(mailProvider(valueOf)); }
 
+  /* The AI provider the settings choose: its key is the AI's to check. */
+  function aiProvider(valueOf) { return valueOf('ai_provider') === 'anthropic' ? 'anthropic' : 'openai'; }
+  function aiName(p) { return p === 'anthropic' ? 'Claude' : 'OpenAI'; }
+
   /* `fields` are what a service must have to be checked (or a function of the settings that
-     returns them), `also` what else its check reads. An `optional` one left unset is out of the
-     list's count. */
+     returns them), `also` what else its check reads, and `test` the check to ask for, where it is
+     not the service's own. An `optional` one left unset is out of the list's count. */
   var AUTO_CHECKS = [
     { service: 'plex',    fields: ['plex_url', 'plex_token'] },
     { service: 'sonarr',  fields: ['sonarr_url', 'sonarr_api_key'] },
@@ -127,7 +132,7 @@
     { service: 'nzbget',  fields: ['nzbget_url'], also: ['nzbget_username', 'nzbget_password'] },
     { service: 'docker',  fields: ['docker_proxy_url'], optional: true },
     { service: 'email',   fields: mailCheckFields, also: MAIL_KEYS },
-    { service: 'openai',  fields: ['openai_api_key'] },
+    { service: 'ai',      fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider },
     { service: 'tmdb',    fields: ['tmdb_read_token'] },
     { service: 'omdb',    fields: ['omdb_api_key'] },
   ];
@@ -160,7 +165,8 @@
   function drawWhy(service, tone, label, short) {
     var card = document.getElementById('intg-' + service);
     var body = card && card.querySelector('.intg-card-bd');
-    if (!body) return;
+    // The AI card says why under the key it is about.
+    if (!body || service === 'ai') return;
     var why = body.querySelector('.intg-why');
     var say = (tone === 'err' || tone === 'refused' || tone === 'warn') && label !== short;
     if (!why) {
@@ -254,7 +260,7 @@
       MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');
       setTimeout(function () {
         if (!isNewest(c.service, run)) return;
-        MM.api.post('/api/settings/test/' + encodeURIComponent(c.service) + '?auto=1')
+        MM.api.post('/api/settings/test/' + encodeURIComponent(c.test ? c.test(valueOf) : c.service) + '?auto=1')
           .then(function () {
             if (isNewest(c.service, run)) MM.settings.integrations.setConnStatus(c.service, 'ok', 'Connected');
           })
@@ -274,7 +280,7 @@
   var POLL_MAX_MS = 30000;
   var MAX_FAILURES = 8;
   var IDLE_LIMIT = 2; // "idle" twice running: the worker died without a result
-  var picks = { known: false, running: false, nextAt: null, hasKey: false, on: false };
+  var picks = { known: false, running: false, nextAt: null, hasKey: false, on: false, provider: 'openai' };
   var picksTimer = null;
 
   /* "14 h" or "75 min": how long until *iso*; minutes below two hours, so it never reads shorter than it is. */
@@ -289,7 +295,7 @@
   /* Why the shared picks cannot be refreshed now, in words; empty when they can. */
   function picksWhy() {
     if (!picks.on) return 'AI recommendations are switched off.';
-    if (!picks.hasKey) return 'Save an OpenAI key first.';
+    if (!picks.hasKey) return 'Save ' + (picks.provider === 'openai' ? 'an ' : 'a ') + aiName(picks.provider) + ' key first.';
     var left = picks.nextAt && waitText(picks.nextAt);
     return left ? 'The shared picks can be refreshed again in ' + left + '.' : '';
   }
@@ -299,6 +305,7 @@
     if (!btn) return;
     var name = 'Refresh shared picks for everyone';
     var left = picks.on && picks.hasKey && picks.nextAt ? waitText(picks.nextAt) : '';
+    // The row says what it refreshes; the button, short, says when.
     var why = picks.running ? '' : picksWhy();
     btn.textContent = '';
     if (picks.running) {
@@ -307,7 +314,7 @@
       spinner.setAttribute('aria-hidden', 'true');
       btn.appendChild(spinner);
     }
-    btn.appendChild(document.createTextNode(picks.running ? 'Refreshing shared picks…' : left ? 'Refresh shared picks in ' + left : name));
+    btn.appendChild(document.createTextNode(picks.running ? 'Refreshing…' : left ? 'Refresh in ' + left : 'Refresh'));
     if (picks.running || !picks.known || why) btn.setAttribute('aria-disabled', 'true');
     else btn.removeAttribute('aria-disabled');
     btn.setAttribute('aria-label', picks.running ? 'Refreshing shared picks for everyone' : left ? name + ', available in ' + left : name);
@@ -395,7 +402,8 @@
 
   /* What the refresh needs, as the settings are stored. */
   function readPicksSettings(valueOf) {
-    picks.hasKey = !!valueOf('openai_api_key');
+    picks.provider = aiProvider(valueOf);
+    picks.hasKey = !!valueOf(picks.provider + '_api_key');
     picks.on = [false, 'false'].indexOf(valueOf('suggestions_enabled')) === -1;
   }
 
@@ -421,23 +429,26 @@
 
   function aiLine() { return document.getElementById('setg-ai-need'); }
 
-  /* What the switch, as it now stands, lacks from OpenAI: the key OpenAI refused, or a stored key. */
+  /* What the switch, as it now stands, lacks from the provider in use: the key it refused, or a stored key. */
   function drawAiNeed() {
     var line = aiLine();
     if (!line) return;
     var sw = document.querySelector('[data-target="suggestions_enabled"]');
     var on = !sw || sw.getAttribute('aria-checked') === 'true';
     var need = aiRefused ? 'refused' : on && !picks.hasKey ? 'key' : '';
-    if (line.getAttribute('data-need') === need) return;
+    var name = aiName(picks.provider);
+    var said = need + ':' + name;
+    if (line.getAttribute('data-said') === said || (!need && !line.getAttribute('data-need'))) return;
     line.setAttribute('data-need', need);
+    line.setAttribute('data-said', said);
     line.classList.toggle('is-open', !!need);
     if (!need) return; // The words stay while the line shuts.
     var text = line.querySelector('p');
     var link = document.createElement('a');
-    link.href = '#intg-openai';
-    link.textContent = need === 'refused' ? 'OpenAI card' : 'OpenAI key';
+    link.href = '#intg-ai';
+    link.textContent = need === 'refused' ? 'AI card' : name + ' key';
     text.textContent = '';
-    text.append(need === 'refused' ? 'OpenAI refused the key. Check it in the ' : 'Needs an ', link, '.');
+    text.append(need === 'refused' ? name + ' refused the key. Check it in the ' : 'Needs ' + (picks.provider === 'openai' ? 'an ' : 'a '), link, '.');
   }
 
   function startAiNeed() {
@@ -502,8 +513,9 @@
       drawWhy(service, tone, label, word);
       if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word, optional);
       MM.settings.integrations.paintListCount();
-      // OpenAI took the saved key, which the server has forgotten refusing.
-      if (service === 'openai' && tone === 'ok' && aiRefused && !typed) {
+      if (service === 'ai' && MM.settings.ai) MM.settings.ai.conn(tone, label);
+      // The provider took the saved key, which the server has forgotten refusing.
+      if (service === 'ai' && tone === 'ok' && aiRefused && !typed) {
         aiRefused = false;
         drawAiNeed();
       }
@@ -559,9 +571,10 @@
     /* Checks each service that reads one of `keys`. `values` are the settings as now stored:
        a field may hold a newer edit. */
     recheck: function (keys, values) {
+      if (MM.settings.ai) MM.settings.ai.saved(keys);
       readPicksSettings(function (id) { return values[id]; });
       drawPicks();
-      if (keys.indexOf('openai_api_key') !== -1) aiRefused = false;
+      if (keys.indexOf(picks.provider + '_api_key') !== -1 || keys.indexOf('ai_provider') !== -1) aiRefused = false;
       drawAiNeed();
       function valueOf(id) { return values[id]; }
       autoTest(AUTO_CHECKS.filter(function (c) {
@@ -647,6 +660,7 @@
     /* A field a save was refused for sits in a provider not shown: that provider is chosen, as if by
        the person. */
     showField: function (field) {
+      if (MM.settings.ai) MM.settings.ai.showField(field);
       var set = field && field.closest && field.closest('.mail-set');
       var select = document.getElementById('mail_provider');
       if (!set || !select || !set.hidden) return;
@@ -741,6 +755,7 @@
       self.stackMailProviders();
       self.showMailProvider();
 
+      if (MM.settings.ai) MM.settings.ai.init();
       autoTest(AUTO_CHECKS, fieldValue);
       startPicks();
       startAiNeed();

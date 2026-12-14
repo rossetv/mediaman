@@ -135,6 +135,9 @@ class SmtpClient:
                     if exc.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", None)):
                         raise MailTransportError("host not found", server=self._server) from exc
                     raise MailTransportError("host lookup failed", server=self._server) from exc
+                except UnicodeError as exc:
+                    # A name the resolver cannot even encode (an empty or over-long label).
+                    raise MailTransportError("host not found", server=self._server) from exc
                 except OSError:
                     pass
             raise MailTransportError("refused by SSRF guard", server=self._server)

@@ -84,7 +84,7 @@ def test_an_old_settings_link_opens_its_section_and_closing_gives_the_focus_back
 def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> None:
     assert _run("oldHashes") == {
         "section": "/settings/libraries",
-        "card": "/settings/integrations/openai",
+        "card": "/settings/integrations/ai",
         "plex": "/profile/plex",
         "unknown": "/profile",
         "history": "/history?action=plays",
@@ -172,7 +172,7 @@ def test_a_place_without_a_view_of_its_own_shows_the_nearest_and_says_where_it_i
     out = _run("shownAndScroller")
     assert out["shown"] == [True, False]
     assert out["scroller"] == "settings"
-    assert out["told"] == ["shown settings settings/integrations/openai"]
+    assert out["told"] == ["shown settings settings/integrations/ai"]
     assert out["wide"] is True
     assert out["up"] == [False, "Settings"]
 

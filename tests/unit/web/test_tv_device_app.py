@@ -34,6 +34,7 @@ from mediaman.web.routes import tv_app
 from mediaman.web.routes._history_view import describe
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import browse_api, stream_api
+from tests.helpers.factories import insert_settings
 from tests.unit.web.test_cast import PLEX_URL, TOKEN
 from tests.unit.web.test_tv import (  # noqa: F401
     EPISODE,
@@ -844,3 +845,8 @@ def test_a_tv_switched_off_hdr_and_surround_is_sent_neither_whatever_its_page_sa
     tv.post("settings", {"hdr_surround": True})
     tv.poll(decodes=rich)
     assert _told(tv) == (True, True, True)
+
+
+def test_a_claude_key_alone_offers_the_ai_when_claude_is_chosen(tv, home, conn):
+    insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+    assert tv.get("me").json()["capabilities"]["ai"] is True

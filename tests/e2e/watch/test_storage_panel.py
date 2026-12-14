@@ -166,6 +166,24 @@ def _line(page: Any) -> list[str]:
     return [t.replace(" ", " ") for t in rows.all_inner_texts()]
 
 
+def test_storage_each_tab_has_its_own_path_and_a_renamed_one_still_opens(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280", False)
+    try:
+        _panel(page)
+        _tab(page, "evicted")
+        assert page.evaluate("location.pathname + location.hash") == "/storage/evicted"
+        _tab(page, "reclaimable")
+        assert page.evaluate("location.pathname + location.hash") == "/storage/reclaimable"
+        page.goto(f"{watch_state.url}/storage/deleted")
+        capture.settle(page)
+        assert page.evaluate("location.pathname") == "/storage/evicted"
+        page.wait_for_selector("#space-tab-evicted[aria-selected='true']")
+    finally:
+        page.context.close()
+
+
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
     browser: Any, watch_state: WatchApp, frames: Path, reduced: bool

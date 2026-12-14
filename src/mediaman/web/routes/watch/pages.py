@@ -140,7 +140,7 @@ _PATH_ORIGIN_RE = re.compile(
     r"(?P<path>/(?:show/(?:[a-z0-9-]{0,80}-)?(?:tmdb|rec|pick)?[0-9]{1,18}(?:/season-[0-9]{1,4})?"
     r"|movie/(?:[a-z0-9-]{0,80}-)?(?:tmdb|rec|pick)?[0-9]{1,18}"
     r"|all/[a-z_]{1,40}|genre/[a-z0-9-]{1,40}|person/[0-9]{1,18}(?:-[a-z0-9-]{0,80})?"
-    r"|search|downloads|storage(?:/(?:scheduled|deleted|activity))?))"
+    r"|search|downloads|storage(?:/(?:reclaimable|evicted|activity))?))"
     r"(\?(?P<query>[^#]*))?"
 )
 _SEASON_RE = re.compile(r"(/season-|[?&]season=)[0-9]+$")
@@ -1243,7 +1243,8 @@ _TITLE_SEGMENT_RE = re.compile(r"(?:.*-)?(?:tmdb|rec|pick)?[0-9]{1,18}")
 _SEASON_SEGMENT_RE = re.compile(r"season-[0-9]{1,4}")
 _SECTION_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
 _PROFILE_SUBS = frozenset({("subtitles", "language")})
-_STORAGE_TABS = frozenset({"scheduled", "deleted", "activity"})
+_STORAGE_TABS = frozenset({"reclaimable", "evicted", "activity"})
+_STORAGE_TABS_RENAMED = {"scheduled": "reclaimable", "deleted": "evicted"}
 _GENRE_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
 _PERSON_RE = re.compile(r"[0-9]{1,18}(?:-.*)?")
 _ROW_RE = re.compile(r"[a-z_]{1,40}")
@@ -1290,6 +1291,9 @@ def profile_sub_at(request: Request, section: str, sub: str) -> Response:
 
 @router.api_route("/storage/{tab}", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def storage_tab_at(request: Request, tab: str) -> Response:
+    if tab in _STORAGE_TABS_RENAMED:
+        # The tabs were renamed; links people kept still land on the right one.
+        return RedirectResponse(f"/storage/{_STORAGE_TABS_RENAMED[tab]}", status_code=301)
     return _shell_at(request, tab in _STORAGE_TABS)
 
 

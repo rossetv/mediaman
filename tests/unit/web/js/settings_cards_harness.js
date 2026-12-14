@@ -160,7 +160,7 @@ const scenarios = {
   // The overview's services after each has answered as `tones` says: each tile, and the line above them.
   async overview(tones) {
     const p = load(['overview.js', 'integrations.js']);
-    const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'openai', 'tmdb', 'omdb'];
+    const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['p', { id: 'ov-services-sum' }, 'Checking services…'],
       ['ul', {}, ...services.map((s) => ['li', Object.assign({ 'data-ov-service': s }, s === 'docker' ? { 'data-optional': '' } : {}),

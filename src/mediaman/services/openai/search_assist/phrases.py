@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.services.openai.client import call_openai
+from mediaman.services.ai.call import AIUnavailable, ask
+from mediaman.services.openai.recommendations.prompts import ROLE, STRING, closed, items_schema
 
 from .taste import Taste, checked_line, data_block
 
@@ -15,7 +16,10 @@ PHRASES = 6
 _MIN_PHRASES = 3
 _MAX_LEN = 60
 
-_RULES = f"""Write {PHRASES + 2} short search phrases this person might like to try next.
+#: What every call for phrases is told; the person's taste comes after it.
+INSTRUCTIONS = f"""{ROLE}
+
+Write {PHRASES + 2} short search phrases this person might like to try next.
 - Each is 2 to 8 words, lower case but for names, with no quotes and no full stop.
 - Each is a different idea: a mood, a maker, a premise, a length, a place, a twist on a genre.
 - Build on what they played, liked and searched for. Never repeat a search word for word.
@@ -23,12 +27,16 @@ _RULES = f"""Write {PHRASES + 2} short search phrases this person might like to 
 - Never mention age, sex, family, beliefs or health. No adult themes.
 Return one JSON object and nothing else: {{"items":[{{"phrase":"..."}}]}}"""
 
+SCHEMA = items_schema(closed({"phrase": STRING}))
+
 
 def make_phrases(conn: sqlite3.Connection, taste: Taste, *, secret_key: str) -> list[str]:
     """Up to six phrases from *taste*; [] when the model gave too few that may be shown."""
-    prompt = data_block({**taste.fields()}) + "\n" + _RULES
-    # Short phrases need little thought, and a long one keeps the person waiting.
-    items = call_openai(prompt, conn, secret_key=secret_key, kind="phrases", effort="low")
+    prompt = data_block({**taste.fields()})
+    try:
+        items = ask("phrases", INSTRUCTIONS, prompt, conn, secret_key=secret_key, schema=SCHEMA)
+    except AIUnavailable:
+        items = []
     searched = {s.casefold() for s in taste.searches}
     found: dict[str, str] = {}
     for item in items:
