@@ -23,6 +23,13 @@ from typing import Any
 
 import requests
 
+from mediaman.services.ai.models import (
+    OPENAI_DEFAULT,
+    OPENAI_MODELS,
+    OPENAI_SEARCH_DEFAULT,
+    clamp_effort,
+)
+from mediaman.services.ai.usage import Usage, log_usage
 from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
 
 # Module-level client so the connection pool is shared across calls.
@@ -48,16 +55,13 @@ _MAX_OUTPUT_TOKENS = 16_000
 
 logger = logging.getLogger(__name__)
 
-#: Models the settings page offers and the settings API accepts.
-OPENAI_MODELS: tuple[str, ...] = ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna")
+_DEFAULT_MODEL = OPENAI_DEFAULT
 
-# Also used when a stored choice is no longer offered, so an install that saved a
-# retired model keeps working instead of sending OpenAI a model it has dropped.
-_DEFAULT_MODEL = "gpt-6.2-sol"
+# Stored as "", search uses the main model.
+_DEFAULT_SEARCH_MODEL = OPENAI_SEARCH_DEFAULT
 
-# OpenAI's fast model, for search, where a person waits on the answer. Stored as "", search
-# uses the main model.
-_DEFAULT_SEARCH_MODEL = "gpt-6.1-terra"
+# The jobs of the main model; the others, where a person waits, go to the search model.
+MAIN_JOBS = ("picks", "research")
 
 # The digest of the key OpenAI last refused, in memory only: a changed key is not refused.
 _refused_key: str | None = None
@@ -149,6 +153,10 @@ def _build_request(
     api_key: str,
     web_search_active: bool,
     effort: str | None = None,
+    *,
+    kind: str = "picks",
+    instructions: str | None = None,
+    schema: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Build the Responses-API request body and auth headers.
 
@@ -157,23 +165,41 @@ def _build_request(
     directive and the tool must arrive together — or neither — so the model
     is never told to do something it has no way to do. Without *effort* the
     model reasons as long as it does by default.
+
+    *instructions* are the stable part of the prompt and *prompt* the part that changes with
+    each call: OpenAI caches the prefix the calls of one *kind* share, and the
+    ``prompt_cache_key`` keeps each kind's calls on the same cache. With *schema* the answer
+    is held to that JSON schema (strict: every object closed, every property required).
     """
+    text_format: dict[str, object] = (
+        {"type": "json_schema", "name": kind, "schema": schema, "strict": True}
+        if schema is not None
+        else {"type": "json_object"}
+    )
     body: dict[str, object] = {
         "model": model,
         "input": prompt,
-        "text": {"format": {"type": "json_object"}},
+        "text": {"format": text_format},
         "max_output_tokens": _MAX_OUTPUT_TOKENS,
+        "prompt_cache_key": f"mediaman-{kind}",
     }
     if effort:
         body["reasoning"] = {"effort": effort}
-    if web_search_active:
+    if instructions is not None:
+        body["instructions"] = (
+            f"{instructions}\n\nUse web search for current facts."
+            if web_search_active
+            else instructions
+        )
+    elif web_search_active:
         body["instructions"] = (
             "You are a media recommendation engine. Use web search for current facts. "
             "Return only valid JSON."
         )
-        body["tools"] = [{"type": "web_search_preview"}]
     else:
         body["instructions"] = "You are a media recommendation engine. Return only valid JSON."
+    if web_search_active:
+        body["tools"] = [{"type": "web_search_preview"}]
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -200,7 +226,14 @@ def _parse_response(data: Any) -> list[dict[str, object]] | None:
                 if part.get("type") == "output_text":
                     content = part.get("text", "")
                     break
+    return items_from_text(content)
 
+
+def items_from_text(content: str) -> list[dict[str, object]] | None:
+    """The list of item dicts in a model's JSON answer *content*, None when it holds none.
+
+    Raises ValueError when *content* is not JSON.
+    """
     content = content.strip()
     # Defensive fallback: strip markdown code fences if the model ignored
     # the json_object format request and wrapped the output anyway.
@@ -224,7 +257,7 @@ def _parse_response(data: Any) -> list[dict[str, object]] | None:
 
     if not isinstance(raw_items, list):
         logger.warning(
-            "OpenAI response had no extractable list — top-level type was %s, "
+            "The model's answer had no extractable list — top-level type was %s, "
             "keys=%r. Returning empty batch.",
             type(raw).__name__,
             list(raw.keys()) if isinstance(raw, dict) else None,
@@ -233,7 +266,7 @@ def _parse_response(data: Any) -> list[dict[str, object]] | None:
 
     items = [i for i in raw_items if isinstance(i, dict)]
     if not items:
-        logger.info("OpenAI's answer held nothing usable in %d items", len(raw_items))
+        logger.info("The model's answer held nothing usable in %d items", len(raw_items))
     return items
 
 
@@ -346,6 +379,22 @@ def _log_call(kind: str, model: str, seconds: float, usage: object) -> None:
     )
 
 
+def _usage_of(usage: object) -> Usage | None:
+    """The Responses-API *usage*, its input counted without the tokens read from the cache."""
+    if not isinstance(usage, dict):
+        return None
+    details = usage.get("input_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    cached = cached if isinstance(cached, int) else 0
+    total = usage.get("input_tokens")
+    output = usage.get("output_tokens")
+    return Usage(
+        input=max(0, (total if isinstance(total, int) else 0) - cached),
+        output=output if isinstance(output, int) else 0,
+        cache_read=cached,
+    )
+
+
 class OpenAIUnavailable(Exception):
     """No answer came from OpenAI; *refused* when it refused the API key, or none is set."""
 
@@ -406,11 +455,15 @@ def ask_openai(
     effort: str | None = None,
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
+    instructions: str | None = None,
+    schema: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     """Send a prompt to the Responses API and parse the JSON array response.
 
-    *kind* names the call in the log line each call leaves; a call for picks goes to the main
-    model and any other to the search model. *effort* is the model's reasoning
+    *kind* names the call in the log lines each call leaves; a call for picks or research goes
+    to the main model and any other to the search model. *effort*, when given, is brought to
+    the nearest level the model takes. *instructions* and *schema* are as ``_build_request``
+    takes them. *effort* is the model's reasoning
     effort, its default when None. With *on_item* the answer is streamed, and *on_item* is
     given each item as soon as it has arrived, before the whole answer is read, and *on_event* is called at every event of the stream,
     so it may raise to end the call early; with web
@@ -434,12 +487,23 @@ def ask_openai(
         raise OpenAIUnavailable(refused=True) from None
 
     web_search_active = use_web_search and is_web_search_enabled(conn)
-    model = get_openai_model(conn) if kind == "picks" else get_search_model(conn)
+    model = get_openai_model(conn) if kind in MAIN_JOBS else get_search_model(conn)
+    if effort:
+        effort = clamp_effort(model, effort)
 
     started = monotonic()
     usage: object = None
     try:
-        body, headers = _build_request(prompt, model, api_key, web_search_active, effort)
+        body, headers = _build_request(
+            prompt,
+            model,
+            api_key,
+            web_search_active,
+            effort,
+            kind=kind,
+            instructions=instructions,
+            schema=schema,
+        )
         if on_item is not None and not web_search_active:
             data = _streamed(body, headers, on_item, on_event)
         else:
@@ -466,28 +530,35 @@ def ask_openai(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        _log_call(kind, model, monotonic() - started, usage)
+        seconds = monotonic() - started
+        _log_call(kind, model, seconds, usage)
+        log_usage(kind, "openai", model, seconds, _usage_of(usage))
     if items is None:
         raise OpenAIUnavailable
 
-    if web_search_active:
-        # Conservative security choice: reject the entire batch on any hostile
-        # title rather than filtering per-item. A single adversarial title
-        # indicates the web-search path may have been manipulated, so the entire
-        # result set is untrusted. A title that only has the shape of a domain
-        # ("Mr.Robot") is the one that is dropped.
-        for item in items:
-            title = str(item.get("title", ""))
-            if _title_hostile(title):
-                logger.error(
-                    "openai.web_search.batch_rejected title=%r — "
-                    "title failed safety check; entire batch discarded",
-                    title,
-                )
-                raise OpenAIUnavailable
-        items = [i for i in items if not holds_domain(str(i.get("title", "")))]
+    return screen_web_items(items) if web_search_active else items
 
-    return items
+
+def screen_web_items(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    """*items* of an answer that searched the web, without the titles that hold a domain.
+
+    Raises OpenAIUnavailable when any title looks adversarial.
+    """
+    # Conservative security choice: reject the entire batch on any hostile
+    # title rather than filtering per-item. A single adversarial title
+    # indicates the web-search path may have been manipulated, so the entire
+    # result set is untrusted. A title that only has the shape of a domain
+    # ("Mr.Robot") is the one that is dropped.
+    for item in items:
+        title = str(item.get("title", ""))
+        if _title_hostile(title):
+            logger.error(
+                "openai.web_search.batch_rejected title=%r — "
+                "title failed safety check; entire batch discarded",
+                title,
+            )
+            raise OpenAIUnavailable
+    return [i for i in items if not holds_domain(str(i.get("title", "")))]
 
 
 def call_openai(

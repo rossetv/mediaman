@@ -1,0 +1,112 @@
+"""The one door to the AI: ``ask`` sends a job to the provider the settings choose."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from typing import Literal
+
+from mediaman.services.ai.claude import ask_claude
+from mediaman.services.ai.models import EFFORT_LEVELS
+from mediaman.services.openai.client import OpenAIUnavailable, ask_openai, is_web_search_enabled
+
+#: What a call is for. picks: recommendations; research: recommendations from a web search;
+#: answer: search's answer in a person's own words, streamed; phrases: search's suggestions.
+Job = Literal["picks", "research", "answer", "phrases"]
+
+#: Raised when no answer came, whichever provider was asked; *refused* when the key was
+#: refused or none is set.
+AIUnavailable = OpenAIUnavailable
+
+PROVIDERS = ("openai", "anthropic")
+DEFAULT_PROVIDER = "openai"
+
+# The setting of each job's thinking effort, and its level when none is saved. Picks and
+# research are worth thinking over; a person waits on search's answer and phrases.
+_EFFORT_SETTINGS: dict[str, tuple[str, str]] = {
+    "picks": ("ai_picks_effort", "medium"),
+    "research": ("ai_picks_effort", "medium"),
+    "answer": ("ai_search_effort", "low"),
+    "phrases": ("ai_search_effort", "low"),
+}
+
+
+def get_provider(conn: sqlite3.Connection | None) -> str:
+    """The provider the settings choose; OpenAI when none, or one not offered, is stored."""
+    if conn is None:
+        return DEFAULT_PROVIDER
+    from mediaman.services.infra import get_string_setting
+
+    provider = get_string_setting(conn, "ai_provider", default=DEFAULT_PROVIDER)
+    return provider if provider in PROVIDERS else DEFAULT_PROVIDER
+
+
+def get_effort(conn: sqlite3.Connection | None, job: str) -> str:
+    """The thinking effort saved for *job*; its default when none, or one not known, is."""
+    key, default = _EFFORT_SETTINGS[job]
+    if conn is None:
+        return default
+    from mediaman.services.infra import get_string_setting
+
+    level = get_string_setting(conn, key, default=default)
+    return level if level in EFFORT_LEVELS else default
+
+
+def ask(
+    job: Job,
+    instructions: str,
+    prompt: str,
+    conn: sqlite3.Connection | None,
+    *,
+    secret_key: str | None = None,
+    schema: dict[str, object] | None = None,
+    web_search: bool = False,
+    on_item: Callable[[dict[str, object]], None] | None = None,
+    on_event: Callable[[], None] | None = None,
+) -> list[dict[str, object]]:
+    """Ask the chosen provider's model for *job* and return the items of its JSON answer.
+
+    *instructions* is the part of the prompt that is the same on every call of the job, sent
+    first so the provider caches it; keep anything that changes out of it. *prompt* is the
+    part that changes with each call. With *schema* the answer is held to that JSON schema,
+    which must be strict: every object closes with ``"additionalProperties": false`` and
+    lists all its properties as required. The answer is an object whose ``items`` list is
+    returned.
+
+    *web_search* asks for the web-search tool; it is used only when the web-search setting
+    is on too, since web pages can carry instructions to the model. With *on_item* and no
+    web search the answer is streamed: *on_item* is given each item as soon as it arrives,
+    and *on_event* is called at every event of the stream, so it may raise to end the call.
+
+    The model thinks as hard as the job's effort setting says, brought to the nearest level
+    the model takes.
+
+    Raises AIUnavailable when no answer came: see ``ask_openai`` and ``ask_claude``.
+    """
+    web_search_active = web_search and is_web_search_enabled(conn)
+    effort = get_effort(conn, job)
+    if get_provider(conn) == "anthropic":
+        return ask_claude(
+            job,
+            instructions,
+            prompt,
+            conn,
+            secret_key=secret_key,
+            effort=effort,
+            schema=schema,
+            web_search=web_search_active,
+            on_item=on_item,
+            on_event=on_event,
+        )
+    return ask_openai(
+        prompt,
+        conn,
+        web_search_active,
+        secret_key=secret_key,
+        kind=job,
+        effort=effort,
+        on_item=on_item,
+        on_event=on_event,
+        instructions=instructions,
+        schema=schema,
+    )

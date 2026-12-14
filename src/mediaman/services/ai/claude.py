@@ -1,0 +1,302 @@
+"""Calls to Anthropic's Claude models, on the official ``anthropic`` SDK.
+
+The stable instructions go first, as the system prompt with a cache breakpoint, and the
+part that changes with each call last, so calls of one job read the instructions from the
+cache. Every failure raises the same ``OpenAIUnavailable`` the OpenAI client raises, so a
+caller behaves the same whichever provider answered.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import sqlite3
+from collections.abc import Callable
+from time import monotonic
+from typing import Any
+
+import anthropic
+
+from mediaman.services.ai.models import (
+    ANTHROPIC,
+    ANTHROPIC_DEFAULT,
+    ANTHROPIC_MODELS,
+    ANTHROPIC_SEARCH_DEFAULT,
+    clamp_effort,
+)
+from mediaman.services.ai.usage import Usage, log_usage
+from mediaman.services.openai.client import (
+    MAIN_JOBS,
+    OpenAIUnavailable,
+    _ItemReader,
+    items_from_text,
+    screen_web_items,
+)
+
+logger = logging.getLogger(__name__)
+
+# As the OpenAI client waits: a quick connect, and long enough for twenty reasoned picks.
+_TIMEOUT = anthropic.Timeout(120.0, connect=5.0)
+_MAX_RETRIES = 2
+# Twenty picks are about 3,000 tokens; the rest is for what the model thinks before them.
+_MAX_TOKENS = 16_000
+
+_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+_WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search"}
+# A web search that runs long comes back paused; it is sent on this many more times at most.
+_MAX_CONTINUES = 3
+
+# The digest of the key Anthropic last refused, in memory only: a changed key is not refused.
+_refused_key: str | None = None
+_refused_at = 0.0
+# A refusal can be a passing fault; after this long the next call asks again.
+_REFUSAL_SECONDS = 3600.0
+
+# One client per key, so calls share its connection pool.
+_client: anthropic.Anthropic | None = None
+_client_key: str | None = None
+
+
+class _NoAnswer(ValueError):
+    """Anthropic answered without an answer that can be read."""
+
+
+def get_anthropic_key(conn: sqlite3.Connection | None, secret_key: str | None = None) -> str:
+    """The Anthropic API key from settings, decrypted with *secret_key*.
+
+    Raises ValueError when no key is set.
+    """
+    if conn is not None:
+        from mediaman.services.infra.settings_reader import get_string_setting
+
+        val = get_string_setting(conn, "anthropic_api_key", secret_key=secret_key)
+        if val:
+            return val
+    raise ValueError("Anthropic API key is not configured (set it in Settings)")
+
+
+def get_model(conn: sqlite3.Connection | None, job: str) -> str:
+    """The model for *job*: the main model for picks and research, the search model else."""
+    key, default = (
+        ("anthropic_model", ANTHROPIC_DEFAULT)
+        if job in MAIN_JOBS
+        else ("anthropic_search_model", ANTHROPIC_SEARCH_DEFAULT)
+    )
+    if conn is None:
+        return default
+    from mediaman.services.infra import get_string_setting
+
+    model = get_string_setting(conn, key, default=default)
+    return model if model in ANTHROPIC_MODELS else default
+
+
+def _digest(api_key: str) -> str:
+    return hashlib.sha256(api_key.encode()).hexdigest()
+
+
+def key_refused(conn: sqlite3.Connection | None, secret_key: str | None = None) -> bool:
+    """Whether Anthropic refused the API key now set when it was last sent, within the hour."""
+    if _refused_key is None or monotonic() - _refused_at >= _REFUSAL_SECONDS:
+        return False
+    try:
+        api_key = get_anthropic_key(conn, secret_key)
+    except ValueError:
+        return False
+    return _refused_key == _digest(api_key)
+
+
+def clear_refusal(api_key: str) -> None:
+    """Forget a refusal of *api_key*, once Anthropic has taken it."""
+    global _refused_key
+    if _refused_key == _digest(api_key):
+        _refused_key = None
+
+
+def _client_for(api_key: str) -> anthropic.Anthropic:
+    global _client, _client_key
+    if _client is None or _client_key != api_key:
+        _client = anthropic.Anthropic(api_key=api_key, max_retries=_MAX_RETRIES, timeout=_TIMEOUT)
+        _client_key = api_key
+    return _client
+
+
+def build_params(
+    model: str,
+    effort: str,
+    instructions: str,
+    prompt: str,
+    *,
+    schema: dict[str, object] | None,
+    web_search: bool,
+) -> dict[str, Any]:
+    """The Messages-API request of one call."""
+    output_config: dict[str, object] = {"effort": effort}
+    if schema is not None:
+        output_config["format"] = {"type": "json_schema", "schema": schema}
+    params: dict[str, Any] = {
+        "model": model,
+        "max_tokens": _MAX_TOKENS,
+        "system": [{"type": "text", "text": instructions, "cache_control": {"type": "ephemeral"}}],
+        "messages": [{"role": "user", "content": prompt}],
+        "thinking": {"type": "adaptive"},
+        "output_config": output_config,
+    }
+    if web_search:
+        params["tools"] = [_WEB_SEARCH_TOOL]
+    if any(m.id == model and m.fallbacks for m in ANTHROPIC):
+        params["betas"] = [_FALLBACK_BETA]
+        params["fallbacks"] = "default"
+    return params
+
+
+def _answer_text(message: Any) -> str:
+    """The text of the answer: what follows the last block that is not text, so words the
+    model wrote before a web search are not read as part of the answer."""
+    blocks = list(message.content)
+    tail: list[str] = []
+    for block in reversed(blocks):
+        if block.type != "text":
+            break
+        tail.append(block.text)
+    return "".join(reversed(tail))
+
+
+def _usage_of(message: Any) -> Usage | None:
+    used = getattr(message, "usage", None)
+    if used is None:
+        return None
+    return Usage(
+        input=used.input_tokens or 0,
+        output=used.output_tokens or 0,
+        cache_read=used.cache_read_input_tokens or 0,
+        cache_write=used.cache_creation_input_tokens or 0,
+    )
+
+
+def _check_stop(message: Any) -> None:
+    """Raise _NoAnswer for an answer that stopped before it was whole."""
+    reason = message.stop_reason
+    if reason == "refusal":
+        details = getattr(message, "stop_details", None)
+        category = getattr(details, "category", None) if details is not None else None
+        raise _NoAnswer(f"Anthropic declined to answer (category {category})")
+    if reason == "max_tokens":
+        raise _NoAnswer("Anthropic's answer was cut off at its token limit")
+    if reason == "pause_turn":
+        raise _NoAnswer("Anthropic's web search did not finish")
+
+
+def _log_error(exc: Exception) -> None:
+    """One plain line for what Anthropic or the network did; a traceback only for the rest."""
+    if isinstance(exc, anthropic.AuthenticationError):
+        logger.warning("Anthropic API key rejected (401) — check settings")
+    elif isinstance(exc, anthropic.APIStatusError):
+        logger.warning("Anthropic API returned HTTP %s", exc.status_code)
+    elif isinstance(exc, anthropic.APITimeoutError):
+        logger.warning("Anthropic API call timed out")
+    elif isinstance(exc, anthropic.APIConnectionError):
+        logger.warning("Anthropic API network error")
+    elif isinstance(exc, _NoAnswer):
+        logger.warning("%s", exc)
+    elif isinstance(exc, json.JSONDecodeError):
+        logger.warning("Anthropic's answer was not valid JSON: %s", exc)
+    else:
+        logger.exception("Failed to read Anthropic's answer: %s", exc)
+
+
+def _streamed(
+    client: anthropic.Anthropic,
+    params: dict[str, Any],
+    on_item: Callable[[dict[str, object]], None],
+    on_event: Callable[[], None] | None,
+) -> Any:
+    """The final message of a streamed call; *on_item* is given each item of the answer's list
+    as soon as it has arrived, and *on_event* told of every event."""
+    reader = _ItemReader()
+    with client.beta.messages.stream(**params) as stream:
+        for event in stream:
+            if on_event is not None:
+                on_event()
+            if event.type == "text":
+                for item in reader.feed(event.text):
+                    on_item(item)
+        return stream.get_final_message()
+
+
+def _created(client: anthropic.Anthropic, params: dict[str, Any]) -> Any:
+    """The message of a call, sent on while a web search comes back paused."""
+    messages = list(params["messages"])
+    message = client.beta.messages.create(**{**params, "messages": messages})
+    for _ in range(_MAX_CONTINUES):
+        if message.stop_reason != "pause_turn":
+            break
+        messages = [*messages, {"role": "assistant", "content": message.content}]
+        message = client.beta.messages.create(**{**params, "messages": messages})
+    return message
+
+
+def ask_claude(
+    job: str,
+    instructions: str,
+    prompt: str,
+    conn: sqlite3.Connection | None,
+    *,
+    secret_key: str | None = None,
+    effort: str = "medium",
+    schema: dict[str, object] | None = None,
+    web_search: bool = False,
+    on_item: Callable[[dict[str, object]], None] | None = None,
+    on_event: Callable[[], None] | None = None,
+) -> list[dict[str, object]]:
+    """Ask Claude for *job* and parse the JSON list of its answer.
+
+    *effort* is how hard the model thinks, brought to the nearest level the model takes.
+    *web_search* is whether the web-search tool is on, already gated by the caller. With
+    *on_item* and no web search the answer is streamed, each item given as soon as it has
+    arrived; *on_event* is called at every event, so it may raise to end the call early.
+
+    Raises OpenAIUnavailable when no answer came: no key is set or Anthropic refused it
+    (*refused* then), Anthropic could not be reached, declined, was cut off, or answered in a
+    shape that cannot be read, or, with web search, a title looked adversarial.
+    """
+    global _refused_key, _refused_at
+    try:
+        api_key = get_anthropic_key(conn, secret_key)
+    except ValueError:
+        logger.info("Anthropic skipped — no API key is set")
+        raise OpenAIUnavailable(refused=True) from None
+
+    model = get_model(conn, job)
+    params = build_params(
+        model,
+        clamp_effort(model, effort),
+        instructions,
+        prompt,
+        schema=schema,
+        web_search=web_search,
+    )
+    started = monotonic()
+    message: Any = None
+    try:
+        client = _client_for(api_key)
+        if on_item is not None and not web_search:
+            message = _streamed(client, params, on_item, on_event)
+        else:
+            message = _created(client, params)
+        _refused_key = None
+        _check_stop(message)
+        items = items_from_text(_answer_text(message))
+    except (anthropic.APIError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+        _log_error(exc)
+        refused = isinstance(exc, anthropic.APIStatusError) and exc.status_code == 401
+        if refused:
+            _refused_key = _digest(api_key)
+            _refused_at = monotonic()
+        raise OpenAIUnavailable(refused=refused) from exc
+    finally:
+        served = getattr(message, "model", None) or model
+        log_usage(job, "anthropic", served, monotonic() - started, _usage_of(message))
+    if items is None:
+        raise OpenAIUnavailable
+    return screen_web_items(items) if web_search else items
