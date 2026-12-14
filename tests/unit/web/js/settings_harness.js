@@ -322,6 +322,12 @@ function plexPage(refusal) {
 }
 
 const scenarios = {
+  // Sizes said by rows.bytes, for the byte counts given as a JSON list.
+  async bytes() {
+    const h = build();
+    h.load('core/dom.js'); h.load('settings/rows.js');
+    return JSON.parse(process.argv[3]).map((n) => h.ctx.MM.settings.rows.bytes(n));
+  },
   // The row goes only when its height has closed, and focus moves to the next row.
   async leave() {
     const h = build();
@@ -1171,7 +1177,7 @@ const scenarios = {
       post: () => new Promise((r) => { finish = r; }),
       messageOf: () => 'x',
     };
-    h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
+    Object.assign(h.ctx.UIFeedback, { confirm: () => Promise.resolve(true), success() {}, error() {}, toast() {} });
     h.ctx.MM.settings.newsletter.init();
     await h.flush();
     toggle.fire('click');
@@ -1206,6 +1212,7 @@ const scenarios = {
       post: (u, b) => { sent.push(b.recipients); return Promise.resolve({ sent_to: b.recipients.length }); },
       messageOf: () => 'x',
     };
+    Object.assign(h.ctx.UIFeedback, { success() {}, error() {}, toast() {} });
     h.ctx.UIFeedback.confirm = (o) => { titles.push(o.title); return new Promise((r) => { answer = r; }); };
     h.ctx.MM.settings.newsletter.init();
     await h.flush();
@@ -1228,6 +1235,60 @@ const scenarios = {
     return Object.assign(out, { sent, asks: titles.length });
   },
 
+  // A send the server runs in the background is followed to its end, which a toast then tells.
+  async newsletterFollows() {
+    const run = async (statuses) => {
+      const h = build();
+      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/newsletter.js');
+      h.add('div', { id: 'subscriber-list' });
+      const toggle = h.add('button', { id: 'btn-send-newsletter' });
+      const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
+      h.add('div', { id: 'newsletter-recipient-list' }, panel);
+      const confirm = h.add('button', { id: 'btn-confirm-newsletter', textContent: 'Send weekly email' }, panel);
+      const status = h.add('span', { id: 'newsletter-send-status' }, panel);
+      const said = { ok: [], err: [] };
+      const reads = [];
+      h.ctx.MM.api = {
+        get: (u) => {
+          if (u === '/api/subscribers') return Promise.resolve({ subscribers: [{ id: 1, email: 'a@x', active: true }] });
+          reads.push(u);
+          const next = statuses.shift();
+          return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+        },
+        post: () => Promise.resolve({ ok: true, status: 'started' }),
+        messageOf: (e, words) => words,
+      };
+      Object.assign(h.ctx.UIFeedback, {
+        confirm: () => Promise.resolve(true),
+        success: (m) => said.ok.push(m),
+        error: (m) => said.err.push(m),
+        toast: (m) => said.ok.push(m),
+      });
+      h.ctx.MM.settings.newsletter.init();
+      await h.flush();
+      toggle.fire('click');
+      await h.flush();
+      confirm.fire('click');
+      await h.flush();
+      const sending = { disabled: confirm.disabled, told: said.ok.length + said.err.length };
+      for (let i = 0; i < 12 && h.timers.length; i++) {
+        h.timers.splice(0).forEach((t) => { if (t.ms !== 2400) t.fn(); });
+        await h.flush();
+      }
+      return {
+        sending, said, reads: reads.length, disabled: confirm.disabled,
+        shown: [status.textContent, confirm.textContent].concat(said.ok, said.err).join(' | '),
+      };
+    };
+    return {
+      sent: await run([{ status: 'running' }, { status: 'done', result: { ok: true, sent_to: 2 } }]),
+      partly: await run([{ status: 'done', result: { ok: true, sent_to: 1, failed: 2 } }]),
+      failed: await run([{ status: 'done', result: { ok: false, error: 'send_failed', message: 'Mail refused' } }]),
+      shapeless: await run([{ status: 'done', result: { ok: true } }]),
+      lost: await run([{ status: 'idle' }, { status: 'idle' }, { status: 'idle' }]),
+    };
+  },
+
   // The send panel and the add form say whether they are open, and the panel gives its focus back.
   async panelToggles() {
     const h = build();
@@ -1248,7 +1309,7 @@ const scenarios = {
       post: () => new Promise((r) => { finish = r; }),
       messageOf: () => 'x',
     };
-    h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
+    Object.assign(h.ctx.UIFeedback, { confirm: () => Promise.resolve(true), success() {}, error() {}, toast() {} });
     h.ctx.MM.settings.newsletter.init();
     h.ctx.MM.settings.users.init();
     await h.flush();

@@ -328,6 +328,9 @@ def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in
 
 TRANSCODE = "/video/:/transcode/universal"
 FILM = "1000"  # the stand-in library's first film
+# Three seconds of H.264 and AAC in MPEG-TS, the film's one segment.
+FILM_TS = Path(__file__).with_name("film.ts")
+HLS_WORKER = "/static/vendor/hls/hls-1.5.worker.js"
 
 
 def _serve(data_dir: Path, port: int) -> None:
@@ -379,10 +382,10 @@ def _serve(data_dir: Path, port: int) -> None:
             playlist = f"#EXTM3U\nsession/{(params or {}).get('session')}/base/index.m3u8"
             return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
         if path.endswith("/base/index.m3u8"):
-            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8.0,\n00000.ts\n#EXT-X-ENDLIST\n"
+            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3.0,\n00000.ts\n#EXT-X-ENDLIST\n"
             return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
         if path.endswith(".ts"):
-            return stand_in._answer(200, b"video bytes", "video/mp2t")
+            return stand_in._answer(200, FILM_TS.read_bytes(), "video/mp2t")
         if "/:/timeline" in path or path.startswith(f"{TRANSCODE}/stop") or "/ping" in path:
             return stand_in._answer(200, "<MediaContainer/>", xml)
         return None
@@ -552,6 +555,57 @@ def test_a_720p_tv_is_sent_backdrops_no_wider_than_its_screen_draws_them(tv):
     art = [r for r in tv.requests if "/plex-art/" in r.url]
     widths = {parse_qs(urlsplit(r.url).query).get("w", [""])[0] for r in art}
     assert art and widths == {"1280"}
+
+
+# A TV whose browser plays no HLS itself, as many do, so that hls.js plays the film.
+NO_HLS_OF_ITS_OWN = """(() => {
+  const own = HTMLMediaElement.prototype.canPlayType;
+  HTMLMediaElement.prototype.canPlayType = function (type) {
+    return /mpegurl/i.test(type) ? '' : own.call(this, type);
+  };
+})()"""
+
+
+def _plays_by_hls(browser, mediaman: _Mediaman, *, worker_found: bool) -> tuple[list, list]:
+    """Plays the film on a /tv page in *browser* through hls.js: the paths of the workers the page
+    asked for and of those it started."""
+    context = browser.new_context(viewport=VIEWPORT)
+    try:
+        page = context.new_page()
+        errors: list[str] = []
+        asked_for: list[str] = []
+        workers: list[str] = []
+        page.on("request", lambda r: asked_for.append(urlsplit(r.url).path))
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("worker", lambda w: workers.append(urlsplit(w.url).path))
+        if not worker_found:
+            page.route(f"**{HLS_WORKER}*", lambda route: route.fulfill(status=404))
+        screen = _paired(context.request, mediaman)
+        page.add_init_script(f"localStorage.setItem('mm-tv', {json.dumps(screen.token)})")
+        page.add_init_script(NO_HLS_OF_ITS_OWN)
+        page.goto(f"{mediaman.url}/tv")
+        page.wait_for_selector(".tva.on .tvc.is-f")
+        asked = screen.post("play", {"rating_key": FILM, "position_s": 0, "confirm": False})
+        assert asked.status == 200, asked.text()
+        page.wait_for_function(
+            "() => window.Hls && document.getElementById('v').currentTime > 1", timeout=20000
+        )
+        assert page.evaluate("Hls.version") == "1.5.20"
+        assert errors == []
+        return [p for p in asked_for if "worker" in p], workers
+    finally:
+        context.close()
+
+
+def test_hls_js_plays_a_film_on_the_tv_demuxing_in_its_own_versions_worker(browser, mediaman):
+    assert _plays_by_hls(browser, mediaman, worker_found=True) == ([HLS_WORKER], [HLS_WORKER])
+
+
+def test_hls_js_plays_a_film_on_the_tv_without_a_worker_where_its_worker_cannot_start(
+    browser, mediaman
+):
+    asked_for, _ = _plays_by_hls(browser, mediaman, worker_found=False)
+    assert asked_for == [HLS_WORKER]
 
 
 if __name__ == "__main__":
