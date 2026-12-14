@@ -1,7 +1,7 @@
 """Weekly newsletter for subscribers — public entry point.
 
 Builds the weekly digest (what is new, what the AI recommends, what is coming, what was
-evicted to make room, and the storage line) and sends it via Mailgun. Called automatically at
+evicted to make room, and the storage line) and sends it through the mail provider. Called automatically at
 the end of every scan and on-demand from the admin UI.
 
 This package is a thin aggregator. The heavy lifting is split into focused
@@ -28,6 +28,12 @@ from mediaman.core.audit import security_event
 from mediaman.core.format import format_day_month as _format_day_month
 from mediaman.core.time import now_utc
 from mediaman.services.eviction.config import read_eviction_config
+from mediaman.services.mail.provider import (
+    REQUIRED_SETTINGS,
+    build_mailer,
+    missing_settings,
+    read_mail_settings,
+)
 
 from ._types import EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
 from .enrich import _annotate_rec_download_states
@@ -50,10 +56,9 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
-class MailgunSettings:
-    domain: str
-    api_key: str
-    from_address: str
+class MailSettings:
+    provider: str
+    values: dict[str, str]
     base_url: str
 
 
@@ -65,23 +70,21 @@ class NewsletterConfigError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class SendResult:
-    """What a send did. *attempted* is 0 when there was nothing to send or Mailgun is unset."""
+    """What a send did. *attempted* is 0 when there was nothing to send or email is unset."""
 
     sent: int = 0
     attempted: int = 0
     configured: bool = True
 
 
-def _load_mailgun_settings(conn: sqlite3.Connection, secret_key: str) -> MailgunSettings:
-    """Read and validate the four required Mailgun settings. All fields are empty when all
-    four are missing (the caller returns quietly); raises NewsletterConfigError when
+def _load_mail_settings(conn: sqlite3.Connection, secret_key: str) -> MailSettings | None:
+    """Read and validate the mail provider's required settings and the base URL. None when
+    all of them are missing (the caller returns quietly); raises NewsletterConfigError when
     only some are missing.
     """
     from mediaman.services.infra import get_string_setting
 
-    domain = get_string_setting(conn, "mailgun_domain", secret_key=secret_key)
-    api_key = get_string_setting(conn, "mailgun_api_key", secret_key=secret_key)
-    from_address = get_string_setting(conn, "mailgun_from_address", secret_key=secret_key)
+    provider, values = read_mail_settings(conn, secret_key)
     base_url = get_string_setting(conn, "base_url", secret_key=secret_key).rstrip("/")
 
     # Reject non-HTTP(S) base_url schemes so email links can never use
@@ -95,26 +98,12 @@ def _load_mailgun_settings(conn: sqlite3.Connection, secret_key: str) -> Mailgun
             f"Newsletter cannot be sent: base_url must use http:// or https://, got: {base_url!r}"
         )
 
-    missing = [
-        k
-        for k, v in (
-            ("mailgun_domain", domain),
-            ("mailgun_api_key", api_key),
-            ("mailgun_from_address", from_address),
-            ("base_url", base_url),
-        )
-        if not v
-    ]
+    missing = missing_settings(provider, values) + ([] if base_url else ["base_url"])
 
     if missing:
-        if set(missing) == {
-            "mailgun_domain",
-            "mailgun_api_key",
-            "mailgun_from_address",
-            "base_url",
-        }:
-            logger.debug("newsletter.skipped", extra={"reason": "mailgun_not_configured"})
-            return MailgunSettings(domain="", api_key="", from_address="", base_url="")
+        if set(missing) == {*REQUIRED_SETTINGS[provider], "base_url"}:
+            logger.debug("newsletter.skipped", extra={"reason": "mail_not_configured"})
+            return None
         logger.error(
             "newsletter.aborted",
             extra={"reason": "missing_settings", "missing": ", ".join(missing)},
@@ -123,9 +112,7 @@ def _load_mailgun_settings(conn: sqlite3.Connection, secret_key: str) -> Mailgun
             f"Newsletter cannot be sent: missing required setting(s): {', '.join(missing)}"
         )
 
-    return MailgunSettings(
-        domain=domain, api_key=api_key, from_address=from_address, base_url=base_url
-    )
+    return MailSettings(provider=provider, values=values, base_url=base_url)
 
 
 def _template() -> _JinjaTemplate:
@@ -156,16 +143,14 @@ def send_newsletter(
     missed. Without it (an admin's send to chosen subscribers) it covers the last 7 days and
     goes to everyone named, leaving the weekly record alone.
 
-    Returns how many addresses were mailed out of how many were tried, and whether Mailgun
+    Returns how many addresses were mailed out of how many were tried, and whether email
     is configured at all.
     """
-    from mediaman.services.mail.mailgun import MailgunClient
-
-    mg_settings = _load_mailgun_settings(conn, secret_key)
-    if not mg_settings.domain:
-        # All four missing — already logged at DEBUG; skip silently.
+    mail_settings = _load_mail_settings(conn, secret_key)
+    if mail_settings is None:
+        # Everything missing — already logged at DEBUG; skip silently.
         return SendResult(configured=False)
-    base_url = mg_settings.base_url
+    base_url = mail_settings.base_url
 
     subscriber_emails = _load_subscribers(conn, recipients)
     if subscriber_emails is None:
@@ -227,7 +212,7 @@ def send_newsletter(
         secret_key=secret_key,
         trial=trial,
         template=_template(),
-        mailgun=MailgunClient(mg_settings.domain, mg_settings.api_key, mg_settings.from_address),
+        mailer=build_mailer(mail_settings.provider, mail_settings.values),
         report_date=_format_day_month(now, long_month=True),
     )
 

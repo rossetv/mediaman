@@ -296,3 +296,26 @@ def test_a_given_up_address_is_masked_however_mailgun_echoes_it(conn, mailgun, c
     assert "ser@" not in text
     assert "ser%40" not in text
     assert "user@" not in text
+
+
+def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
+    conn, mailgun, monkeypatch
+):
+    """An SMTP failure, even a refused recipient, may be the setup's: it is tried again."""
+    from mediaman.services.mail.sending import MailTransportError
+
+    insert_settings(
+        conn,
+        mail_provider="smtp",
+        smtp_host="smtp.example.com",
+        smtp_from_address="noreply@test.example.com",
+    )
+    smtp = MagicMock()
+    smtp.send.side_effect = MailTransportError("SMTPRecipientsRefused")
+    monkeypatch.setattr("mediaman.services.mail.smtp.SmtpClient", lambda *a, **kw: smtp)
+
+    _tick(conn)
+
+    assert smtp.send.call_count == 2
+    assert mailgun.sent == []
+    assert _notified(conn) == [0, 0]

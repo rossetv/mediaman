@@ -563,3 +563,98 @@ def test_last_week_s_evictions_are_mailed_whatever_the_mode_is_now(db_path, mode
         send_newsletter(conn, _SECRET_KEY)
 
     assert "Evicted this week" in mailgun.send.call_args.kwargs["html"]
+
+
+_PATCH_SES = "mediaman.services.mail.ses.SesClient"
+_PATCH_SMTP = "mediaman.services.mail.smtp.SmtpClient"
+
+
+def _configure_ses(conn) -> None:
+    _insert_setting(conn, "mail_provider", "ses")
+    _insert_setting(conn, "ses_region", "eu-west-1")
+    _insert_setting(conn, "ses_access_key_id", "AKIAIOSFODNN7EXAMPLE")
+    _insert_setting(conn, "ses_secret_access_key", "ses-secret-test")
+    _insert_setting(conn, "ses_from_address", "media@example.com")
+    _insert_setting(conn, "base_url", "http://mediaman.local")
+
+
+class TestSendNewsletterThroughTheChosenProvider:
+    @pytest.fixture(autouse=True)
+    def _patch_boundaries(self):
+        with (
+            patch(_PATCH_STORAGE, return_value=_fake_disk()),
+            patch(_PATCH_RADARR, return_value=None),
+            patch(_PATCH_SONARR, return_value=None),
+        ):
+            yield
+
+    def test_amazon_ses_sends_it_and_mailgun_is_left_alone(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _configure_ses(conn)
+        _add_subscriber(conn, "alice@example.com")
+        _add_new_title(conn)
+
+        ses = MagicMock()
+        mailgun_cls = MagicMock()
+        with patch(_PATCH_SES, return_value=ses) as ses_cls, patch(_PATCH_MAILGUN, mailgun_cls):
+            result = send_newsletter(conn, _SECRET_KEY)
+
+        ses_cls.assert_called_once_with(
+            "eu-west-1", "AKIAIOSFODNN7EXAMPLE", "ses-secret-test", "media@example.com"
+        )
+        mailgun_cls.assert_not_called()
+        assert ses.send.call_args.kwargs["to"] == "alice@example.com"
+        assert ses.send.call_args.kwargs["unsubscribe_url"]
+        assert (result.sent, result.attempted) == (1, 1)
+
+    def test_a_chosen_provider_half_set_up_names_what_it_lacks(self, db_path):
+        conn = init_db(str(db_path))
+        _configure_mailgun(conn)
+        _configure_ses(conn)
+        conn.execute("DELETE FROM settings WHERE key = 'ses_secret_access_key'")
+        conn.commit()
+        _add_subscriber(conn, "alice@example.com")
+        _add_new_title(conn)
+
+        with (
+            patch(_PATCH_SES) as ses_cls,
+            pytest.raises(NewsletterConfigError, match="ses_secret_access_key"),
+        ):
+            send_newsletter(conn, _SECRET_KEY)
+        ses_cls.assert_not_called()
+
+    def test_a_chosen_provider_with_nothing_set_up_is_not_configured(self, db_path):
+        conn = init_db(str(db_path))
+        _insert_setting(conn, "mail_provider", "smtp")
+        _add_subscriber(conn, "alice@example.com")
+        _add_new_title(conn)
+
+        with patch(_PATCH_SMTP) as smtp_cls:
+            result = send_newsletter(conn, _SECRET_KEY)
+        assert result.configured is False
+        smtp_cls.assert_not_called()
+
+    def test_a_mail_server_failing_for_one_subscriber_does_not_stop_the_rest(self, db_path):
+        from mediaman.services.mail.sending import MailTransportError
+
+        conn = init_db(str(db_path))
+        _insert_setting(conn, "mail_provider", "smtp")
+        _insert_setting(conn, "smtp_host", "smtp.example.com")
+        _insert_setting(conn, "smtp_from_address", "media@example.com")
+        _insert_setting(conn, "base_url", "http://mediaman.local")
+        _add_subscriber(conn, "alice@example.com")
+        _add_subscriber(conn, "bob@example.com")
+        _add_new_title(conn)
+
+        def send(*, to, **_kwargs):
+            if to == "alice@example.com":
+                raise MailTransportError("SMTPServerDisconnected")
+
+        smtp = MagicMock()
+        smtp.send.side_effect = send
+        with patch(_PATCH_SMTP, return_value=smtp):
+            result = send_newsletter(conn, _SECRET_KEY)
+
+        assert smtp.send.call_count == 2
+        assert (result.sent, result.attempted) == (1, 2)

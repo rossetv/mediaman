@@ -386,7 +386,7 @@ class TestSendNewsletterOutcome:
             "SELECT detail FROM audit_log WHERE action = 'sec:newsletter.sent'"
         ).fetchall()
 
-    def test_unconfigured_mailgun_is_an_error_with_no_audit(self, authed_client, app):
+    def test_unconfigured_email_is_an_error_with_no_audit(self, authed_client, app):
         conn = app.state.db
         _insert_subscriber(conn, "a@example.com", active=1)
 
@@ -422,10 +422,9 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.status_code == 400
-        assert resp.json()["error"] == "mailgun_not_configured"
+        assert resp.json()["error"] == "mail_not_configured"
         assert resp.json()["message"] == (
-            "Set up Email (Mailgun) under Integrations"
-            " and set Base URL under General & Schedule first"
+            "Set up Email under Integrations and set Base URL under General & Schedule first"
         )
 
     def test_nothing_set_up_names_the_email_and_the_base_url(self, authed_client, app):
@@ -435,11 +434,25 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.status_code == 400
-        assert resp.json()["error"] == "mailgun_not_configured"
+        assert resp.json()["error"] == "mail_not_configured"
         assert resp.json()["message"] == (
-            "Set up Email (Mailgun) under Integrations"
-            " and set Base URL under General & Schedule first"
+            "Set up Email under Integrations and set Base URL under General & Schedule first"
         )
+
+    def test_a_chosen_provider_not_set_up_is_named_though_mailgun_is(self, authed_client, app):
+        conn = app.state.db
+        self._configure(conn)
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('mail_provider', 'ses', 0, 'x')"
+        )
+        conn.commit()
+        _insert_subscriber(conn, "a@example.com", active=1)
+
+        resp = self._send(authed_client, ["a@example.com"])
+
+        assert resp.json()["error"] == "mail_not_configured"
+        assert resp.json()["message"] == "Set up Email under Integrations first"
 
     def test_missing_email_beside_a_base_url_that_is_not_a_web_address_names_both(
         self, authed_client, app
@@ -454,8 +467,7 @@ class TestSendNewsletterOutcome:
         resp = self._send(authed_client, ["a@example.com"])
 
         assert resp.json()["message"] == (
-            "Set up Email (Mailgun) under Integrations"
-            " and make Base URL start with http:// or https:// first"
+            "Set up Email under Integrations and make Base URL start with http:// or https:// first"
         )
 
     def test_a_base_url_that_is_not_a_web_address_is_named(self, authed_client, app):

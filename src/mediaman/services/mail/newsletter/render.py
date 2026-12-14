@@ -60,7 +60,7 @@ def _get_jinja_env() -> Environment | None:
 
 # Gmail cuts a mail at 102 KB, and the unsubscribe link is at its end.
 _MAX_BYTES = 102_000
-# What Mailgun adds to an address when its domain tracks clicks.
+# What a provider that tracks clicks (Mailgun, SES) adds to each link.
 _TRACKING_BYTES = 300
 
 _MAX_TITLE = 200

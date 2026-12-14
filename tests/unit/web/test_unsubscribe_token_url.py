@@ -86,7 +86,7 @@ class TestUnsubscribeUrlFormat:
             secret_key=secret_key,
             trial=False,
             template=template,
-            mailgun=mailgun,
+            mailer=mailgun,
             report_date="2026-01-01",
         )
 

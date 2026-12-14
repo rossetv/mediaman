@@ -564,7 +564,7 @@ class ScanEngine:
             NewsletterConfigError,
             ValueError,
         ):
-            # A half-configured Mailgun raises NewsletterConfigError or ValueError;
+            # Half-configured email raises NewsletterConfigError or ValueError;
             # neither may fail a scan whose library is already stored.
             logger.exception("Newsletter sending failed — scan results unaffected")
 
