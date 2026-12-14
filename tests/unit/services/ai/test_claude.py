@@ -164,6 +164,17 @@ class TestAnswer:
         resent = sdk.beta.messages.create.call_args_list[1].kwargs["messages"]
         assert resent[-1] == {"role": "assistant", "content": paused.content}
 
+    def test_a_paused_web_search_is_sent_on_in_the_container_it_ran_in(self, conn, sdk):
+        paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
+        paused.container = SimpleNamespace(id="container_1")
+        sdk.beta.messages.create.side_effect = [paused, _answer([{"title": "Dune"}])]
+
+        claude.ask_claude("research", "i", "p", conn, web_search=True)
+
+        first, resumed = sdk.beta.messages.create.call_args_list
+        assert "container" not in first.kwargs
+        assert resumed.kwargs["container"] == "container_1"
+
     def test_a_hostile_title_from_a_web_search_rejects_the_whole_answer(self, conn, sdk):
         sdk.beta.messages.create.return_value = _answer(
             [{"title": "Dune"}, {"title": "[click](https://evil.example)"}]
@@ -195,6 +206,20 @@ class TestAnswer:
         # Dune is whole in the first event, before the second is heard.
         assert given == [({"title": "Dune"}, 1), ({"title": "Alien"}, 2)]
         sdk.beta.messages.create.assert_not_called()
+
+    def test_a_streamed_answer_asks_for_no_fallback_model(self, conn, sdk):
+        # Items reach on_item as they arrive, so a declined model's items could not be taken back.
+        stream = sdk.beta.messages.stream.return_value.__enter__.return_value
+        stream.__iter__.return_value = iter([])
+        stream.get_final_message.return_value = _answer([])
+        insert_settings(conn, anthropic_search_model="claude-sonnet-5-5")
+
+        claude.ask_claude("answer", "i", "p", conn, on_item=lambda item: None)
+
+        sent = sdk.beta.messages.stream.call_args.kwargs
+        assert sent["model"] == "claude-sonnet-5-5"
+        assert "fallbacks" not in sent
+        assert "betas" not in sent
 
 
 class TestFailures:
@@ -272,6 +297,30 @@ class TestUsageLog:
         logged = " ".join(r.getMessage() for r in caplog.records)
         assert "sk-ant-test" not in logged
         assert "SECRET" not in logged
+
+    def test_a_resumed_web_search_logs_the_tokens_of_every_request(self, conn, sdk, caplog):
+        paused = _message(
+            SimpleNamespace(type="server_tool_use"),
+            stop="pause_turn",
+            input_tokens=100,
+            output_tokens=20,
+            cache_read_input_tokens=1_000,
+            cache_creation_input_tokens=50,
+        )
+        done = _answer(
+            [],
+            input_tokens=200,
+            output_tokens=30,
+            cache_read_input_tokens=2_000,
+            cache_creation_input_tokens=0,
+        )
+        sdk.beta.messages.create.side_effect = [paused, done]
+        with caplog.at_level(logging.INFO):
+            claude.ask_claude("research", "i", "p", conn, web_search=True)
+
+        line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
+        for part in ("input=300", "output=50", "cache_read=3000", "cache_write=50"):
+            assert part in line
 
     def test_a_failed_call_still_logs_a_line(self, conn, sdk, caplog):
         sdk.beta.messages.create.side_effect = _status_error(anthropic.InternalServerError, 500)

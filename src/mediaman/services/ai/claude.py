@@ -129,6 +129,7 @@ def build_params(
     *,
     schema: dict[str, object] | None,
     web_search: bool,
+    streamed: bool = False,
 ) -> dict[str, Any]:
     """The Messages-API request of one call."""
     output_config: dict[str, object] = {"effort": effort}
@@ -144,7 +145,9 @@ def build_params(
     }
     if web_search:
         params["tools"] = [_WEB_SEARCH_TOOL]
-    if any(m.id == model and m.fallbacks for m in ANTHROPIC):
+    # A streamed answer's items are given out as they arrive, so the items of a model that
+    # then declined could not be taken back: a streamed call gets no fallback model.
+    if not streamed and any(m.id == model and m.fallbacks for m in ANTHROPIC):
         params["betas"] = [_FALLBACK_BETA]
         params["fallbacks"] = "default"
     return params
@@ -162,15 +165,16 @@ def _answer_text(message: Any) -> str:
     return "".join(reversed(tail))
 
 
-def _usage_of(message: Any) -> Usage | None:
-    used = getattr(message, "usage", None)
-    if used is None:
+def _usage_of(messages: list[Any]) -> Usage | None:
+    """The tokens of every request of one call, summed."""
+    used = [m.usage for m in messages if getattr(m, "usage", None) is not None]
+    if not used:
         return None
     return Usage(
-        input=used.input_tokens or 0,
-        output=used.output_tokens or 0,
-        cache_read=used.cache_read_input_tokens or 0,
-        cache_write=used.cache_creation_input_tokens or 0,
+        input=sum(u.input_tokens or 0 for u in used),
+        output=sum(u.output_tokens or 0 for u in used),
+        cache_read=sum(u.cache_read_input_tokens or 0 for u in used),
+        cache_write=sum(u.cache_creation_input_tokens or 0 for u in used),
     )
 
 
@@ -224,15 +228,23 @@ def _streamed(
         return stream.get_final_message()
 
 
-def _created(client: anthropic.Anthropic, params: dict[str, Any]) -> Any:
-    """The message of a call, sent on while a web search comes back paused."""
+def _created(client: anthropic.Anthropic, params: dict[str, Any], sent: list[Any]) -> Any:
+    """The message of a call, sent on while a web search comes back paused; *sent* is given
+    each message as it comes."""
     messages = list(params["messages"])
     message = client.beta.messages.create(**{**params, "messages": messages})
+    sent.append(message)
     for _ in range(_MAX_CONTINUES):
         if message.stop_reason != "pause_turn":
             break
         messages = [*messages, {"role": "assistant", "content": message.content}]
-        message = client.beta.messages.create(**{**params, "messages": messages})
+        resumed = {**params, "messages": messages}
+        # The search runs in a code-execution container, which the paused turn goes on in.
+        container = getattr(message, "container", None)
+        if container is not None:
+            resumed["container"] = container.id
+        message = client.beta.messages.create(**resumed)
+        sent.append(message)
     return message
 
 
@@ -268,6 +280,7 @@ def ask_claude(
         raise OpenAIUnavailable(refused=True) from None
 
     model = get_model(conn, job)
+    streamed = on_item is not None and not web_search
     params = build_params(
         model,
         clamp_effort(model, effort),
@@ -275,15 +288,18 @@ def ask_claude(
         prompt,
         schema=schema,
         web_search=web_search,
+        streamed=streamed,
     )
     started = monotonic()
     message: Any = None
+    sent: list[Any] = []
     try:
         client = _client_for(api_key)
-        if on_item is not None and not web_search:
+        if on_item is not None and streamed:
             message = _streamed(client, params, on_item, on_event)
+            sent.append(message)
         else:
-            message = _created(client, params)
+            message = _created(client, params, sent)
         _refused_key = None
         _check_stop(message)
         items = items_from_text(_answer_text(message))
@@ -296,7 +312,7 @@ def ask_claude(
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
         served = getattr(message, "model", None) or model
-        log_usage(job, "anthropic", served, monotonic() - started, _usage_of(message))
+        log_usage(job, "anthropic", served, monotonic() - started, _usage_of(sent))
     if items is None:
         raise OpenAIUnavailable
     return screen_web_items(items) if web_search else items
