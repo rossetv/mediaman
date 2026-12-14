@@ -73,3 +73,32 @@ def test_you_loading_bars_show_again_for_a_slow_group_after_the_fade(
         )
     finally:
         context.close()
+
+
+def test_you_history_at_768_hides_the_watch_page_under_it(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="768", token=watch_state.token("amy")
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.click(".profile-btn")
+        page.wait_for_selector(".you.is-open")
+        capture.settle(page)
+        page.locator('.you-view.is-on [data-you-go="history"]:visible').first.click()
+        page.wait_for_selector(".you.is-wide:not(.is-sizing)")
+        capture.settle(page)
+        panel = page.locator(".you__panel").bounding_box()
+        # Inside its rounded corners.
+        box = {
+            "x": panel["x"] + 20,
+            "y": panel["y"] + 20,
+            "width": panel["width"] - 40,
+            "height": panel["height"] - 40,
+        }
+        assert capture.shows_through(page, ".you", box) < 0.01
+    finally:
+        context.close()
