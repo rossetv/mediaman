@@ -77,3 +77,7 @@
   .ep__veil, .ep__panel, .ep.is-closing .ep__veil, .ep.is-closing .ep__panel { animation: none; transition: none; }
   .ep.is-closing { visibility: hidden; }
 }
+@media (forced-colors: active) {
+  /* Forced colours drop the red edge of a wrong address. */
+  .ep__field .inp[aria-invalid="true"] { border-style: dashed; }
+}
