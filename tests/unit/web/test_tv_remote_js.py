@@ -1748,6 +1748,9 @@ def test_a_card_s_words_are_cut_with_its_glass_and_seen_only_once_the_glass_is_w
     assert abs(shows - first) < 0.005
     assert out["read"] - out["shows"] >= 60
     assert out["fade"] == pytest.approx(fade, abs=1)
+
+
+def test_anothers_play_names_whose_it_is_apart_from_the_tv() -> None:
     assert _run("chipWhose") == ["maren’s · ", "Living room"]
 
 
