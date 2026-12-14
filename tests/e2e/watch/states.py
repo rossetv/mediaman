@@ -42,6 +42,7 @@ STATES = (
     "fresh_closed",  # ... after its 30 minutes have run out
     "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
     "setup_partial",  # amy has Plex and libraries; apps and email are skipped
+    "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
 )
@@ -75,6 +76,7 @@ _TABLES = (
     "download_notifications",
     "user_download_requests",
     "media_items",
+    "ai_usage",
 )
 
 
@@ -492,6 +494,7 @@ def _settings(conn: sqlite3.Connection, secret_key: str, *, arr: bool) -> None:
     conn.execute(
         "DELETE FROM settings WHERE key IN"
         " ('radarr_url', 'radarr_api_key', 'sonarr_url', 'sonarr_api_key')"
+        " OR key LIKE 'openai%' OR key LIKE 'anthropic%' OR key LIKE 'ai\\_%' ESCAPE '\\'"
     )
     if arr:
         _set(conn, "radarr_url", RADARR)
@@ -990,6 +993,18 @@ def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
     _set(conn, "setup_skipped", '["apps", "email"]')
 
 
+def _ai_anthropic(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Both providers have a key (made up: the network is off); Claude answers, with Opus for picks."""
+    _set_secret(conn, "openai_api_key", "sk-e2e-openai", secret_key)
+    _set_secret(conn, "anthropic_api_key", "sk-ant-e2e", secret_key)
+    _set(conn, "ai_provider", "anthropic")
+    _set(conn, "anthropic_model", "claude-opus-5-5")
+    conn.executemany(
+        "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, ?, ?, ?)",
+        [(lib.NOW[:7], "anthropic", 9, 0.96), (lib.NOW[:7], "openai", 5, 0.12)],
+    )
+
+
 def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """Mail set up or not, nobody with an address or choices, no guest subscribers, and the
     add-your-email prompt unanswered; the state adds what it shows."""
@@ -1054,6 +1069,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "fresh_closed": lambda conn, world: None,
     "fresh_spent": lambda conn, world: None,
     "setup_partial": _setup_partial,
+    "ai_anthropic": lambda conn, world: None,  # its keys need the secret key: see apply
     "mail": _mail,
     "no_mail": _no_mail,
 }
@@ -1093,6 +1109,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
+    if name == "ai_anthropic":
+        _ai_anthropic(conn, secret_key)
     conn.commit()
 
 

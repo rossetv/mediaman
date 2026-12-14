@@ -486,12 +486,12 @@ def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
 
     conn = get_db()
     owner = find_user_by_email(conn, email_from_token)
-    if owner is not None:
-        choices = user_choices(conn, owner)
-        still_on = choices is not None and choices["weekly"]
-    else:
-        sub_status = find_subscriber_status_by_email(conn, email_from_token)
-        still_on = sub_status is not None and sub_status[1]
+    choices = user_choices(conn, owner) if owner is not None else None
+    sub_status = find_subscriber_status_by_email(conn, email_from_token)
+    # Anything still sending to this address counts, as the POST turns off both.
+    still_on = (choices is not None and choices["weekly"]) or (
+        sub_status is not None and sub_status[1]
+    )
     # An unknown address gets the same page, so the link is no oracle for who is listed.
     if not still_on:
         return _render_result(request, _UNSUB_ALREADY_MSG, success=True)

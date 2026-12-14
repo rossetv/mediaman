@@ -5,7 +5,7 @@
  *   - Toggle switches (`<span data-toggle>` mirrors to a hidden `<input>`)
  *   - Integration-card collapse/expand (`<[data-intg-toggle]>` headers, `.intg-fold` buttons)
  *   - Secret-reveal buttons (`<button.inp-reveal>` flips type=password)
- *   - The fold of what the AI recommendations send to OpenAI
+ *   - The fold of what the AI recommendations send to the AI provider
  *
  * Cross-module dependencies:
  *   MM.settings.overview.paintSideLine — repaints the side list's line about the switches

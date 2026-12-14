@@ -7,7 +7,7 @@ import pytest
 from mediaman.db import init_db
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai import client as client_mod
-from mediaman.services.openai.client import call_openai, key_refused
+from mediaman.services.openai.client import OpenAIUnavailable, ask_openai, key_refused
 from tests.helpers.factories import insert_settings
 
 HOUR = 3600.0
@@ -55,10 +55,15 @@ def _refusal():
     return SafeHTTPError(401, "", "https://api.openai.com")
 
 
+def _ask(conn):
+    with pytest.raises(OpenAIUnavailable):
+        ask_openai("p", conn)
+
+
 def test_a_refusal_is_known_for_the_first_hour(conn, clock, monkeypatch):
     _set_key(conn, "sk-test")
     _answers(monkeypatch, _refusal())
-    call_openai("p", conn)
+    _ask(conn)
     clock.now += HOUR - 1
     assert key_refused(conn) is True
 
@@ -66,7 +71,7 @@ def test_a_refusal_is_known_for_the_first_hour(conn, clock, monkeypatch):
 def test_a_refusal_is_forgotten_after_the_hour(conn, clock, monkeypatch):
     _set_key(conn, "sk-test")
     _answers(monkeypatch, _refusal())
-    call_openai("p", conn)
+    _ask(conn)
     clock.now += HOUR
     assert key_refused(conn) is False
 
@@ -74,10 +79,10 @@ def test_a_refusal_is_forgotten_after_the_hour(conn, clock, monkeypatch):
 def test_a_new_refusal_after_the_hour_is_known_for_another_hour(conn, clock, monkeypatch):
     _set_key(conn, "sk-test")
     _answers(monkeypatch, _refusal(), _refusal())
-    call_openai("p", conn)
+    _ask(conn)
     clock.now += HOUR + 10
     assert key_refused(conn) is False
-    call_openai("p", conn)
+    _ask(conn)
     assert key_refused(conn) is True
     clock.now += HOUR - 1
     assert key_refused(conn) is True
@@ -88,15 +93,15 @@ def test_a_new_refusal_after_the_hour_is_known_for_another_hour(conn, clock, mon
 def test_a_good_answer_inside_the_hour_clears_the_refusal(conn, clock, monkeypatch, fake_response):
     _set_key(conn, "sk-test")
     _answers(monkeypatch, _refusal(), fake_response(json_data={"output": []}))
-    call_openai("p", conn)
+    _ask(conn)
     clock.now += 60
-    call_openai("p", conn)
+    _ask(conn)
     assert key_refused(conn) is False
 
 
 def test_a_changed_key_is_not_refused_inside_the_hour(conn, clock, monkeypatch):
     _set_key(conn, "sk-old")
     _answers(monkeypatch, _refusal())
-    call_openai("p", conn)
+    _ask(conn)
     _set_key(conn, "sk-new")
     assert key_refused(conn) is False

@@ -17,11 +17,20 @@ from typing import TypedDict
 
 import requests
 
+from mediaman.services.ai.call import ask
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.tmdb import TmdbClient, year_of
-from mediaman.services.openai.client import _title_hostile, ask_openai
+from mediaman.services.openai.client import _title_hostile
 from mediaman.services.openai.recommendations.enrich import _exact_result
-from mediaman.services.openai.recommendations.prompts import strip_season_suffix
+from mediaman.services.openai.recommendations.prompts import (
+    MEDIA_TYPE,
+    ROLE,
+    STRING,
+    YEAR,
+    closed,
+    items_schema,
+    strip_season_suffix,
+)
 from mediaman.services.openai.recommendations.reasons import names_any
 from mediaman.services.watch_catalog import (
     TitleNotFound,
@@ -125,7 +134,10 @@ class AssistAnswer(TypedDict):
     heading: str | None
 
 
-_RULES = f"""Answer with up to {_ASK_FOR} titles, the best fit first.
+#: What every call for an answer is told; the question and the person come after it.
+INSTRUCTIONS = f"""{ROLE}
+
+Answer with up to {_ASK_FOR} titles, the best fit first.
 - Only real, released movies and TV shows that you are sure exist. Never invent one to fill a gap.
 - Every title must fit all of what is asked. Fewer titles, or none, is better than a poor fit.
 - No adult titles. At most two of one franchise. Nothing under "disliked" and little like it.
@@ -136,6 +148,25 @@ _RULES = f"""Answer with up to {_ASK_FOR} titles, the best fit first.
 Return one JSON object and nothing else:
 {{"items":[{{"kind":"heading","text":"..."}},{{"kind":"title","title":"official English title","year":2017,"media_type":"movie","reason":"..."}},{{"kind":"chip","text":"..."}},{{"kind":"instead","text":"..."}}]}}
 "media_type" is "movie" or "tv". "year" is the first release year."""
+
+SCHEMA = items_schema(
+    {
+        "anyOf": [
+            closed(
+                {
+                    "kind": {"type": "string", "enum": ["title"]},
+                    "title": STRING,
+                    "year": YEAR,
+                    "media_type": MEDIA_TYPE,
+                    "reason": STRING,
+                }
+            ),
+            closed(
+                {"kind": {"type": "string", "enum": ["heading", "chip", "instead"]}, "text": STRING}
+            ),
+        ]
+    }
+)
 
 
 def _prompt(question: Question, taste: Taste) -> str:
@@ -178,7 +209,7 @@ def _prompt(question: Question, taste: Taste) -> str:
         wish += ' The titles under "shown" were offered already: give others.'
     if taste.fields() and not personal:
         wish += " The other lists are the asker's own taste: use them only to choose between fits."
-    return f"{wish}\n{data_block(data)}\n{_RULES}"
+    return f"{wish}\n{data_block(data)}"
 
 
 def _texts(items: list[dict[str, object]], kind: str, max_len: int) -> list[str]:
@@ -334,7 +365,7 @@ def make_answer(
     found_so_far: Callable[[list[AnswerTitle]], None] = lambda _: None,
 ) -> AssistAnswer | None:
     """The answer to *question*; None when TMDB could not be asked, or it was *stopped*.
-    No titles at all means nothing real fits. Raises OpenAIUnavailable when the model gave
+    No titles at all means nothing real fits. Raises AIUnavailable when the model gave
     no answer. *stage* is told each step as it begins: "taste", "choosing", "checking".
     *found_so_far* is told the titles checked so far, in the model's order, as they come:
     each title is checked as soon as the model has given it."""
@@ -359,12 +390,13 @@ def make_answer(
 
     try:
         try:
-            items = ask_openai(
+            items = ask(
+                "answer",
+                INSTRUCTIONS,
                 prompt,
                 conn,
                 secret_key=secret_key,
-                kind="answer",
-                effort="low",
+                schema=SCHEMA,
                 on_item=heard,
                 on_event=listening,
             )

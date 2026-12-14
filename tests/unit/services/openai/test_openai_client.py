@@ -16,7 +16,6 @@ from mediaman.services.openai.client import (
     _DEFAULT_MODEL,
     OpenAIUnavailable,
     ask_openai,
-    call_openai,
     get_openai_key,
     get_openai_model,
     is_web_search_enabled,
@@ -87,11 +86,13 @@ class TestIsWebSearchEnabled:
         assert is_web_search_enabled(conn) is True
 
 
-class TestCallOpenAi:
-    def test_returns_empty_when_no_api_key(self, conn):
-        with patch("mediaman.services.openai.client._OPENAI_CLIENT") as client:
-            result = call_openai("some prompt", conn)
-        assert result == []
+class TestAskOpenAiAnswers:
+    def test_no_answer_when_no_api_key(self, conn):
+        with (
+            patch("mediaman.services.openai.client._OPENAI_CLIENT") as client,
+            pytest.raises(OpenAIUnavailable),
+        ):
+            ask_openai("some prompt", conn)
         client.post.assert_not_called()
 
     def test_parses_valid_json_response(self, conn, fake_http, fake_response):
@@ -106,10 +107,10 @@ class TestCallOpenAi:
         }
         fake_http.queue("POST", fake_response(json_data=openai_resp))
         with patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"):
-            result = call_openai("some prompt", conn, use_web_search=False)
+            result = ask_openai("some prompt", conn, use_web_search=False)
         assert result == payload
 
-    def test_returns_empty_on_non_list_json(self, conn, fake_http, fake_response):
+    def test_no_answer_on_non_list_json(self, conn, fake_http, fake_response):
         openai_resp = {
             "output": [
                 {
@@ -119,9 +120,11 @@ class TestCallOpenAi:
             ]
         }
         fake_http.queue("POST", fake_response(json_data=openai_resp))
-        with patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"):
-            result = call_openai("some prompt", conn, use_web_search=False)
-        assert result == []
+        with (
+            patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"),
+            pytest.raises(OpenAIUnavailable),
+        ):
+            ask_openai("some prompt", conn, use_web_search=False)
 
     @pytest.mark.parametrize("items", [[], ["no object"]])
     def test_an_answer_that_holds_nothing_usable_is_logged(
@@ -137,7 +140,7 @@ class TestCallOpenAi:
             caplog.at_level(logging.INFO, logger=client_mod.__name__),
             patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"),
         ):
-            assert call_openai("hello", conn) == []
+            assert ask_openai("hello", conn) == []
 
         usable = [r for r in caplog.records if "held nothing usable" in r.msg]
         assert [(r.levelno, r.args) for r in usable] == [(logging.INFO, (len(items),))]
@@ -151,37 +154,41 @@ class TestCallOpenAi:
 
         insert_settings(conn, openai_api_key="sk-test")
         monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", time_out)
-        assert call_openai("p", conn) == []
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
         assert sent == [((5.0, 120.0), False)]
 
     @pytest.mark.parametrize(
         "payload", [{"output": None}, [], {"output": [None]}, "text", {"output": "[" * 5}]
     )
-    def test_returns_empty_on_an_answer_of_another_shape(
-        self, conn, fake_http, fake_response, payload
-    ):
+    def test_no_answer_on_an_answer_of_another_shape(self, conn, fake_http, fake_response, payload):
         insert_settings(conn, openai_api_key="sk-test")
         fake_http.queue("POST", fake_response(json_data=payload))
-        assert call_openai("p", conn) == []
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
 
-    def test_returns_empty_on_json_nested_too_deep(self, conn, fake_http, fake_response):
+    def test_no_answer_on_json_nested_too_deep(self, conn, fake_http, fake_response):
         insert_settings(conn, openai_api_key="sk-test")
         text = "[" * 200_000
         output = [{"type": "message", "content": [{"type": "output_text", "text": text}]}]
         fake_http.queue("POST", fake_response(json_data={"output": output}))
-        assert call_openai("p", conn) == []
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
 
     def test_how_much_a_model_may_write_is_bounded(self, conn, fake_http, fake_response):
         insert_settings(conn, openai_api_key="sk-test")
         fake_http.queue("POST", fake_response(json_data={"output": []}))
-        call_openai("p", conn)
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
         assert 8_000 <= fake_http.calls[0][2]["json"]["max_output_tokens"] <= 32_000
 
-    def test_returns_empty_on_http_error(self, conn, fake_http, fake_response):
+    def test_no_answer_on_http_error(self, conn, fake_http, fake_response):
         fake_http.queue("POST", fake_response(status=401, text="Unauthorised"))
-        with patch("mediaman.services.openai.client.get_openai_key", return_value="sk-bad"):
-            result = call_openai("some prompt", conn, use_web_search=False)
-        assert result == []
+        with (
+            patch("mediaman.services.openai.client.get_openai_key", return_value="sk-bad"),
+            pytest.raises(OpenAIUnavailable),
+        ):
+            ask_openai("some prompt", conn, use_web_search=False)
 
     def test_web_search_tool_included_when_enabled(self, conn, fake_http, fake_response):
         payload = [{"title": "Severance", "media_type": "tv", "reason": "Great show"}]
@@ -198,7 +205,7 @@ class TestCallOpenAi:
             patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"),
             patch("mediaman.services.openai.client.is_web_search_enabled", return_value=True),
         ):
-            result = call_openai("some prompt", conn, use_web_search=True)
+            result = ask_openai("some prompt", conn, use_web_search=True)
         _, _, kwargs = fake_http.calls[0]
         assert "tools" in kwargs["json"]
         assert result == payload
@@ -236,9 +243,9 @@ class TestCallOpenAi:
         with (
             patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"),
             patch("mediaman.services.openai.client.is_web_search_enabled", return_value=True),
+            pytest.raises(OpenAIUnavailable),
         ):
-            result = call_openai("some prompt", conn, use_web_search=True)
-        assert result == []
+            ask_openai("some prompt", conn, use_web_search=True)
 
     @pytest.mark.parametrize("title", ["Mr.Robot", "Dune at evil.xyz", "Dune (evil.co.uk)"])
     def test_a_title_shaped_like_a_domain_is_left_out_and_the_batch_kept(
@@ -261,7 +268,7 @@ class TestCallOpenAi:
             patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"),
             patch("mediaman.services.openai.client.is_web_search_enabled", return_value=True),
         ):
-            result = call_openai("some prompt", conn, use_web_search=True)
+            result = ask_openai("some prompt", conn, use_web_search=True)
         assert [i["title"] for i in result] == ["Dune"]
 
     @pytest.mark.parametrize(
@@ -295,7 +302,7 @@ class TestCallOpenAi:
             patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"),
             patch("mediaman.services.openai.client.is_web_search_enabled", return_value=True),
         ):
-            result = call_openai("some prompt", conn, use_web_search=True)
+            result = ask_openai("some prompt", conn, use_web_search=True)
         assert [i["title"] for i in result] == [title]
 
     def test_strips_markdown_code_fence_from_response(self, conn, fake_http, fake_response):
@@ -312,7 +319,7 @@ class TestCallOpenAi:
         }
         fake_http.queue("POST", fake_response(json_data=openai_resp))
         with patch("mediaman.services.openai.client.get_openai_key", return_value="sk-test"):
-            result = call_openai("some prompt", conn, use_web_search=False)
+            result = ask_openai("some prompt", conn, use_web_search=False)
         assert result == payload
 
 
@@ -381,10 +388,12 @@ class TestKeyRefused:
     def test_a_refused_key_stays_refused_until_it_is_changed(self, conn, monkeypatch):
         self._set_key(conn, "sk-old")
         _fail_with(monkeypatch, SafeHTTPError(401, "", "https://api.openai.com"))
-        assert call_openai("p", conn) == []
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
         assert key_refused(conn) is True
         _fail_with(monkeypatch, requests.Timeout("slow"))
-        assert call_openai("p", conn) == []
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
         assert key_refused(conn) is True
 
         self._set_key(conn, "sk-new")
@@ -404,9 +413,10 @@ class TestKeyRefused:
             return answer
 
         monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", post)
-        call_openai("p", conn)
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn)
         assert key_refused(conn) is True
-        call_openai("p", conn)
+        assert ask_openai("p", conn) == []
         assert key_refused(conn) is False
 
 
@@ -414,8 +424,11 @@ def test_an_answer_that_is_not_json_is_one_plain_warning(conn, fake_http, fake_r
     insert_settings(conn, openai_api_key="sk-test")
     output = [{"type": "message", "content": [{"type": "output_text", "text": "{not json"}]}]
     fake_http.queue("POST", fake_response(json_data={"output": output}))
-    with caplog.at_level(logging.INFO, logger=client_mod.__name__):
-        assert call_openai("p", conn) == []
+    with (
+        caplog.at_level(logging.INFO, logger=client_mod.__name__),
+        pytest.raises(OpenAIUnavailable),
+    ):
+        ask_openai("p", conn)
     [record] = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert (record.levelno, record.exc_info) == (logging.WARNING, None)
 
@@ -594,10 +607,10 @@ def test_each_call_logs_its_kind_model_time_and_tokens_but_not_the_prompt(
     monkeypatch.setattr(client_mod, "_refused_key", None)
     insert_settings(conn, openai_api_key="sk-test")
     TestStreamedAnswer._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS})), [])
-    with caplog.at_level(logging.INFO, logger=client_mod.__name__):
+    with caplog.at_level(logging.INFO):
         ask_openai("a secret question", conn, kind="answer", on_item=lambda _item: None)
 
-    [line] = [r.getMessage() for r in caplog.records if "kind=answer" in r.getMessage()]
+    [line] = [r.getMessage() for r in caplog.records if "job=answer" in r.getMessage()]
     for fact in (
         "model=gpt-6.1-terra",
         "seconds=",

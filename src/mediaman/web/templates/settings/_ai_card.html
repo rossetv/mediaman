@@ -1,0 +1,152 @@
+{# The AI card: which provider answers, its key, the model and thinking effort of each job, the
+   limits folded away, and this month's calls. settings/ai.js draws the provider's state, the
+   key's button and words, each job's model, and the chooser, from the values here: the hidden
+   inputs are what a save sends. Models come from the ai_models global, most capable first. #}
+{% import "_components.html" as c %}
+{% set names = {"openai": "OpenAI", "anthropic": "Claude"} %}
+{% set chosen = settings.get("ai_provider") or "openai" %}
+{% set fields = {
+  "openai": {"picks": ("openai_model", "ai_picks_effort"), "search": ("openai_search_model", "ai_search_effort")},
+  "anthropic": {"picks": ("anthropic_model", "anthropic_picks_effort"), "search": ("anthropic_search_model", "anthropic_search_effort")},
+} %}
+{% set jobs = [("picks", "Recommendations", "Picks for each person, new and popular"), ("search", "Search", "Answers and suggested phrases")] %}
+{% macro money(n) %}{% if n < 0.005 %}under 1¢{% elif n < 10 %}${{ "%.2f" | format(n) }}{% else %}${{ n | round | int }}{% endif %}{% endmacro %}
+{% set web_on = settings.get("openai_web_search_enabled") in (true, "true", "True", 1, "1") %}
+
+<div class="intg-card is-collapsed" id="intg-ai">
+  <div class="intg-card-hd" data-intg-toggle>
+    {{ c.logo_tile("ai") }}
+    <div class="hd-main">
+      <div class="h-info">
+        <h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="intg-body-ai" aria-describedby="intg-sub-ai">AI</button></h3>
+        <div class="sub" id="intg-sub-ai">Picks on Watch and in the weekly email, and answers in search.</div>
+      </div>
+      <div class="hd-actions">
+        <span class="ai-using" id="ai-using" hidden></span>
+        {{ c.conn_pill("ai") }}
+        <div class="hd-btns">{{ c.icon("i-chevron-down", "intg-chev") }}</div>
+      </div>
+    </div>
+  </div>
+  <span class="sr-only" role="status" data-conn-announce></span>
+  <div class="intg-card-bd" id="intg-body-ai" hidden>
+    <div class="ai2" id="ai2">
+
+      <div class="ai2-sec">
+        <div class="ai2-lbl" id="ai2-prov-lbl">Provider</div>
+        <div class="ai2-provs" role="radiogroup" aria-labelledby="ai2-prov-lbl">
+          {% for p in ["openai", "anthropic"] %}
+          <button type="button" class="ai2-prov" role="radio" data-prov="{{ p }}"
+                  aria-checked="{{ 'true' if p == chosen else 'false' }}"{% if p != chosen %} tabindex="-1"{% endif %}>
+            <span class="ai2-prov-logo{% if p == 'anthropic' %} is-claude{% endif %}" aria-hidden="true"><svg focusable="false"><use href="#logo-{{ 'claude' if p == 'anthropic' else 'openai' }}"/></svg></span>
+            <span class="ai2-prov-name">{{ names[p] }}{% if p == "anthropic" %}<small>Anthropic</small>{% endif %}</span>
+            <span class="ai2-prov-st"></span>
+            <span class="ai2-radio" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.4 5 8.8 9.6 3.4"/></svg></span>
+          </button>
+          {% endfor %}
+        </div>
+        <input type="hidden" id="ai_provider" value="{{ chosen }}" aria-label="AI provider">
+      </div>
+
+      <div class="ai2-sec">
+        <div class="ai2-key" id="ai2-key">
+          {% for p in ["openai", "anthropic"] %}
+          <div class="ai2-key-in" data-key-of="{{ p }}"{% if p != chosen %} hidden{% endif %}>
+            <label class="ai2-lbl" for="{{ p }}_api_key">{{ names[p] }} API key</label>
+            <div class="ai2-key-row">
+              <div class="inp-wrap">
+                <input class="inp" id="{{ p }}_api_key" type="password" autocomplete="off" spellcheck="false"
+                       value="{{ settings.get(p ~ '_api_key') or '' }}" placeholder="{{ 'sk-ant-…' if p == 'anthropic' else 'sk-…' }}"
+                       aria-label="{{ names[p] }} API key">
+                <span class="ai2-saved" aria-hidden="true" hidden>saved</span>
+                <button type="button" class="inp-reveal" data-reveal-target="{{ p }}_api_key" aria-label="Show {{ names[p] }} API key" hidden>Show</button>
+              </div>
+              <button type="button" class="btn-test" data-ai-key-btn>Test</button>
+            </div>
+            <p class="ai2-note"></p>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="ai2-sec">
+        <div class="ai2-lbl" id="ai2-jobs-lbl">Models</div>
+        <div class="ai2-list" role="group" aria-labelledby="ai2-jobs-lbl">
+          {% for job, label, use in jobs %}
+          <button type="button" class="ai2-row" data-job="{{ job }}" aria-haspopup="dialog">
+            <span class="ai2-row-k">{{ label }}</span>
+            <span class="ai2-row-u">{{ use }}</span>
+            <span class="ai2-row-v" data-v></span>
+            <span class="ai2-row-m" data-m></span>
+            {{ c.icon("i-chevron-right", "ai2-row-c") }}
+          </button>
+          {% endfor %}
+        </div>
+        {# Each provider's model and effort of each job. A model no longer offered is the default,
+           as it is when the AI is called. An OpenAI search model saved empty is the picks one. #}
+        {% for p in ["openai", "anthropic"] %}
+          {% set offered = ai_models[p].models | map(attribute="id") | list %}
+          {% set picked = namespace(model="") %}
+          {% for job, label, use in jobs %}
+            {% set model_key, effort_key = fields[p][job] %}
+            {% set saved = settings.get(model_key) %}
+            {% set model = picked.model if job == "search" and saved == "" else saved if saved in offered else ai_models[p].defaults[job].model %}
+            {% set picked.model = model %}
+            <input type="hidden" id="{{ model_key }}" aria-label="{{ names[p] }} model for {{ label | lower }}"
+                   value="{{ model }}">
+            <input type="hidden" id="{{ effort_key }}" aria-label="{{ names[p] }} thinking for {{ label | lower }}"
+                   value="{{ settings.get(effort_key) or ai_models[p].defaults[job].effort }}">
+          {% endfor %}
+        {% endfor %}
+      </div>
+
+      <div class="ai2-sec ai2-more">
+        <div class="ai2-list">
+          <button type="button" class="ai2-row ai2-row--more" id="ai2-more-btn" aria-expanded="false" aria-controls="ai2-more">
+            <span class="ai2-row-k">Limits and extras</span>
+            <span class="ai2-row-v" id="ai2-more-sum"></span>
+            {{ c.icon("i-chevron-down", "ai2-row-c") }}
+          </button>
+          <div class="ai2-fold is-shut is-gone" id="ai2-more"><div>
+            <div class="ai2-opt">
+              <div class="ai2-opt-t" id="ai-web-lbl">Search the web for new releases</div>
+              <div class="ai2-opt-s" id="ai-web-sub">New and popular picks look up this week’s releases first. Each run costs a little more.</div>
+              <span class="tog{% if web_on %} on{% endif %}" id="ai-web" data-toggle data-target="openai_web_search_enabled" role="switch" tabindex="0"
+                    aria-checked="{{ 'true' if web_on else 'false' }}" aria-labelledby="ai-web-lbl" aria-describedby="ai-web-sub"></span>
+            </div>
+            <input type="hidden" id="openai_web_search_enabled" value="{{ 'true' if web_on else 'false' }}" aria-label="Search the web for new releases">
+            <div class="ai2-opt">
+              <label class="ai2-opt-t" for="ai_questions_per_day">Questions a person can ask each day</label>
+              <div class="ai2-opt-s">In search. 0 turns the AI in search off for everyone.</div>
+              <input class="inp inp--num" type="number" id="ai_questions_per_day" aria-label="Daily AI questions per person"
+                     value="{{ settings.ai_questions_per_day }}" min="0" max="200" step="1" inputmode="numeric">
+            </div>
+            <div class="ai2-opt">
+              <label class="ai2-opt-t" for="ai_everyone_per_day">AI calls for everyone each day</label>
+              <div class="ai2-opt-s">Questions and suggested phrases in search, all people together. Starts again at midnight UTC.</div>
+              <input class="inp inp--num" type="number" id="ai_everyone_per_day" aria-label="Daily AI calls for everyone"
+                     value="{{ settings.ai_everyone_per_day }}" min="0" max="500" step="1" inputmode="numeric">
+            </div>
+            <div class="ai2-opt">
+              <div class="ai2-opt-t">Shared picks</div>
+              <div class="ai2-opt-s">New and popular titles on Watch, for everyone until their own picks are made. Once in 24 hours.</div>
+              <button type="button" class="btn-test" id="btn-refresh-picks" aria-label="Refresh shared picks for everyone">Refresh</button>
+            </div>
+          </div></div>
+        </div>
+      </div>
+
+      {# This month's calls and their estimated cost, of each provider called in it. #}
+      {% set used = ai_usage or {} %}
+      {% if used %}
+        {% set calls = used.values() | sum(attribute="calls") %}
+        {% set cost = used.values() | sum(attribute="cost_usd") %}
+        <p class="ai2-usage" id="ai2-usage"><b>This month</b> · {{ calls | int }} {{ "call" if calls == 1 else "calls" }} · {{ "" if cost < 0.005 else "about " }}{{ money(cost) }}
+          {%- if used | length == 1 %}, all on {{ names.get(used | first, used | first) }}
+          {%- else %} ({% for p, u in used.items() | sort(attribute="1.cost_usd", reverse=true) %}{{ ", " if not loop.first }}{{ names.get(p, p) }} {{ money(u.cost_usd) }}{% endfor %})
+          {%- endif %}</p>
+      {% endif %}
+      <script type="application/json" id="ai2-data">{{ {"models": ai_models, "refused": ai_key_refused or {}} | tojson }}</script>
+    </div>
+  </div>
+</div>

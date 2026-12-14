@@ -11,6 +11,7 @@ import jinja2
 
 from mediaman.services.infra.settings_reader import get_setting
 from mediaman.web.routes.settings import router
+from tests.helpers.templates import with_app_globals
 from tests.unit.web._css import style
 
 WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"
@@ -18,7 +19,9 @@ PANELS = "_settings_pg_panels.css"
 
 
 def _integrations() -> str:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    )
     return env.get_template("settings/_sec_integrations.html").render(settings={})
 
 

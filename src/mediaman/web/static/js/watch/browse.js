@@ -24,6 +24,7 @@
   var SETTINGS_HREF = '/settings#setg-general';
   var SHARED_HREF = '/settings#setg-integrations';
   var NO_KEY = 'New ones need an OpenAI key, set in Settings.';
+  var NO_CLAUDE_KEY = 'New ones need a Claude key, set in Settings.';
   var NO_TMDB = 'Connect TMDB in Settings to get picks.';
   var OFF = 'AI isn’t available right now.';
   var REC_TITLE = 'Recommended for you';
@@ -757,7 +758,7 @@
     if (state === 'busy') return 'Making your picks. It can take a minute or two.';
     if (mine.reason === 'daily_limit' && state === 'cooldown') return 'That’s all the refreshes for now.';
     if (mine.reason === 'not_enough_plays') return ((payload.items || []).length && !ownOf(payload) ? 'For everyone. ' : '') + 'Play five titles and these become yours.';
-    if (mine.reason === 'not_configured' && isAdmin) return tmdbOff ? NO_TMDB : NO_KEY;
+    if (mine.reason === 'not_configured' && isAdmin) return tmdbOff ? NO_TMDB : mine.provider === 'Claude' ? NO_CLAUDE_KEY : NO_KEY;
     if (mine.reason === 'unavailable') return OFF;
     if (ownFailed) return ownOff ? OFF : 'Couldn’t make new ones.' + (state === 'ready' ? ' Try again.' : '');
     var items = payload.items || [];

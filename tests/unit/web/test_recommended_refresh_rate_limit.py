@@ -804,3 +804,19 @@ class TestRefreshWords:
         assert "try again" in str(result["message"]).lower()
         # Only the admin refreshes, from Settings: they are not sent where they are.
         assert "settings" not in str(result["message"]).lower()
+
+    def test_with_claude_chosen_the_words_name_claude(self, tmp_path):
+        import threading
+
+        from mediaman.db import start_refresh_run
+
+        db_path = str(tmp_path / "picks.db")
+        conn = init_db(db_path)
+        # No Claude key is set: the refresh is refused before anything is sent.
+        insert_settings(conn, ai_provider="anthropic", openai_api_key="sk-test")
+        run_id = start_refresh_run(conn)
+        _rec_refresh._run_refresh(db_path, "0123456789abcdef" * 4, run_id, threading.Event())
+
+        result = _rec_refresh._get_refresh_result()
+        assert result is not None
+        assert str(result["message"]).startswith("Claude needs a working API key")

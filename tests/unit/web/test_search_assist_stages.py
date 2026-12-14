@@ -10,9 +10,11 @@ import time
 
 import pytest
 
+from mediaman.services.ai import claude
 from mediaman.services.openai import client as openai_client
 from mediaman.services.openai.search_assist import answers
 from mediaman.web.routes.search import assist
+from tests.helpers.factories import insert_settings
 from tests.unit.web.test_search_assist import (  # noqa: F401  (fixtures)
     BASE,
     Q,
@@ -97,3 +99,27 @@ def test_an_ai_whose_key_was_refused_says_so(amy, conn, monkeypatch):
     monkeypatch.setattr(openai_client, "_refused_at", time.monotonic())
 
     assert amy.get(BASE).json()["why"] == "refused"
+
+
+def test_a_claude_key_alone_offers_the_ai_when_claude_is_chosen(amy, conn):
+    conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
+    insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+
+    body = amy.get(BASE).json()
+
+    assert (body["available"], body["provider"]) == (True, "Claude")
+
+
+def test_a_refused_claude_key_is_not_asked_again_and_an_admin_is_told(
+    amy, conn, model, monkeypatch
+):
+    _admin(conn)
+    insert_settings(conn, ai_provider="anthropic", anthropic_api_key="sk-ant")
+    monkeypatch.setattr(claude, "_refused_key", claude._digest("sk-ant"))
+    monkeypatch.setattr(claude, "_refused_at", time.monotonic())
+
+    body = amy.get(BASE).json()
+
+    assert (body["available"], body["why"], body["provider"]) == (False, "refused", "Claude")
+    assert amy.post(f"{BASE}/ask", json={"q": Q}).json()["why"] == "refused"
+    assert model.prompts == []

@@ -15,6 +15,7 @@ import pytest
 
 from mediaman.db import init_db
 from mediaman.services.openai import client as _openai_client_mod
+from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import prompts as _prompts_mod
 from tests.helpers.factories import insert_settings
 
@@ -23,7 +24,7 @@ from tests.helpers.factories import insert_settings
 openai_recommendations = types.SimpleNamespace(
     _DEFAULT_MODEL=_openai_client_mod._DEFAULT_MODEL,
     _OPENAI_CLIENT=_openai_client_mod._OPENAI_CLIENT,
-    _call_openai=_openai_client_mod.call_openai,
+    _ask_openai=_openai_client_mod.ask_openai,
     _get_openai_key=_openai_client_mod.get_openai_key,
     _get_openai_model=_openai_client_mod.get_openai_model,
     _is_web_search_enabled=_openai_client_mod.is_web_search_enabled,
@@ -71,13 +72,14 @@ class TestOpenAIModelSelection:
         assert strip("The Mummy") == "The Mummy"
         assert strip("Margo's Got Money Troubles") == "Margo's Got Money Troubles"
 
-    def test_call_openai_sends_configured_model(self, conn, monkeypatch, fake_http, fake_response):
+    def test_ask_openai_sends_configured_model(self, conn, monkeypatch, fake_http, fake_response):
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
         insert_settings(conn, openai_api_key="sk-test", updated_at="2026-04-18T00:00:00+00:00")
         insert_settings(conn, openai_model="gpt-6.1-terra", updated_at="2026-04-18T00:00:00+00:00")
 
         fake_http.queue("POST", fake_response(json_data={"output": []}))
-        openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        with pytest.raises(OpenAIUnavailable):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=False)
 
         post_call = next(c for c in fake_http.calls if c[0] == "POST")
         assert post_call[2]["json"]["model"] == "gpt-6.1-terra"
@@ -144,7 +146,8 @@ class TestWebSearchGating:
         insert_settings(conn, openai_api_key="sk-test", updated_at="2026-04-18T00:00:00+00:00")
 
         fake_http.queue("POST", fake_response(json_data={"output": []}))
-        openai_recommendations._call_openai("hello", conn, use_web_search=True)
+        with pytest.raises(OpenAIUnavailable):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=True)
 
         post_call = next(c for c in fake_http.calls if c[0] == "POST")
         assert "tools" not in post_call[2]["json"]
@@ -159,7 +162,8 @@ class TestWebSearchGating:
         )
 
         fake_http.queue("POST", fake_response(json_data={"output": []}))
-        openai_recommendations._call_openai("hello", conn, use_web_search=True)
+        with pytest.raises(OpenAIUnavailable):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=True)
 
         post_call = next(c for c in fake_http.calls if c[0] == "POST")
         assert "tools" in post_call[2]["json"]
@@ -176,14 +180,15 @@ class TestWebSearchGating:
         )
 
         fake_http.queue("POST", fake_response(json_data={"output": []}))
-        openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        with pytest.raises(OpenAIUnavailable):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=False)
 
         post_call = next(c for c in fake_http.calls if c[0] == "POST")
         assert "tools" not in post_call[2]["json"]
 
 
 class TestWebSearchTitleValidation:
-    """Web-search titles checked in ``_call_openai``."""
+    """Web-search titles checked in ``_ask_openai``."""
 
     def test_a_letter_of_another_alphabet_does_not_reject_the_batch(
         self, conn, monkeypatch, fake_http, fake_response
@@ -197,7 +202,7 @@ class TestWebSearchTitleValidation:
         output = [{"type": "message", "content": [{"type": "output_text", "text": text}]}]
         fake_http.queue("POST", fake_response(json_data={"output": output}))
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=True)
+        result = openai_recommendations._ask_openai("hello", conn, use_web_search=True)
 
         assert [r["title"] for r in result] == ["Amélie"]
 
@@ -229,8 +234,8 @@ class TestWebSearchTitleValidation:
             ),
         )
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=True)
-        assert result == []
+        with pytest.raises(OpenAIUnavailable):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=True)
 
     def test_safe_batch_returned_when_web_search_active(
         self, conn, monkeypatch, fake_http, fake_response
@@ -260,7 +265,7 @@ class TestWebSearchTitleValidation:
             ),
         )
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=True)
+        result = openai_recommendations._ask_openai("hello", conn, use_web_search=True)
         assert len(result) == 2
 
 
@@ -316,14 +321,15 @@ class TestOpenAIClientTimeout:
 
 
 class TestJsonObjectFormat:
-    """``_call_openai`` must request json_object format and handle markdown fallback."""
+    """``_ask_openai`` must request json_object format and handle markdown fallback."""
 
     def test_json_object_format_sent_in_request(self, conn, monkeypatch, fake_http, fake_response):
         monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
         insert_settings(conn, openai_api_key="sk-test", updated_at="2026-04-18T00:00:00+00:00")
 
         fake_http.queue("POST", fake_response(json_data={"output": []}))
-        openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        with pytest.raises(OpenAIUnavailable):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=False)
 
         post_call = next(c for c in fake_http.calls if c[0] == "POST")
         body = post_call[2]["json"]
@@ -350,7 +356,7 @@ class TestJsonObjectFormat:
             ),
         )
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        result = openai_recommendations._ask_openai("hello", conn, use_web_search=False)
         assert len(result) == 1
         assert result[0]["title"] == "Inception"
 
@@ -372,7 +378,7 @@ class TestJsonObjectFormat:
             ),
         )
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        result = openai_recommendations._ask_openai("hello", conn, use_web_search=False)
         assert len(result) == 1
         assert result[0]["title"] == "Dune"
 
@@ -409,7 +415,7 @@ class TestResponseObjectUnwrapping:
             ),
         )
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        result = openai_recommendations._ask_openai("hello", conn, use_web_search=False)
         assert len(result) == 1
         assert result[0]["title"] == "Inception"
 
@@ -437,7 +443,7 @@ class TestResponseObjectUnwrapping:
             ),
         )
 
-        result = openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        result = openai_recommendations._ask_openai("hello", conn, use_web_search=False)
         assert len(result) == 1
         assert result[0]["title"] == "Severance"
 
@@ -471,8 +477,10 @@ class TestResponseObjectUnwrapping:
             ),
         )
 
-        with caplog.at_level(logging.WARNING, logger="mediaman.services.openai.client"):
-            result = openai_recommendations._call_openai("hello", conn, use_web_search=False)
+        with (
+            caplog.at_level(logging.WARNING, logger="mediaman.services.openai.client"),
+            pytest.raises(OpenAIUnavailable),
+        ):
+            openai_recommendations._ask_openai("hello", conn, use_web_search=False)
 
-        assert result == []
         assert any("no extractable list" in r.message for r in caplog.records)

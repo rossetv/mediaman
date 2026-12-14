@@ -48,6 +48,7 @@ SECRET_FIELDS: frozenset[str] = frozenset(
         "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
+        "anthropic_api_key",
         "omdb_api_key",
     }
 )

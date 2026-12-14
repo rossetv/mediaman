@@ -15,6 +15,7 @@ from pathlib import Path
 import jinja2
 import pytest
 
+from tests.helpers.templates import with_app_globals
 from tests.unit.web._css import px, rules, style
 
 WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"
@@ -39,7 +40,9 @@ def _cards(scenario: str, *args: str):
 
 
 def _integrations() -> str:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    )
     return env.get_template("settings/_sec_integrations.html").render(settings={})
 
 
@@ -153,7 +156,8 @@ def test_each_test_button_is_named_for_its_service() -> None:
     }
     assert names["sonarr"] == "Test Sonarr"
     assert names["email"] == "Test Email"
-    assert len(names) == 9
+    # The AI card tests the key it shows, beside that key.
+    assert len(names) == 8
 
 
 def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
@@ -164,7 +168,7 @@ def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
     assert ">Server</button>" not in _integrations()
 
 
-SERVICES = ["plex", "sonarr", "radarr", "nzbget", "docker", "email", "openai", "tmdb", "omdb"]
+SERVICES = ["plex", "sonarr", "radarr", "nzbget", "docker", "email", "ai", "tmdb", "omdb"]
 # Email wears its provider's mark: Mailgun's, while no other provider has been chosen.
 MARKS = {"email": "mailgun"}
 
@@ -186,11 +190,18 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         assert uses == [f"#logo-{MARKS.get(service, service)}"], service
     # A tile holds its mark and no letters.
     assert not re.search(r'class="glyph[^"]*"[^>]*>\s*\w', _integrations())
-    assert {f"logo-{s}" for s in SERVICES} | {"logo-mailgun"} == _logos()
+    # The AI card draws each provider's glyph on its choice.
+    assert {f"logo-{s}" for s in SERVICES} | {
+        "logo-mailgun",
+        "logo-openai",
+        "logo-claude",
+    } == _logos()
 
 
 def test_the_overview_shows_each_core_service_s_logo_and_links_to_its_row() -> None:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    )
     html = env.get_template("settings/_sec_overview.html").render(settings={})
     core = ["plex", "radarr", "sonarr", "nzbget", "email"]
     assert re.findall(r'data-ov-service="(\w+)"', html) == core
@@ -202,10 +213,12 @@ def test_the_overview_shows_each_core_service_s_logo_and_links_to_its_row() -> N
 
 
 def test_the_overview_lists_an_extra_once_under_extras_and_never_as_a_service() -> None:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    )
     html = env.get_template("settings/_sec_overview.html").render(settings={})
     extras = html[html.index('id="ov-extras-h"') :]
-    for service in ("tmdb", "omdb", "openai", "docker"):
+    for service in ("tmdb", "omdb", "ai", "docker"):
         assert html.count(f'href="#intg-{service}"') == 1, service
         assert f'href="#intg-{service}"' in extras, service
         assert f'href="#logo-{service}"' in extras, service
@@ -222,7 +235,9 @@ def test_the_overview_lists_an_extra_once_under_extras_and_never_as_a_service() 
     ],
 )
 def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, mark) -> None:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    )
     html = env.get_template("settings/_sec_integrations.html").render(settings=saved)
     rows = re.findall(
         r'<div class="fld-row[^"]*"\s+data-shown-by="mail_provider"\s+data-shown-for="(\w+)"( hidden)?',
@@ -290,7 +305,7 @@ def test_the_overview_leaves_out_an_unset_optional_service() -> None:
 
 def test_a_service_down_or_unset_stands_out_in_words_and_links_to_its_row() -> None:
     out = _overview(
-        {**dict.fromkeys(SERVICES, "ok"), "radarr": "err", "sonarr": "off", "openai": "refused"}
+        {**dict.fromkeys(SERVICES, "ok"), "radarr": "err", "sonarr": "off", "ai": "refused"}
     )
     assert out["tiles"]["radarr"] == {
         "href": "#intg-radarr",
@@ -299,7 +314,7 @@ def test_a_service_down_or_unset_stands_out_in_words_and_links_to_its_row() -> N
         "bad": True,
     }
     assert out["tiles"]["sonarr"]["word"] == "Not set up" and out["tiles"]["sonarr"]["bad"]
-    assert out["tiles"]["openai"]["word"] == "Key refused"
+    assert out["tiles"]["ai"]["word"] == "Key refused"
     assert out["summary"] == "6 of 9 connected"
 
 
@@ -441,7 +456,8 @@ def test_the_logo_sprite_takes_no_room_on_the_page() -> None:
 
 
 def test_every_service_tile_is_tinted_in_its_own_colour() -> None:
-    for service in SERVICES:
+    # The AI is no one brand: its tile is the AI's purple.
+    for service in (s for s in SERVICES if s != "ai"):
         tint = style(f".setg-pg .gy-{service}", PANELS)["background-color"]
         assert tint == f"var(--brand-{service}-bg)", service
 

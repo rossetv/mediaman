@@ -30,7 +30,7 @@
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
-    'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/openai',
+    'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb'];
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
@@ -77,10 +77,16 @@
   /* ── Paths and addresses ── */
 
   function group(p) { return p.split('/')[0]; }
+  // Old addresses of sections that moved: each AI provider had a card of its own and both are
+  // the AI card now; the weekly email's section is a card in Users.
+  var MOVED = {
+    'settings/integrations/openai': 'settings/integrations/ai',
+    'settings/integrations/anthropic': 'settings/integrations/ai',
+    'settings/newsletter': 'settings/users'
+  };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
-    // The weekly email's section is now a card in Users, so its old address lands there.
-    if (p === 'settings/newsletter') p = 'settings/users';
+    p = MOVED[p] || p;
     return PATHS.indexOf(p) === -1 ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }
