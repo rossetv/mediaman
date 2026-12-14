@@ -569,10 +569,13 @@ class TestSendNewsletterInBackground:
         assert calls == [["reader@example.com"]]
         assert len(self._audit_rows(conn)) == 1
 
-    def test_a_second_send_while_one_runs_joins_it_and_mails_nobody_twice(self, authed_client, app):
+    def test_a_second_send_while_one_runs_is_refused_and_mails_nobody_twice(
+        self, authed_client, app
+    ):
         conn = app.state.db
         _configure_mail(conn)
         _insert_subscriber(conn, "reader@example.com")
+        _insert_subscriber(conn, "other@example.com")
         go, calls, send = self._held_send()
 
         with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
@@ -580,14 +583,17 @@ class TestSendNewsletterInBackground:
                 "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
             )
             second = authed_client.post(
-                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+                "/api/newsletter/send", json={"recipients": ["other@example.com"]}
             )
             go.set()
             _finished(authed_client)
 
         assert first.json()["status"] == "started"
-        assert (second.status_code, second.json()["status"]) == (202, "running")
-        assert len(calls) == 1
+        assert second.status_code == 409
+        assert second.json()["message"] == (
+            "A newsletter is already being sent. Wait for it to finish."
+        )
+        assert calls == [["reader@example.com"]]
         assert len(self._audit_rows(conn)) == 1
 
     def test_a_send_is_in_history_from_the_moment_it_starts(self, authed_client, app):

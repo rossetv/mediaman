@@ -536,7 +536,7 @@
         rows.reveal(newsletterStatus);
         MM.api.post('/api/newsletter/send', { recipients: recipients })
           .then(function (data) {
-            return data.status === 'started' || data.status === 'running' ? followSend() : data;
+            return data.status === 'started' ? followSend() : data;
           })
           .then(told, function (err) {
             enableConfirm();
