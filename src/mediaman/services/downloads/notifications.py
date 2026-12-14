@@ -292,6 +292,19 @@ def _build_mailgun_client(
     return client
 
 
+# Answers that say the key, the domain or the moment is wrong, not the address.
+_MAILGUN_TRANSIENT_4XX = frozenset({401, 403, 404, 408, 429})
+
+
+def _refused_for_good(exc: SafeHTTPError, email: str) -> bool:
+    """True when Mailgun turned the address down in a way no later try would change."""
+    return (
+        400 <= exc.status_code < 500
+        and exc.status_code not in _MAILGUN_TRANSIENT_4XX
+        and "@" in email
+    )
+
+
 def _give_up(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> bool:
     """Mark *row* done without sending it; on a database error, free its claim instead.
 
@@ -611,7 +624,12 @@ def _process_one_notification(
             logger.info("Download notification id=%s was claimed by another tick", row_id)
             return
         row = restamped
-        mailgun.send(to=email, subject=subject, html=html)
+        try:
+            mailgun.send(to=email, subject=subject, html=html)
+        except SafeHTTPError as exc:
+            if _refused_for_good(exc, email):
+                raise ValueError(f"Mailgun refused the address: HTTP {exc.status_code}") from exc
+            raise
         # A failed write must not release the claim, or the email would go out again.
         note_sent(row)
         record_sent(conn)

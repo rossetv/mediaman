@@ -207,3 +207,28 @@ def test_an_address_less_row_that_cannot_be_given_up_leaves_the_rest_to_send(con
 
     assert len(mailgun.sent) == 1
     assert _notified(conn) == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("status", "notified"),
+    [(400, [1, 1]), (429, [0, 1]), (503, [0, 1]), (401, [0, 1])],
+    ids=["refused-for-good", "rate-limited", "mailgun-down", "wrong-key"],
+)
+def test_only_an_address_mailgun_refuses_for_good_is_given_up(
+    conn, mailgun, caplog, status, notified
+):
+    from mediaman.services.infra import SafeHTTPError
+
+    def send(to, subject, html):
+        if "Film 1" in subject:
+            raise SafeHTTPError(status, "'to' parameter is not a valid address", "https://x/v3")
+        mailgun.sent.append(subject)
+
+    mailgun.send.side_effect = send
+
+    _tick(conn)
+
+    assert len(mailgun.sent) == 1
+    assert _notified(conn) == notified
+    if status == 400:
+        assert not any(r.exc_info for r in caplog.records)
