@@ -157,13 +157,13 @@ def test_the_bar_says_the_disk_and_how_much_of_it_is_reclaimable(titled, read, m
     monkeypatch.setattr(
         all_titles, "_line", lambda _conn: ({"id:103": NOW.isoformat()}, {"id:103": 1024**3})
     )
-    assert read("type=movies")["fact"] == "15.8 GB of titles on disk · 1.0 GB of it reclaimable"
+    assert read("type=movies")["fact"] == "15.8 GB of titles on disk · 1 GB of it reclaimable"
     assert "never evicted" in read("type=kept")["fact"]
 
 
 def test_a_total_of_a_terabyte_or_more_reads_to_two_places():
     assert all_titles._big(int(1.456 * 1024**4)) == "1.46 TB"
-    assert all_titles._big(24 * 1024**3) == "24.0 GB"
+    assert all_titles._big(24 * 1024**3) == "24 GB"
 
 
 def test_kept_titles_are_listed_in_next_to_go_order_though_none_is_in_the_line(
@@ -229,8 +229,8 @@ def test_a_show_is_the_size_of_all_its_seasons(part_stale, read):
 
     (harrow,) = [c for c in read("type=tv")["items"] if c["title"] == "Harrow"]
     assert (harrow["admin"]["seasons"], harrow["admin"]["delete"]) == (3, {"show_rk": "700"})
-    assert read()["fact"].startswith("28.0 GB of titles on disk")
-    assert sizes("type=tv&sort=size") == [("Harrow", "21.0 GB")]
+    assert read()["fact"].startswith("28 GB of titles on disk")
+    assert sizes("type=tv&sort=size") == [("Harrow", "21 GB")]
 
 
 def test_shows_with_no_key_are_each_a_title_of_their_own(conn, read):
