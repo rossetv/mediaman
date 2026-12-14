@@ -309,6 +309,23 @@ class TestPasswordAgain:
 
         assert [a.status_code for a in answers] == [200, 200]
 
+    def test_a_delete_sent_to_radarr_counts_even_when_an_unexpected_error_follows(
+        self, app_factory, authed_client, conn
+    ):
+        radarr = _films(conn, 4)
+        radarr.delete_movie.side_effect = RuntimeError("connection reset mid-answer")
+        client = authed_client(_app(app_factory, conn), conn)
+
+        with patch(RADARR, return_value=radarr):
+            for n in (1, 2, 3):
+                with pytest.raises(RuntimeError):
+                    client.post(f"/api/media/m{n}/delete")
+            fourth = client.post("/api/media/m4/delete")
+
+        assert fourth.status_code == 403
+        assert fourth.json()["reauth_required"] is True
+        assert radarr.delete_movie.call_count == 3
+
     def test_a_title_playing_now_costs_one_delete_for_its_two_requests(
         self, app_factory, authed_client, conn
     ):

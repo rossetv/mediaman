@@ -244,6 +244,7 @@ def _delete_movie(
     conn: sqlite3.Connection,
     media_id: str,
     username: str,
+    sent: list[str],
 ) -> tuple[int, str | JSONResponse]:
     """Verify the movie against Radarr, then delete it with its files and an import exclusion.
 
@@ -296,6 +297,7 @@ def _delete_movie(
     on_disk_before = _on_disk(_tracked_paths(snapshot))
 
     intent_id = _record_delete_intent(conn, media_id, "radarr", str(entry_id))
+    sent.append(media_id)
     failed_detail = f"Radarr did not confirm the delete of '{title}' by {username}"
     try:
         client.delete_movie(entry_id)
@@ -363,6 +365,7 @@ def _delete_season(
     conn: sqlite3.Connection,
     media_id: str,
     username: str,
+    sent: list[str],
 ) -> tuple[int, str | JSONResponse]:
     """Verify the season against Sonarr, delete its files and unmonitor it.
 
@@ -436,6 +439,7 @@ def _delete_season(
     on_disk_before = _on_disk(tracked_paths)
 
     intent_id = _record_delete_intent(conn, media_id, "sonarr", str(sid))
+    sent.append(media_id)
     files_removed = False
 
     def failed_detail() -> str:
@@ -496,8 +500,12 @@ def _run_arr_delete_branch(
     media_id: str,
     secret_key: str,
     username: str,
+    sent: list[str],
 ) -> tuple[int, str | JSONResponse]:
     """Delete the item through Radarr (movie) or Sonarr (season).
+
+    *media_id* joins *sent* once its delete-intent is written, before the delete is asked
+    for, so an error that follows still leaves it counted.
 
     Returns (intent_id, success message) or (intent_id, error response).
 
@@ -515,11 +523,15 @@ def _run_arr_delete_branch(
         client = build_radarr_from_db(conn, secret_key)
         if client is None:
             raise _Refused("Radarr is not set up, so mediaman cannot delete this movie")
-        return _delete_movie(client, snapshot, conn=conn, media_id=media_id, username=username)
+        return _delete_movie(
+            client, snapshot, conn=conn, media_id=media_id, username=username, sent=sent
+        )
     sonarr_client = build_sonarr_from_db(conn, secret_key)
     if sonarr_client is None:
         raise _Refused("Sonarr is not set up, so mediaman cannot delete this season")
-    return _delete_season(sonarr_client, snapshot, conn=conn, media_id=media_id, username=username)
+    return _delete_season(
+        sonarr_client, snapshot, conn=conn, media_id=media_id, username=username, sent=sent
+    )
 
 
 def _finalise_delete(
@@ -716,12 +728,16 @@ def _delete_all(
     for each, snapshot in found:
         try:
             intent_id, outcome = _run_arr_delete_branch(
-                snapshot, conn=conn, media_id=each, secret_key=secret_key, username=username
+                snapshot,
+                conn=conn,
+                media_id=each,
+                secret_key=secret_key,
+                username=username,
+                sent=sent,
             )
         except _Refused as refused:
             logger.info("media.delete_refused id=%s reason=%s", each, refused.message)
             return _with_deleted(refused.response(), deleted)
-        sent.append(each)
         if isinstance(outcome, JSONResponse):
             return _with_deleted(outcome, deleted)
         _confirm_delete_intent(conn, intent_id)
