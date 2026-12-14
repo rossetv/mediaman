@@ -42,6 +42,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
+from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Scope
 
 from mediaman.bootstrap.crypto import bootstrap_crypto
@@ -113,13 +114,36 @@ def _encoded(body: bytes) -> dict[str | None, tuple[bytes, str]]:
     }
 
 
+#: A file larger than one chunk is streamed, which the compress middleware leaves as it is.
+_STREAMED_BYTES = 64 * 1024
+
+
+def _streamed_text(directory: str | os.PathLike[str] | None) -> dict[str, tuple[int, int, bytes]]:
+    """Each script and sheet under *directory* too big to go in one chunk, by real path.
+
+    Each with its size and mtime in nanoseconds, to tell it from a later edit, and its text.
+    """
+    found: dict[str, tuple[int, int, bytes]] = {}
+    for path in Path(directory).rglob("*") if directory else ():
+        if path.suffix in (".js", ".css") and path.is_file():
+            stat_result = path.stat()
+            if stat_result.st_size > _STREAMED_BYTES:
+                found[os.path.realpath(path)] = (
+                    stat_result.st_size,
+                    stat_result.st_mtime_ns,
+                    path.read_bytes(),
+                )
+    return found
+
+
 class _RevalidatedStaticFiles(StaticFiles):
     """Serve /static with ``no-cache``, or kept for good at ``?v=<version>``, on the 200 and the 304.
 
     A link from before an update carries an old version; for it a browser must
     check the ETag on every load, which costs a 304 for an unchanged file. Without
     a *version* every request is checked. *bundles* are served from memory at
-    their path, such as ``bundle/site.css``.
+    their path, such as ``bundle/site.css``, and so is a large script or sheet,
+    compressed at startup.
     """
 
     def __init__(
@@ -132,6 +156,10 @@ class _RevalidatedStaticFiles(StaticFiles):
         super().__init__(**kwargs)
         self._version = version
         self._bundles = {path: _encoded(body) for path, body in (bundles or {}).items()}
+        self._streamed = {
+            path: (size, mtime_ns, _encoded(body))
+            for path, (size, mtime_ns, body) in _streamed_text(self.directory).items()
+        }
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         bundle = self._bundles.get(path)
@@ -165,7 +193,9 @@ class _RevalidatedStaticFiles(StaticFiles):
         scope: Scope,
         status_code: int = 200,
     ) -> Response:
-        response = super().file_response(full_path, stat_result, scope, status_code)
+        response = self._compressed_file(full_path, stat_result, scope)
+        if response is None:
+            response = super().file_response(full_path, stat_result, scope, status_code)
         version = self._version
         # The version was read at startup; a file changed on disk since is not what it names.
         # The time tells a change made in the same tick of the file's clock as the read.
@@ -178,6 +208,30 @@ class _RevalidatedStaticFiles(StaticFiles):
         )
         response.headers["Cache-Control"] = _KEPT if current else "no-cache"
         return response
+
+    def _compressed_file(
+        self, full_path: str | os.PathLike[str], stat_result: os.stat_result, scope: Scope
+    ) -> Response | None:
+        """A large script or sheet as compressed at startup, or None to send the file as it is.
+
+        A range is of the plain file, and a file changed since startup is read afresh.
+        """
+        streamed = self._streamed.get(os.fspath(full_path))
+        if streamed is None or streamed[:2] != (stat_result.st_size, stat_result.st_mtime_ns):
+            return None
+        request = Headers(scope=scope)
+        coding = None if "range" in request else best_coding(request.get("accept-encoding", ""))
+        if coding is None:
+            response = super().file_response(full_path, stat_result, scope)
+            response.headers["Vary"] = "Accept-Encoding"
+            return response
+        body, etag = streamed[2][coding]
+        headers = {"ETag": etag, "Vary": "Accept-Encoding"}
+        if self.is_not_modified(Headers(headers), request):
+            return NotModifiedResponse(Headers(headers))
+        headers["Content-Encoding"] = coding
+        media_type = "text/css" if os.fspath(full_path).endswith(".css") else "text/javascript"
+        return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
 
 _TEMPLATE_DIR = Path(__file__).parent / "web" / "templates"
