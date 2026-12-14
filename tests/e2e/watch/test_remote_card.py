@@ -145,7 +145,6 @@ def _seen_cut(steps: list[list[Any]]) -> list[list[Any]]:
     return [s for s in steps if s[1] > 0.01 and s[2] > 0.5]
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("size", SIZES, ids=[f"{w}x{h}" for w, h in SIZES])
 def test_a_cards_words_are_never_seen_cut_as_it_grows_or_goes_back(
     browser: Any, watch_app: WatchApp, size: tuple[int, int]

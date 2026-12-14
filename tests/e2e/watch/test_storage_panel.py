@@ -78,7 +78,6 @@ def _moved(taken: capture.Frames, reduced: bool) -> None:
         assert taken.properties & capture.MOVING and len(pictures) > 1, taken.properties
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_the_meter_opens_the_panel_on_what_is_available(
@@ -113,7 +112,6 @@ def test_storage_the_meter_opens_the_panel_on_what_is_available(
         page.context.close()
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_a_kind_opens_its_heaviest_titles_and_escape_comes_back(
@@ -164,7 +162,6 @@ def _line(page: Any) -> list[str]:
     return [t.replace(" ", " ") for t in rows.all_inner_texts()]
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
     browser: Any, watch_state: WatchApp, frames: Path, reduced: bool
@@ -229,7 +226,6 @@ def _never_overlap(boxes: list[list[float]]) -> None:
         assert below[0] >= above[1] - 0.5, (above, below)
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_keep_and_undo_never_set_one_row_over_another(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -260,7 +256,6 @@ def test_storage_keep_and_undo_never_set_one_row_over_another(
         page.context.close()
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -660,7 +655,6 @@ def test_storage_on_a_phone_a_kind_and_its_count_never_break_for_the_long_figure
         page.context.close()
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -1076,7 +1070,6 @@ def test_storage_the_held_figure_under_reclaimable_stays_on_one_line_on_a_phone(
         page.context.close()
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
 def test_storage_allow_lets_the_held_download_go_on(
     browser: Any, watch_state: WatchApp, frames: Path

@@ -255,7 +255,6 @@ def test_smoke_viewer_sees_the_library_on_the_home_page(
         context.close()
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_smoke_frames_of_the_profile_menu_opening(

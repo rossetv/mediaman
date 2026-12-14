@@ -116,7 +116,8 @@ jobs:
     name: What changed
     runs-on: ubuntu-latest
     # A pull request runs the browser tests only when it touches what the browser uses: the web
-    # app, the browser tests, their dependencies or the way CI runs them. Every push runs them.
+    # app and the factory that serves it, the browser tests, their dependencies or the way CI
+    # runs them. Every push runs them.
     outputs:
       browser: ${{ steps.diff.outputs.browser }}
 
@@ -139,7 +140,7 @@ jobs:
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
           echo "$changed"
-          if grep -qE '^(src/mediaman/web/|tests/e2e/|tests/conftest\.py$|pyproject\.toml$|requirements\.lock$|\.github/workflows/(ci|browser-tests)\.yml$)' <<< "$changed"; then
+          if grep -qE '^(src/mediaman/web/|src/mediaman/app_factory\.py$|tests/e2e/|tests/conftest\.py$|pyproject\.toml$|requirements\.lock$|\.github/workflows/(ci|browser-tests)\.yml$)' <<< "$changed"; then
             echo "browser=true" >> "$GITHUB_OUTPUT"
           else
             echo "browser=false" >> "$GITHUB_OUTPUT"
@@ -154,7 +155,7 @@ jobs:
     uses: ./.github/workflows/browser-tests.yml
     with:
       engine: ${{ github.event_name == 'pull_request' && 'chromium' || '' }}
-      shards: ${{ github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4]' }}
+      shards: ${{ github.event_name == 'pull_request' && '[1, 2, 3]' || '[1, 2, 3, 4, 5, 6]' }}
 
   lint:
     name: Lint (ruff)
@@ -334,8 +335,10 @@ jobs:
     # bandit regression is not an excuse to ship.
     needs: [tests, coverage, changes, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
     # A pull request that leaves the browser alone skips e2e; that skip must not skip the build.
-    # Any check that failed or was cancelled still stops it.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    # Any check that failed or was cancelled still stops it, and a push builds only once e2e passed.
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && (github.event_name == 'pull_request' || needs.e2e.result == 'success') }}
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
