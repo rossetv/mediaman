@@ -107,11 +107,11 @@ def _movie(
     return str(path)
 
 
-def _pass(conn, sessions=lambda: [], libraries=lambda: {"1": "movie"}, wait_seconds=0.0):
+def _pass(conn, sessions=lambda: [], libraries=lambda: {"1": "movie"}, wait_seconds=0.0, now=NOW):
     return run.run_eviction(
         conn,
         "secret",
-        now=NOW,
+        now=now,
         read_sessions=sessions,
         read_libraries=libraries,
         sleep=lambda s: None,
@@ -376,18 +376,33 @@ def _with_radarr(monkeypatch, radarr: _Radarr) -> _Radarr:
     return radarr
 
 
-def _asked_radarr_with_real_marks(conn, path: str, key: str = "film", asked_at=NOW) -> None:
-    """Line up the film's eviction as Radarr accepted it: asked to delete, the files not yet gone."""
-    from mediaman.scanner.repository.scheduled_actions import schedule_eviction
+def _asked_radarr_with_real_marks(
+    conn, path: str, key: str = "film", due_at=NOW, asked_at=NOW, monkeypatch=None
+) -> None:
+    """Line up the film's eviction, due at *due_at*, as Radarr accepted it: asked to delete,
+    the files not yet gone. With *monkeypatch* the ask is recorded at *asked_at*, as the
+    deletion pass records it; without, the row holds only its marks, as one asked before
+    asks were recorded does."""
+    from mediaman.scanner.repository import scheduled_actions
 
-    action_id = schedule_eviction(conn, key, "keep_free:x", asked_at.isoformat())
+    action_id = scheduled_actions.schedule_eviction(conn, key, "keep_free:x", due_at.isoformat())
     stat, folder = os.stat(path), os.stat(os.path.dirname(path))
     mark = [stat.st_ino, 0, folder.st_ino, stat.st_size]
-    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None, "arr": {path: mark}}
+    record = {"paths": [], "bytes": 0, "sizes": {}, "left": None}
     conn.execute(
         "UPDATE scheduled_actions SET delete_status = 'pending', removed_files = ? WHERE id = ?",
         (json.dumps(record), action_id),
     )
+    if monkeypatch is None:
+        record["arr"] = {path: mark}
+        conn.execute(
+            "UPDATE scheduled_actions SET removed_files = ? WHERE id = ?",
+            (json.dumps(record), action_id),
+        )
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(scheduled_actions, "now_iso", asked_at.isoformat)
+            scheduled_actions.record_arr_delete_asked(conn, action_id, {path: mark})
     conn.commit()
 
 
@@ -514,7 +529,9 @@ def test_a_left_over_eviction_radarr_took_long_ago_but_left_on_disk_is_let_go(
     radarr = _with_radarr(monkeypatch, _Radarr(None))
     disk.base = 900 * GB
     film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
-    _asked_radarr_with_real_marks(conn, film, asked_at=NOW - timedelta(days=4))
+    _asked_radarr_with_real_marks(
+        conn, film, asked_at=NOW - timedelta(days=4), monkeypatch=monkeypatch
+    )
 
     _pass(conn)
 
@@ -522,6 +539,43 @@ def test_a_left_over_eviction_radarr_took_long_ago_but_left_on_disk_is_let_go(
     assert radarr.deleted == []
     assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
     assert _audits(conn, "evicted") == []
+    assert [a[0] for a in _audits(conn, "delete_incomplete")] == ["film"]
+
+
+def test_a_long_overdue_eviction_radarr_was_just_asked_to_delete_waits_for_its_files(
+    conn, disk, monkeypatch
+):
+    _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(
+        conn, film, due_at=NOW - timedelta(days=5), asked_at=NOW, monkeypatch=monkeypatch
+    )
+
+    _pass(conn)
+    assert _audits(conn, "delete_incomplete") == []
+    os.unlink(film)
+    _pass(conn, now=NOW + timedelta(hours=1))
+
+    assert [a[1] for a in _audits(conn, "evicted")] == ["evicted"]
+    assert _evicted_bytes(conn) == 10 * GB
+
+
+def test_an_eviction_with_no_recorded_ask_waits_from_the_first_pass_that_finds_it_taken(
+    conn, disk, monkeypatch
+):
+    _with_radarr(monkeypatch, _Radarr(None))
+    disk.base = 900 * GB
+    film = _movie(conn, disk, "film", days_untouched=900, radarr_id=7)
+    _asked_radarr_with_real_marks(conn, film, due_at=NOW - timedelta(days=5))
+
+    _pass(conn)
+    _pass(conn, now=NOW + timedelta(hours=71))
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 1
+    _pass(conn, now=NOW + timedelta(hours=72))
+
+    assert os.path.exists(film)
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
     assert [a[0] for a in _audits(conn, "delete_incomplete")] == ["film"]
 
 

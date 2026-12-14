@@ -27,7 +27,7 @@ from typing import Any, NamedTuple
 from mediaman.core.audit import log_audit
 from mediaman.core.deleted_media import DeletedMedia, record_deleted_media, redownload_tokens
 from mediaman.core.library_selected import LIBRARY_SELECTED
-from mediaman.core.time import now_iso
+from mediaman.core.time import now_iso, parse_iso_utc
 from mediaman.db import is_scan_running
 from mediaman.scanner.repository._protection import (
     cleanup_expired_show_snoozes,
@@ -55,6 +55,7 @@ __all__ = [
     "ClearedDeletions",
     "DeletionRow",
     "OldMark",
+    "arr_delete_asked_at",
     "audit_lost_removal",
     "audit_lost_removals",
     "await_rescan",
@@ -323,7 +324,8 @@ def record_removal_intent(
 def record_arr_delete_asked(
     conn: sqlite3.Connection, action_id: int, marks: Mapping[str, list[int]]
 ) -> None:
-    """Add to the row's record the tracked files Radarr/Sonarr is about to be asked to delete.
+    """Add to the row's record the tracked files Radarr/Sonarr is about to be asked to delete,
+    and, for an eviction, note when it was asked.
 
     Write it before the request: should the outcome never be recorded, or the files go
     after it, this is what lets a later pass book them as removed by that delete.
@@ -348,6 +350,25 @@ def record_arr_delete_asked(
             action_id,
         ),
     )
+    if _evicted_for(conn, action_id) is not None:
+        conn.execute(
+            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+            (f"{_ARR_ASKED_KEY}{action_id}", now_iso()),
+        )
+
+
+def arr_delete_asked_at(conn: sqlite3.Connection, action_id: int, now: str) -> str:
+    """Return when Radarr/Sonarr was last asked to delete the eviction's files.
+
+    One asked before asks were noted is taken as asked at *now*, so its wait starts with the
+    first pass that asks, never at once. Does not commit.
+    """
+    key = f"{_ARR_ASKED_KEY}{action_id}"
+    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (key,)).fetchone()
+    if row is not None:
+        return str(row["value"])
+    conn.execute("INSERT INTO eviction_meta (key, value) VALUES (?, ?)", (key, now))
+    return now
 
 
 def take_back_arr_delete_asked(
@@ -832,6 +853,8 @@ def delete_scheduled_action(conn: sqlite3.Connection, action_id: int) -> None:
 
 # eviction_meta key of a deletion row lined up by the evictor; its value names what the room is for.
 _EVICTION_KEY = "evicting:"
+# eviction_meta key of when Radarr/Sonarr was last asked to delete an eviction's files.
+_ARR_ASKED_KEY = "arr_asked:"
 
 
 def schedule_eviction(
@@ -908,11 +931,12 @@ def fetch_eviction_ids(conn: sqlite3.Connection) -> list[int]:
 
 def forget_finished_evictions(conn: sqlite3.Connection) -> None:
     """Drop what the evictor noted of deletion rows that are gone. Does not commit."""
-    conn.execute(
-        "DELETE FROM eviction_meta WHERE key LIKE ? AND CAST(substr(key, ?) AS INTEGER) "
-        "NOT IN (SELECT id FROM scheduled_actions)",
-        (f"{_EVICTION_KEY}%", len(_EVICTION_KEY) + 1),
-    )
+    for prefix in (_EVICTION_KEY, _ARR_ASKED_KEY):
+        conn.execute(
+            "DELETE FROM eviction_meta WHERE key LIKE ? AND CAST(substr(key, ?) AS INTEGER) "
+            "NOT IN (SELECT id FROM scheduled_actions)",
+            (f"{prefix}%", len(prefix) + 1),
+        )
 
 
 # eviction_meta key of what Radarr/Sonarr took of an eviction, still to be counted to its day.
@@ -938,10 +962,11 @@ def note_arr_freed(conn: sqlite3.Connection, action_id: int, freed: Mapping[str,
 
 
 def take_arr_freed(
-    conn: sqlite3.Connection, place: Callable[[str], str | None]
+    conn: sqlite3.Connection, place: Callable[[str], str | None], kept_since: datetime
 ) -> list[tuple[str, str, int]]:
     """Return each noted file Radarr/Sonarr took of an eviction that *place* gives a disk key,
-    as (disk key, seen gone at, bytes), and forget those; the files it cannot place stay noted.
+    as (disk key, seen gone at, bytes), and forget those; the files it cannot place stay noted,
+    until one was seen gone before *kept_since*, too long ago to be counted to its day.
 
     The notes are read and forgotten under the write lock, held until the caller commits, so a
     note written meanwhile is neither lost nor taken twice. Does not commit.
@@ -958,7 +983,9 @@ def take_arr_freed(
             for path, (seen, size) in json.loads(row["value"]).items():
                 disk_key = place(str(path))
                 if disk_key is None:
-                    left[path] = [seen, size]
+                    seen_at = parse_iso_utc(str(seen))
+                    if seen_at is not None and seen_at >= kept_since:
+                        left[path] = [seen, size]
                 else:
                     taken.append((disk_key, str(seen), int(size)))
         except (ValueError, TypeError, AttributeError):

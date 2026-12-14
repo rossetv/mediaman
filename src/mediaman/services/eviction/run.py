@@ -31,6 +31,7 @@ from mediaman.scanner.arr_dates import ArrDateCache
 from mediaman.scanner.deletions import DeletionExecutor, DeletionResult
 from mediaman.scanner.repository.scheduled_actions import (
     DeletionRow,
+    arr_delete_asked_at,
     cleanup_expired_snoozes,
     drop_eviction,
     drop_unstarted_eviction,
@@ -468,7 +469,7 @@ class _Pass:
             disk = disk_of_path(path, disks)
             return disk.disk_key if disk is not None and disk.trusted else None
 
-        for disk_key, seen, size in take_arr_freed(conn, place):
+        for disk_key, seen, size in take_arr_freed(conn, place, self.now - _DAYS_KEPT):
             if size:
                 _count_evicted(conn, disk_key, size, datetime.fromisoformat(seen))
         conn.commit()
@@ -503,7 +504,7 @@ class _Pass:
         conn.commit()
         for action_id in fetch_eviction_ids(conn):
             row = conn.execute(
-                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key, sa.execute_at "
+                "SELECT mi.file_path, sa.media_item_id, mi.show_rating_key "
                 "FROM scheduled_actions sa "
                 "LEFT JOIN media_items mi ON mi.id = sa.media_item_id "
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
@@ -516,8 +517,10 @@ class _Pass:
             plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
                 answer = self._arr_answer(deletion)
-                if answer == "gone" and self._waited_out(row[3]):
-                    self._let_go(deletion)
+                if answer == "gone":
+                    if self._waited_out(arr_delete_asked_at(conn, action_id, self.now.isoformat())):
+                        self._let_go(deletion)
+                    conn.commit()
                     continue
                 if answer != "holds":
                     continue
