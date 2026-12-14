@@ -251,3 +251,91 @@ def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
         assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 1, (before, after)
     finally:
         context.close()
+
+
+# How far the foot of a title's buttons sits below the kind line above its title.
+_BUTTONS_FOOT = """() => document.querySelector('.ttl__actions').getBoundingClientRect().bottom
+  - document.querySelector('.ttl__kind').getBoundingClientRect().top"""
+_BUTTONS_CAME = """() => document.querySelector('.ttl__actions .watch-btn--play')
+  && !document.querySelector('.ttl__actions .skel')"""
+TRAILER = "aBcDeFgHiJk"
+
+
+# Nothing yet says whether a deep-linked film has a trailer. Most do, so room is kept for one:
+# on a phone, where a trailer takes a row of its own, a film without one loses that row.
+@pytest.mark.parametrize(
+    ("width", "trailer"),
+    [
+        (390, TRAILER),
+        (768, TRAILER),
+        (1280, TRAILER),
+        (1920, TRAILER),
+        (768, None),
+        (1280, None),
+        (1920, None),
+    ],
+)
+def test_a_deep_linked_film_s_button_placeholders_take_the_room_of_its_buttons(
+    browser: Any, watch_app: WatchApp, width: int, trailer: str | None
+) -> None:
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("bob"), clock=False
+    )
+    held: list[Any] = []
+    context.route("**/api/watch/title/*", lambda route: held.append(route))
+    page = context.new_page()
+    page.set_viewport_size({"width": width, "height": 900})
+    try:
+        page.goto(f"{watch_app.url}{FILM}")
+        page.wait_for_selector(".ttl__title-skel", timeout=10_000)
+        assert held, "the title was not asked for"
+        page.wait_for_timeout(HELD_MS)
+        before = page.evaluate(_BUTTONS_FOOT)
+
+        real = held[0].fetch()
+        held[0].fulfill(response=real, json={**real.json(), "trailer_key": trailer})
+        page.wait_for_function(_BUTTONS_CAME, timeout=5_000)
+        page.wait_for_timeout(300)
+        after = page.evaluate(_BUTTONS_FOOT)
+
+        assert abs(after - before) <= 1, (before, after)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("trailer", [TRAILER, None])
+def test_a_film_asked_for_ahead_keeps_room_for_a_trailer_only_if_it_has_one(
+    browser: Any, watch_app: WatchApp, trailer: str | None
+) -> None:
+    context = capture.new_context(
+        browser,
+        watch_app.url,
+        viewport="390",
+        token=watch_app.token("bob"),
+        reduced=True,
+        clock=False,
+    )
+
+    def answer(route: Any) -> None:
+        real = route.fetch()
+        route.fulfill(response=real, json={**real.json(), "trailer_key": trailer})
+
+    context.route("**/api/watch/title/*", answer)
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_app.url}/")
+        page.wait_for_function("() => window.MMWatch && window.MMWatch.detail", timeout=10_000)
+        page.evaluate("(ref) => window.MMWatch.detail.ahead(ref).promise", "movie-1021")
+        # Its placeholders are drawn as it opens, before its reply is taken in.
+        before = page.evaluate(
+            f"(ref) => {{ window.MMWatch.detail.open(ref); return ({_BUTTONS_FOOT})(); }}",
+            "movie-1021",
+        )
+        page.wait_for_function(_BUTTONS_CAME, timeout=5_000)
+        page.wait_for_timeout(300)
+        after = page.evaluate(_BUTTONS_FOOT)
+
+        assert (page.locator(".ttl__actions .ttl__trailer").count() == 1) == bool(trailer)
+        assert abs(after - before) <= 1, (before, after)
+    finally:
+        context.close()
