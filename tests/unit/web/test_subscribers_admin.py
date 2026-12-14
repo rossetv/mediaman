@@ -632,15 +632,16 @@ class TestSubscriberAddRemoveRateLimit:
 
 
 class TestSubscriberAddLogging:
-    """The info log on a successful add records the full email so the
-    operator can correlate against the subscriber list during triage."""
+    """The info log on a successful add names the address masked: enough for an
+    operator to correlate against the subscriber list, not the address itself."""
 
-    def test_log_message_contains_full_email(self, authed_client, app, caplog):
+    def test_log_message_masks_the_email(self, authed_client, app, caplog):
         with caplog.at_level("INFO"):
             resp = authed_client.post("/api/subscribers", data={"email": "secret@example.com"})
         assert resp.status_code == 201
         joined = " ".join(rec.getMessage() for rec in caplog.records)
-        assert "secret@example.com" in joined
+        assert "secret@example.com" not in joined
+        assert "s***@example.com" in joined
 
 
 class TestSubscriberAddRace:
@@ -657,3 +658,20 @@ class TestSubscriberAddRace:
         # via the explicit existence check.
         resp = authed_client.post("/api/subscribers", data={"email": "race@example.com"})
         assert resp.status_code == 409
+
+
+def _logged(caplog) -> str:
+    """Every log record's message and fields, as one text."""
+    return " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+
+
+class TestLogsMaskAddresses:
+    def test_removing_a_subscriber_logs_the_address_masked(self, authed_client, app, caplog):
+        _insert_subscriber(app.state.db, "rory@example.com")
+        sub_id = app.state.db.execute("SELECT id FROM subscribers").fetchone()["id"]
+
+        with caplog.at_level("INFO", logger="mediaman.web.routes.subscribers"):
+            authed_client.delete(f"/api/subscribers/{sub_id}")
+
+        assert "rory@example.com" not in _logged(caplog)
+        assert "r***@example.com" in _logged(caplog)
