@@ -258,7 +258,11 @@ def poll_plex_sign_in(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """How the sign-in is going: ``waiting``, ``testing``, ``ok`` or ``failed`` with a reason."""
+    """How the sign-in is going: ``waiting``, ``testing``, ``ok`` or ``failed`` with a reason.
+
+    A GET that saves the server it found is safe here: only an admin who re-entered the password
+    recently gets this far, and only with an unguessable id held for their own session.
+    """
     if not has_recent_reauth(get_db(), session_token, admin):
         return _reauth_required()
     if not _POLL_LIMITER.check(admin):
