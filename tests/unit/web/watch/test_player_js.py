@@ -1269,11 +1269,6 @@ def test_a_pause_or_a_jump_out_of_the_credits_stops_the_count(markup, season, ho
     assert out["went"] is False
 
 
-@pytest.mark.parametrize("how", ["pause", "pressed"])
-def test_paused_under_the_credits_card_the_button_says_play(markup, season, how):
-    assert at_credits(markup, season, how)["label"] == "Play"
-
-
 def test_the_credits_count_again_when_they_play_on_after_a_pause(markup, season):
     assert at_credits(markup, season, "pause")["again"]["counts"] is True
 

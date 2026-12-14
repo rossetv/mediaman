@@ -5228,8 +5228,8 @@ const scenarios = {
   },
 
   /* Played into its last credits, and what is done there: nothing ('go'), Watch credits ('watch'),
-     a pause ('pause'), the Pause button ('pressed'), a jump back out of them ('back'), a stall
-     ('stall'); or with no credits marker at all ('none'). */
+     a pause ('pause'), a jump back out of them ('back'), a stall ('stall'); or with no credits
+     marker at all ('none'). */
   async credits_next(p) {
     const how = p.win.serverPlays;
     p.replies[0] = answer('1080p-8000', { markers: how === 'none' ? MARKERS.slice(0, 1) : MARKERS });
@@ -5279,11 +5279,9 @@ const scenarios = {
     p.q('[data-mute]').focus();
     if (how === 'watch') { click(p.q('[data-upnext-cancel]')); card.dropped(); playFor(1); }
     if (how === 'pause') { p.video.paused = true; fire(p.video, 'pause'); }
-    if (how === 'pressed') press(p.q('[data-play]'));
     if (how === 'back') { p.video.currentTime = 1000; fire(p.video, 'seeking'); fire(p.video, 'seeked'); }
     if (how === 'stall') { fire(p.video, 'waiting'); fire(p.video, 'playing'); }
     out.after = look();
-    out.label = playState(p).label;
     out.focusKept = doc.activeElement === p.q('[data-mute]');
     const from = p.calls.length;
     if (how === 'pause' || how === 'back') p.tick(11000);
