@@ -4,6 +4,16 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
+  {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show. #}
+  <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title">
+    <div class="setup-card-hd">
+      <h3 id="setup-card-title">Finish setting up</h3>
+      <span class="setup-card-count" data-setup-count></span>
+    </div>
+    <progress class="setup-card-bar" data-setup-bar max="6" value="0"></progress>
+    <ul class="setup-card-steps" data-setup-steps></ul>
+  </section>
+
   {# Storage, then the next weekly email, each a full-width row. Values are populated by JS on load. #}
   <div class="ov-hero">
     <div class="ov-card ov-storage">

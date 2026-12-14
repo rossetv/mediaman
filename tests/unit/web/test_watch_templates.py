@@ -414,11 +414,11 @@ def test_with_scripts_on_the_backdrop_waits_to_be_known_for_a_wide_picture() -> 
     assert "transition: none" in _declarations_of("_watch.css", f'{art}[data-fit="at-once"]')
 
 
-def test_not_set_up_links_to_settings_for_admins_only() -> None:
+def test_not_set_up_links_to_plex_setup_for_admins_only() -> None:
     admin = _watch(watch_error="not_set_up", is_admin=True)
     viewer = _watch(watch_error="not_set_up", is_admin=False)
-    assert "Plex isn’t set up yet." in admin and 'href="/settings"' in admin
-    assert "Plex isn’t set up yet." in viewer and "/settings" not in viewer
+    assert "Plex isn’t set up yet." in admin and 'href="/setup/plex?single=1"' in admin
+    assert "Plex isn’t set up yet." in viewer and "/setup" not in viewer
 
 
 def test_unreachable_offers_try_again_and_no_browse_content() -> None:

@@ -1,0 +1,37 @@
+/* Overview's "Finish setting up" card: a count, a thin bar, then one row a step. */
+.setg-pg .setup-card {
+  margin-bottom: 16px;
+  background: var(--s1);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: var(--r-lg);
+  padding: 22px 20px 10px;
+}
+.setg-pg .setup-card[hidden] { display: none; }
+.setg-pg .setup-card-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.setg-pg .setup-card-hd h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--t1); }
+.setg-pg .setup-card-count { font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.setg-pg .setup-card-bar {
+  display: block; width: 100%; height: 4px; margin: 12px 0 8px;
+  appearance: none; -webkit-appearance: none; border: 0; border-radius: var(--r-pill);
+  background: var(--s3); overflow: hidden;
+}
+.setg-pg .setup-card-bar::-webkit-progress-bar { background: var(--s3); }
+.setg-pg .setup-card-bar::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); }
+.setg-pg .setup-card-bar::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); }
+.setg-pg .setup-card-steps { list-style: none; margin: 0; padding: 0; }
+.setg-pg .setup-card-row {
+  display: flex; align-items: center; gap: 12px;
+  min-height: 56px; padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.setg-pg .setup-card-row:first-child { border-top: 0; }
+.setg-pg .setup-card-dot {
+  width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%;
+  border: 2px solid var(--t4);
+}
+.setg-pg .setup-card-row.is-done .setup-card-dot { background: var(--success); border-color: var(--success); }
+.setg-pg .setup-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.setg-pg .setup-card-name { font-size: 14px; font-weight: 500; color: var(--t1); }
+.setg-pg .setup-card-why { font-size: 13px; color: var(--t3); overflow-wrap: anywhere; }
+.setg-pg .setup-card-tick { font-size: 12.5px; font-weight: 600; color: var(--success); }
+.setg-pg .setup-card-row .btn { flex-shrink: 0; }
