@@ -19,6 +19,7 @@
 
   var REST_MS = 300;          // focus rests this long on a season before its episodes are asked for
   var LIVE = 10;              // pictures loaded either side of the focus in a row
+  var NEAR = 30;              // cards drawn either side of the focus in a row; the rest are hidden
   var VIEW_TOP = 150;         // under the top bar
   var VIEW_BOTTOM = 1026;     // above the overscan margin
   var EDGE = 1728;            // a row's width inside the 96 px margins
@@ -143,6 +144,7 @@
   /* The pictures of the cards near `at`; the rest wait, so a long row costs a weak TV little. */
   function wake(track, at) {
     var cards = track.children;
+    near(track, at);
     for (var i = Math.max(0, at - LIVE); i < cards.length && i <= at + LIVE; i++) {
       if (cards[i].mmSrc) {
         show(cards[i].mmPic, cards[i].mmSrc);
@@ -150,6 +152,20 @@
         cards[i].mmSrc = null;
       }
     }
+  }
+
+  /* Only the cards near `at` are drawn: painting every card of a season of thousands took seconds
+     a frame. Each move touches only the cards that come near or go far. */
+  function near(track, at) {
+    var cards = track.children, was = track.mmNear, i;
+    var lo = Math.max(0, at - NEAR), hi = Math.min(cards.length - 1, at + NEAR);
+    if (!was) {
+      for (i = 0; i < cards.length; i++) cards[i].classList[i < lo || i > hi ? 'add' : 'remove']('is-far');
+    } else {
+      for (i = was[0]; i <= was[1] && i < cards.length; i++) if (i < lo || i > hi) cards[i].classList.add('is-far');
+      for (i = lo; i <= hi; i++) cards[i].classList.remove('is-far');
+    }
+    track.mmNear = [lo, hi];
   }
 
   /* A row of cards under `heading`, on `page`: {section, track}. `fill(track)` adds the cards. */
@@ -192,6 +208,7 @@
     }
     void track.offsetWidth;
     look.webkitTransition = look.transition = '';
+    track.mmNear = null;
     wake(track, at);
   }
 

@@ -345,8 +345,21 @@ def test_cleanup_offers_the_stored_choices_and_the_defaults_for_the_rest() -> No
     assert 'value="250"' in _tag(html, "input", id="daily_limit_gb")
     assert "disabled" not in _tag(html, "input", id="daily_limit_gb")
     assert 'value="true"' in _tag(html, "input", id="daily_limit_on")
-    # a mode nothing knows is the default one
-    assert 'value="on"' in _tag(_cleanup(eviction_mode="soon"), "input", id="eviction_mode")
+
+
+_ARR = {"radarr_url": "http://r", "radarr_api_key": "k"}
+
+
+def test_a_mode_nothing_knows_is_shown_as_the_eviction_run_reads_it() -> None:
+    for saved in ("soon", "", None):
+        with_arr = _cleanup(eviction_mode=saved, **_ARR)
+        assert 'value="on"' in _tag(with_arr, "input", id="eviction_mode")
+        assert 'aria-checked="true"' in _tag(with_arr, "span", **{"data-target": "eviction_mode"})
+        without = _cleanup(eviction_mode=saved)
+        assert 'value="off"' in _tag(without, "input", id="eviction_mode")
+        assert 'aria-checked="false"' in _tag(without, "span", **{"data-target": "eviction_mode"})
+    # a mode that is known stays as saved, quoted or not
+    assert 'value="on"' in _tag(_cleanup(eviction_mode='"ON"'), "input", id="eviction_mode")
 
 
 def test_a_mode_saved_as_a_trial_run_is_shown_as_off() -> None:

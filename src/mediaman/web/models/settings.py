@@ -411,8 +411,10 @@ class SettingsUpdate(BaseModel):
         if not isinstance(v, str):
             raise ValueError("the model must be a string")
         _reject_crlf(v)
-        from mediaman.services.openai.client import OPENAI_MODELS
+        from mediaman.services.openai.client import OPENAI_MODELS, current_model
 
+        # A page opened before the rename still posts the old name; save the new one.
+        v = current_model(v)
         if v not in OPENAI_MODELS:
             raise ValueError(f"the model must be one of {list(OPENAI_MODELS)}")
         return v

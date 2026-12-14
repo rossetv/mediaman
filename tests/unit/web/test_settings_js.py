@@ -1238,6 +1238,23 @@ def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
     }
 
 
+def test_the_right_now_card_follows_the_eviction_switch_and_discard() -> None:
+    out = _run("nowFollowsSwitch")
+    assert "reclaimable, less" not in out["turnedOff"] and "plus" not in out["turnedOff"]
+    assert "only what is free" in out["turnedOff"] and out["turnedOffIdle"] is True
+    assert out["turnedOff"].startswith("Right now: 45\u00a0GB available")
+    assert out["discarded"] == out["start"] and "reclaimable" in out["start"]
+
+
+def test_the_right_now_card_switched_on_unsaved_counts_what_eviction_would_free() -> None:
+    out = _run("nowFollowsSwitchOn")
+    assert "only what is free" in out["start"] and out["startIdle"] is True
+    assert "only what is free" not in out["turnedOn"] and out["turnedOnIdle"] is False
+    # 25 GB above keep-free on one disk, plus that disk's 300 GB less the 5 GB the other is short.
+    assert out["turnedOn"].startswith("Right now: 320\u00a0GB available"), out["turnedOn"]
+    assert "25\u00a0GB free above" in out["turnedOn"] and "less 5\u00a0GB" in out["turnedOn"]
+
+
 def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
     out = _run("evictionSave")
     assert out["edited"] == {"eviction_mode": "off", "keep_free_gb": 30}
