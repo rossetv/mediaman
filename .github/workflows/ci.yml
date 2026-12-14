@@ -72,11 +72,13 @@ jobs:
             # ffmpeg comes from Ubuntu's archive alone.
             sudo rm -f /etc/apt/sources.list.d/microsoft*
             # The runner's first mirror crawls at times: what it has not sent in a few minutes
-            # comes from Ubuntu's own archive, keeping what had come.
+            # comes from Ubuntu's own archive, keeping what had come. The archive gets as long; the
+            # step fails, saying so, if it stalls too.
             to_archive() { echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt; }
+            stalled() { echo "::error::$1 stalled or failed on the runner's mirror and on Ubuntu's archive"; exit 1; }
             if ! sudo timeout 180 apt-get update; then
               to_archive
-              sudo apt-get update
+              sudo timeout 180 apt-get update || stalled "apt-get update"
             fi
             mkdir -p ~/ffmpeg-debs/partial
             read -ra packages <<< "$FFMPEG_PACKAGES"
@@ -84,7 +86,7 @@ jobs:
               -o "Dir::Cache::archives=$HOME/ffmpeg-debs" "${packages[@]}")
             if ! sudo timeout 240 "${download[@]}"; then
               to_archive
-              sudo "${download[@]}"
+              sudo timeout 240 "${download[@]}" || stalled "the ffmpeg download"
             fi
             sudo rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
           fi
