@@ -1,0 +1,37 @@
+"""The row of what a person asked for, in a real browser, Chromium and WebKit: its line under each
+card says whole where a card is narrowest."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch import library as lib
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.mark.parametrize(
+    ("width", "touch"), [(599, False), (600, True)], ids=["mouse-599", "touch-600"]
+)
+def test_arrived_13_days_ago_shows_whole_where_a_card_is_narrowest(
+    browser: Any, watch_state: WatchApp, width: int, touch: bool
+) -> None:
+    context = browser.new_context(viewport={"width": width, "height": 900}, has_touch=touch)
+    # Eleven days on, the title that came two days before the app's day came 13 days ago.
+    context.clock.install(time=datetime.fromisoformat(lib.NOW) + timedelta(days=11))
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        line = page.locator(".asked-state__text", has_text="Arrived 13 days ago").first
+        assert line.evaluate("e => e.scrollWidth <= e.clientWidth")
+    finally:
+        context.close()
