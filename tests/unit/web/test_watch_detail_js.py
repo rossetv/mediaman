@@ -2343,6 +2343,16 @@ def test_an_evicted_film_says_so_drained_and_offers_download_again() -> None:
     )
 
 
+def test_download_again_promises_no_email_to_someone_without_one() -> None:
+    out = _evicted("filmNoEmail")
+    assert out["toasts"] == [
+        "The Lantern Keepers is queued to download again. "
+        "No email is set up, so you won’t be told by email."
+    ]
+    assert out["link"] == "/account?you=profile/notifications"
+    assert "you’ll get an email" not in out["under"]
+
+
 def test_download_again_goes_queued_at_once_then_downloading_with_the_colour_rising() -> None:
     out = _evicted("filmWayBack")
     queued, downloading = out["queued"], out["downloading"]

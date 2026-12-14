@@ -2653,7 +2653,7 @@
     return line;
   }
 
-  function queuedAgain(title) { return title + ' is queued to download again. You’ll get an email when it’s ready.'; }
+  function queuedAgain(title, d) { return (title + ' is queued to download again. ' + core.mailLine(d && d.download && d.download.mail)).trim(); }
 
   /* Whether Ready is still to stand before Play takes its place. */
   function holdingReady(c) { return !!c.readyAt && Date.now() - c.readyAt < PLAY_MS; }
@@ -2730,13 +2730,17 @@
   }
 
   /* Where to follow the way back, and that it can be left to itself. */
-  function againNote(under) {
+  function againNote(under, d) {
     var p = under.appendChild(el('p', 'ttl__note'));
     var words = p.appendChild(el('span', '', 'Follow it in '));
     var link = words.appendChild(el('a', '', 'Downloads'));
     link.setAttribute('href', '/?dl=1');
     link.setAttribute('data-dl-open', '');
-    words.appendChild(document.createTextNode('. You can close this: you’ll get an email when it’s ready.'));
+    var mail = d && d.download && d.download.mail;
+    if (mail === 'on') { words.appendChild(document.createTextNode('. You can close this: you’ll get an email when it’s ready.')); return; }
+    words.appendChild(document.createTextNode('. You can close this. '));
+    var set = words.appendChild(el('a', '', mail === 'none' ? 'Add your email to hear when it’s ready.' : 'Turn on ready emails.'));
+    set.setAttribute('href', core.settingsUrl);
   }
 
   /* Its picture drained of colour while it is evicted; the colour rises from the foot as it
@@ -2938,7 +2942,7 @@
     if (back && k.busy) {
       // Queued at once on the press.
       actions.appendChild(statePill('dl-state--queued', 'Queued', 'i-clock'));
-      againNote(under);
+      againNote(under, d);
       return;
     }
     var held = k.state === 'needs_attention';
@@ -2963,7 +2967,7 @@
     }
     if (k.state === 'queued' && back) {
       actions.appendChild(statePill('dl-state--queued', 'Queued', 'i-clock'));
-      againNote(under);
+      againNote(under, d);
       return;
     }
     if (k.state === 'downloading' && back) {
@@ -2973,7 +2977,7 @@
       fillBar.max = 100;
       fillBar.value = Math.max(1, k.pct || 0);
       fillBar.setAttribute('aria-label', 'Download progress');
-      againNote(under);
+      againNote(under, d);
       return;
     }
     if (k.state === 'queued') {
@@ -3640,7 +3644,7 @@
     drawSeasons();
     MM.api.post(url, Object.assign({}, req.body, { search_seasons: numbers })).then(function (r) {
       var ok = r || {};
-      tookSeasons(c, numbers, ok.seasons, back ? queuedAgain(d.title || c.title) : ok.message || plural(numbers.length, 'season', 'seasons') + ' asked for.', true, false, back);
+      tookSeasons(c, numbers, ok.seasons, back ? queuedAgain(d.title || c.title, d) : ok.message || plural(numbers.length, 'season', 'seasons') + ' asked for.', true, false, back);
     }, function (err) {
       if (err && err.data && err.data.duplicate) {
         // The same request is on its way, or was taken a moment ago: the title says what of it.
@@ -3878,9 +3882,10 @@
       // A show with every season evicted says Ready, then Play, once they are all back, as a film does.
       if (d.kind !== 'movie' && comesBack(d)) c.wholeBack = true;
       if (each && each.length) {
-        tookSeasons(c, ticked, each, comesBack(d) ? queuedAgain(title) : r.message || title + ' is queued.', true, false, comesBack(d));
+        tookSeasons(c, ticked, each, comesBack(d) ? queuedAgain(title, d) : r.message || title + ' is queued.', true, false, comesBack(d));
       } else {
-        core.toast(comesBack(d) ? queuedAgain(title) : title + ' is queued.', { variant: 'success' });
+        if (comesBack(d)) core.toastQueuedAgain(title, d.download && d.download.mail);
+        else core.toast(title + ' is queued.', { variant: 'success' });
         (d.seasons || []).forEach(function (s) { if (ticked.indexOf(s.number) >= 0) takenSeason(s); });
       }
       redrawActions(ref);

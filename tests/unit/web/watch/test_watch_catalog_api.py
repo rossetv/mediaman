@@ -2165,6 +2165,21 @@ class TestTitleDownloadNotify:
     def _notify(self, client, ref):
         return client.get(f"/api/watch/title/{ref}").json()["download"]["notify"]
 
+    def _mail(self, client):
+        return client.get("/api/watch/title/tmdb-movie-12").json()["download"]["mail"]
+
+    def test_mail_is_on_with_an_address_and_ready_emails_on(self, emailed):
+        assert self._mail(emailed) == "on"
+
+    def test_mail_is_off_when_ready_emails_are_turned_off(self, emailed, library):
+        library.execute("UPDATE admin_users SET notify_ready = 0 WHERE username = 'viewer'")
+        library.commit()
+
+        assert self._mail(emailed) == "off"
+
+    def test_mail_is_none_without_an_address(self, viewer, library, tmdb, arr):
+        assert self._mail(viewer) == "none"
+
     def test_an_own_unsent_notification_of_a_movie(self, emailed, library):
         insert_download_notification(library, email=self.OWN.upper(), tmdb_id=12)
 

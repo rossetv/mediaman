@@ -22,7 +22,7 @@ function evicted(step, pct) {
 function film(step, pct) {
   return base({
     ref: 'tmdb-movie-6001', title: 'The Lantern Keepers', evicted: evicted(step, pct), download_again: true,
-    download: { state: null, pct: null, answered: true, service: 'radarr', tmdb_id: 6001, request: AGAIN },
+    download: { state: null, pct: null, answered: true, mail: 'on', service: 'radarr', tmdb_id: 6001, request: AGAIN },
   });
 }
 
@@ -57,6 +57,22 @@ const scenarios = {
     await settle();
     const ready = Object.assign(look(p), { toasts: p.toasts.map((t) => t.message), events: p.events.map((e) => e.download_state) });
     return { opened, queued, downloading, ready };
+  },
+
+  // Download again for someone with no email: nothing promises one, and the way to add one is there.
+  async filmNoEmail() {
+    let reply = film('evicted', null);
+    reply.download.mail = 'none';
+    const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    reply = film('queued', null);
+    reply.download.mail = 'none';
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    const links = p.ttl().querySelectorAll('[data-ttl-part="under"] a').map((a) => a.getAttribute('href'));
+    return { toasts: p.toasts.map((t) => t.message), link: links.find((h) => h.startsWith('/account')), under: p.text('[data-ttl-part="under"]') };
   },
 
   // The title answers Downloading with nothing downloaded while the way back is Queued: the page says Queued.
@@ -115,7 +131,7 @@ const scenarios = {
       sonarr_tracked: true, seasons_request: ask, seasons_pending: false, more_seasons: [], evicted_seasons: step === 'ready' ? [] : [gone(step, pct)],
       seasons: [{ number: 2, name: 'Season 2', episode_count: 8, in_library: status === 'held', selected: false, key: null, watched: false,
         status, asked: status !== 'not_asked', askable: status === 'not_asked', refusal: null }],
-      download: Object.assign({ answered: true, service: 'sonarr', tmdb_id: 17503, request: ask }, dl) });
+      download: Object.assign({ answered: true, mail: 'on', service: 'sonarr', tmdb_id: 17503, request: ask }, dl) });
     let reply = show(true, 'evicted', null, 'not_asked', { state: null, pct: null });
     const p = load({ clock: true, routes: { '/api/watch/title/tmdb-tv-17503': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
     p.run();
@@ -358,7 +374,7 @@ const scenarios = {
     const show = base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
       play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_request: ask, seasons_pending: false,
       seasons: [season(1, { in_library: true, selected: true, key: '301', status: 'held', askable: false })],
-      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [] });
+      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [], download: { mail: 'on' } });
     const queued = Object.assign({}, show, { more_seasons: [season(2, { status: 'queued', asked: true, askable: false }), season(3)],
       evicted_seasons: [gone(2, 'queued'), gone(3, 'evicted')] });
     const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(p.posts.length ? queued : show))) } });
