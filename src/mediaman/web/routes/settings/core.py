@@ -5,6 +5,7 @@ does not inflate the package __init__.
 
 from __future__ import annotations
 
+import concurrent.futures
 import ipaddress
 import logging
 import socket
@@ -62,6 +63,10 @@ def _refusal(netloc: str) -> str:
     return "can’t be used: its server can’t be found, or mediaman may not connect to it."
 
 
+#: How long the lookup that tells a mistyped name apart may take before the plain refusal is given.
+_LOOKUP_TIMEOUT_SECONDS = 2.0
+
+
 def _not_found(host: str | None) -> bool:
     """Whether *host* is a name no address is found for; never for an address typed as one."""
     if not host:
@@ -71,12 +76,19 @@ def _not_found(host: str | None) -> bool:
         return False
     except ValueError:
         pass
+    # getaddrinfo has no time limit of its own; a refused save must not wait on a slow resolver.
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        socket.getaddrinfo(host, None)
-    except socket.gaierror:
+        executor.submit(socket.getaddrinfo, host, None).result(timeout=_LOOKUP_TIMEOUT_SECONDS)
+    except concurrent.futures.TimeoutError:
+        return False
+    except (socket.gaierror, UnicodeError):
+        # A malformed name (an empty label, one over 63 characters) fails its IDNA encoding.
         return True
     except OSError:
         return False
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     return False
 
 

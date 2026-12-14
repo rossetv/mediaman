@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import _socket
 import socket
+import threading
+import time
 
 import pytest
 
@@ -86,3 +89,33 @@ def test_a_name_that_does_not_resolve_is_told_apart_from_one_mediaman_may_not_us
     ).json()
     why = {d["loc"][1]: d.get("why") for d in body["detail"]}
     assert why == {"plex_url": "not_found", "radarr_url": None}
+
+
+@pytest.mark.parametrize("host", ["a..b", "a" * 64 + ".lan"])
+def test_a_malformed_host_name_is_refused_not_a_server_error(client, monkeypatch, host) -> None:
+    # The real resolver: such a name fails its IDNA encoding before any lookup is sent.
+    monkeypatch.setattr(socket, "getaddrinfo", _socket.getaddrinfo)
+    resp = client.put("/api/settings", json={"plex_url": f"http://{host}:32400"})
+    assert resp.status_code == 400
+    assert resp.json()["detail"][0]["loc"][1] == "plex_url"
+
+
+def test_a_lookup_that_hangs_does_not_hold_up_the_refusal(monkeypatch) -> None:
+    from mediaman.web.routes.settings import core
+
+    release = threading.Event()
+
+    def hangs(*_args, **_kwargs):
+        release.wait(5)
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr(core, "is_safe_outbound_url", lambda _url: False)
+    monkeypatch.setattr(socket, "getaddrinfo", hangs)
+    monkeypatch.setattr(core, "_LOOKUP_TIMEOUT_SECONDS", 0.05)
+    started = time.monotonic()
+    try:
+        resp = validate_url_fields({"plex_url": "http://slow.example.org:32400"})
+    finally:
+        release.set()
+    assert time.monotonic() - started < 1
+    assert resp is not None and resp.status_code == 400
