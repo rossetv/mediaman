@@ -362,3 +362,27 @@ def test_nothing_reclaimable_anywhere_is_said_in_words_not_as_0_gb():
     assert "0 GB" not in out["room"] and "evicted if needed" not in out["room"]
     assert "nothing to reclaim" in out["room"]
     assert out["none"] is True
+
+
+def test_a_kind_only_on_an_unreadable_disk_is_not_in_the_total():
+    out = _run("unreadDisk")
+    assert out["flags"] == {"unread": True, "empty": False, "tvUnread": False}
+    assert out["words"].endswith("not in the total")
+    assert out["stays"] == "Stays—not in the total"
+    assert out["dim"] is True
+    # Only the readable disk's held bytes are counted: 1189 GB evictable, 488 GB of it unreadable.
+    assert out["overall"].endswith("701 GB held")
+
+
+def test_a_delete_the_server_stopped_after_every_season_went_says_it_was_deleted():
+    toast = _run("deleteShowAllGone")["toasts"][0]
+    assert "Dockside" in toast and "deleted" in toast
+    assert not toast.startswith("Couldn’t delete")
+
+
+def test_reclaimable_is_not_checked_when_no_disk_can_be_read_or_none_is_listed():
+    for scenario in ("noDiskReadable", "noDiskListed"):
+        out = _run(scenario)
+        assert out["room"] == "Reclaimable—not checked"
+        assert "nothing is reclaimable" not in out["text"]
+        assert "nothing to reclaim" not in out["text"]
