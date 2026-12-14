@@ -2571,8 +2571,8 @@
     var loading = wantPlaying && root.classList.contains('is-loading');
     /* New tracks are a pause in the picture, not in the play: only the spinner over it says so. */
     var busy = loading && !trackHold;
-    /* Ended is shown as such though the next episode counts down: Play there stops the count and plays again. */
-    var paused = shown(els.message) || (!loading && (video.ended || (video.paused && countdownTimer === null)));
+    /* What the video does, whatever the next episode's card does: Play there stops its count and plays again. */
+    var paused = shown(els.message) || (!loading && (video.ended || video.paused));
     setName(els.play, paused ? 'Play' : 'Pause', 'Space');
     if (loading) els.play.setAttribute('aria-busy', 'true');
     else els.play.removeAttribute('aria-busy');
