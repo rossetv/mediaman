@@ -321,12 +321,19 @@
       var opts = { duration: tokenMs('--dur', 200), easing: token('--ease-out', 'ease-out') };
       // One still on its way slides on from where it is seen.
       first.forEach(function (f) { if (flights.has(f.node)) flights.get(f.node).cancel(); });
-      first.forEach(function (f) {
-        if (!f.node.animate) return;
-        var now = f.node.getBoundingClientRect();
-        var dx = f.rect.left - now.left;
-        var dy = f.rect.top - now.top;
+      // Every place is read before any slide starts, so the page is laid out once, not once a node.
+      var nows = first.map(function (f) { return f.node.animate ? f.node.getBoundingClientRect() : null; });
+      var moved = []; // { node, dx, dy } of the slides started so far, in order
+      first.forEach(function (f, i) {
+        if (!nows[i]) return;
+        // A node inside one already sliding (or the same node again) starts out carried by it.
+        var dx = f.rect.left - nows[i].left;
+        var dy = f.rect.top - nows[i].top;
+        moved.forEach(function (m) {
+          if (m.node.contains(f.node)) { dx -= m.dx; dy -= m.dy; }
+        });
         if (!dx && !dy) return;
+        moved.push({ node: f.node, dx: dx, dy: dy });
         var flight = f.node.animate([
           { transform: 'translate(' + dx + 'px, ' + dy + 'px)' },
           { transform: 'none' }
