@@ -872,6 +872,8 @@ def test_a_tv_asking_again_for_a_segment_that_stalled_can_still_read_its_playlis
 
 
 def test_the_segments_of_one_stream_are_limited_by_their_own_budget(alice, tv, monkeypatch):
+    # Ten a second from a TV asking again covers its retries; more is what a leaked ticket could do.
+    assert (cast._SEGMENT_LIMITER._max_attempts, cast._SEGMENT_LIMITER._window) == (600, 60)
     url = _cast(alice)["url"]
     monkeypatch.setattr(cast._SEGMENT_LIMITER, "_max_attempts", 2)
     segment = _segment_url(url)

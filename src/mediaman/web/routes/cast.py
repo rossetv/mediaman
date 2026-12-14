@@ -103,7 +103,7 @@ _UNQUOTABLE_RE = re.compile(r'["\x00-\x1f\x7f]')
 # stalled must not use up the budget its playlist is read from, so the segments have their own,
 # with room for those asks. Both are reached only with a ticket that is held.
 _STREAM_LIMITER = RateLimiter(max_attempts=240, window_seconds=60)
-_SEGMENT_LIMITER = RateLimiter(max_attempts=1200, window_seconds=60)
+_SEGMENT_LIMITER = RateLimiter(max_attempts=600, window_seconds=60)
 # Keyed by address, which the TVs behind a proxy share, so only failures count.
 _FAILURE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60)
 
