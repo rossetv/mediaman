@@ -74,3 +74,14 @@
 {%- if src -%}<img class="pic" src="{{ src }}" alt="{{ title }}" width="{{ w }}" height="{{ h }}" style="display:block;width:100%;max-width:{{ w }}px;height:auto;aspect-ratio:{{ w }}/{{ h }};border-radius:{{ r }}px;background:#e3e3e8;color:#1d1d1f">
 {%- else -%}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:{{ w }}px"><tr><td class="pic" aria-hidden="true" height="{{ h }}" align="center" valign="middle" bgcolor="#e3e3e8" style="height:{{ h }}px;padding:8px;border-radius:{{ r }}px;background:#e3e3e8;color:#1d1d1f;font-size:{{ 44 if initial else 18 if w<60 else 12 if w<100 else 15 }}px;font-weight:{{ 700 if initial else 600 }};line-height:1.25;{{ wrap }}{{ ff }}">{{ title[:1]|upper if w<60 or initial else title|truncate(40 if w<100 else 80) }}</td></tr></table>{%- endif -%}
 {%- endmacro -%}
+{#- The line that ends every mail: why it came, then its links. With *site* (the mail goes to an
+    account) a link to the person's notification settings, through sign-in when they are out;
+    with *unsubscribe* the mail's unsubscribe link. Each link is 44px tall for a thumb. -#}
+{%- macro foot(why,site="",unsubscribe="") -%}
+{%- set a = 'class="link" style="display:inline-block;padding:12px 6px;line-height:20px;color:#0060c7;text-decoration:underline"' -%}
+<tr><td class="pad t2" align="center" style="padding:16px 32px 0;font-size:13px;line-height:20px;color:#5f5f66;{{ ff }}">{{ why }}
+{%- if site or unsubscribe %}<br>{% endif %}
+{%- if site %}<a href="{{ site }}/login?next=%2Faccount%3Fyou%3Dprofile%2Fnotifications" {{ a|safe }}>Notification settings</a>{% endif %}
+{%- if site and unsubscribe %} <span aria-hidden="true" style="color:#aeaeb2">&middot;</span> {% endif %}
+{%- if unsubscribe %}<a href="{{ unsubscribe }}" {{ a|safe }}>Unsubscribe</a>{% endif %}</td></tr>
+{%- endmacro -%}
