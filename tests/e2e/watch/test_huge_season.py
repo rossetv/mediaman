@@ -17,9 +17,9 @@ pytestmark = pytest.mark.e2e
 HUGE = 9999
 # The longest the page may go without answering, in ms; drawing every row at once took seconds.
 STALL_MS = 1000
-# Opening the title also starts the page under it in the same task, which a slow, shared machine
-# takes over a second for, a season of ten as long as one of thousands; drawing every row took
-# far longer still.
+# Opening the title, from the page's first script on: WebKit on a shared CI runner goes over a
+# second without answering there (up to two), where Chromium keeps under one; drawing every row
+# took far longer still.
 OPEN_STALL_MS = 5000
 
 # From the page's first script on, the longest gap between two ticks of a 10 ms timer: how long
