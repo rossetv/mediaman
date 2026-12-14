@@ -2,12 +2,13 @@
  * watch/tracks.js — the Audio & subtitles chooser, of the player (player.js) and of the remote
  * of a TV (tv-remote.js).
  *
- * MM.tracks.create({wraps, root, opening, closed, pick}) puts a control in each of `wraps` that opens
+ * MM.tracks.create({wraps, root, opening, closed, pick, placed}) puts a control in each of `wraps` that opens
  * the chooser: a popover on a laptop, a sheet from the foot on a phone, from the right edge on
  * a phone on its side (the stylesheet decides which). Its two groups are radios: the arrow keys,
  * Home and End move within one, Tab goes on to the next, Escape closes it and gives the focus
  * back. A pick ticks, the chooser goes, and then `pick({audio: id})`, `pick({subtitle: id or
  * 'off'})` or `pick({reset: true})` is called; what plays is the host's to say back with set().
+ * `placed(box)`, if given, is called as each view is put in, before the chooser is measured.
  *
  * set(state) takes a title's tracks as the API gives them:
  *   {audio, subtitle, audio_tracks, subtitle_tracks, remembered, defaults, title, series, on}
@@ -619,6 +620,7 @@
       if (!old || dir === 'none' || !moving()) {
         if (old) old.remove();
         box.appendChild(view.el);
+        if (opts.placed) opts.placed(box);
         if (old && typeof view.el.animate === 'function') view.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
         if (view.after) view.after();
         return;
@@ -626,6 +628,7 @@
       old.classList.add('is-out');
       old.inert = true;
       box.appendChild(view.el);
+      if (opts.placed) opts.placed(box);
       var h1 = box.offsetHeight;
       var dx = dir === 'back' ? -1 : 1;
       var r = global.getComputedStyle(box).borderTopLeftRadius;

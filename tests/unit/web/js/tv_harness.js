@@ -363,6 +363,11 @@ async function skipping(more, ms, media = null) {
   return t;
 }
 const at = (t) => Math.round(t.video.time);
+// The bubble's run of steps, in seconds: "+10 s", "−1:30".
+const runOf = (t) => {
+  const said = t.text('tipd'), sign = said[0] === '−' ? -1 : 1, body = said.slice(1);
+  return sign * (body.endsWith(' s') ? Number(body.slice(0, -2)) : body.split(':').reduce((a, b) => a * 60 + Number(b), 0));
+};
 const note = (t) => ({
   shown: t.node('sk').className === 'sk on',
   text: t.node('sk').innerHTML.replace(/<span class="sr">.*?<\/span>/, '').replace(/<span[^>]*><\/span>/, t.count.textContent).replace(/<[^>]+>/g, ''),
@@ -613,9 +618,9 @@ const SKIPS = {
     await t.step(1100);
     out.played = note(t).shown;
     // Back as the note goes is no Back to its count: the next play skips the same intro.
-    t.key(BACK);
     t.video.fire('loadedmetadata');
     t.video.fire('playing');
+    t.key(BACK);
     await t.step(19000);
     out.nextSkips = at(t);
     return out;
@@ -2717,6 +2722,16 @@ const scenarios = {
     await t.step(1200);
     return { over, out, other: t.style('pic').backgroundImage };
   },
+  async artAtTheScreensWidth() {
+    const t = await playing({ art_url: '/api/tv/device/art/a' });
+    t.win.TV = { api: { width: () => 1280 } };
+    t.now = { ...t.now, play_id: 'again', state: 'starting', url: null, art_url: '/api/tv/device/art/b' };
+    await t.step(1200);
+    const plain = t.style('pic').backgroundImage;
+    t.now = { ...t.now, art_url: '/api/tv/device/art/c?k=1' };
+    await t.step(1200);
+    return { plain, queried: t.style('pic').backgroundImage };
+  },
   async landsOff() {
     const t = tv({ kept: 'old' });
     t.video.land = 5;
@@ -3432,6 +3447,7 @@ const scenarios = {
   },
   async upnext() {
     const t = await playing();
+    t.video.time = 2879;
     t.video.ended = true;
     t.video.fire('ended');
     await t.step(1200);
@@ -3916,11 +3932,13 @@ const scenarios = {
     const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
     const made = [];
     class Hls {
-      constructor() { this.on_ = {}; made.push(this); }
+      constructor(config) { this.config = config; this.on_ = {}; made.push(this); }
       on(e, fn) { this.on_[e] = fn; }
       loadSource() {}
       attachMedia(v) { v.attrs.src = 'blob:hls'; later(() => this.on_.parsed && this.on_.parsed('parsed', {})); }
       destroy() {}
+      recoverMediaError() {}
+      swapAudioCodec() {}
       fail(type) { this.on_.error('error', { fatal: true, type }); }
     }
     const later = (fn) => t.win.setTimeout(fn, 10);
@@ -3938,9 +3956,10 @@ const scenarios = {
     await t.step(5000);
     const moving = t.last('poll').body.report.state;
     const type = how === 'decode' || how === 'converted' ? 'media' : 'network';
-    // Its buffer runs out after the first failure.
+    // Its buffer runs out after the first failure. A converted stream is mended twice, then loaded
+    // anew, on each of its three loads.
     const fails = async () => {
-      for (let i = 0; i < 3; i += 1) { made[made.length - 1].fail(type); t.video.stuck = true; await t.step(1500); }
+      for (let i = 0; i < (how === 'converted' ? 9 : 3); i += 1) { made[made.length - 1].fail(type); t.video.stuck = true; await t.step(1500); }
     };
     await fails();
     if (how === 'again') {
@@ -6504,13 +6523,15 @@ Object.assign(scenarios, {
   async strides() {
     const t = await playing({ duration_s: 9000, start_s: 4000 });
     t.video.duration = 9000;
-    // How far each press moved the film from where it was.
+    // How far each press moved where the film goes, as the bubble adds up the run.
     const steps = async (n, press) => {
       const out = [];
+      let sum = 0;
       for (let i = 0; i < n; i++) {
-        const at = t.video.time, from = t.video.sets.length;
         press(i);
-        out.push(t.video.sets.length > from ? Math.round(t.video.sets[t.video.sets.length - 1] - at) : 0);
+        const now = runOf(t);
+        out.push(now - (i ? sum : 0));
+        sum = now;
         await t.step(100);
       }
       return out;
@@ -7036,10 +7057,13 @@ Object.assign(PLAYER, {
     t.press(RIGHT);
     const first = { step: Math.round(t.video.sets[t.video.sets.length - 1] - from), ov: t.ov(), focus: t.held() };
     const sets = t.video.sets.length;
-    for (let i = 0; i < 20; i += 1) { await t.step(50); t.press(RIGHT, { repeat: true }); }
-    const all = t.video.sets.slice(sets - 1);
-    const held = { steps: t.video.sets.length - sets, focus: t.held(), sizes: [...new Set(all.slice(1).map((s, i) => Math.round(s - all[i])))] };
+    // Where the run goes, after each repeat.
+    const all = [runOf(t)];
+    for (let i = 0; i < 20; i += 1) { await t.step(50); t.press(RIGHT, { repeat: true }); if (runOf(t) !== all[all.length - 1]) all.push(runOf(t)); }
+    const held = { steps: all.length - 1, seeks: t.video.sets.length - sets, focus: t.held(), sizes: [...new Set(all.slice(1).map((s, i) => s - all[i]))] };
     await t.step(1000);
+    held.went = Math.round(t.video.sets[t.video.sets.length - 1] - from);
+    held.run = all[all.length - 1];
     const before = t.video.sets.length;
     t.press(LEFT);
     const shown = { seeks: t.video.sets.length - before, focus: t.held() };

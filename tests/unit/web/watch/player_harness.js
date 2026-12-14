@@ -1150,6 +1150,38 @@ function languagesServer(p) {
   return asked;
 }
 
+/* The title's foot at 120, and the chapters opening up from a control at *at*, *tall* px of them:
+   what is left of the menu under the title. With `deeper`, Audio & subtitles instead, whose first
+   view is 146 px and its deeper one *tall*. */
+async function shortMenu(p, at, tall, deeper) {
+  if (deeper) await languagesOpen(p);
+  else {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+  }
+  p.win.getComputedStyle = () => ({ position: 'absolute', getPropertyValue: () => '' });
+  const wrap = { getBoundingClientRect: () => ({ top: +at, bottom: +at + 44, left: 0, right: 100 }) };
+  const menu = deeper ? box(p) : p.q('[data-chapter-menu]');
+  const high = () => (deeper && !menu.classList.contains('lp-deep') ? 146 : +tall);
+  Object.defineProperties(menu, { offsetParent: { get: () => wrap }, offsetTop: { get: () => -high() - 4 }, offsetHeight: { get: () => high() } });
+  menu.getBoundingClientRect = () => ({ left: 100, right: 500, top: +at - high() - 4, bottom: +at - 4, width: 400, height: high() });
+  menu.getClientRects = () => [menu.getBoundingClientRect()];
+  p.q('.player-top').children.forEach((el) => {
+    const bottom = el.classList.contains('player-titles') ? 120 : null;
+    el.getBoundingClientRect = () => ({ top: 26, bottom: bottom || 0, left: 0, right: 100, width: 100, height: (bottom || 26) - 26 });
+    el.getClientRects = () => (bottom ? [el.getBoundingClientRect()] : []);
+  });
+  if (!deeper) {
+    press(p.q('[data-chapter-btn]'));
+    return { maxHeight: menu.style.maxHeight };
+  }
+  p.win.listeners.resize.forEach((fn) => fn());
+  const first = menu.style.maxHeight;
+  click(menu.querySelectorAll('.lp-more')[1]);
+  await settle();
+  return { first: first, deeper: menu.style.maxHeight, deep: menu.classList.contains('lp-deep') };
+}
+
 async function languagesOpen(p) {
   p.replies[0] = answer('best', TRACKS);
   p.held.tracks = { remembered: false, defaults: { audio_lang: 'en', subtitle_lang: null } };
@@ -4868,7 +4900,7 @@ const scenarios = {
     p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
     await streamPlays(p, 30);
     let left = -10;
-    p.win.getComputedStyle = () => ({ position: 'absolute' });
+    p.win.getComputedStyle = () => ({ position: 'absolute', getPropertyValue: () => '' });
     const proto = Object.getPrototypeOf(p.root);
     const rect = proto.getBoundingClientRect;
     proto.getBoundingClientRect = function () {
@@ -4912,6 +4944,58 @@ const scenarios = {
     turned.chooser = box(p).style.marginRight;
     out.turned = turned;
     return out;
+  },
+
+  /* A phone on its side: its notch on the left, and the chapters opening up from the row to over
+     the title. */
+  async menu_clear(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    p.win.getComputedStyle = (el) => ({ position: 'absolute', getPropertyValue: (k) => (k === '--player-safe-left' && el === p.root ? '47px' : '') });
+    const menu = p.q('[data-chapter-menu]');
+    // Its place in the layout: 204 px over the top of its control's box, which is at 300.
+    const wrap = { getBoundingClientRect: () => ({ top: 300, bottom: 344, left: 0, right: 100 }) };
+    Object.defineProperties(menu, { offsetParent: { get: () => wrap }, offsetTop: { get: () => -204 }, offsetHeight: { get: () => 200 } });
+    menu.getBoundingClientRect = () => {
+      const l = 20 - (parseFloat(menu.style.marginRight) || 0);
+      return { left: l, right: l + 400, top: 96, bottom: 296, width: 400, height: 200 };
+    };
+    // The back button, and the title under it reaching lower; what is hidden there has no box.
+    p.q('.player-top').children.forEach((el) => {
+      const bottom = el.classList.contains('player-titles') ? 120 : el.hasAttribute('data-back') ? 70 : null;
+      el.getBoundingClientRect = () => ({ top: 26, bottom: bottom || 0, left: 0, right: 100, width: 100, height: (bottom || 26) - 26 });
+      el.getClientRects = () => (bottom ? [el.getBoundingClientRect()] : []);
+    });
+    press(p.q('[data-chapter-btn]'));
+    return { marginRight: menu.style.marginRight, maxHeight: menu.style.maxHeight };
+  },
+
+  /* A menu opened near the right of a window with a notch on that side: moved in, clear of it. */
+  async menu_short_right(p) {
+    p.replies[0] = answer('1080p-8000', Object.assign({ chapters: CHAPTERS, markers: [] }, TRACKS));
+    await streamPlays(p, 30);
+    p.win.getComputedStyle = (el) => ({ position: 'absolute', getPropertyValue: (k) => (k === '--player-safe-right' && el === p.root ? '10px' : '') });
+    const menu = p.q('[data-chapter-menu]');
+    menu.getBoundingClientRect = () => {
+      const l = 700 - (parseFloat(menu.style.marginRight) || 0);
+      return { left: l, right: l + 400, top: 96, bottom: 296, width: 400, height: 200 };
+    };
+    press(p.q('[data-chapter-btn]'));
+    return { marginRight: menu.style.marginRight };
+  },
+
+  /* A menu in a window too short for it under the title, one with room, and Audio & subtitles
+     whose deeper view no longer has room. */
+  async languages_short_menu(p) {
+    const fresh = () => boot(fs.readFileSync(process.argv[2], 'utf8'), false, null, undefined);
+    return {
+      // Its foot at 146: 14 px would be left under the title.
+      short: await shortMenu(p, 150, 200, false),
+      // Its foot at 116: two rows would reach past the top of the window.
+      tiny: await shortMenu(fresh(), 120, 200, false),
+      roomy: await shortMenu(fresh(), 300, 146, false),
+      deeper: await shortMenu(fresh(), 300, 396, true),
+    };
   },
 
   /* Audio & subtitles open in the control of the bar, and the phone turns to where that control
@@ -5332,6 +5416,7 @@ const scenarios = {
       click: () => press(p.video),
       touch: () => press(p.video, 'touch'),
       space: () => key(' '),
+      k: () => key('k'),
       escape: () => key('Escape'),
       button: () => press(p.q('[data-play]')),
     };
@@ -5360,6 +5445,20 @@ const scenarios = {
     press(p.q('[data-play]'));
     out.buttonReplays = p.video.plays - plays;
     return out;
+  },
+
+  /* Space on Cancel once the person, not the card, has the focus there. */
+  async upnext_cancel_refocused(p) {
+    const how = p.win.serverPlays;
+    await streamPlays(p, 0);
+    endsNow(p);
+    const cancel = p.q('[data-upnext-cancel]');
+    const asked = doc.activeElement === cancel;
+    if (how === 'tab') key('Tab');
+    else { p.q('[data-upnext-play]').focus(); cancel.focus(); }
+    const plays = p.video.plays;
+    key(' ');
+    return { asked, replayed: p.video.plays - plays, leaving: p.q('[data-upnext]').classList.contains('is-leaving') };
   },
 
   /* Space after the mouse pressed a control, and after Tab reached one. */
@@ -5501,6 +5600,13 @@ const scenarios = {
     fire(p.video, 'volumechange');
     const text = () => p.q('[data-volume]').getAttribute('aria-valuetext');
     return { start: start, unmuted: unmuted, unmutedFill: unmutedFill, muted: Object.assign({}, p.storage), mutedFill: fill(), startText: startText, unmutedText: unmutedText, mutedText: text() };
+  },
+
+  /* What hls.js is started with: its worker and how much played video it keeps. */
+  async hls_config(p) {
+    await streamPlays(p, 100);
+    const cfg = p.hlsList[p.hlsList.length - 1].config;
+    return { worker: cfg.enableWorker, path: cfg.workerPath, named: p.root.getAttribute('data-hls-worker'), backBuffer: cfg.backBufferLength };
   },
 
   /* The clock and the bar when the file is shorter than the length Plex gave (3000 s). */
@@ -6324,7 +6430,7 @@ const scenarios = {
   /* Full screen is entered, and then left, as the card counts down: Escape never reaches the page there. */
   async countdown_fullscreen(p) {
     const change = (el) => { doc.fullscreenElement = el; fire(doc, 'fullscreenchange'); };
-    const card = () => ({ counts: playState(p).label === 'Pause', leaving: p.q('[data-upnext]').classList.contains('is-leaving') });
+    const card = () => ({ counts: p.q('[data-upnext]').classList.contains('is-counting'), leaving: p.q('[data-upnext]').classList.contains('is-leaving') });
     await streamPlays(p, 0);
     endsNow(p);
     change(p.root);
@@ -8826,13 +8932,14 @@ const scenarios = {
   /* The row of controls gives way a step at a time, as far as its room needs and no further. */
   async row_fit(p) {
     const row = p.q('.player-controls');
-    const steps = ['is-snug', 'is-tight', 'is-crowded'];
+    const steps = ['is-snug', 'is-tight', 'is-to-edge', 'is-crowded'];
     const has = (c) => row.classList.contains(c);
-    // What the controls need at each step; the CSS decides the real widths.
+    // What the controls need at each step, and the room the row takes out to the edges; the CSS decides the real widths.
     const need = () => (has('is-crowded') ? 300 : has('is-tight') ? 350 : has('is-snug') ? 380 : 420);
     let room = 0;
-    Object.defineProperty(row, 'scrollWidth', { get: () => Math.max(need(), room) });
-    Object.defineProperty(row, 'clientWidth', { get: () => room });
+    const width = () => room + (has('is-to-edge') ? 16 : 0);
+    Object.defineProperty(row, 'scrollWidth', { get: () => Math.max(need(), width()) });
+    Object.defineProperty(row, 'clientWidth', { get: () => width() });
     const at = async (w) => { room = w; p.win.sized.filter((s) => s.el === row).forEach((s) => s.fn()); p.tick(16); return steps.filter(has); };
     const watched = (sel) => p.win.sized.some((s) => s.el === row.querySelector(sel));
     // The observer's own call only asks for a fit in the next frame.
@@ -8842,7 +8949,7 @@ const scenarios = {
     p.tick(16);
     return {
       early: early,
-      widths: [await at(440), await at(400), await at(360), await at(320), await at(200), await at(440)],
+      widths: [await at(440), await at(400), await at(360), await at(340), await at(320), await at(200), await at(440)],
       watched: ['[data-tracks]', '[data-play-on]', '[data-slot="next"]', '.player-volume'].map(watched),
     };
   },

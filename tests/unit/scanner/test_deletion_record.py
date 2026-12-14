@@ -244,11 +244,11 @@ class TestRecordWriteFails:
     def test_a_record_write_that_fails_twice_is_tried_again(self, conn, film, monkeypatch):
         real, failures = deletions.record_removed_files, [1, 2]
 
-        def flaky(*args):
+        def flaky(*args, **kwargs):
             if failures:
                 failures.pop()
                 raise sqlite3.OperationalError("database is locked")
-            real(*args)
+            real(*args, **kwargs)
 
         monkeypatch.setattr(deletions, "record_removed_files", flaky)
         DeletionExecutor(conn=conn).execute()
@@ -1084,7 +1084,8 @@ class TestClear:
 
         assert _booked(conn) == [4]
         assert _action(conn) is None
-        assert radarr.mock_calls == []
+        # Asked before the removal whether it holds the film; never told of the deletion.
+        assert [name for name, *_ in radarr.mock_calls] == ["get_movie_by_tmdb"]
 
     def test_a_clear_once_a_part_removal_is_recorded_credits_its_bytes_once(
         self, conn, db_path, two_parts, monkeypatch

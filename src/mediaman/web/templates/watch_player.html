@@ -32,7 +32,8 @@
      data-back-href="{{ back_href }}"
      data-next='{{ next|tojson }}'
      data-next-state="{{ next_state or '' }}"
-     data-show-href="{{ show_href or '' }}">
+     data-show-href="{{ show_href or '' }}"
+     data-hls-worker="/static/vendor/hls/hls.worker.js?v={{ static_v }}">
 
   <video class="player-video" playsinline webkit-playsinline preload="auto"></video>
   {# The last frame, held over the video while a new stream takes its place. #}

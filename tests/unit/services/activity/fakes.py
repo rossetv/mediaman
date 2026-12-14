@@ -24,7 +24,7 @@ SESSIONS = """<MediaContainer size="2">
   <User title="theo"/><Player title="iPhone" platform="iOS" product="Plex for iOS" local="0"/>
   <Session bandwidth="4000" location="wan"/><TranscodeSession videoDecision="transcode"/>
 </Video>
-<Video type="movie" title="Kestrel Point">
+<Video type="movie" title="Kestrel Point" ratingKey="900">
   <User title="rosa"/><Player title="Living room TV" platform="tvOS" local="1"/>
   <Session bandwidth="12000" location="lan"/>
 </Video>

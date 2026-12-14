@@ -1905,6 +1905,22 @@ def test_what_is_downloading_comes_with_the_page_between_continue_watching_and_w
     )
 
 
+@pytest.mark.parametrize("error", [PlexUnavailable("down"), PlexItemNotFound("gone")])
+def test_a_player_that_cannot_open_has_one_way_back_to_where_the_person_was(
+    app_factory, conn, library, plex, monkeypatch, error
+):
+    def fail(_key):
+        raise error
+
+    monkeypatch.setattr(plex, "get_item", fail)
+    origin = quote("/?genre=action", safe="")
+
+    html = _page(app_factory, conn, monkeypatch, f"/watch/play/100?from={origin}", "aoife").text
+
+    backs = re.findall(r'<a class="[^"]*back[^"]*" href="([^"]*)"', html)
+    assert backs == ["/?genre=action"]
+
+
 def _downloading_slot(html: str) -> str:
     return re.search(r'<div class="[^"]*" id="watch-downloading"[^>]*>', html)[0]
 

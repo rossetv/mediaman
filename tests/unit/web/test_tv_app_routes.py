@@ -283,6 +283,20 @@ def test_a_card_poster_is_fetched_at_the_width_of_the_card_not_plexs_original(
     assert posters and set(_plex_widths(tv, monkeypatch, posters)) == {"300"}
 
 
+@pytest.mark.parametrize(
+    ("screen", "width"), [("1280", "200"), ("3840", "300"), ("wide", "300"), ("", "300")]
+)
+def test_a_card_poster_is_fetched_at_the_width_the_tvs_screen_draws_it(
+    tv, home, library, monkeypatch, screen, width
+):
+    # A 720p TV draws the app's 1920 px stage at two thirds; a larger screen never asks for more.
+    rows = tv.client.get(
+        "/api/tv/device/app/home", headers={"X-TV-Token": tv.token, "X-TV-Width": screen}
+    ).json()["rows"]
+    posters = [card["poster"] for row in rows for card in row["items"] if card["poster"]]
+    assert posters and set(_plex_widths(tv, monkeypatch, posters)) == {width}
+
+
 def test_an_episode_still_is_fetched_wide_enough_for_the_widest_card_it_is_drawn_in(
     tv, home, app, monkeypatch
 ):
@@ -581,6 +595,77 @@ def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load_and_plex_backdrops_as
     assert "/tmdb-w342/b.jpg?" in shown["poster_url"]
     assert shown["profile_url"] is None
     assert shown["href"] == "/watch/movie/101"
+
+
+@pytest.mark.parametrize(
+    ("screen", "kinds"),
+    [
+        ("1280", ("tmdb-w342", "tmdb-w780", "tmdb-w1280")),
+        ("1920", ("tmdb-w500", "tmdb-w780", "tmdb-w1280")),
+    ],
+)
+def test_tmdb_pictures_are_asked_for_at_the_width_the_tvs_screen_draws_them(
+    tv, home, app, screen, kinds
+):
+    request = _Request(app)
+    request.headers = {"x-tv-width": screen}
+    shown = tv_app._pictures(
+        request,
+        _held(tv),
+        {
+            "poster_url": "/api/watch/img/tmdb/w500/a.jpg",
+            "still_url": "https://image.tmdb.org/t/p/w780/b.jpg",
+            "backdrop_url": "https://image.tmdb.org/t/p/original/c.jpg",
+        },
+        scale=tv_app._scale(request),
+    )
+    got = tuple(shown[k].split("/")[-2] for k in ("poster_url", "still_url", "backdrop_url"))
+    assert got == kinds
+
+
+@pytest.mark.parametrize(
+    ("screen", "width"), [("1280", "1280"), ("1920", "1920"), ("3840", "1920"), ("wide", "1920")]
+)
+def test_a_backdrop_is_asked_for_at_the_width_the_tvs_screen_needs(
+    tv, home, library, screen, width
+):
+    headers = {"X-TV-Token": tv.token, "X-TV-Width": screen}
+    get = lambda path: tv.client.get(f"/api/tv/device/{path}", headers=headers).json()  # noqa: E731
+    cards = [c for row in get("app/home")["rows"] for c in row["items"] if c["backdrop"]]
+    assert cards
+    assert {parse_qs(urlsplit(c["backdrop"]).query)["w"][0] for c in cards} == {width}
+    title = get("app/title/movie-101")
+    assert parse_qs(urlsplit(title["backdrop_url"]).query)["w"] == [width]
+
+
+def test_plex_art_the_page_names_is_asked_for_at_the_screens_width(tv, home, app):
+    request = _Request(app)
+    request.headers = {"x-tv-width": "1280"}
+    shown = tv_app._pictures(
+        request,
+        _held(tv),
+        {"art_url": "/api/poster/101?kind=art&w=1920"},
+        scale=tv_app._scale(request),
+    )
+    assert parse_qs(urlsplit(shown["art_url"]).query)["w"] == ["1280"]
+
+
+@pytest.mark.parametrize(
+    ("said", "scale"),
+    [("²", 1.0), ("9" * 50, 1.0), ("", 1.0), ("-1", 1.0), ("1280", 1280 / 1920)],
+)
+def test_the_screen_width_a_tv_says_is_read_only_as_up_to_five_ascii_digits(app, said, scale):
+    request = _Request(app)
+    request.headers = {"x-tv-width": said}
+    assert tv_app._scale(request) == pytest.approx(scale)
+
+
+@pytest.mark.parametrize(
+    ("asked", "width"), [("²", "300"), ("9" * 50, "300"), ("-1", "300"), ("600", "600")]
+)
+def test_a_picture_width_the_page_names_is_read_only_as_ascii_digits(tv, home, app, asked, width):
+    shown = tv_app._picture(_Request(app), _held(tv), f"/api/poster/101?w={asked}", named=False)
+    assert parse_qs(urlsplit(shown).query)["w"] == [width]
 
 
 def _plex_has_art(monkeypatch, tmp_path):

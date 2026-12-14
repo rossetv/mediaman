@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import time
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from mediaman.services.eviction.disks import LibraryDisk
 from mediaman.web.repository.history import EvictedFacts, recorded_facts
 from mediaman.web.routes._history_view import describe, eviction_facts
 from mediaman.web.routes.history import router as history_router
-from tests.helpers.factories import insert_audit_log, insert_media_item
+from tests.helpers.factories import insert_audit_log, insert_media_item, insert_settings
 
 GB = 1 << 30
 
@@ -401,6 +404,18 @@ def test_an_admin_having_a_disk_checked_again_is_an_eviction_event_of_that_disk(
     assert not {"Title", "Details"} & set(fields)
 
 
+def test_a_disk_mediaman_can_read_again_says_eviction_goes_on_there(client, conn):
+    insert_audit_log(
+        conn, media_item_id="_disk:/media/tv", action="eviction_resumed", detail="trusted"
+    )
+
+    [item] = _items(client, "action=evictions")
+
+    assert item["who"]["name"] != "admin"
+    assert "read again" in item["summary"]
+    assert "read again" in _fields(item)["Event"]
+
+
 def _view(conn, action, media_item_id, detail, *, raw=None, gb=11):
     audit_id = insert_audit_log(
         conn,
@@ -592,3 +607,48 @@ def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
 
     assert stopped["summary"] == "Free space did not rise after Dockside · Season 2 was evicted"
     assert _fields(stopped)["Why"] == stopped["summary"]
+
+
+@pytest.fixture
+def utc_process(monkeypatch):
+    """A process whose own zone is UTC, as in a slim container with no system zone data."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_the_day_a_title_was_evicted_is_told_in_the_scan_time_zone(client, conn, utc_process):
+    insert_settings(conn, scan_timezone="America/New_York")
+    # 02:00 UTC on 10 December is still 9 December in New York.
+    audit_id = insert_audit_log(
+        conn,
+        media_item_id="m-1",
+        action="evicted",
+        detail="keep_free:/media/movies",
+        created_at="2026-12-10T02:00:00+00:00",
+    )
+    _removed(conn, audit_id, title="Copper Lane", tmdb_id=99)
+    insert_audit_log(
+        conn,
+        media_item_id="tmdb:99",
+        action="re_downloaded",
+        detail="Re-downloaded 'Copper Lane' by ana",
+        actor="ana",
+        created_at="2026-12-12T13:02:09+00:00",
+    )
+
+    [again] = _items(client, "action=downloads")
+
+    assert again["summary"] == "It was evicted on 9 December"
+
+
+def test_a_day_is_told_in_the_zone_it_is_given(utc_process):
+    facts = eviction_facts(
+        EvictedFacts(last_watched="2026-06-02T02:00:00+00:00"),
+        "",
+        zone=ZoneInfo("America/New_York"),
+    )
+
+    assert facts.last_watched == "1 Jun 2026"
