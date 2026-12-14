@@ -13,6 +13,7 @@ Video is a context option (``new_context(..., video=dir)``). Frames are named
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image, ImageChops
 
 from tests.e2e.watch import library as lib
 
@@ -79,6 +81,12 @@ _RELEASE = """() => {
 _AT_REST = """() => document.getAnimations().every(a => a.playState !== 'running'
   || !Number.isFinite(a.effect.getComputedTiming().endTime))"""
 _TWO_FRAMES = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+# Hides all of the page but the element *k* names, its ancestors and what it holds.
+_ONLY = """k => {
+  for (let n = document.querySelector(k); n && n !== document.body; n = n.parentElement) {
+    for (const s of n.parentElement.children) if (s !== n) s.style.visibility = 'hidden';
+  }
+}"""
 
 
 def frames_dir(fallback: Path) -> Path:
@@ -127,6 +135,17 @@ def settle(page: Any, timeout_ms: int = 10000) -> None:
     frame of an action shows the page at rest."""
     page.wait_for_load_state("networkidle")
     page.wait_for_function(_AT_REST, timeout=timeout_ms)
+
+
+def shows_through(page: Any, keep: str, box: dict[str, float]) -> float:
+    """The share of the pixels in *box* that change when all of the page but *keep* is hidden:
+    about 0 where what *keep* draws there covers the page. The rest of the page stays hidden."""
+    shots = [Image.open(io.BytesIO(page.screenshot(clip=box))).convert("L")]
+    page.evaluate(_ONLY, keep)
+    page.evaluate(_TWO_FRAMES)
+    shots.append(Image.open(io.BytesIO(page.screenshot(clip=box))).convert("L"))
+    changed = ImageChops.difference(*shots).point(lambda v: 255 if v > 2 else 0)
+    return changed.histogram()[255] / (changed.width * changed.height)
 
 
 @dataclass

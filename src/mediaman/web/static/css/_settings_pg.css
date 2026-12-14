@@ -355,6 +355,15 @@
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 .reauth-sheet .reauth-msg.is-shown { opacity: 1; }
+/* A password asked for on a phone, upright or on its side, is asked on a solid sheet: where blur is
+   weak or missing, the page would read through the words and the field. */
+@media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
+  .modal-sheet.reauth-sheet {
+    background: var(--g-opaque);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
 /* On a phone the buttons stack full width like the confirm dialog's, Cancel
    above the main one, and the message gets its own line above them. The line is
    always there: no jump. */
