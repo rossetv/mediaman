@@ -17,6 +17,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
+from tests.helpers.templates import with_app_globals
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +65,7 @@ class _Selects(HTMLParser):
 def _general(client) -> dict[str, list[tuple[str, str, bool]]]:
     """The choices of the general section, drawn from what the page is given."""
     context = client.get("/settings?pane=1").json()
-    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     parser = _Selects()
     parser.feed(env.get_template("settings/_sec_general.html").render(**context))
     return parser.selects
@@ -299,7 +300,7 @@ def test_an_address_with_a_password_in_it_is_refused_for_that(client) -> None:
 
 def test_the_page_has_no_plex_or_nzbget_public_url_but_keeps_the_arr_ones(client) -> None:
     context = client.get("/settings?pane=1").json()
-    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_integrations.html").render(**context)
     for gone in ("plex_public_url", "nzbget_public_url"):
         assert f'id="{gone}"' not in html
@@ -320,13 +321,13 @@ def test_a_save_without_the_removed_fields_keeps_what_is_stored(client, conn) ->
 
 
 def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
-    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_newsletter.html").render()
     assert html.index('id="btn-cancel-newsletter"') < html.index('id="btn-confirm-newsletter"')
 
 
 def _cleanup(**settings: object) -> str:
-    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     return env.get_template("settings/_sec_cleanup.html").render(settings=settings)
 
 
@@ -398,7 +399,7 @@ def test_the_check_is_on_by_default_once_an_arr_is_set_up() -> None:
 
 
 def test_the_downloads_folder_is_set_under_libraries_and_paths_and_not_under_cleanup() -> None:
-    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     libraries = env.get_template("settings/_sec_libraries.html").render(
         settings={"import_fix_folder": "/downloads/done"}
     )

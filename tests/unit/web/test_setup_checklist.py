@@ -10,6 +10,7 @@ import jinja2
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from tests.helpers.node_batch import run_node
+from tests.helpers.templates import with_app_globals
 
 HARNESS = Path(__file__).parent / "js" / "setup_checklist_harness.js"
 
@@ -92,14 +93,18 @@ def test_the_card_stays_hidden_for_a_viewer_and_on_failure() -> None:
 
 
 def test_overview_holds_the_card_hidden_until_it_has_progress() -> None:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    )
     html = env.get_template("settings/_sec_overview.html").render(settings={})
     assert "data-setup-checklist hidden" in html
     assert "Finish setting up" in html
 
 
 def _overview(settings: dict) -> str:
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    )
     return env.get_template("settings/_sec_overview.html").render(settings=settings)
 
 
@@ -108,7 +113,7 @@ def test_extras_list_only_what_is_not_set_up_yet() -> None:
     assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', fresh) == [
         "Add TMDB",
         "Add OMDb",
-        "Add OpenAI",
+        "Add AI",
         "Add Library folders",
         "Add Docker",
     ]
@@ -121,7 +126,7 @@ def test_extras_list_only_what_is_not_set_up_yet() -> None:
     )
     assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', some) == [
         "Add OMDb",
-        "Add OpenAI",
+        "Add AI",
         "Turn on Cleanup",
         "Add Docker",
     ]

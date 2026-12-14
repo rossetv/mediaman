@@ -30,7 +30,7 @@
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/newsletter', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
-    'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/openai',
+    'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb'];
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
@@ -77,8 +77,11 @@
   /* ── Paths and addresses ── */
 
   function group(p) { return p.split('/')[0]; }
+  // Each AI provider had a card of its own; both are the AI card now.
+  var MOVED = { 'settings/integrations/openai': 'settings/integrations/ai', 'settings/integrations/anthropic': 'settings/integrations/ai' };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
+    p = MOVED[p] || p;
     return PATHS.indexOf(p) === -1 ? 'profile' : p;
   }
   function allowed(p) { return admin || group(p) !== 'settings'; }

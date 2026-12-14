@@ -14,8 +14,9 @@ from fastapi.templating import Jinja2Templates
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
+from tests.helpers.templates import with_app_globals
 
-_TEMPLATES = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+_TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 
 
 class _Page(HTMLParser):
@@ -122,47 +123,38 @@ def test_integrations_list_row_carries_no_fixed_count(settings_html):
     assert [c for c in rail["integrations"] if "stx-badge" in c] == []
 
 
-def test_a_stored_model_outside_the_list_is_shown_not_swapped_for_the_first(
+def _models_shown(app_factory, authed_client, conn) -> dict[str, str]:
+    """The model the AI card holds for each setting, as the page is served."""
+    app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    html = authed_client(app, conn).get("/settings?pane=1").text
+    return dict(re.findall(r'<input type="hidden" id="(\w+_model)"[^>]*value="([^"]*)"', html))
+
+
+def test_a_stored_model_no_longer_offered_shows_the_one_the_ai_is_called_with(
     app_factory, authed_client, conn
 ):
     from tests.helpers.factories import insert_settings
 
-    insert_settings(conn, openai_model="gpt-5-retired")
-    app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})
-    html = authed_client(app, conn).get("/settings?pane=1").text
-
-    select = re.search(r'<select[^>]*id="openai_model".*?</select>', html, re.S).group(0)
-    assert re.search(
-        r'<option value="gpt-5-retired" selected>gpt-5-retired \(no longer offered\)<', select
-    )
+    insert_settings(conn, openai_model="gpt-5-retired", anthropic_model="claude-2-retired")
+    shown = _models_shown(app_factory, authed_client, conn)
+    assert (shown["openai_model"], shown["anthropic_model"]) == ("gpt-6.2-sol", "claude-sonnet-5-5")
 
 
-@pytest.mark.parametrize(("stored", "shown"), [(None, "gpt-6.1-terra"), ("", "")])
+@pytest.mark.parametrize(("stored", "shown"), [(None, "gpt-6.1-terra"), ("", "gpt-6.3-astra")])
 def test_the_search_model_shows_the_fast_one_until_saved_as_the_main_ones(
     app_factory, authed_client, conn, stored, shown
 ):
     from tests.helpers.factories import insert_settings
 
+    insert_settings(conn, openai_model="gpt-6.3-astra")
     if stored is not None:
         insert_settings(conn, openai_search_model=stored)
-    app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})
-    html = authed_client(app, conn).get("/settings?pane=1").text
-
-    select = re.search(r'<select[^>]*id="openai_search_model".*?</select>', html, re.S).group(0)
-    assert re.findall(r'<option value="([^"]*)" selected>', select) == [shown]
+    assert _models_shown(app_factory, authed_client, conn)["openai_search_model"] == shown
 
 
 @pytest.mark.parametrize("key", ["openai_model", "openai_search_model"])
-def test_the_model_lists_offer_astra_6_3_and_show_a_saved_6_2_as_it(
-    app_factory, authed_client, conn, key
-):
+def test_a_saved_6_2_astra_shows_as_the_6_3_that_replaced_it(app_factory, authed_client, conn, key):
     from tests.helpers.factories import insert_settings
 
     insert_settings(conn, **{key: "gpt-6.2-astra"})
-    app = app_factory(settings_router, conn=conn, state_extras={"templates": _TEMPLATES})
-    html = authed_client(app, conn).get("/settings?pane=1").text
-
-    select = re.search(rf'<select[^>]*id="{key}".*?</select>', html, re.S).group(0)
-    assert "GPT-6.3 Astra" in select
-    assert "gpt-6.2-astra" not in select
-    assert re.findall(r'<option value="([^"]*)" selected>', select) == ["gpt-6.3-astra"]
+    assert _models_shown(app_factory, authed_client, conn)[key] == "gpt-6.3-astra"

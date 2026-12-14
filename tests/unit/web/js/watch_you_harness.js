@@ -417,11 +417,11 @@ const scenarios = {
 
   async shownAndScroller() {
     const p = open('/');
-    p.you.go('settings/integrations/openai');
+    p.you.go('settings/integrations/ai');
     await p.settle();
     return {
       shown: [p.you.shown('settings'), p.you.shown('profile')],
-      scroller: p.you.scroller('settings/integrations/openai').getAttribute('data-view'),
+      scroller: p.you.scroller('settings/integrations/ai').getAttribute('data-view'),
       told: p.told,
       wide: p.$('you').classList.contains('is-wider'),
       up: [p.upHidden(), p.$('up-label').textContent],
@@ -432,7 +432,7 @@ const scenarios = {
   async sectionTitle() {
     const bar = (p) => [p.title(), p.upHidden(), p.$('up-label').textContent];
     const p = open('/');
-    p.you.go('settings/integrations/openai');
+    p.you.go('settings/integrations/ai');
     await p.settle();
     const narrow = bar(p);
     p.resize(true);

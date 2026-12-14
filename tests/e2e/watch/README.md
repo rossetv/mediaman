@@ -28,6 +28,7 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `trial`, `off` | Eviction off; `trial` is the old Trial run value saved by an earlier version, which reads as off |
 | `no_arr` | No Radarr or Sonarr set up; eviction off |
 | `upgrade` | The notice about the scheduled deletions called off |
+| `ai_anthropic` | Made-up keys for OpenAI and Claude, Claude in use with Opus for picks, and this month's calls of both |
 | `setup_partial` | Setup left half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 6 done" |
 | `fresh` | A new install: no account, no settings; open `/setup` and type the code `K7QM-3XB9` |
 | `fresh_closed`, `fresh_spent` | The same, once its 30 minutes have run out; once ten wrong codes were typed |

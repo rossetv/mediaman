@@ -22,8 +22,9 @@ from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
+from tests.helpers.templates import with_app_globals
 
-_TEMPLATES = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+_TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 _TEMPLATES.env.globals["static_v"] = "v123"
 _SRC = Path(__file__).parents[3] / "src" / "mediaman"
 _ORIGIN = {"origin": "http://testserver"}
@@ -134,7 +135,7 @@ _SETTINGS_IDS = [
     "intg-radarr",
     "intg-nzbget",
     "intg-email",
-    "intg-openai",
+    "intg-ai",
     "intg-tmdb",
     "intg-omdb",
     "plex_url",

@@ -1,0 +1,105 @@
+// Runs settings/ai.js over the AI card as the server renders it (given on stdin as
+// [tag, attrs, ...children] arrays) against the fake DOM, and prints one scenario's outcome
+// as JSON. Usage: node settings_ai_harness.js <scenario> < card.json
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, build, click, fire } = require('./fake_dom');
+
+const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/ai.js');
+
+function load(spec) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, spec));
+  const saveBtn = doc.body.appendChild(build(doc, ['button', { id: 'btn-save' }, 'Save']));
+  // As the page gives it: an input's value is what was saved until it is typed over.
+  doc.body.querySelectorAll('[hidden]').forEach((el) => { el.hidden = true; });
+  doc.body.querySelectorAll('input').forEach((el) => {
+    el.value = el.getAttribute('value') || '';
+    el.defaultValue = el.value;
+  });
+  const saved = {};
+  doc.body.querySelectorAll('input[id]').forEach((el) => { saved[el.id] = el.value; });
+  const savebar = {
+    dirty: 0,
+    saves: [],
+    savedValue: (id) => saved[id],
+    isEdited: (el) => el.value !== saved[el.id],
+    markDirty() { this.dirty += 1; },
+    // As the bar's Save does, it stays off while the server is asked.
+    save(fromKeyboard) { this.saves.push(fromKeyboard); saveBtn.disabled = true; },
+  };
+  const ctx = {
+    document: doc, console, JSON,
+    setTimeout: () => 0, clearTimeout: () => {},
+    matchMedia: () => ({ matches: true }),
+    MutationObserver: class { observe() {} disconnect() {} },
+    MM: { settings: { savebar } },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx);
+  ctx.MM.settings.ai.init();
+  const $ = (id) => doc.getElementById(id);
+  const type = (id, value) => { $(id).value = value; fire(doc, $(id), 'input'); };
+  const key = (p) => {
+    const box = doc.querySelector('[data-key-of="' + p + '"]');
+    const btn = box.querySelector('[data-ai-key-btn]');
+    return {
+      shown: !box.hidden,
+      button: btn.textContent,
+      off: btn.getAttribute('aria-disabled') === 'true',
+      note: box.querySelector('.ai2-note').textContent,
+    };
+  };
+  const rows = () => {
+    const out = {};
+    doc.querySelectorAll('.ai2-row[data-job]').forEach((r) => {
+      out[r.getAttribute('data-job')] = [r.querySelector('[data-v]').textContent, r.querySelector('[data-m]').textContent];
+    });
+    return out;
+  };
+  const provider = (p) => doc.querySelector('.ai2-prov[data-prov="' + p + '"]');
+  return { doc, $, type, key, rows, provider, savebar, ai: ctx.MM.settings.ai, chip: () => ($('ai-using').hidden ? '' : $('ai-using').textContent) };
+}
+
+const scenarios = {
+  // OpenAI answers with its saved key; Claude is chosen with none, then given one, then not.
+  switching(spec) {
+    const p = load(spec);
+    const first = { provider: p.$('ai_provider').value, openai: p.key('openai'), chip: p.chip(), rows: p.rows() };
+    click(p.doc, p.provider('anthropic'));
+    const chosen = { provider: p.$('ai_provider').value, anthropic: p.key('anthropic'), openai: p.key('openai'), dirty: p.savebar.dirty, rows: p.rows() };
+    p.type('anthropic_api_key', 'sk-ant-typed');
+    const typed = { provider: p.$('ai_provider').value, anthropic: p.key('anthropic'), dirty: p.savebar.dirty };
+    p.type('anthropic_api_key', '');
+    const emptied = { provider: p.$('ai_provider').value, anthropic: p.key('anthropic') };
+    click(p.doc, p.provider('openai'));
+    return { first, chosen, typed, emptied, back: { provider: p.$('ai_provider').value, openai: p.key('openai') } };
+  },
+  // No key is saved for either.
+  none(spec) {
+    const p = load(spec);
+    return { provider: p.$('ai_provider').value, openai: p.key('openai'), chip: p.chip() };
+  },
+  // The check of the provider in use fails, then passes: the reason is said under its key.
+  checked(spec) {
+    const p = load(spec);
+    p.ai.conn('err', 'OpenAI did not answer in time.');
+    const failed = { note: p.key('openai').note, state: p.provider('openai').getAttribute('aria-label') };
+    p.ai.conn('ok', 'Connected');
+    return { failed, passed: p.key('openai').note };
+  },
+  // The saved key is pressed to be tested, and typing over it makes the button save instead.
+  keyButton(spec) {
+    const p = load(spec);
+    p.type('openai_api_key', 'sk-new');
+    const typed = p.key('openai');
+    click(p.doc, p.doc.querySelector('[data-key-of="openai"] [data-ai-key-btn]'), { detail: 1 });
+    return { typed, saving: p.key('openai'), saves: p.savebar.saves };
+  },
+};
+
+const spec = JSON.parse(fs.readFileSync(0, 'utf8'));
+console.log(JSON.stringify(scenarios[process.argv[2]](spec)));

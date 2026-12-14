@@ -102,7 +102,7 @@
   {% set extras = [
     ('tmdb', none, 'TMDB', 'Search for new films and shows needs it.', '#intg-tmdb', 'Add', s.get('tmdb_read_token')),
     ('omdb', none, 'OMDb', 'IMDb and Rotten Tomatoes ratings on every title.', '#intg-omdb', 'Add', s.get('omdb_api_key')),
-    ('openai', none, 'OpenAI', 'Picks for each person, and asking for a film in your own words.', '#intg-openai', 'Add', s.get('openai_api_key')),
+    ('ai', none, 'AI', 'Picks for each person, and asking for a film in your own words.', '#intg-ai', 'Add', s.get('openai_api_key') or s.get('anthropic_api_key')),
     (none, 'i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', '#setg-libraries', 'Add', has_paths),
     (none, 'i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', ((s.get('eviction_mode') or 'on')|string|lower) != 'off'),
     ('docker', none, 'Docker', 'Each app’s CPU and memory on Activity.', '#intg-docker', 'Add', s.get('docker_proxy_url')),

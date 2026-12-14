@@ -91,15 +91,15 @@ def test_without_the_ai_an_admin_is_told_what_it_needs_and_a_viewer_nothing() ->
     out = _run("similarNoAi")
     for who in ("admin", "noKey", "off", "viewer"):
         assert (out[who]["cards"], out[who]["enter"]) == ([], 0)
-    assert out["admin"]["head"] == "OpenAI refused the key | Check it in the OpenAI card."
+    assert out["admin"]["head"] == "OpenAI refused the key | Check it in the AI card."
     assert out["noKey"]["head"].startswith("AI could answer this")
     for who in ("admin", "noKey"):
-        assert out[who]["link"] == "/settings#intg-openai"
-    # With Claude chosen, the admin is told of Claude's key and sent to its card.
-    assert out["claudeRefused"]["head"] == "Claude refused the key | Check it in the Claude card."
+        assert out[who]["link"] == "/settings#intg-ai"
+    # With Claude chosen, the admin is told of Claude's key and sent to the AI card.
+    assert out["claudeRefused"]["head"] == "Claude refused the key | Check it in the AI card."
     assert "Add a Claude key" in out["claudeNoKey"]["head"]
     for who in ("claudeRefused", "claudeNoKey"):
-        assert out[who]["link"] == "/settings#intg-anthropic"
+        assert out[who]["link"] == "/settings#intg-ai"
     # Switched off on purpose it is no news; a viewer has nothing to set.
     for who in ("off", "viewer"):
         assert (out[who]["shown"], out[who]["head"]) == (False, None)
@@ -113,8 +113,8 @@ def test_no_title_having_the_words_is_said_only_once_the_ai_is_done() -> None:
 
 def test_each_way_an_answer_fails_has_a_way_on() -> None:
     out = _run("similarErrors")
-    assert out["keyAdmin"]["head"] == "OpenAI refused the key | Check it in the OpenAI card."
-    assert "Open the OpenAI card -> /settings#intg-openai" in out["keyAdmin"]["ways"]
+    assert out["keyAdmin"]["head"] == "OpenAI refused the key | Check it in the AI card."
+    assert "Open the AI card -> /settings#intg-ai" in out["keyAdmin"]["ways"]
     assert out["keyViewer"]["head"].startswith("AI isn’t available right now")
     assert not any("settings" in w for w in out["keyViewer"]["ways"])
     assert out["offAdmin"]["head"].startswith("AI could answer this")

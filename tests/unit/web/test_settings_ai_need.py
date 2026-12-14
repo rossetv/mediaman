@@ -17,10 +17,11 @@ from mediaman.services.openai import client as openai_client
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE
 from tests.helpers.factories import insert_settings
+from tests.helpers.templates import with_app_globals
 
 HARNESS = Path(__file__).parent / "js" / "settings_ai_need_harness.js"
 NEEDS = "Needs an OpenAI key."
-REFUSED = "OpenAI refused the key. Check it in the OpenAI card."
+REFUSED = "OpenAI refused the key. Check it in the AI card."
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def client(app_factory, authed_client, conn, templates_stub, monkeypatch):
 def _line(client) -> tuple[bool, str, list[str]]:
     """Whether the line shows, its words and where its links go, as the page is served."""
     context = client.get("/settings?pane=1").json()
-    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_general.html").render(**context)
     tag = re.search(r'<div [^>]*id="setg-ai-need"[^>]*>', html)
     assert tag, "the line's place is always on the page"
@@ -44,7 +45,7 @@ def _line(client) -> tuple[bool, str, list[str]]:
 
 
 def test_the_switch_on_with_no_key_says_it_needs_one_and_links_to_the_card(client) -> None:
-    assert _line(client) == (True, NEEDS, ["#intg-openai"])
+    assert _line(client) == (True, NEEDS, ["#intg-ai"])
 
 
 def test_the_switch_off_or_a_saved_key_needs_no_line(client, conn) -> None:
@@ -59,7 +60,7 @@ def test_a_key_openai_refused_is_named_by_the_switch(client, conn, monkeypatch) 
     insert_settings(conn, openai_api_key="sk-test", suggestions_enabled="false")
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-test"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
-    assert _line(client) == (True, REFUSED, ["#intg-openai"])
+    assert _line(client) == (True, REFUSED, ["#intg-ai"])
 
 
 def _run(scenario: str) -> dict:
@@ -86,7 +87,9 @@ def test_a_saved_key_ends_the_need_and_a_new_key_ends_the_refusal() -> None:
     assert out["keyCleared"] == {"open": True, "text": NEEDS}
 
 
-def test_a_passing_openai_test_takes_the_refused_line_away_and_a_failing_one_keeps_it() -> None:
+def test_a_passing_check_of_the_saved_key_takes_the_refused_line_away_and_a_failing_one_keeps_it() -> (
+    None
+):
     out = _run("tested")
     assert out["passed"]["open"] is False
     assert out["failed"] == {"open": True, "text": REFUSED}
@@ -113,3 +116,8 @@ def test_a_refused_key_is_not_hidden_by_a_passing_test_kept_from_before(
     with patch("mediaman.services.infra.http.client._core._dispatch", return_value=answer) as sent:
         assert client.post("/api/settings/test/openai?auto=1").json()["ok"] is True
     assert sent.call_count == 1
+
+
+def test_the_line_names_claude_when_claude_is_the_provider(client, conn) -> None:
+    insert_settings(conn, ai_provider="anthropic", openai_api_key="sk-test")
+    assert _line(client) == (True, "Needs a Claude key.", ["#intg-ai"])

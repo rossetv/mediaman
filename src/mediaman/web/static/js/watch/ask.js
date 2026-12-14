@@ -771,13 +771,13 @@
   function offWords(code, admin) {
     var name = (state && state.provider) || 'OpenAI';
     var claude = name === 'Claude';
-    var card = ['Open the ' + name + ' card', claude ? '/settings#intg-anthropic' : '/settings#intg-openai'];
+    var card = ['Open the AI card', '/settings#intg-ai'];
     if (!admin) return { title: 'AI isn’t available right now', text: 'Search works as always.' };
     if (code === 'no_key') return { title: 'AI could answer this', text: 'Add ' + (claude ? 'a' : 'an') + ' ' + name + ' key in Settings and it will, right here.', link: card };
-    if (code === 'refused') return { title: name + ' refused the key', text: 'Check it in the ' + name + ' card.', link: card };
+    if (code === 'refused') return { title: name + ' refused the key', text: 'Check it in the AI card.', link: card };
     // The search itself offers to set TMDB up, under its results.
     if (code === 'no_tmdb') return { title: 'AI needs TMDB', text: 'It checks every title it names against TMDB.' };
-    if (code === 'off') return { title: 'AI in search is switched off', text: 'A daily limit is set to 0 in the ' + name + ' card.', link: card };
+    if (code === 'off') return { title: 'AI in search is switched off', text: 'A daily limit is set to 0 in the AI card.', link: card };
     return { title: 'AI isn’t available right now', text: 'Search works as always.' };
   }
 
