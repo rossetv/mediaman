@@ -28,6 +28,7 @@ const GENRES = [
 const DECADES = ['2020s', '2010s', '1990s'];
 
 Node.prototype.scrollIntoView = function () {};
+Node.prototype.getAnimations = function () { return []; };
 Node.prototype.click = function () { click(this.ownerDocument, this); };
 
 /* A page with the Watch search shell; every request waits until the scenario answers it. The categories are there at once, unless the scenario answers them too (null). */
@@ -100,6 +101,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     MM: {
       api: {
         get: (url) => (url === '/api/watch/explore' && ctx.categories ? Promise.resolve(ctx.categories)
+          : url === '/api/users/me/notifications' ? Promise.resolve(ctx.notifications || { email: 'a@example.com', ready: true, mail_ready: true })
           : url === '/api/search/assist' && !assistWaits ? Promise.resolve({ ...assist })
           : new Promise((resolve, reject) => { calls.push({ url, resolve, reject }); })),
         post: (url, body, opts) => new Promise((resolve, reject) => { calls.push({ method: 'POST', url, body, opts, resolve, reject }); }),
@@ -843,6 +845,26 @@ const scenarios = {
     return p.calls.length;
   },
 
+  // Download again by someone with no email: the toast promises none and links to the settings.
+  // *mailReady* false: the server sends no mail at all.
+  async evictedNoEmail(mailReady = true) {
+    const p = load({ ...VIEWER, tmdb_configured: true });
+    p.ctx.notifications = { email: null, ready: true, mail_ready: mailReady };
+    const toasts = [];
+    p.ctx.UIFeedback = { toast: (m, o) => toasts.push([m, o && o.action && o.action.label]), error: () => {} };
+    const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
+    const found = { ref: 'tmdb-movie-5', kind: 'movie', title: 'Tallow Hill', year: 2019, href: null, poster_url: '/api/poster/5',
+      evicted: { seasons: null, step: 'evicted', pct: null, request } };
+    await p.search('tallow');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [found] });
+    p.doc.querySelector('[data-watch-again]').click();
+    await settle();
+    return { toasts };
+  },
+
+  async evictedNoMailServer() { return scenarios.evictedNoEmail(false); },
+
   // An evicted title found outside the library: drained and marked, and Download again takes it
   // the whole way back on its own button.
   async evicted() {
@@ -1543,6 +1565,49 @@ const scenarios = {
     } finally {
       delete Node.prototype.animate;
     }
+  },
+
+  // Results going out: what still moves inside them is held where it shows, a transition that never
+  // ends is left alone, and a browser that cannot list them still takes the results away.
+  async leavingHoldsWhatMoves() {
+    const out = {};
+    for (const listed of [true, false]) {
+      const p = await ready(ADMIN);
+      await p.search('orchard');
+      await p.answer('/api/watch/search?', { items: [LIB] });
+      await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
+      const finish = withMotion(p);
+      const held = [];
+      const step = (end, name) => ({
+        effect: { getComputedTiming: () => ({ endTime: end }) },
+        commitStyles() { held.push(['kept', name]); },
+        cancel() { held.push(['stopped', name]); },
+      });
+      if (listed) {
+        Node.prototype.getAnimations = function (o) {
+          return o && o.subtree ? [step(220, 'rise'), step(Infinity, 'shimmer')] : [];
+        };
+      }
+      else delete Node.prototype.getAnimations;
+      try {
+        p.type('quizzical');
+        p.wait(200);
+        await settle();
+        await p.answer('/api/watch/search?', { items: [] });
+        await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+        const leaving = p.doc.querySelector('.is-leaving');
+        finish();
+        out[listed ? 'listed' : 'unlisted'] = {
+          held,
+          left: !!leaving,
+          gone: !p.doc.querySelector('.is-leaving'),
+        };
+      } finally {
+        Node.prototype.getAnimations = function () { return []; };
+        delete Node.prototype.animate;
+      }
+    }
+    return out;
   },
 
   // Cards that glide to new places: neighbours that swap would pass through each other, so they leave

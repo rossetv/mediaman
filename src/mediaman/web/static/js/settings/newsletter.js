@@ -1,11 +1,13 @@
 /**
- * settings/newsletter.js — Newsletter settings module.
+ * settings/newsletter.js — the Weekly email card in Settings > Users: who gets it, guests, Send now.
  *
  * Responsibilities:
  *   - Subscriber list rendering, adds and confirmed removals applied to the
  *     rows in place (GET/POST/DELETE /api/subscribers)
  *   - Add subscriber form (#btn-add-subscriber, #new-subscriber-email)
- *   - Newsletter send panel (#newsletter-send-panel)
+ *   - Summary of who gets the next one, from the same read of /api/subscribers
+   - Send panel (#newsletter-send-panel): users who get it, users who turned it off (shown, not
+     pickable), then guests
  *     - Open/close toggle (#btn-send-newsletter, #btn-cancel-newsletter)
  *     - Recipient checkbox list with Select all / Select none, kept in step with
  *       the subscribers while the panel is open; a list that cannot be read again
@@ -39,15 +41,29 @@
 
       function showEmpty() {
         if (subList && !subList.querySelector('.sub-row')) {
-          subList.replaceChildren(rows.note('No subscribers yet.'));
+          subList.replaceChildren(rows.note('No guests yet. Users with an email already get it.'));
         }
+      }
+
+      var summary = document.getElementById('newsletter-summary');
+      function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+      // Who gets the next weekly email: users with an address who haven't turned it off, and guests.
+      function paintSummary(data) {
+        if (!summary) return;
+        var who = data.recipients || [];
+        var users = who.filter(function (r) { return r.username; }).length;
+        var guests = who.length - users;
+        summary.textContent = !who.length
+          ? 'Nobody gets the weekly email yet.'
+          : (who.length === 1 ? '1 person gets' : who.length + ' people get') + ' the weekly email: ' +
+            (users ? users : 'none') + ' with an account, ' + (guests ? plural(guests, 'guest', 'guests') : 'no guests') + '.';
       }
 
       function loadSubscribers() {
         return MM.api.get('/api/subscribers')
-          .then(function (data) { renderSubscribers(data.subscribers || []); })
+          .then(function (data) { paintSummary(data); renderSubscribers(data.subscribers || []); })
           .catch(function () {
-            if (subList) subList.replaceChildren(rows.note('Couldn’t load subscribers.', 'err', loadSubscribers));
+            if (subList) subList.replaceChildren(rows.note('Couldn’t load guests.', 'err', loadSubscribers));
           });
       }
 
@@ -61,6 +77,7 @@
       // A new subscriber joins the list as it stands, so nothing else moves.
       function appendNewSubscribers() {
         return MM.api.get('/api/subscribers').then(function (data) {
+          paintSummary(data);
           if (!subList) return;
           // Each new row goes right after the row the server lists before it.
           var prev = null;
@@ -128,7 +145,7 @@
                 done: showEmpty,
               });
               window.UIFeedback.success('Removed ' + s.email);
-              refreshRecipients();
+              refreshPeople();
             })
             .catch(function (err) {
               var keepFocus = MM.dom.focusStillIn(btn);
@@ -136,7 +153,7 @@
               btn.textContent = 'Remove';
               btn.setAttribute('aria-label', 'Remove: ' + s.email);
               if (keepFocus) btn.focus({ preventScroll: true });
-              window.UIFeedback.error(MM.api.messageOf(err, "Couldn’t remove subscriber."));
+              window.UIFeedback.error(MM.api.messageOf(err, "Couldn’t remove the guest."));
             });
         });
       }
@@ -188,7 +205,9 @@
             });
           })
           .catch(function (err) {
-            addSubError(MM.api.messageOf(err, "Couldn’t add subscriber."));
+            addSubError(err && err.error === 'is_user'
+              ? 'That address belongs to a user in the list above. They already get the weekly email unless they turned it off.'
+              : MM.api.messageOf(err, "Couldn’t add the guest."));
           })
           .then(function () {
             addingSubscriber = false;
@@ -221,9 +240,9 @@
         newsletterStatus.className = 'inline-form-msg';
       }
 
+      // Send now keeps its name open, as Add user does: Cancel inside is the panel's one dismiss.
       function paintToggle(open) {
         if (!btnSendNL) return;
-        btnSendNL.textContent = open ? 'Close' : 'Select recipients';
         btnSendNL.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
       if (btnSendNL && newsletterPanel) {
@@ -340,7 +359,8 @@
             if (!newsletterPanel || !rows.isOpen(newsletterPanel)) return;
             var there = first && rows.inView(newsletterPanel) &&
               (document.activeElement === btnSendNL || MM.dom.focusStillIn(newsletterPanel));
-            paintRecipients(list, (data.subscribers || []).filter(function (s) { return s.active; }));
+            paintSummary(data);
+            paintRecipients(list, data);
             if (there) rows.bringIntoView(newsletterPanel);
           })
           .catch(function () {
@@ -362,6 +382,11 @@
       function refreshRecipients() {
         if (newsletterPanel && rows.isOpen(newsletterPanel)) loadRecipients(false);
       }
+      // Anything that changes who gets the email keeps the summary and an open panel in step.
+      function refreshPeople() {
+        if (newsletterPanel && rows.isOpen(newsletterPanel)) { loadRecipients(false); return; }
+        MM.api.get('/api/subscribers').then(paintSummary, function () {});
+      }
 
       function buildToggles(list) {
         var toggleRow = document.createElement('div');
@@ -372,7 +397,8 @@
           b.className = 'btn btn--ghost btn--sm';
           b.textContent = pair[0];
           b.addEventListener('click', function () {
-            list.querySelectorAll('input[type="checkbox"]').forEach(function (cb) { cb.checked = pair[1]; });
+            // A user who turned it off cannot be picked.
+            list.querySelectorAll('input[type="checkbox"]').forEach(function (cb) { if (!cb.disabled) cb.checked = pair[1]; });
             clearUnlessSending();
           });
           toggleRow.appendChild(b);
@@ -380,29 +406,60 @@
         return toggleRow;
       }
 
-      function buildRecipient(s, checked) {
+      // key: the row's id; name: the username under a user's address, empty for a guest.
+      function buildRecipient(r, checked) {
         var item = document.createElement('div');
         item.className = 'recipient-item';
+        item.dataset.key = r.key;
         var cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.id = 'recipient-' + s.id;
-        cb.value = s.email;
-        cb.checked = checked;
+        cb.id = 'recipient-' + r.key.replace(/[^\w-]/g, '_');
+        cb.value = r.email;
+        cb.checked = r.off ? false : checked;
+        cb.disabled = !!r.off;
         var lbl = document.createElement('label');
-        lbl.htmlFor = 'recipient-' + s.id;
-        lbl.textContent = s.email;
+        lbl.htmlFor = cb.id;
+        lbl.textContent = r.email;
+        if (r.username) {
+          var who = document.createElement('small');
+          who.className = 'recipient-who';
+          who.textContent = r.username;
+          lbl.appendChild(who);
+        }
         item.appendChild(cb);
         item.appendChild(lbl);
+        if (r.off) {
+          var tag = document.createElement('span');
+          tag.className = 'recipient-off';
+          tag.textContent = 'Turned off';
+          item.appendChild(tag);
+        }
         return item;
       }
 
-      // Those already listed keep their place, their tick and the focus.
-      function paintRecipients(list, subs) {
+      function heading(text) {
+        var h = document.createElement('div');
+        h.className = 'recipient-group';
+        h.textContent = text;
+        return h;
+      }
+
+      // Users first, then guests. Those already listed keep their place, their tick and the focus.
+      function paintRecipients(list, data) {
         recipientsPainted = true;
         noteRecipients('');
-        if (!subs.length) {
+        var users = [];
+        var guests = [];
+        (data.recipients || []).forEach(function (r) {
+          (r.username ? users : guests).push({ key: (r.username ? 'u-' : 'g-') + r.email.toLowerCase(), email: r.email, username: r.username });
+        });
+        (data.turned_off || []).forEach(function (r) {
+          users.push({ key: 'u-' + r.email.toLowerCase(), email: r.email, username: r.username, off: true });
+        });
+        users.sort(function (x, y) { return x.username < y.username ? -1 : x.username > y.username ? 1 : 0; });
+        if (!users.length && !guests.length) {
           var hadFocus = list.contains(document.activeElement);
-          list.replaceChildren(rows.note('No active subscribers.'));
+          list.replaceChildren(rows.note('Nobody gets the weekly email yet.'));
           if (hadFocus) btnSendNL.focus({ preventScroll: true });
           return;
         }
@@ -411,27 +468,40 @@
         var leftOut = false;
         Array.prototype.forEach.call(list.querySelectorAll('.recipient-item'), function (item) {
           var cb = item.querySelector('input');
-          listed[cb.id] = item;
-          if (!cb.checked) leftOut = true;
+          listed[item.dataset.key] = item;
+          if (!cb.checked && !cb.disabled) leftOut = true;
         });
         // Once someone is left out, nobody new is put in unasked.
         var before = list.querySelector('.recipient-toggles');
-        subs.forEach(function (s) {
-          var id = 'recipient-' + s.id;
-          var item = listed[id];
-          delete listed[id];
-          if (!item) {
-            item = buildRecipient(s, !leftOut);
-            list.insertBefore(item, before.nextSibling);
-          }
-          before = item;
-        });
-        Object.keys(listed).forEach(function (id) {
-          var item = listed[id];
+        function place(group, label) {
+          Array.prototype.forEach.call(list.querySelectorAll('.recipient-group[data-for="' + label + '"]'), function (h) { h.remove(); });
+          if (!group.length) return;
+          var head = heading(label);
+          head.dataset.for = label;
+          list.insertBefore(head, before.nextSibling);
+          before = head;
+          group.forEach(function (r) {
+            var item = listed[r.key];
+            delete listed[r.key];
+            if (item) {
+              var cb = item.querySelector('input');
+              if (!!r.off !== cb.disabled) { var fresh = buildRecipient(r, !leftOut); item.replaceWith(fresh); item = fresh; }
+              else if (item.previousElementSibling !== before) list.insertBefore(item, before.nextSibling);
+            } else {
+              item = buildRecipient(r, !leftOut);
+              list.insertBefore(item, before.nextSibling);
+            }
+            before = item;
+          });
+        }
+        place(users, 'Users');
+        place(guests, 'Guests');
+        Object.keys(listed).forEach(function (key) {
+          var item = listed[key];
           var hadFocus = item.contains(document.activeElement);
           var beside = item.nextElementSibling || item.previousElementSibling;
           item.remove();
-          if (hadFocus) beside.querySelector('input, button').focus({ preventScroll: true });
+          if (hadFocus && beside) (beside.querySelector('input, button') || btnSendNL).focus({ preventScroll: true });
         });
         clearUnlessSending();
       }

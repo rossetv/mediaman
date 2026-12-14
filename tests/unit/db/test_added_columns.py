@@ -555,3 +555,39 @@ def test_an_old_database_dates_a_mark_only_row_by_when_it_was_seen_and_leaves_pl
     again = init_db(path)
     assert held(again) == expected
     again.close()
+
+
+_OLD_ADMIN_USERS = """
+CREATE TABLE admin_users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    email TEXT
+);
+INSERT INTO admin_users (username, password_hash, created_at, email)
+VALUES ('amy', 'h', '2020', 'amy@example.com');
+"""
+
+
+def test_old_users_and_sessions_gain_the_email_choices_unset_and_on(tmp_path):
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.executescript(_OLD_ADMIN_USERS + _OLD_ADMIN_SESSIONS)
+    old.execute(
+        "INSERT INTO admin_sessions (token, username, created_at, expires_at)"
+        " VALUES ('t', 'amy', '2020', '2099')"
+    )
+    old.commit()
+    old.close()
+
+    conn = init_db(path)
+
+    user = conn.execute(
+        "SELECT email, notify_weekly, notify_ready, notify_updates FROM admin_users"
+    ).fetchone()
+    assert tuple(user) == ("amy@example.com", None, 1, 1)
+    session = conn.execute("SELECT email_prompt_done FROM admin_sessions").fetchone()
+    assert session["email_prompt_done"] == 0
+    conn.close()

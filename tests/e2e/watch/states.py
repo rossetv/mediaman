@@ -43,6 +43,8 @@ STATES = (
     "fresh_spent",  # ... after ten wrong codes
     "setup_partial",  # amy has Plex and libraries; apps and email are skipped
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
+    "mail",
+    "no_mail",
 )
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
@@ -1003,6 +1005,54 @@ def _ai_anthropic(conn: sqlite3.Connection, secret_key: str) -> None:
     )
 
 
+def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
+    """Mail set up or not, nobody with an address or choices, no guest subscribers, and the
+    add-your-email prompt unanswered; the state adds what it shows."""
+    conn.execute(
+        "DELETE FROM settings WHERE key IN"
+        " ('mail_provider', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address')"
+    )
+    if on:
+        _set(conn, "mail_provider", "mailgun")
+        _set(conn, "mailgun_domain", "mg.example.test")
+        _set(conn, "mailgun_from_address", "mediaman@mg.example.test")
+        _set_secret(conn, "mailgun_api_key", "key-e2e", secret_key)
+    conn.execute("DELETE FROM subscribers")
+    conn.execute(
+        "UPDATE admin_users SET email = NULL, notify_weekly = NULL, notify_ready = 1,"
+        " notify_updates = 1"
+    )
+    conn.execute("UPDATE admin_sessions SET email_prompt_done = 0")
+
+
+def _email(conn: sqlite3.Connection, person: str, address: str) -> None:
+    conn.execute("UPDATE admin_users SET email = ? WHERE username = ?", (address, person))
+
+
+def _mail(conn: sqlite3.Connection, world: World) -> None:
+    from mediaman.services.mail.choices import set_choices
+
+    _email(conn, "amy", "amy@example.test")
+    _email(conn, "bob", "bob@example.test")
+    set_choices(conn, "amy", weekly=True, ready=True, updates=False)
+    set_choices(conn, "bob", weekly=False, ready=True, updates=True)
+    for address in ("guest.one@example.test", "guest.two@example.test"):
+        conn.execute(
+            "INSERT INTO subscribers (email, active, created_at) VALUES (?, 1, ?)",
+            (address, lib.NOW),
+        )
+    conn.execute(
+        "INSERT INTO download_notifications"
+        " (email, title, media_type, tmdb_id, service, notified, created_at, username)"
+        " VALUES ('bob@example.test', 'Paper Lanterns', 'movie', 5001, 'radarr', 0, ?, 'bob')",
+        (lib.NOW,),
+    )
+
+
+def _no_mail(conn: sqlite3.Connection, world: World) -> None:
+    _email(conn, "amy", "amy@example.test")
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1020,6 +1070,8 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "fresh_spent": lambda conn, world: None,
     "setup_partial": _setup_partial,
     "ai_anthropic": lambda conn, world: None,  # its keys need the secret key: see apply
+    "mail": _mail,
+    "no_mail": _no_mail,
 }
 
 
@@ -1054,6 +1106,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         conn.commit()
         return
     _settings(conn, secret_key, arr=name not in ("no_arr", "setup_partial"))
+    _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
     if name == "ai_anthropic":

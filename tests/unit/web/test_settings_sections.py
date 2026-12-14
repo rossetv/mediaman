@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -324,6 +325,15 @@ def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     html = env.get_template("settings/_sec_newsletter.html").render()
     assert html.index('id="btn-cancel-newsletter"') < html.index('id="btn-confirm-newsletter"')
+
+
+def test_the_weekly_email_is_a_card_of_users_and_has_no_section_of_its_own() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    users = env.get_template("settings/_sec_users.html").render(settings={})
+    assert "Send now" in users and "Guest subscribers" in users
+    assert users.index('id="user-list"') < users.index('id="setg-newsletter"')
+    pane = (Path(_TEMPLATE_DIR) / "panes" / "_settings.html").read_text()
+    assert '("newsletter"' not in pane
 
 
 def _cleanup(**settings: object) -> str:

@@ -194,6 +194,7 @@ class SmtpClient:
         if unsubscribe_url:
             validate_header_value(unsubscribe_url, "List-Unsubscribe")
             msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+            msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         msg.set_content(html_to_text(html))
         msg.add_alternative(html, subtype="html")
         return msg

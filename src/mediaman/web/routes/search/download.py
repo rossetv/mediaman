@@ -157,9 +157,9 @@ class _DownloadRequest(SeasonPicks):
 
 
 def _resolve_admin_email(conn: sqlite3.Connection, admin: str) -> str | None:
-    """Return the notification email for admin, or None if unset. Without an email the caller
-    skips the download_notifications row: a placeholder such as the bare username once sent
-    the row into a forever-retry loop in the mail client.
+    """Return the notification email for admin, or None if unset. Without one the row is
+    recorded with no address, never a placeholder such as the bare username, and its mail
+    waits for the address the person adds.
     """
     return _get_user_email(conn, admin)
 
@@ -307,21 +307,15 @@ def _submit_movie(
             return _refused(conn, actor, "Radarr", exc)
     try:
         with conn:
-            if notify_email is not None:
-                _record_dn(
-                    conn,
-                    email=notify_email,
-                    title=body.title,
-                    media_type="movie",
-                    tmdb_id=body.tmdb_id,
-                    service="radarr",
-                    username=actor,
-                )
-            else:
-                logger.info(
-                    "search.download_notification_skipped reason=no_admin_email media=movie tmdb=%s",
-                    body.tmdb_id,
-                )
+            _record_dn(
+                conn,
+                email=notify_email or "",
+                title=body.title,
+                media_type="movie",
+                tmdb_id=body.tmdb_id,
+                service="radarr",
+                username=actor,
+            )
             log_audit(
                 conn,
                 body.title,
@@ -424,22 +418,16 @@ def _submit_tv(
             return _refused(conn, actor, "Sonarr", exc)
     try:
         with conn:
-            if notify_email is not None:
-                _record_dn(
-                    conn,
-                    email=notify_email,
-                    title=body.title,
-                    media_type="tv",
-                    tmdb_id=body.tmdb_id,
-                    tvdb_id=tvdb_id,
-                    service="sonarr",
-                    username=actor,
-                )
-            else:
-                logger.info(
-                    "search.download_notification_skipped reason=no_admin_email media=tv tmdb=%s",
-                    body.tmdb_id,
-                )
+            _record_dn(
+                conn,
+                email=notify_email or "",
+                title=body.title,
+                media_type="tv",
+                tmdb_id=body.tmdb_id,
+                tvdb_id=tvdb_id,
+                service="sonarr",
+                username=actor,
+            )
             log_audit(
                 conn,
                 body.title,

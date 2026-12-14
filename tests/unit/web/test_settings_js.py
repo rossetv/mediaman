@@ -232,8 +232,15 @@ def test_account_message_clears_on_edit_but_not_while_sending() -> None:
 
 def test_newsletter_panel_ignores_its_toggle_and_cancel_while_sending() -> None:
     out = _run("newsletterBusy")
-    assert out["whileSending"] == {"hidden": False, "toggle": "Close", "disabled": True}
-    assert out["afterwards"] == {"toggle": "Select recipients"}
+    assert out["whileSending"] == {"hidden": False, "toggle": "Send now", "disabled": True}
+    assert out["afterwards"] == {"toggle": "Send now"}
+
+
+def test_the_weekly_email_s_send_now_keeps_its_name_open_and_shut_and_says_which_it_is() -> None:
+    assert _run("newsletterToggle") == {
+        "open": ["Send now", "true"],
+        "shut": ["Send now", "false"],
+    }
 
 
 def test_newsletter_is_sent_only_after_confirming_how_many_people_get_it() -> None:
@@ -523,9 +530,10 @@ def test_an_admin_changes_someones_email_in_their_row() -> None:
     }
     assert out["again"] == out["forgotten"] == "new@x.example"
     assert out["removed"] == {
-        "sub": "Joined 2 Jan",
+        "sub": "new@x.example · joined 2 Jan",
         "sent": ["/api/users/2/email", ""],
-        "errors": [],
+        "msg": "An email address can be changed but not removed.",
+        "open": True,
     }
 
 
@@ -1448,3 +1456,13 @@ def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_
     assert out["afterDown"] == "70px"
     # once they scroll past all of it, the room is gone
     assert out["released"] == ""
+
+
+def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
+    assert _run("userChips") == [
+        ["a@x.example", ["Weekly email", "Requests"], ""],
+        ["b@x.example", ["Requests"], "Change email"],
+        ["c@x.example", ["Weekly email"], "Change email"],
+        ["d@x.example", ["Emails off"], "Change email"],
+        ["No email", [], "Add email"],
+    ]

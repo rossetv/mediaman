@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-import time
 
 import pytest
 
@@ -228,10 +227,17 @@ def test_waiters_past_the_cap_are_refused_at_once(alice, monkeypatch):
     monkeypatch.setattr(preview_api, "_SLOT_WAIT_S", 0.3)
     slots.acquire()
     preview_api._WAITERS.acquire()
+    waited = []
+    real = slots.acquire
+    monkeypatch.setattr(
+        slots,
+        "acquire",
+        lambda *a, **k: (k.get("blocking", True) and waited.append(1)) or real(*a, **k),
+        raising=False,
+    )
 
-    started = time.monotonic()
     assert _get(alice, 1).status_code == 429
-    assert time.monotonic() - started < 0.25
+    assert waited == []
     preview_api._WAITERS.release()
     slots.release()
     assert _get(alice, 1).status_code == 200

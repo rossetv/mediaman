@@ -74,6 +74,7 @@ class MailgunClient:
         if unsubscribe_url:
             _validate_header_value(unsubscribe_url, "List-Unsubscribe")
             data["h:List-Unsubscribe"] = f"<{unsubscribe_url}>"
+            data["h:List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         bases = [self._base, self._other_base()]
         last_error: Exception | None = None
         for base in bases:

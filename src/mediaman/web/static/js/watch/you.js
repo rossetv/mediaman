@@ -26,9 +26,9 @@
   if (!root || !address) return;
 
   var PATHS = ['profile', 'profile/picture', 'profile/email', 'profile/password', 'profile/plex', 'profile/devices',
-    'profile/audio', 'profile/subtitles', 'profile/subtitles/language',
+    'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
-    'settings/integrations', 'settings/tvs', 'settings/newsletter', 'settings/users',
+    'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
     'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb'];
@@ -77,8 +77,13 @@
   /* ── Paths and addresses ── */
 
   function group(p) { return p.split('/')[0]; }
-  // Each AI provider had a card of its own; both are the AI card now.
-  var MOVED = { 'settings/integrations/openai': 'settings/integrations/ai', 'settings/integrations/anthropic': 'settings/integrations/ai' };
+  // Old addresses of sections that moved: each AI provider had a card of its own and both are
+  // the AI card now; the weekly email's section is a card in Users.
+  var MOVED = {
+    'settings/integrations/openai': 'settings/integrations/ai',
+    'settings/integrations/anthropic': 'settings/integrations/ai',
+    'settings/newsletter': 'settings/users'
+  };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
     p = MOVED[p] || p;
@@ -347,6 +352,8 @@
   /* ── On show ── */
 
   function viewOf(p) {
+    // Email lives with the Notification settings now; an old address still lands there.
+    if (p === 'profile/email' && !views.querySelector('.you-view[data-view="profile/email"]')) p = 'profile/notifications';
     for (var q = p; q; q = q.split('/').slice(0, -1).join('/')) {
       var v = views.querySelector('.you-view[data-view="' + q + '"]');
       if (v) return v;
@@ -701,7 +708,10 @@
       return p === null ? null : clean(p);
     },
     open: function (p, how) {
-      if (allowed(p)) show(p, how);
+      if (!allowed(p)) return;
+      // An old or unknown place is shown as the one it lands on, in the bar too.
+      if (new URLSearchParams(address.location().search).get('you') !== p) address.replace('you', addressOf(p));
+      show(p, how);
     },
     close: function () { hide(); },
     leave: function (to) { return ask(to); }

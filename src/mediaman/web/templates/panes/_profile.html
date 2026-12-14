@@ -34,7 +34,7 @@
 
     <h2 class="yo-group__head">Account</h2>
     <div class="yo-group">
-      {{ row("profile/email", "i-envelope", "blue", "Email", "account-row-email", email or "Not set up") }}
+      {{ row("profile/notifications", "i-envelope", "blue", "Notification settings", "account-row-email", notify_summary) }}
       {{ row("profile/password", "i-lock", "orange", "Password", "account-open-password") }}
     </div>
 
@@ -183,14 +183,31 @@
     <input type="file" hidden id="pic-file" accept="image/jpeg,image/png,image/webp">
   </div>
 
-  <div class="you-view" data-view="profile/email" data-title="Email">
+  {% macro choice(key, icon, tone, label, hint) -%}
+    <div class="yo-row">
+      <span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span>
+      <div class="yo-row__label"><span id="account-notify-{{ key }}-lbl">{{ label }}</span><small id="account-notify-{{ key }}-sub">{{ hint }}</small></div>
+      <button type="button" class="tog{% if email and choices[key] %} on{% endif %}" role="switch" data-notify="{{ key }}" aria-checked="{{ 'true' if email and choices[key] else 'false' }}" aria-labelledby="account-notify-{{ key }}-lbl" aria-describedby="account-notify-{{ key }}-sub"{% if not email %} disabled{% endif %}></button>
+    </div>
+  {%- endmacro %}
+  <div class="you-view" data-view="profile/notifications" data-title="Notification settings" id="notifications">
     <form class="yo-form" id="account-email-form" method="post" novalidate>
       <div class="yo-field">
-        <label class="yo-field__label" for="account-email">Email for alerts</label>
+        <label class="yo-field__label" for="account-email">Email address</label>
         <input class="inp" type="email" id="account-email" autocomplete="email" inputmode="email" placeholder="you@example.com" value="{{ email or '' }}" aria-describedby="account-email-sub account-email-result">
         <span class="me-msg" id="account-email-result" role="status"></span>
       </div>
-      <div class="yo-note" id="account-email-sub">{% if mail_ready %}Where download alerts go. Leave empty to turn them off.{% elif role == "admin" %}Email isn’t set up, so no alerts are sent. <a class="yo-link" href="/?you=settings/integrations/email">Set it up in Settings, under Integrations.</a>{% else %}Email isn’t set up on this server, so no alerts are sent. Ask an admin.{% endif %}</div>
+      <div class="yo-note nt-sub" id="account-email-sub"{% if mail_ready %} data-live{% endif %}>{% if mail_ready %}{{ "Where your emails go." if email else "Add the address you want these sent to." }}{% elif role == "admin" %}Email isn’t set up, so no emails are sent. <a class="yo-link" href="/?you=settings/integrations/email">Set it up in Settings, under Integrations.</a>{% else %}Email isn’t set up on this server, so no emails are sent. Ask an admin.{% endif %}</div>
+    <div class="nt-head">
+      <h2 class="yo-group__head" id="account-notify-head">Email me</h2>
+      <span class="nt-saved" id="account-notify-saved" role="status" aria-live="polite">{{ c.icon("i-check") }}<span></span></span>
+    </div>
+    <div class="yo-group nt-group{% if not email %} is-off{% endif %}" id="account-notify" role="group" aria-labelledby="account-notify-head">
+      {{ choice("weekly", "i-envelope", "orange", "Weekly email", "What’s new and what’s leaving, once a week.") }}
+      {{ choice("ready", "i-circle-check", "green", "When something I asked for is ready", "One email when it’s in the library.") }}
+      {{ choice("updates", "i-magnifying-glass", "blue", "Updates while it’s being searched for", "Only if it’s still looking after an hour, or can’t be found.") }}
+    </div>
+    <p class="yo-note nt-why" id="account-notify-why">{{ "Each one saves as you switch it." if email else "Add an email to get these." }}</p>
       <div class="yo-foot"><button class="btn btn--primary" type="submit" id="account-submit-email" disabled>Save email</button></div>
     </form>
   </div>

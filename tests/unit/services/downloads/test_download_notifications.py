@@ -1893,3 +1893,147 @@ class TestANotificationWaitingForMonthsExpires:
 
         assert has_unsent_notification(conn, **asked)
         assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 2
+
+
+class TestReadyMailFollowsTheUser:
+    """A ready mail goes to the asker's address and choice at send time."""
+
+    @pytest.fixture
+    def tick(self, conn, monkeypatch):
+        from unittest.mock import MagicMock
+
+        from mediaman.services.downloads import notifications
+        from mediaman.services.downloads.notifications import check_download_notifications
+
+        monkeypatch.setattr(notifications, "_is_backed_off", lambda *a: False)
+        insert_settings(
+            conn,
+            mailgun_domain="test.example.com",
+            mailgun_api_key="dummy-key",
+            mailgun_from_address="noreply@test.example.com",
+            base_url="https://mm.example",
+        )
+        radarr, mailgun = MagicMock(), MagicMock()
+        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": True}]
+        for name, value in (
+            ("arr.build.build_radarr_from_db", radarr),
+            ("arr.build.build_sonarr_from_db", None),
+            ("mail.mailgun.MailgunClient", mailgun),
+        ):
+            monkeypatch.setattr(f"mediaman.services.{name}", lambda *a, _v=value, **kw: _v)
+
+        def run():
+            check_download_notifications(conn, secret_key="x" * 64)
+            return mailgun
+
+        run.radarr = radarr
+        return run
+
+    @staticmethod
+    def _user(conn, email, **choices):
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, email, notify_ready)"
+            " VALUES ('casey', 'x', '2026-01-01', ?, ?)",
+            (email, int(choices.get("ready", True))),
+        )
+
+    @staticmethod
+    def _ask(conn, email="old@example.com", username="casey"):
+        return insert_download_notification(
+            conn, email=email, title="Dune", tmdb_id=42, username=username
+        )
+
+    @staticmethod
+    def _notified(conn, row_id):
+        return conn.execute(
+            "SELECT notified FROM download_notifications WHERE id = ?", (row_id,)
+        ).fetchone()[0]
+
+    def test_it_goes_to_the_address_the_user_has_now(self, conn, tick):
+        self._user(conn, "new@example.com")
+        self._ask(conn)
+
+        mailgun = tick()
+
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["new@example.com"]
+
+    def test_a_row_that_names_nobody_keeps_its_stored_address(self, conn, tick):
+        self._user(conn, "new@example.com")
+        self._ask(conn, username=None)
+
+        mailgun = tick()
+
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["old@example.com"]
+
+    def test_with_ready_mails_off_the_row_is_closed_unsent(self, conn, tick):
+        self._user(conn, "new@example.com", ready=False)
+        row_id = self._ask(conn)
+
+        mailgun = tick()
+
+        assert mailgun.send.call_count == 0
+        assert self._notified(conn, row_id) == 1
+
+    def test_a_user_with_no_email_waits_while_it_downloads(self, conn, tick):
+        self._user(conn, None)
+        row_id = self._ask(conn, email="")
+        radarr = tick.radarr
+        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": False}]
+
+        mailgun = tick()
+        assert mailgun.send.call_count == 0
+        assert self._notified(conn, row_id) == 0
+
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        radarr.get_movies.return_value = [{"tmdbId": 42, "hasFile": True}]
+        tick()
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["casey@example.com"]
+
+    def test_a_user_with_no_email_when_it_is_ready_is_never_mailed_it(self, conn, tick):
+        self._user(conn, None)
+        row_id = self._ask(conn, email="")
+
+        mailgun = tick()
+        assert self._notified(conn, row_id) == 1
+
+        conn.execute("UPDATE admin_users SET email = 'casey@example.com'")
+        tick()
+        assert mailgun.send.call_count == 0
+
+    def test_the_foot_says_why_and_links_the_users_notification_settings(self, conn, tick):
+        self._user(conn, "new@example.com")
+        self._ask(conn)
+
+        html = tick().send.call_args.kwargs["html"]
+
+        assert "You get this because you asked for Dune." in html
+        settings = "https://mm.example/login?next=%2F%3Fyou%3Dprofile%2Fnotifications"
+        assert f'href="{settings}"' in html
+
+    def test_a_mail_to_no_user_has_no_settings_link(self, conn, tick):
+        self._ask(conn, username=None)
+
+        html = tick().send.call_args.kwargs["html"]
+
+        assert "Notification settings" not in html
+
+
+class TestAnAddresslessRequest:
+    @staticmethod
+    def _record(conn, **fields):
+        from mediaman.services.downloads.notifications import record_download_notification
+
+        row = {"title": "Dune", "media_type": "movie", "service": "radarr", "tmdb_id": 42}
+        record_download_notification(conn, **(row | fields))
+
+    def test_asking_again_after_adding_an_email_adds_no_second_notice(self, conn):
+        self._record(conn, email="", username="casey")
+        self._record(conn, email="casey@example.com", username="casey")
+
+        assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 1
+
+    def test_two_users_with_no_email_each_get_their_own_notice(self, conn):
+        self._record(conn, email="", username="casey")
+        self._record(conn, email="", username="robin")
+
+        assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 2

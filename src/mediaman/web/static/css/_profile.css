@@ -215,9 +215,23 @@
 .yo-fold-in.is-open { grid-template-rows: 1fr; opacity: 1; margin-top: 12px; }
 .yo-fold-in:not(.is-open) { visibility: hidden; transition-property: grid-template-rows, opacity, margin, visibility; }
 
+/* Notification settings: the switches save as they are flipped, and say so. */
+.nt-sub { margin: -6px 0 0; min-height: 28px; display: flex; align-items: center; }
+.nt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.nt-head .yo-group__head { margin-right: 0; }
+.nt-saved { display: inline-flex; align-items: center; gap: 5px; margin: 22px 4px 8px 0; font-size: 13px; color: var(--success); opacity: 0; transform: translateY(2px); transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); pointer-events: none; }
+.nt-saved .ico { font-size: 11px; }
+.nt-saved.is-shown { opacity: 1; transform: none; }
+.nt-group { transition: opacity var(--dur) var(--ease-out); }
+.nt-group.is-off { opacity: .5; }
+.nt-group .tog:disabled { cursor: not-allowed; }
+.nt-group .tog[aria-disabled="true"] { cursor: progress; }
+.nt-why { margin: 10px 4px 0; }
+
 @media (prefers-reduced-motion: reduce) {
   .yo-tile:active, .yo-mini:active { transform: none; }
   .yo-pick-row.is-picked .yo-pick-row__tick { animation: none; }
+  .nt-saved, .nt-group { transition: none; }
 }
 @media (forced-colors: active) {
   .yo-pic__badge, .dev-ico, .dev-here, .yo-row__ico { border: 1px solid CanvasText; }

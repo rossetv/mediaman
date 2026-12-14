@@ -1640,7 +1640,9 @@ class TestMediaRedownload:
         rows = conn.execute("SELECT season_number FROM download_notifications ORDER BY id")
         assert [r[0] for r in rows] == [1, 2]
 
-    def test_no_notice_is_queued_when_the_admin_has_no_email(self, post, conn):
+    def test_a_notice_without_an_admin_email_is_kept_for_the_asker_until_an_address_is_set(
+        self, post, conn
+    ):
         set_user_email(conn, "admin", None)
         radarr_resp = post({"title": "Dune", "tmdb_id": 42}, radarr=self._radarr_without_movie())
         sonarr_resp = post(
@@ -1648,7 +1650,14 @@ class TestMediaRedownload:
             sonarr=self._sonarr_without_series(),
         )
         assert radarr_resp.json()["ok"] is True and sonarr_resp.json()["ok"] is True
-        assert self._queued_emails(conn) == []
+        rows = conn.execute(
+            "SELECT email, username, title, tmdb_id, tvdb_id, season_number "
+            "FROM download_notifications ORDER BY id"
+        ).fetchall()
+        assert [tuple(r) for r in rows] == [
+            ("", "admin", "Dune", 42, None, None),
+            ("", "admin", "Severance", None, 999, 2),
+        ]
         assert (
             conn.execute("SELECT COUNT(*) FROM audit_log WHERE action='re_downloaded'").fetchone()[
                 0

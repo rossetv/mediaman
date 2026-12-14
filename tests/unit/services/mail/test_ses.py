@@ -71,7 +71,10 @@ class TestTheMessage:
         url = "https://m.example/unsubscribe?token=abc.def%3D"
         client.send(to="user@example.com", subject="W", html="<p>Hi</p>", unsubscribe_url=url)
         headers = _sent(fake_http)[3]["Content"]["Simple"]["Headers"]
-        assert headers == [{"Name": "List-Unsubscribe", "Value": f"<{url}>"}]
+        assert headers == [
+            {"Name": "List-Unsubscribe", "Value": f"<{url}>"},
+            {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"},
+        ]
 
     def test_an_unsubscribe_url_ses_would_refuse_is_left_to_the_body(
         self, client, fake_http, fake_response

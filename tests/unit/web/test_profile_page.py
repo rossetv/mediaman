@@ -429,9 +429,9 @@ def test_only_an_admins_profile_has_a_list_of_other_peoples_tvs(
 @pytest.mark.parametrize(
     ("role", "ready", "says"),
     [
-        ("admin", True, "Where download alerts go"),
+        ("admin", True, "Add the address you want these sent to"),
         ("admin", False, "Set it up in Settings, under Integrations"),
-        ("viewer", True, "Where download alerts go"),
+        ("viewer", True, "Add the address you want these sent to"),
         ("viewer", False, "Ask an admin"),
     ],
 )
@@ -454,10 +454,10 @@ def test_the_email_row_says_when_mail_is_not_set_up(
     conn.commit()
 
     html = authed_client(app, conn).get("/account?pane=1").text
-    sub = re.search(r'id="account-email-sub">(.*?)</div>', html, re.S).group(1)
+    sub = re.search(r'id="account-email-sub"[^>]*>(.*?)</div>', html, re.S).group(1)
 
     assert says in sub
-    assert ("Where download alerts go" in sub) == ready
+    assert ("Add the address" in sub) == ready
     assert ("Settings" in sub) == (not ready and role == "admin")
     # only an admin is sent to the Email card; a viewer is never given a link to Settings
     assert ('href="/?you=settings/integrations/email"' in sub) == (not ready and role == "admin")
@@ -502,3 +502,43 @@ def test_a_viewer_reaches_downloads_from_their_profile_and_an_admin_from_the_sto
     html = authed_client(app, conn).get("/account?pane=1").text
     link = re.search(r'<a[^>]*href="/\?dl=1"[^>]*data-dl-open[^>]*>', html)
     assert (link is not None) == (role == "viewer")
+
+
+def _notify_switches(html: str) -> dict[str, tuple[str, bool]]:
+    found = re.findall(r'<button[^>]*data-notify="(\w+)"([^>]*)>', html)
+    return {
+        key: (re.search(r'aria-checked="(\w+)"', rest).group(1), " disabled" in rest)
+        for key, rest in found
+    }
+
+
+def test_the_notification_settings_show_what_the_person_chose(app_factory, authed_client, conn):
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = 'admin@example.com', notify_weekly = 0")
+    conn.commit()
+
+    html = client.get("/account?pane=1").text
+
+    assert 'id="notifications"' in html
+    assert re.search(r'id="account-row-email".*?Notification settings.*?2 of 3 on', html, re.S)
+    assert _notify_switches(html) == {
+        "weekly": ("false", False),
+        "ready": ("true", False),
+        "updates": ("true", False),
+    }
+
+
+def test_the_notification_switches_are_off_and_unavailable_until_there_is_an_email(
+    app_factory, authed_client, conn
+):
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = NULL")
+    conn.commit()
+
+    html = client.get("/account?pane=1").text
+
+    assert _notify_switches(html) == dict.fromkeys(("weekly", "ready", "updates"), ("false", True))
+    assert "Add an email to get these." in html
+    assert re.search(r'id="account-row-email".*?Add an email', html, re.S)

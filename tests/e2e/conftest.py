@@ -7,6 +7,7 @@ fetched the browsers.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import socket
@@ -20,21 +21,30 @@ import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 
+# Without Playwright, as in the unit tests' job, none of the browser tests is even imported: one
+# that imports Playwright at its top would otherwise stop the whole collection.
+if importlib.util.find_spec("playwright") is None:
+    collect_ignore_glob = ["*"]
+
 ROOT = Path(__file__).resolve().parents[2]
 VIEWPORT = {"width": 1920, "height": 1080}
 
-# True once the app's focus is on an element drawn whole inside the screen, nothing over it hidden.
-FOCUS_SHOWN = """() => {
+# Empty once the app's focus is on an element drawn whole inside the screen, nothing over it
+# hidden; else what keeps it from showing.
+FOCUS_HIDDEN_BY = """() => {
   const el = window.TV && TV.focus && TV.focus.current();
-  if (!el) return false;
+  if (!el) return 'no focus';
   const r = el.getBoundingClientRect();
-  if (r.width < 1 || r.height < 1) return false;
-  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return false;
+  const at = `${el.className} at ${[r.left, r.top, r.right, r.bottom].map(Math.round)} in ${innerWidth}x${innerHeight}`;
+  if (r.width < 1 || r.height < 1) return `nothing drawn: ${at}`;
+  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return `off the screen: ${at}`;
   for (let n = el; n; n = n.parentElement) {
     const s = getComputedStyle(n);
-    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) {
+      return `hidden by ${n.tagName}.${n.className} (display ${s.display}, visibility ${s.visibility}, opacity ${s.opacity}): ${at}`;
+    }
   }
-  return true;
+  return '';
 }"""
 
 
@@ -157,14 +167,21 @@ class Tv:
 
     def press(self, key: str) -> None:
         self.page.keyboard.press(key)
-        # The app takes one move a frame, as a remote's held key comes faster than a TV draws.
+        # The app moves at the next frame, as a remote's held key comes faster than a TV draws.
         self.page.evaluate(
             "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
         )
         self.focus_shown()
 
     def focus_shown(self) -> None:
-        self.page.wait_for_function(FOCUS_SHOWN, timeout=3000)
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+        try:
+            self.page.wait_for_function(f"() => !({FOCUS_HIDDEN_BY})()", timeout=3000)
+        except PlaywrightTimeoutError:
+            raise AssertionError(
+                f"the focus is not shown: {self.page.evaluate(FOCUS_HIDDEN_BY)}"
+            ) from None
 
     def focused(self) -> str:
         return self.page.evaluate("() => (TV.focus.current().textContent || '').trim()")

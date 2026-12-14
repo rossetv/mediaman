@@ -17,6 +17,7 @@ from PIL import Image
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.capture import HOLD_AT_CLICK
 
 pytestmark = pytest.mark.e2e
 
@@ -395,7 +396,7 @@ _LAYERS = """() => {
 
 
 def _sampled(page: Any, action: Callable[[], object], to_ms: int = 320) -> list[list[float]]:
-    page.evaluate("() => { window.__watchSeen = undefined; }")
+    page.evaluate(HOLD_AT_CLICK)
     action()
     page.evaluate(capture._TWO_FRAMES)
     seen = []

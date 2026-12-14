@@ -29,6 +29,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7]
+    env:
+      # What "Install ffmpeg" fetches, and so part of the key its cache is kept under.
+      FFMPEG_PACKAGES: ffmpeg
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -47,10 +50,52 @@ jobs:
           pip install --require-hashes -r requirements.lock
           pip install -e ".[dev]"
 
+      - name: Runner image
+        id: image
+        run: echo "version=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+
+      # The packages are kept per runner image: an Ubuntu mirror that crawls has held a slice up
+      # for over ten minutes, and a third-party source the image lists has failed apt-get update.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: ffmpeg-debs
+        with:
+          path: ~/ffmpeg-debs
+          key: ffmpeg-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ env.FFMPEG_PACKAGES }}
+
       - name: Install ffmpeg
         # The real-ffmpeg test for "Reduce loud sounds" skips without it. It needs
         # a full ffmpeg to make sample segments; the image's minimal build can't.
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        env:
+          CACHED: ${{ steps.ffmpeg-debs.outputs.cache-hit }}
+        run: |
+          if [ "$CACHED" != true ]; then
+            # ffmpeg comes from Ubuntu's archive alone.
+            sudo rm -f /etc/apt/sources.list.d/microsoft*
+            # The runner's first mirror crawls at times: what it has not sent in a few minutes
+            # comes from Ubuntu's own archive, keeping what had come.
+            to_archive() { echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt; }
+            if ! sudo timeout 180 apt-get update; then
+              to_archive
+              sudo apt-get update
+            fi
+            mkdir -p ~/ffmpeg-debs/partial
+            read -ra packages <<< "$FFMPEG_PACKAGES"
+            download=(apt-get install -y --no-install-recommends --download-only
+              -o "Dir::Cache::archives=$HOME/ffmpeg-debs" "${packages[@]}")
+            if ! sudo timeout 240 "${download[@]}"; then
+              to_archive
+              sudo "${download[@]}"
+            fi
+            sudo rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
+          fi
+          sudo apt-get install -y --no-install-recommends ~/ffmpeg-debs/*.deb
+
+      # Kept at once, so that a slice whose tests fail still spares the next run the download.
+      - if: steps.ffmpeg-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-debs.outputs.cache-primary-key }}
 
       - name: Confirm node is available
         # test_static_js_syntax.py shells out to `node --check` for every
@@ -150,12 +195,11 @@ jobs:
     name: Browser tests
     needs: changes
     if: needs.changes.outputs.browser == 'true'
-    # A pull request runs them in Chromium only, a push to main in every engine, and neither runs
-    # the tests that judge motion frame by frame: Nightly runs everything.
+    # A pull request runs them in every engine, as main does, so a WebKit failure shows before the
+    # merge. Neither runs the tests that judge motion frame by frame: Nightly runs everything.
     uses: ./.github/workflows/browser-tests.yml
     with:
-      engine: ${{ github.event_name == 'pull_request' && 'chromium' || '' }}
-      shards: ${{ github.event_name == 'pull_request' && '[1, 2, 3]' || '[1, 2, 3, 4, 5, 6]' }}
+      shards: "[1, 2, 3, 4, 5, 6]"
 
   lint:
     name: Lint (ruff)

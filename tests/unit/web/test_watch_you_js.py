@@ -18,6 +18,15 @@ def _run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
+def test_the_notification_settings_link_opens_its_own_view() -> None:
+    out = _run("notificationsLink")
+    assert (out["at"], out["title"], out["upHidden"]) == (
+        "/profile/notifications",
+        "Notification settings",
+        False,
+    )
+
+
 def test_back_closes_a_deep_linked_pane_and_stays_on_watch() -> None:
     out = _run("deepLinkBack")
     assert out["opened"] == {
@@ -80,6 +89,13 @@ def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> 
         "unknown": "/profile",
         "history": "/history?action=plays",
         "viewer": "/search?q=dune",
+    }
+
+
+def test_the_weekly_email_s_old_address_shows_users_in_the_bar_in_place_of_it() -> None:
+    assert _run("oldWeekly") == {
+        "/settings/newsletter": ["/settings/users", 2],
+        "/?you=settings/newsletter": ["/settings/users", 2],
     }
 
 
