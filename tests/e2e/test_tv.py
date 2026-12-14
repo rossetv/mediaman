@@ -7,6 +7,7 @@ that can be killed and started again on the same data, with Plex starting stream
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from PIL import Image
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.e2e.conftest import VIEWPORT, Server, Tv
@@ -155,6 +157,16 @@ def test_the_first_rows_focused_card_and_caption_end_inside_the_title_safe_area(
             .map(n => n.getBoundingClientRect().bottom))"""
     )
     assert 0 < bottom <= 0.95 * size[1]
+
+
+def test_the_row_below_the_first_shows_nothing_at_the_foot_of_a_720p_screen(tv):
+    tv.page.set_viewport_size({"width": 1280, "height": 720})
+    _home(tv)
+    before = len(tv.errors)
+    shot = tv.page.screenshot(clip={"x": 0, "y": 719, "width": 1280, "height": 1})
+    # WebKit's shot puts a stylesheet of Playwright's in the page, which the page's policy refuses.
+    tv.errors[before:] = [e for e in tv.errors[before:] if "Refused to apply a stylesheet" not in e]
+    assert Image.open(io.BytesIO(shot)).convert("L").getextrema()[1] <= 8
 
 
 def test_the_dpad_moves_across_rows_into_a_title_and_back(tv):
