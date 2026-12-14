@@ -340,6 +340,8 @@ def test_a_downloads_folder_is_kept_without_its_trailing_slash_or_emptied(folder
         ("smtp_security", "none"),
         ("smtp_username", "user\r\nRCPT TO:<x@example.com>"),
         ("smtp_password", "pass\nword"),
+        ("smtp_password", "pässword"),
+        ("smtp_username", "jürgen@example.com"),
         ("smtp_from_address", "media"),
     ],
 )

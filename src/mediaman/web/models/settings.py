@@ -325,6 +325,14 @@ class SettingsUpdate(BaseModel):
                 raise ValueError("Amazon SES access key ID must be capital letters and digits")
         return v
 
+    @field_validator("smtp_username", mode="before")
+    @classmethod
+    def validate_smtp_username(cls, v: object) -> object:
+        """smtplib can log in only with ASCII; the password is held to ASCII as every key is."""
+        if isinstance(v, str) and not v.isascii():
+            raise ValueError("SMTP user name must be ASCII letters, digits and symbols")
+        return v
+
     @field_validator("smtp_host", mode="before")
     @classmethod
     def validate_smtp_host(cls, v: object) -> object:

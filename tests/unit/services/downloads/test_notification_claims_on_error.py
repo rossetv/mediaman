@@ -319,3 +319,36 @@ def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
     assert smtp.send.call_count == 2
     assert mailgun.sent == []
     assert _notified(conn) == [0, 0]
+
+
+def test_an_smtp_login_smtplib_cannot_send_frees_the_emails_and_gives_none_up(
+    conn, mailgun, monkeypatch
+):
+    """A user name outside ASCII, saved before it was refused, leaves mail not set up."""
+    from mediaman.services.mail import smtp
+
+    def features(self):
+        self.esmtp_features = {"auth": "PLAIN"}
+
+    # A server that answers, so a login that is tried reaches smtplib's ASCII encoding.
+    for name, fake in (
+        ("connect", lambda self, *a, **k: (220, b"ok")),
+        ("starttls", lambda self, *a, **k: (220, b"ok")),
+        ("ehlo", lambda self, *a, **k: (250, b"ok")),
+        ("ehlo_or_helo_if_needed", features),
+        ("quit", lambda self: (221, b"bye")),
+    ):
+        monkeypatch.setattr(smtp._PinnedSMTP, name, fake)
+    insert_settings(
+        conn,
+        mail_provider="smtp",
+        smtp_host="smtp.example.com",
+        smtp_from_address="noreply@test.example.com",
+        smtp_username="jürgen",
+        smtp_password="secret",
+    )
+
+    _tick(conn)
+
+    assert mailgun.sent == []
+    assert _notified(conn) == [0, 0]

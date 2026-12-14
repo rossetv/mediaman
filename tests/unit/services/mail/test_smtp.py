@@ -250,6 +250,25 @@ class TestSending:
         assert "Hello Keep (https://m.example/keep)" in text
         assert "Keep</a>" in msg.get_body(("html",)).get_content()
 
+    def test_a_long_unsubscribe_link_goes_out_whole_on_one_line(self, server_for):
+        server = server_for()
+        unsub = "https://media.example.com/unsubscribe?token=" + "aB3-_x9Z" * 14
+        assert len(unsub) > 150
+        _client(server).send(
+            to="user@example.com",
+            subject="Amélie — " + "a long subject that has to be folded " * 3,
+            html="<p>Amélie is back</p>",
+            unsubscribe_url=unsub,
+        )
+        [(_, _, data)] = server.mails
+        assert f"\r\nList-Unsubscribe: <{unsub}>\r\n".encode() in b"\r\n" + data
+        # Every byte ASCII: the subject and the body outside ASCII are encoded, not sent 8-bit.
+        assert data.isascii()
+        assert max(len(line) for line in data.split(b"\r\n")) <= 998
+        msg = email.message_from_bytes(data, policy=policy.default)
+        assert msg["Subject"].startswith("Amélie — a long subject")
+        assert "Amélie is back" in msg.get_body(("plain",)).get_content()
+
     def test_implicit_tls(self, server_for):
         server = server_for(implicit_tls=True)
         _client(server, security="tls").send(to="user@example.com", subject="W", html="<p>x</p>")
@@ -271,6 +290,32 @@ class TestSending:
         _client(server, host=HOST_NAME).send(to="user@example.com", subject="W", html="<p>x</p>")
         # Looked up once, by the SSRF guard; the connection goes to the address it checked.
         assert local_dns.count(HOST_NAME) == 1
+        assert len(server.mails) == 1
+
+    def test_each_checked_address_is_tried_in_turn_until_one_answers(self, server_for, monkeypatch):
+        server = server_for()
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **k: [
+                (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("2606:4700::9", port or 0, 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port or 0)),
+            ],
+        )
+        tried = []
+
+        def connect(address, *args, **kwargs):
+            tried.append(address[0])
+            if address[0] == "2606:4700::9":
+                raise ConnectionRefusedError("refused")
+            sock = socket.socket()
+            sock.connect(address)
+            return sock
+
+        monkeypatch.setattr(socket, "create_connection", connect)
+        _client(server, host=HOST_NAME).send(to="user@example.com", subject="W", html="<p>x</p>")
+        # The guard checks the first IPv6 and the first IPv4 address; both are tried, in order.
+        assert tried == ["2606:4700::9", "127.0.0.1"]
         assert len(server.mails) == 1
 
     def test_the_check_says_noop_and_sends_nothing(self, server_for):
@@ -315,6 +360,42 @@ class TestFailures:
         with pytest.raises(MailTransportError):
             _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
 
+    def test_when_no_checked_address_answers_the_last_failure_is_raised(self, monkeypatch):
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **k: [
+                (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("2606:4700::8", port or 0, 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("10.9.9.9", port or 0)),
+            ],
+        )
+        tried = []
+
+        def connect(address, *args, **kwargs):
+            tried.append(address[0])
+            raise (ConnectionRefusedError if len(tried) == 1 else TimeoutError)("no")
+
+        monkeypatch.setattr(socket, "create_connection", connect)
+        client = SmtpClient(HOST_NAME, 587, "starttls", "", "", "m@example.com")
+        with pytest.raises(MailTransportError) as caught:
+            client.send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert tried == ["2606:4700::8", "10.9.9.9"]
+        assert isinstance(caught.value.__cause__, TimeoutError)
+
+    def test_a_login_smtplib_cannot_encode_is_a_transport_error_not_a_bad_recipient(
+        self, server_for, monkeypatch
+    ):
+        server = server_for()
+        client = _client(server)
+
+        def login(self, user, password, **kwargs):
+            raise UnicodeEncodeError("ascii", "pässword", 1, 2, "ordinal not in range")
+
+        monkeypatch.setattr(smtplib.SMTP, "login", login)
+        with pytest.raises(MailTransportError) as caught:
+            client.send(to="user@example.com", subject="W", html="<p>x</p>")
+        assert isinstance(caught.value.__cause__, UnicodeEncodeError)
+
     def test_nothing_listening(self, server_for):
         server = server_for()
         server.close()
@@ -336,7 +417,9 @@ class TestFailures:
         assert connected == []
 
 
-def test_a_certificate_the_system_does_not_trust_is_refused(server_for):
+def test_a_certificate_the_system_does_not_trust_is_refused(server_for, monkeypatch):
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
     server = server_for()
     with pytest.raises(MailTransportError) as caught:
         _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
@@ -353,6 +436,8 @@ def test_a_certificate_the_system_does_not_trust_is_refused(server_for):
         ("smtp.example.com", 70000, "starttls", "", "", "m@example.com"),
         ("smtp.example.com", 25, "none", "", "", "m@example.com"),
         ("smtp.example.com", 587, "starttls", "user", "", "m@example.com"),
+        ("smtp.example.com", 587, "starttls", "user", "pässword", "m@example.com"),
+        ("smtp.example.com", 587, "starttls", "üser", "password", "m@example.com"),
         ("smtp.example.com", 587, "starttls", "", "", "m@example.com\r\nBcc: x@example.com"),
         ("smtp.example.com", 587, "starttls", "", "", "not an address"),
     ],
@@ -372,3 +457,41 @@ def test_what_could_inject_a_header_is_refused_before_connecting(monkeypatch):
     ):
         with pytest.raises(ValueError):
             client.send(to=to, subject=subject, html="<p>x</p>", unsubscribe_url=unsub)
+
+
+def test_the_ca_bundle_named_for_https_is_trusted_for_smtp_too(server_for, tls_files, monkeypatch):
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tls_files[0]))
+    server = server_for()
+    _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
+    assert len(server.mails) == 1
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, {"cafile": "requests-bundle"}),
+        ({"CURL_CA_BUNDLE": "/certs/curl.pem"}, {"cafile": "/certs/curl.pem"}),
+        (
+            {"REQUESTS_CA_BUNDLE": "/certs/ca.pem", "CURL_CA_BUNDLE": "/certs/curl.pem"},
+            {"cafile": "/certs/ca.pem"},
+        ),
+        ({"REQUESTS_CA_BUNDLE": "DIR"}, {"capath": "DIR"}),
+    ],
+)
+def test_the_tls_context_trusts_what_requests_would(monkeypatch, tmp_path, env, expected):
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, str(tmp_path) if value == "DIR" else value)
+    monkeypatch.setattr(smtp, "DEFAULT_CA_BUNDLE_PATH", "requests-bundle")
+    made = []
+    monkeypatch.setattr(smtp.ssl, "create_default_context", lambda **kw: made.append(kw))
+    smtp._tls_context()
+    want = {k: (str(tmp_path) if v == "DIR" else v) for k, v in expected.items()}
+    assert made == [want]
+
+
+def test_smtps_bundle_is_the_one_requests_uses():
+    import requests.utils
+
+    assert smtp.DEFAULT_CA_BUNDLE_PATH == requests.utils.DEFAULT_CA_BUNDLE_PATH

@@ -5,14 +5,18 @@ SMTP needs a direct connection to the server: it cannot go through an HTTPS prox
 
 from __future__ import annotations
 
+import os
 import re
 import smtplib
 import socket
 import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
+from email import policy
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
+
+from requests.utils import DEFAULT_CA_BUNDLE_PATH
 
 from mediaman.core.email_validation import validate_email_address as _validate_recipient
 from mediaman.services.infra import resolve_safe_outbound_url
@@ -28,10 +32,19 @@ SMTP_HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}|\[?[0-9A-Fa-f:.]{2,45}\]?")
 
 _TIMEOUT_SECONDS = 15.0
 
+# RFC 5322's line limit, so a long List-Unsubscribe link goes out whole, never as encoded-words.
+# 7bit: a body outside ASCII is encoded, so a server without 8BITMIME takes it.
+_POLICY = policy.default.clone(max_line_length=998, cte_type="7bit")
+
 
 def _tls_context() -> ssl.SSLContext:
-    """The system's trusted certificates, with the host name checked."""
-    return ssl.create_default_context()
+    """The CAs the HTTPS client trusts: ``REQUESTS_CA_BUNDLE`` (or ``CURL_CA_BUNDLE``) when
+    set, else the bundle shipped with requests. The host name is checked.
+    """
+    bundle = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE")
+    if bundle and os.path.isdir(bundle):
+        return ssl.create_default_context(capath=bundle)
+    return ssl.create_default_context(cafile=bundle or DEFAULT_CA_BUNDLE_PATH)
 
 
 class _PinnedSMTP(smtplib.SMTP):
@@ -87,6 +100,8 @@ class SmtpClient:
             raise ValueError("SMTP must use STARTTLS or TLS")
         if bool(username) != bool(password):
             raise ValueError("an SMTP login needs a user name and a password")
+        if not (username.isascii() and password.isascii()):
+            raise ValueError("smtplib logs in only with an ASCII user name and password")
         for value, field in ((username, "username"), (password, "password")):
             validate_header_value(value, field)
         validate_header_value(from_address, "from")
@@ -100,24 +115,37 @@ class SmtpClient:
         self._from = from_address
         self._envelope_from = envelope
 
-    def _address(self) -> str:
+    def _addresses(self) -> tuple[str, ...]:
+        """Every address the SSRF guard checked, in the resolver's order."""
         literal = f"[{self._host}]" if ":" in self._host else self._host
         safe, _, pinned = resolve_safe_outbound_url(f"https://{literal}:{self._port}")
         if not safe:
             raise MailTransportError("refused by SSRF guard")
-        return pinned[0] if pinned else self._host
+        return pinned or (self._host,)
 
-    @contextmanager
-    def _session(self) -> Iterator[smtplib.SMTP]:
-        context = _tls_context()
-        try:
-            address = self._address()
+    def _connect(self, context: ssl.SSLContext) -> smtplib.SMTP:
+        """Connected to the first checked address that answers; the last failure if none does."""
+        failure: OSError = ConnectionError("no address to connect to")
+        for address in self._addresses():
             smtp: smtplib.SMTP
             if self._security == "tls":
                 smtp = _PinnedSMTPSSL(address, self._host, _TIMEOUT_SECONDS, context)
             else:
                 smtp = _PinnedSMTP(address, self._host, _TIMEOUT_SECONDS)
-            smtp.connect(self._host, self._port)
+            try:
+                smtp.connect(self._host, self._port)
+            except OSError as exc:
+                smtp.close()
+                failure = exc
+                continue
+            return smtp
+        raise failure
+
+    @contextmanager
+    def _session(self) -> Iterator[smtplib.SMTP]:
+        context = _tls_context()
+        try:
+            smtp = self._connect(context)
             try:
                 if self._security == "starttls":
                     smtp.starttls(context=context)
@@ -130,7 +158,8 @@ class SmtpClient:
                     smtp.quit()
                 except (smtplib.SMTPException, OSError):
                     smtp.close()
-        except (smtplib.SMTPException, OSError) as exc:
+        # A UnicodeError is a ValueError, which callers take for a bad recipient.
+        except (smtplib.SMTPException, OSError, UnicodeError) as exc:
             raise MailTransportError(type(exc).__name__) from exc
 
     def message(
@@ -138,7 +167,7 @@ class SmtpClient:
     ) -> EmailMessage:
         _validate_recipient(to)
         validate_header_value(subject, "subject")
-        msg = EmailMessage()
+        msg = EmailMessage(policy=_POLICY)
         msg["From"] = self._from
         msg["To"] = to
         msg["Subject"] = subject

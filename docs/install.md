@@ -174,7 +174,7 @@ Amazon SES is reached through its v2 API. The access key needs only `ses:SendEma
 }
 ```
 
-Mailgun and Amazon SES are reached over https, through `HTTPS_PROXY` when it is set. SMTP is not: it needs a direct connection to the mail server, and cannot go through an https proxy. SMTP always encrypts: STARTTLS (port 587) or TLS (port 465), and the server's certificate is checked.
+Mailgun and Amazon SES are reached over https, through `HTTPS_PROXY` when it is set. SMTP is not: it needs a direct connection to the mail server, and cannot go through an https proxy. SMTP always encrypts: STARTTLS (port 587) or TLS (port 465), and the server's certificate is checked against the same CAs as https, so `REQUESTS_CA_BUNDLE` below applies to it too.
 
 ### Https to your services
 
