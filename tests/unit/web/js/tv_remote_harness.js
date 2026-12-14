@@ -3898,11 +3898,11 @@ scenarios.cardGrows = async () => {
 
 /* A card growing where the browser can or cannot draw the remote's spring (CSS linear()): how its
    glass and the cut of its words move, and when its words are first seen. */
-scenarios.cardGrowsEased = async (can) => {
+scenarios.cardGrowsEased = async (can, push = 'cubic-bezier(.32, .72, 0, 1)') => {
   const linear = can === 'linear';
   const p = await page();
   const mv = moving(p);
-  const css = { '--rem-spring': 'linear(0, .3, .7, .95, 1.02, 1, 1)', '--ease-push': 'cubic-bezier(.32, .72, 0, 1)', '--ease-out': 'ease-out' };
+  const css = { '--rem-spring': 'linear(0, .3, .7, .95, 1.02, 1, 1)', '--ease-push': push, '--ease-out': 'ease-out' };
   const drawn = p.win.getComputedStyle;
   p.win.getComputedStyle = (el) => ({ ...drawn(el), getPropertyValue: (k) => css[k] || '', opacity: '1', borderTopLeftRadius: '20px' });
   p.win.CSS = { supports: (_, v) => linear || !/^linear\(/.test(v) };
@@ -3919,6 +3919,7 @@ scenarios.cardGrowsEased = async (can) => {
   return {
     glass: { easing: glass.how.easing, duration: glass.how.duration },
     clip: { easing: clip.how.easing, duration: clip.how.duration, offsets: clip.frames.map((f) => f.offset ?? null) },
+    fade: words.how.duration,
     // When, in ms, the words start to show, and when they are read whole.
     shows: words.frames.filter((f) => f.opacity === 0).map((f) => f.offset || 0).pop() * words.how.duration,
     read: words.frames.find((f) => f.opacity === 1).offset * words.how.duration,

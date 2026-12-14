@@ -1710,6 +1710,7 @@ def _eased(easing: str, t: float) -> float:
         at = t * (len(v) - 1)
         i = min(int(at), len(v) - 2)
         return v[i] + (v[i + 1] - v[i]) * (at - i)
+    easing = {"ease-out": "cubic-bezier(0, 0, .58, 1)"}.get(easing, easing)
     x1, y1, x2, y2 = (float(n) for n in easing[13:-1].split(","))
     lo, hi = 0.0, 1.0
     for _ in range(60):
@@ -1719,18 +1720,34 @@ def _eased(easing: str, t: float) -> float:
     return 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u**2 * y2 + u**3
 
 
-@pytest.mark.parametrize("can", ["linear", "no-linear"])
+@pytest.mark.parametrize(
+    ("can", "push", "fade"),
+    [
+        # The spring reaches within half a pixel at 0.62 of the glass's time: its fade fits.
+        ("linear", None, 440),
+        # A slower end leaves the words' fade running on past the glass's 440 ms.
+        ("no-linear", None, 455),
+        ("no-linear", "ease-out", 497.5),
+    ],
+)
 def test_a_card_s_words_are_cut_with_its_glass_and_seen_only_once_the_glass_is_whole(
-    can: str,
+    can: str, push: str | None, fade: float
 ) -> None:
-    out = _run("cardGrowsEased", can)
+    out = _run("cardGrowsEased", can, *([push] if push else []))
     # The cut moves as the glass does, the whole way, on a browser without linear() too.
     assert out["clip"] == {**out["glass"], "offsets": [None, None]}
     # Until the words show, the glass (300 px from the pill at its deepest) is within half a pixel
     # of its full size; then they fade in, not jump.
-    shows = out["shows"] / out["glass"]["duration"]
+    duration = out["glass"]["duration"]
+    shows = out["shows"] / duration
     assert round(300 * (1 - _eased(out["glass"]["easing"], shows)), 6) <= 0.5
+    # And they show as soon as it is: not held to the end of the glass's time.
+    first = next(
+        t / 1000 for t in range(1001) if 300 * (1 - _eased(out["glass"]["easing"], t / 1000)) <= 0.5
+    )
+    assert abs(shows - first) < 0.005
     assert out["read"] - out["shows"] >= 60
+    assert out["fade"] == pytest.approx(fade, abs=1)
     assert _run("chipWhose") == ["maren’s · ", "Living room"]
 
 
