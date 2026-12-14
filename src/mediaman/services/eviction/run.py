@@ -1079,8 +1079,7 @@ def _one_pass(
         clock,
     )
     run.count_arr_freed()
-    if cfg.mode == "on":
-        run.finish_left_over(disks, report, playing)
+    run.finish_left_over(disks, report, playing)
 
     def lines() -> dict[str, list[Candidate]]:
         return {

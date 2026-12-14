@@ -1200,6 +1200,15 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
     assert "all of it free space" in folder["words"]
 
 
+def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
+    out = _run("sideLine")
+    assert out == {
+        "start": "Evict only when a disk needs room",
+        "turnedOff": "Automatic eviction is off",
+        "discarded": "Evict only when a disk needs room",
+    }
+
+
 def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
     out = _run("evictionSave")
     assert out["edited"] == {"eviction_mode": "off", "keep_free_gb": 30}

@@ -31,8 +31,9 @@ def run_upgrade(conn: sqlite3.Connection) -> None:
 
     The mode is set only where none is stored: off without Radarr or Sonarr, off
     where the old dry run was on, off where cleanup was off (no folder deletion may remove from),
-    else on.
+    else on. Every run, a saved mode of "trial" (a mode that no longer exists) becomes off.
     """
+    _retire_trial(conn)
     if _meta(conn, UPGRADE_DONE) is not None:
         return
     if _is_fresh(conn):
@@ -42,6 +43,14 @@ def run_upgrade(conn: sqlite3.Connection) -> None:
         return
     book_finished_deletions(conn)
     clear_pending_deletions(conn, then=_finish)
+
+
+def _retire_trial(conn: sqlite3.Connection) -> None:
+    """Rewrite a saved "trial" mode as off, so that nothing reading the raw value would evict."""
+    with conn:
+        conn.execute(
+            "UPDATE settings SET value = 'off' WHERE key = 'eviction_mode' AND value = 'trial'"
+        )
 
 
 def _finish(conn: sqlite3.Connection, found: ClearedDeletions) -> None:

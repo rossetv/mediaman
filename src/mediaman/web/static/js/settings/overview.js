@@ -278,13 +278,6 @@
   }
 
   function wireCleanup() {
-    var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
-    // The switch is turned by its own script: read it once that has run.
-    var after = function () { setTimeout(paintSideLine, 0); };
-    if (tog) {
-      tog.addEventListener('click', after);
-      tog.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') after(); });
-    }
     ['radarr_url', 'radarr_api_key', 'sonarr_url', 'sonarr_api_key'].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) node.addEventListener('input', function () { paintRecoverable(true); });
@@ -359,5 +352,6 @@
     init: init,
     refreshOverviewHero: refreshOverviewHero,
     paintService: paintService,
+    paintSideLine: paintSideLine,
   };
 })();

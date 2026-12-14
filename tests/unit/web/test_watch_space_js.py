@@ -65,6 +65,7 @@ def test_eviction_off_counts_nothing_reclaimable_and_says_what_would_be():
     assert out["movies"] == "604 GB488 GB would be reclaimable"
     assert out["notice"][0].startswith("Automatic eviction is off.")
     assert out["rule"] == "Automatic eviction is off"
+    assert out["room"].endswith("with eviction on")
     assert "trial" not in " ".join([out["line"], *out["notice"], out["rule"]]).lower()
 
 

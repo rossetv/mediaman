@@ -8,6 +8,7 @@
  *   - The fold of what the AI recommendations send to OpenAI
  *
  * Cross-module dependencies:
+ *   MM.settings.overview.paintSideLine — repaints the side list's line about the switches
  *   MM.dom.fold                     — opens and shuts that fold
  *   MM.settings.rows                — folds an integration card's body open and shut
  *   MM.settings.savebar.markDirty   — invoked when a toggle flips so the
@@ -35,6 +36,11 @@
     if (field) field.disabled = !on;
   }
 
+  // The side list's line about the switch follows it, as it is turned and as Discard puts it back.
+  function paintSideLine() {
+    if (MM.settings.overview && MM.settings.overview.paintSideLine) MM.settings.overview.paintSideLine();
+  }
+
   function wireToggleSwitches() {
     function toggle(node) {
       if (node.getAttribute('aria-disabled') === 'true') return;
@@ -52,6 +58,7 @@
         }
       }
       markDirty();
+      paintSideLine();
     }
     document.querySelectorAll('.setg-pg [data-toggle]').forEach(function (n) {
       n.addEventListener('click', function () { toggle(n); });
@@ -82,6 +89,7 @@
       node.setAttribute('aria-checked', on ? 'true' : 'false');
       enable(node, on);
     });
+    paintSideLine();
   }
 
   function wireIntegrationCards() {

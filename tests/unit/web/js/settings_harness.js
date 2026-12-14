@@ -2237,6 +2237,32 @@ const scenarios = {
     return out;
   },
 
+  // The side list's line follows the eviction switch as it is turned, and when Discard puts it back.
+  async sideLine() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const input = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
+    const tog = h.add('span', { className: 'tog on' }, page);
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
+    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
+    tog.setAttribute('aria-checked', 'true');
+    const item = h.add('a', { className: 'stx-link' });
+    item.setAttribute('data-sec', 'cleanup');
+    const line = h.add('span', { className: 'stx-link__sub' }, item);
+    h.ctx.MM.api = { get: () => Promise.reject({}) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    h.ctx.MM.settings.toggles.init();
+    const out = { start: line.textContent };
+    tog.fire('click');
+    out.turnedOff = line.textContent;
+    input.value = 'on';
+    h.ctx.MM.settings.toggles.sync();
+    out.discarded = line.textContent;
+    return out;
+  },
+
   // Only what can be downloaded again follows whether Radarr or Sonarr is entered on the page, and the words with it.
   async recoverableNeedsArr() {
     const h = build();

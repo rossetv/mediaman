@@ -1128,17 +1128,14 @@ def test_storage_check_the_disk_again_starts_eviction_there_again(
 
 
 @pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
-def test_storage_a_trial_run_shows_only_what_is_free_and_what_would_have_gone(
-    browser: Any, watch_state: WatchApp
-) -> None:
+def test_storage_a_saved_trial_run_reads_as_off(browser: Any, watch_state: WatchApp) -> None:
     page = _open(browser, watch_state)
     try:
         _panel(page)
         assert _text(page, ".space-fig__one.is-on .space-fig__n") == "45 GB available of 1.6 TB"
-        assert "Trial run is on." in _text(page, "#space-storage .space-notice")
+        assert _text(page, "#space-storage .space-notice").startswith("Automatic eviction is off.")
         _tab(page, "evicted")
-        assert _text(page, "#space-evicted .space-list-head__title") == "Would have been evicted"
-        assert page.locator("#space-evicted .space-go").count() == 0
+        assert "Dockside" not in _text(page, "#space-evicted")
     finally:
         page.context.close()
 

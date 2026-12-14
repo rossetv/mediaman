@@ -25,7 +25,7 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `waiting` | Paper Lanterns waits for room on /media/movies |
 | `limit`, `limit_allowed` | The Hollow Archive held by the daily limit on /media/tv; then Allow pressed |
 | `untrusted` | /media/tv cannot be trusted (its folder is empty) |
-| `trial`, `off` | Eviction mode trial (with what it would have evicted) or off |
+| `trial`, `off` | Eviction off; `trial` is the old Trial run value saved by an earlier version, which reads as off |
 | `no_arr` | No Radarr or Sonarr set up; eviction off |
 | `upgrade` | The notice about the scheduled deletions called off |
 
@@ -38,7 +38,7 @@ A download of any title, evicted or new, goes `queued`, `downloading` (with a pe
 ## In a test
 
 ```python
-@pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
+@pytest.mark.parametrize("watch_state", ["off"], indirect=True)
 def test_the_meter(browser, watch_state, frames):
     context = capture.new_context(browser, watch_state.url, viewport="390",
                                   token=watch_state.token("amy"), reduced=False)
@@ -46,7 +46,7 @@ def test_the_meter(browser, watch_state, frames):
     page.goto(f"{watch_state.url}/")
     capture.settle(page)
     shot = capture.step_frames(page, lambda: page.click(".space-meter"), frames,
-                               name="meter", state="trial", viewport="390")
+                               name="meter", state="off", viewport="390")
 ```
 
 - `watch_app` is the running app (one per worker); `watch_state` puts it in a state first.
