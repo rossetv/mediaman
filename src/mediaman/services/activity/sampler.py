@@ -107,6 +107,8 @@ class Reading:
     point: Point
     sources: dict[str, str]  # plex, nzbget, docker: "ok", "down" or "off"
     sessions: list[PlexSession] = field(default_factory=list)
+    # Titles playing on mediaman's own web player and TVs that Plex does not list.
+    own: list[str] = field(default_factory=list)
     nzb: NzbReading | None = None
     cores: int | None = None  # the server's, as Docker tells it
     mem_total: float | None = None  # bytes, as Docker tells it
@@ -128,6 +130,34 @@ def _add(
         have[0] = (have[0] or 0) + cpu
     if mem is not None:
         have[1] = (have[1] or 0) + mem
+
+
+def own_playing() -> frozenset[tuple[str, str]]:
+    """Each user and Plex rating key of what plays on mediaman's own web player and TVs."""
+    # Imported here: the eviction package reads this one's sources, so a top-level import
+    # would be a cycle.
+    from mediaman.services.eviction.playing import own_plays
+
+    return frozenset(own_plays())
+
+
+def _own_titles(conn: sqlite3.Connection, plays: frozenset[tuple[str, str]]) -> list[str]:
+    """One title for each person and name: a show by its name, not each season or episode, so
+    one person on two episodes is one. A key no library row has is still somebody watching."""
+    names: set[tuple[str, str]] = set()
+    unknown = 0
+    for user, key in sorted(plays):
+        row = conn.execute(
+            "SELECT COALESCE(show_title, title) AS name FROM media_items WHERE id = ?"
+            " OR EXISTS (SELECT 1 FROM json_each(media_items.episode_keys) e"
+            " WHERE CAST(json_extract(e.value, '$.key') AS TEXT) = ?) LIMIT 1",
+            (key, key),
+        ).fetchone()
+        if row is not None and row["name"]:
+            names.add((user, str(row["name"])))
+        else:
+            unknown += 1
+    return sorted(name for _, name in names) + ["A title"] * unknown
 
 
 def _read_plex(
@@ -193,7 +223,12 @@ class Sampler:
         read_own: Callable[[], SelfReading] = read_self,
         cores: Callable[[], int] = own_cores,
         budget: float = BUDGET,
+        playing: Callable[[], frozenset[tuple[str, str]]] = own_playing,
     ) -> None:
+        self._playing = playing
+        self._titled: tuple[frozenset[tuple[str, str]], list[str]] | None = (
+            None  # the plays, and names
+        )
         self._lock = threading.Lock()  # held while a reading is taken
         self._state = threading.Lock()  # held only to hand over a reading
         self._read_own = read_own
@@ -374,17 +409,33 @@ class Sampler:
         elif docker_url:
             self._containers = {}
 
-        watching = sum(s.rate for s in sessions) if sources["plex"] == "ok" else None
+        listed = {s.rating_key for s in sessions}
+        playing = frozenset(self._playing())
+        # Plex lists some of these itself: they are not shown, or watched, twice.
+        unlisted = frozenset(p for p in playing if p[1] not in listed)
+        if self._titled is None or self._titled[0] != unlisted:
+            self._titled = (unlisted, _own_titles(conn, unlisted))
+        own_titles = self._titled[1]
+        plex_rate = sum(s.rate for s in sessions) if sources["plex"] == "ok" else None
+        # What mediaman sends on to its own viewers is watching, not "posters and searches".
+        streamed = tx if unlisted and tx is not None else None
+        watched = [v for v in (plex_rate, streamed) if v is not None]
+        watching = sum(watched) if watched else None
+        mm = None
+        if rx is not None:
+            # With a viewer on mediaman's own player, Plex listed or not, what went out is
+            # the stream: the rest is what mediaman took in beyond it.
+            mm = max(0.0, rx - tx) if playing and tx is not None else rx + (tx or 0)
         downloading = nzb.rate if nzb is not None else None
         parts_down = [v for v in (downloading, rx) if v is not None]
-        parts_up = [v for v in (watching, tx) if v is not None]
+        parts_up = [v for v in (plex_rate, tx) if v is not None]
         point: Point = {
             "at": round(at, 1),
             "down": _whole(sum(parts_down) if parts_down else None),
             "up": _whole(sum(parts_up) if parts_up else None),
             "dl": _whole(downloading),
             "watch": _whole(watching),
-            "mm": _whole((rx or 0) + (tx or 0) if rx is not None else None),
+            "mm": _whole(mm),
             "cpu": _pct(resources.host_cpu if resources else None),
             "mem_pct": _pct(resources.host_mem if resources else None),
             "plex_mem_pct": _pct(resources.plex_mem if resources else None),
@@ -395,6 +446,7 @@ class Sampler:
             point=point,
             sources=sources,
             sessions=sessions,
+            own=own_titles,
             nzb=nzb,
             cores=server.cores if server else None,
             mem_total=server.mem if server else None,

@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mediaman.services.eviction.config import EvictionConfig
 from mediaman.services.eviction.disks import LibraryDisk
-from mediaman.services.eviction.line import GB, available, line_for
+from mediaman.services.eviction.line import (
+    GB,
+    available,
+    eviction_day,
+    left_today,
+    line_for,
+    scan_zone,
+)
 from mediaman.services.eviction.playing import PlayingNow
-from tests.helpers.factories import insert_admin_user, insert_media_item
+from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 NOBODY = PlayingNow(frozenset(), frozenset(), True)
@@ -370,7 +378,7 @@ def _evicted_today(conn, evicted_gb, allowed_gb=0):
     conn.execute(
         "INSERT INTO eviction_days (disk_key, day, evicted_bytes, allowed_bytes)"
         " VALUES ('/media', ?, ?, ?)",
-        (NOW.date().isoformat(), evicted_gb * GB, allowed_gb * GB),
+        (eviction_day(NOW), evicted_gb * GB, allowed_gb * GB),
     )
 
 
@@ -575,3 +583,37 @@ def test_an_untrusted_disk_adds_no_keep_free_to_the_total(conn, root):
     )
 
     assert storage.keep_free_bytes == 20 * GB
+
+
+@pytest.fixture
+def utc_process(monkeypatch):
+    """A process whose own zone is UTC, as in a slim container with no system zone data."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+# 02:00 UTC on 2 June is still 1 June in New York.
+NEW_YORK_LATE = datetime(2026, 6, 2, 2, 0, tzinfo=UTC)
+
+
+def test_the_daily_limit_turns_over_at_midnight_in_the_scan_time_zone(conn, utc_process):
+    insert_settings(conn, scan_timezone="America/New_York")
+    conn.execute(
+        "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES ('/media', ?, ?)",
+        ("2026-06-01", 10 * GB),
+    )
+
+    assert left_today(conn, "/media", ON, NEW_YORK_LATE) == 240 * GB
+
+
+@pytest.mark.parametrize("zone", [None, "Not/AZone"], ids=["unset", "invalid"])
+def test_the_daily_limit_turns_over_at_utc_midnight_without_a_usable_scan_time_zone(
+    conn, utc_process, zone
+):
+    if zone:
+        insert_settings(conn, scan_timezone=zone)
+
+    assert eviction_day(NEW_YORK_LATE, scan_zone(conn)) == "2026-06-02"

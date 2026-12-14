@@ -510,7 +510,14 @@ def _deleted(conn, radarr):
         log_audit(conn, "401", "deleted", "Deleted: Film [rk:401]")
 
 
-@pytest.mark.parametrize("ended", [_replaced, _deleted], ids=["replaced", "deleted"])
+def _evicted(conn, radarr):
+    with conn:
+        log_audit(conn, "401", "evicted", "Evicted: Film [rk:401]")
+
+
+@pytest.mark.parametrize(
+    "ended", [_replaced, _deleted, _evicted], ids=["replaced", "deleted", "evicted"]
+)
 def test_a_spare_link_is_removed_not_put_back_where_the_old_file_is_not_to_come_back(
     conn, radarr, monkeypatch, ended
 ):

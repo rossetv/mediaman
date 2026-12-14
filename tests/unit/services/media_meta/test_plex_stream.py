@@ -3339,3 +3339,10 @@ def test_the_keys_of_every_users_streams_are_playing_keys(manager, plex):
     _start(manager, "bob", rating_key="456")
 
     assert manager.playing_keys() == {"123", "456"}
+
+
+def test_each_users_streams_are_told_with_whose_they_are(manager, plex):
+    _start(manager, "alice", rating_key="123")
+    _start(manager, "bob", rating_key="456")
+
+    assert manager.playing_items() == {("alice", "123"), ("bob", "456")}

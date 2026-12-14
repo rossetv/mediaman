@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # A mount that hangs must not hold the evictor: each read has a deadline, and a path
 # whose read is stuck is not read again until it ends.
 _usage_reads: DiskReads[tuple[int, int]] = DiskReads(4)
-_NO_ANSWER = "the disk does not answer"
+NO_ANSWER = "the disk does not answer"
 MOUNTS = "/proc/mounts"
 # Filesystems that spread one folder over several drives, so where a new file lands is
 # the pool's choice ("fuse." prefixes are dropped before the lookup).
@@ -253,7 +253,7 @@ def _usage(path: str) -> tuple[int, int]:
     return usage.total, usage.free
 
 
-def _has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
+def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
     """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
     for folder in set(folders):
         base = folder.rstrip("/")
@@ -284,10 +284,10 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     # emptied: the records can, for a title eviction took is marked as evicted while an
     # unplugged drive's titles are still there. The folder may be a link to where they are recorded.
     for folder, found in list(readings.items()):
-        if isinstance(found, _Reading) and found.empty and _has_titles(conn, folder, found.real):
+        if isinstance(found, _Reading) and found.empty and has_titles(conn, folder, found.real):
             readings[folder] = "the folder is empty"
     for folder in sorted(folders):
-        reading = readings[folder] or _NO_ANSWER
+        reading = readings[folder] or NO_ANSWER
         if isinstance(reading, str):
             logger.info("Library folder %s is not trusted: %s", folder, reading)
             out.append(LibraryDisk(folder, tuple(folders[folder]), (folder,), 0, 0, False, reading))
@@ -315,8 +315,11 @@ def _under(path: str, folder: str) -> bool:
 
 
 def disk_name(disk_key: str, disks: Sequence[LibraryDisk]) -> str:
-    """What to call the disk of *disk_key* to a person; the key itself once the disk is gone."""
-    return next((d.name for d in disks if d.disk_key == disk_key), disk_key)
+    """What to call the disk of *disk_key* to a person: the disk that has it as key or folder now
+    (a folder is a disk of its own while it cannot be read), else the key itself."""
+    found = next((d for d in disks if d.disk_key == disk_key), None)
+    found = found or next((d for d in disks if disk_key in d.folders), None)
+    return found.name if found else disk_key
 
 
 def disk_of_path(path: str, disks: list[LibraryDisk]) -> LibraryDisk | None:

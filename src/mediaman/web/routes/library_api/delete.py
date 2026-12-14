@@ -6,9 +6,9 @@ it at the barrel.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
-import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -16,20 +16,27 @@ from typing import TYPE_CHECKING
 import requests
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     import sqlite3
 
 from mediaman.db import get_db
 from mediaman.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.services.arr._room import plex_sessions
 from mediaman.services.arr._types import RadarrMovie, SonarrSeries
 from mediaman.services.arr.base import ArrClient, ArrError
 from mediaman.services.arr.match import verify_movie, verify_season
+from mediaman.services.eviction.playing import playing_now
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.infra.storage.deletion import unavailable_folder
+from mediaman.services.infra.settings_reader import plex_is_configured
+from mediaman.services.infra.storage.deletion import still_on_disk, unavailable_folder
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_admin
+from mediaman.web.auth.reauth import has_recent_reauth
+from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
     _confirm_delete_intent,
@@ -64,6 +71,21 @@ _DELETE_LIMITER = RateLimiter(
     max_per_day=300,
     key="actor",
 )
+
+# Deletes one session may make in a day without the password entered again lately.
+_DELETES_WITHOUT_PASSWORD = RateLimiter(max_attempts=3, window_seconds=86_400, key="actor")
+
+# The most seasons of one show a single request may delete.
+_MAX_SEASONS = 200
+
+
+class _DeleteBody(BaseModel):
+    """Optional: the other seasons of the same show to delete with this one, and a yes to delete
+    a title that is playing now."""
+
+    model_config = ConfigDict(extra="forbid")
+    seasons: list[str] = Field(default_factory=list, max_length=_MAX_SEASONS)
+    even_if_playing: bool = False
 
 
 class _Refused(Exception):
@@ -159,10 +181,8 @@ def _local_folders(paths: list[str], arr_folder: object, levels: int) -> set[str
     return found
 
 
-# Radarr removes a movie's folder in the background after it answers the
-# delete, so a file can outlive the call by a moment.
+# How long a file may outlive the delete Radarr/Sonarr answered.
 _LOCAL_GONE_WAIT_SECONDS = 5.0
-_LOCAL_GONE_POLL_SECONDS = 0.25
 
 
 def _on_disk(paths: list[str]) -> list[str]:
@@ -170,13 +190,7 @@ def _on_disk(paths: list[str]) -> list[str]:
 
 
 def _still_on_disk(paths: list[str]) -> list[str]:
-    """Return which of *paths* are still on disk once the wait for them to go runs out."""
-    deadline = time.monotonic() + _LOCAL_GONE_WAIT_SECONDS
-    left = _on_disk(paths)
-    while left and time.monotonic() < deadline:
-        time.sleep(_LOCAL_GONE_POLL_SECONDS)
-        left = _on_disk(left)
-    return left
+    return still_on_disk(paths, wait_seconds=_LOCAL_GONE_WAIT_SECONDS)
 
 
 def _upstream_failed(service: str) -> JSONResponse:
@@ -536,15 +550,105 @@ def _finalise_delete(
     logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username))
 
 
+def _reserve_delete(
+    conn: sqlite3.Connection, session_token: str | None, username: str
+) -> tuple[str, float] | bool:
+    """Count this request against the deletes a session makes without a recent password.
+
+    True when a password entered lately lets it delete uncounted; False once the day's deletes
+    are made; else what to hand `_DELETES_WITHOUT_PASSWORD.release` should it delete nothing.
+    """
+    if has_recent_reauth(conn, session_token, username):
+        return True
+    key = hash_token(session_token) if session_token else username
+    reserved_at = _DELETES_WITHOUT_PASSWORD.reserve(key)
+    return False if reserved_at is None else (key, reserved_at)
+
+
+def _snapshots(
+    conn: sqlite3.Connection, media_id: str, seasons: list[str]
+) -> list[tuple[str, MediaDeleteSnapshot]] | JSONResponse:
+    """The rows to delete by id, *media_id* first; an error answer when any may not be deleted.
+
+    An unknown id is answered as forbidden, so the endpoint tells nobody which ids exist.
+    """
+    ids = [media_id, *dict.fromkeys(s for s in seasons if s != media_id)]
+    found: list[tuple[str, MediaDeleteSnapshot]] = []
+    for each in ids:
+        try:
+            found.append((each, snapshot_media_for_delete(conn, each)))
+        except NotFound:
+            return respond_err("forbidden", status=403)
+        except Kept:
+            return _kept().response()
+        except DeletionRunning:
+            return respond_err("delete_refused", status=409, message=_DELETION_RUNNING_MESSAGE)
+    first = found[0][1]
+    if len(found) > 1 and (
+        first.media_type == "movie"
+        or not first.show_rating_key
+        or any(
+            other.media_type == "movie" or other.show_rating_key != first.show_rating_key
+            for _, other in found[1:]
+        )
+    ):
+        return _Refused(
+            "Only seasons of the same show can be deleted together; nothing was deleted"
+        ).response()
+    return found
+
+
+def _playing(
+    conn: sqlite3.Connection, secret_key: str, found: list[tuple[str, MediaDeleteSnapshot]]
+) -> tuple[str, bool] | None:
+    """Why *found* waits for a second yes, and whether that is only that Plex could not say
+    what plays: the first of it plays now, on mediaman or on Plex; None when nothing of it
+    plays. Nothing plays on a Plex that is not set up."""
+    configured = plex_is_configured(conn)
+    playing = playing_now(conn, lambda: plex_sessions(conn, secret_key) if configured else [])
+    plays = next(
+        (
+            snap
+            for each, snap in found
+            if each in playing.media_ids
+            or (snap.show_rating_key and snap.show_rating_key in playing.show_keys)
+        ),
+        None,
+    )
+    if plays is not None:
+        return f"{plays.title} is playing now. Delete it anyway?", False
+    if not playing.readable:
+        return (
+            f"mediaman couldn’t check whether {found[0][1].title} is playing on Plex. "
+            "Delete it anyway?",
+            True,
+        )
+    return None
+
+
+def _with_deleted(response: JSONResponse, deleted: list[str]) -> JSONResponse:
+    """*response* with the ids already deleted by this request added, when there are any."""
+    if not deleted:
+        return response
+    body = json.loads(bytes(response.body))
+    body["deleted"] = deleted
+    return JSONResponse(body, status_code=response.status_code)
+
+
 @router.post("/api/media/{media_id}/delete")
 def api_media_delete(
     media_id: str,
     request: Request,
+    body: _DeleteBody | None = None,
     username: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
 ) -> JSONResponse:
-    """Delete a media item via Radarr/Sonarr.
+    """Delete a media item via Radarr/Sonarr; with ``seasons``, other seasons of its show too.
 
-    Two-phase, three-transaction layout, deliberately split:
+    The request counts once against the limits however many seasons it deletes, and against
+    the deletes made without a recent password only when it deletes something. A title playing
+    now, or any while Plex cannot say what plays, is deleted only with ``even_if_playing``. Each item goes through the same
+    two-phase, three-transaction layout, deliberately split:
 
     1. Snapshot transaction: read the media row and capture identifiers, then release the
       lock.
@@ -556,41 +660,73 @@ def api_media_delete(
       reconciled.
     3. Cleanup transaction: audit row and deleted-media identity, prune scheduled_actions,
       drop the media_items row, mark the intent complete.
+
+    Items are deleted in turn; a failure stops the rest and its answer lists the ids
+    already deleted.
+    """
+    body = body or _DeleteBody()
+    conn = get_db()
+    reserved = _reserve_delete(conn, session_token, username)
+    if reserved is False:
+        logger.info("media.delete_needs_password user=%s", _sanitise_log_field(username))
+        return respond_err(
+            "reauth_required",
+            status=403,
+            message="Enter your password again to go on deleting.",
+            reauth_required=True,
+        )
+    sent: list[str] = []
+    try:
+        return _delete_all(media_id, body, request, conn, username, sent)
+    finally:
+        if not sent and isinstance(reserved, tuple):
+            _DELETES_WITHOUT_PASSWORD.release(*reserved)
+
+
+def _delete_all(
+    media_id: str,
+    body: _DeleteBody,
+    request: Request,
+    conn: sqlite3.Connection,
+    username: str,
+    sent: list[str],
+) -> JSONResponse:
+    """Delete *media_id* and the seasons *body* names with it; the answer to the request.
+
+    Each item Radarr/Sonarr is asked to delete is added to *sent*, whatever came of it.
     """
     if not _DELETE_LIMITER.check(username):
         logger.warning("media.delete_throttled user=%s", _sanitise_log_field(username))
         return respond_err(
             "too_many_requests", status=429, message=refusal(_DELETE_LIMITER, username)
         )
-    conn = get_db()
 
-    # Snapshot transaction: the helper opens ``BEGIN IMMEDIATE`` and rolls
-    # back on NotFound. We map "absent media row" to 403 so the
-    # endpoint cannot be used as an existence oracle (an authenticated
-    # caller learns "forbidden" rather than "not found" for unknown ids).
-    try:
-        snapshot = snapshot_media_for_delete(conn, media_id)
-    except NotFound:
-        return respond_err("forbidden", status=403)
-    except Kept:
-        return _kept().response()
-    except DeletionRunning:
-        return respond_err("delete_refused", status=409, message=_DELETION_RUNNING_MESSAGE)
+    found = _snapshots(conn, media_id, body.seasons)
+    if isinstance(found, JSONResponse):
+        return found
+    secret_key = request.app.state.config.secret_key
+    if not body.even_if_playing and (why := _playing(conn, secret_key, found)) is not None:
+        message, unreadable = why
+        # "playing" stays for older clients; plex_unreadable says it is only unknown.
+        extra = {"plex_unreadable": True} if unreadable else {}
+        return respond_err("playing", status=409, message=message, playing=True, **extra)
 
-    try:
-        intent_id, outcome = _run_arr_delete_branch(
-            snapshot,
-            conn=conn,
-            media_id=media_id,
-            secret_key=request.app.state.config.secret_key,
-            username=username,
-        )
-    except _Refused as refused:
-        logger.info("media.delete_refused id=%s reason=%s", media_id, refused.message)
-        return refused.response()
-    if isinstance(outcome, JSONResponse):
-        return outcome
-
-    _confirm_delete_intent(conn, intent_id)
-    _finalise_delete(snapshot, conn=conn, media_id=media_id, intent_id=intent_id, username=username)
-    return respond_ok({"id": media_id, "message": outcome})
+    deleted: list[str] = []
+    outcome: str | JSONResponse = ""
+    for each, snapshot in found:
+        try:
+            intent_id, outcome = _run_arr_delete_branch(
+                snapshot, conn=conn, media_id=each, secret_key=secret_key, username=username
+            )
+        except _Refused as refused:
+            logger.info("media.delete_refused id=%s reason=%s", each, refused.message)
+            return _with_deleted(refused.response(), deleted)
+        sent.append(each)
+        if isinstance(outcome, JSONResponse):
+            return _with_deleted(outcome, deleted)
+        _confirm_delete_intent(conn, intent_id)
+        _finalise_delete(snapshot, conn=conn, media_id=each, intent_id=intent_id, username=username)
+        deleted.append(each)
+    if len(deleted) > 1:
+        outcome = f"{len(deleted)} seasons of {found[0][1].title} deleted through Sonarr"
+    return respond_ok({"id": media_id, "ids": deleted, "message": outcome})
