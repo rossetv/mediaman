@@ -65,7 +65,7 @@ class TestExecute:
         self._insert_item(conn, "700", "Dry Run Movie")
         self._insert_scheduled_deletion(conn, "700", past)
 
-        with patch("mediaman.services.infra.storage.delete_path") as mock_delete:
+        with patch("mediaman.scanner.deletions.delete_tracked_files") as mock_delete:
             executor = DeletionExecutor(conn=conn, dry_run=True, cleanup_snoozes=False)
             result = executor.execute()
 

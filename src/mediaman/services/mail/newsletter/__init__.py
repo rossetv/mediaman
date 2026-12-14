@@ -24,6 +24,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from mediaman.core.audit import security_event
 from mediaman.core.format import format_day_month as _format_day_month
 from mediaman.core.time import now_utc
 from mediaman.services.eviction.config import read_eviction_config
@@ -232,6 +233,8 @@ def send_newsletter(
 
     if mark_notified and successfully_sent:
         write_sent(conn, Sent(since, week.at, week.to | set(successfully_sent)))
+        # An admin's send is recorded by the route that asked for it.
+        security_event(conn, event="newsletter.sent", detail={"sent_to": len(successfully_sent)})
 
     logger.info(
         "newsletter.sent",

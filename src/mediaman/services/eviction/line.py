@@ -13,8 +13,9 @@ import os
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mediaman.core.evicted import not_evicted
 from mediaman.core.format import normalise_media_type
@@ -26,12 +27,14 @@ from mediaman.scanner.repository._protection import (
 )
 from mediaman.scanner.repository.media_items import read_history_unread
 from mediaman.scanner.repository.rekeyed import is_kept_under_another_key
+from mediaman.scanner.repository.scheduled_actions import fetch_arr_removals
 from mediaman.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.services.arr.swap import UNDER_WAY
 from mediaman.services.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.services.eviction.copies import hand_picked_ids, is_fresh, lacks_arr_ids
 from mediaman.services.eviction.disks import LibraryDisk, library_disks, linked_titles
 from mediaman.services.eviction.playing import PlayingNow
+from mediaman.services.infra import get_string_setting
 from mediaman.services.infra.storage.deletion import path_within_delete_roots
 
 #: The unit of the keep-free amount and the daily limit, as format_bytes shows it.
@@ -121,9 +124,19 @@ class Storage:
     by_kind: Mapping[str, KindFigures]
 
 
-def eviction_day(now: datetime) -> str:
-    """The ``eviction_days.day`` of *now*: its UTC date."""
-    return now.astimezone(UTC).date().isoformat()
+def scan_zone(conn: sqlite3.Connection) -> tzinfo:
+    """The time zone the admin set for scans, which mediaman tells its days in; UTC when it is
+    unset or unknown."""
+    try:
+        return ZoneInfo(get_string_setting(conn, "scan_timezone", default="UTC") or "UTC")
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return UTC
+
+
+def eviction_day(now: datetime, zone: tzinfo = UTC) -> str:
+    """The ``eviction_days.day`` of *now*: its date in *zone*, whose midnight is the "tomorrow"
+    a held download is told to wait for."""
+    return now.astimezone(zone).date().isoformat()
 
 
 def left_today(
@@ -134,7 +147,7 @@ def left_today(
         return None
     row = conn.execute(
         "SELECT evicted_bytes, allowed_bytes FROM eviction_days WHERE disk_key = ? AND day = ?",
-        (disk_key, eviction_day(now)),
+        (disk_key, eviction_day(now, scan_zone(conn))),
     ).fetchone()
     evicted, allowed = (row[0], row[1]) if row else (0, 0)
     return max(cfg.daily_limit_gb * GB + allowed - evicted, 0)
@@ -152,7 +165,7 @@ def limit_stopped(
         return True
     row = conn.execute(
         "SELECT evicted_bytes, allowed_bytes FROM eviction_days WHERE disk_key = ? AND day = ?",
-        (disk_key, eviction_day(now)),
+        (disk_key, eviction_day(now, scan_zone(conn))),
     ).fetchone()
     return row is not None and row[0] >= cfg.daily_limit_gb * GB + row[1]
 
@@ -343,7 +356,10 @@ def line_for(
         f" AND mi.unlisted = 0 AND {not_evicted('mi')}",
         disk.library_ids,
     ).fetchall()
-    rows = [r for r in rows if _on_disk(r, disk.folders)]
+    # A delete Radarr/Sonarr accepted waits to be booked when its files go; deleting again would
+    # book the title twice.
+    taken = {d.media_item_id for d in fetch_arr_removals(conn)}
+    rows = [r for r in rows if r["id"] not in taken and _on_disk(r, disk.folders)]
     if not rows:
         return []
     held: set[str] = set().union(*read_held(conn).values())
