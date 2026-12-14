@@ -58,7 +58,7 @@ def test_a_decoding_error_is_mended_in_place_before_the_stream_is_loaded_anew() 
     assert out["resumed"]
 
 
-def test_a_pick_up_after_a_restart_that_never_starts_is_asked_for_again_and_never_given_up_on() -> None:
+def test_a_pick_up_after_a_restart_that_never_starts_is_asked_again_not_given_up_on() -> None:
     out = _run("slowPickUp")
     assert "is starting it" in out["starting"]
     assert out["errors"] == 0 and "didn&rsquo;t start" not in out["says"]
