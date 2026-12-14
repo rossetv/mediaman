@@ -124,9 +124,9 @@ def _secret_from_env(name: str) -> tuple[str, str, str] | None:
     return None
 
 
-def _check_secret_strength(where: str, secret: str) -> None:
+def _check_secret_strength(where: str, secret: str, *, warn_patterned: bool = True) -> None:
     """Raise ConfigError naming *where* when *secret* fails the minimum-entropy bar; warn when it
-    passes but follows a pattern."""
+    passes but follows a pattern, unless *warn_patterned* is false."""
     from mediaman.crypto._aes_key import _is_secret_key_patterned, _is_secret_key_strong
 
     if not _is_secret_key_strong(secret):
@@ -135,7 +135,7 @@ def _check_secret_strength(where: str, secret: str) -> None:
             "(256 bits from secrets.token_hex(32)) or 43+ URL-safe "
             f"base64 chars. {_GENERATE_HINT}"
         )
-    if _is_secret_key_patterned(secret):
+    if warn_patterned and _is_secret_key_patterned(secret):
         # Only a warning: refusing would lock out an install whose settings are encrypted with it.
         logger.warning(
             "%s follows a pattern and may be guessable. Rotate it to a random key "
@@ -218,7 +218,8 @@ def load_config() -> Config:
     previous = _secret_from_env("MEDIAMAN_SECRET_KEY_PREVIOUS")
     if previous is not None:
         secret_key_previous, previous_var, previous_where = previous
-        _check_secret_strength(previous_where, secret_key_previous)
+        # No pattern warning: this key is the one being rotated away from.
+        _check_secret_strength(previous_where, secret_key_previous, warn_patterned=False)
         if secret_key_previous == secret_key:
             raise ConfigError(
                 f"{previous_var} is the same as {current_var}. Set it to "
