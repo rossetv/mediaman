@@ -306,7 +306,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-fig.is-rolling { overflow: hidden; }
 /* Words that never change (eviction off, a trial run) keep no room for more. */
 .space-fig.is-fixed { min-height: 0; }
-.space-fig > .space-fig__one:not(.is-on) { opacity: 0; }
+/* Only the figure on show sizes the clip, so a long line of the whole keeps no room under a kind's. */
+.space-fig > .space-fig__one:not(.is-on) { opacity: 0; height: 0; }
 .space-fig__n {
   display: flex;
   flex-wrap: wrap;
@@ -435,8 +436,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-body[data-show] .space-stat:not(.is-shown) { opacity: .5; }
 .space-count { font-variant-numeric: tabular-nums; }
 .space-stage { position: relative; flex: 1 0 auto; display: grid; min-height: 560px; }
-.space-layer { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-push); }
-/* The old layer goes first, then the new one comes: they never print over each other. */
+.space-layer { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; transition: opacity var(--dur) linear, transform var(--dur-slow) var(--ease-push); }
+/* The old layer goes first, then the new one comes: they never print over each other. A linear fade
+   holds the old one until the new one starts, as an eased one would leave nothing for a beat. */
 .space-layer.is-off { opacity: 0; transform: translateX(calc(18px * var(--dx, 1))); pointer-events: none; }
 .space-cats { display: flex; flex-direction: column; margin: 8px 0 0; }
 .space-cat {
@@ -466,6 +468,10 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-cat[aria-disabled="true"]:hover { background: none; }
 }
 .space-cat[aria-disabled="true"] > .ico { visibility: hidden; }
+/* A kind that holds nothing, or nothing in the total, is drawn quieter than one that fills a part. */
+.space-cat.is-empty b, .space-cat.is-empty .space-cat__size > .space-count,
+.space-cat.is-unread .space-cat__size > .space-count { color: var(--t3); }
+.space-cat.is-empty .space-dot { opacity: .45; }
 .space-peek { display: flex; min-height: 42px; }
 .space-peek .space-mini { width: 28px; height: 42px; margin-left: -12px; border-radius: var(--r-xxs); outline: 1px solid var(--g-edge); outline-offset: 0; transition: transform var(--dur) var(--ease-out); }
 .space-peek .space-mini:nth-child(1) { z-index: 3; }
@@ -538,8 +544,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 }
 .space-all > .ico { font-size: 9px; }
 
-/* Its rows, the cards a pointer lights, lie inside the column like the stats above them. Every row
-   keeps the end of it for an admin's Delete, so nothing in a row moves when Delete shows. */
+/* Its rows, the cards a pointer lights, lie inside the column like the stats above them. In a list
+   with a Delete every row keeps the end of it for one, so the figures line up and nothing in a row
+   moves when Delete shows; a list with none keeps no room for it. */
 .space-heavy { --del: 36px; list-style: none; }
 .space-heavy__slot { position: relative; display: grid; min-height: 64px; }
 .space-heavy__slot.is-moving { min-height: 0; overflow: hidden; }
@@ -551,15 +558,17 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   grid-template-rows: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
   column-gap: 13px;
   min-height: 64px;
-  padding: 5px calc(var(--del) + 10px) 5px var(--row-pad, 10px);
+  padding: 5px var(--row-pad, 10px);
   border-radius: var(--r-lg);
   transition: background-color var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out);
 }
+.space-heavy:has(.can-delete) .space-heavy__row { padding-right: calc(var(--del) + 8px); }
 .space-heavy__row > .space-mini { grid-area: 1 / 1 / -1 / 2; align-self: center; }
-.space-heavy__row > b,
-.space-heavy__row > small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-heavy__row > b { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space-heavy__row > b { grid-area: 2 / 2; align-self: baseline; font-size: 14px; font-weight: 500; line-height: 1.3; }
-.space-heavy__row > small { grid-area: 3 / 2 / 4 / 4; font-size: 12px; color: var(--t3); }
+/* Where it is too long for the row it goes on to a second line, between its parts, never cut. */
+.space-heavy__row > small { grid-area: 3 / 2 / 4 / 4; display: block; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--t3); }
+.space-heavy__row > small > span { white-space: nowrap; }
 .space-heavy__row > .space-line { grid-area: 4 / 2 / 5 / 4; }
 .space-heavy__size { grid-area: 2 / 3; align-self: baseline; text-align: right; font-size: 14px; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (hover: hover) {

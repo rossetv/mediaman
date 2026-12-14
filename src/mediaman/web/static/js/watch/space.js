@@ -45,6 +45,7 @@
   var INK_W = 100; // the width the tab's pill is scaled from
   var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
   var IDLE_MS = 15000; // and otherwise, while the panel is open
+  var DONE_MS = 150; // keeps and deletes that end within this of each other ask for the figures once
   var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
   var PLAY_MS = 1300; // from Ready to Play
   var LEAVE_MS = 1400; // from Play to the row leaving the Evicted list
@@ -477,6 +478,13 @@
     if (idle()) return 'idle';
     var h = held(kind);
     return h === 'limit' ? 'limit' : h ? 'stopped' : 'room';
+  }
+
+  /* A kind that lies only on disks that cannot be read: the total leaves it out. */
+  function unread(k) {
+    var kind = stats.storage.kinds[k];
+    var on = (kind && kind.disks || []).map(diskOf).filter(Boolean);
+    return on.length > 0 && on.every(function (d) { return !d.readable; });
   }
 
   function held(kind) {
@@ -1659,6 +1667,7 @@
   function roomWords(k) {
     var key = roomKey(k);
     var kind = stats.storage.kinds[k];
+    if (unread(k)) return 'not in the total';
     if (key === 'none') return 'none reclaimable';
     if (key === 'stopped') return 'eviction stopped';
     if (key === 'limit') return 'held for today';
@@ -1806,13 +1815,14 @@
     var sub = el('small');
     var tag = TAGS[item.tag] || TAGS.reclaimable;
     var stopped = item.tag === 'reclaimable' && (item.held || roomKey(k) === 'stopped' || roomKey(k) === 'limit');
-    add(sub, el('span', 'space-tag ' + tag[1], stopped ? 'Reclaimable, stopped' : tag[0]), text(' · '));
+    sub.append(el('span', 'space-tag ' + tag[1], stopped ? 'Reclaimable, stopped' : tag[0]));
     var bits = [];
     if (item.seasons) bits.push(plural(item.seasons, 'season'));
     if (item.tag === 'arrived_today') bits.push('Stays at least a day');
     else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
     else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
-    sub.append(bits.join(' · '));
+    // Each part whole, its dot kept at the end of a line, so a line too long breaks between parts.
+    bits.forEach(function (b) { add(sub, text('\u00a0· '), el('span', '', b)); });
     var line = el('span', 'space-line');
     var fill = el('span', 'space-line__fill' + (item.tag === 'reclaimable' && !stopped ? ' space-hatch' : ''));
     fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
@@ -1974,7 +1984,7 @@
     return send(false).catch(function (err) {
       if (!err || err.error !== 'playing') throw err;
       return window.UIFeedback.confirm({
-        title: 'Playing now',
+        title: err.data && err.data.plex_unreadable ? 'Couldn’t check Plex' : 'Playing now',
         body: MM.api.messageOf(err, 'It is playing now. Delete it anyway?'),
         confirmLabel: 'Delete anyway',
         confirmVariant: 'danger'
@@ -2025,7 +2035,11 @@
           if (del && del.isConnected) del.focus({ preventScroll: true });
           return;
         }
-        core.toast('Couldn’t delete ' + item.title + '. ' + MM.api.messageOf(err, 'Try again.'), { variant: 'error' });
+        var why = MM.api.messageOf(err, 'Try again.');
+        var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
+        core.toast(part && part < ids.length
+          ? 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why
+          : 'Couldn’t delete ' + item.title + '. ' + why, { variant: 'error' });
         refreshQuietly();
       });
     });
@@ -2187,6 +2201,7 @@
     var figIn = k ? Z.figKind : Z.figAll;
     var figOut = k ? Z.figAll : Z.figKind;
     var gone = figOut;
+    var tall = Z.fig.offsetHeight;
     if (k && was && !quiet) {
       // From one kind straight to another: what it said rolls away as the new words roll in.
       gone = Z.figKind.cloneNode(true);
@@ -2200,7 +2215,11 @@
       figOut.classList.remove('is-on');
       figIn.classList.add('is-on');
     }
-    if (!quiet) rollFigure(gone, figIn, gone !== figOut);
+    if (!quiet) {
+      rollFigure(gone, figIn, gone !== figOut);
+      // The clip takes the height of the figure that comes, with it, so what is below glides there.
+      if (Z.fig.offsetHeight !== tall) anim(Z.fig, [{ height: tall + 'px' }, { height: Z.fig.offsetHeight + 'px' }], dur());
+    }
     figOut.setAttribute('aria-hidden', 'true');
     figIn.setAttribute('aria-hidden', 'false');
     if (!quiet) {
@@ -2226,7 +2245,8 @@
       if (was.temp && was.gone !== gone) was.gone.remove();
       Z.roll = null;
     }
-    var h = gone.offsetHeight;
+    // The one going no longer sizes the clip: its own height is that of its words.
+    var h = gone.scrollHeight;
     var opts = { duration: dur(), easing: core.token('--ease-out', 'ease-out') };
     // A copy that is going stays where it ended until it is taken away, so it is never seen back in place.
     var a = anim(gone, [{ transform: 'translateY(' + y + 'px)', opacity: 1 }, { transform: 'translateY(' + -h + 'px)', opacity: 1 }], opts.duration, temp ? Object.assign({ fill: 'forwards' }, opts) : opts);
@@ -2334,17 +2354,24 @@
     if (k && Z.figKind.classList.contains('is-on')) kindFigure(k);
     // A kind on a disk where eviction is stopped or held: what of it is reclaimable is not known now.
     var stopped = !!k && (roomKey(k) === 'stopped' || roomKey(k) === 'limit');
+    var h = heldDisks();
+    // What held or stopped disks would free, less what lies on a disk that cannot be read: that is
+    // not in the total, so no part of the whole is said to be more than it.
+    var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes - s.disks.reduce(function (n, d) {
+      return n + (d.readable ? 0 : d.evictable_bytes || 0);
+    }, 0));
+    var nothing = !k && !idle() && !s.reclaimable_bytes && !(h.length && heldBytes);
     var none = k === 'other' || (!!kind && !kind.reclaimable_bytes && !stopped);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
     var st = Z.stat;
-    setStat(st.stays, k ? kind.size_bytes - room : s.stays_bytes, swap);
-    put(st.stays.cap, k === 'other' ? 'never evicted' : stopped ? 'for now' : 'won’t be evicted', swap);
-    st.room.box.classList.toggle('is-none', none);
-    st.room.box.classList.toggle('is-dim', !none && (stopped || idle() || (!k && heldDisks().length > 0)));
-    setStat(st.room, none || stopped ? null : room, swap);
-    var h = heldDisks();
-    var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes);
-    (swap ? roll : say)(st.room.cap, none ? 'none of it' : idle() ? 'with eviction on'
+    var out = !!k && unread(k);
+    st.stays.box.classList.toggle('is-dim', out);
+    setStat(st.stays, out ? null : k ? kind.size_bytes - room : s.stays_bytes, swap);
+    put(st.stays.cap, out ? 'not in the total' : k === 'other' ? 'never evicted' : stopped ? 'for now' : 'won’t be evicted', swap);
+    st.room.box.classList.toggle('is-none', none || nothing);
+    st.room.box.classList.toggle('is-dim', !none && !nothing && (stopped || idle() || (!k && h.length > 0)));
+    setStat(st.room, none || stopped || nothing ? null : room, swap);
+    (swap ? roll : say)(st.room.cap, none ? 'none of it' : nothing ? 'nothing to reclaim' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
       : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
       : 'evicted if needed');
@@ -2372,6 +2399,9 @@
         countTo(c.v, s.kinds[key].size_bytes);
         // A kind with no titles has nothing to open.
         if (LISTED.indexOf(key) >= 0 && !s.kinds[key].titles) c.box.setAttribute('aria-disabled', 'true'); else c.box.removeAttribute('aria-disabled');
+        // Nothing of it, or none of it in the total: drawn quieter than a kind that fills a part.
+        c.box.classList.toggle('is-empty', !s.kinds[key].size_bytes);
+        c.box.classList.toggle('is-unread', unread(key));
         say(c.sub, subOf(key));
         say(c.room, roomWords(key));
       });
@@ -3183,9 +3213,13 @@
     if (spaceMenu) spaceMenu.close(false);
   }
 
-  /* A keep or a delete in the list or a title's details changes the figures. */
+  /* A keep or a delete in the list or a title's details changes the figures: those that end
+     together, as a show's seasons do, ask for them once. */
+  var doneTimer = 0;
   document.addEventListener('mm:watch-admin', function (e) {
-    if (e.detail && e.detail.phase === 'done') refreshQuietly();
+    if (!e.detail || e.detail.phase !== 'done') return;
+    clearTimeout(doneTimer);
+    doneTimer = setTimeout(refreshQuietly, DONE_MS);
   });
 
   // A panel opened by the address before the page loaded has asked already.

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -21,6 +22,8 @@ pytestmark = pytest.mark.e2e
 
 GB = 1 << 30
 Stats = dict[str, Any]
+# Phones capture.VIEWPORTS does not list, drawn as it draws its own phone.
+PHONES = {"402": (402, 874), "440": (440, 956)}
 
 
 def _open(
@@ -31,7 +34,17 @@ def _open(
     path: str = "/",
 ) -> Any:
     """*path* signed in as amy, every /api/dashboard/stats answer first changed by *stats*."""
-    context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
+    if viewport in PHONES:
+        width, height = PHONES[viewport]
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            device_scale_factor=3,
+            is_mobile=True,
+            has_touch=True,
+        )
+        context.add_cookies([{"name": "session_token", "value": app.token("amy"), "url": app.url}])
+    else:
+        context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("amy"))
     if stats:
 
         def changed(route: Any) -> None:
@@ -237,6 +250,11 @@ def test_storage_a_kind_with_no_titles_says_so_and_opens_nothing(
         cat = ".space-cat[data-k='anime']"
         assert page.get_attribute(cat, "aria-disabled") == "true"
         assert page.inner_text(f"{cat} small") == "No shows yet"
+        # Drawn quieter than a kind that fills a part of the bar.
+        name = "([sel]) => getComputedStyle(document.querySelector(sel)).color"
+        assert page.evaluate(name, [f"{cat} b"]) != page.evaluate(
+            name, [".space-cat[data-k='movie'] b"]
+        )
         page.click(cat, force=True)
         capture.settle(page)
         assert page.locator(".space-layer[data-layer='all']:not(.is-off)").count() == 1
@@ -366,3 +384,187 @@ def test_storage_opening_storage_by_its_address_asks_for_each_list_once(
         assert asked["stats"] == 1 and asked["reclaimable"] == 1 and asked["evicted"] == 1, asked
     finally:
         context.close()
+
+
+# The opacity of the layer that goes and of the one that comes, at a moment of the change.
+_LAYERS = """() => {
+  const at = k => document.querySelector(`.space-stage > .space-layer[data-layer='${k}']`);
+  const o = n => n ? Number(getComputedStyle(n).opacity) : 0;
+  return [o(at('all')), o(at('movie'))];
+}"""
+
+
+def _sampled(page: Any, action: Callable[[], object], to_ms: int = 320) -> list[list[float]]:
+    page.evaluate("() => { window.__watchSeen = undefined; }")
+    action()
+    page.evaluate(capture._TWO_FRAMES)
+    seen = []
+    for t in range(0, to_ms + 1, 10):
+        page.evaluate(capture._SEEK, t)
+        seen.append(page.evaluate(_LAYERS))
+    page.evaluate(capture._RELEASE)
+    return seen
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_the_whole_and_a_kind_cross_by_an_even_fade_with_no_blank_beat(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        into = _sampled(page, lambda: page.click(".space-cat[data-k='movie']"))
+        page.wait_for_selector(".space-layer[data-layer='movie'] .space-heavy__row")
+        capture.settle(page)
+        back = _sampled(page, lambda: page.click(".space-layer:not(.is-off) .space-back"))
+        for went, came, seen in ((0, 1, into), (1, 0, back)):
+            # Evenly: two fifths of the way through its 100ms the going layer still shows over half.
+            assert seen[4][went] > 0.5, seen[:12]
+            # Never both gone for more than a beat: at most two samples 10ms apart show nothing.
+            blank = [n for n, o in enumerate(seen) if max(o) < 0.1]
+            assert len(blank) <= 2, (blank, seen[:16])
+            assert seen[-1][came] == 1
+    finally:
+        page.context.close()
+
+
+# Each heavy row's detail line: whether all of it shows, and how many lines it takes.
+_DETAILS = """() => [...document.querySelectorAll('.space-layer:not(.is-off) .space-heavy__row > small')]
+  .map(s => [s.scrollWidth <= s.clientWidth + 0.5,
+    Math.round(s.getBoundingClientRect().height / parseFloat(getComputedStyle(s).lineHeight))])"""
+
+
+@pytest.mark.parametrize("kind", ["tv", "anime"])
+@pytest.mark.parametrize("viewport", ["390", "402", "440"])
+def test_storage_a_heavy_row_s_detail_is_never_cut_on_a_phone(
+    browser: Any, watch_state: WatchApp, viewport: str, kind: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        _kind(page, kind)
+        details = page.evaluate(_DETAILS)
+        assert details and all(whole for whole, _ in details), details
+        assert all(lines <= 2 for _, lines in details), details
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["limit", "stopped"], indirect=True)
+def test_storage_a_stopped_heavy_row_s_longer_detail_is_never_cut_on_a_phone(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "440")
+    try:
+        _panel(page)
+        _kind(page, "tv")
+        details = page.evaluate(_DETAILS)
+        assert details and all(whole for whole, _ in details), details
+    finally:
+        page.context.close()
+
+
+# A heavy row's right edge, its padding there, and where its slot's Delete stands, if it has one.
+_GUTTER = """() => [...document.querySelectorAll('.space-layer:not(.is-off) .space-heavy__slot')].map(slot => {
+  const row = slot.querySelector('.space-heavy__row');
+  const del = slot.querySelector('.space-heavy__del');
+  const r = row.getBoundingClientRect();
+  return { right: r.right, pad: parseFloat(getComputedStyle(row).paddingRight),
+    left: parseFloat(getComputedStyle(row).paddingLeft),
+    del: del ? [del.getBoundingClientRect().left, del.getBoundingClientRect().right] : null };
+})"""
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_heavy_rows_keep_a_tight_gutter_for_delete_and_none_without_it(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+
+    def no_deletes(route: Any) -> None:
+        got = route.fetch()
+        body = got.json()
+        for item in body["items"]:
+            item["media_ids"] = []
+        route.fulfill(response=got, body=json.dumps(body))
+
+    # The shows' list as one with nothing an admin may delete.
+    page.context.route("**/api/dashboard/heaviest?kind=tv*", no_deletes)
+    try:
+        _panel(page)
+        _kind(page, "movie")
+        rows = page.evaluate(_GUTTER)
+        dels = [r for r in rows if r["del"]]
+        assert dels and len({r["pad"] for r in rows}) == 1, rows
+        width = dels[0]["del"][1] - dels[0]["del"][0]
+        assert rows[0]["pad"] == width + 8
+        # Its Delete stands in the middle of the gutter.
+        for r in dels:
+            assert abs((r["right"] - r["del"][1]) - 4) < 0.5, r
+        page.click(".space-layer:not(.is-off) .space-back")
+        page.wait_for_selector(".space-layer[data-layer='all']:not(.is-off)")
+        capture.settle(page)
+        _kind(page, "tv")
+        rows = page.evaluate(_GUTTER)
+        # A list with no Delete keeps no room for one: its figures end where the rows' edge is.
+        assert rows and all(not r["del"] and r["pad"] == r["left"] for r in rows), rows
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
+        page.context.close()
+
+
+def _gb(words: str) -> list[float]:
+    """Every size in *words*, in GB."""
+    return [
+        float(n) * (1024 if unit == "TB" else 1)
+        for n, unit in re.findall(r"([\d.]+)\s(GB|TB)", words.replace("\u00a0", " "))
+    ]
+
+
+@pytest.mark.parametrize("watch_state", ["untrusted"], indirect=True)
+def test_storage_no_part_said_is_more_than_the_whole_while_a_disk_cannot_be_read(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        _panel(page)
+        total = _gb(page.inner_text(".space-fig__one.is-on .space-fig__n small"))[0]
+        strip = _gb(page.inner_text(".space-stats"))
+        assert strip and max(strip) <= total, (strip, total)
+        for k in ("tv", "anime"):
+            row = page.inner_text(f".space-cat[data-k='{k}'] .space-cat__size")
+            # The kinds on the disk that cannot be read are named as left out of the total.
+            assert "not in the total" in row, row
+        _kind(page, "tv")
+        strip = _gb(page.inner_text(".space-stats"))
+        assert all(n <= total for n in strip), (strip, total)
+    finally:
+        page.context.close()
+
+
+# The room the figure leaves under the line it shows.
+_FIG_SPARE = """() => {
+  const fig = document.querySelector('.space-fig').getBoundingClientRect();
+  const line = document.querySelector('.space-fig__one.is-on .space-fig__line').getBoundingClientRect();
+  return fig.bottom - line.bottom;
+}"""
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("watch_state", ["limit", "stopped"], indirect=True)
+def test_storage_a_kind_where_eviction_is_held_keeps_no_long_gap_above_the_bar(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        # The whole's long line, of the disk held or stopped, is not kept room for under a kind's.
+        _kind(page, "tv")
+        spare = page.evaluate(_FIG_SPARE)
+        assert spare < 24, spare
+        page.click(".space-layer:not(.is-off) .space-back")
+        page.wait_for_selector(".space-layer[data-layer='all']:not(.is-off)")
+        capture.settle(page)
+        assert page.evaluate(_FIG_SPARE) < 2
+    finally:
+        page.context.close()
