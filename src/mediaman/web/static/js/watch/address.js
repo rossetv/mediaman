@@ -90,11 +90,11 @@
 
   /* ── Paths ──
      The layers read and write the page's address as it always was, the query and the hash of
-     "/"; the bar shows it as a path: /show/severance-9530, /settings/users, /storage/deleted.
+     "/"; the bar shows it as a path: /show/severance-9530, /settings/users, /storage/evicted.
      The number at the end of a title's path decides; its name is only for people. */
 
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // the History pane's own
-  var STORAGE = /^#storage(?:-(scheduled|deleted|activity))?$/;
+  var STORAGE = /^#storage(?:-(reclaimable|evicted|activity))?$/;
   var TITLE = /^#title=([^&]+)(?:&season=([0-9]{1,4}))?$/;
   var names = {}; // what each title's (and person's) path says before its number, by ref
 
@@ -162,7 +162,7 @@
         query.delete('h');
         if (h.toString()) own.push(['h', h.toString()]);
       }
-    } else if ((m = /^\/storage(?:\/(scheduled|deleted|activity))?$/.exec(path))) {
+    } else if ((m = /^\/storage(?:\/(reclaimable|evicted|activity))?$/.exec(path))) {
       hash = '#storage' + (m[1] ? '-' + m[1] : '');
     } else if ((m = /^\/genre\/([A-Za-z0-9-]{1,40})$/.exec(path))) {
       own.push(['genre', m[1].toLowerCase()]);

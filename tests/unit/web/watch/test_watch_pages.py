@@ -774,7 +774,7 @@ class TestWatchRows:
             "/genre/action?type=movie&decade=1990s",
             "/person/9001-jane-doe",
             "/search?q=the+long+coast%26%23",
-            "/storage/deleted",
+            "/storage/evicted",
         ],
     )
     def test_back_may_return_to_a_title_open_on_the_watch_page(self, get, origin):
