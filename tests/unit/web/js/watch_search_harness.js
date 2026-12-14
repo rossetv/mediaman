@@ -100,7 +100,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     MM: {
       api: {
         get: (url) => (url === '/api/watch/explore' && ctx.categories ? Promise.resolve(ctx.categories)
-          : url === '/api/users/me/notifications' ? Promise.resolve(ctx.notifications || { email: 'a@example.com', ready: true })
+          : url === '/api/users/me/notifications' ? Promise.resolve(ctx.notifications || { email: 'a@example.com', ready: true, mail_ready: true })
           : url === '/api/search/assist' && !assistWaits ? Promise.resolve({ ...assist })
           : new Promise((resolve, reject) => { calls.push({ url, resolve, reject }); })),
         post: (url, body, opts) => new Promise((resolve, reject) => { calls.push({ method: 'POST', url, body, opts, resolve, reject }); }),
@@ -845,9 +845,10 @@ const scenarios = {
   },
 
   // Download again by someone with no email: the toast promises none and links to the settings.
-  async evictedNoEmail() {
+  // *mailReady* false: the server sends no mail at all.
+  async evictedNoEmail(mailReady = true) {
     const p = load({ ...VIEWER, tmdb_configured: true });
-    p.ctx.notifications = { email: null, ready: true };
+    p.ctx.notifications = { email: null, ready: true, mail_ready: mailReady };
     const toasts = [];
     p.ctx.UIFeedback = { toast: (m, o) => toasts.push([m, o && o.action && o.action.label]), error: () => {} };
     const request = { url: '/api/media/redownload', body: { title: 'Tallow Hill', tmdb_id: 5 } };
@@ -860,6 +861,8 @@ const scenarios = {
     await settle();
     return { toasts };
   },
+
+  async evictedNoMailServer() { return scenarios.evictedNoEmail(false); },
 
   // An evicted title found outside the library: drained and marked, and Download again takes it
   // the whole way back on its own button.

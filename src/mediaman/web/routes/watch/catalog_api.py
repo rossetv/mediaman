@@ -41,6 +41,7 @@ from mediaman.services.eviction.copies import is_fresh
 from mediaman.services.eviction.line import ARRIVED_TODAY_FOR
 from mediaman.services.infra import disk_cache
 from mediaman.services.mail.choices import user_choices
+from mediaman.services.mail.provider import load_mailer
 from mediaman.services.media_meta.item_enrichment import tidy_summary
 from mediaman.services.media_meta.omdb import get_omdb_key, is_key_refused, lookup_ratings
 from mediaman.services.media_meta.plex_watch import (
@@ -1275,6 +1276,11 @@ def _title_of_fields(
         service = "radarr" if kind == "movie" else "sonarr"
         email = get_user_email(conn, username)
         choices = user_choices(conn, username)
+        # Whether a ready email will reach this person: with an address and the choice on. None
+        # where the server sends no mail, so the page says nothing of email.
+        mail: str | None = None
+        if load_mailer(conn, secret) is not None:
+            mail = "none" if email is None else "on" if choices and choices["ready"] else "off"
         out["download"] = {
             "state": state,
             "pct": pct,
@@ -1288,8 +1294,7 @@ def _title_of_fields(
                 tmdb_id=tmdb_id,
                 tvdb_id=(fields["tvdb_id"] or arr.tvdb_id(tmdb_id)) if kind == "tv" else None,
             ),
-            # Whether a ready email will reach this person: with an address and the choice on.
-            "mail": "none" if email is None else "on" if choices and choices["ready"] else "off",
+            "mail": mail,
             "service": service,
             "tmdb_id": tmdb_id,
             # An evicted film comes back by Download again, which anyone may press.

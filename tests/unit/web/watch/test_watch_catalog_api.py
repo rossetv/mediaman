@@ -2156,6 +2156,15 @@ class TestTitleDownloadNotify:
 
     OWN = "viewer@example.com"
 
+    @pytest.fixture(autouse=True)
+    def mail_set_up(self, monkeypatch):
+        """The server can send mail unless a test turns it off."""
+        state = {"on": True}
+        monkeypatch.setattr(
+            catalog_api, "load_mailer", lambda conn, key: object() if state["on"] else None
+        )
+        return state
+
     @pytest.fixture
     def emailed(self, viewer, library, tmdb, arr):
         library.execute("UPDATE admin_users SET email = ? WHERE username = 'viewer'", (self.OWN,))
@@ -2179,6 +2188,11 @@ class TestTitleDownloadNotify:
 
     def test_mail_is_none_without_an_address(self, viewer, library, tmdb, arr):
         assert self._mail(viewer) == "none"
+
+    def test_mail_says_nothing_where_the_server_cannot_send_mail(self, emailed, mail_set_up):
+        mail_set_up["on"] = False
+
+        assert self._mail(emailed) is None
 
     def test_an_own_unsent_notification_of_a_movie(self, emailed, library):
         insert_download_notification(library, email=self.OWN.upper(), tmdb_id=12)

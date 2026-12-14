@@ -60,20 +60,23 @@ const scenarios = {
   },
 
   // Download again for someone with no email: nothing promises one, and the way to add one is there.
-  async filmNoEmail() {
+  // *mail* null: the server sends no mail, so nothing is said of email.
+  async filmNoEmail(mail = 'none') {
     let reply = film('evicted', null);
-    reply.download.mail = 'none';
+    reply.download.mail = mail;
     const p = load({ clock: true, routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))) } });
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
     await settle();
     reply = film('queued', null);
-    reply.download.mail = 'none';
+    reply.download.mail = mail;
     click(p.doc, p.q('[data-ttl-act="primary"]'));
     await settle();
     const links = p.ttl().querySelectorAll('[data-ttl-part="under"] a').map((a) => a.getAttribute('href'));
     return { toasts: p.toasts.map((t) => t.message), link: links.find((h) => h.startsWith('/?you=')), under: p.text('[data-ttl-part="under"]') };
   },
+
+  async filmNoMailServer() { return scenarios.filmNoEmail(null); },
 
   // The title answers Downloading with nothing downloaded while the way back is Queued: the page says Queued.
   async queuedIsNotOnePercent() {
@@ -366,7 +369,7 @@ const scenarios = {
   },
 
   // A show in the library with Seasons 2 and 3 evicted: ticked, and brought back from the picker.
-  async seasonsBack() {
+  async seasonsBack(mail = 'on') {
     const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
     const season = (number, over) => Object.assign({ number, name: 'Season ' + number, episode_count: 8, in_library: false, selected: false, key: null,
       watched: false, status: 'not_asked', asked: false, askable: true, refusal: null }, over);
@@ -374,7 +377,7 @@ const scenarios = {
     const show = base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
       play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_request: ask, seasons_pending: false,
       seasons: [season(1, { in_library: true, selected: true, key: '301', status: 'held', askable: false })],
-      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [], download: { mail: 'on' } });
+      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [], download: { mail } });
     const queued = Object.assign({}, show, { more_seasons: [season(2, { status: 'queued', asked: true, askable: false }), season(3)],
       evicted_seasons: [gone(2, 'queued'), gone(3, 'evicted')] });
     const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(p.posts.length ? queued : show))) } });
@@ -389,8 +392,10 @@ const scenarios = {
     const pressed = { go: go().textContent, queued: go().classList.contains('is-queued') };
     await settle();
     return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons),
-      toasts: p.toasts.map((t) => t.message) } };
+      toasts: p.toasts.map((t) => t.message), actions: p.toasts.map((t) => t.o && t.o.action && t.o.action.label) } };
   },
+
+  async seasonsBackNoEmail() { return scenarios.seasonsBack('none'); },
 
   // A show whose TMDB lookup failed: the reply names the evicted season only in evicted_seasons.
   async seasonOnlyEvicted() {

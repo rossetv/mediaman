@@ -5,12 +5,13 @@ Each person sets only their own; an admin sees others' read-only in the user lis
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, StrictBool
 from starlette.responses import Response
 
 from mediaman.db import get_db
 from mediaman.services.mail.choices import mark_email_prompt_done, set_choices, user_choices
+from mediaman.services.mail.provider import load_mailer
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_email
@@ -29,26 +30,29 @@ class _ChoicesBody(BaseModel):
     updates: StrictBool | None = None
 
 
-def _answer(username: str) -> Response:
+def _answer(request: Request, username: str) -> Response:
     conn = get_db()
     choices = user_choices(conn, username)
     if choices is None:
         return not_found()
-    return respond_ok({**choices, "email": get_user_email(conn, username)})
+    mail_ready = load_mailer(conn, request.app.state.config.secret_key) is not None
+    return respond_ok(
+        {**choices, "email": get_user_email(conn, username), "mail_ready": mail_ready}
+    )
 
 
 @router.get("/api/users/me/notifications")
-def api_my_notifications(username: str = Depends(get_current_user)) -> Response:
-    return _answer(username)
+def api_my_notifications(request: Request, username: str = Depends(get_current_user)) -> Response:
+    return _answer(request, username)
 
 
 @router.patch("/api/users/me/notifications")
 def api_set_my_notifications(
-    body: _ChoicesBody, username: str = Depends(get_current_user)
+    request: Request, body: _ChoicesBody, username: str = Depends(get_current_user)
 ) -> Response:
     if not set_choices(get_db(), username, **body.model_dump(exclude_none=True)):
         return not_found()
-    return _answer(username)
+    return _answer(request, username)
 
 
 @router.post("/api/users/me/email-prompt")

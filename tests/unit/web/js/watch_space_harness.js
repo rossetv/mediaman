@@ -114,7 +114,7 @@ class Server {
     if (url.startsWith('/api/dashboard/reclaimable')) return this.recl;
     if (url === '/api/dashboard/evicted') return this.evicted;
     if (url === '/api/downloads') return this.downloads;
-    if (url === '/api/users/me/notifications') return { email: 'a@example.com', ready: true };
+    if (url === '/api/users/me/notifications') return { email: 'a@example.com', ready: true, mail_ready: true };
     if (url.startsWith('/api/watch/again?')) return { titles: this.coming };
     if (url.startsWith('/api/dashboard/heaviest')) {
       const k = /kind=(\w+)/.exec(url)[1];

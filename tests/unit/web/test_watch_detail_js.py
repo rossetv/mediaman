@@ -2365,6 +2365,24 @@ def test_download_again_promises_no_email_to_someone_without_one() -> None:
     assert "you’ll get an email" not in out["under"]
 
 
+def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
+    out = _evicted("filmNoMailServer")
+    assert out["toasts"] == ["The Lantern Keepers is queued to download again."]
+    assert out.get("link") is None
+    assert "email" not in out["under"]
+
+
+def test_seasons_downloaded_again_by_someone_with_no_email_offer_the_notification_settings() -> (
+    None
+):
+    toast = _evicted("seasonsBackNoEmail")["after"]
+    assert toast["toasts"] == [
+        "The Long Coast is queued to download again. "
+        "No email is set up, so you won’t be told by email."
+    ]
+    assert toast["actions"] == ["Notification settings"]
+
+
 def test_download_again_goes_queued_at_once_then_downloading_with_the_colour_rising() -> None:
     out = _evicted("filmWayBack")
     queued, downloading = out["queued"], out["downloading"]

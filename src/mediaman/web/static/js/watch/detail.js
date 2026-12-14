@@ -2738,6 +2738,7 @@
     link.setAttribute('data-dl-open', '');
     var mail = d && d.download && d.download.mail;
     if (mail === 'on') { words.appendChild(document.createTextNode('. You can close this: you’ll get an email when it’s ready.')); return; }
+    if (!mail) { words.appendChild(document.createTextNode('.')); return; }
     words.appendChild(document.createTextNode('. You can close this. '));
     var set = words.appendChild(el('a', '', mail === 'none' ? 'Add your email to hear when it’s ready.' : 'Turn on ready emails.'));
     set.setAttribute('href', core.settingsUrl);
@@ -3710,7 +3711,7 @@
     c.ask = { busy: false, text: text, bad: !ok || failed.length > 0 || refused, failed: failed, unnoted: unnoted, final: !!final };
     if (back && !c.ask.bad) {
       // Brought back: the toast says so, and the button and the chips say each step.
-      core.toast(text, { variant: 'success' });
+      core.toast(text, core.queuedAgainOpts(c.data && c.data.download && c.data.download.mail));
       c.ask.text = '';
       c.wayBack = numbers;
     }

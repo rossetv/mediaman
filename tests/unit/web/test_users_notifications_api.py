@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from mediaman.services.mail.choices import email_prompt_done, user_choices
 from mediaman.web.auth._token_hashing import hash_token
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.users import notifications
 from mediaman.web.routes.users import router as users_router
 
 _ORIGIN = {"origin": "http://testserver"}
@@ -30,7 +31,14 @@ def test_a_person_reads_their_choices_and_email(client, conn):
         "ready": True,
         "updates": True,
         "email": "amy@example.com",
+        "mail_ready": False,
     }
+
+
+def test_the_answer_says_whether_the_server_can_send_mail(client, monkeypatch):
+    monkeypatch.setattr(notifications, "load_mailer", lambda conn, key: object())
+
+    assert client.get("/api/users/me/notifications").json()["mail_ready"] is True
 
 
 def test_a_switch_flipped_is_stored_alone_and_answered(client, conn):
