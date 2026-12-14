@@ -211,6 +211,22 @@ class TestUnsubscribeRoute:
 
         assert "already unsubscribed" in client.get(f"/unsubscribe?token={token}").text
 
+    def test_get_for_a_user_with_weekly_off_but_an_active_guest_row_offers_the_unsubscribe(
+        self, client, app, secret_key
+    ):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        set_choices(conn, "reader", weekly=False)
+        _insert_subscriber(conn, "reader@example.com")
+        token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
+
+        page = client.get(f"/unsubscribe?token={token}")
+        assert 'name="token"' in page.text
+        client.post("/unsubscribe", data={"token": token})
+
+        assert conn.execute("SELECT active FROM subscribers").fetchone()["active"] == 0
+        assert "already unsubscribed" in client.get(f"/unsubscribe?token={token}").text
+
     def test_one_click_post_reads_the_token_from_the_query(self, client, app, secret_key):
         conn = app.state.db
         _insert_subscriber(conn, "oneclick@example.com")

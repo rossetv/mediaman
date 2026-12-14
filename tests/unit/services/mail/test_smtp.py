@@ -539,6 +539,18 @@ def test_a_host_name_that_does_not_resolve_is_told_apart_from_a_refused_address(
     assert str(caught.value) == "host not found"
 
 
+@pytest.mark.parametrize("host", ["a..b.example.com", "a" * 64 + ".example.com"])
+def test_a_malformed_host_name_is_not_found_rather_than_a_crash(monkeypatch, host):
+    def malformed(*a, **k):
+        raise UnicodeError("label empty or too long")
+
+    monkeypatch.setattr(socket, "getaddrinfo", malformed)
+    client = SmtpClient(host, 587, "starttls", "", "", "m@example.com")
+    with pytest.raises(MailTransportError) as caught:
+        client.check_reachable()
+    assert str(caught.value) == "host not found"
+
+
 def test_a_name_refused_by_policy_is_never_looked_up_again_to_say_not_found(monkeypatch):
     def nothing(*a, **k):
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
