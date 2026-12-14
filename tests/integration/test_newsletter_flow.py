@@ -59,8 +59,12 @@ def _mode(conn, mode: str) -> None:
     conn.commit()
 
 
-def _seed_week(conn) -> None:
-    """One of each: a new title, a shared pick, a person's pick, an eviction and an admin deletion."""
+def _seed_week(conn, *, role: str = "admin") -> None:
+    """One of each: a new title, a shared pick, a person's pick, an eviction and an admin deletion.
+
+    The person with the pick holds the mailed address with *role*; an admin's copy carries
+    the storage line.
+    """
     insert_media_item(
         conn,
         id="new1",
@@ -75,7 +79,7 @@ def _seed_week(conn) -> None:
     insert_suggestion(
         conn, title="Shared Pick", category="trending", tmdb_id=21, batch_id=day, poster_url=None
     )
-    insert_admin_user(conn, username="amy", role="viewer")
+    insert_admin_user(conn, username="amy", role=role)
     conn.execute("UPDATE admin_users SET email = 'viewer@example.com' WHERE username = 'amy'")
     insert_user_pick(conn, "amy", title="Own Pick", tmdb_id=22, batch_id=day, reason="Because.")
     audit_id = insert_audit_log(
@@ -182,6 +186,16 @@ def test_the_mail_runs_new_picks_coming_evicted_then_the_storage_line(conn):
     ]
     assert "Leaving soon" not in mail["html"]
     assert mail["subject"] == "New this week: Fresh Film"
+
+
+def test_a_user_who_is_not_an_admin_gets_no_storage_line(conn):
+    _seed_week(conn, role="viewer")
+
+    (mail,) = _send(conn)
+
+    assert "Evicted this week" in mail["html"]
+    assert "Storage:" not in mail["html"]
+    assert "reclaimable" not in mail["html"]
 
 
 def test_an_admin_deletion_never_appears_in_the_mail(conn):

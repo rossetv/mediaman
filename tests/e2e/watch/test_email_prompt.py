@@ -82,6 +82,7 @@ def test_save_stores_the_address_and_the_emails_chosen(browser, watch_state, red
         "weekly": False,
         "ready": True,
         "updates": True,
+        "mail_ready": True,
     }
     page.wait_for_selector("#email-prompt", state="hidden")
     assert page.errors == []  # type: ignore[attr-defined]
