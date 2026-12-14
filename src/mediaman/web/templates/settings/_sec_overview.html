@@ -4,14 +4,25 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
-  {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show. #}
+  {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
+     Each step's row takes its tile from data-setup-tiles. #}
   <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title">
     <div class="setup-card-hd">
-      <h3 id="setup-card-title">Finish setting up</h3>
-      <span class="setup-card-count" data-setup-count></span>
+      <div>
+        <h3 id="setup-card-title" data-setup-title>Finish setting up</h3>
+        <p class="setup-card-count" data-setup-count></p>
+      </div>
+      <progress class="setup-card-bar" data-setup-bar max="6" value="0"></progress>
     </div>
-    <progress class="setup-card-bar" data-setup-bar max="6" value="0"></progress>
     <ul class="setup-card-steps" data-setup-steps></ul>
+    <div data-setup-tiles hidden>
+      <span data-tile="account"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-user") }}</span></span>
+      <span data-tile="plex">{{ c.logo_tile("plex") }}</span>
+      <span data-tile="libraries"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-film") }}</span></span>
+      <span data-tile="apps">{{ c.logo_tile("radarr") }}</span>
+      <span data-tile="email">{{ c.logo_tile("email", "mailgun" if ((settings.get("mail_provider") if settings else "") or "mailgun") == "mailgun" else "email") }}</span>
+      <span data-tile="address"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-globe") }}</span></span>
+    </div>
   </section>
 
   {# Storage, then the next weekly email, each a full-width row. Values are populated by JS on load. #}

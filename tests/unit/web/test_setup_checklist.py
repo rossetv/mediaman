@@ -36,8 +36,31 @@ def test_the_card_counts_the_steps_done_and_links_each_one_still_open() -> None:
     )
 
 
-def test_the_card_stays_hidden_when_all_is_done_for_a_viewer_and_on_failure() -> None:
-    for scenario in ("finished", "viewer", "failed"):
+def test_each_row_has_its_step_s_tile_and_every_open_step_says_set_up() -> None:
+    rows = _run("partly")["rows"]
+    assert [r["tile"] for r in rows] == ["account", "plex", "libraries", "apps", "email", "address"]
+    assert [r["end"] for r in rows] == ["Done", "Done", "Done", "Set up", "Set up", "Set up"]
+
+
+def test_all_done_says_all_set_once_and_the_card_is_gone_after() -> None:
+    first = _run("finished")
+    assert (first["hidden"], first["title"], first["listHidden"], first["seen"]) == (
+        False,
+        "All set",
+        True,
+        True,
+    )
+    assert first["count"] == "Everything is connected. This card goes away next time."
+    assert _run("finishedSeen")["hidden"] is True
+
+
+def test_a_step_undone_after_all_set_brings_the_card_back() -> None:
+    out = _run("undoneSeen")
+    assert (out["hidden"], out["title"], out["seen"]) == (False, "Finish setting up", False)
+
+
+def test_the_card_stays_hidden_for_a_viewer_and_on_failure() -> None:
+    for scenario in ("viewer", "failed"):
         assert _run(scenario)["hidden"] is True, scenario
 
 

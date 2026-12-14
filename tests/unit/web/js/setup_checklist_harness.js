@@ -8,14 +8,21 @@ const { makeDocument, build, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
-async function run(answer) {
+const TILES = ['account', 'plex', 'libraries', 'apps', 'email', 'address'];
+
+async function run(answer, seen) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['section', { 'data-setup-checklist': '', hidden: '' },
-    ['span', { 'data-setup-count': '' }], ['progress', { 'data-setup-bar': '' }], ['ul', { 'data-setup-steps': '' }]]));
+    ['h3', { 'data-setup-title': '' }, 'Finish setting up'], ['p', { 'data-setup-count': '' }],
+    ['progress', { 'data-setup-bar': '' }], ['ul', { 'data-setup-steps': '' }],
+    ['div', { 'data-setup-tiles': '', hidden: '' },
+      ...TILES.map((name) => ['span', { 'data-tile': name }, ['span', { class: 'glyph', 'data-mark': name }]])]]));
   const card = doc.querySelector('[data-setup-checklist]');
   const asked = [];
+  const store = new Map(seen ? [['mm.setup.allSetSeen', '1']] : []);
   const ctx = vm.createContext({
     document: doc,
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
     MM: { api: { get: (url) => { asked.push(url); return answer.error ? Promise.reject(answer) : Promise.resolve(answer); } } },
   });
   ctx.window = ctx;
@@ -23,15 +30,21 @@ async function run(answer) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings/setup-checklist.js'), 'utf8'), ctx);
   await settle();
   const bar = card.querySelector('[data-setup-bar]');
-  const rows = card.querySelector('[data-setup-steps]').children.map((li) => ({
+  const list = card.querySelector('[data-setup-steps]');
+  const rows = list.children.map((li) => ({
     text: li.querySelector('.setup-card-name').textContent,
     why: li.querySelector('.setup-card-why').textContent,
+    tile: (li.querySelector('.glyph') || { getAttribute: () => null }).getAttribute('data-mark'),
     link: (li.querySelector('a') || { getAttribute: () => null }).getAttribute('href'),
+    end: li.children[li.children.length - 1].textContent,
     done: li.className.includes('is-done'),
   }));
+  const shut = (n) => (n.hidden !== undefined ? !!n.hidden : n.hasAttribute('hidden'));
   return {
-    asked, rows, hidden: card.hidden !== undefined ? card.hidden : card.hasAttribute('hidden'),
+    asked, rows, hidden: shut(card), listHidden: shut(list),
+    title: card.querySelector('[data-setup-title]').textContent,
     count: card.querySelector('[data-setup-count]').textContent, bar: [bar.value, bar.max],
+    seen: store.has('mm.setup.allSetSeen'),
   };
 }
 
@@ -41,6 +54,8 @@ const steps = (...states) => ['account', 'plex', 'libraries', 'apps', 'email', '
 const scenarios = {
   partly: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'skipped', 'todo', 'todo'), next: 'email', finished: false } }),
   finished: () => run({ ok: true, progress: { steps: steps(), next: null, finished: true } }),
+  finishedSeen: () => run({ ok: true, progress: { steps: steps(), next: null, finished: true } }, true),
+  undoneSeen: () => run({ ok: true, progress: { steps: steps('done', 'done', 'done', 'done', 'todo'), next: 'email', finished: true } }, true),
   viewer: () => run({ ok: true, has_users: true }),
   failed: () => run({ error: true }),
 };

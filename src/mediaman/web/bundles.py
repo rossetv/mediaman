@@ -54,7 +54,6 @@ _BASE_JS = (
     "js/dl-panel.js",
     "js/nav.js",
     "js/broken-poster.js",
-    "js/settings/setup-checklist.js",
 )
 #: The panes over Watch and the downloads the nav's pill shows, which no signed-out page draws.
 _SIGNED_IN_ONLY = {
@@ -70,7 +69,6 @@ _SIGNED_IN_ONLY = {
     "css/_profile_picture.css",
     "js/downloading.js",
     "js/dl-panel.js",
-    "js/settings/setup-checklist.js",
 }
 
 
