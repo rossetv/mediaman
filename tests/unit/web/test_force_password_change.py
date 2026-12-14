@@ -8,6 +8,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.db import set_connection
+from mediaman.main import create_app
+from mediaman.web.auth.password_hash import create_user
+from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.force_password_change import (
     _FORCE_CHANGE_IP_LIMITER,
@@ -255,3 +259,21 @@ def test_the_page_works_without_scripts_and_holds_one_form_for_a_password_manage
     assert 'data-again="new_password"' in inputs[-1]
     # the script alone takes the second field away
     assert not any(re.search(r"\bhidden\b(?!=)", tag) for tag in inputs if "aria-hidden" not in tag)
+
+
+def test_a_flagged_person_s_page_holds_no_app_shell_remote_or_play_on(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_FINGERPRINT_MODE", "off")
+    set_connection(conn)
+    create_user(conn, "flagged", "password1234", enforce_policy=False, must_change_password=True)
+    client = TestClient(create_app(), follow_redirects=False)
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "flagged"))
+
+    resp = client.get("/force-password-change")
+
+    assert resp.status_code == 200
+    assert 'name="new_password"' in resp.text
+    # Every call the remote or Play on makes from here is sent back to this page.
+    assert 'id="tv-remote"' not in resp.text
+    assert 'id="tv-mini"' not in resp.text
+    assert "/static/bundle/app" not in resp.text
+    assert "/static/bundle/site.js" in resp.text

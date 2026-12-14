@@ -986,6 +986,28 @@ def test_storage_making_room_evicts_the_front_of_the_line_one_by_one(
 
 
 @pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
+def test_storage_the_held_figure_under_reclaimable_stays_on_one_line_on_a_phone(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _panel(page)
+        cap = ".space-stat[data-part='room'] small"
+        for width in (390, 440):
+            page.set_viewport_size({"width": width, "height": 844})
+            capture.settle(page)
+            assert re.fullmatch(r"[\d.]+ [GT]B held", _text(page, cap)), _text(page, cap)
+            lines = page.evaluate(
+                "s => { const e = document.querySelector(s);"
+                " return e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight); }",
+                cap,
+            )
+            assert lines < 1.5, (width, lines)
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
 def test_storage_allow_lets_the_held_download_go_on(
     browser: Any, watch_state: WatchApp, frames: Path
 ) -> None:
@@ -1243,4 +1265,161 @@ def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
         assert title in page.locator(f"{_MOVIES} .space-heavy__row b").all_inner_texts()
         assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
     finally:
+        page.context.close()
+
+
+_REAUTH_JS = (Path(__file__).parents[3] / "src/mediaman/web/static/js/core/reauth.js").read_text()
+_NEEDS_PASSWORD = {
+    "status": 403,
+    "body": {"ok": False, "error": "reauth_required", "reauth_required": True, "message": "Again."},
+}
+_PLAYING = {
+    "status": 409,
+    "body": {
+        "ok": False,
+        "error": "playing",
+        "playing": True,
+        "message": "It is playing now. Delete it anyway?",
+    },
+}
+
+
+def _deletes_answer(page: Any, replies: list[dict[str, Any]]) -> list[Any]:
+    """What each delete the page sends is answered, in turn, with what is left going through; the
+    bodies it sent are returned. The password is accepted as it would be."""
+    sent: list[Any] = []
+
+    def delete(route: Any) -> None:
+        sent.append(route.request.post_data_json)
+        reply = replies.pop(0) if replies else {"status": 200, "body": {"ok": True}}
+        route.fulfill(status=reply["status"], content_type="application/json", json=reply["body"])
+
+    # The page may not load the password prompt itself yet; the page is open, so it is run in it.
+    page.evaluate("() => {" + _REAUTH_JS + "}")
+    page.route("**/api/media/*/delete", delete)
+    page.route(
+        "**/api/auth/reauth",
+        lambda r: r.fulfill(status=200, content_type="application/json", json={"ok": True}),
+    )
+    return sent
+
+
+def _press_delete(page: Any, kind: str = "movie", many: bool = False) -> str:
+    """Opens *kind*, presses Delete on a title (a show with several seasons when *many*), says yes
+    to the first question and returns the title."""
+    _panel(page)
+    page.click(f".space-cat[data-k='{kind}']")
+    layer = f".space-layer[data-layer='{kind}']"
+    page.wait_for_selector(f"{layer} .space-heavy__row")
+    capture.settle(page)
+    slots = page.locator(f"{layer} .space-heavy__slot").filter(
+        has=page.locator(".space-heavy__del")
+    )
+    if many:
+        slots = slots.filter(has_text="seasons")
+    slot = slots.first
+    title = slot.locator(".space-heavy__row b").inner_text()
+    slot.hover()
+    slot.locator(".space-heavy__del").click()
+    page.wait_for_selector(".ui-confirm-card")
+    page.wait_for_timeout(350)
+    page.click(".ui-confirm-card .btn--danger")
+    return title
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_delete_that_wants_the_password_asks_for_it_then_goes_through(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        sent = _deletes_answer(page, [_NEEDS_PASSWORD])
+        title = _press_delete(page)
+        page.wait_for_selector(".reauth-sheet", state="attached")
+        assert _text(page, ".reauth-title") == "Confirm it’s you"
+        assert _text(page, ".reauth-actions .btn--danger") == "Confirm & delete"
+        page.fill(".reauth-sheet input[type=password]", "a password")
+        page.click(".reauth-actions .btn--danger")
+        page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
+        assert len(sent) == 2
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
+        page.context.close()
+
+
+def test_storage_backing_out_of_the_password_puts_the_title_back_without_a_word(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        sent = _deletes_answer(page, [_NEEDS_PASSWORD])
+        title = _press_delete(page)
+        page.wait_for_selector(".reauth-sheet", state="attached")
+        page.click(".reauth-actions .btn--ghost")
+        page.wait_for_selector(".reauth-sheet", state="detached")
+        capture.settle(page)
+        assert page.locator(".ui-toast").count() == 0
+        assert title in page.locator(f"{_MOVIES} .space-heavy__row b").all_inner_texts()
+        assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
+        assert len(sent) == 1
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
+        page.context.close()
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_title_that_is_playing_is_deleted_only_after_a_second_yes(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        sent = _deletes_answer(page, [_PLAYING])
+        title = _press_delete(page)
+        page.wait_for_function(
+            "() => document.querySelector('.ui-confirm-title')?.textContent === 'Playing now'"
+        )
+        assert "Delete it anyway?" in _text(page, ".ui-confirm-body")
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--danger")
+        page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
+        assert sent == [None, {"even_if_playing": True}]
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
+        page.context.close()
+
+
+def test_storage_saying_no_to_a_playing_title_puts_it_back_without_a_word(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        sent = _deletes_answer(page, [_PLAYING])
+        title = _press_delete(page)
+        page.wait_for_function(
+            "() => document.querySelector('.ui-confirm-title')?.textContent === 'Playing now'"
+        )
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--ghost")
+        page.wait_for_selector(".ui-confirm-overlay", state="detached")
+        capture.settle(page)
+        assert page.locator(".ui-toast").count() == 0
+        assert title in page.locator(f"{_MOVIES} .space-heavy__row b").all_inner_texts()
+        assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
+        assert len(sent) == 1
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
+        page.context.close()
+
+
+def test_storage_a_whole_show_is_deleted_in_one_request(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state)
+    try:
+        sent = _deletes_answer(page, [])
+        title = _press_delete(page, "tv", many=True)
+        page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
+        assert len(sent) == 1 and len(sent[0]["seasons"]) >= 1, sent
+    finally:
+        page.unroute_all(behavior="ignoreErrors")
         page.context.close()
