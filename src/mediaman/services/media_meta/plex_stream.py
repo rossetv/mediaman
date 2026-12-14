@@ -1334,14 +1334,18 @@ class StreamManager:
                 or any((s.user, s.rating_key) == item and not s.unwanted for s in self._starting)
             )
 
-    def playing_keys(self) -> frozenset[str]:
-        """The rating keys of every item any user has a stream of, or one on its way."""
+    def playing_items(self) -> frozenset[tuple[str, str]]:
+        """Each user and rating key of an item the user has a stream of, or one on its way."""
         with self._lock:
             return frozenset(
-                {s.rating_key for s in self._streams.values()}
-                | {rating_key for (_, rating_key), _ in self._opening}
-                | {s.rating_key for s in self._starting if not s.unwanted}
+                {s.item for s in self._streams.values()}
+                | {item for item, _ in self._opening}
+                | {(s.user, s.rating_key) for s in self._starting if not s.unwanted}
             )
+
+    def playing_keys(self) -> frozenset[str]:
+        """The rating keys of every item any user has a stream of, or one on its way."""
+        return frozenset(rating_key for _, rating_key in self.playing_items())
 
     def allow(self, stream_id: str, user: str, allowed: Callable[[], bool]) -> None:
         """Have the reaper stop the stream once *allowed* says no; raises ``StreamGone``."""

@@ -15,8 +15,8 @@ guard against that:
   non-symlink, and not pointing at a system / mount-root directory
   (``_delete_roots``).
 * **Strict-descendant + same-device + no-symlink rules at delete time** — the
-  target is re-resolved and re-checked, pinned to the root's filesystem
-  device, and walked with fd-based ``os.fwalk(follow_symlinks=False)`` so a
+  target's parent is re-resolved and re-checked, pinned to the root's
+  filesystem device, and a final symlink is refused, never followed, so a
   TOCTOU symlink swap cannot redirect the deletion (``deletion``).
 
 Package layout
@@ -26,10 +26,9 @@ The package is split into:
 * ``_delete_roots`` — the path-safety exception hierarchy
   (``PathSafetyError``, ``DeletionRefused``), ``_FORBIDDEN_ROOTS``,
   and the allowlist *validation* helpers.
-* ``deletion`` — the destructive operations: ``delete_path`` (its
-  private recursive remover ``_safe_rmtree`` is intentionally not exported),
-  ``delete_tracked_files`` (an item's own files and their sidecars only) and
-  ``remove_empty_folders`` (folders those removals left bare).
+* ``deletion`` — the destructive operations: ``delete_tracked_files`` (an
+  item's own files and their sidecars only) and ``remove_empty_folders``
+  (folders those removals left bare), and ``still_on_disk``.
 * ``disk_usage`` — the read-only queries ``get_aggregate_disk_usage``
   and ``get_directory_size``.
 * ``disk_reads`` — the deadline a request thread puts on such a read.
@@ -57,10 +56,10 @@ from mediaman.services.infra.storage._delete_roots import (
 )
 from mediaman.services.infra.storage.deletion import (
     TrackedFilesResult,
-    delete_path,
     delete_tracked_files,
     path_within_delete_roots,
     remove_empty_folders,
+    still_on_disk,
     unavailable_folder,
 )
 from mediaman.services.infra.storage.disk_usage import (
@@ -81,7 +80,6 @@ __all__ = [
     "_resolve_root_candidate",
     "_validate_delete_roots",
     "_validate_single_root",
-    "delete_path",
     "delete_tracked_files",
     "get_aggregate_disk_usage",
     "get_directory_size",
@@ -89,5 +87,6 @@ __all__ = [
     "is_same_disk",
     "path_within_delete_roots",
     "remove_empty_folders",
+    "still_on_disk",
     "unavailable_folder",
 ]

@@ -97,7 +97,8 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:
     """What holds eviction on the disk: untrusted, stopped, limit, making_room, waiting or ok."""
     kind = notice.kind if notice else None
-    if not figures.disk.trusted:
+    # The notice outlives the disk's reading until the next pass clears it: it stays stopped.
+    if not figures.disk.trusted or kind == "untrusted":
         return "untrusted"
     if kind == "stopped":
         return "stopped"
