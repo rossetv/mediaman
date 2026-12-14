@@ -598,6 +598,32 @@ def test_tmdb_pictures_are_given_at_a_size_the_tv_may_load_and_plex_backdrops_as
 
 
 @pytest.mark.parametrize(
+    ("screen", "kinds"),
+    [
+        ("1280", ("tmdb-w342", "tmdb-w780", "tmdb-w1280")),
+        ("1920", ("tmdb-w500", "tmdb-w780", "tmdb-w1280")),
+    ],
+)
+def test_tmdb_pictures_are_asked_for_at_the_width_the_tvs_screen_draws_them(
+    tv, home, app, screen, kinds
+):
+    request = _Request(app)
+    request.headers = {"x-tv-width": screen}
+    shown = tv_app._pictures(
+        request,
+        _held(tv),
+        {
+            "poster_url": "/api/watch/img/tmdb/w500/a.jpg",
+            "still_url": "https://image.tmdb.org/t/p/w780/b.jpg",
+            "backdrop_url": "https://image.tmdb.org/t/p/original/c.jpg",
+        },
+        scale=tv_app._scale(request),
+    )
+    got = tuple(shown[k].split("/")[-2] for k in ("poster_url", "still_url", "backdrop_url"))
+    assert got == kinds
+
+
+@pytest.mark.parametrize(
     ("screen", "width"), [("1280", "1280"), ("1920", "1920"), ("3840", "1920"), ("wide", "1920")]
 )
 def test_a_backdrop_is_asked_for_at_the_width_the_tvs_screen_needs(
