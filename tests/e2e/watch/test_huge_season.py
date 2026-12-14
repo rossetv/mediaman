@@ -97,6 +97,11 @@ def _open_show(
     href = page.locator(f'a[href^="{show}"]').first.get_attribute("href")
     page.goto(f"{app.url}{href}")
     page.wait_for_selector(".ttl .watch-eprow", timeout=60000)
+    # An admin's facts are asked for once the title has come, and what stands below glides when
+    # they take their placeholder's place: a reading of the rows taken then sees that glide.
+    page.wait_for_function(
+        "() => !document.querySelector('.ttl-facts[aria-busy=\"true\"]')", timeout=10000
+    )
     return page
 
 
