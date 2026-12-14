@@ -201,6 +201,16 @@
     return node;
   }
 
+  /* What still rises or dims inside *node* stops as it shows this instant, so a copy of it only
+     fades: taken off the page, a transition would snap to its end and a rise would go on. */
+  function holdStill(node) {
+    node.getAnimations({ subtree: true }).forEach(function (a) {
+      if (!Number.isFinite(a.effect.getComputedTiming().endTime)) return;
+      try { a.commitStyles(); } catch (e) { /* one on a part not drawn shows nothing to keep */ }
+      a.cancel();
+    });
+  }
+
   function fadeAway(node, opacity, ms, shrink) {
     var a = play(node, [{ opacity: opacity, transform: 'none' }, { opacity: 0, transform: shrink ? 'scale(.95)' : 'none' }], ms,
       { fill: 'forwards' });
@@ -1261,10 +1271,12 @@
       sayList();
       if (!moves(node) || !node.getClientRects().length) { node.remove(); return false; }
       var at = node.getBoundingClientRect();
+      holdStill(node);
+      var shown = parseFloat(getComputedStyle(node).opacity);
       node.remove();
       node.classList.add('is-leaving');
       page.appendChild(ghost(node, at, page.getBoundingClientRect()));
-      fadeAway(node, 1, LEAVE_MS, false);
+      fadeAway(node, shown >= 0 ? shown : 1, LEAVE_MS, false);
       leftUntil = Date.now() + LEAVE_MS;
       // The page can move under it, as the results' going scrolls it or the rows' banner, which
       // stands under the bar, comes back: it stays where it was on the screen.
