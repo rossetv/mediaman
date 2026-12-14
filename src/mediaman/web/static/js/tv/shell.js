@@ -565,7 +565,7 @@
     if (own && own(what, e)) return;
     if (what === 'back') goBack();
     else if (what === 'ok') { if (!e.repeat && !held()) TV.focus.ok(); }
-    else if (MOVES[what]) TV.focus.press(what);
+    else if (MOVES[what]) TV.focus.press(what, e.repeat);
   }
 
   /* ── the pointer ── */

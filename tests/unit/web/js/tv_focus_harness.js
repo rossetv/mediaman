@@ -34,7 +34,8 @@ function press(lines, from, dir) {
 }
 
 // A row of chips A to F on one line, the focus on A, where frames are drawn only when told:
-// `keys` pressed before the frame (a direction, or 'ok'), then the frame drawn. Where the focus is,
+// `keys` pressed before the frame (a direction, one with * a held key's repeat, 'ok', or 'screen' for
+// a change of screen), then the frame drawn. Where the focus is,
 // and what OK pressed.
 function beforeAFrame(keys) {
   const all = [];
@@ -54,7 +55,11 @@ function beforeAFrame(keys) {
   win.TV.focus.row(root, {});
   win.TV.focus.scope([root]);
   win.TV.focus.to(all[0]);
-  keys.forEach((k) => (k === 'ok' ? win.TV.focus.ok() : win.TV.focus.press(k)));
+  keys.forEach((k) => {
+    if (k === 'ok') win.TV.focus.ok();
+    else if (k === 'screen') win.TV.focus.scope([root]);
+    else win.TV.focus.press(k.replace('*', ''), k.endsWith('*'));
+  });
   frames.splice(0).forEach((fn) => fn());
   return { at: win.TV.focus.current().name, clicked };
 }
@@ -78,6 +83,9 @@ const scenarios = {
   threeRightsInAFrame: () => beforeAFrame(['right', 'right', 'right']),
   rightLeftRightInAFrame: () => beforeAFrame(['right', 'left', 'right', 'right']),
   okAfterTwoRightsInAFrame: () => beforeAFrame(['right', 'right', 'ok']),
+  heldRightInAFrame: () => beforeAFrame(['right', 'right*', 'right*', 'right*', 'right*']),
+  rightsAndARepeatInAFrame: () => beforeAFrame(['right', 'right*', 'right', 'right*', 'right']),
+  rightsBeforeAScreenChange: () => beforeAFrame(['right', 'right', 'screen']),
 };
 
 process.stdout.write(JSON.stringify(scenarios[process.argv[2]]()));

@@ -20,6 +20,7 @@
   var roots = [];            // where the focus may go now, the rows found in them in this order
   var current = null;
   var pressed = [], frame = 0;  // the presses not yet moved, and the frame that moves them
+  var repeated = {};            // the directions a held key's repeat already waits in
   var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
 
   function rowOf(node) {
@@ -142,6 +143,7 @@
     frame = 0;
     var dirs = pressed;
     pressed = [];
+    repeated = {};
     for (var i = 0; i < dirs.length; i++) move(dirs[i]);
   }
 
@@ -216,16 +218,26 @@
       return el;
     },
     /* The elements the focus may move in, in order; shell.js sets this for each level. */
-    scope: function (list) { roots = list; },
+    scope: function (list) {
+      roots = list;
+      // Presses made for the screen that went do not move on the one that came.
+      pressed = [];
+      repeated = {};
+    },
     to: to,
     settle: settle,
     current: function () { return current && inScope(current) ? current : null; },
     all: every,
     /* Its place among every focusable of the scope, or -1. */
     place: function () { return indexOf(every(), current); },
-    /* A key held down sends presses faster than a slow TV draws: the presses since the last
-       frame all move at the next, each of them, so the screen is drawn on and none is lost. */
-    press: function (dir) {
+    /* Presses come faster than a slow TV draws: the presses since the last frame all move at the
+       next, each of them, so none is lost. A held key's repeats count once a frame each way, so a
+       frame that is slow to draw is not made slower by the repeats that came while it drew. */
+    press: function (dir, repeat) {
+      if (repeat) {
+        if (repeated[dir]) return;
+        repeated[dir] = true;
+      }
       pressed.push(dir);
       if (!frame) frame = raf.call(window, TV.safe(moves));
     },
