@@ -1,0 +1,46 @@
+{# 4 · Download apps: one step, three folded rows, each optional. Settings' service rows. #}
+{% set apps = [
+  ("radarr", "Radarr", "Films", fields.radarr, ["radarr_url", "radarr_api_key"]),
+  ("sonarr", "Sonarr", "TV shows", fields.sonarr, ["sonarr_url", "sonarr_api_key"]),
+  ("nzbget", "NZBGet", "Downloads", fields.nzbget, ["nzbget_url"]),
+] %}
+<form class="su-step" data-step="apps" data-optional novalidate hidden>
+  <div class="su-body">
+    <h1 class="su-title">Add your download apps</h1>
+    <p class="su-lede">So people can ask for films and shows. You can skip this; mediaman still plays everything in Plex.</p>
+
+    <div class="su-apps">
+      {% for app, name, sub, rows, ids in apps %}
+      <div class="intg-card is-collapsed su-app" data-app="{{ app }}">
+        <div class="intg-card-hd" data-fold>
+          <span class="glyph gy-{{ app }}" aria-hidden="true"><svg class="logo"><use href="#logo-{{ app }}"/></svg></span>
+          <div class="hd-main">
+            <div class="h-info"><h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="app-bd-{{ app }}">{{ name }}</button></h3><div class="sub">{{ sub }}</div></div>
+            <div class="hd-actions"><span class="su-state" data-state="none"></span><svg class="ico intg-chev" aria-hidden="true"><use href="#i-chevron-down"/></svg></div>
+          </div>
+        </div>
+        <div class="intg-card-bd" id="app-bd-{{ app }}" hidden><div class="setg-fold-inner">
+          {% for id in ids %}{{ fields.setup_field(rows, id) }}{% endfor %}
+          {% if app == "nzbget" %}
+          <div class="su-pair">
+            {{ fields.setup_field(rows, "nzbget_username") }}
+            {{ fields.setup_field(rows, "nzbget_password") }}
+          </div>
+          <p class="su-hint su-hint--pair">In NZBGet, Settings → Security: ControlUsername and ControlPassword.</p>
+          {% endif %}
+          <div class="su-check" data-svc="{{ app }}">
+            <button type="button" class="btn-test su-check-btn"><span class="btn-label">Check</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking…</span></button>
+            <div class="su-res" role="status"></div>
+          </div>
+        </div></div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="su-acts">
+    <button type="button" class="su-back" data-back>Back</button>
+    <span class="su-sp"></span>
+    <button type="button" class="su-skip" data-skip>Skip for now</button>
+    <button type="submit" class="login-btn su-next" disabled><span class="btn-label">Continue</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Saving…</span></button>
+  </div>
+</form>
