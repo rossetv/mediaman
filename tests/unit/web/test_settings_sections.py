@@ -259,7 +259,6 @@ def test_a_secret_of_spaces_alone_never_replaces_the_stored_one(client, conn) ->
 @pytest.mark.parametrize(
     ("key", "label"),
     [
-        ("base_url", "Base URL"),
         ("plex_url", "Plex URL"),
         ("sonarr_public_url", "Sonarr Public URL"),
     ],
@@ -276,6 +275,13 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
     assert body["message"].startswith(label + " ")
     assert "can’t be found" in body["message"]
     assert key not in body["message"]
+
+
+def test_a_refused_base_url_is_named_as_the_page_names_it(client) -> None:
+    body = client.put("/api/settings", json={"base_url": "http://me:secret@192.168.1.5/"}).json()
+    assert body["error"] == "invalid_url"
+    assert body["message"].startswith("Base URL ")
+    assert "base_url" not in body["message"]
 
 
 def test_a_blocked_address_is_still_refused_by_the_page_name(client) -> None:
@@ -339,8 +345,21 @@ def test_cleanup_offers_the_stored_choices_and_the_defaults_for_the_rest() -> No
     assert 'value="250"' in _tag(html, "input", id="daily_limit_gb")
     assert "disabled" not in _tag(html, "input", id="daily_limit_gb")
     assert 'value="true"' in _tag(html, "input", id="daily_limit_on")
-    # a mode nothing knows is the default one
-    assert 'value="on"' in _tag(_cleanup(eviction_mode="soon"), "input", id="eviction_mode")
+
+
+_ARR = {"radarr_url": "http://r", "radarr_api_key": "k"}
+
+
+def test_a_mode_nothing_knows_is_shown_as_the_eviction_run_reads_it() -> None:
+    for saved in ("soon", "", None):
+        with_arr = _cleanup(eviction_mode=saved, **_ARR)
+        assert 'value="on"' in _tag(with_arr, "input", id="eviction_mode")
+        assert 'aria-checked="true"' in _tag(with_arr, "span", **{"data-target": "eviction_mode"})
+        without = _cleanup(eviction_mode=saved)
+        assert 'value="off"' in _tag(without, "input", id="eviction_mode")
+        assert 'aria-checked="false"' in _tag(without, "span", **{"data-target": "eviction_mode"})
+    # a mode that is known stays as saved, quoted or not
+    assert 'value="on"' in _tag(_cleanup(eviction_mode='"ON"'), "input", id="eviction_mode")
 
 
 def test_a_mode_saved_as_a_trial_run_is_shown_as_off() -> None:

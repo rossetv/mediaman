@@ -118,7 +118,10 @@ class TestAllTitles:
     def test_unset_plex_empty_library_says_connect(self, page):
         html = page("/watch?all=library")
         assert _CONNECT in html
-        assert 'href="/settings">Open Settings</a>' in html
+        assert (
+            '<p class="grid-empty__text">Connect it to start watching.</p>'
+            '<a class="grid-empty__link" href="/setup/plex?single=1&amp;back=watch">Set up Plex</a>'
+        ) in html
         assert "Run a scan" not in html
 
     def test_set_up_plex_empty_library_unchanged(self, page, conn):

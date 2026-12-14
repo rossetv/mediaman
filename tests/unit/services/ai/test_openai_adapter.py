@@ -85,10 +85,10 @@ def test_the_effort_is_sent_as_the_nearest_level_the_model_takes(
 
 def test_research_goes_to_the_main_model(conn, posted):
     sent, _ = posted
-    insert_settings(conn, openai_model="gpt-6.2-astra", openai_search_model="gpt-6-luna")
+    insert_settings(conn, openai_model="gpt-6.3-astra", openai_search_model="gpt-6-luna")
     ask_openai("p", conn, kind="research")
     ask_openai("p", conn, kind="answer")
-    assert [b["model"] for b in sent] == ["gpt-6.2-astra", "gpt-6-luna"]
+    assert [b["model"] for b in sent] == ["gpt-6.3-astra", "gpt-6-luna"]
 
 
 def test_web_search_is_told_after_the_given_instructions(conn, posted):

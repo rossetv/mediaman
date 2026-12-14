@@ -32,6 +32,13 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
     ]
 
 
+def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
+    assert _run("plexNotSetUp") == {
+        "words": "Then this shows how full your disks are.",
+        "link": ["Set up Plex", "/setup/plex?single=1&back=watch"],
+    }
+
+
 def test_with_free_space_under_keep_free_the_line_adds_up_to_the_figure():
     assert _run("shortOfKeepFree")["line"] == (
         "40 GB reclaimable, less 15 GB to get back to 20 GB free."

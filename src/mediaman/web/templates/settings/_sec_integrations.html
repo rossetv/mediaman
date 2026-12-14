@@ -3,77 +3,25 @@
    for the schema. Secret fields use inp_secret (masked with "****" server-side).
    `sub` strings may contain inline HTML (e.g. links) — never feed user input. #}
 {% import "_components.html" as c %}
+{% import "_service_fields.html" as fields with context %}
 
 {% call c.setg_block("setg-integrations", "Integrations", "External services mediaman talks to") %}
 
   {{ c.service_card("plex", "Plex",
       "Media server connection for library scanning and watch history.",
-      fields=[
-        [
-          {"kind": "text", "id": "plex_url", "label": "Plex URL",
-           "sub": "Internal address mediaman uses to reach Plex.",
-           "placeholder": "http://plex:32400", "narrow": True},
-        ],
-        [
-          {"kind": "secret", "id": "plex_token", "label": "Plex token",
-           "sub": "Found in Plex settings or Preferences.xml.",
-           "placeholder": "Your X-Plex-Token"},
-        ],
-      ],
-      settings=settings) }}
+      fields=fields.plex, settings=settings) }}
 
   {{ c.service_card("sonarr", "Sonarr",
       "TV show management — used for unmonitoring and re-downloading.",
-      fields=[
-        [
-          {"kind": "text", "id": "sonarr_url", "label": "Sonarr URL",
-           "sub": "Used by mediaman to reach Sonarr.",
-           "placeholder": "http://sonarr:8989"},
-          {"kind": "text", "id": "sonarr_public_url", "label": "Public URL",
-           "sub": "External URL for “View in Sonarr” links.",
-           "placeholder": "https://sonarr.example.com", "optional": True},
-        ],
-        [
-          {"kind": "secret", "id": "sonarr_api_key", "label": "API key",
-           "placeholder": "Sonarr API key"},
-        ],
-      ],
-      settings=settings) }}
+      fields=fields.sonarr, settings=settings) }}
 
   {{ c.service_card("radarr", "Radarr",
       "Movie management — used for unmonitoring and re-downloading.",
-      fields=[
-        [
-          {"kind": "text", "id": "radarr_url", "label": "Radarr URL",
-           "sub": "Used by mediaman to reach Radarr.",
-           "placeholder": "http://radarr:7878"},
-          {"kind": "text", "id": "radarr_public_url", "label": "Public URL",
-           "sub": "External URL for “View in Radarr” links.",
-           "placeholder": "https://radarr.example.com", "optional": True},
-        ],
-        [
-          {"kind": "secret", "id": "radarr_api_key", "label": "API key",
-           "placeholder": "Radarr API key"},
-        ],
-      ],
-      settings=settings) }}
+      fields=fields.radarr, settings=settings) }}
 
   {{ c.service_card("nzbget", "NZBGet",
       "Download client for re-downloading deleted media.",
-      fields=[
-        [
-          {"kind": "text", "id": "nzbget_url", "label": "NZBGet URL",
-           "sub": "Used by mediaman to reach NZBGet.",
-           "placeholder": "http://nzbget:6789"},
-        ],
-        [
-          {"kind": "text", "id": "nzbget_username", "label": "Username",
-           "placeholder": "nzbget"},
-          {"kind": "secret", "id": "nzbget_password", "label": "Password",
-           "placeholder": "NZBGet password"},
-        ],
-      ],
-      settings=settings) }}
+      fields=fields.nzbget, settings=settings) }}
 
   {{ c.service_card("docker", "Docker",
       "Optional. Each app’s CPU and memory on Activity, through a read-only socket proxy.",
@@ -86,72 +34,10 @@
       ],
       settings=settings) }}
 
-  {# Never chosen, the provider is Mailgun, which every install used before there was a choice. #}
-  {% set mail = (settings.get("mail_provider") if settings else "") or "mailgun" %}
   {{ c.service_card("email", "Email",
       "Weekly email delivery and deletion notices.",
-      mark="mailgun" if mail == "mailgun" else "email",
-      fields=[
-        [
-          {"kind": "select", "id": "mail_provider", "label": "Provider", "name": "Email provider",
-           "sub": "Mailgun and Amazon SES are reached over HTTPS, through a proxy if one is set. SMTP needs a direct connection to the mail server.",
-           "default": "mailgun",
-           "options": [
-             {"value": "mailgun", "label": "Mailgun"},
-             {"value": "ses", "label": "Amazon SES"},
-             {"value": "smtp", "label": "SMTP"},
-           ]},
-        ],
-        {"shown_by": "mail_provider", "shown_for": "mailgun", "shown": mail == "mailgun", "fields": [
-          {"kind": "text", "id": "mailgun_domain", "label": "Mailgun domain", "name": "Mailgun domain",
-           "placeholder": "mg.example.com"},
-          {"kind": "text", "id": "mailgun_from_address", "label": "From address", "name": "Mailgun from address",
-           "placeholder": "mediaman@example.com"},
-        ]},
-        {"shown_by": "mail_provider", "shown_for": "mailgun", "shown": mail == "mailgun", "fields": [
-          {"kind": "secret", "id": "mailgun_api_key", "label": "Mailgun API key", "name": "Mailgun API key",
-           "placeholder": "key-…"},
-        ]},
-        {"shown_by": "mail_provider", "shown_for": "ses", "shown": mail == "ses", "fields": [
-          {"kind": "text", "id": "ses_region", "label": "Region", "name": "Amazon SES region",
-           "sub": "Where the sending identity is verified.",
-           "placeholder": "eu-west-1"},
-          {"kind": "text", "id": "ses_from_address", "label": "From address", "name": "Amazon SES from address",
-           "sub": "A verified address, or one at a verified domain.",
-           "placeholder": "mediaman@example.com"},
-        ]},
-        {"shown_by": "mail_provider", "shown_for": "ses", "shown": mail == "ses", "fields": [
-          {"kind": "text", "id": "ses_access_key_id", "label": "Access key ID", "name": "Amazon SES access key ID",
-           "sub": "Of an IAM user allowed ses:SendEmail.",
-           "placeholder": "AKIA…"},
-          {"kind": "secret", "id": "ses_secret_access_key", "label": "Secret access key", "name": "Amazon SES secret access key",
-           "placeholder": "Secret access key"},
-        ]},
-        {"shown_by": "mail_provider", "shown_for": "smtp", "shown": mail == "smtp", "fields": [
-          {"kind": "text", "id": "smtp_host", "label": "Server", "name": "SMTP server",
-           "placeholder": "smtp.example.com"},
-          {"kind": "text", "id": "smtp_port", "label": "Port", "name": "SMTP port", "optional": True, "inputmode": "numeric",
-           "sub": "Empty for 587 with STARTTLS, 465 with TLS.",
-           "placeholder": "587"},
-        ]},
-        {"shown_by": "mail_provider", "shown_for": "smtp", "shown": mail == "smtp", "fields": [
-          {"kind": "select", "id": "smtp_security", "label": "Security", "name": "SMTP security",
-           "default": "starttls",
-           "options": [
-             {"value": "starttls", "label": "STARTTLS"},
-             {"value": "tls", "label": "TLS"},
-           ]},
-          {"kind": "text", "id": "smtp_from_address", "label": "From address", "name": "SMTP from address",
-           "placeholder": "mediaman@example.com"},
-        ]},
-        {"shown_by": "mail_provider", "shown_for": "smtp", "shown": mail == "smtp", "fields": [
-          {"kind": "text", "id": "smtp_username", "label": "User name", "name": "SMTP user name", "optional": True,
-           "placeholder": "mediaman@example.com"},
-          {"kind": "secret", "id": "smtp_password", "label": "Password", "name": "SMTP password", "optional": True,
-           "placeholder": "SMTP password"},
-        ]},
-      ],
-      settings=settings) }}
+      mark="mailgun" if fields.mail == "mailgun" else "email",
+      fields=fields.email, settings=settings) }}
 
   {% set openai_extra %}
   <div class="fld-row">
@@ -170,6 +56,11 @@
     {% endcall %}
   </div>
   {% endset %}
+  {# "gpt-6.3-astra" is shown as "GPT-6.3 Astra". #}
+  {% set model_options = [] %}
+  {% for m in openai_models or [] %}
+    {% set _ = model_options.append({"value": m, "label": "GPT-" ~ m[4:].split("-") | map("capitalize") | join(" ")}) %}
+  {% endfor %}
   {# A search model saved empty is the main one; never saved, the fast one. #}
   {{ c.service_card("openai", "OpenAI",
       "Powers AI media recommendations.",
@@ -183,27 +74,18 @@
           {"kind": "select", "id": "openai_model", "label": "Model",
            "sub": "Used for picks, and for search unless it has its own. Astra is the most capable; Terra and Luna are cheaper and faster.",
            "default": "gpt-6.2-sol",
-           "options": [
-             {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol"},
-             {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra"},
-             {"value": "gpt-6.1-terra", "label": "GPT-6.1 Terra"},
-             {"value": "gpt-6-luna", "label": "GPT-6 Luna"},
-           ] + ([{"value": settings.openai_model, "label": settings.openai_model ~ " (no longer offered)"}]
+           "options": model_options + ([{"value": settings.openai_model, "label": settings.openai_model ~ " (no longer offered)"}]
                 if settings and settings.openai_model
-                and settings.openai_model not in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+                and settings.openai_model not in openai_models
                 else [])},
           {"kind": "select", "id": "openai_search_model", "label": "Search model",
            "sub": "Answers and suggested phrases in search, where a faster model answers sooner.",
            "default": "" if settings and settings.openai_search_model == "" else "gpt-6.1-terra",
            "options": [
              {"value": "", "label": "Same as Model"},
-             {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol"},
-             {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra"},
-             {"value": "gpt-6.1-terra", "label": "GPT-6.1 Terra"},
-             {"value": "gpt-6-luna", "label": "GPT-6 Luna"},
-           ] + ([{"value": settings.openai_search_model, "label": settings.openai_search_model ~ " (no longer offered)"}]
+           ] + model_options + ([{"value": settings.openai_search_model, "label": settings.openai_search_model ~ " (no longer offered)"}]
                 if settings and settings.openai_search_model
-                and settings.openai_search_model not in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+                and settings.openai_search_model not in openai_models
                 else [])},
         ],
       ],

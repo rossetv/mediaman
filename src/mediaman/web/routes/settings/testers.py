@@ -189,6 +189,13 @@ def _test_connection_service(
     return JSONResponse({"ok": True})
 
 
+def plain_text(value: object, limit: int) -> str:
+    """*value* as one line of printable text at most *limit* long; empty when it is not text."""
+    if not isinstance(value, str):
+        return ""
+    return "".join(c for c in value if c.isprintable()).strip()[:limit]
+
+
 @_register("plex")
 def test_plex(settings: dict[str, object]) -> JSONResponse:
     """Test connectivity to Plex. PlexClient uses plexapi, which can raise a bare
@@ -202,8 +209,16 @@ def test_plex(settings: dict[str, object]) -> JSONResponse:
     if not url or not token:
         return respond_failure("Plex URL and token are required", status=200)
     try:
-        PlexClient(url, token).get_libraries()
-        return JSONResponse({"ok": True})
+        client = PlexClient(url, token)
+        client.get_libraries()
+        # Read with the root on connecting, so naming the server costs no request.
+        return JSONResponse(
+            {
+                "ok": True,
+                "name": plain_text(client.server.friendlyName, 80),
+                "version": plain_text(client.server.version, 40),
+            }
+        )
     except SafeHTTPError as exc:
         return _safe_http_error_to_response(exc)
     except _requests.RequestException as exc:

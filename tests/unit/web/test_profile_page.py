@@ -195,7 +195,7 @@ def test_the_page_knows_how_long_this_sessions_password_is_good_for(
     grant_recent_reauth(conn, token, username, window_seconds=100)
     assert 90 <= good_for() <= 100
     grant_recent_reauth(conn, token, username, window_seconds=9000)
-    assert 290 <= good_for() <= 300
+    assert 1790 <= good_for() <= 1800
     grant_recent_reauth(conn, token, username, window_seconds=-1)
     assert good_for() == 0
 

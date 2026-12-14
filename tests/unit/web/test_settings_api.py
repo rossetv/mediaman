@@ -83,6 +83,30 @@ class TestPlexLibrariesEndpoint:
         assert data["libraries"] == fake_libraries
         assert "error" not in data
 
+    def test_names_the_server_and_counts_each_library_when_asked(
+        self, app_factory, authed_client, conn, secret_key
+    ):
+        insert_settings(conn, plex_url="http://plex:32400")
+        token = encrypt_value("fake-token", secret_key, conn=conn)
+        insert_settings(conn, plex_token=token, encrypted=1)
+        client = _client(app_factory, authed_client, conn)
+
+        with patch("mediaman.web.routes.settings.api.build_plex_from_db") as mock_build:
+            plex = mock_build.return_value
+            plex.server.friendlyName = "Living room"
+            plex.get_libraries.side_effect = lambda counts=False: [
+                {"id": "1", "type": "movie", "title": "Films", **({"count": 3} if counts else {})}
+            ]
+            plain = client.get("/api/plex/libraries").json()
+            counted = client.get("/api/plex/libraries?counts=1").json()
+
+        assert plain == {
+            "libraries": [{"id": "1", "type": "movie", "title": "Films"}],
+            "server": "Living room",
+        }
+        assert counted["libraries"][0]["count"] == 3
+        assert "fake-token" not in json.dumps(counted)
+
     def test_returns_error_when_plex_not_configured(self, app_factory, authed_client, conn):
         """No Plex settings in DB — returns empty list with an error message."""
         client = _client(app_factory, authed_client, conn)
@@ -718,6 +742,12 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         client = _client(app_factory, authed_client, conn)
         resp = client.put("/api/settings", json={"openai_model": "gpt-evil"})
         assert resp.status_code == 422
+
+    @pytest.mark.parametrize("sent", ["gpt-6.3-astra", "gpt-6.2-astra"])
+    def test_put_saves_astra_as_the_latest_one(self, app_factory, authed_client, conn, sent):
+        client = _client(app_factory, authed_client, conn)
+        assert client.put("/api/settings", json={"openai_model": sent}).status_code == 200
+        assert client.get("/api/settings").json()["openai_model"] == "gpt-6.3-astra"
 
     @pytest.mark.parametrize(("value", "status"), [("gpt-evil", 422), ("", 200)])
     def test_put_takes_the_search_model_only_from_the_allowlist_or_empty(

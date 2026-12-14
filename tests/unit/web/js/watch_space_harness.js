@@ -331,6 +331,14 @@ const scenarios = {
     };
   },
 
+  // With Plex not set up the pane says so and sends an admin to set it up.
+  async plexNotSetUp() {
+    const p = await page((s) => { s.stats.show_storage = false; s.stats.plex_configured = false; });
+    await p.open();
+    const link = p.all('.space-empty a')[0];
+    return { words: p.text('.space-empty p'), link: link && [link.textContent, link.href] };
+  },
+
   // The line that says what makes up the figure, with free space under what the disks keep free.
   async shortOfKeepFree() {
     const p = await page((s) => {

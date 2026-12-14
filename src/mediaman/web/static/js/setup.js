@@ -1,0 +1,1228 @@
+/**
+ * setup.js — the first-time setup at /setup: one step on show, the step in the address
+ * (/setup/plex) so Back and Forward work, each step saved on Continue with only its own keys,
+ * Skip for now on the optional ones, then All set.
+ *
+ * With no users yet the welcome step takes the setup code from the log and the account step
+ * makes the first admin; the server says first whether setup may start from here at all. Once
+ * signed in, the steps save through PUT /api/settings and check what is typed through
+ * POST /api/settings/test/{service}; a save or a check that needs the password again asks for it.
+ * `?single=1` is one step on its own, which goes back to Settings → Overview once saved.
+ *
+ * Exposes MM.setup.checkWords(svc, answer, typed), MM.setup.baseUrl(text),
+ * MM.setup.testBody(svc, read) and MM.setup.parse(text): what a check's answer, a web address
+ * and a service's typed fields come to, without the page.
+ *
+ * Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/reauth.js (MM.reauth) and
+ * password-form.js (MM.password.read).
+ */
+(function () {
+  'use strict';
+
+  window.MM = window.MM || {};
+
+  var APPS = {
+    plex: { name: 'Plex', key: 'token', where: 'Copy it again from Plex Web: Get Info → View XML.' },
+    radarr: { name: 'Radarr', key: 'API key', where: 'Copy it again from Settings → General.' },
+    sonarr: { name: 'Sonarr', key: 'API key', where: 'Copy it again from Settings → General.' },
+    nzbget: { name: 'NZBGet', key: 'user name and password', where: 'Check them in NZBGet, Settings → Security.' }
+  };
+  var MAIL_NAMES = { mailgun: 'Mailgun', ses: 'Amazon SES', smtp: 'SMTP' };
+  /* What each provider needs before it can check or save; the rest of its fields are optional. */
+  var MAIL_NEEDS = {
+    mailgun: ['mailgun_domain', 'mailgun_from_address', 'mailgun_api_key'],
+    ses: ['ses_region', 'ses_from_address', 'ses_access_key_id', 'ses_secret_access_key'],
+    smtp: ['smtp_host', 'smtp_from_address']
+  };
+  var MAIL_KEYS = {
+    mailgun: MAIL_NEEDS.mailgun,
+    ses: MAIL_NEEDS.ses,
+    smtp: ['smtp_host', 'smtp_port', 'smtp_security', 'smtp_from_address', 'smtp_username', 'smtp_password']
+  };
+  var APP_KEYS = {
+    plex: ['plex_url', 'plex_token'],
+    radarr: ['radarr_url', 'radarr_api_key'],
+    sonarr: ['sonarr_url', 'sonarr_api_key'],
+    nzbget: ['nzbget_url', 'nzbget_username', 'nzbget_password']
+  };
+  var URL_REFUSED = ['invalid_url', 'ssrf_blocked', 'url_too_long', 'ssrf_refused'];
+  var CANT_USE = 'mediaman can’t use that address. Use http:// or https:// and the machine’s name or IP.';
+  var OFFLINE = 'Couldn’t reach mediaman. Check your connection and try again.';
+  var WAIT = 'Too many checks in a row. Wait a minute and try again.';
+
+  /* ── What does not need the page ── */
+
+  function parse(raw) {
+    var text = String(raw || '').trim();
+    if (!text) return { empty: true };
+    var typedScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+    if (!typedScheme) text = 'http://' + text;
+    try {
+      var u = new URL(text);
+      return {
+        scheme: u.protocol.replace(':', ''),
+        host: u.hostname,
+        port: u.port || (u.protocol === 'https:' ? '443' : '80'),
+        creds: Boolean(u.username || u.password),
+        typedScheme: typedScheme
+      };
+    } catch (e) {
+      return { bad: true };
+    }
+  }
+
+  function isLocal(host) {
+    return /^(localhost|127\.\d+\.\d+\.\d+|::1|\[::1\])$/i.test(host || '');
+  }
+
+  function fail(text, tone) { return { ok: false, tone: tone || 'bad', text: text }; }
+
+  /* "1.41" from Plex's "1.41.0.8992-8463ad060". */
+  function plexVersion(v) { return v ? 'Plex Media Server ' + String(v).split('.').slice(0, 2).join('.') : ''; }
+
+  /* Whether a refused save or check says the name in *key* has no address. */
+  function notFound(err, key) {
+    var detail = err && err.data && Array.isArray(err.data.detail) ? err.data.detail : [];
+    return detail.some(function (d) { return d && d.why === 'not_found' && d.loc && d.loc[d.loc.length - 1] === key; });
+  }
+
+  function notFoundWords(host) {
+    return 'mediaman couldn’t reach that name. Check the spelling of ' + host + ', or use the machine’s IP address, like 192.168.1.20.';
+  }
+
+  /* The keys of *svc* as they are typed, for its check and its save. `read(key)` is a field's value. */
+  function testBody(svc, read) {
+    var keys = svc === 'email' ? ['mail_provider'].concat(MAIL_KEYS[read('mail_provider')] || []) : APP_KEYS[svc];
+    var body = {};
+    keys.forEach(function (key) {
+      var value = String(read(key) || '').trim();
+      if (value || key === 'mail_provider') body[key] = value;
+    });
+    return body;
+  }
+
+  /* What one check comes to, for the line under it: {ok, text, sub} or {ok: false, tone, text}.
+     `answer` is the reply, or the APIError the call rejected with; `typed` the values it sent. */
+  function checkWords(svc, answer, typed) {
+    typed = typed || {};
+    if (svc === 'email') return mailWords(answer, typed);
+    var app = APPS[svc];
+    var a = parse(typed[svc + '_url']);
+    var where = a.host ? a.host + ':' + a.port : 'that address';
+    if (answer && answer.ok === true) {
+      if (svc === 'plex') return { ok: true, text: 'Connected to ' + (answer.name || 'Plex'), sub: plexVersion(answer.version) };
+      return { ok: true, text: 'Connected to ' + app.name };
+    }
+    var err = answer || {};
+    var code = String(err.error || '');
+    if (err.status === 429) return fail(WAIT, 'wait');
+    if (code === 'network_error') return fail(OFFLINE, 'wait');
+    if (code === 'reauth_cancelled') return fail('Not checked: the saved key goes to a new address only once you enter your password.', 'wait');
+    if (a.host && isLocal(a.host) && (code === 'connection_refused' || URL_REFUSED.indexOf(code) >= 0)) {
+      return fail('Couldn’t reach ' + app.name + ' at ' + where + '. Inside mediaman, localhost is mediaman itself: use the machine’s address, like 192.168.1.20.');
+    }
+    if (a.host && notFound(err, svc + '_url')) return fail(notFoundWords(a.host));
+    if (URL_REFUSED.indexOf(code) >= 0) return fail(CANT_USE);
+    if (code === 'connection_refused') return fail('Couldn’t reach ' + app.name + ' at ' + where + '. Check the address and port, and that ' + app.name + ' is running.');
+    if (code === 'timeout') return fail(app.name + ' didn’t answer in time. Is the address right, and is the machine on?');
+    if (code.indexOf('auth_failed') === 0) return fail(app.name + ' didn’t accept that ' + app.key + '. ' + app.where);
+    if (code === 'not_plex' || code === 'bad_reply') return fail('Something answered at that address, but it isn’t ' + app.name + '. Check the port.');
+    if (code === 'plex_error') return fail('Plex answered with an error. Try again in a moment.');
+    if (code.indexOf('decrypt_failed') === 0) return fail('The saved ' + app.key + ' couldn’t be read. Type it again, then check.');
+    var http = /^other: HTTP (\d+)/.exec(code);
+    if (http) return fail(app.name + ' answered with an error (HTTP ' + http[1] + '). Check the address, and that it is ' + app.name + '’s.');
+    return fail('The check didn’t work. Check the address and ' + app.key + ', then try again.');
+  }
+
+  function mailWords(answer, typed) {
+    var provider = typed.mail_provider || 'mailgun';
+    var name = MAIL_NAMES[provider];
+    var host = typed.smtp_host || 'the server';
+    var port = typed.smtp_port || (typed.smtp_security === 'tls' ? '465' : '587');
+    if (answer && answer.ok === true) {
+      if (provider === 'smtp') {
+        return typed.smtp_username ? { ok: true, text: 'Signed in to ' + host, sub: 'port ' + port } : { ok: true, text: 'Connected to ' + host, sub: 'port ' + port };
+      }
+      return { ok: true, text: name + ' is ready to send', sub: 'from ' + (provider === 'ses' ? typed.ses_from_address : typed.mailgun_from_address) };
+    }
+    var err = answer || {};
+    var code = String(err.error || '');
+    if (err.status === 429) return fail(WAIT, 'wait');
+    if (code === 'network_error') return fail(OFFLINE, 'wait');
+    if (code === 'reauth_cancelled') return fail('Not checked: the saved password goes to a new server only once you enter your own.', 'wait');
+    if (URL_REFUSED.indexOf(code) >= 0) return fail('mediaman can’t use that server. Use the mail server’s name or IP.');
+    if (code === 'host_not_found') return fail('Couldn’t find ' + host + '. Check the server name.');
+    if (code === 'timeout') return fail((provider === 'smtp' ? host : name) + ' didn’t answer in time. Is the address right, and is the machine on?');
+    if (code === 'connection_refused') {
+      return fail(provider === 'smtp' ? 'Couldn’t reach ' + host + ' on port ' + port + '. Check the server and port.' : 'Couldn’t reach ' + name + '. Check mediaman’s internet connection.');
+    }
+    if (code === 'tls_failed') return fail('Couldn’t make a secure connection to ' + host + '. Check the port and the security setting.');
+    if (code === 'not_supported') return fail(host + ' doesn’t offer STARTTLS, or a login. Try TLS on port 465.');
+    if (code === 'clock_skew') return fail('This server’s clock is off, so Amazon SES refused the signature. Set the clock right, then check again.');
+    if (code === 'invalid_settings') return fail('One of these settings can’t be used. Check the region and the from address.');
+    if (code.indexOf('auth_failed') === 0) {
+      return fail(provider === 'smtp' ? host + ' didn’t accept that user name and password.' : name + ' didn’t accept that key. Copy it again from your ' + name + ' account.');
+    }
+    if (code.indexOf('decrypt_failed') === 0) return fail('The saved key couldn’t be read. Type it again, then check.');
+    var http = /^other: HTTP (\d+)/.exec(code);
+    if (http) return fail(name + ' answered with an error (HTTP ' + http[1] + '). Check the settings, then try again.');
+    return fail('The check didn’t work. Check the fields above, then try again.');
+  }
+
+  /* The web address: its form only, never resolved. */
+  function baseUrl(raw) {
+    var a = parse(raw);
+    if (a.empty) return { ok: false, text: 'Enter the address people open mediaman at, or skip this for now.' };
+    if (!a.typedScheme) return { ok: false, text: 'Start it with http:// or https://, like https://mediaman.example.com.' };
+    if (a.bad || (a.scheme !== 'http' && a.scheme !== 'https')) return { ok: false, text: 'That isn’t a web address mediaman can use. Start it with http:// or https://.' };
+    if (a.creds) return { ok: false, text: 'Leave out the user name and password: just the address.' };
+    return { ok: true };
+  }
+
+  MM.setup = { checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, parse: parse };
+
+  var card = document.getElementById('su-card');
+  if (!card) return;
+
+  /* ── The page ── */
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var ORDER = ['welcome', 'account', 'plex', 'libraries', 'apps', 'email', 'address', 'done'];
+  var BAR = ['account', 'plex', 'libraries', 'apps', 'email', 'address'];
+  var NAMES = { account: 'Account', plex: 'Plex', libraries: 'Libraries', apps: 'Downloads', email: 'Email', address: 'Web address' };
+  var REAUTH = { title: 'Enter your password to keep going' };
+  var POLL_MS = 2000;
+  var TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>';
+  var BANG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg>';
+  var CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>';
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var single = card.hasAttribute('data-single');
+  /* Where a step on its own goes back to: Overview, or Watch when Watch opened it. */
+  var RETURN = card.getAttribute('data-return') || '/settings/overview';
+  var cur = null;
+  var S = {
+    code: '', hasUsers: false, done: {}, skipped: [], saved: {},
+    plex: null, server: '', version: '', libs: [], chosen: {}, libsState: 'new',
+    apps: {}, mail: 'mailgun', mailRes: null
+  };
+
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function say(t) { var el = $('#su-said'); el.textContent = ''; setTimeout(function () { el.textContent = t; }, 50); }
+  function stepEl(n) { return $('.su-step[data-step="' + n + '"]'); }
+  function val(key) {
+    var el = document.getElementById(key);
+    if (el) return el.value;
+    var seg = $('[role="radiogroup"][data-key="' + key + '"] [aria-checked="true"]');
+    return seg ? seg.getAttribute('data-value') : '';
+  }
+  function put(body) { return MM.reauth.run(function () { return MM.api.put('/api/settings', body); }, REAUTH); }
+
+  /* ── Showing a step: the old one lifts out, the new one rises in ── */
+  function show(name, instant) {
+    var next = stepEl(name), prev = cur && cur !== next && !cur.hidden ? cur : null;
+    function swap() {
+      if (prev) { prev.hidden = true; prev.classList.remove('is-out', 'is-in'); }
+      next.classList.remove('is-in');
+      next.hidden = false;
+      void next.offsetWidth;
+      if (!instant && !reduce.matches) next.classList.add('is-in');
+      cur = next;
+      head(name);
+      enter(name);
+      if (instant) return;
+      var focus = name === 'account' ? $('#su-user') : name === 'welcome' ? $('#su-code') : $('.su-title', next);
+      if (focus === $('.su-title', next)) focus.setAttribute('tabindex', '-1');
+      focus.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (prev && !instant && !reduce.matches) { prev.classList.add('is-out'); setTimeout(swap, 150); } else swap();
+  }
+
+  function go(name, replace) {
+    var url = '/setup/' + name + (single ? '?single=1' + (RETURN === '/' ? '&back=watch' : '') : '');
+    if (location.pathname + location.search !== url) history[replace ? 'replaceState' : 'pushState']({ step: name }, '', url);
+    show(name);
+  }
+
+  function head(name) {
+    var i = BAR.indexOf(name);
+    card.setAttribute('data-now', name);
+    $('#su-brand').hidden = single || ['welcome', 'stop', 'done'].indexOf(name) < 0;
+    $('#su-bar').hidden = single || i < 0;
+    $('#su-single').hidden = !single;
+    $$('.su-dots > li').forEach(function (li) {
+      var s = li.getAttribute('data-for');
+      li.classList.toggle('is-now', s === name);
+      li.classList.toggle('is-done', s !== name && Boolean(S.done[s]));
+      li.classList.toggle('is-skipped', s !== name && !S.done[s] && S.skipped.indexOf(s) >= 0);
+      if (s === name) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    });
+    if (i >= 0) {
+      $('#su-bar-n').textContent = 'Step ' + (i + 1) + ' of 6';
+      $('#su-bar-name').textContent = NAMES[name];
+      $('#su-track').style.setProperty('--p', ((i + 1) / 6) * 100 + '%');
+    }
+    $$('[data-back], [data-skip]', stepEl(name)).forEach(function (b) { b.hidden = single; });
+    document.title = (NAMES[name] ? NAMES[name] + ' · ' : '') + 'Set up · mediaman';
+    refreshNext(name);
+  }
+
+  /* Continue: off until the step has something to save; "Save anyway" after a failed check. */
+  function refreshNext(name) {
+    var btn = $('.su-next', stepEl(name));
+    if (!btn) return;
+    var lbl = $('.btn-label', btn);
+    if (!lbl.getAttribute('data-base')) lbl.setAttribute('data-base', lbl.textContent);
+    var text = single ? 'Save' : lbl.getAttribute('data-base'), can = true;
+    if (name === 'plex') can = Boolean(S.plex);
+    if (name === 'libraries') can = S.libsState === 'ready' && chosenIds().length > 0;
+    if (name === 'apps') {
+      var filled = appsFilled();
+      can = filled.length > 0;
+      if (filled.some(function (a) { return S.apps[a] === 'err'; })) text = 'Save anyway';
+    }
+    if (name === 'email') { can = mailFilled(); if (S.mailRes === 'err') text = 'Save anyway'; }
+    btn.disabled = !can;
+    lbl.textContent = text;
+  }
+
+  function enter(name) {
+    if (name === 'libraries' && S.libsState !== 'ready' && S.libsState !== 'loading') loadLibs();
+    if (name === 'plex') plexEnter();
+    if (name === 'done') {
+      renderDone();
+      MM.api.get('/api/settings').then(function (saved) { S.saved = saved || S.saved; renderDone(); }, function () {});
+      if (S.done.plex && (!S.server || !S.libs.length)) plexInfo().then(renderDone);
+    }
+  }
+
+  /* A line at the top of a step for what no one field can put right. */
+  function stepMsg(form, text, tone) {
+    var msg = $('.su-step-msg', form);
+    if (!text) { if (msg) msg.hidden = true; return; }
+    if (!msg) {
+      msg = document.createElement('div');
+      msg.className = 'login-msg su-step-msg';
+      msg.setAttribute('role', 'alert');
+      var body = $('.su-body', form);
+      body.insertBefore(msg, $('.su-lede', body).nextSibling);
+    }
+    msg.classList.toggle('is-wait', tone === 'wait');
+    msg.innerHTML = (tone === 'wait' ? CLOCK : BANG) + '<span>' + esc(text) + '</span>';
+    msg.hidden = false;
+  }
+
+  function busy(form, on) {
+    if (on) form.setAttribute('data-busy', ''); else form.removeAttribute('data-busy');
+    $$('.su-next, .su-reload', form).forEach(function (b) {
+      if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+    });
+  }
+
+  /* The words for a save that did not go, with each refused address marked where it was typed. */
+  function saveFailed(form, err) {
+    var refused = err && err.data && Array.isArray(err.data.detail) ? err.data.detail : [];
+    var first = null;
+    refused.forEach(function (d) {
+      var key = d && d.loc && d.loc[d.loc.length - 1];
+      var input = key && document.getElementById(key);
+      if (!input) return;
+      var host = d.why === 'not_found' && parse(input.value).host;
+      markField(input, key === 'base_url' ? baseUrl(input.value).text || 'That isn’t a web address mediaman can use.' : host ? notFoundWords(host) : CANT_USE);
+      first = first || input;
+    });
+    if (first) { stepMsg(form, ''); first.focus(); return; }
+    var code = err && err.error;
+    var text = code === 'network_error' ? OFFLINE
+      : code === 'reauth_cancelled' ? 'Not saved: saving needs your password. Save again, or skip this for now.'
+      : err && err.status === 429 ? 'Too many saves in a row. Wait a minute and try again.'
+      : 'Couldn’t save this step. Try again.';
+    stepMsg(form, text, code === 'reauth_cancelled' || (err && err.status === 429) ? 'wait' : 'bad');
+  }
+
+  function markField(input, text) {
+    var box = input.closest('.login-box');
+    var hint = input.closest('.login-field').querySelector('.su-hint');
+    box.classList.add('is-bad');
+    input.setAttribute('aria-invalid', 'true');
+    if (!hint) {
+      hint = document.createElement('p');
+      hint.className = 'su-hint';
+      hint.setAttribute('data-made', '');
+      box.parentNode.appendChild(hint);
+    }
+    if (!hint.id) hint.id = input.id + '-hint';
+    input.setAttribute('aria-describedby', hint.id);
+    if (!hint.hasAttribute('data-base') && !hint.hasAttribute('data-made')) hint.setAttribute('data-base', hint.innerHTML);
+    hint.classList.remove('is-warn');
+    hint.classList.add('is-bad');
+    hint.textContent = text;
+  }
+
+  function unmarkField(input) {
+    var box = input.closest('.login-box');
+    var field = input.closest('.login-field');
+    var hint = field && field.querySelector('.su-hint');
+    if (box) box.classList.remove('is-bad');
+    input.removeAttribute('aria-invalid');
+    if (!hint || !hint.classList.contains('is-bad')) return;
+    hint.classList.remove('is-bad');
+    if (hint.hasAttribute('data-made')) hint.textContent = '';
+    else hint.innerHTML = hint.getAttribute('data-base');
+  }
+
+  /* Saved, so on to the next step; on its own, back to Overview. */
+  function saved(name) {
+    S.done[name] = true;
+    S.skipped = S.skipped.filter(function (s) { return s !== name; });
+    if (single) { location.href = RETURN; return; }
+    go(ORDER[ORDER.indexOf(name) + 1]);
+  }
+
+  function save(form, name, body) {
+    busy(form, true);
+    stepMsg(form, '');
+    put(body).then(function () {
+      busy(form, false);
+      saved(name);
+    }, function (err) {
+      busy(form, false);
+      saveFailed(form, err);
+    });
+  }
+
+  function skip(name) {
+    var form = stepEl(name);
+    var list = S.skipped.indexOf(name) >= 0 ? S.skipped : S.skipped.concat(name);
+    busy(form, true);
+    put({ setup_skipped: list }).then(function () {
+      busy(form, false);
+      S.skipped = list;
+      delete S.done[name];
+      go(ORDER[ORDER.indexOf(name) + 1]);
+    }, function (err) {
+      busy(form, false);
+      saveFailed(form, err);
+    });
+  }
+
+  /* ── Step 0: whether setup may start from here, and the code from the log ── */
+  var RESTART = 'docker compose restart mediaman';
+  var STOPS = {
+    http: { tone: 'warn', title: 'Can’t sign you in here',
+      text: 'You opened mediaman over plain http from another machine, and your browser won’t keep a secure sign-in there. Add this line to the environment section of your compose file, then restart mediaman.',
+      code: 'MEDIAMAN_FORCE_SECURE_COOKIES: "false"', fine: 'Or open it at http://localhost and the port you published, on the machine mediaman runs on. Take the line out once you use https.' },
+    closed: { tone: 'warn', title: 'Setup has closed',
+      text: 'Setup has closed to keep mediaman safe. Restart mediaman (in your Docker app, or docker compose restart), then reload this page and type the new setup code from its log.',
+      code: RESTART, fine: 'Setup stays open for 30 minutes after mediaman starts with no account.', btn: 'Reload' },
+    spent: { tone: 'warn', title: 'That code no longer works',
+      text: 'The setup code was typed wrong too many times, so it stopped working. Restart mediaman (in your Docker app, or docker compose restart), then reload this page and type the new code from its log.',
+      code: RESTART, fine: 'Each start of mediaman writes a new code in its log.', btn: 'Reload' },
+    taken: { tone: 'bad', title: 'mediaman already has an admin',
+      text: 'Someone has already set it up. If that wasn’t you, stop mediaman, delete its mediaman-data volume and start again.',
+      code: '', fine: 'The account’s creation is in the audit history, with the address it came from.', btn: 'Go to sign in' },
+    away: { tone: 'warn', title: 'Open mediaman at its home address',
+      text: 'To finish setup, open mediaman at its home address on your network, not through a proxy or tunnel. Fill in this pattern with the address of the machine mediaman runs on and the port you published for it:',
+      code: 'http://<machine’s address>:<published port>', pattern: true, fine: 'Once your account is made, the proxy works as before.' }
+  };
+  var stopKind = '';
+  function stop(kind) {
+    var s = STOPS[kind];
+    stopKind = kind;
+    $('#su-stop-ico').classList.toggle('is-bad', s.tone === 'bad');
+    $('#su-stop-title').textContent = s.title;
+    $('#su-stop-text').textContent = s.text;
+    $('#su-stop-code').hidden = !s.code;
+    $('#su-stop-code-text').textContent = s.code;
+    /* A pattern is filled in, not pasted: mediaman can't see its address or published port from behind a proxy. */
+    $('#su-copy').hidden = Boolean(s.pattern);
+    $('#su-stop-fine').textContent = s.fine;
+    $('#su-reload .btn-label').textContent = s.btn || 'Check again';
+    show('stop', true);
+  }
+
+  function codeHint(text) {
+    var input = $('#su-code'), hint = $('#su-code-hint');
+    input.closest('.login-box').classList.toggle('is-bad', Boolean(text));
+    hint.classList.toggle('is-bad', Boolean(text));
+    hint.textContent = text || hint.getAttribute('data-base');
+    if (text) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  }
+
+  function wrongCode(err) {
+    var left = err.data && err.data.tries_left;
+    return 'That isn’t the setup code. Check it in mediaman’s log and type it again.' +
+      (typeof left === 'number' && left <= 3 ? (left === 1 ? ' One try left.' : ' ' + left + ' tries left.') : '');
+  }
+
+  /* A refusal, a wrong code or a dropped connection, from either of the first two steps. */
+  function firstStepFailed(form, err, onWrongCode) {
+    var why = err && err.data && err.data.error;
+    if (err && (err.status === 403 || err.status === 409) && STOPS[why]) { stop(why); return; }
+    if (err && err.error === 'wrong_code') { onWrongCode(wrongCode(err)); return; }
+    return err && err.error === 'network_error' ? OFFLINE : 'Something went wrong. Try again.';
+  }
+
+  function sendCode(form) {
+    var input = $('#su-code');
+    var typed = input.value.trim();
+    if (!typed) { codeHint('Type the setup code from mediaman’s log.'); input.focus(); return; }
+    busy(form, true);
+    MM.api.post('/api/setup/code', { code: typed }).then(function () {
+      busy(form, false);
+      S.code = typed;
+      go('account');
+    }, function (err) {
+      busy(form, false);
+      var text = firstStepFailed(form, err, function (words) { codeHint(words); input.select(); });
+      if (text) codeHint(text);
+    });
+  }
+
+  /* ── Step 1: the account, with the live rules of Change password ── */
+  var LINE_OF = { length: 'length', mix: 'mix', repeats: 'guess', username: 'guess', sequence: 'guess', common: 'common' };
+  var refusedLines = {};
+
+  function rule(key, state, text, more) {
+    var line = $('.pwd-rule[data-rule="' + key + '"]', stepEl('account'));
+    if (!line) return;
+    line.className = 'pwd-rule' + (state ? ' is-' + state : '');
+    $('.sr-only', line).textContent = state === 'met' ? ', met' : state === 'off' || state === 'bad' ? ', not met' : '';
+    if (key === 'mix') return;
+    var words = $('.pwd-rule-w', line);
+    words.textContent = text || words.getAttribute('data-rest');
+    $('.pwd-rule-n', line).textContent = more || '';
+  }
+
+  function pwRules() {
+    var pw = $('#su-pass').value, user = $('#su-user').value.trim();
+    var r = MM.password.read(pw, user), bad = refusedLines.pw === pw ? refusedLines : {};
+    var guess = r.holdsUser ? 'It has your username in it' : r.inOrder ? 'Mostly in order, like 12345' : r.different < 6 && r.ok.length ? 'The same few characters repeat' : '';
+    rule('length', bad.length ? 'bad' : r.ok.length ? 'met' : r.tooLong ? 'off' : '', r.tooLong ? '1024 bytes at most' : '',
+      r.empty || r.tooLong || r.ok.length ? '' : ', ' + r.length + ' so far');
+    rule('mix', bad.mix ? 'bad' : r.ok.mix ? 'met' : '');
+    $$('.pwd-kinds i, [data-kind="phrase"]', stepEl('account')).forEach(function (k) {
+      var name = k.getAttribute('data-kind');
+      k.classList.toggle('is-on', Boolean(name === 'phrase' ? r.phrase : r.kinds[name]));
+    });
+    rule('guess', bad.guess ? 'bad' : r.ok.guess ? 'met' : guess ? 'off' : '', guess || bad.guessText || '');
+    rule('common', bad.common ? 'bad' : 'later', bad.common ? 'On the common-password list' : '');
+    return { ok: !r.tooLong && r.ok.length && (r.ok.mix || r.unsure.mix) && (r.ok.guess || r.unsure.guess), r: r };
+  }
+
+  function why(text) {
+    var w = $('#su-pass-why');
+    w.textContent = text;
+    w.setAttribute('role', text ? 'alert' : 'status');
+    w.parentNode.classList.toggle('is-wrong', Boolean(text));
+    if (text) $('#su-pass').setAttribute('aria-invalid', 'true'); else $('#su-pass').removeAttribute('aria-invalid');
+  }
+
+  function acctMsg(text) {
+    var msg = $('#acct-msg');
+    $('span', msg).textContent = text || '';
+    msg.hidden = !text;
+  }
+
+  function createAccount(form) {
+    var user = $('#su-user'), pass = $('#su-pass');
+    var name = user.value.trim();
+    acctMsg('');
+    if (name.length < 3) {
+      user.closest('.login-box').classList.add('is-bad');
+      user.setAttribute('aria-invalid', 'true');
+      acctMsg(name ? 'Choose a username of 3 characters or more.' : 'Choose a username.');
+      user.focus();
+      return;
+    }
+    var check = pwRules();
+    if (!pass.value) { why('Enter a password.'); pass.focus(); return; }
+    if (!check.ok) { why('Pick a password that meets the rules below.'); pass.focus(); return; }
+    if (!S.code) { show('welcome'); return; }
+    busy(form, true);
+    $$('input', form).forEach(function (i) { i.readOnly = true; });
+    var sent = pass.value;
+    MM.api.post('/api/setup/account', { code: S.code, username: name, password: sent, remember: $('#su-remember').checked }).then(function () {
+      busy(form, false);
+      S.hasUsers = true;
+      S.done.account = true;
+      S.user = name;
+      pass.value = '';
+      return loadProgress().then(function () { go(progressNext()); });
+    }, function (err) {
+      busy(form, false);
+      $$('input', form).forEach(function (i) { i.readOnly = false; });
+      var data = (err && err.data) || {};
+      if (err && err.error === 'weak_password') {
+        var names = data.rules || [];
+        refusedLines = { pw: sent };
+        names.forEach(function (n) {
+          var line = LINE_OF[n];
+          if (!line) return;
+          refusedLines[line] = true;
+          if (line === 'guess' && !refusedLines.guessText) {
+            refusedLines.guessText = n === 'username' ? 'It has your username in it' : n === 'sequence' ? 'Mostly in order, like 12345' : 'The same few characters repeat';
+          }
+        });
+        pwRules();
+        var issues = data.issues || [];
+        why(names.indexOf('common') >= 0 ? 'This password is on the common-password list.' : issues.length === 1 ? String(issues[0]) : 'This password doesn’t meet the rules below.');
+        pass.focus();
+        return;
+      }
+      if (err && err.error === 'invalid_username') {
+        user.closest('.login-box').classList.add('is-bad');
+        user.setAttribute('aria-invalid', 'true');
+        acctMsg('Choose a username of 3 to 64 characters.');
+        user.focus();
+        return;
+      }
+      var text = firstStepFailed(form, err, function (words) {
+        S.code = '';
+        go('welcome', true);
+        codeHint(words);
+      });
+      if (text) acctMsg(text);
+    });
+  }
+
+  /* ── Step 2: Plex ── */
+  var signIn = null;
+
+  function plexView(view) {
+    $('#plex-signin').hidden = view !== 'idle';
+    $('#plex-note').hidden = view !== 'idle';
+    $('#plex-wait').hidden = view !== 'wait';
+    $('#plex-found').hidden = view !== 'found';
+    $('#plex-or').hidden = view === 'found';
+    if (view !== 'idle') $('#plex-fail').hidden = true;
+  }
+
+  /* The found card: the server's name, its address as saved, and its version where known. */
+  function plexFound() {
+    var a = parse(S.saved.plex_url);
+    $('#plex-found-name').textContent = S.server || 'Your Plex server';
+    $('#plex-found-sub').textContent = a.host ? a.host + ':' + a.port : '';
+    $('#plex-found-ver').textContent = plexVersion(S.version);
+    $('#plex-found-ver').hidden = !S.version;
+  }
+
+  /* The server's name and its libraries, from Plex, for a step that names them after a reload. */
+  var plexAsked = null;
+  function plexInfo() {
+    if (!plexAsked) {
+      plexAsked = MM.api.get('/api/plex/libraries').then(function (r) {
+        if (r && r.server) S.server = r.server;
+        if (r && Array.isArray(r.libraries) && !S.libs.length) S.libs = r.libraries.filter(function (l) { return l && l.id !== undefined; });
+      }, function () { plexAsked = null; });
+    }
+    return plexAsked;
+  }
+
+  function plexEnter() {
+    if (signIn || !$('#plex-manual').hidden) return;
+    if (S.done.plex && S.saved.plex_url) {
+      S.plex = S.plex || 'saved';
+      plexFound();
+      plexView('found');
+      refreshNext('plex');
+      if (!S.server) plexInfo().then(function () { if (cur === stepEl('plex') && !$('#plex-found').hidden) plexFound(); });
+    }
+  }
+
+  function plexFail(text) {
+    plexView('idle');
+    $('span', $('#plex-fail')).textContent = text;
+    $('#plex-fail').hidden = false;
+    say(text);
+  }
+
+  function stopSignIn() {
+    if (!signIn) return;
+    clearTimeout(signIn.timer);
+    document.removeEventListener('visibilitychange', signIn.onShow);
+    signIn = null;
+  }
+
+  /* Opened by the press itself, before the server has answered, or a pop-up blocker stops it. */
+  function openTab() {
+    var tab = window.open('', '_blank');
+    if (!tab) return null;
+    tab.opener = null;
+    try {
+      tab.document.title = 'Opening Plex…';
+      tab.document.documentElement.style.colorScheme = 'dark';
+      tab.document.body.style.font = '16px system-ui, sans-serif';
+      tab.document.body.style.margin = '24px';
+      tab.document.body.textContent = 'Opening Plex…';
+    } catch (e) { /* A browser that keeps the new tab apart: it opens blank until it is sent on. */ }
+    return tab;
+  }
+
+  function sendTab(tab, url) {
+    if (!tab || tab.closed) return false;
+    try {
+      /* A link, as setting its location would tell Plex the address of this page. */
+      var link = tab.document.createElement('a');
+      link.rel = 'noreferrer';
+      link.href = url;
+      tab.document.body.appendChild(link);
+      link.click();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var PLEX_FAILED = {
+    expired: 'The Plex sign-in ran out of time. Sign in again.',
+    no_server: 'That Plex account has no server of its own. Sign in with the account that runs your Plex server, or type the address and token instead.',
+    unreachable: 'mediaman found your server but couldn’t reach it at any of its addresses. Type the address and token instead.',
+    signin_rejected: 'Plex didn’t accept the sign-in. Sign in again.',
+    plex_unavailable: 'Couldn’t reach plex.tv. Check mediaman’s internet connection, then sign in again.',
+    save_failed: 'mediaman found your server but couldn’t save it. Sign in again.'
+  };
+
+  function startSignIn() {
+    stopSignIn();
+    var tab = openTab();
+    plexView('wait');
+    $('#plex-wait-h').textContent = 'Opening Plex…';
+    $('#plex-wait-s').textContent = 'Plex’s page opens in a new tab.';
+    var mine = signIn = { timer: 0, onShow: null };
+    MM.reauth.run(function () { return MM.api.post('/api/setup/plex/pin', {}); }, REAUTH).then(function (pin) {
+      if (signIn !== mine) { if (tab) tab.close(); return; }
+      if (!sendTab(tab, pin.url)) {
+        if (tab) tab.close();
+        stopSignIn();
+        plexFail('Your browser didn’t open the Plex tab. Allow pop-ups for mediaman and sign in again, or type the address and token instead.');
+        return;
+      }
+      $('#plex-wait-h').textContent = 'Waiting for Plex…';
+      $('#plex-wait-s').textContent = 'Approve mediaman in the Plex tab, then come back here.';
+      say('Waiting for Plex');
+      mine.id = pin.id;
+      mine.onShow = function () { if (document.visibilityState === 'visible' && signIn === mine && !mine.timer) poll(mine); };
+      document.addEventListener('visibilitychange', mine.onShow);
+      mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS);
+    }, function (err) {
+      if (tab) tab.close();
+      if (signIn !== mine) return;
+      stopSignIn();
+      if (err && err.error === 'reauth_cancelled') { plexView('idle'); return; }
+      plexFail(err && err.status === 429 ? 'Too many sign-ins in a row. Wait a while, then sign in again.'
+        : err && err.error === 'network_error' ? OFFLINE : PLEX_FAILED.plex_unavailable);
+    });
+  }
+
+  /* Asked while the page is in view; a hidden page asks again when it is looked at. */
+  function poll(mine) {
+    if (signIn !== mine) return;
+    if (document.visibilityState === 'hidden') return;
+    MM.reauth.run(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
+      if (signIn !== mine) return;
+      if (r.state === 'ok') {
+        stopSignIn();
+        S.plex = 'auto';
+        S.server = r.server || '';
+        S.version = r.version || '';
+        S.done.plex = true;
+        plexFound();
+        $('#plex-found-sub').textContent = 'Found through your Plex sign-in';
+        /* The address it saved is in the settings, as Settings shows it. */
+        MM.api.get('/api/settings').then(function (saved) {
+          S.saved = saved || S.saved;
+          if (S.plex === 'auto' && !$('#plex-found').hidden) plexFound();
+        }, function () {});
+        plexView('found');
+        $('#plex-manual').hidden = true;
+        refreshNext('plex');
+        say('Connected to ' + (S.server || 'Plex'));
+        return;
+      }
+      if (r.state === 'failed') { stopSignIn(); plexFail(PLEX_FAILED[r.reason] || PLEX_FAILED.expired); return; }
+      if (r.state === 'testing') {
+        $('#plex-wait-h').textContent = 'Finding your server…';
+        $('#plex-wait-s').textContent = r.servers && r.servers.length ? 'Trying ' + r.servers.join(', ') : 'Trying its addresses';
+      }
+      mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS);
+    }, function (err) {
+      if (signIn !== mine) return;
+      if (err && err.error === 'reauth_cancelled') { stopSignIn(); plexView('idle'); return; }
+      /* A dropped answer is asked again; a refused one ends the sign-in. */
+      if (err && (err.error === 'network_error' || err.status === 429)) {
+        mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS * 2);
+        return;
+      }
+      stopSignIn();
+      plexFail('The Plex sign-in stopped. Sign in again.');
+    });
+  }
+
+  function plexManual(open) {
+    var m = $('#plex-manual'), t = $('#plex-manual-toggle');
+    m.hidden = !open;
+    t.setAttribute('aria-expanded', String(open));
+    t.textContent = open ? 'Sign in with Plex instead' : 'Type the address and token instead';
+    $('#plex-auto').hidden = open;
+    if (open) {
+      stopSignIn();
+      plexView('idle');
+      if (S.plex !== 'manual') S.plex = null;
+      $('#plex_url').focus();
+    } else if (S.plex === 'manual') {
+      S.plex = null;
+    }
+    plexEnter();
+    refreshNext('plex');
+  }
+
+  /* ── Step 3: libraries ── */
+  function chosenIds() { return S.libs.filter(function (l) { return S.chosen[l.id]; }).map(function (l) { return String(l.id); }); }
+
+  function loadLibs() {
+    S.libsState = 'loading';
+    $('#lib-fail').hidden = true;
+    $('#lib-none').hidden = true;
+    $('#lib-pills').innerHTML = [96, 108, 84, 76].map(function (w) { return '<span class="lib-pill is-skel" style="--w:' + w + 'px" aria-hidden="true">·</span>'; }).join('');
+    $('#lib-count').textContent = 'Loading…';
+    libFrom();
+    refreshNext('libraries');
+    MM.api.get('/api/plex/libraries?counts=1').then(function (r) {
+      if (r.server) S.server = r.server;
+      libFrom();
+      S.libs = (r.libraries || []).filter(function (l) { return l && l.id !== undefined; });
+      var saved = Array.isArray(S.saved.plex_libraries) ? S.saved.plex_libraries.map(String) : [];
+      S.chosen = {};
+      if (saved.length) {
+        S.libs.forEach(function (l) { if (saved.indexOf(String(l.id)) >= 0) S.chosen[l.id] = true; });
+      } else {
+        /* Films and TV to start with: the first library of each. */
+        ['movie', 'show'].forEach(function (type) {
+          var first = S.libs.filter(function (l) { return l.type === type; })[0];
+          if (first) S.chosen[first.id] = true;
+        });
+      }
+      S.libsState = 'ready';
+      renderLibs();
+    }, function (err) {
+      S.libsState = 'fail';
+      $('#lib-pills').innerHTML = '';
+      $('#lib-count').textContent = '';
+      $('#lib-fail-t').textContent = err && err.error === 'plex_not_configured'
+        ? 'Plex isn’t connected yet. Go back and connect it first.'
+        : err && err.error === 'network_error' ? OFFLINE : 'Couldn’t load your libraries from Plex. Plex may be busy.';
+      $('#lib-retry').hidden = err && err.error === 'plex_not_configured';
+      $('#lib-fail').hidden = false;
+      refreshNext('libraries');
+    });
+  }
+
+  function libFrom() {
+    $('#lib-from').innerHTML = S.server ? 'From <b>' + esc(S.server) + '</b>' : 'From your Plex server';
+  }
+
+  function renderLibs() {
+    if (!S.libs.length) {
+      $('#lib-pills').innerHTML = '';
+      $('#lib-count').textContent = '';
+      $('#lib-fail-t').textContent = 'Plex has no libraries yet. Add one in Plex, then try again.';
+      $('#lib-retry').hidden = false;
+      $('#lib-fail').hidden = false;
+      S.libsState = 'fail';
+      refreshNext('libraries');
+      return;
+    }
+    $('#lib-pills').innerHTML = S.libs.map(function (l) {
+      var on = Boolean(S.chosen[l.id]);
+      var ico = l.type === 'movie' ? 'i-film' : l.type === 'show' ? 'i-tv' : 'i-folder-tree';
+      var n = typeof l.count === 'number' ? '<span class="lib-pill-count">' + esc(l.count.toLocaleString('en-GB')) + '</span>' : '';
+      return '<button type="button" class="lib-pill' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-lib="' + esc(l.id) + '"><svg class="ico" aria-hidden="true"><use href="#' + ico + '"/></svg>' + esc(l.title) + n + '</button>';
+    }).join('');
+    libCount();
+  }
+
+  function libCount() {
+    var n = chosenIds().length;
+    $('#lib-count').textContent = n + ' of ' + S.libs.length + ' chosen';
+    $('#lib-none').hidden = n > 0;
+    refreshNext('libraries');
+  }
+
+  /* ── Checks: the shared Check button and its one line of answer ── */
+  function check(svc) {
+    var box = $('.su-check[data-svc="' + svc + '"]'), res = $('.su-res', box), btn = $('.su-check-btn', box);
+    if (box.classList.contains('is-busy')) return;
+    var typed = testBody(svc, val);
+    var need = svc === 'email' ? MAIL_NEEDS[typed.mail_provider].filter(function (k) { return !typed[k]; })
+      : [svc + '_url'].concat(svc === 'nzbget' ? [] : [APP_KEYS[svc][1]]).filter(function (k) { return !typed[k]; });
+    if (need.length) {
+      answer(svc, fail(svc === 'email' ? 'Fill in the fields above first, then check.'
+        : svc === 'nzbget' ? 'Enter the address first, then check.'
+        : 'Enter the address and ' + APPS[svc].key + ' first, then check.', 'wait'), true);
+      var first = document.getElementById(need[0]);
+      if (first) first.focus();
+      return;
+    }
+    box.classList.add('is-busy');
+    btn.setAttribute('aria-disabled', 'true');
+    res.innerHTML = '';
+    say('Checking…');
+    function done(out) {
+      box.classList.remove('is-busy');
+      btn.removeAttribute('aria-disabled');
+      answer(svc, out);
+    }
+    MM.reauth.run(function () { return MM.api.post('/api/settings/test/' + svc, typed); }, REAUTH).then(function (r) {
+      if (svc === 'plex' && r && r.ok === true) { S.server = r.name || ''; S.version = r.version || ''; }
+      done(checkWords(svc, r, typed));
+    }, function (err) {
+      done(checkWords(svc, err, typed));
+    });
+  }
+
+  function answer(svc, out, early) {
+    var res = $('.su-check[data-svc="' + svc + '"] .su-res');
+    res.innerHTML = out.ok
+      ? '<span class="su-ok">' + TICK + '<span>' + esc(out.text) + (out.sub ? ' <small>· ' + esc(out.sub) + '</small>' : '') + '</span></span>'
+      : '<div class="login-msg' + (out.tone === 'wait' ? ' is-wait' : '') + '">' + (out.tone === 'wait' ? CLOCK : BANG) + '<span>' + esc(out.text) + '</span></div>';
+    var r = out.ok ? 'ok' : out.tone === 'wait' ? null : 'err';
+    if (!early) say(out.text);
+    if (svc === 'plex') { S.plex = out.ok ? 'manual' : null; refreshNext('plex'); }
+    else if (svc === 'email') { S.mailRes = r; refreshNext('email'); }
+    else { S.apps[svc] = r; appState(svc); refreshNext('apps'); }
+  }
+
+  function clearAnswer(svc) {
+    var res = $('.su-check[data-svc="' + svc + '"] .su-res');
+    if (res) res.innerHTML = '';
+    if (svc === 'plex') { if (S.plex === 'manual') S.plex = null; }
+    else if (svc === 'email') S.mailRes = null;
+    else if (APPS[svc]) { delete S.apps[svc]; appState(svc); }
+  }
+
+  /* The live hint under an address: amber for localhost before Check is pressed. */
+  function addrHint(input) {
+    var hint = $('[data-hint-for="' + input.id + '"]');
+    var box = input.closest('.login-box');
+    var a = parse(input.value);
+    var local = !a.empty && !a.bad && isLocal(a.host);
+    if (hint && !hint.classList.contains('is-bad')) {
+      if (!hint.hasAttribute('data-base')) hint.setAttribute('data-base', hint.innerHTML);
+      hint.classList.toggle('is-warn', local);
+      if (local) hint.textContent = 'That’s localhost: inside mediaman it means mediaman itself. Use the machine’s address instead, like 192.168.1.20.';
+      else hint.innerHTML = hint.getAttribute('data-base');
+    }
+    if (box) box.classList.toggle('is-warn', local);
+  }
+
+  /* ── Step 4: download apps ── */
+  function appsFilled() { return ['radarr', 'sonarr', 'nzbget'].filter(function (a) { return val(a + '_url').trim(); }); }
+
+  function appState(a) {
+    var el = $('.su-app[data-app="' + a + '"] .su-state'), st = S.apps[a];
+    el.setAttribute('data-state', st === 'ok' ? 'ok' : st === 'err' ? 'err' : 'none');
+    el.innerHTML = st === 'ok' ? TICK + 'Connected' : st === 'err' ? 'Not connected' : '';
+  }
+
+  function fold(row, open) {
+    row.classList.toggle('is-collapsed', !open);
+    $('.intg-card-bd', row).hidden = !open;
+    $('.intg-fold', row).setAttribute('aria-expanded', String(open));
+  }
+
+  function saveApps(form) {
+    var body = {};
+    appsFilled().forEach(function (a) {
+      var typed = testBody(a, val);
+      Object.keys(typed).forEach(function (k) { body[k] = typed[k]; });
+    });
+    save(form, 'apps', body);
+  }
+
+  /* ── Step 5: email ── */
+  function mailFilled() {
+    var typed = testBody('email', val);
+    return MAIL_NEEDS[typed.mail_provider].every(function (k) { return typed[k]; });
+  }
+
+  function choose(group, button) {
+    $$('[role="radio"]', group).forEach(function (b) {
+      var on = b === button;
+      b.setAttribute('aria-checked', String(on));
+      b.setAttribute('tabindex', on ? '0' : '-1');
+    });
+    if (group.getAttribute('data-key') === 'mail_provider') {
+      S.mail = button.getAttribute('data-value');
+      $$('.su-mail').forEach(function (m) { m.hidden = m.getAttribute('data-mail-for') !== S.mail; });
+    }
+    clearAnswer('email');
+    refreshNext('email');
+  }
+
+  /* ── Step 7: All set ── */
+  function renderDone() {
+    var s = S.saved;
+    var apps = ['radarr', 'sonarr', 'nzbget'].filter(function (a) { return s[a + '_url']; }).map(function (a) { return APPS[a].name; });
+    var libIds = Array.isArray(s.plex_libraries) ? s.plex_libraries.map(String) : [];
+    var libNames = S.libs.filter(function (l) { return libIds.indexOf(String(l.id)) >= 0; }).map(function (l) { return l.title; });
+    var mail = s.mail_provider || 'mailgun';
+    var plexHost = parse(s.plex_url).host;
+    function list(names) { return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || ''; }
+    var rows = [
+      { id: 'plex', tile: 'gy-plex', logo: 'logo-plex', name: 'Plex', on: [S.server, plexHost].filter(Boolean).join(' · '), why: 'Plays and looks after your library.', tag: 'Connected' },
+      { id: 'libraries', ico: 'i-film', name: 'Libraries', on: libNames.length ? list(libNames) : libIds.length + (libIds.length === 1 ? ' library' : ' libraries'), why: 'Which libraries mediaman looks after.', tag: libIds.length + ' chosen' },
+      { id: 'apps', tile: 'gy-radarr', logo: 'logo-radarr', name: 'Download apps', on: list(apps), why: 'Lets people ask for films and shows.', tag: 'Connected' },
+      { id: 'email', tile: mail === 'mailgun' ? 'gy-mailgun' : 'gy-email', logo: mail === 'mailgun' ? 'logo-mailgun' : 'logo-email', name: 'Email', on: 'Sends with ' + MAIL_NAMES[mail], why: 'The weekly email, and a note when a download is ready.', tag: 'Connected' },
+      { id: 'address', ico: 'i-globe', name: 'Web address', on: s.base_url || '', why: 'Links in emails and on TVs point here.', tag: 'Saved' }
+    ];
+    var left = rows.filter(function (r) { return !S.done[r.id]; }).length;
+    $('#done-list').innerHTML = rows.map(function (r) {
+      var ok = Boolean(S.done[r.id]);
+      var tile = r.logo
+        ? '<span class="glyph ' + r.tile + '" aria-hidden="true"><svg class="logo"><use href="#' + r.logo + '"/></svg></span>'
+        : '<span class="glyph su-glyph-plain" aria-hidden="true"><svg class="ico"><use href="#' + r.ico + '"/></svg></span>';
+      return '<li>' + tile + '<span><b>' + r.name + '</b><small>' + esc(ok ? r.on : r.why) + '</small></span>' +
+        (ok ? '<span class="su-tag is-ok">' + TICK + esc(r.tag) + '</span>' : '<span class="su-tag is-skip">' + (S.skipped.indexOf(r.id) >= 0 ? 'Skipped' : 'Not set up') + '</span>') + '</li>';
+    }).join('');
+    $('#done-lede').textContent = left
+      ? (left === 1 ? 'One thing is' : ['', '', 'Two', 'Three', 'Four', 'Five'][left] + ' things are') + ' waiting for you in Settings. mediaman works without them.'
+      : 'Everything is connected.';
+    $('#done-rest').hidden = !left;
+  }
+
+  function finish(form) {
+    busy(form, true);
+    stepMsg(form, '');
+    put({ setup_finished: true }).then(function () {
+      location.href = '/';
+    }, function (err) {
+      busy(form, false);
+      saveFailed(form, err);
+    });
+  }
+
+  /* ── What the server knows ── */
+  function loadProgress() {
+    return Promise.all([MM.api.get('/api/setup/state'), MM.api.get('/api/settings')]).then(function (both) {
+      var state = both[0], saved = both[1] || {};
+      S.hasUsers = Boolean(state.has_users);
+      S.saved = saved;
+      S.done = {};
+      S.skipped = [];
+      ((state.progress && state.progress.steps) || []).forEach(function (s) {
+        if (s.state === 'done') S.done[s.name] = true;
+        if (s.state === 'skipped') S.skipped.push(s.name);
+      });
+      S.next = state.progress ? state.progress.next : null;
+      prefill(saved);
+    });
+  }
+
+  function progressNext() { return S.next || 'done'; }
+
+  /* The saved values in their fields; a saved secret shows as the mask the server keeps it under. */
+  function prefill(saved) {
+    $$('[data-key]').forEach(function (el) {
+      var key = el.getAttribute('data-key'), v = saved[key];
+      if (v === undefined || v === null || v === '') return;
+      if (el.getAttribute('role') === 'radiogroup') {
+        var b = $('[data-value="' + v + '"]', el);
+        if (b) choose(el, b);
+      } else if (!el.value) {
+        el.value = String(v);
+      }
+    });
+    var base = $('#base_url');
+    if (!base.value) base.value = location.origin;
+  }
+
+  function stepFromPath() {
+    var m = /^\/setup\/([a-z]+)/.exec(location.pathname);
+    return m && ORDER.indexOf(m[1]) >= 0 ? m[1] : 'welcome';
+  }
+
+  function route(instant) {
+    var step = stepFromPath();
+    if (S.hasUsers && (step === 'welcome' || step === 'account')) step = progressNext();
+    if (!S.hasUsers && step !== 'welcome' && (step !== 'account' || !S.code)) step = 'welcome';
+    show(step, instant);
+  }
+
+  function boot() {
+    MM.api.get('/api/setup/state').then(function (state) {
+      if (state.has_users) {
+        if (!state.admin) { location.href = '/login'; return; }
+        return loadProgress().then(function () { route(true); });
+      }
+      if (state.refused) { stop(state.refused); return; }
+      if (!state.cookie_kept) { stop('http'); return; }
+      $('#base_url').value = location.origin;
+      route(true);
+    }, function (err) {
+      show('welcome', true);
+      codeHint(err && err.error === 'network_error' ? OFFLINE : 'Couldn’t check whether setup may start. Reload the page.');
+    });
+  }
+
+  /* ── Wiring ── */
+  var NEXT = {
+    welcome: sendCode,
+    account: createAccount,
+    plex: function (form) {
+      if (S.plex !== 'manual') { saved('plex'); return; }
+      save(form, 'plex', testBody('plex', val));
+    },
+    libraries: function (form) {
+      var base = Array.isArray(S.saved.plex_libraries) ? S.saved.plex_libraries.map(String) : [];
+      var ids = chosenIds();
+      busy(form, true);
+      stepMsg(form, '');
+      put({ plex_libraries: ids, plex_libraries_base: base }).then(function () {
+        busy(form, false);
+        S.saved.plex_libraries = ids;
+        saved('libraries');
+      }, function (err) { busy(form, false); saveFailed(form, err); });
+    },
+    apps: saveApps,
+    email: function (form) { save(form, 'email', testBody('email', val)); },
+    address: function (form) {
+      var input = $('#base_url'), r = baseUrl(input.value);
+      if (!r.ok) { markField(input, r.text); input.focus(); return; }
+      var body = { base_url: input.value.trim() };
+      busy(form, true);
+      stepMsg(form, '');
+      put(body).then(function () {
+        busy(form, false);
+        S.saved.base_url = body.base_url;
+        saved('address');
+      }, function (err) { busy(form, false); saveFailed(form, err); });
+    },
+    done: finish,
+    stop: function () {
+      if (stopKind === 'taken') location.href = '/login';
+      else if (stopKind === 'closed' || stopKind === 'spent') location.reload();
+      else {
+        var form = stepEl('stop');
+        busy(form, true);
+        MM.api.get('/api/setup/state').then(function (state) {
+          busy(form, false);
+          if (state.refused) stop(state.refused);
+          else if (!state.cookie_kept) stop('http');
+          else show('welcome');
+        }, function () { busy(form, false); });
+      }
+    }
+  };
+
+  function wire() {
+    $$('form.su-step').forEach(function (f) {
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = $('.su-next, .su-reload', f);
+        if (f.hasAttribute('data-busy') || (btn && btn.disabled)) return;
+        NEXT[f.getAttribute('data-step')](f);
+      });
+    });
+
+    card.addEventListener('click', function (e) {
+      var t = e.target.closest('button');
+      if (!t) {
+        var hd = e.target.closest('[data-fold]');
+        if (hd) { var row = hd.closest('.intg-card'); fold(row, row.classList.contains('is-collapsed')); }
+        return;
+      }
+      var step = cur && cur.getAttribute('data-step');
+      if (t.matches('[data-back]')) go(ORDER[ORDER.indexOf(step) - 1]);
+      else if (t.matches('[data-skip]')) { if (!cur.hasAttribute('data-busy')) skip(step); }
+      else if (t.matches('.su-check-btn')) check(t.closest('.su-check').getAttribute('data-svc'));
+      else if (t.id === 'plex-signin') startSignIn();
+      else if (t.id === 'plex-cancel') { stopSignIn(); plexView('idle'); say('Sign-in cancelled'); $('#plex-signin').focus(); }
+      else if (t.id === 'plex-manual-toggle') plexManual($('#plex-manual').hidden);
+      else if (t.matches('.lib-pill[data-lib]')) {
+        var id = t.getAttribute('data-lib'), lib = S.libs.filter(function (l) { return String(l.id) === id; })[0];
+        if (!lib) return;
+        S.chosen[lib.id] = !S.chosen[lib.id];
+        t.classList.toggle('on', S.chosen[lib.id]);
+        t.setAttribute('aria-pressed', String(S.chosen[lib.id]));
+        libCount();
+      }
+      else if (t.id === 'lib-retry') loadLibs();
+      else if (t.matches('[role="radio"]')) choose(t.closest('[role="radiogroup"]'), t);
+      else if (t.id === 'su-copy') copy(t);
+      else if (t.matches('.pwd-eye')) eye(t);
+      else if (t.matches('.intg-fold')) { var c = t.closest('.intg-card'); fold(c, c.classList.contains('is-collapsed')); }
+    });
+
+    /* Arrow keys move along a group of choices, as in any radio group. */
+    /* An eye keeps the cursor in its field. */
+    card.addEventListener('mousedown', function (e) { if (e.target.closest('.pwd-eye')) e.preventDefault(); });
+
+    card.addEventListener('keydown', function (e) {
+      var t = e.target;
+      if (!t.matches || !t.matches('[role="radio"]')) return;
+      var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      var all = $$('[role="radio"]', t.closest('[role="radiogroup"]'));
+      var next = all[(all.indexOf(t) + step + all.length) % all.length];
+      choose(t.closest('[role="radiogroup"]'), next);
+      next.focus();
+    });
+
+    card.addEventListener('input', function (e) {
+      var t = e.target;
+      if (t.hasAttribute('data-addr')) addrHint(t);
+      if (t.closest('.login-box') && t.getAttribute('aria-invalid') === 'true' && t.id !== 'su-pass') unmarkField(t);
+      if (t.id === 'su-code') codeHint('');
+      if (t.closest('[data-step="account"]')) {
+        pwRules();
+        if (t.id === 'su-pass') why('');
+        acctMsg('');
+      }
+      var app = t.closest('.su-app');
+      var svc = app ? app.getAttribute('data-app') : t.closest('[data-step="plex"]') ? 'plex' : t.closest('[data-step="email"]') ? 'email' : '';
+      if (svc) clearAnswer(svc);
+      if (cur) { stepMsg(cur, ''); refreshNext(cur.getAttribute('data-step')); }
+    });
+
+    window.addEventListener('popstate', function () { if (cur && cur.getAttribute('data-step') !== 'stop') route(); });
+  }
+
+  function eye(button) {
+    var input = document.getElementById(button.getAttribute('aria-controls'));
+    var on = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(on));
+    button.title = on ? 'Hide' : 'Show';
+    input.type = on ? 'text' : 'password';
+  }
+
+  /* Plain http has no clipboard API: the text is selected and copied the old way. */
+  function copy(button) {
+    var text = $('#su-stop-code-text').textContent;
+    function copied() {
+      button.textContent = 'Copied';
+      say('Copied');
+      setTimeout(function () { button.textContent = 'Copy'; }, 1600);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(copied, function () {});
+      return;
+    }
+    var range = document.createRange();
+    range.selectNodeContents($('#su-stop-code-text'));
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try { if (document.execCommand('copy')) copied(); } catch (e) { /* Left selected for the person to copy. */ }
+  }
+
+  if (!reduce.matches) {
+    card.classList.add('is-arriving');
+    $('#su-brand').classList.add('login-brand--drawn');
+  }
+  wire();
+  pwRules();
+  boot();
+})();

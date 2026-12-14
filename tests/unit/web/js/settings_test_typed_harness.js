@@ -1,0 +1,113 @@
+// Runs settings/integrations.js against the fake DOM and prints, as JSON, what a Test sends
+// and shows for a card holding values not saved. Usage: node settings_test_typed_harness.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, build, click, settle } = require('./fake_dom');
+
+const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/integrations.js');
+
+function field(id) { return ['input', { id }]; }
+
+// *saved* is what the server holds; a field whose value differs from it is an edit.
+// *answer* is how a typed test's request ends: 'ok', 'fail' or 'cancel' (the password dialog shut).
+async function load({ saved, shown, answer = 'ok' }) {
+  const doc = makeDocument();
+  const card = (service, name, ids) => doc.body.appendChild(build(doc,
+    ['div', { id: 'intg-' + service, class: 'intg-card' },
+      ['div', { class: 'intg-card-hd' }, ['h3', {}, name],
+        ['span', { class: 'conn', 'data-conn': service }, ['span', { 'data-conn-label': '' }]]],
+      ['div', { class: 'intg-card-bd' }, ...ids.map(field)],
+      ['div', { class: 'intg-acts' }, ['button', { class: 'btn-test', 'data-test-service': service }, 'Test']]]));
+  card('plex', 'Plex', ['plex_url', 'plex_token']);
+  card('email', 'Email', ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address', 'smtp_host', 'smtp_port', 'smtp_from_address', 'smtp_password']);
+  const select = doc.body.querySelector('#intg-email .intg-card-bd').appendChild(build(doc, ['select', { id: 'mail_provider' }]));
+  doc.querySelectorAll('input, select').forEach((el) => { el.value = ''; });
+  Object.keys(shown).forEach((id) => { doc.getElementById(id).value = shown[id]; });
+  if (!('mail_provider' in shown)) select.value = saved.mail_provider || 'mailgun';
+  Object.keys(saved).forEach((id) => {
+    const el = doc.getElementById(id);
+    if (el && !(id in shown)) el.value = saved[id];
+  });
+  const posts = [];
+  const toasts = [];
+  const asked = [];
+  const ctx = {
+    document: doc, console, Promise,
+    setTimeout: (fn) => { fn(); return 0; }, clearTimeout: () => {},
+    matchMedia: () => ({ matches: false }),
+    UIFeedback: { toast: (m) => toasts.push(m), success() {}, error() {} },
+    MM: {
+      api: {
+        get: () => new Promise(() => {}),
+        post: (url, body) => {
+          posts.push(body === undefined ? [url] : [url, body]);
+          if (url.indexOf('auto=1') !== -1 || answer === 'ok') return Promise.resolve({ ok: true });
+          return Promise.reject(Object.assign(new Error('x'), { status: 200, error: 'connection_refused', message: 'Can’t reach it.' }));
+        },
+        messageOf: (e, w) => (e && e.message) || w,
+      },
+      dom: { focusStillIn: () => false },
+      reauth: {
+        run: (fn, words) => {
+          asked.push(words.title);
+          if (answer === 'cancel') return Promise.reject(Object.assign(new Error('x'), { error: 'reauth_cancelled' }));
+          return fn();
+        },
+      },
+      settings: {
+        savebar: {
+          isEdited: (el) => el.value !== (saved[el.id] === undefined ? '' : saved[el.id]),
+          savedValue: (id) => saved[id],
+        },
+      },
+    },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx);
+  ctx.MM.settings.integrations.init();
+  await settle();
+  posts.length = 0;
+  const press = async (service) => {
+    const btn = doc.querySelector('[data-test-service="' + service + '"]');
+    ctx.MM.settings.integrations.paintTests();
+    const label = btn.textContent;
+    click(doc, btn);
+    await settle();
+    return { label, after: btn.textContent, disabled: btn.disabled };
+  };
+  const pill = (service) => doc.querySelector('[data-conn="' + service + '"]').className;
+  return { press, posts, toasts, asked, pill };
+}
+
+const PLEX = { plex_url: 'http://10.0.0.5:32400', plex_token: '****' };
+
+async function main() {
+  const out = {};
+
+  // Nothing saved, both Plex fields typed: the test sends them.
+  let p = await load({ saved: {}, shown: { plex_url: 'http://10.0.0.9:32400', plex_token: 'typed' } });
+  out.typed = { button: await p.press('plex'), posts: p.posts, toasts: p.toasts, pill: p.pill('plex') };
+
+  // Nothing edited: the test sends nothing, the saved settings are tested.
+  p = await load({ saved: PLEX, shown: {} });
+  out.clean = { button: await p.press('plex'), posts: p.posts, asked: p.asked };
+
+  // A new address with the saved token: the password dialog shut leaves the saved answer.
+  p = await load({ saved: PLEX, shown: { plex_url: 'http://10.0.0.9:32400' }, answer: 'cancel' });
+  out.cancelled = { button: await p.press('plex'), posts: p.posts, asked: p.asked, pill: p.pill('plex') };
+
+  // Another mail provider shown than saved: it is tested, with its own fields alone.
+  p = await load({
+    saved: { mail_provider: 'mailgun', mailgun_domain: 'mg.example.com', mailgun_api_key: '****', mailgun_from_address: 'm@example.com' },
+    shown: { mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com', smtp_password: '  ' },
+    answer: 'fail',
+  });
+  out.otherMail = { button: await p.press('email'), posts: p.posts, toasts: p.toasts };
+
+  return out;
+}
+
+main().then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });

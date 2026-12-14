@@ -69,6 +69,8 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "import_fix_folder",
         "google_cast_enabled",
         "keep_signed_in",
+        "setup_skipped",
+        "setup_finished",
     }
 )
 

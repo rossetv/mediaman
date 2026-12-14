@@ -54,6 +54,7 @@ from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
+from mediaman.services.setup import guard as setup_guard
 from mediaman.web.bundles import build_bundles, minify, preload_link
 from mediaman.web.encoding import best_coding
 
@@ -567,6 +568,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.critical("Database bootstrap failed at startup: %s", exc, exc_info=True)
         sys.exit(1)
 
+    if not setup_guard.has_users(app.state.db):
+        setup_guard.open_window(config.port)
+
     try:
         bootstrap_crypto(app, config)
     # rationale: crypto absence means we cannot
@@ -621,6 +625,8 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.search.assist import router as search_assist_router
     from mediaman.web.routes.seen import router as seen_router
     from mediaman.web.routes.settings import router as settings_router
+    from mediaman.web.routes.setup import router as setup_router
+    from mediaman.web.routes.setup_plex import router as setup_plex_router
     from mediaman.web.routes.subscribers import router as subscribers_router
     from mediaman.web.routes.tv import images as tv_images_router
     from mediaman.web.routes.tv import router as tv_router
@@ -670,6 +676,8 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(account_router)
     app.include_router(avatars_router)
     app.include_router(plex_link_router)
+    app.include_router(setup_router)
+    app.include_router(setup_plex_router)
     app.include_router(watch_pages_router)
     app.include_router(watch_browse_api_router)
     app.include_router(watch_stream_api_router)

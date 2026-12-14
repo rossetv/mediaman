@@ -226,6 +226,12 @@ class SettingsUpdate(BaseModel):
     # Where Keep me signed in works: any network, the same network only, or not offered.
     keep_signed_in: Literal["anywhere", "same_network", "off"] | None = None
 
+    # The setup steps skipped for now, and whether setup was seen through to its end.
+    setup_skipped: Annotated[
+        list[Literal["apps", "email", "address"]] | None, Field(max_length=3)
+    ] = None
+    setup_finished: bool | None = None
+
     # Never stored or read: a settings page left open from an earlier version still sends them.
     older_tvs_enabled: bool | None = None
     older_tvs_http: bool | None = None
@@ -405,8 +411,10 @@ class SettingsUpdate(BaseModel):
         if not isinstance(v, str):
             raise ValueError("the model must be a string")
         _reject_crlf(v)
-        from mediaman.services.openai.client import OPENAI_MODELS
+        from mediaman.services.openai.client import OPENAI_MODELS, current_model
 
+        # A page opened before the rename still posts the old name; save the new one.
+        v = current_model(v)
         if v not in OPENAI_MODELS:
             raise ValueError(f"the model must be one of {list(OPENAI_MODELS)}")
         return v

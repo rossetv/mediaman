@@ -119,6 +119,7 @@
 .tvt-low > .is-cast:first-child { margin-top: 14px; }
 .tvt-strip { overflow: hidden; padding: 24px 96px 30px; margin: -24px 0 -30px; }
 .tvt-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-track > .is-far { visibility: hidden; }
 .tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
 .tvt-track .tvt-wait { padding: 0; }
 /* As tall as a row of episodes, so that what is under it stays put while they load. */

@@ -533,9 +533,9 @@ def _empty(conn: sqlite3.Connection, type_: str, admin: bool) -> dict[str, str]:
     if not plex_is_configured(conn):
         return {
             "title": "Connect Plex to get started",
-            "text": "Add your Plex URL and token in Settings.",
-            "link": "Open Settings",
-            "href": "/settings",
+            "text": "Connect it to start watching.",
+            "link": "Set up Plex",
+            "href": "/setup/plex?single=1&back=watch",
         }
     return {
         "title": "Your library is empty",

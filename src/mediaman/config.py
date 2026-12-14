@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import logging
 import os
+import secrets
 import stat
+import time
 from dataclasses import dataclass, field
 
 
@@ -124,6 +127,148 @@ def _secret_from_env(name: str) -> tuple[str, str, str] | None:
     return None
 
 
+#: The key mediaman writes for itself when neither key variable is set.
+_KEY_FILE_NAME = "secret.key"
+
+
+def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
+    """Return the key kept in *data_dir*, writing a new one on a fresh install.
+
+    A new key is written only while no ``mediaman.db`` exists: an install
+    whose key went missing must not start on a new one, or every secret it
+    saved could no longer be read.
+    """
+    path = os.path.join(data_dir, _KEY_FILE_NAME)
+    where = f"The key in {path!r}"
+    has_db = os.path.lexists(os.path.join(data_dir, "mediaman.db"))
+    if os.path.lexists(path):
+        found = _wait_for_key(path)
+        if has_db or not _abandoned(found):
+            return _read_secret_file("The key file", path), path, where
+        # A first start killed between creating the file and writing its key left it empty.
+        with contextlib.suppress(OSError):
+            if found is not None and os.lstat(path).st_ino == found.st_ino:
+                os.unlink(path)
+        logger.warning("Found %s empty and unwritten; writing a new key", path)
+    elif has_db:
+        raise ConfigError(
+            "MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set, "
+            f"or put back {path}. {_GENERATE_HINT}"
+        )
+    key = secrets.token_hex(32)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        # rationale: a hard link publishes the whole file or fails, so two
+        # processes starting at once both end on the one key that won.
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return _read_secret_file("The key file", path), path, where
+        except OSError:
+            # SMB/CIFS and some FUSE mounts cannot make hard links.
+            won = _write_key_exclusive(path, key)
+            if not won:
+                return _read_written_key(path), path, where
+    except OSError as exc:
+        raise ConfigError(
+            f"MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set: no key "
+            f"could be written to {path} ({exc.strerror}). {_GENERATE_HINT}"
+        ) from exc
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    logger.info("Wrote a new secret key to %s; back it up with the database", path)
+    return key, path, where
+
+
+def _write_key_exclusive(path: str, key: str) -> bool:
+    """Create *path* holding *key*, mode 0600; False when another start made it first."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        # A half-written key must not be left for the next start to read.
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        raise
+    return True
+
+
+#: An empty key file this old has no start still writing to it.
+_ABANDONED_KEY_SECONDS = 10.0
+
+
+def _wait_for_key(path: str) -> os.stat_result | None:
+    """The key file's lstat once it holds something, or after a brief wait while it stays empty.
+
+    Without a hard link the file appears before its key is in it, so a start
+    that lost the race can find it empty for a moment.
+    """
+    found = None
+    for _ in range(40):
+        try:
+            found = os.lstat(path)
+        except OSError:
+            return None
+        if found.st_size > 0:
+            break
+        time.sleep(0.05)
+    return found
+
+
+def _abandoned(found: os.stat_result | None) -> bool:
+    """Whether *found* is an empty regular file no start has written to for a while."""
+    return (
+        found is not None
+        and stat.S_ISREG(found.st_mode)
+        and found.st_size == 0
+        and time.time() - found.st_mtime > _ABANDONED_KEY_SECONDS
+    )
+
+
+def _read_written_key(path: str) -> str:
+    """Read the key another start is writing to *path*, waiting briefly while it is empty."""
+    _wait_for_key(path)
+    return _read_secret_file("The key file", path)
+
+
+def _warn_if_key_file_differs(data_dir: str, secret: str, variable: str) -> None:
+    """Warn when ``<data_dir>/secret.key`` holds a key other than the one *variable* gave.
+
+    Neither key is logged. Without the warning, removing the variable later
+    starts mediaman on the file's key, which cannot read the saved settings.
+    """
+    path = os.path.join(data_dir, _KEY_FILE_NAME)
+    if not os.path.lexists(path):
+        return
+    try:
+        on_disk = _read_secret_file("The key file", path)
+    except ConfigError:
+        return
+    if secrets.compare_digest(on_disk.encode(), secret.encode()):
+        return
+    logger.warning(
+        "%s holds a different key from %s, which is the one in use. A start "
+        "without %s would use the file's key and could not read your saved "
+        "settings. Put the same key in the file: see 'Your own key' in docs/install.md.",
+        path,
+        variable,
+        variable,
+    )
+
+
 def _check_secret_strength(where: str, secret: str, *, warn_patterned: bool = True) -> None:
     """Raise ConfigError naming *where* when *secret* fails the minimum-entropy bar; warn when it
     passes but follows a pattern, unless *warn_patterned* is false."""
@@ -191,7 +336,8 @@ def load_config() -> Config:
     and managed via the Settings UI.
 
     The secret key comes from ``MEDIAMAN_SECRET_KEY`` or from the file
-    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _secret_from_env).
+    named by ``MEDIAMAN_SECRET_KEY_FILE`` (see _secret_from_env); with
+    neither set, from ``<data_dir>/secret.key`` (see _data_dir_key).
     Either way it must pass a minimum-entropy check — the
     value is the root of every downstream security property (AES key
     derivation, HMAC token signing, session cookie integrity), so
@@ -204,13 +350,18 @@ def load_config() -> Config:
     Raises ConfigError with a clear message on any invalid value
     so operators see an actionable error rather than a cryptic crash.
     """
+    data_dir = os.environ.get("MEDIAMAN_DATA_DIR", "/data").strip()
+    if not data_dir:
+        raise ConfigError("MEDIAMAN_DATA_DIR must not be empty")
+
     current = _secret_from_env("MEDIAMAN_SECRET_KEY")
+    from_env = current is not None
     if current is None:
-        raise ConfigError(
-            f"MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set. {_GENERATE_HINT}"
-        )
+        current = _data_dir_key(data_dir)
     secret_key, current_var, current_where = current
     _check_secret_strength(current_where, secret_key)
+    if from_env:
+        _warn_if_key_file_differs(data_dir, secret_key, current_var)
 
     # Set only while rotating the key; see docs/install.md. It is held to the
     # same bar: a weak old key accepted here would still pass links as valid.
@@ -233,10 +384,6 @@ def load_config() -> Config:
         raise ConfigError(f"MEDIAMAN_PORT must be an integer, got {raw_port!r}") from exc
     if not (1 <= port <= 65535):
         raise ConfigError(f"MEDIAMAN_PORT must be between 1 and 65535, got {port}")
-
-    data_dir = os.environ.get("MEDIAMAN_DATA_DIR", "/data").strip()
-    if not data_dir:
-        raise ConfigError("MEDIAMAN_DATA_DIR must not be empty")
 
     # Empty string means "unset" — let cli_main fall through to
     # _resolve_bind_host() which is Docker-aware. That way a fresh

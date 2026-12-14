@@ -53,8 +53,8 @@ class TestOpenAIModelSelection:
         )
 
     def test_model_honours_setting(self, conn):
-        insert_settings(conn, openai_model="gpt-6.2-astra", updated_at="2026-04-18T00:00:00+00:00")
-        assert openai_recommendations._get_openai_model(conn) == "gpt-6.2-astra"
+        insert_settings(conn, openai_model="gpt-6.3-astra", updated_at="2026-04-18T00:00:00+00:00")
+        assert openai_recommendations._get_openai_model(conn) == "gpt-6.3-astra"
 
     def test_strip_season_suffix(self):
         """TV titles with a trailing ``Season N`` marker are cleaned for TMDB

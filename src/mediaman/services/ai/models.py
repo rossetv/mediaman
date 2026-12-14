@@ -54,20 +54,6 @@ OPENAI: tuple[Model, ...] = (
         efforts=_LOW_TO_MAX,
     ),
     Model(
-        id="gpt-6.2-astra",
-        label="GPT-6.2 Astra",
-        best_for="Reasoning for coding, computer use and editing documents",
-        speed=None,
-        reasoning=None,
-        context_window=1_050_000,
-        web_search=True,
-        input=8.00,
-        output=40.00,
-        cache_read=0.40,
-        # OpenAI publishes only that it refuses "none".
-        efforts=_LOW_TO_MAX,
-    ),
-    Model(
         id="gpt-6.2-sol",
         label="GPT-6.2 Sol",
         best_for="Everyday work, balancing intelligence and cost",
@@ -169,6 +155,15 @@ ANTHROPIC: tuple[Model, ...] = (
 #: The ids the settings accept, in the order they are offered.
 OPENAI_MODELS: tuple[str, ...] = tuple(m.id for m in OPENAI)
 ANTHROPIC_MODELS: tuple[str, ...] = tuple(m.id for m in ANTHROPIC)
+
+
+# Models a provider has since replaced under the same name; a saved choice reads as its successor.
+_SUCCEEDED = {"gpt-6.2-astra": "gpt-6.3-astra"}
+
+
+def current_model(model: str) -> str:
+    """*model*, or the model that replaced it when a saved choice is an old one."""
+    return _SUCCEEDED.get(model, model)
 
 
 def _model(models: tuple[Model, ...], model_id: str) -> str:

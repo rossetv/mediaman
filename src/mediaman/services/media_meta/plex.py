@@ -221,8 +221,25 @@ class PlexClient:
         self.server.library.__dict__.pop("_loadSections", None)
         return list(self.server.library.sections())
 
-    def get_libraries(self) -> list[PlexLibrarySection]:
-        return [{"id": str(s.key), "type": s.type, "title": s.title} for s in self._sections()]
+    def get_libraries(self, *, counts: bool = False) -> list[PlexLibrarySection]:
+        """Every library; with *counts*, each with how many titles it holds, one request each.
+
+        A library whose count cannot be read is listed without one.
+        """
+        libraries: list[PlexLibrarySection] = []
+        for section in self._sections():
+            library: PlexLibrarySection = {
+                "id": str(section.key),
+                "type": section.type,
+                "title": section.title,
+            }
+            if counts:
+                try:
+                    library["count"] = int(section.totalSize)
+                except (PlexApiException, http_requests.RequestException, TypeError, ValueError):
+                    logger.warning("plex.library_count_failed library=%s", section.key)
+            libraries.append(library)
+        return libraries
 
     def get_movie_items(self, library_id: str) -> list[PlexMovieItem]:
         section = self.server.library.sectionByID(int(library_id))

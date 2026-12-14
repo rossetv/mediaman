@@ -2352,6 +2352,77 @@ const scenarios = {
     return out;
   },
 
+  // Cleanup's "Right now" card reads as it will once saved: off says only the free space is available.
+  async nowFollowsSwitch() {
+    const h = build();
+    const G = 1 << 30;
+    ['set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+    h.add('div', { id: 'set-now' });
+    const page = h.add('div', { className: 'setg-pg' });
+    const input = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
+    const tog = h.add('span', { className: 'tog on' }, page);
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
+    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
+    tog.setAttribute('aria-checked', 'true');
+    const storage = {
+      configured: true, readable: true, would_be: false, total_bytes: 1000 * G, free_bytes: 45 * G,
+      above_keep_free_bytes: 25 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
+      reclaimable_bytes: 300 * G, available_bytes: 325 * G, stays_bytes: 655 * G,
+    };
+    h.ctx.MM.api = { get: () => Promise.resolve({ mode: 'on', storage }) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    h.ctx.MM.settings.toggles.init();
+    await h.flush();
+    const words = () => h.doc.getElementById('set-now-words').textContent;
+    const out = { start: words() };
+    tog.fire('click');
+    out.turnedOff = words();
+    out.turnedOffIdle = h.doc.getElementById('set-now').classList.contains('is-idle');
+    input.value = 'on';
+    h.ctx.MM.settings.toggles.sync();
+    out.discarded = words();
+    return out;
+  },
+
+  // Saved off and switched on: the card reads as eviction on would, each disk keeping its own free space.
+  async nowFollowsSwitchOn() {
+    const h = build();
+    const G = 1 << 30;
+    ['set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+    h.add('div', { id: 'set-now' });
+    const page = h.add('div', { className: 'setg-pg' });
+    h.add('input', { id: 'eviction_mode', value: 'off', type: 'hidden' }, page);
+    const tog = h.add('span', { className: 'tog' }, page);
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
+    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
+    tog.setAttribute('aria-checked', 'false');
+    // One disk 25 GB above its keep-free; the other 5 GB short of it, with 300 GB reclaimable there.
+    const disks = [
+      { free_bytes: 45 * G, keep_free_bytes: 20 * G, reclaimable_bytes: 0 },
+      { free_bytes: 15 * G, keep_free_bytes: 20 * G, reclaimable_bytes: 300 * G },
+    ];
+    const storage = {
+      configured: true, readable: true, would_be: true, total_bytes: 1000 * G, free_bytes: 60 * G,
+      above_keep_free_bytes: 60 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 40 * G, disks,
+      reclaimable_bytes: 300 * G, available_bytes: 60 * G, stays_bytes: 640 * G,
+    };
+    h.ctx.MM.api = { get: () => Promise.resolve({ mode: 'off', storage }) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    h.ctx.MM.settings.toggles.init();
+    await h.flush();
+    const words = () => h.doc.getElementById('set-now-words').textContent;
+    const idle = () => h.doc.getElementById('set-now').classList.contains('is-idle');
+    const out = { start: words(), startIdle: idle() };
+    tog.fire('click');
+    out.turnedOn = words();
+    out.turnedOnIdle = idle();
+    return out;
+  },
+
   // Only what can be downloaded again follows whether Radarr or Sonarr is entered on the page, and the words with it.
   async recoverableNeedsArr() {
     const h = build();
@@ -3652,6 +3723,68 @@ const scenarios = {
       out[d.loc[1]] = h.doc.getElementById('save-status').textContent;
     }
     return out;
+  },
+
+  // An address the server refuses holds back only itself: the rest is sent again without it and saved.
+  async urlRefusedOthersSaved() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const bar = h.add('div', { id: 'setg-savebar' });
+    const save = h.add('button', { id: 'btn-save', className: 'btn btn--primary' }, bar);
+    h.add('button', { id: 'btn-discard' }, bar);
+    const status = h.add('span', { id: 'save-status' }, bar);
+    const plexRow = h.add('div', { className: 'setg-row' }, page);
+    const plex = h.add('input', { id: 'plex_url', value: 'http://plex.old', type: 'text' }, plexRow);
+    plex.setAttribute('aria-label', 'Plex URL');
+    const nameRow = h.add('div', { className: 'setg-row' }, page);
+    const name = h.add('input', { id: 'site_name', value: 'old', type: 'text' }, nameRow);
+    const REASON = 'Plex URL can’t be used: its server can’t be found, or mediaman may not connect to it.';
+    const sent = [];
+    h.ctx.MM.api = {
+      put: (u, b) => {
+        sent.push(Object.assign({}, b));
+        if (b.plex_url === 'http://plex.bad') {
+          return Promise.reject({ status: 400, data: { ok: false, error: 'ssrf_blocked', message: REASON,
+            detail: [{ loc: ['body', 'plex_url'], msg: REASON, text: REASON }] } });
+        }
+        return Promise.resolve({ status: 'saved' });
+      },
+      messageOf: () => 'x',
+    };
+    h.ctx.MM.reauth = { run: (f) => f() };
+    h.load('settings/savebar.js');
+    const sb = h.ctx.MM.settings.savebar;
+    sb.init({ getPayload: () => ({ plex_url: plex.value, site_name: name.value }) });
+    const look = () => {
+      const reason = h.doc.getElementById('plex_url-refused');
+      return {
+        plex: plex.value,
+        invalid: plex.getAttribute('aria-invalid'),
+        reason: reason ? reason.textContent : null,
+        saved: { plex_url: sb.savedValue('plex_url'), site_name: sb.savedValue('site_name') },
+        status: status.textContent,
+        button: save.textContent,
+        danger: save.classList.contains('btn--danger'),
+        dirty: sb.isDirty(),
+      };
+    };
+    plex.value = 'http://plex.bad'; plex.fire('input');
+    name.value = 'new'; name.fire('input');
+    save.fire('click');
+    await h.flush();
+    const mixed = { sent: sent.splice(0), after: look() };
+    // the refused field mended on its own is all that is sent next
+    plex.value = 'http://plex.good'; plex.fire('input');
+    const mended = look().invalid;
+    save.fire('click');
+    await h.flush();
+    const next = { sent: sent.splice(0), after: look() };
+    // with nothing else to save, a refusal is shown as it always was, with one request
+    plex.value = 'http://plex.bad'; plex.fire('input');
+    save.fire('click');
+    await h.flush();
+    const alone = { sent: sent.splice(0), after: look() };
+    return { mixed, mended, next, alone };
   },
 
 };

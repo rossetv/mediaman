@@ -5,7 +5,11 @@ does not inflate the package __init__.
 
 from __future__ import annotations
 
+import concurrent.futures
+import ipaddress
 import logging
+import socket
+from collections.abc import Mapping
 from urllib.parse import urlparse as _urlparse
 
 from fastapi.responses import JSONResponse
@@ -59,42 +63,97 @@ def _refusal(netloc: str) -> str:
     return "can’t be used: its server can’t be found, or mediaman may not connect to it."
 
 
-def validate_url_fields(body: dict[str, object]) -> JSONResponse | None:
+#: How long the lookup that tells a mistyped name apart may take before the plain refusal is given.
+_LOOKUP_TIMEOUT_SECONDS = 2.0
+
+
+def _not_found(host: str | None) -> bool:
+    """Whether *host* is a name no address is found for; never for an address typed as one."""
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    # getaddrinfo has no time limit of its own; a refused save must not wait on a slow resolver.
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        executor.submit(socket.getaddrinfo, host, None).result(timeout=_LOOKUP_TIMEOUT_SECONDS)
+    except concurrent.futures.TimeoutError:
+        return False
+    except (socket.gaierror, UnicodeError):
+        # A malformed name (an empty label, one over 63 characters) fails its IDNA encoding.
+        return True
+    except OSError:
+        return False
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    return False
+
+
+#: A refusal: its error code, its message, and ``not_found`` when the name has no address.
+_Refusal = tuple[str, str, str | None]
+
+
+def _url_refusal(url_key: str, label: str, candidate: str) -> _Refusal | None:
+    """The refusal of one URL field, or None when it may be saved."""
+    if len(candidate) > 2048:
+        return "url_too_long", f"{label} is too long.", None
+    try:
+        parsed = _urlparse(candidate)
+    except ValueError:
+        parsed = None
+    if not parsed or parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return "invalid_url", f"{label} must be an http:// or https:// address.", None
+    # Its requests are built on this address: nothing may follow the path.
+    if url_key == "docker_proxy_url" and ("?" in candidate or "#" in candidate):
+        return "invalid_url", f"{label} must not end in a query (?) or a fragment (#).", None
+    # mediaman never connects to the base URL, it only builds links others open with it.
+    if url_key == "base_url":
+        if "@" in parsed.netloc:
+            return "invalid_url", f"{label} {_refusal(parsed.netloc)}", None
+        return None
+    # URL is validated pre-save against admin-typed input; no conn-derived allowlist applies here.
+    if not is_safe_outbound_url(candidate):
+        logger.warning(
+            "settings.ssrf_blocked key=%s value=%s",
+            url_key,
+            _scrub_url_for_log(candidate),
+        )
+        # A mistyped name reads apart from an address mediaman may not use.
+        if "@" not in parsed.netloc and _not_found(parsed.hostname):
+            return (
+                "ssrf_blocked",
+                f"{label} can’t be used: its server can’t be found.",
+                "not_found",
+            )
+        return "ssrf_blocked", f"{label} {_refusal(parsed.netloc)}", None
+    return None
+
+
+def validate_url_fields(body: Mapping[str, object]) -> JSONResponse | None:
     """Validate all URL fields in body. Returns a JSONResponse error if any is invalid (too
     long, wrong scheme or blocked by the SSRF guard), else None.
+
+    The error and message are the first refused field's; ``detail`` lists every refused field,
+    so the page can mark each one and save the rest without them.
     """
+    refused: list[tuple[str, str, str, str | None]] = []
     for url_key, label in _URL_LABELS.items():
         if body.get(url_key):
-            candidate = str(body[url_key]).strip()
-            if len(candidate) > 2048:
-                return respond_err("url_too_long", status=400, message=f"{label} is too long.")
-            try:
-                parsed = _urlparse(candidate)
-            except ValueError:
-                parsed = None
-            if not parsed or parsed.scheme not in ("http", "https") or not parsed.netloc:
-                return respond_err(
-                    "invalid_url",
-                    status=400,
-                    message=f"{label} must be an http:// or https:// address.",
-                )
-            # Its requests are built on this address: nothing may follow the path.
-            if url_key == "docker_proxy_url" and ("?" in candidate or "#" in candidate):
-                return respond_err(
-                    "invalid_url",
-                    status=400,
-                    message=f"{label} must not end in a query (?) or a fragment (#).",
-                )
-            # URL is validated pre-save against admin-typed input; no conn-derived allowlist applies here.
-            if not is_safe_outbound_url(candidate):
-                logger.warning(
-                    "settings.ssrf_blocked key=%s value=%s",
-                    url_key,
-                    _scrub_url_for_log(candidate),
-                )
-                return respond_err(
-                    "ssrf_blocked",
-                    status=400,
-                    message=f"{label} {_refusal(parsed.netloc)}",
-                )
-    return None
+            refusal = _url_refusal(url_key, label, str(body[url_key]).strip())
+            if refusal is not None:
+                refused.append((url_key, *refusal))
+    if not refused:
+        return None
+    _key, error, message, _why = refused[0]
+    return respond_err(
+        error,
+        status=400,
+        message=message,
+        detail=[
+            {"loc": ["body", key], "msg": text, "text": text, **({"why": why} if why else {})}
+            for key, _code, text, why in refused
+        ],
+    )

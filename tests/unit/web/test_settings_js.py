@@ -384,6 +384,35 @@ def test_each_refused_field_is_marked_with_its_reason_until_it_is_edited() -> No
     assert out["afterNextSave"] == unmarked
 
 
+def test_a_refused_address_is_left_out_and_the_other_edits_are_saved() -> None:
+    out = _run("urlRefusedOthersSaved")
+    reason = "Plex URL can’t be used: its server can’t be found, or mediaman may not connect to it."
+    mixed = out["mixed"]
+    assert mixed["sent"] == [
+        {"plex_url": "http://plex.bad", "site_name": "new"},
+        {"site_name": "new"},
+    ]
+    assert mixed["after"] == {
+        # what was typed stays in the field, marked with the server's reason
+        "plex": "http://plex.bad",
+        "invalid": "true",
+        "reason": reason,
+        "saved": {"plex_url": "http://plex.old", "site_name": "new"},
+        "status": "Saved, except Plex URL.",
+        "button": "Save Settings",
+        "danger": False,
+        "dirty": True,
+    }
+    assert out["mended"] is None
+    assert out["next"]["sent"] == [{"plex_url": "http://plex.good"}]
+    assert out["next"]["after"]["saved"] == {"plex_url": "http://plex.good", "site_name": "new"}
+    alone = out["alone"]
+    assert alone["sent"] == [{"plex_url": "http://plex.bad"}]
+    assert alone["after"]["invalid"] == "true"
+    assert alone["after"]["status"] == reason
+    assert alone["after"]["saved"]["plex_url"] == "http://plex.good"
+
+
 def test_a_number_outside_its_range_is_refused_before_it_is_sent() -> None:
     out = _run("rangeChecked")
     assert out["sentHigh"] == 0
@@ -556,15 +585,15 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     }
 
 
-def test_a_test_says_it_uses_the_saved_settings_while_its_card_is_edited() -> None:
+def test_a_test_says_test_and_tells_nothing_of_saved_settings_while_its_card_is_edited() -> None:
     out = _run("testWhileUnsaved")
     plain = ["Test", "Test"]
     assert out["clean"] == out["putBack"] == out["saved"] == out["discarded"] == plain
+    assert out["edited"] == out["afterTest"] == plain
     assert out["quiet"] == 0
-    # only the card that was edited
-    assert out["edited"] == out["afterTest"] == ["Test saved", "Test"]
-    assert out["textKept"] is True
-    assert len(out["told"]) == 1 and "Plex as last saved" in out["told"][0]
+    # a stale "Test saved" left in the button is put right by the next repaint
+    assert out["textKept"] is False
+    assert out["told"] == []
 
 
 def test_a_save_sends_only_the_settings_that_were_changed() -> None:
@@ -1209,6 +1238,23 @@ def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
     }
 
 
+def test_the_right_now_card_follows_the_eviction_switch_and_discard() -> None:
+    out = _run("nowFollowsSwitch")
+    assert "reclaimable, less" not in out["turnedOff"] and "plus" not in out["turnedOff"]
+    assert "only what is free" in out["turnedOff"] and out["turnedOffIdle"] is True
+    assert out["turnedOff"].startswith("Right now: 45\u00a0GB available")
+    assert out["discarded"] == out["start"] and "reclaimable" in out["start"]
+
+
+def test_the_right_now_card_switched_on_unsaved_counts_what_eviction_would_free() -> None:
+    out = _run("nowFollowsSwitchOn")
+    assert "only what is free" in out["start"] and out["startIdle"] is True
+    assert "only what is free" not in out["turnedOn"] and out["turnedOnIdle"] is False
+    # 25 GB above keep-free on one disk, plus that disk's 300 GB less the 5 GB the other is short.
+    assert out["turnedOn"].startswith("Right now: 320\u00a0GB available"), out["turnedOn"]
+    assert "25\u00a0GB free above" in out["turnedOn"] and "less 5\u00a0GB" in out["turnedOn"]
+
+
 def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
     out = _run("evictionSave")
     assert out["edited"] == {"eviction_mode": "off", "keep_free_gb": 30}
@@ -1330,13 +1376,15 @@ def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_field
     assert _run("mailFresh") == {"other": False}
 
 
-def test_over_another_providers_fields_the_email_test_says_to_save_first() -> None:
+def test_over_another_providers_fields_the_email_test_still_tests() -> None:
     out = _run("mailTestOther")
     assert out["saved"] == ["Test", None]
-    assert out["ses"] == ["Save to test Amazon SES", "true"]
-    assert out["posted"] == 0
-    assert out["said"] == ["Test checks saved settings. Save Amazon SES first, then test it."]
-    assert out["back"] == ["Test", None]
+    # neither blocked nor relabelled: the press goes to the server with the fields shown
+    assert out["ses"] == ["Test", None]
+    assert out["posted"] == 1
+    assert out["said"] == []
+    # the test is still under way when the saved provider is shown again
+    assert out["back"] == ["Testing…", None]
 
 
 def test_a_mail_provider_shut_while_coming_in_does_not_keep_coming_in() -> None:
