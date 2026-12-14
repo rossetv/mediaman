@@ -48,10 +48,44 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.integration)
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        metavar="K/N",
+        help="run only the K-th of N even slices of the selected tests (1-based), for CI",
+    )
+
+
+class _Shard:
+    """Keeps every N-th selected test from the K-th on, so N runs together run each test once."""
+
+    def __init__(self, k: int, n: int) -> None:
+        self.k, self.n = k, n
+
+    # Last, so the slices are cut from what -m and -k left, not from everything collected.
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        kept = items[self.k - 1 :: self.n]
+        dropped = [item for i, item in enumerate(items) if i % self.n != self.k - 1]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
+def _parse_shard(value: str) -> tuple[int, int]:
+    k, sep, n = value.partition("/")
+    if not (sep and k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
+        raise pytest.UsageError(f"--shard wants K/N with 1 <= K <= N, not {value!r}")
+    return int(k), int(n)
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "real_bcrypt_cost: hash passwords at the production bcrypt cost"
     )
+    shard = config.getoption("--shard")
+    if shard:
+        config.pluginmanager.register(_Shard(*_parse_shard(shard)), "shard")
 
 
 _CHEAP_DUMMY_HASH = bcrypt.hashpw(b"dummy", bcrypt.gensalt(rounds=4))

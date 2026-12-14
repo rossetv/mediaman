@@ -127,3 +127,36 @@ def test_a_connection_to_this_machine_is_allowed(_no_network):
         server.listen()
         client.connect(server.getsockname())
     assert _no_network == []
+
+
+class _Hooks:
+    def __init__(self) -> None:
+        self.deselected: list[int] = []
+
+    def pytest_deselected(self, items):
+        self.deselected += items
+
+
+class _Config:
+    def __init__(self) -> None:
+        self.hook = _Hooks()
+
+
+@pytest.mark.parametrize("n", [1, 3, 7, 12])
+def test_the_shards_together_run_each_selected_test_once_in_even_slices(n):
+    selected = list(range(10))
+    shards = []
+    for k in range(1, n + 1):
+        items, config = list(selected), _Config()
+        conftest._Shard(k, n).pytest_collection_modifyitems(config, items)
+        assert sorted(items + config.hook.deselected) == selected
+        shards.append(items)
+
+    assert sorted(t for shard in shards for t in shard) == selected
+    assert max(map(len, shards)) - min(map(len, shards)) <= 1
+
+
+@pytest.mark.parametrize("value", ["0/3", "4/3", "3", "a/b", "-1/3"])
+def test_a_shard_outside_its_count_is_refused(value):
+    with pytest.raises(pytest.UsageError):
+        conftest._parse_shard(value)
