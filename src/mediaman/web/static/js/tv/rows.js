@@ -163,8 +163,8 @@
      end of `holder` where there is more that way. measure() gives [the step from card to card, a
      card's width]; paged(first, whole) hears of each page: the first card that shows whole, and how
      many do. A focus of the row's that a page takes out of sight comes to the nearest card that
-     shows whole. */
-  function pager(holder, track, measure, paged) {
+     shows whole. `mover`, where given, is what slides in place of the track. */
+  function pager(holder, track, measure, paged, mover) {
     var p = { x: 0 };
     function all() { return track.children || track.childNodes; }
     function most() {
@@ -177,7 +177,7 @@
       x = Math.max(0, Math.min(end, x));
       var moved = x !== p.x;
       p.x = x;
-      if (moved) move(track, 'translateX(' + -x + 'px)');
+      if (moved) move(mover || track, 'translateX(' + -x + 'px)');
       if (x > 0) holder.classList.add('can-l'); else holder.classList.remove('can-l');
       if (x < end) holder.classList.add('can-r'); else holder.classList.remove('can-r');
       return moved;

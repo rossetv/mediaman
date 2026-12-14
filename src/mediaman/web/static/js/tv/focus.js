@@ -27,10 +27,38 @@
     for (; node && node.nodeType === 1; node = node.parentNode) if (node.mmRow) return node;
     return null;
   }
+  /* Whether changes under a row may have changed its items: one that adds or takes away a focusable,
+     or hides or shows one. A picture coming into a card changes nothing. */
+  function stale(records) {
+    for (var i = 0; i < records.length; i++) {
+      if (records[i].type === 'attributes') return true;
+      var lists = [records[i].addedNodes, records[i].removedNodes];
+      for (var l = 0; l < 2; l++) {
+        for (var n = 0; n < lists[l].length; n++) {
+          var node = lists[l][n];
+          if (node.nodeType === 1 && (node.getAttribute('data-f') !== null || node.querySelector('[data-f]'))) return true;
+        }
+      }
+    }
+    return false;
+  }
+  /* A row's items, kept until a change under it may have changed them: a season of thousands is not
+     searched afresh at each press. */
   function itemsOf(row) {
+    var seen = row.mmSeen;
+    if (row.mmItems && seen && !stale(seen.takeRecords())) return row.mmItems;
     var found = row.querySelectorAll('[data-f]'), out = [];
     for (var i = 0; i < found.length; i++) {
       if (rowOf(found[i]) === row && found[i].getAttribute('hidden') === null) out.push(found[i]);
+    }
+    var Watch = window.MutationObserver;
+    if (!seen && Watch && Watch.prototype && Watch.prototype.takeRecords) {
+      seen = row.mmSeen = new Watch(function (records) { if (stale(records)) row.mmItems = null; });
+      seen.observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-f', 'hidden'] });
+    }
+    if (seen) {
+      seen.takeRecords();
+      row.mmItems = out;
     }
     return out;
   }
@@ -151,7 +179,7 @@
     if (!current || !inScope(current)) { settle(); return; }
     var row = rowOf(current);
     if (!row) return;
-    var items = itemsOf(row), at = indexOf(items, current);
+    var items = itemsOf(row), at = items[row.mmLast] === current ? row.mmLast : indexOf(items, current);
     var vertical = Boolean(row.mmRow.vertical);
     var ahead = dir === 'right' || dir === 'down' ? 1 : -1;
     var along = (dir === 'up' || dir === 'down') === vertical;
@@ -215,6 +243,8 @@
     row: function (el, opts) {
       el.mmRow = opts || {};
       el.classList.add('tv-row');
+      // Its items are no longer the items of a row it sits in.
+      for (var up = el.parentNode; up && up.nodeType === 1; up = up.parentNode) up.mmItems = null;
       return el;
     },
     /* The elements the focus may move in, in order; shell.js sets this for each level. */

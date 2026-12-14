@@ -1173,7 +1173,7 @@ Object.assign(APP, {
     const out = {};
     for (const at of [1, 12, 23]) {
       t.win.TV.focus.to(tabs[at]);
-      const x = Number((/translateX\((-?\d+)px\)/.exec(tabs[0].parentNode.style.transform || '') || [0, 0])[1]);
+      const x = Number((/translateX\((-?\d+)px\)/.exec(tabs[0].parentNode.parentNode.style.transform || '') || [0, 0])[1]);
       out[at] = [tabs[at].offsetLeft + x, tabs[at].offsetLeft + tabs[at].offsetWidth + x];
     }
     return out;
@@ -6053,7 +6053,7 @@ const POINTER = {
     const strip = await castTitle(t);
     const cards = strip.querySelector('.tvt-track').children;
     const focused = () => { const f = t.win.TV.focus.current(); return f && f.querySelector('.tvt-cap').textContent; };
-    const at = () => ({ x: strip.querySelector('.tvt-track').style.transform, sides: ['can-l', 'can-r'].filter((c) => strip.classList.contains(c)), focused: focused() });
+    const at = () => ({ x: strip.querySelector('.tvt-slide').style.transform, sides: ['can-l', 'can-r'].filter((c) => strip.classList.contains(c)), focused: focused() });
     t.hover(cards[3], 900, 600);
     t.hover(cards[2], 700, 600);
     const hovered = at();
@@ -6130,7 +6130,7 @@ const POINTER = {
   async restPopped() {
     const t = await opened();
     const strip = await castTitle(t);
-    const x = () => strip.querySelector('.tvt-track').style.transform;
+    const x = () => strip.querySelector('.tvt-slide').style.transform;
     const right = strip.querySelector('.tvr-pg-r');
     t.hover(right, 1860, 600);
     t.hover(right, 1900, 600);
@@ -6275,9 +6275,9 @@ Object.assign(APP, {
     t.answers['app/title/show-5/season/2'] = slow({ ok: true, episodes: [EPISODE(1)] }, 5000);
     t.win.TV.focus.to(doc.querySelectorAll('.tvt-tab')[1]);
     await t.step(400);
-    const strip = track.parentNode;
+    const strip = track.parentNode.parentNode;
     return {
-      slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.style.transform,
+      slid: slid > 0, loading: track.textContent, x: track.mmPager.x, look: track.parentNode.style.transform,
       arrows: /can-[lr]/.test(strip.className), tabArrows: doc.querySelectorAll('.is-tabs .tvr-pg').length,
     };
   },

@@ -118,8 +118,10 @@
 /* Under a film's buttons, whose last row keeps 16 px under it for a row that wraps. */
 .tvt-low > .is-cast:first-child { margin-top: 14px; }
 .tvt-strip { overflow: hidden; padding: 24px 96px 30px; margin: -24px 0 -30px; }
-.tvt-track { white-space: nowrap; -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-slide { -webkit-transition: -webkit-transform .25s cubic-bezier(.2, .8, .2, 1); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.tvt-track { white-space: nowrap; }
 .tvt-track > .is-far { visibility: hidden; }
+.tva .tvt-track > .is-out { display: none; }
 .tvt-wait { margin: 0; padding: 0 96px; height: 120px; font-size: 28px; color: rgba(255, 255, 255, .74); white-space: normal; }
 .tvt-track .tvt-wait { padding: 0; }
 /* As tall as a row of episodes, so that what is under it stays put while they load. */
@@ -229,7 +231,7 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 
 @supports (--a: 0) {
   .tvt-page { transition: transform var(--dur-slow) var(--ease-push); }
-  .tvt-track { transition: transform var(--dur-slow) var(--ease-out); }
+  .tvt-slide { transition: transform var(--dur-slow) var(--ease-out); }
   .tvt-btn, .tvt-state, .tvx .tvt-chip { border-radius: var(--r-pill); }
   .tva .tvt-card.is-f .tvt-pic { box-shadow: var(--g-ring); }
   .tvt-kick, .tvt-meta, .tvt-ov { color: var(--g-t2); }
@@ -240,7 +242,7 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
 /* ── reduced motion: no growth, no slide; what changes changes at once, and only a head arriving fades ── */
 
 @media (prefers-reduced-motion: reduce) {
-  .tvt-page, .tvt-track, .tvt-veil, .tvt-head > *, .tvt-who { -webkit-transition: none; transition: none; }
+  .tvt-page, .tvt-slide, .tvt-veil, .tvt-head > *, .tvt-who { -webkit-transition: none; transition: none; }
   .tvt-art img, .tvt-pic img, .tvt-face img, .tvt-card:before { -webkit-transition: none; transition: none; }
   .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
