@@ -247,3 +247,46 @@ def test_top_bar_downloads_header_draws_an_edge_only_while_rows_are_under_it(
         assert edge() == ["rgba(0, 0, 0, 0)", "0"]
     finally:
         page.context.close()
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
+    browser: Any, watch_state: WatchApp, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "390", reduced)
+    try:
+        _open_downloads(page)
+        grab = page.locator(".dl-pop__grab")
+        assert grab.is_visible()
+        box = grab.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        handle_top = box["y"]
+        # At the sheet's top, inside its 1px edge.
+        assert abs(handle_top - page.evaluate(_RECT, ".dl-pop__panel")["top"]) <= 1
+        # A nudge leaves it open, where it was.
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 12, steps=3)
+        page.mouse.up()
+        capture.settle(page)
+        assert page.locator(".dl-pop[open]").count() == 1
+        assert abs(grab.bounding_box()["y"] - handle_top) < 1
+        # Pulled well down, it follows the finger, then shuts and gives the focus back to the pill.
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 200, steps=8)
+        assert grab.bounding_box()["y"] > handle_top + 150
+        page.mouse.up()
+        if reduced:
+            moving = page.evaluate(
+                "() => document.querySelector('.dl-pop__panel').getAnimations()"
+                ".filter(a => a.transitionProperty === 'transform').length"
+            )
+            assert moving == 0
+        page.wait_for_selector(".dl-pop:not([open])")
+        assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
+        # It opens again at rest, not where the drag left it.
+        _open_downloads(page)
+        assert abs(grab.bounding_box()["y"] - handle_top) < 1
+    finally:
+        page.context.close()
