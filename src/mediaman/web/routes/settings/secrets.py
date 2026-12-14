@@ -62,6 +62,11 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "openai_web_search_enabled",
         "openai_model",
         "openai_search_model",
+        "ai_provider",
+        "anthropic_model",
+        "anthropic_search_model",
+        "ai_picks_effort",
+        "ai_search_effort",
         "ai_questions_per_day",
         "ai_everyone_per_day",
         "auto_abandon_enabled",
@@ -75,7 +80,7 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
 )
 
 #: Settings keys that require a recent-reauth ticket before they can be
-#: written: credentials, where mediaman connects or sends mail, whether Google's
+#: written: credentials, where mediaman connects, sends mail or sends to an AI, whether Google's
 #: script may run in people's browsers, and the settings that decide when media
 #: is deleted.
 SENSITIVE_KEYS: frozenset[str] = frozenset(
@@ -102,6 +107,8 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "smtp_username",
         "smtp_from_address",
         "base_url",
+        # Which company people's history goes to.
+        "ai_provider",
         "min_age_days",
         "inactivity_days",
         "grace_days",

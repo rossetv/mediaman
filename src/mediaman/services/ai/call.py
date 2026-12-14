@@ -8,7 +8,7 @@ from typing import Literal
 
 from mediaman.services.ai import claude
 from mediaman.services.ai.claude import ask_claude
-from mediaman.services.ai.models import EFFORT_LEVELS
+from mediaman.services.ai.models import EFFORT_DEFAULTS, EFFORT_LEVELS
 from mediaman.services.openai import client as openai_client
 from mediaman.services.openai.client import OpenAIUnavailable, ask_openai, is_web_search_enabled
 
@@ -25,15 +25,16 @@ KeyState = Literal["ok", "no_key", "refused"]
 AIUnavailable = OpenAIUnavailable
 
 PROVIDERS = ("openai", "anthropic")
+#: Each provider as people know it, for what they are told.
+PROVIDER_NAMES = {"openai": "OpenAI", "anthropic": "Claude"}
 DEFAULT_PROVIDER = "openai"
 
-# The setting of each job's thinking effort, and its level when none is saved. Picks and
-# research are worth thinking over; a person waits on search's answer and phrases.
+# The setting of each job's thinking effort, and its level when none is saved.
 _EFFORT_SETTINGS: dict[str, tuple[str, str]] = {
-    "picks": ("ai_picks_effort", "medium"),
-    "research": ("ai_picks_effort", "medium"),
-    "answer": ("ai_search_effort", "low"),
-    "phrases": ("ai_search_effort", "low"),
+    "picks": ("ai_picks_effort", EFFORT_DEFAULTS["picks"]),
+    "research": ("ai_picks_effort", EFFORT_DEFAULTS["picks"]),
+    "answer": ("ai_search_effort", EFFORT_DEFAULTS["search"]),
+    "phrases": ("ai_search_effort", EFFORT_DEFAULTS["search"]),
 }
 
 
@@ -49,7 +50,7 @@ def get_provider(conn: sqlite3.Connection | None) -> str:
 
 def provider_name(conn: sqlite3.Connection | None) -> str:
     """The chosen provider as people know it, for what they are told."""
-    return "Claude" if get_provider(conn) == "anthropic" else "OpenAI"
+    return PROVIDER_NAMES[get_provider(conn)]
 
 
 def key_state(conn: sqlite3.Connection | None, secret_key: str | None = None) -> KeyState:

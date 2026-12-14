@@ -25,6 +25,12 @@ from pydantic import (
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
 from mediaman.scanner.runner import DAY_SETTING_RANGES
+from mediaman.services.ai.models import (
+    ANTHROPIC_MODELS,
+    EFFORT_LEVELS,
+    OPENAI_MODELS,
+    current_model,
+)
 from mediaman.services.infra.url_safety import AWS_REGION_PATTERN
 from mediaman.services.mail.ses import ACCESS_KEY_ID_RE
 from mediaman.services.mail.smtp import SMTP_HOST_RE
@@ -179,6 +185,15 @@ class SettingsUpdate(BaseModel):
     openai_model: Annotated[str | None, Field(max_length=32)] = None
     # The same allowlist, or "" for the main model.
     openai_search_model: Annotated[str | None, Field(max_length=32)] = None
+    # Whose AI answers; never saved means OpenAI.
+    ai_provider: Literal["openai", "anthropic"] | None = None
+    anthropic_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
+    # Allowlisted like the OpenAI models: for recommendations, and for search.
+    anthropic_model: Annotated[str | None, Field(max_length=32)] = None
+    anthropic_search_model: Annotated[str | None, Field(max_length=32)] = None
+    # How long the model thinks, for recommendations and for search, whichever provider answers.
+    ai_picks_effort: Annotated[str | None, Field(max_length=8)] = None
+    ai_search_effort: Annotated[str | None, Field(max_length=8)] = None
     ai_questions_per_day: int | None = None
     ai_everyone_per_day: int | None = None
 
@@ -276,6 +291,7 @@ class SettingsUpdate(BaseModel):
         "tmdb_api_key",
         "tmdb_read_token",
         "openai_api_key",
+        "anthropic_api_key",
         "omdb_api_key",
         mode="before",
     )
@@ -307,7 +323,16 @@ class SettingsUpdate(BaseModel):
                     _reject_crlf(item)
         return v
 
-    @field_validator("mail_provider", "smtp_security", mode="before")
+    @field_validator(
+        "mail_provider",
+        "smtp_security",
+        "ai_provider",
+        "anthropic_model",
+        "anthropic_search_model",
+        "ai_picks_effort",
+        "ai_search_effort",
+        mode="before",
+    )
     @classmethod
     def blank_choice_is_not_sent(cls, v: object) -> object:
         return None if v == "" else v
@@ -396,27 +421,34 @@ class SettingsUpdate(BaseModel):
             validate_scan_time(v)
         return v
 
-    @field_validator("openai_model", "openai_search_model", mode="before")
+    @field_validator(
+        "openai_model",
+        "openai_search_model",
+        "anthropic_model",
+        "anthropic_search_model",
+        mode="after",
+    )
     @classmethod
-    def validate_openai_model(cls, v: object) -> object:
-        """Restrict ``openai_model`` to the allowlisted identifiers.
-
-        Defence-in-depth: the settings page renders a fixed ``<select>``
-        with these options, but the API must reject anything else so
-        a hand-crafted POST cannot smuggle an arbitrary model string into
-        the OpenAI client.
-        """
-        if v is None or v == "":
+    def validate_model(cls, v: str | None, info: ValidationInfo) -> str | None:
+        """Only a model the settings offer, so a hand-made save cannot send a provider any
+        model name. "" is the OpenAI search model's "same as the main model"."""
+        if v is None or (v == "" and info.field_name == "openai_search_model"):
             return v
-        if not isinstance(v, str):
-            raise ValueError("the model must be a string")
         _reject_crlf(v)
-        from mediaman.services.openai.client import OPENAI_MODELS, current_model
-
-        # A page opened before the rename still posts the old name; save the new one.
+        offered = (
+            ANTHROPIC_MODELS if (info.field_name or "").startswith("anthropic") else OPENAI_MODELS
+        )
+        # A page opened before a model was replaced still posts the old name; save the new one.
         v = current_model(v)
-        if v not in OPENAI_MODELS:
-            raise ValueError(f"the model must be one of {list(OPENAI_MODELS)}")
+        if v not in offered:
+            raise ValueError(f"the model must be one of {list(offered)}")
+        return v
+
+    @field_validator("ai_picks_effort", "ai_search_effort", mode="after")
+    @classmethod
+    def validate_effort(cls, v: str | None) -> str | None:
+        if v is not None and v not in EFFORT_LEVELS:
+            raise ValueError(f"the effort must be one of {list(EFFORT_LEVELS)}")
         return v
 
     @field_validator("import_fix_folder", mode="before")

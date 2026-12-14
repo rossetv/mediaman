@@ -8,6 +8,7 @@ import pytest
 
 from mediaman.db import init_db
 from mediaman.services.ai import call, claude
+from mediaman.services.ai.models import catalogue
 from mediaman.services.openai import client as openai_client
 from tests.helpers.factories import insert_settings
 
@@ -131,3 +132,22 @@ def test_the_provider_is_named_as_people_know_it(conn):
     assert call.provider_name(conn) == "OpenAI"
     insert_settings(conn, ai_provider="anthropic")
     assert call.provider_name(conn) == "Claude"
+
+
+@pytest.mark.parametrize(("ui_job", "job"), [("picks", "picks"), ("search", "answer")])
+def test_the_settings_list_recommends_what_a_call_takes_when_nothing_is_saved(ui_job, job):
+    listed = catalogue()
+    assert listed["anthropic"]["defaults"][ui_job] == {
+        "model": claude.get_model(None, job),
+        "effort": call.get_effort(None, job),
+    }
+    assert listed["openai"]["defaults"][ui_job]["model"] == (
+        openai_client.get_openai_model(None)
+        if ui_job == "picks"
+        else openai_client.get_search_model(None)
+    )
+    for provider in ("openai", "anthropic"):
+        recommended = [
+            m["id"] for m in listed[provider]["models"] if ui_job in m["recommended_for"]
+        ]
+        assert recommended == [listed[provider]["defaults"][ui_job]["model"]]

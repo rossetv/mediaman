@@ -8,7 +8,7 @@ Prices are standard-tier US dollars per million tokens, for prompts of ordinary 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +179,10 @@ OPENAI_SEARCH_DEFAULT = _model(OPENAI, "gpt-6.1-terra")
 ANTHROPIC_DEFAULT = _model(ANTHROPIC, "claude-sonnet-5-5")
 ANTHROPIC_SEARCH_DEFAULT = _model(ANTHROPIC, "claude-haiku-5-5")
 
+#: The thinking effort of each pair of jobs when none is saved: recommendations (picks and
+#: research) are worth thinking over; a person waits on search (answer and phrases).
+EFFORT_DEFAULTS = {"picks": "medium", "search": "low"}
+
 # A five-minute cache write costs a quarter more than the same tokens read fresh.
 CACHE_WRITE_FACTOR = 1.25
 
@@ -199,3 +203,31 @@ def clamp_effort(model_id: str, level: str) -> str:
 def find(model_id: str) -> Model | None:
     """The model of *model_id* from either list, None for one neither offers."""
     return next((m for m in OPENAI + ANTHROPIC if m.id == model_id), None)
+
+
+def catalogue() -> dict[str, dict[str, object]]:
+    """Each provider's models as the settings page lists them, most capable first, with the
+    model and effort each pair of jobs takes when none is saved. A model is recommended for
+    the jobs it is the default of."""
+    defaults = {
+        "openai": {"picks": OPENAI_DEFAULT, "search": OPENAI_SEARCH_DEFAULT},
+        "anthropic": {"picks": ANTHROPIC_DEFAULT, "search": ANTHROPIC_SEARCH_DEFAULT},
+    }
+    out: dict[str, dict[str, object]] = {}
+    for provider, models in (("openai", OPENAI), ("anthropic", ANTHROPIC)):
+        chosen = defaults[provider]
+        out[provider] = {
+            "defaults": {
+                job: {"model": model, "effort": EFFORT_DEFAULTS[job]}
+                for job, model in chosen.items()
+            },
+            "models": [
+                {
+                    **asdict(m),
+                    "efforts": list(m.efforts),
+                    "recommended_for": [job for job, model in chosen.items() if model == m.id],
+                }
+                for m in models
+            ],
+        }
+    return out

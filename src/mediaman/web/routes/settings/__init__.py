@@ -19,11 +19,17 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
+from mediaman.core.time import now_utc
+from mediaman.services.ai import claude
+from mediaman.services.ai.call import get_provider, key_state, provider_name
+from mediaman.services.ai.models import OPENAI_MODELS, current_model
+from mediaman.services.ai.usage import month_usage
 from mediaman.services.infra import ConfigDecryptError
-from mediaman.services.openai.client import OPENAI_MODELS, current_model, key_refused
+from mediaman.services.openai import client as openai_client
 from mediaman.web.auth.middleware import resolve_admin_page_session
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
+from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.secrets import ALL_KEYS, mask_encrypted_keys
 from mediaman.web.routes.watch.pages import settings_section_valid, watch_shell
@@ -97,14 +103,20 @@ def settings_page(request: Request) -> Response:
         settings[limit_key] = daily_limit(conn, limit_key)
 
     try:
-        openai_key_refused = key_refused(conn, config.secret_key)
+        ai_key_refused = {
+            "openai": openai_client.key_refused(conn, config.secret_key),
+            "anthropic": claude.key_refused(conn, config.secret_key),
+        }
+        ai_key_state = key_state(conn, config.secret_key)
     except ConfigDecryptError:
-        openai_key_refused = False
+        ai_key_refused = {"openai": False, "anthropic": False}
+        ai_key_state = "ok"
+    settings["ai_provider"] = get_provider(conn)
 
     _libs_raw = settings.get("plex_libraries") or []
     plex_libraries_selected: list[str] = list(_libs_raw) if isinstance(_libs_raw, list) else []
 
-    for model_key in ("openai_model", "openai_search_model"):
+    for model_key in MODEL_KEYS:
         saved = settings.get(model_key)
         if isinstance(saved, str):
             settings[model_key] = current_model(saved)
@@ -118,8 +130,14 @@ def settings_page(request: Request) -> Response:
             "settings": settings,
             "plex_libraries_selected": plex_libraries_selected,
             "timezones": _timezones(),
-            "openai_key_refused": openai_key_refused,
+            "openai_key_refused": ai_key_refused["openai"],
             "openai_models": OPENAI_MODELS,
+            # Each provider's key refused, the chosen provider's key "ok", "no_key" or
+            # "refused", and the calls and cost of this month by provider.
+            "ai_key_refused": ai_key_refused,
+            "ai_key_state": ai_key_state,
+            "ai_provider_name": provider_name(conn),
+            "ai_usage": month_usage(conn, now_utc()),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"
