@@ -16,7 +16,8 @@ from mediaman.services.infra.storage.disk_usage import is_same_disk
 logger = logging.getLogger(__name__)
 
 
-def _sessions(conn: sqlite3.Connection, secret_key: str) -> list[PlexSession]:
+def plex_sessions(conn: sqlite3.Connection, secret_key: str) -> list[PlexSession]:
+    """What plays on Plex now; raises when Plex cannot say."""
     plex = PlexActivity(
         get_string_setting(conn, "plex_url"),
         get_string_setting(conn, "plex_token", secret_key=secret_key),
@@ -72,7 +73,7 @@ def available_on(
     disk = _disk_of(disks, paths, reading)
     if disk is None or not disk.trusted:
         return None
-    playing = playing_now(conn, lambda: _sessions(conn, secret_key))
+    playing = playing_now(conn, lambda: plex_sessions(conn, secret_key))
     if not playing.readable:
         return None
     (figures,) = reclaimable_by_disk(conn, [disk], playing=playing, queue=queue, cfg=cfg)

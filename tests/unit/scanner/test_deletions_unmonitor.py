@@ -17,6 +17,7 @@ from mediaman.crypto.aes import encrypt_value
 from mediaman.db import init_db
 from mediaman.scanner import deletions, engine, runner
 from mediaman.scanner.deletions import DeletionExecutor
+from mediaman.scanner.repository.scheduled_actions import book_deletion, fetch_deletion
 from mediaman.services.downloads.notifications import record_download_notification
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
@@ -32,6 +33,13 @@ _NO_ANSWER = requests.ConnectionError("refused")
 @pytest.fixture
 def conn(db_path):
     return init_db(str(db_path))
+
+
+@pytest.fixture(autouse=True)
+def _radarr_and_sonarr_hold_no_file(monkeypatch):
+    """These tests are of telling Radarr/Sonarr of a deletion mediaman made itself."""
+    monkeypatch.setattr(deletions, "plan_movie", lambda *_a, **_k: None)
+    monkeypatch.setattr(deletions, "plan_season", lambda *_a, **_k: None)
 
 
 @pytest.fixture
@@ -66,6 +74,16 @@ def _due(conn, root, number):
     )
     conn.commit()
     return file
+
+
+def _book(conn, root, number):
+    """Due film *number* deleted, its deletion booked with Radarr still to be told."""
+    (root / f"Film {number}" / "film.mkv").unlink()
+    (action_id,) = conn.execute(
+        "SELECT id FROM scheduled_actions WHERE media_item_id = ?", (f"m{number}",)
+    ).fetchone()
+    book_deletion(conn, fetch_deletion(conn, action_id), "Deleted", 4, unmonitor=True)
+    conn.commit()
 
 
 def _radarr(root):
@@ -688,6 +706,7 @@ def _caused_by(error, cause):
 def test_a_radarr_that_is_down_is_waited_for_once_a_pass(conn, root, failure):
     for number in (1, 2, 3):
         _due(conn, root, number)
+        _book(conn, root, number)
     down = _radarr(root)
     down.get_movie_by_id.side_effect = failure
 
@@ -745,6 +764,9 @@ def test_the_titles_given_no_answer_are_asked_about_last_the_next_time(conn, roo
     clock = iter(range(0, 10_000, 100))
     monkeypatch.setattr(deletions, "monotonic", lambda: next(clock))
     DeletionExecutor(conn=conn, radarr_client=down).execute()
+    # Radarr gave no answer for long enough that the pass deleted no more through it.
+    for number in (3, 4):
+        _book(conn, root, number)
     radarr = _radarr_stuck_on(root, 1, 2)
 
     _sync(conn, monkeypatch, radarr)
