@@ -38,6 +38,14 @@ def log_snippet(text: str, limit: int = 200) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
+_ADDRESS_RE = re.compile(r"[\w.+-]+(?:@|%40)[\w.-]+", re.IGNORECASE)
+
+
+def mask_addresses(text: str) -> str:
+    """*text* with every address in it masked, plain or URL-encoded (``%40``), in any case."""
+    return _ADDRESS_RE.sub(lambda m: mask_email(re.sub("%40", "@", m.group(), flags=re.I)), text)
+
+
 def mask_email(address: str | None) -> str:
     """*address* for a log message: its first letter and its domain, ``"a***@example.com"``."""
     if not address:

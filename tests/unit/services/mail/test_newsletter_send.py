@@ -635,7 +635,9 @@ class TestSendNewsletterThroughTheChosenProvider:
         assert result.configured is False
         smtp_cls.assert_not_called()
 
-    def test_a_mail_server_failing_for_one_subscriber_does_not_stop_the_rest(self, db_path):
+    def test_a_mail_server_failing_for_one_subscriber_does_not_stop_the_rest(self, db_path, caplog):
+        import smtplib
+
         from mediaman.services.mail.sending import MailTransportError
 
         conn = init_db(str(db_path))
@@ -649,7 +651,8 @@ class TestSendNewsletterThroughTheChosenProvider:
 
         def send(*, to, **_kwargs):
             if to == "alice@example.com":
-                raise MailTransportError("SMTPServerDisconnected")
+                refused = smtplib.SMTPRecipientsRefused({to: (550, b"<alice@example.com> no")})
+                raise MailTransportError("SMTPRecipientsRefused") from refused
 
         smtp = MagicMock()
         smtp.send.side_effect = send
@@ -658,3 +661,9 @@ class TestSendNewsletterThroughTheChosenProvider:
 
         assert smtp.send.call_count == 2
         assert (result.sent, result.attempted) == (1, 2)
+        [record] = [r for r in caplog.records if "newsletter.send_failed" in r.getMessage()]
+        assert record.getMessage() == (
+            "newsletter.send_failed subscriber=a***@example.com reply=550 <a***@example.com> no"
+        )
+        assert record.exc_info is None
+        assert "alice@example.com" not in caplog.text

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import smtplib
 from typing import Protocol
 
 import requests
 from urllib3.exceptions import NewConnectionError
+
+from mediaman.core.format import log_snippet, mask_addresses
+from mediaman.services.infra import SafeHTTPError
 
 
 class MailSender(Protocol):
@@ -18,6 +22,27 @@ class MailSender(Protocol):
 
 class MailTransportError(Exception):
     """A send or check through a mail server that is not an HTTP API failed; a later try may work."""
+
+
+def _said(reply: bytes | str) -> str:
+    return reply.decode("utf-8", "replace") if isinstance(reply, bytes) else reply
+
+
+def describe_refusal(exc: BaseException) -> str:
+    """What the provider answered, as one line for a log, with every address in it masked."""
+    if isinstance(exc, MailTransportError) and exc.__cause__ is not None:
+        exc = exc.__cause__
+    if isinstance(exc, SafeHTTPError):
+        answer = f"HTTP {exc.status_code} {exc.body_snippet}"
+    elif isinstance(exc, smtplib.SMTPRecipientsRefused):
+        answer = "; ".join(f"{code} {_said(reply)}" for code, reply in exc.recipients.values())
+    elif isinstance(exc, smtplib.SMTPResponseException):
+        answer = f"{exc.smtp_code} {_said(exc.smtp_error)}"
+    elif isinstance(exc, MailTransportError):
+        answer = str(exc)
+    else:
+        answer = type(exc).__name__
+    return log_snippet(mask_addresses(answer), 200)
 
 
 # Characters that must never appear in RFC 2822 header values (subject,

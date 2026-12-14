@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import enum
 import logging
-import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -22,13 +21,13 @@ from typing import TYPE_CHECKING, cast
 
 import requests
 
-from mediaman.core.format import log_snippet, mask_email
+from mediaman.core.format import mask_email
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.services.arr._types import RadarrMovie
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.state import series_ready
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.mail.sending import MailTransportError
+from mediaman.services.mail.sending import MailTransportError, describe_refusal
 
 if TYPE_CHECKING:
     from jinja2 import Template
@@ -68,13 +67,6 @@ from mediaman.services.downloads._notification_email import (
 )
 
 logger = logging.getLogger(__name__)
-
-_ADDRESS_RE = re.compile(r"[\w.+-]+(?:@|%40)[\w.-]+", re.IGNORECASE)
-
-
-def _mask_addresses(text: str) -> str:
-    """*text* with every address in it masked, plain or URL-encoded (``%40``), in any case."""
-    return _ADDRESS_RE.sub(lambda m: mask_email(re.sub("%40", "@", m.group(), flags=re.I)), text)
 
 
 def record_download_notification(
@@ -652,16 +644,32 @@ def _process_one_notification(
         _clear_backoff(int(row_id))
         logger.info("Download notification sent to %s for '%s'", mask_email(email), title)
 
-    except (SafeHTTPError, requests.RequestException, MailTransportError, ArrError, sqlite3.Error):
+    except (
+        SafeHTTPError,
+        requests.RequestException,
+        MailTransportError,
+        ArrError,
+        sqlite3.Error,
+    ) as exc:
         # rationale: outer boundary — scheduler must survive a single bad row;
         # covers mail transport failures (SafeHTTPError, RequestException, MailTransportError),
         # Radarr/Sonarr errors (ArrError) and DB write failures (sqlite3.Error).
-        logger.exception(
-            "Failed to process download notification id=%s to %s for '%s'",
-            row_id,
-            mask_email(email),
-            title,
-        )
+        if isinstance(exc, MailTransportError):
+            # No traceback: smtplib's errors name the recipient, and the reply says enough.
+            logger.warning(
+                "Download notification id=%s to %s for '%s' failed, to be tried again: %s",
+                row_id,
+                mask_email(email),
+                title,
+                describe_refusal(exc),
+            )
+        else:
+            logger.exception(
+                "Failed to process download notification id=%s to %s for '%s'",
+                row_id,
+                mask_email(email),
+                title,
+            )
         # The mail provider (or another downstream) failed — apply genuine *arr backoff
         # so a provider-down period doesn't burn N tries per minute.
         _record_arr_failure(int(row_id), now_dt)
@@ -672,11 +680,8 @@ def _process_one_notification(
     except ValueError as exc:
         # Data no try can send, such as a malformed address (requests' own ValueErrors go above).
         refusal = exc.__cause__
-        why = ""
-        if isinstance(refusal, SafeHTTPError):
-            # Mailgun's own words, one line, with the address (if it echoes it) masked.
-            reply = log_snippet(_mask_addresses(refusal.body_snippet), 200)
-            why = f": HTTP {refusal.status_code} {reply}"
+        # The provider's own words, one line, with every address in them masked.
+        why = f": {describe_refusal(refusal)}" if refusal is not None else ""
         logger.warning(
             "Download notification id=%s to %s for '%s' cannot be sent — giving it up%s",
             row_id,

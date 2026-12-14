@@ -299,9 +299,11 @@ def test_a_given_up_address_is_masked_however_mailgun_echoes_it(conn, mailgun, c
 
 
 def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
-    conn, mailgun, monkeypatch
+    conn, mailgun, monkeypatch, caplog
 ):
     """An SMTP failure, even a refused recipient, may be the setup's: it is tried again."""
+    import smtplib
+
     from mediaman.services.mail.sending import MailTransportError
 
     insert_settings(
@@ -310,8 +312,15 @@ def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
         smtp_host="smtp.example.com",
         smtp_from_address="noreply@test.example.com",
     )
+
+    def refuse(**_kwargs):
+        refused = smtplib.SMTPRecipientsRefused(
+            {"user@example.com": (550, b"5.1.1 <user@example.com> unknown")}
+        )
+        raise MailTransportError("SMTPRecipientsRefused") from refused
+
     smtp = MagicMock()
-    smtp.send.side_effect = MailTransportError("SMTPRecipientsRefused")
+    smtp.send.side_effect = refuse
     monkeypatch.setattr("mediaman.services.mail.smtp.SmtpClient", lambda *a, **kw: smtp)
 
     _tick(conn)
@@ -319,6 +328,45 @@ def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
     assert smtp.send.call_count == 2
     assert mailgun.sent == []
     assert _notified(conn) == [0, 0]
+    # The server's status and reply, one line each, the address masked and no traceback.
+    records = [r for r in caplog.records if "to be tried again" in r.getMessage()]
+    assert len(records) == 2
+    for record in records:
+        assert record.getMessage().endswith(": 550 5.1.1 <u***@example.com> unknown")
+        assert record.exc_info is None
+    assert "user@example.com" not in caplog.text
+
+
+def test_a_given_up_email_says_amazon_ses_s_reply_masked_too(conn, mailgun, monkeypatch, caplog):
+    """The give-up line carries any provider's HTTP answer, not Mailgun's alone."""
+    from mediaman.services.downloads import notifications
+    from mediaman.services.infra import SafeHTTPError
+
+    insert_settings(
+        conn,
+        mail_provider="ses",
+        ses_region="eu-west-1",
+        ses_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        ses_secret_access_key="ses-secret-test",
+        ses_from_address="noreply@test.example.com",
+    )
+    ses = MagicMock()
+    ses.send.side_effect = SafeHTTPError(
+        400, '{"message":"Illegal address: user@example.com"}', "https://email/v2"
+    )
+    monkeypatch.setattr("mediaman.services.mail.ses.SesClient", lambda *a, **kw: ses)
+    monkeypatch.setattr(notifications, "_refused_for_good", lambda exc, email: True)
+
+    _tick(conn)
+
+    assert _notified(conn) == [1, 1]
+    lines = [r.getMessage() for r in caplog.records if "giving it up" in r.getMessage()]
+    assert len(lines) == 2
+    assert all(
+        line.endswith(': HTTP 400 {"message":"Illegal address: u***@example.com"}')
+        for line in lines
+    )
+    assert "user@example.com" not in caplog.text
 
 
 def test_an_smtp_login_smtplib_cannot_send_frees_the_emails_and_gives_none_up(
