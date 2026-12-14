@@ -336,7 +336,7 @@
     paintSummary();
   }
 
-  /* "All 9 services connected" once every shown tile has answered well, else how many are. */
+  /* "All 5 services connected" once every shown tile has answered well, else how many are. */
   function paintSummary() {
     var line = document.getElementById('ov-services-sum');
     if (!line) return;

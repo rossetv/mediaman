@@ -73,7 +73,7 @@
   </div>
 
   {# The services: one tile each, a line above that says how they stand. The tiles are painted
-     by JS as each service answers its check; Docker is optional and has no tile while unset. #}
+     by JS as each service answers its check. What mediaman only does more with is under Extras. #}
   <div class="ov-services" id="ov-status">
     <div class="ov-services-hd">
       <h3>Services</h3>
@@ -81,11 +81,9 @@
     </div>
     <ul class="ov-services-grid">
       {% for id, name in [
-        ('plex', 'Plex'), ('sonarr', 'Sonarr'), ('radarr', 'Radarr'), ('nzbget', 'NZBGet'),
-        ('docker', 'Docker'), ('email', 'Email'), ('openai', 'OpenAI'), ('tmdb', 'TMDB'), ('omdb', 'OMDB'),
+        ('plex', 'Plex'), ('radarr', 'Radarr'), ('sonarr', 'Sonarr'), ('nzbget', 'NZBGet'), ('email', 'Email'),
       ] %}
-      <li data-ov-service="{{ id }}"
-          {%- if id == 'docker' %} data-optional{% if not (settings and settings.get('docker_proxy_url')) %} hidden{% endif %}{% endif %}>
+      <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id, ('mailgun' if ((settings.get('mail_provider') if settings else '') or 'mailgun') == 'mailgun' else 'email') if id == 'email' else none) }}
           <span class="nm">{{ name }}</span>
