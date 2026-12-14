@@ -3479,6 +3479,13 @@ const scenarios = {
     box.fire('scroll');
     out.heldWhileSettling = box.style.paddingBottom;
     height.mailgun = 100;
+    // a small step up gives back that much room only; a step down keeps what is left
+    box.scrollTop = 670;
+    box.fire('scroll');
+    out.afterStep = box.style.paddingBottom;
+    box.scrollTop = 680;
+    box.fire('scroll');
+    out.afterDown = box.style.paddingBottom;
     box.scrollTop = 300;
     box.fire('scroll');
     out.released = box.style.paddingBottom;

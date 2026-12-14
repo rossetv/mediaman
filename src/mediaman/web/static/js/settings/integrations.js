@@ -67,16 +67,23 @@
   function keepSelect(scroller, to) {
     var slack = to - (scroller.scrollHeight - scroller.clientHeight);
     if (slack > 0) {
-      var base = held && held.scroller === scroller ? held.base : scroller.style.paddingBottom;
+      var fresh = !held || held.scroller !== scroller;
       var pad = parseFloat(window.getComputedStyle(scroller).paddingBottom) || 0;
+      if (fresh) held = { scroller: scroller, base: scroller.style.paddingBottom, basePx: pad, at: to };
       scroller.style.paddingBottom = (pad + slack) + 'px';
-      if (!held || held.scroller !== scroller) {
-        held = { scroller: scroller, base: base, at: to };
-        // The page's own scroll to `at` and the settling of the swap's height are no leaving of it.
+      if (fresh) {
+        var mine = held;
+        // The page's own scroll to `at` and the settling of the swap's height are no leaving of it; the room
+        // goes only as far as the person scrolls up from it, so the select keeps pace with the wheel.
         scroller.addEventListener('scroll', function release() {
-          if (scroller.scrollTop >= held.at - 1) return;
+          if (held !== mine) { scroller.removeEventListener('scroll', release); return; }
+          var up = mine.at - scroller.scrollTop;
+          if (up < 1) return;
+          var left = (parseFloat(scroller.style.paddingBottom) || 0) - up;
+          mine.at = scroller.scrollTop;
+          if (left > mine.basePx) { scroller.style.paddingBottom = left + 'px'; return; }
           scroller.removeEventListener('scroll', release);
-          scroller.style.paddingBottom = base;
+          scroller.style.paddingBottom = mine.base;
           held = null;
         }, { passive: true });
       }
@@ -688,7 +695,10 @@
 
       document.querySelectorAll('[data-test-service]').forEach(function (btn) {
         btn.addEventListener('click', function () {
-          if (btn.getAttribute('aria-disabled') === 'true') { window.UIFeedback.toast(btn.textContent + '.'); return; }
+          if (btn.getAttribute('aria-disabled') === 'true') {
+            window.UIFeedback.toast('Test checks saved settings. Save ' + MAIL_NAMES[shownMail] + ' first, then test it.');
+            return;
+          }
           testService(btn.getAttribute('data-test-service'), btn);
         });
       });

@@ -1326,7 +1326,7 @@ def test_over_another_providers_fields_the_email_test_says_to_save_first() -> No
     assert out["saved"] == ["Test", None]
     assert out["ses"] == ["Save to test Amazon SES", "true"]
     assert out["posted"] == 0
-    assert out["said"] == ["Save to test Amazon SES."]
+    assert out["said"] == ["Test checks saved settings. Save Amazon SES first, then test it."]
     assert out["back"] == ["Test", None]
 
 
@@ -1386,5 +1386,8 @@ def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_
     assert out["after"] == out["end"] == 700
     assert out["held"] == "100px"
     assert out["heldWhileSettling"] == "100px"
-    # once they scroll, the room goes
+    # a small step up gives back only that much room, and a step down keeps the rest
+    assert out["afterStep"] == "70px"
+    assert out["afterDown"] == "70px"
+    # once they scroll past all of it, the room is gone
     assert out["released"] == ""
