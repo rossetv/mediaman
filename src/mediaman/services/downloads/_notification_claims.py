@@ -51,6 +51,8 @@ class ClaimedNotificationRow:
     service: str
     claimed_at: str
     season_number: int | None = None
+    #: The user who asked, whose current address the mail goes to; None for an emailed link.
+    username: str | None = None
 
 
 def _row_to_claimed(row: sqlite3.Row, claimed_at: str) -> ClaimedNotificationRow:
@@ -64,6 +66,7 @@ def _row_to_claimed(row: sqlite3.Row, claimed_at: str) -> ClaimedNotificationRow
         service=str(row["service"]),
         claimed_at=claimed_at,
         season_number=int(row["season_number"]) if row["season_number"] is not None else None,
+        username=row["username"],
     )
 
 
@@ -85,7 +88,8 @@ def _claim_pending_notifications(conn: sqlite3.Connection) -> list[ClaimedNotifi
             rows = conn.execute(
                 "UPDATE download_notifications SET notified=2, claimed_at=? "
                 f"WHERE notified=0 AND {STILL_LIVE} "
-                "RETURNING id, email, title, media_type, tmdb_id, tvdb_id, service, season_number",
+                "RETURNING id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, "
+                "username",
                 (claim_iso, live_since()),
             ).fetchall()
             # Build the return value before the commit so the rows are safely in a
@@ -109,7 +113,8 @@ def _claim_pending_notifications(conn: sqlite3.Connection) -> list[ClaimedNotifi
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                "SELECT id, email, title, media_type, tmdb_id, tvdb_id, service, season_number "
+                "SELECT id, email, title, media_type, tmdb_id, tvdb_id, service, season_number, "
+                "username "
                 f"FROM download_notifications WHERE notified=0 AND {STILL_LIVE}",
                 (live_since(),),
             ).fetchall()

@@ -215,16 +215,15 @@ def _add_rec_to_radarr(
                 f"Added '{safe_title}' to Radarr by {actor}",
                 actor=actor,
             )
-            if notify_email:
-                record_download_notification(
-                    conn,
-                    email=notify_email,
-                    title=safe_title,
-                    media_type="movie",
-                    tmdb_id=tmdb_id,
-                    service="radarr",
-                    username=actor,
-                )
+            record_download_notification(
+                conn,
+                email=notify_email or "",
+                title=safe_title,
+                media_type="movie",
+                tmdb_id=tmdb_id,
+                service="radarr",
+                username=actor,
+            )
     except sqlite3.Error:
         # Radarr took the add: the answer says so, whatever could be noted of it.
         logger.exception("'%s' was added to Radarr but could not be recorded", safe_title)
@@ -332,17 +331,16 @@ def _add_rec_to_sonarr(
                 f"Added '{safe_title}' to Sonarr by {actor}",
                 actor=actor,
             )
-            if notify_email:
-                record_download_notification(
-                    conn,
-                    email=notify_email,
-                    title=safe_title,
-                    media_type="tv",
-                    tmdb_id=tmdb_id,
-                    tvdb_id=tvdb_id,
-                    service="sonarr",
-                    username=actor,
-                )
+            record_download_notification(
+                conn,
+                email=notify_email or "",
+                title=safe_title,
+                media_type="tv",
+                tmdb_id=tmdb_id,
+                tvdb_id=tvdb_id,
+                service="sonarr",
+                username=actor,
+            )
     except sqlite3.Error:
         # Sonarr took the add: the answer says so, whatever could be noted of it.
         logger.exception("'%s' was added to Sonarr but could not be recorded", safe_title)

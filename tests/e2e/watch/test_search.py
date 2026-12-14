@@ -33,8 +33,10 @@ _DELAY = """lib => {
 }"""
 
 # Every frame: each card of the results or fading out of them, with how much of it shows (the
-# results' own dimming while they wait aside), its box and its words' boxes; the headings; the
-# "No matches" lines. window.__lineAt is when a line first showed.
+# results' own dimming while they wait aside), how much of it shows apart from the grid's dimming
+# while the library is slow to answer, its box and its words' boxes; each results grid's own
+# opacity and whether it waits (aria-busy); the headings; the "No
+# matches" lines, and whether each is fading out. window.__lineAt is when a line first showed.
 _RECORD = """() => {
   const ids = new WeakMap();
   let next = 1;
@@ -50,7 +52,7 @@ _RECORD = """() => {
     return o;
   };
   const read = () => {
-    const f = { t: performance.now(), cards: [], heads: [], lines: [], leaving: [], over: 0 };
+    const f = { t: performance.now(), cards: [], grids: [], heads: [], lines: [], leaving: [], over: 0 };
     for (const c of document.querySelectorAll('.watch-card')) {
       const ghost = c.closest('.results-ghosts, .is-leaving');
       if (!ghost && !c.closest('#watch-results')) continue;
@@ -59,7 +61,12 @@ _RECORD = """() => {
       const skel = c.classList.contains('watch-card--skel');
       const words = [...c.querySelectorAll(skel ? '.skel--line' : '.watch-card__sub, .watch-card__title')].map(box);
       const title = skel ? '' : (c.querySelector('.watch-card__title') || c).textContent.trim();
-      f.cards.push({ id: id(c), title, skel, ghost: !!ghost, o, box: box(c), words });
+      const own = ghost ? o : shows(c, c.closest('.results-grid'));
+      f.cards.push({ id: id(c), title, skel, ghost: !!ghost, o, own, box: box(c), words });
+    }
+    for (const g of document.querySelectorAll('#watch-results .results-grid')) {
+      const busy = g.getAttribute('aria-busy') === 'true' || !!g.closest('[aria-busy="true"]');
+      f.grids.push({ id: id(g), o: parseFloat(getComputedStyle(g).opacity), busy });
     }
     for (const h of document.querySelectorAll('#watch-results .results-group__title')) {
       const o = shows(h, null);
@@ -75,7 +82,7 @@ _RECORD = """() => {
       const o = shows(l, null);
       if (o < 0.02) continue;
       if (!window.__lineAt) window.__lineAt = performance.now();
-      f.lines.push({ id: id(l), o });
+      f.lines.push({ id: id(l), o, leaving: !!l.closest('.is-leaving') });
     }
     return f;
   };
@@ -212,7 +219,6 @@ def test_no_matches_is_drawn_once_after_the_results_it_replaces_have_gone(
 
 
 @pytest.mark.frames
-@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_clear(
     browser: Any, watch_app: WatchApp, viewport: str
@@ -236,9 +242,25 @@ def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_
     # Midnight at the Orchard and Orchard Street change places; the others stay.
     assert {t for t in last if first[t] != last[t]} == {"Midnight at the Orchard", "Orchard Street"}
 
+    # All of them dim together while the library is slow to answer; neither of these fades as itself.
     for title in ("Orchard Hours", "Glass Orchard"):
-        least = min(max([c["o"] for c in f["cards"] if c["title"] == title] or [0]) for f in frames)
+        least = min(
+            max([c["own"] for c in f["cards"] if c["title"] == title] or [0]) for f in frames
+        )
         assert least > 0.9, f"{title} faded to {least:.2f} though it stays where it is"
+
+    # The grid itself dims only to its wait dim and only while it waits; once the wait is over it
+    # only comes back, so a swap that dims the grid as itself fails here.
+    dim = 0.5
+    seen: dict[int, float] = {}
+    for n, f in enumerate(frames):
+        for g in f["grids"]:
+            assert g["o"] >= dim - 0.01, f"frame {n}: the grid dimmed to {g['o']:.2f}"
+            before = seen.get(g["id"], 1.0)
+            assert g["busy"] or g["o"] >= before - 0.01, (
+                f"frame {n}: the grid dimmed from {before:.2f} to {g['o']:.2f} though nothing waits"
+            )
+            seen[g["id"]] = g["o"]
 
     def section(heads: list[dict], top: float) -> str:
         shown = sorted((h for h in heads if h["o"] > 0.3), key=lambda h: h["top"])
@@ -298,31 +320,75 @@ def test_cleared_results_fade_where_they_stood_before_the_rows_and_sheet_come_in
 
 
 @pytest.mark.frames
+# A library a little slow to answer, as a busy one is, has the results go while what stands in
+# for it is still rising.
+@pytest.mark.parametrize("lib_ms", [0, 120])
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_old_results_waiting_on_a_slow_tmdb_never_brighten_as_they_go(
-    browser: Any, watch_app: WatchApp, viewport: str
+    browser: Any, watch_app: WatchApp, viewport: str, lib_ms: int
 ) -> None:
     page = _open(browser, watch_app, viewport)
     _search(page, "Salt", "Salt and Ember")
-    page.evaluate("() => { window.__delay.tmdb = 800; }")
+    page.evaluate(f"() => {{ window.__delay.tmdb = 800; window.__delay.lib = {lib_ms}; }}")
     page.keyboard.press("ControlOrMeta+a")
     page.evaluate(_RECORD)
     _search(page, "Quizzical", None)
     frames = page.evaluate(_STOP)
     brighter = []
     last: dict[int, float] = {}
-    shown: dict[str, float] = {}
+    before: list[dict] = []
     for n, f in enumerate(frames):
         for c in f["cards"]:
-            if c["ghost"]:
-                was = last.get(c["id"], shown.get(c["title"], 1))
-                if c["o"] > was + 0.02:
-                    brighter.append(f"frame {n}: {c['title']} {was:.2f} -> {c['o']:.2f}")
-                last[c["id"]] = c["o"]
-        shown = {c["title"]: c["o"] for c in f["cards"] if not c["ghost"]}
+            if not c["ghost"]:
+                continue
+            # A card fades as itself, or as a copy over the place it stood: skeletons share a title.
+            x, y = _centre(c["box"])
+            was = last.get(c["id"])
+            if was is None:
+                was = max(
+                    (
+                        b["o"]
+                        for b in before
+                        if b["title"] == c["title"]
+                        and abs(_centre(b["box"])[0] - x) < 4
+                        and abs(_centre(b["box"])[1] - y) < 4
+                    ),
+                    default=1,
+                )
+            if c["o"] > was + 0.02:
+                brighter.append(f"frame {n}: {c['title'] or 'skeleton'} {was:.2f} -> {c['o']:.2f}")
+        last.update((c["id"], c["o"]) for c in f["cards"])
+        before = [c for c in f["cards"] if not c["ghost"]]
     assert brighter == []
     heads = {h["title"] for f in frames for h in f["heads"]}
     assert heads <= {"In your library"}, f"a heading over nothing: {heads}"
+    assert page.errors == []
+
+
+@pytest.mark.frames
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_no_matches_still_coming_in_never_brightens_as_it_goes(
+    browser: Any, watch_app: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_app, viewport)
+    page.evaluate(_RECORD)
+    _type(page, "Quizzical")
+    # Replaced the moment it first shows, while it still rises.
+    page.wait_for_function("() => window.__lineAt")
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("S")
+    page.wait_for_function("() => !document.querySelector('.watch-results__line')")
+    page.wait_for_function(_AT_REST)
+    frames = page.evaluate(_STOP)
+    brighter = []
+    last: dict[int, float] = {}
+    for n, f in enumerate(frames):
+        for line in f["lines"]:
+            was = last.get(line["id"], 1)
+            if line["leaving"] and line["o"] > was + 0.02:
+                brighter.append(f"frame {n}: {was:.2f} -> {line['o']:.2f}")
+            last[line["id"]] = line["o"]
+    assert brighter == []
     assert page.errors == []
 
 

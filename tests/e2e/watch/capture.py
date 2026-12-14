@@ -78,9 +78,32 @@ _RELEASE = """() => {
   for (const a of document.getAnimations()) a.play();
   window.__watchSeen = undefined;
 }"""
-_AT_REST = """() => document.getAnimations().every(a => a.playState !== 'running'
-  || !Number.isFinite(a.effect.getComputedTiming().endTime))"""
+# WebKit can call a transition finished a frame or two before it applies the end, and until then
+# its target's computed style reads the start: so a finished transition counts only once it does.
+# Not in content skipped off screen (content-visibility: auto), which is not drawn and where
+# WebKit leaves the style wherever the fade was when it was skipped.
+_AT_REST = """() => document.getAnimations().every(a => {
+  if (a.playState === 'running') return !Number.isFinite(a.effect.getComputedTiming().endTime);
+  const prop = a.transitionProperty;
+  const { target, pseudoElement } = a.effect;
+  if (a.playState !== 'finished' || !prop) return true;
+  if (!target.checkVisibility({ contentVisibilityAuto: true })) return true;
+  const key = prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  const end = a.effect.getKeyframes().at(-1)[key];
+  return end === undefined || getComputedStyle(target, pseudoElement).getPropertyValue(prop) === end;
+})"""
 _TWO_FRAMES = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+# Once a click's handlers have run, every animation it started is held at its first moment, so the
+# frames a slow machine takes before the first reading cannot play the motion on unseen.
+HOLD_AT_CLICK = """() => addEventListener('click', () => {
+  const seen = window.__watchSeen = new Map();
+  for (const a of document.getAnimations()) {
+    if (!(a.timeline instanceof DocumentTimeline)) continue;
+    seen.set(a, 0);
+    a.pause();
+    a.currentTime = 0;
+  }
+}, { once: true })"""
 # Hides all of the page but the element *k* names, its ancestors and what it holds.
 _ONLY = """k => {
   for (let n = document.querySelector(k); n && n !== document.body; n = n.parentElement) {
@@ -131,8 +154,8 @@ def new_context(
 
 
 def settle(page: Any, timeout_ms: int = 10000) -> None:
-    """Wait until the page has loaded and every animation with an end has ended, so the first
-    frame of an action shows the page at rest."""
+    """Wait until the page has loaded and every animation with an end has ended and been applied,
+    so the first frame of an action shows the page at rest and computed styles read its end."""
     page.wait_for_load_state("networkidle")
     page.wait_for_function(_AT_REST, timeout=timeout_ms)
 

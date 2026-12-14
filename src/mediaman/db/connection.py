@@ -180,6 +180,10 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),
     ("download_notifications", "gave_up_sent_at", "TEXT"),
+    ("admin_users", "notify_weekly", "INTEGER"),
+    ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
+    ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),
+    ("admin_sessions", "email_prompt_done", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

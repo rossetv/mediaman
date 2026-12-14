@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from mediaman.core.format import format_day_month
 from mediaman.services.avatars import drawn
+from mediaman.services.mail.choices import Choices, user_choices
 from mediaman.services.mail.provider import load_mailer
 from mediaman.services.plex_link import sync
 from mediaman.web.auth.middleware import resolve_page_session
@@ -59,6 +60,13 @@ def _password_changed(conn: sqlite3.Connection, username: str) -> dict[str, str]
     return {"at": at.isoformat(), "text": format_day_month(at, long_month=True)}
 
 
+def _notify_summary(email: str | None, choices: Choices) -> str:
+    if not email:
+        return "Add an email"
+    on = choices["weekly"] + choices["ready"] + choices["updates"]
+    return "All on" if on == 3 else "All off" if on == 0 else f"{on} of 3 on"
+
+
 @router.get("/account", response_class=HTMLResponse)
 def account_page(request: Request) -> Response:
     resolved = resolve_page_session(request)
@@ -72,13 +80,17 @@ def account_page(request: Request) -> Response:
         return watch_shell(request, username, conn)
     sync.read_when_opened(conn, request.app.state, username)
 
+    email = get_user_email(conn, username)
+    choices = user_choices(conn, username) or {"weekly": False, "ready": False, "updates": False}
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
         request,
         "panes/_profile.html",
         {
             "username": username,
-            "email": get_user_email(conn, username),
+            "email": email,
+            "choices": choices,
+            "notify_summary": _notify_summary(email, choices),
             "mail_ready": load_mailer(conn, request.app.state.config.secret_key) is not None,
             "password_changed": _password_changed(conn, username),
             "picture": _picture(conn, username),

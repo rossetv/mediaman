@@ -17,8 +17,9 @@ from fastapi.testclient import TestClient
 from mediaman.core.time import now_utc
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.services.mail.choices import set_choices
 from mediaman.services.mail.newsletter import SendResult
-from mediaman.web.auth.password_hash import create_user
+from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_media_item, insert_subscriber
@@ -100,6 +101,11 @@ def _finished(client) -> dict:
     return status["result"]
 
 
+def _add_user(conn, username: str, email: str) -> None:
+    create_user(conn, username, "TestPass!12345", enforce_policy=False)
+    set_user_email(conn, username, email)
+
+
 class TestListSubscribers:
     def test_returns_empty_list_when_no_subscribers(self, authed_client):
         resp = authed_client.get("/api/subscribers")
@@ -118,6 +124,33 @@ class TestListSubscribers:
         emails = {s["email"] for s in subs}
         assert "alice@example.com" in emails
         assert "bob@example.com" in emails
+
+    def test_a_users_address_is_not_a_guest_and_gets_its_own_listing(self, authed_client, app):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        _insert_subscriber(conn, "Reader@Example.com")
+        _insert_subscriber(conn, "guest@example.com")
+
+        body = authed_client.get("/api/subscribers").json()
+
+        assert [s["email"] for s in body["subscribers"]] == ["guest@example.com"]
+        assert {(r["email"], r["username"]) for r in body["recipients"]} == {
+            ("reader@example.com", "reader"),
+            ("guest@example.com", None),
+        }
+        assert body["turned_off"] == []
+
+    def test_a_user_who_turned_the_weekly_email_off_is_listed_as_turned_off(
+        self, authed_client, app
+    ):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        set_choices(conn, "reader", weekly=False)
+
+        body = authed_client.get("/api/subscribers").json()
+
+        assert body["turned_off"] == [{"username": "reader", "email": "reader@example.com"}]
+        assert all(r["username"] != "reader" for r in body["recipients"])
 
     def test_includes_active_flag(self, authed_client, app):
         conn = app.state.db
@@ -150,6 +183,12 @@ class TestAddSubscriber:
         ).fetchone()
         assert row is not None
         assert row["active"] == 1
+
+    def test_a_users_address_is_refused_as_a_guest(self, authed_client, app):
+        _add_user(app.state.db, "reader", "reader@example.com")
+        resp = authed_client.post("/api/subscribers", data={"email": "Reader@example.com"})
+        assert resp.status_code == 409
+        assert resp.json()["error"] == "is_user"
 
     def test_rejects_duplicate_email(self, authed_client, app):
         conn = app.state.db
@@ -298,6 +337,36 @@ class TestSendNewsletter:
 
         assert resp.status_code == 400
         assert resp.json()["ok"] is False
+
+    def test_a_user_with_the_weekly_email_on_can_be_picked(self, authed_client, app):
+        conn = app.state.db
+        _configure_mail(conn)
+        _add_user(conn, "reader", "reader@example.com")
+
+        with patch("mediaman.services.mail.newsletter.send_newsletter") as mock_send:
+            mock_send.return_value = SendResult(sent=1, attempted=1)
+            resp = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["Reader@example.com"]}
+            )
+            _finished(authed_client)
+
+        assert resp.status_code == 202
+        assert mock_send.call_args.kwargs["recipients"] == ["reader@example.com"]
+
+    def test_a_user_who_turned_it_off_cannot_be_picked_even_with_a_subscriber_row(
+        self, authed_client, app
+    ):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        _insert_subscriber(conn, "reader@example.com")
+        set_choices(conn, "reader", weekly=False)
+
+        with patch("mediaman.services.mail.newsletter.send_newsletter"):
+            resp = authed_client.post(
+                "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
+            )
+
+        assert resp.status_code == 400
 
     def test_rejects_inactive_subscriber(self, authed_client, app):
         conn = app.state.db

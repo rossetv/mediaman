@@ -810,6 +810,25 @@ class TestAlreadyThereAnswer:
             secret_key=secret_key,
         )
 
+    def _evict(self, client, media_type="movie"):
+        with client.app.state.db as conn:
+            # Before any mail is sent: a removal since a mail makes the title asked for anew.
+            audit_id = insert_audit_log(
+                conn,
+                media_item_id="gone",
+                action="evicted",
+                created_at=datetime.now(UTC) - timedelta(days=3),
+            )
+            record_deleted_media(
+                conn,
+                audit_id,
+                media_type=media_type,
+                tmdb_id=500,
+                tvdb_id=None,
+                season_number=None,
+                title="Dune",
+            )
+
     def _mark_sent(self, client, days_ago=0):
         asked = (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
         with client.app.state.db as conn:
@@ -817,6 +836,8 @@ class TestAlreadyThereAnswer:
 
     @pytest.mark.parametrize("action", ["download", "redownload"])
     def test_a_show_that_is_part_there_mails_the_person_once(self, client, secret_key, action):
+        if action == "redownload":
+            self._evict(client, "tv")
         part = {"seasonNumber": 1, "monitored": True}
         part["statistics"] = {
             "episodeCount": 2,
@@ -837,6 +858,8 @@ class TestAlreadyThereAnswer:
     def test_a_wait_that_was_mailed_about_is_not_mailed_about_again(
         self, client, secret_key, action
     ):
+        if action == "redownload":
+            self._evict(client)
         link = self._link(secret_key, 1, action)
         assert self._answer(client, link, self.MOVIE).json()["notify_by_email"] is True
         self._mark_sent(client, days_ago=1)

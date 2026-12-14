@@ -36,13 +36,13 @@ Node.prototype.getBoundingClientRect = () => ({ top: 300, bottom: 320 });
 
 // `ai` adds the AI section, `tvs` the lists of TVs of a role, and `yes` answers a question.
 // `tiles` puts the hub's tiles of a role: History's for everyone, Settings' for an admin.
-function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', scripts = ['password-form.js'] } = {}) {
+function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
   const doc = makeDocument();
   doc.readyState = 'complete';
   doc.documentElement.clientHeight = 600;
   const value = ['span', { 'data-row-value': '' }];
   doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'profile', id: 'root' },
-    ['button', { id: 'account-row-email', 'data-you-go': 'profile/email' }, value], ['span', { id: 'account-head-email' }],
+    ['button', { id: 'account-row-email', 'data-you-go': 'profile/notifications' }, value], ['span', { id: 'account-head-email' }],
     ['button', { id: 'account-open-password', 'data-you-go': 'profile/password' }, value],
     ['button', { id: 'account-row-devices', 'data-you-go': 'profile/devices' }, value],
     ['form', { id: 'account-logout' }, ['button', { type: 'submit' }, 'Sign out']],
@@ -53,7 +53,11 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
           result: 'account-password-result', words: 'Save new password' })]],
       ['span', { id: 'account-password-live' }],
       ['form', { id: 'account-email-form' },
-        ['input', { id: 'account-email' }], ['span', { id: 'account-email-result' }], ['button', { id: 'account-submit-email', type: 'submit' }, 'Save']],
+        ['input', { id: 'account-email' }], ['span', { id: 'account-email-result' }], ['div', { id: 'account-email-sub', 'data-live': '' }, 'Where your emails go.'],
+        ['div', { id: 'account-notify' }, ...['weekly', 'ready', 'updates'].map((key) => ['button', { class: 'tog on', 'data-notify': key, 'aria-checked': 'true' }])],
+        ['p', { id: 'account-notify-why' }, 'Each one saves as you switch it.'],
+        ['span', { id: 'account-notify-saved' }, ['span', {}]],
+        ['button', { id: 'account-submit-email', type: 'submit' }, 'Save']],
       ['ul', { id: 'account-sessions' }, ['li', {}, 'Loading']],
       ['div', {},
         ['button', { id: 'account-revoke-others' }], ['span', { id: 'account-revoke-why', hidden: '' }], ['span', { id: 'account-revoke-result' }]]]]));
@@ -77,7 +81,8 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   const $ = (id) => doc.getElementById(id);
   let resets = 0;
   $('account-password-form').reset = () => { resets += 1; ['old', 'new'].forEach((f) => { $('account-' + f + '-password').value = ''; }); };
-  $('account-email').value = $('account-email').defaultValue = 'was@example.com';
+  $('account-email').value = $('account-email').defaultValue = email;
+  if (!email) doc.querySelectorAll('[data-notify]').forEach((b) => { b.disabled = true; b.classList.remove('on'); b.setAttribute('aria-checked', 'false'); });
   ['old', 'new'].forEach((f) => { $('account-' + f + '-password').value = ''; });
   // The shell's pane, as watch/you.js gives it.
   const you = { went: [], guards: [], shown: () => true, go: (to) => you.went.push(to), close: () => you.went.push('close'), guard: (group, how) => you.guards.push([group, how]), scroller: () => null };
@@ -373,7 +378,7 @@ const scenarios = {
     const p = page({ get: () => Promise.resolve({ sessions: [] }) });
     await settle();
     const [group, how] = p.you.guards[0];
-    const dirty = () => [['profile/email', 'profile'], ['profile/email', null], ['profile/email', 'profile/email'], ['profile/password', 'profile'], ['profile', 'history']]
+    const dirty = () => [['profile/notifications', 'profile'], ['profile/notifications', null], ['profile/notifications', 'profile/notifications'], ['profile/password', 'profile'], ['profile', 'history']]
       .map(([from, to]) => how.dirty(from, to));
     const typeEmail = (value) => { p.$('account-email').value = value; p.fire('account-email-form', 'input'); };
     const out = { group, title: how.title, body: how.body, guards: p.you.guards.length, clean: dirty() };
@@ -731,6 +736,15 @@ const scenarios = {
     }
     return out;
   },
+  // someone with no email who sends the field empty is asked for one, not told it cannot be removed
+  async emailNeverSet() {
+    const sent = [];
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: (url, body) => { sent.push(body); return Promise.resolve({ ok: true }); } }, { email: '' });
+    p.$('account-email').value = '  ';
+    p.fire('account-email-form', 'submit');
+    await settle();
+    return { sent, said: p.say('account-email-result') };
+  },
   async email() {
     const sent = [];
     let answer = () => Promise.resolve({ ok: true });
@@ -756,7 +770,7 @@ const scenarios = {
     answer = () => Promise.reject(new Error('Not an email address'));
     const refused = await save('nope@example.com');
     answer = () => Promise.reject({ error: 'reauth_cancelled' });
-    const cancelled = await save('vic@example.com');
+    const cancelled = await save('later@example.com');
     return { sent, focus, saved, typed, removed, refused, cancelled };
   },
   // the switch as first drawn, pressed twice at once, refused, and with its answer lost
@@ -932,6 +946,53 @@ const scenarios = {
     return { window: page.window.scrolled, opened, revealed: revealedNodes.length, outside };
   },
 
+  // a switch moves at once, is saved on its own, takes the server's answer, and goes back where it was when refused
+  async notifySwitches() {
+    const sent = [];
+    let answer = (body) => Promise.resolve({ ok: true, weekly: false, ready: true, updates: true, email: 'was@example.com', ...body });
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: (url, body) => { sent.push([url, body]); return answer(body); } });
+    await settle();
+    const sw = (key) => p.doc.querySelector('[data-notify="' + key + '"]');
+    const state = () => ['weekly', 'ready', 'updates'].map((k) => sw(k).getAttribute('aria-checked')).join() + ' | ' + p.$('account-row-email').textContent;
+    const start = state();
+    sw('weekly').listeners.click.forEach((fn) => fn({}));
+    const before = [sw('weekly').getAttribute('aria-checked'), sw('weekly').getAttribute('aria-disabled'), p.$('account-row-email').textContent];
+    sw('weekly').listeners.click.forEach((fn) => fn({}));
+    await settle();
+    const done = [state(), p.$('account-notify-saved').classList.contains('is-shown'), p.$('account-notify-saved').lastElementChild.textContent, sw('weekly').getAttribute('aria-disabled')];
+    answer = () => Promise.reject(new Error('The mail server did not answer.'));
+    sw('ready').listeners.click.forEach((fn) => fn({}));
+    const optimistic = sw('ready').getAttribute('aria-checked');
+    await settle();
+    return { start, sent, before, done, optimistic, refused: [state(), p.toasts] };
+  },
+  // no address: the switches are off and cannot be pressed; the first address saved turns them on with the server's choices
+  async notifyFirstEmail() {
+    const sent = [];
+    const p = page({
+      get: (url) => Promise.resolve(url === '/api/users/me/notifications' ? { weekly: true, ready: true, updates: false, email: 'vic@example.com' } : { sessions: [] }),
+      patch: (url, body) => { sent.push([url, body]); return Promise.resolve({ ok: true }); },
+    }, { email: '' });
+    await settle();
+    const sw = (key) => p.doc.querySelector('[data-notify="' + key + '"]');
+    const off = sw('weekly').disabled;
+    p.$('account-email').value = 'vic@example.com';
+    p.fire('account-email-form', 'submit');
+    await settle();
+    return {
+      off, sent: sent.map((x) => x[0]), toasts: p.toasts,
+      on: [sw('weekly').disabled, sw('weekly').getAttribute('aria-checked'), sw('updates').getAttribute('aria-checked'), p.$('account-row-email').textContent, p.$('account-notify-why').textContent, p.$('account-email-sub').textContent],
+    };
+  },
+  // changing an address keeps the switches as they were
+  async notifyChangedEmail() {
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve({ ok: true }) });
+    await settle();
+    p.$('account-email').value = 'other@example.com';
+    p.fire('account-email-form', 'submit');
+    await settle();
+    return [p.doc.querySelectorAll('[data-notify]').map((b) => b.getAttribute('aria-checked')), p.$('account-row-email').textContent, p.toasts];
+  },
 };
 
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));

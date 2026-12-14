@@ -2658,7 +2658,7 @@
     return line;
   }
 
-  function queuedAgain(title) { return title + ' is queued to download again. You’ll get an email when it’s ready.'; }
+  function queuedAgain(title, d) { return (title + ' is queued to download again. ' + core.mailLine(d && d.download && d.download.mail)).trim(); }
 
   /* Whether Ready is still to stand before Play takes its place. */
   function holdingReady(c) { return !!c.readyAt && Date.now() - c.readyAt < PLAY_MS; }
@@ -2735,13 +2735,18 @@
   }
 
   /* Where to follow the way back, and that it can be left to itself. */
-  function againNote(under) {
+  function againNote(under, d) {
     var p = under.appendChild(el('p', 'ttl__note'));
     var words = p.appendChild(el('span', '', 'Follow it in '));
     var link = words.appendChild(el('a', '', 'Downloads'));
     link.setAttribute('href', '/?dl=1');
     link.setAttribute('data-dl-open', '');
-    words.appendChild(document.createTextNode('. You can close this: you’ll get an email when it’s ready.'));
+    var mail = d && d.download && d.download.mail;
+    if (mail === 'on') { words.appendChild(document.createTextNode('. You can close this: you’ll get an email when it’s ready.')); return; }
+    if (!mail) { words.appendChild(document.createTextNode('.')); return; }
+    words.appendChild(document.createTextNode('. You can close this. '));
+    var set = words.appendChild(el('a', '', mail === 'none' ? 'Add your email to hear when it’s ready.' : 'Turn on ready emails.'));
+    set.setAttribute('href', core.settingsUrl);
   }
 
   /* Its picture drained of colour while it is evicted; the colour rises from the foot as it
@@ -2943,7 +2948,7 @@
     if (back && k.busy) {
       // Queued at once on the press.
       actions.appendChild(statePill('dl-state--queued', 'Queued', 'i-clock'));
-      againNote(under);
+      againNote(under, d);
       return;
     }
     var held = k.state === 'needs_attention';
@@ -2963,12 +2968,12 @@
         : fixOf(trouble) || 'It won’t finish until an admin sorts it out';
       // What Radarr or Sonarr says may end with its own full stop.
       followNote(under, why ? why.replace(/\.$/, '') + '. ' : '');
-      if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+      if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
     if (k.state === 'queued' && back) {
       actions.appendChild(statePill('dl-state--queued', 'Queued', 'i-clock'));
-      againNote(under);
+      againNote(under, d);
       return;
     }
     if (k.state === 'downloading' && back) {
@@ -2978,7 +2983,7 @@
       fillBar.max = 100;
       fillBar.value = Math.max(1, k.pct || 0);
       fillBar.setAttribute('aria-label', 'Download progress');
-      againNote(under);
+      againNote(under, d);
       return;
     }
     if (k.state === 'queued') {
@@ -2991,7 +2996,7 @@
         soon.setAttribute('data-ttl-act', 'primary');
         under.appendChild(soon);
         followNote(under, '');
-        if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+        if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
         return;
       }
       if (!looked && cur.soon === null && !inGrace(k)) {
@@ -3007,7 +3012,7 @@
         : statePill('dl-state--queued', withSeasons('Queued', d), 'i-clock'));
       followNote(under, !looked ? 'Waiting for a download slot. '
         : looked.state === 'stuck' ? window.MMWatch.downloading.line(looked) + '. ' : '');
-      if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+      if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
     if (k.state === 'downloading') {
@@ -3026,7 +3031,7 @@
       line.appendChild(el('span', '', k.sizeDone && k.sizeTotal ? k.sizeDone + ' of ' + k.sizeTotal : ''));
       line.appendChild(el('span', '', importing ? '' : k.eta || ''));
       followNote(under, '');
-      if (rec && d.download && d.download.notify === true) under.appendChild(emailHint(d));
+      if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
     }
     if (!d.download) {
@@ -3112,11 +3117,18 @@
     if (n) dl.removeAttribute('aria-disabled'); else dl.setAttribute('aria-disabled', 'true');
   }
 
-  /* Only for a pick being downloaded, and only to a person the server says it
-     will email. */
+  /* For a pick being downloaded: whether it will be emailed, as the server says; when it
+     will not, where to change that. */
   function emailHint(d) {
-    return note("You can close this — you’ll get an email when " +
-      (d.kind === 'movie' ? 'the movie' : 'the show') + " is ready.", 'i-envelope');
+    var mail = d.download.mail;
+    var what = d.kind === 'movie' ? 'the movie' : 'the show';
+    if (mail === 'on') return note("You can close this — you’ll get an email when " + what + " is ready.", 'i-envelope');
+    var p = el('p', 'ttl__note');
+    p.appendChild(icon('i-envelope'));
+    var words = p.appendChild(el('span', '', 'You can close this. '));
+    var a = words.appendChild(el('a', '', mail === 'none' ? 'Add your email to hear when it’s ready.' : 'Turn on ready emails.'));
+    a.setAttribute('href', core.settingsUrl);
+    return p;
   }
 
   /* ── A show's seasons: the state of each, and asking for more ── */
@@ -3645,7 +3657,7 @@
     drawSeasons();
     MM.api.post(url, Object.assign({}, req.body, { search_seasons: numbers })).then(function (r) {
       var ok = r || {};
-      tookSeasons(c, numbers, ok.seasons, back ? queuedAgain(d.title || c.title) : ok.message || plural(numbers.length, 'season', 'seasons') + ' asked for.', true, false, back);
+      tookSeasons(c, numbers, ok.seasons, back ? queuedAgain(d.title || c.title, d) : ok.message || plural(numbers.length, 'season', 'seasons') + ' asked for.', true, false, back);
     }, function (err) {
       if (err && err.data && err.data.duplicate) {
         // The same request is on its way, or was taken a moment ago: the title says what of it.
@@ -3704,7 +3716,7 @@
     c.ask = { busy: false, text: text, bad: !ok || failed.length > 0 || refused, failed: failed, unnoted: unnoted, final: !!final };
     if (back && !c.ask.bad) {
       // Brought back: the toast says so, and the button and the chips say each step.
-      core.toast(text, { variant: 'success' });
+      core.toast(text, core.queuedAgainOpts(c.data && c.data.download && c.data.download.mail));
       c.ask.text = '';
       c.wayBack = numbers;
     }
@@ -3883,9 +3895,10 @@
       // A show with every season evicted says Ready, then Play, once they are all back, as a film does.
       if (d.kind !== 'movie' && comesBack(d)) c.wholeBack = true;
       if (each && each.length) {
-        tookSeasons(c, ticked, each, comesBack(d) ? queuedAgain(title) : r.message || title + ' is queued.', true, false, comesBack(d));
+        tookSeasons(c, ticked, each, comesBack(d) ? queuedAgain(title, d) : r.message || title + ' is queued.', true, false, comesBack(d));
       } else {
-        core.toast(comesBack(d) ? queuedAgain(title) : title + ' is queued.', { variant: 'success' });
+        if (comesBack(d)) core.toastQueuedAgain(title, d.download && d.download.mail);
+        else core.toast(title + ' is queued.', { variant: 'success' });
         (d.seasons || []).forEach(function (s) { if (ticked.indexOf(s.number) >= 0) takenSeason(s); });
       }
       redrawActions(ref);
@@ -3945,8 +3958,8 @@
     get(apiUrl(ref)).then(function (data) {
       if (c !== cur || !isOpen || c.ref !== ref) return;
       if (data.kind !== 'movie' && asks === c.asks) takeSeasons(c, data);
-      if (!data.download || data.download.notify !== true) return;
-      c.data.download.notify = true;
+      if (!data.download || !data.download.mail) return;
+      c.data.download.mail = data.download.mail;
       redrawActions(ref);
     }).catch(function () {});
   }
@@ -4784,12 +4797,17 @@
       watch();
       return true;
     }
+    /* A drawn row's height with the gap after it, on average. */
+    function rowHeight() {
+      var rows = ol.children;
+      return (rows[rows.length - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+    }
     /* Scrolled far into the room of the rows let go of above, as by the scroll bar: the rows
        there, as near as their height tells, are drawn at once in place of those drawn. */
     function jump() {
       if (!shown() || ol.inert) return false;
       var rows = ol.children;
-      var tall = (rows[rows.length - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+      var tall = rowHeight();
       var into = root.getBoundingClientRect().top - ol.getBoundingClientRect().top;
       var from = Math.max(0, Math.min(first - 1, Math.floor(into / tall) - ROWS_NEAR));
       drop(toArray(rows));
@@ -4812,7 +4830,10 @@
       if (!first) return;
       var top = ol.firstElementChild.getBoundingClientRect().top;
       var view = root.getBoundingClientRect();
-      if (top > view.bottom + ROWS_NEAR_PX ? jump() : top > view.top - ROWS_NEAR_PX && back()) onScroll();
+      // Rows one draw back reaches are drawn back, those drawn staying where they stand, however
+      // far a scroll a slow engine tells late has gone; only further does the list start afresh.
+      var far = top - view.top > ROWS_AT_ONCE * rowHeight();
+      if (far ? jump() : top > view.top - ROWS_NEAR_PX && back()) onScroll();
     }
     function onScroll() {
       if (looking) return;

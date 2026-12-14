@@ -19,7 +19,8 @@
   var TV = window.TV = window.TV || {};
   var roots = [];            // where the focus may go now, the rows found in them in this order
   var current = null;
-  var pending = null, frame = 0;
+  var pressed = [], frame = 0;  // the presses not yet moved, and the frame that moves them
+  var repeated = {};            // the directions a held key's repeat already waits in
   var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
 
   function rowOf(node) {
@@ -138,6 +139,14 @@
     return nearest(items, middle(from));
   }
 
+  function moves() {
+    frame = 0;
+    var dirs = pressed;
+    pressed = [];
+    repeated = {};
+    for (var i = 0; i < dirs.length; i++) move(dirs[i]);
+  }
+
   function move(dir) {
     if (!current || !inScope(current)) { settle(); return; }
     var row = rowOf(current);
@@ -209,23 +218,28 @@
       return el;
     },
     /* The elements the focus may move in, in order; shell.js sets this for each level. */
-    scope: function (list) { roots = list; },
+    scope: function (list) {
+      roots = list;
+      // Presses made for the screen that went do not move on the one that came.
+      pressed = [];
+      repeated = {};
+    },
     to: to,
     settle: settle,
     current: function () { return current && inScope(current) ? current : null; },
     all: every,
     /* Its place among every focusable of the scope, or -1. */
     place: function () { return indexOf(every(), current); },
-    /* A key held down sends presses faster than a TV draws: one move per frame. */
-    press: function (dir) {
-      pending = dir;
-      if (frame) return;
-      frame = raf.call(window, TV.safe(function () {
-        frame = 0;
-        var d = pending;
-        pending = null;
-        move(d);
-      }));
+    /* Presses come faster than a slow TV draws: the presses since the last frame all move at the
+       next, each of them, so none is lost. A held key's repeats count once a frame each way, so a
+       frame that is slow to draw is not made slower by the repeats that came while it drew. */
+    press: function (dir, repeat) {
+      if (repeat) {
+        if (repeated[dir]) return;
+        repeated[dir] = true;
+      }
+      pressed.push(dir);
+      if (!frame) frame = raf.call(window, TV.safe(moves));
     },
     move: move,
     /* The focus into `row`, going `dir`, landing as a move into it would; with no row to go to, the
@@ -235,6 +249,8 @@
       else if (current) bump(current, dir);
     },
     ok: function () {
+      // OK presses where the presses before it took the focus.
+      if (pressed.length) moves();
       var item = TV.focus.current();
       if (item && item.click) item.click();
     },

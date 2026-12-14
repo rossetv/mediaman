@@ -98,7 +98,7 @@ def test_open_recipients_follow_the_subscribers_and_keep_what_was_chosen() -> No
     assert out["focusKept"] is True
     assert out["removed"] == [person(2, False), person(3), person(4, False)]
     assert out["optedOut"] == 3
-    assert "No active" in out["none"]
+    assert "Nobody gets the weekly email" in out["none"]
     assert out["again"] == [[person(6)], False]
 
 
@@ -133,8 +133,8 @@ def test_the_send_panel_asks_for_the_base_url_while_it_is_empty_and_escape_shuts
 
 def test_escape_on_the_button_that_opened_the_send_panel_shuts_it() -> None:
     out = _run("escapeFromOpener")
-    opened = {"open": True, "label": "Close", "expanded": "true", "focused": True}
-    shut = {"open": False, "label": "Select recipients", "expanded": "false", "focused": True}
+    opened = {"open": True, "label": "Send now", "expanded": "true", "focused": True}
+    shut = {"open": False, "label": "Send now", "expanded": "false", "focused": True}
     assert out["before"] == opened
     # nothing happens while the send is under way, or for another key
     assert out["sending"] == opened
@@ -210,8 +210,8 @@ def test_removing_someone_who_unsubscribed_says_that_it_is_forgotten() -> None:
 def test_the_focus_of_a_recipient_taken_off_the_list_goes_to_the_one_beside_it() -> None:
     out = _run("recipientFocus")
     assert out["to"] == [
-        "recipient-3",
-        "recipient-1",
+        "recipient-g-p3_example_com",
+        "recipient-g-p1_example_com",
         "btn-send-newsletter",
         "btn-send-newsletter",
     ]
@@ -219,8 +219,32 @@ def test_the_focus_of_a_recipient_taken_off_the_list_goes_to_the_one_beside_it()
     assert out["still"] == [True, True, True]
 
 
+def test_the_weekly_email_summary_says_no_guests_in_place_of_a_count_of_none() -> None:
+    assert _run("weeklyNoGuests") == "1 person gets the weekly email: 1 with an account, no guests."
+
+
 def test_the_page_says_the_libraries_are_loading_until_plex_answers() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     html = env.get_template("settings/_sec_libraries.html").render(settings={})
     assert "Loading" in html
     assert "Save Plex URL" not in html
+
+
+def test_the_weekly_email_lists_users_who_get_it_users_who_turned_it_off_and_guests() -> None:
+    out = _run("weeklyPeople")
+    assert out["summary"] == "3 people get the weekly email: 2 with an account, 1 guest."
+    assert out["heads"] == ["Users", "Guests"]
+    assert out["items"] == [
+        ["amy@example.com", True, False, False],
+        ["bob@example.com", True, False, False],
+        ["cy@example.com", False, True, True],
+        ["p1@example.com", True, False, False],
+    ]
+    # Select none and Select all never touch a user who turned it off
+    assert out["none"] == [False, False, False, False]
+    assert out["all"] == [True, True, False, True]
+
+
+def test_adding_a_guest_who_is_a_user_points_to_the_users_list() -> None:
+    said = _run("guestIsUser")
+    assert "belongs to a user in the list above" in said

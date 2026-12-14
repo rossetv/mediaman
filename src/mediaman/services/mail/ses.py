@@ -169,7 +169,10 @@ class SesClient:
                 and len(name) + len(value) <= _HEADER_MAX
                 and _PRINTABLE_ASCII.fullmatch(value)
             ):
-                simple["Headers"] = [{"Name": name, "Value": value}]
+                simple["Headers"] = [
+                    {"Name": name, "Value": value},
+                    {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"},
+                ]
         return {
             "FromEmailAddress": self._from,
             "Destination": {"ToAddresses": [to]},

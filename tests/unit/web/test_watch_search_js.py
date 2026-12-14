@@ -444,6 +444,18 @@ def test_no_matches_comes_in_only_once_the_results_it_replaces_have_faded() -> N
     assert fill == "backwards"
 
 
+def test_results_going_out_hold_what_moves_in_them_and_leave_without_a_list_of_animations() -> None:
+    out = _run("leavingHoldsWhatMoves")
+    # A rise inside them stops where it shows; a shimmer that never ends is left alone.
+    assert out["listed"] == {
+        "held": [["kept", "rise"], ["stopped", "rise"]],
+        "left": True,
+        "gone": True,
+    }
+    # A browser that animates but cannot list its animations still fades them out and takes them away.
+    assert out["unlisted"] == {"held": [], "left": True, "gone": True}
+
+
 def test_neighbours_that_swap_leave_and_arrive_in_place_and_a_row_moving_along_slides() -> None:
     out = _run("glideSwapAndShift")
     assert out["swap"] == {"slid": [], "left": ["b", "c"], "waits": [["b", True], ["c", True]]}
@@ -808,6 +820,22 @@ def test_an_evicted_title_found_is_drained_marked_and_its_suggestion_says_evicte
         "badge": 1,
         "eye": 0,
     }
+
+
+def test_download_again_promises_no_email_to_someone_without_one() -> None:
+    toasts = _run("evictedNoEmail")["toasts"]
+    assert toasts == [
+        [
+            "Tallow Hill is queued to download again. "
+            "No email is set up, so you won’t be told by email.",
+            "Notification settings",
+        ]
+    ]
+
+
+def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
+    toasts = _run("evictedNoMailServer")["toasts"]
+    assert toasts == [["Tallow Hill is queued to download again.", None]]
 
 
 def test_download_again_is_queued_at_once_and_its_button_says_each_step_to_play() -> None:
