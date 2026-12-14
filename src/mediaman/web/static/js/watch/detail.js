@@ -4670,26 +4670,51 @@
       return true;
     };
     function shown() { return ol.isConnected && !ol.closest('.is-gone'); }
-    function focused() { return document.activeElement && ol.contains(document.activeElement) ? document.activeElement.closest('.watch-eprow') : null; }
-    /* Lets go of the rows further out of sight than ROWS_KEPT_PX above (*above*) or below, but for
-       the one with the focus. */
+    /* A row let go of with the focus in it leaves the focus with the list, which gives it back
+       once the row is drawn again, unless it has gone elsewhere meanwhile. */
+    var held = null; // { at: the row's place, n: which of its controls had it }
+    function hold(gone) {
+      var a = document.activeElement;
+      var li = a && ol.contains(a) && a.closest('.watch-eprow');
+      if (!li || gone.indexOf(li) < 0) return;
+      held = { at: Number(li.getAttribute('aria-posinset')), n: toArray(li.querySelectorAll('a, button')).indexOf(a) };
+      ol.tabIndex = -1;
+      ol.style.outline = 'none'; // a stand-in, not a stop of its own
+      ol.focus({ preventScroll: true });
+    }
+    function giveBack() {
+      if (!held) return;
+      if (document.activeElement !== ol) {
+        held = null;
+        return;
+      }
+      var li = ol.querySelector('[aria-posinset="' + held.at + '"]');
+      var to = li && li.querySelectorAll('a, button')[Math.max(0, held.n)];
+      if (!to) return;
+      held = null;
+      to.focus({ preventScroll: true });
+    }
+    function drop(gone) {
+      hold(gone);
+      gone.forEach(function (li) { li.remove(); });
+    }
+    /* Lets go of the rows further out of sight than ROWS_KEPT_PX above (*above*) or below. */
     function letGo(above) {
       var view = root.getBoundingClientRect();
       var rows = toArray(ol.children);
-      var keep = focused();
       var n = 0;
       if (above) {
-        while (n < rows.length - 1 && rows[n] !== keep && rows[n].getBoundingClientRect().bottom < view.top - ROWS_KEPT_PX) n++;
+        while (n < rows.length - 1 && rows[n].getBoundingClientRect().bottom < view.top - ROWS_KEPT_PX) n++;
         if (!n) return;
         pad += rows[n].getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
-        rows.slice(0, n).forEach(function (li) { li.remove(); });
+        drop(rows.slice(0, n));
         first += n;
         ol.style.paddingTop = pad + 'px';
         return;
       }
       n = rows.length;
-      while (n > 1 && rows[n - 1] !== keep && rows[n - 1].getBoundingClientRect().top > view.bottom + ROWS_KEPT_PX) n--;
-      rows.slice(n).forEach(function (li) { li.remove(); });
+      while (n > 1 && rows[n - 1].getBoundingClientRect().top > view.bottom + ROWS_KEPT_PX) n--;
+      drop(rows.slice(n));
       drawn = first + n;
     }
     var near = new IntersectionObserver(function (seen) {
@@ -4708,6 +4733,7 @@
       }
       var fresh = more(ROWS_AT_ONCE);
       if (typeof ResizeObserver === 'function') fitNow(fresh);
+      giveBack();
       letGo(true);
       watch();
     }
@@ -4730,7 +4756,26 @@
       ol.style.paddingTop = pad ? pad + 'px' : '';
       var moved = anchor.getBoundingClientRect().top - was;
       if (moved) root.scrollTop += moved;
+      giveBack();
       letGo(false);
+      watch();
+      return true;
+    }
+    /* Scrolled far into the room of the rows let go of above, as by the scroll bar: the rows
+       there, as near as their height tells, are drawn at once in place of those drawn. */
+    function jump() {
+      if (!shown() || ol.inert) return false;
+      var rows = ol.children;
+      var tall = (rows[rows.length - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+      var into = root.getBoundingClientRect().top - ol.getBoundingClientRect().top;
+      var from = Math.max(0, Math.min(first - 1, Math.floor(into / tall) - ROWS_NEAR));
+      drop(toArray(rows));
+      first = drawn = from;
+      pad = from * tall;
+      ol.style.paddingTop = pad ? pad + 'px' : '';
+      var fresh = more(ROWS_AT_ONCE);
+      if (typeof ResizeObserver === 'function') fitNow(fresh);
+      giveBack();
       watch();
       return true;
     }
@@ -4741,7 +4786,10 @@
         root.removeEventListener('scroll', onScroll);
         return;
       }
-      if (first && ol.firstElementChild.getBoundingClientRect().top > root.getBoundingClientRect().top - ROWS_NEAR_PX && back()) onScroll();
+      if (!first) return;
+      var top = ol.firstElementChild.getBoundingClientRect().top;
+      var view = root.getBoundingClientRect();
+      if (top > view.bottom + ROWS_NEAR_PX ? jump() : top > view.top - ROWS_NEAR_PX && back()) onScroll();
     }
     function onScroll() {
       if (looking) return;

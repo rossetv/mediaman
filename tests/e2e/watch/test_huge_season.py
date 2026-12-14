@@ -290,3 +290,77 @@ def test_rows_scrolled_far_past_are_let_go_and_come_back_where_they_stood(
     assert deep < 400
     assert abs(back - was) < 1
     assert rows < 400
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_a_row_with_the_focus_far_above_is_let_go_and_has_it_again_once_back(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    focus = (
+        "() => document.activeElement.closest('.watch-eprow')?.getAttribute('aria-posinset')"
+        " ?? document.activeElement.className"
+    )
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    page.locator(_row(3)).locator(".watch-ep").focus()
+    _draw_rows(page, 400)
+    away = page.evaluate(focus)
+    page.evaluate("() => { document.querySelector('.ttl').scrollTop = 0; }")
+    page.wait_for_selector(_row(3), state="attached", timeout=10000)
+    page.wait_for_timeout(300)
+    again = page.evaluate(focus)
+    _draw_rows(page, 2000)
+    deep = page.evaluate(_ROWS)
+    page.locator(_row(1950)).scroll_into_view_if_needed()
+    capture.settle(page)
+    page.evaluate(_COUNT_ROWS_ADDED)
+    with page.expect_response("**/api/watch/title/*/season/*"):
+        page.locator(_row(1950)).locator(".mk-ep").dispatch_event("click")
+    page.wait_for_timeout(1000)
+    added = page.evaluate("() => window.__added")
+    page.context.close()
+    assert away == "watch-episodes"
+    assert again == "3"
+    assert deep < 300
+    assert added <= 2
+
+
+# Frames drawn after the panel is scrolled to *at* until one shows an episode row on screen.
+_BLANK_FRAMES = """(at) => new Promise((done) => {
+  const ttl = document.querySelector('.ttl');
+  ttl.scrollTop = at;
+  let frames = 0;
+  const look = () => {
+    const view = ttl.getBoundingClientRect();
+    const seen = [...ttl.querySelectorAll('.watch-eprow')].some((li) => {
+      const r = li.getBoundingClientRect();
+      return r.bottom > view.top && r.top < view.bottom;
+    });
+    if (seen || frames > 120) done(frames);
+    else { frames += 1; requestAnimationFrame(look); }
+  };
+  requestAnimationFrame(look);
+})"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 2400)
+    capture.settle(page)
+    _draw_rows(page, 2000)
+    capture.settle(page)
+    middle = page.evaluate(
+        "() => { const ol = document.querySelector('.ttl .watch-episodes');"
+        " return document.querySelector('.ttl').scrollTop + ol.getBoundingClientRect().top"
+        " + parseFloat(ol.style.paddingTop) / 2; }"
+    )
+    blank = page.evaluate(_BLANK_FRAMES, middle)
+    at = page.evaluate(
+        "() => [...document.querySelectorAll('.ttl .watch-eprow')].map((li) =>"
+        " Number(li.getAttribute('aria-posinset')))[0]"
+    )
+    page.context.close()
+    assert blank <= 3
+    assert 700 < at < 1300
