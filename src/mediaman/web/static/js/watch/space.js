@@ -628,6 +628,7 @@
      has begun to show; it is given back, easing, only once the toast has gone from that place. */
   var toastBox = null;
   var toastRoomNow = 0;
+  var roomHeld = 0; // an Undo on its way keeps its toast's room for the toast that answers it
 
   function toastRoom() {
     var host = byId('ui-toast-host');
@@ -646,6 +647,7 @@
       });
     }
     foot.classList.toggle('is-covered', covered);
+    if (roomHeld && isOpen) room = Math.max(room, toastRoomNow);
     if (room === toastRoomNow) return;
     var more = room > toastRoomNow;
     toastRoomNow = room;
@@ -2783,13 +2785,18 @@
     var back = done.undo();
     if (back) back.focus({ preventScroll: true });
     busy(id, true);
-    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
-      core.toast('Keep undone for ' + name + '.', { variant: 'info' });
+    roomHeld += 1;
+    var answer = function (message, variant) {
+      core.toast(message, { variant: variant });
+      roomHeld -= 1;
+      toastRoom();
       busy(id, false);
+    };
+    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
+      answer('Keep undone for ' + name + '.', 'info');
     }, function (err) {
       kept(id, null);
-      core.toast(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), { variant: 'error' });
-      busy(id, false);
+      answer(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), 'error');
     });
   }
 
