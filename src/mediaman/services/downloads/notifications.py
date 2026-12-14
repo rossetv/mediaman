@@ -292,6 +292,21 @@ def _build_mailgun_client(
     return client
 
 
+def _give_up(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> bool:
+    """Mark *row* done without sending it; on a database error, free its claim instead.
+
+    The error stays with the row, so the rest of the batch still goes out this tick.
+    """
+    try:
+        with conn:
+            conn.execute("UPDATE download_notifications SET notified=1 WHERE id=?", (row.id,))
+    except sqlite3.Error:
+        logger.exception("Download notification id=%s could not be given up", row.id)
+        _release_claim(conn, row)
+        return False
+    return True
+
+
 def _partition_runnable(
     conn: sqlite3.Connection,
     pending: list[ClaimedNotificationRow],
@@ -312,8 +327,7 @@ def _partition_runnable(
             logger.warning(
                 "Download notification id=%s has no email address — marking as notified", row.id
             )
-            with conn:
-                conn.execute("UPDATE download_notifications SET notified=1 WHERE id=?", (row.id,))
+            _give_up(conn, row)
         elif _is_backed_off(row.id, now_dt):
             deferred.append(row)
         else:
@@ -631,9 +645,8 @@ def _process_one_notification(
             mask_email(email),
             title,
         )
-        with conn:
-            conn.execute("UPDATE download_notifications SET notified=1 WHERE id=?", (row_id,))
-        _clear_backoff(int(row_id))
+        if _give_up(conn, row):
+            _clear_backoff(int(row_id))
 
 
 def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> None:

@@ -172,3 +172,38 @@ def test_being_told_to_end_frees_the_emails_a_tick_claimed_and_none_is_sent_twic
     _tick(conn)
     assert len(mailgun.sent) == 2
     assert _notified(conn) == [1, 1]
+
+
+def _refuse_giving_up(conn: sqlite3.Connection, row_id: int) -> None:
+    """A database that will not mark *row_id* sent, as a full disk or a lock would."""
+    conn.execute(
+        "CREATE TRIGGER no_give_up BEFORE UPDATE OF notified ON download_notifications "
+        f"WHEN NEW.id = {row_id} AND NEW.notified = 1 BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    conn.commit()
+
+
+def test_a_row_that_cannot_be_given_up_leaves_the_rest_of_the_batch_to_send(conn, mailgun):
+    def send(to, subject, html):
+        if "Film 1" in subject:
+            raise ValueError("bad address")
+        mailgun.sent.append(subject)
+
+    mailgun.send.side_effect = send
+    _refuse_giving_up(conn, 1)
+
+    _tick(conn)
+
+    assert len(mailgun.sent) == 1
+    assert _notified(conn) == [0, 1]
+
+
+def test_an_address_less_row_that_cannot_be_given_up_leaves_the_rest_to_send(conn, mailgun):
+    conn.execute("UPDATE download_notifications SET email = 'someone' WHERE id = 1")
+    conn.commit()
+    _refuse_giving_up(conn, 1)
+
+    _tick(conn)
+
+    assert len(mailgun.sent) == 1
+    assert _notified(conn) == [0, 1]
