@@ -21,7 +21,13 @@ class MailSender(Protocol):
 
 
 class MailTransportError(Exception):
-    """A send or check through a mail server that is not an HTTP API failed; a later try may work."""
+    """A send or check through a mail server failed; a later try may work. *server* is the
+    host and port it was sent to, when that is not an HTTP API.
+    """
+
+    def __init__(self, message: str = "", *, server: str | None = None) -> None:
+        super().__init__(message)
+        self.server = server
 
 
 def _said(reply: bytes | str) -> str:
@@ -30,6 +36,7 @@ def _said(reply: bytes | str) -> str:
 
 def describe_refusal(exc: BaseException) -> str:
     """What the provider answered, as one line for a log, with every address in it masked."""
+    server = exc.server if isinstance(exc, MailTransportError) else None
     if isinstance(exc, MailTransportError) and exc.__cause__ is not None:
         exc = exc.__cause__
     if isinstance(exc, SafeHTTPError):
@@ -41,7 +48,9 @@ def describe_refusal(exc: BaseException) -> str:
     elif isinstance(exc, MailTransportError):
         answer = str(exc)
     else:
-        answer = type(exc).__name__
+        answer = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    if server:
+        answer = f"{server} {answer}"
     return log_snippet(mask_addresses(answer), 200)
 
 

@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from mediaman.services.mail import smtp
-from mediaman.services.mail.sending import MailTransportError
+from mediaman.services.mail.sending import MailTransportError, describe_refusal
 from mediaman.services.mail.smtp import SmtpClient
 
 HOST_NAME = "mail.example.test"
@@ -402,6 +402,9 @@ class TestFailures:
         with pytest.raises(MailTransportError) as caught:
             _client(server).send(to="user@example.com", subject="W", html="<p>x</p>")
         assert isinstance(caught.value.__cause__, OSError)
+        said = describe_refusal(caught.value)
+        assert said.startswith(f"127.0.0.1:{server.port} ConnectionRefusedError: ")
+        assert "mediaman" not in said
 
     def test_an_address_the_ssrf_guard_refuses_is_never_connected_to(self, monkeypatch):
         monkeypatch.setattr(

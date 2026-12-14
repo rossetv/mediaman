@@ -109,6 +109,7 @@ class SmtpClient:
         _validate_recipient(envelope)
         self._host = host.strip("[]")
         self._port = port
+        self._server = f"{host}:{port}"
         self._security = security
         self._username = username
         self._password = password
@@ -120,7 +121,7 @@ class SmtpClient:
         literal = f"[{self._host}]" if ":" in self._host else self._host
         safe, _, pinned = resolve_safe_outbound_url(f"https://{literal}:{self._port}")
         if not safe:
-            raise MailTransportError("refused by SSRF guard")
+            raise MailTransportError("refused by SSRF guard", server=self._server)
         return pinned or (self._host,)
 
     def _connect(self, context: ssl.SSLContext) -> smtplib.SMTP:
@@ -160,7 +161,7 @@ class SmtpClient:
                     smtp.close()
         # A UnicodeError is a ValueError, which callers take for a bad recipient.
         except (smtplib.SMTPException, OSError, UnicodeError) as exc:
-            raise MailTransportError(type(exc).__name__) from exc
+            raise MailTransportError(type(exc).__name__, server=self._server) from exc
 
     def message(
         self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None
@@ -190,4 +191,4 @@ class SmtpClient:
         with self._session() as smtp:
             code, _ = smtp.noop()
             if code != 250:
-                raise MailTransportError(f"NOOP answered {code}")
+                raise MailTransportError(f"NOOP answered {code}", server=self._server)
