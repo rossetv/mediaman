@@ -378,7 +378,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
         "min_age_days": 30,
         "inactivity_days": 60,
         "grace_days": 7,
-        "eviction_mode": "trial",
+        "eviction_mode": "off",
         "keep_free_gb": 40,
         "daily_limit_gb": 100,
         "daily_limit_on": False,

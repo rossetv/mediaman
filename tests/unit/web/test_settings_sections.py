@@ -332,15 +332,22 @@ def _tag(html: str, element: str, **attrs: str) -> str:
 
 
 def test_cleanup_offers_the_stored_choices_and_the_defaults_for_the_rest() -> None:
-    html = _cleanup(eviction_mode="trial", keep_free_gb=30)
-    selected = re.search(r'<option value="(\w+)" selected>', html)
-    assert selected and selected.group(1) == "trial"
+    html = _cleanup(eviction_mode="off", keep_free_gb=30)
+    assert 'value="off"' in _tag(html, "input", id="eviction_mode")
+    assert 'aria-checked="false"' in _tag(html, "span", **{"data-target": "eviction_mode"})
     assert 'value="30"' in _tag(html, "input", id="keep_free_gb")
     assert 'value="250"' in _tag(html, "input", id="daily_limit_gb")
     assert "disabled" not in _tag(html, "input", id="daily_limit_gb")
     assert 'value="true"' in _tag(html, "input", id="daily_limit_on")
     # a mode nothing knows is the default one
-    assert '<option value="on" selected>' in _cleanup(eviction_mode="soon")
+    assert 'value="on"' in _tag(_cleanup(eviction_mode="soon"), "input", id="eviction_mode")
+
+
+def test_a_mode_saved_as_a_trial_run_is_shown_as_off() -> None:
+    html = _cleanup(eviction_mode="trial")
+    assert 'value="off"' in _tag(html, "input", id="eviction_mode")
+    assert 'aria-checked="false"' in _tag(html, "span", **{"data-target": "eviction_mode"})
+    assert "trial run" not in html.lower()
 
 
 def test_cleanup_shuts_the_daily_limit_field_while_its_switch_is_off() -> None:
@@ -369,3 +376,12 @@ def test_the_check_is_on_by_default_once_an_arr_is_set_up() -> None:
         "span",
         **{"data-target": "evict_only_recoverable"},
     )
+
+
+def test_the_downloads_folder_is_set_under_libraries_and_paths_and_not_under_cleanup() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
+    libraries = env.get_template("settings/_sec_libraries.html").render(
+        settings={"import_fix_folder": "/downloads/done"}
+    )
+    assert 'value="/downloads/done"' in _tag(libraries, "input", id="import_fix_folder")
+    assert "import_fix_folder" not in _cleanup()

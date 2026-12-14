@@ -58,14 +58,14 @@ def test_the_foot_states_the_rule_and_the_last_eviction_is_named():
     assert out["last"] == "Last evicted today at 04:40: Windward, to keep 20 GB free"
 
 
-def test_a_trial_run_counts_nothing_reclaimable_and_says_what_would_be():
+def test_eviction_off_counts_nothing_reclaimable_and_says_what_would_be():
     out = _run("idle")
     assert out["label"].endswith("45 GB free and 0 GB reclaimable")
-    assert out["line"] == "Only what is free now: in a trial run, nothing is really evicted."
-    assert out["room"].endswith("with eviction on")
+    assert out["line"] == "Only what is free now: with automatic eviction off, nothing is evicted."
     assert out["movies"] == "604 GB488 GB would be reclaimable"
-    assert out["notice"][0].startswith("Trial run is on.")
-    assert out["rule"] == "Trial run: nothing is really evicted"
+    assert out["notice"][0].startswith("Automatic eviction is off.")
+    assert out["rule"] == "Automatic eviction is off"
+    assert "trial" not in " ".join([out["line"], *out["notice"], out["rule"]]).lower()
 
 
 def test_a_library_with_no_folder_is_named_as_never_evicted():

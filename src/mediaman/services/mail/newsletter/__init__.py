@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING
 from mediaman.core.audit import security_event
 from mediaman.core.format import format_day_month as _format_day_month
 from mediaman.core.time import now_utc
-from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.mail.provider import (
     REQUIRED_SETTINGS,
     build_mailer,
@@ -136,7 +135,7 @@ def send_newsletter(
 
     Nothing is sent when there is nothing to say: no new title, no pick, no title coming and
     no eviction in the window. The evictions listed are those that really happened, whatever
-    the mode is now; in trial run mode the mail carries its banner beside them.
+    the mode is now.
 
     With *mark_notified* this is the weekly mail: its window runs from when the last one went,
     and once this week's has gone a later one before the next slot goes only to those it
@@ -165,7 +164,6 @@ def send_newsletter(
         logger.debug("newsletter.skipped", extra={"reason": "sent_this_week"})
         return SendResult()
     since = week.since
-    mode = read_eviction_config(conn).mode
 
     from mediaman.services.infra import get_bool_setting
 
@@ -190,7 +188,6 @@ def send_newsletter(
     if rec_items:
         _annotate_rec_download_states(rec_items, conn, secret_key)
 
-    trial = mode == "trial"
     successfully_sent = _send_to_subscribers(
         recipient_emails=subscriber_emails,
         new_items=new_items,
@@ -199,18 +196,13 @@ def send_newsletter(
         evicted_items=evicted_items,
         this_week_items=this_week_items,
         own_picks=own_picks,
-        storage=load_storage_line(
-            conn,
-            count_evictions(conn, since),
-            count_evictions(conn, since, trial=True) if trial else 0,
-        ),
-        subject=_build_subject(new_items, more_new, trial),
+        storage=load_storage_line(conn, count_evictions(conn, since)),
+        subject=_build_subject(new_items, more_new),
         preheader=_preheader(
             new_items, more_new, bool(coming_items), evicted_items, has_recommendations
         ),
         base_url=base_url,
         secret_key=secret_key,
-        trial=trial,
         template=_template(),
         mailer=build_mailer(mail_settings.provider, mail_settings.values),
         report_date=_format_day_month(now, long_month=True),

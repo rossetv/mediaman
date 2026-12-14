@@ -29,7 +29,7 @@ def run_upgrade(conn: sqlite3.Connection) -> None:
     deletion that had removed all its files but was not booked is booked as the deletion it
     was: only evictions are finished now, so nothing later would.
 
-    The mode is set only where none is stored: off without Radarr or Sonarr, else a trial run
+    The mode is set only where none is stored: off without Radarr or Sonarr, off
     where the old dry run was on, off where cleanup was off (no folder deletion may remove from),
     else on.
     """
@@ -79,11 +79,12 @@ def _is_fresh(conn: sqlite3.Connection) -> bool:
 
 
 def _set_mode_if_unset(conn: sqlite3.Connection) -> None:
-    if not arr_is_configured(conn):
-        mode = "off"
-    elif _old_dry_run(conn):
-        mode = "trial"
-    elif not read_delete_allowed_roots_setting(conn, quiet=True):
+    # A dry run switched off by the upgrade must not become a live one, so it reads as off.
+    if (
+        not arr_is_configured(conn)
+        or _old_dry_run(conn)
+        or not read_delete_allowed_roots_setting(conn, quiet=True)
+    ):
         mode = "off"
     else:
         mode = "on"

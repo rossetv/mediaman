@@ -304,7 +304,7 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 /* The figure of the whole and of a kind take turns: the one that goes rolls up out of the clip
    as the one that comes rolls up into it (script), so the two are never in the same pixels. */
 .space-fig.is-rolling { overflow: hidden; }
-/* Words that never change (eviction off, a trial run) keep no room for more. */
+/* Words that never change (eviction off) keep no room for more. */
 .space-fig.is-fixed { min-height: 0; }
 /* Only the figure on show sizes the clip, so a long line of the whole keeps no room under a kind's. */
 .space-fig > .space-fig__one:not(.is-on) { opacity: 0; height: 0; }

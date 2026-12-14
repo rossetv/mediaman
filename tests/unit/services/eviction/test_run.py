@@ -1048,45 +1048,15 @@ def test_a_download_reclaimable_space_cannot_cover_waits_and_keep_free_is_still_
     ]
 
 
-def test_a_trial_run_removes_nothing_and_records_each_title_once(conn, disk):
+def test_a_mode_saved_as_a_trial_run_removes_nothing_and_records_nothing(conn, disk):
     _mode(conn, "trial")
     oldest = _movie(conn, disk, "oldest", days_untouched=300)
-    newer = _movie(conn, disk, "newer", days_untouched=100)
 
     _pass(conn)
-    _pass(conn)
 
-    assert os.path.exists(oldest) and os.path.exists(newer)
-    assert _audits(conn, "evicted_trial") == [("oldest", "evicted_trial", f"keep_free:{disk.root}")]
-    assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
-
-
-def test_a_trial_run_records_a_title_again_only_once_its_last_record_is_over_a_week_old(
-    conn, disk, monkeypatch
-):
-    from mediaman.core import audit
-
-    _mode(conn, "trial")
-    _movie(conn, disk, "oldest", days_untouched=300)
-
-    def pass_on(day: int) -> None:
-        at = NOW + timedelta(days=day)
-        monkeypatch.setattr(audit, "now_iso", at.isoformat)
-        run.run_eviction(
-            conn,
-            "secret",
-            now=at,
-            read_sessions=lambda: [],
-            read_libraries=lambda: {"1": "movie"},
-            sleep=lambda s: None,
-        )
-
-    for day in (0, 1, 3, 6):
-        pass_on(day)
-    assert len(_audits(conn, "evicted_trial")) == 1
-
-    pass_on(8)
-    assert len(_audits(conn, "evicted_trial")) == 2
+    assert os.path.exists(oldest)
+    assert _audits(conn, "evicted_trial") == []
+    assert _audits(conn, "evicted") == []
 
 
 def test_off_does_nothing_and_clears_the_notices(conn, disk):
@@ -1401,18 +1371,6 @@ def test_a_download_that_waits_records_how_much_it_needs(conn, disk, monkeypatch
 
     [(_, _, need, _, _, title)] = _facts(conn, "eviction_waiting")
     assert (need, title) == (120 * GB - 25 * GB, "Too Big")
-
-
-def test_a_trial_run_records_what_the_room_would_have_been_for(conn, disk, monkeypatch):
-    _mode(conn, "trial")
-    _incoming(monkeypatch, str(disk.root), Landing("Brightwater", 5 * GB))
-    _movie(conn, disk, "oldest", days_untouched=300)
-
-    _pass(conn)
-
-    assert _facts(conn, "evicted_trial") == [
-        ("oldest", str(disk.root), 10 * GB, None, None, "Brightwater")
-    ]
 
 
 def test_checking_a_stopped_disk_again_lets_the_next_pass_evict_there(conn, disk):

@@ -84,7 +84,6 @@ class TestUnsubscribeUrlFormat:
             preheader="",
             base_url="https://example.com",
             secret_key=secret_key,
-            trial=False,
             template=template,
             mailer=mailgun,
             report_date="2026-01-01",

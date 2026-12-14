@@ -120,7 +120,7 @@ def test_a_deletion_that_took_all_its_files_is_booked_as_deleted_and_one_part_do
     ("settings", "roots", "expected"),
     [
         ({}, True, "off"),
-        ({**_ARR, "dry_run": "true"}, True, "trial"),
+        ({**_ARR, "dry_run": "true"}, True, "off"),
         (_ARR, False, "off"),
         (_ARR, True, "on"),
         ({"sonarr_url": "http://sonarr", "sonarr_api_key": "key"}, True, "on"),

@@ -86,7 +86,7 @@ function evictedRow(id, title, gb, at, over) {
 
 function evicted() {
   return {
-    mode: 'on', trial: false, days: 7, keep_free_gb: 20, titles: 2, size_bytes: 35 * GB, size: '35 GB',
+    mode: 'on', days: 7, keep_free_gb: 20, titles: 2, size_bytes: 35 * GB, size: '35 GB',
     groups: [
       { day: '2026-12-12', at: '2026-12-12T04:40:00+00:00', for_title: null, keep_free_disk: '/media/movies', size_bytes: 20 * GB, count: 1,
         items: [evictedRow(14, 'Windward', 20, '2026-12-12T04:40:00+00:00')] },
@@ -362,10 +362,10 @@ const scenarios = {
 
   async idle() {
     const p = await page((s) => {
-      s.stats.mode = 'trial';
+      s.stats.mode = 'off';
       Object.assign(s.stats.storage, { would_be: true, available_bytes: 45 * GB });
-      s.stats.notices = [{ kind: 'trial', tabs: ['storage', 'reclaimable'] }];
-      s.stats.foot = { state: 'trial', disk: null };
+      s.stats.notices = [{ kind: 'off', tabs: ['storage', 'reclaimable'] }];
+      s.stats.foot = { state: 'off', disk: null };
     });
     await p.open();
     return {

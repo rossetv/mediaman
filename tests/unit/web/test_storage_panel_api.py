@@ -260,8 +260,8 @@ class TestAvailable:
         assert kinds["anime"]["disks"] == [world.tv]
         assert kinds["tv"]["titles"] == 0
 
-    @pytest.mark.parametrize("mode", ["trial", "off"])
-    def test_with_eviction_not_running_nothing_is_held_back_and_all_that_is_free_is_available(
+    @pytest.mark.parametrize("mode", ["off", "trial"])
+    def test_with_eviction_off_nothing_is_held_back_and_all_that_is_free_is_available(
         self, get, conn, world, mode
     ):
         _film(conn, world, "old", 10)
@@ -272,7 +272,7 @@ class TestAvailable:
         assert body["storage"]["available_bytes"] == 45 * GB
         assert body["storage"]["would_be"] is True
         assert body["storage"]["above_keep_free_bytes"] == 45 * GB
-        assert [n["kind"] for n in body["notices"] if n["kind"] in ("trial", "off")] == [mode]
+        assert [n["kind"] for n in body["notices"] if n["kind"] in ("trial", "off")] == ["off"]
 
     def test_a_disk_that_cannot_be_trusted_loses_nothing_and_counts_none_of_its_reclaimable(
         self, get, conn, world
@@ -481,8 +481,8 @@ class TestNotices:
             "disk": world.movies,
             "name": world.name(world.movies),
         }
-        _mode(conn, "trial")
-        assert get("/api/dashboard/stats")["foot"] == {"state": "trial", "disk": None}
+        _mode(conn, "off")
+        assert get("/api/dashboard/stats")["foot"] == {"state": "off", "disk": None}
 
     def test_the_latest_eviction_and_what_it_was_for_are_told(self, get, conn, world):
         audit_id = log_audit(conn, "w", "evicted", f"keep_free:{world.movies}", space_bytes=20 * GB)
@@ -930,9 +930,7 @@ class TestEvicted:
         assert item["minutes_in"] == 41
         assert item["last_watched_at"] == "2026-11-01T10:00:00+00:00"
 
-    def test_in_a_trial_run_it_lists_what_would_have_been_evicted_each_title_once(
-        self, conn, world
-    ):
+    def test_records_made_during_an_old_trial_run_are_not_listed_as_evictions(self, conn, world):
         _film(conn, world, "still-here", 10)
         for days in (1, 2):
             insert_audit_log(
@@ -947,13 +945,8 @@ class TestEvicted:
 
         body = self._list(conn)
 
-        assert body["trial"] is True
-        (item,) = [i for g in body["groups"] for i in g["items"]]
-        assert (item["title"], item["redownload"], item["poster_url"]) == (
-            "still-here",
-            None,
-            "/api/poster/still-here?w=100",
-        )
+        assert "trial" not in body
+        assert [i for g in body["groups"] for i in g["items"]] == []
 
     def test_the_api_lists_it_for_an_admin(self, get, conn, world):
         _evict(

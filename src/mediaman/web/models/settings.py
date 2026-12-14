@@ -199,7 +199,7 @@ class SettingsUpdate(BaseModel):
     inactivity_days: int | None = None
     grace_days: int | None = None
     dry_run: bool | None = None
-    eviction_mode: Literal["on", "trial", "off"] | None = None
+    eviction_mode: Literal["on", "off"] | None = None
     keep_free_gb: Annotated[int | None, Field(ge=1, le=1000)] = None
     daily_limit_gb: Annotated[int | None, Field(ge=10, le=10000)] = None
     daily_limit_on: bool | None = None

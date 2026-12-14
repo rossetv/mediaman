@@ -26,7 +26,6 @@ from mediaman.web.repository.dashboard import (
     fetch_pruned_places,
     fetch_redownload_audit_rows,
     fetch_title_facts,
-    fetch_trial_evictions,
 )
 from mediaman.web.repository.library_query import title_ref
 from mediaman.web.routes.dashboard._data import (
@@ -266,17 +265,15 @@ def evicted_list(
 ) -> dict[str, Any]:
     """The Evicted tab: the last 7 days, in groups by day and by what the room was for.
 
-    A title downloaded again since leaves the list. In a trial run it lists what would have
-    been evicted. A title an admin deleted is not in it.
+    A title downloaded again since leaves the list. A title an admin deleted is not in it.
     """
     from mediaman.web.routes.dashboard._poster_fanout import _fill_tmdb_posters
 
     now = now or now_utc()
     since = (now - timedelta(days=EVICTED_DAYS)).isoformat()
-    trial = cfg.mode == "trial"
-    rows = fetch_trial_evictions(conn, since) if trial else fetch_evicted(conn, since)
-    back = {} if trial else _redownloaded_index(conn)
-    places = {} if trial else fetch_pruned_places(conn, [r.media_item_id for r in rows], username)
+    rows = fetch_evicted(conn, since)
+    back = _redownloaded_index(conn)
+    places = fetch_pruned_places(conn, [r.media_item_id for r in rows], username)
 
     items: list[tuple[EvictedRow, dict[str, Any]]] = []
     needing_poster: list[tuple[int, str]] = []
@@ -285,7 +282,7 @@ def evicted_list(
         stored = DeletedMedia(
             r.audit_id, r.media_type, r.tmdb_id, r.tvdb_id, r.season_number, r.title
         )
-        if not trial and was_redownloaded_after(
+        if was_redownloaded_after(
             r.created_at, [r.title.lower(), *redownload_tokens(stored)], back
         ):
             continue
@@ -302,7 +299,7 @@ def evicted_list(
             "poster_url": _poster(r.plex_rating_key),
             "last_watched_at": place.last_watched_at if place else None,
             "minutes_in": place.minutes_in if place else None,
-            "redownload": None if trial else _redownload_payload(stored, r.title),
+            "redownload": _redownload_payload(stored, r.title),
         }
         if not item["poster_url"]:
             needing_poster.append((len(items), r.title))
@@ -344,7 +341,6 @@ def evicted_list(
     total = sum(r.space_bytes for r, _ in items)
     return {
         "mode": cfg.mode,
-        "trial": trial,
         "days": EVICTED_DAYS,
         "keep_free_gb": cfg.keep_free_gb,
         "titles": len(items),

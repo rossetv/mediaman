@@ -117,7 +117,6 @@ def _render_for_subscriber(
     report_date: str,
     base_url: str,
     secret_key: str,
-    trial: bool,
     template: _JinjaTemplate,
 ) -> tuple[str, str]:
     """Mint per-subscriber tokens on shallow copies of the items (so URLs do not bleed
@@ -155,7 +154,6 @@ def _render_for_subscriber(
         evicted_items=subscriber_evicted,
         this_week_items=subscriber_this_week,
         dashboard_url=base_url,
-        trial=trial,
         base_url=base_url,
         unsubscribe_url=unsub_url,
     )
@@ -175,7 +173,6 @@ def _send_to_subscribers(
     preheader: str,
     base_url: str,
     secret_key: str,
-    trial: bool,
     template: _JinjaTemplate,
     mailer: MailSender,
     report_date: str,
@@ -214,7 +211,6 @@ def _send_to_subscribers(
             report_date=report_date,
             base_url=base_url,
             secret_key=secret_key,
-            trial=trial,
             template=template,
         )
         try:

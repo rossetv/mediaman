@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from mediaman.services.infra.settings_reader import get_bool_setting, get_int_setting
 
-MODES = ("on", "trial", "off")
+MODES = ("on", "off")
 DEFAULT_MODE = "on"
 KEEP_FREE_GB_RANGE = (1, 1000)
 DAILY_LIMIT_GB_RANGE = (10, 10000)
@@ -51,6 +51,8 @@ def read_eviction_config(conn: sqlite3.Connection) -> EvictionConfig:
     arr = arr_is_configured(conn)
     row = conn.execute("SELECT value FROM settings WHERE key = 'eviction_mode'").fetchone()
     mode = str(row["value"]).strip().strip('"').lower() if row and row["value"] else ""
+    if mode == "trial":
+        mode = "off"  # a trial run saved by an earlier version: nothing is evicted, as before
     if mode not in MODES:
         mode = DEFAULT_MODE if arr else "off"
     return EvictionConfig(

@@ -234,7 +234,7 @@ class TestStorageLine:
         assert [p[0] for p in line["parts"]] == ["Stays", "Reclaimable", "Free"]
         assert line["note"] == []
 
-    def test_a_trial_or_off_line_says_it_would_be_reclaimable(self):
+    def test_an_off_line_says_it_would_be_reclaimable(self):
         line = build_storage_line(_storage(would_be=True), evicted=0)
 
         assert line["rword"] == "would be reclaimable"
@@ -251,16 +251,6 @@ class TestStorageLine:
         # Keeping a disk's free space is no room for a new title.
         assert " ".join(line["note"]) == "1 title was evicted this week to make room."
 
-    def test_a_trial_run_says_how_many_titles_it_would_have_evicted(self):
-        line = build_storage_line(_storage(would_be=True), evicted=0, would_have=6)
-
-        assert line["note"] == ["In this trial run, 6 titles", "would have been evicted."]
-
-    def test_a_real_run_never_carries_the_trial_note(self):
-        line = build_storage_line(_storage(would_be=False), evicted=0, would_have=6)
-
-        assert line["note"] == []
-
     def test_sizes_read_as_the_app_s_storage_figures_do(self):
         assert _size(1189 * _GB) == "1.2\u00a0TB"
         assert _size(45 * _GB) == "45\u00a0GB"
@@ -268,12 +258,12 @@ class TestStorageLine:
 
 def test_evictions_count_titles_once_and_leave_out_disk_rows_old_ones_and_the_other_kind(conn):
     for item, days, action in (
-        ("a", 1, "evicted_trial"),
-        ("a", 2, "evicted_trial"),
-        ("b", 3, "evicted_trial"),
-        ("_disk:/media/tv", 1, "evicted_trial"),
-        ("c", 9, "evicted_trial"),
-        ("d", 1, "evicted"),
+        ("a", 1, "evicted"),
+        ("a", 2, "evicted"),
+        ("b", 3, "evicted"),
+        ("_disk:/media/tv", 1, "evicted"),
+        ("c", 9, "evicted"),
+        ("d", 1, "evicted_trial"),
     ):
         insert_audit_log(
             conn,
@@ -283,8 +273,7 @@ def test_evictions_count_titles_once_and_leave_out_disk_rows_old_ones_and_the_ot
         )
 
     week_ago = _NOW - timedelta(days=7)
-    assert count_evictions(conn, week_ago, trial=True) == 2
-    assert count_evictions(conn, week_ago) == 1
+    assert count_evictions(conn, week_ago) == 2
 
 
 class TestComingUp:

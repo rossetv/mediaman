@@ -464,7 +464,7 @@
 
   function idle() { return !!stats.storage.would_be; }
 
-  /* What is reclaimable and counts towards Available: none on a held disk, none in a trial run or with eviction off. */
+  /* What is reclaimable and counts towards Available: none with eviction off. */
   function counted() { return idle() ? 0 : stats.storage.reclaimable_bytes; }
 
   function heldDisks() { return stats.storage.disks.filter(function (d) { return d.held_by; }); }
@@ -1095,7 +1095,6 @@
 
   var RULES = {
     idle: 'Evicts only when a disk needs room',
-    trial: 'Trial run: nothing is really evicted',
     off: 'Automatic eviction is off',
     waiting: 'A download is waiting for space'
   };
@@ -1284,10 +1283,6 @@
       case 'cannot_tell':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
-      case 'trial':
-        return { look: 'info', icon: 'i-circle-info', head: 'Trial run is on.',
-          rest: where === 'reclaimable' ? ' Nothing here is evicted. This is the order it would happen in.'
-            : ' Nothing is really evicted. The Evicted tab lists what would have been, so you can see the rule at work first.' };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
@@ -1640,7 +1635,6 @@
   function figLine() {
     var s = stats.storage;
     if (stats.mode === 'off') return 'Only what is free now: with automatic eviction off, nothing is evicted.';
-    if (idle()) return 'Only what is free now: in a trial run, nothing is really evicted.';
     if (!s.configured) return 'All of it is free space: give each library a folder in Settings and mediaman can tell what is reclaimable.';
     var short = s.short_of_keep_free_bytes || 0;
     var room = s.reclaimable_bytes;
@@ -2826,7 +2820,7 @@
       return;
     }
     countNew();
-    var shape = JSON.stringify([stats.mode, evicted.trial, !!(evicted.groups.length || Object.keys(again).length)]);
+    var shape = JSON.stringify([stats.mode, !!(evicted.groups.length || Object.keys(again).length)]);
     if (shape !== evictedShape) {
       evictedShape = shape;
       redraw(pane, drawEvicted, function () { return pane.querySelector('.space-list-head__title, .space-empty'); });
@@ -2847,7 +2841,6 @@
   }
 
   function evictedHead() {
-    if (evicted.trial) return 'Trial run: nothing was evicted. These would have been.';
     var rows = allRows();
     if (!rows.length) return 'Nothing in the last ' + evicted.days + ' days';
     var bytes = rows.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0);
@@ -2882,7 +2875,7 @@
     var pane = panes.evicted;
     var head = el('div', 'space-list-head');
     var words = el('div');
-    var t = el('h2', 'space-list-head__title', evicted.trial ? 'Would have been evicted' : 'Evicted');
+    var t = el('h2', 'space-list-head__title', 'Evicted');
     t.tabIndex = -1;
     var small = el('small', '', evictedHead());
     small.__said = small.textContent;
@@ -2901,7 +2894,6 @@
   function groupWords(g) {
     var why = g.for_title ? 'for ' + g.for_title
       : g.keep_free_disk ? 'to keep ' + (g.keep_free_bytes ? size(g.keep_free_bytes) + ' free' : 'space free') + ' on ' + g.keep_free_disk : '';
-    if (evicted.trial) why = why.replace(/^for /, 'would have made way for ').replace('to keep', 'would have kept');
     return why;
   }
 
@@ -2930,11 +2922,6 @@
     when.append(el('span', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
     add(words, el('span', 'space-item__title', nbTitle(name)), when, lastLine(it) ? el('small', '', lastLine(it)) : null);
     add(li, mini, words);
-    if (evicted.trial) {
-      li.classList.remove('space-item--evicted');
-      li.append(el('span', 'space-quiet', 'Still here'));
-      return li;
-    }
     art(mini);
     if (!it.redownload) return li;
     var b = el('button', 'btn btn--sm btn--secondary space-redo space-go');
