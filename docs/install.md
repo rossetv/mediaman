@@ -56,12 +56,12 @@ Open `http://<host>:8282` in a browser, and set it up there: the first person in
 
 The first time, the page asks for a setup code. It is in the output of `docker logs mediaman`:
 
-- It works for 30 minutes after mediaman starts; `docker compose restart mediaman` prints a new one, as it does after too many wrong tries.
-- It works only from your home network, not through a proxy mediaman is not told to trust, and only until the first admin exists.
+- It works for 30 minutes after mediaman starts. After too many wrong tries a new one is printed a minute later; `docker compose restart mediaman` prints one at once.
+- The code is what protects setup, so open the page from your home network by its IP address, as in `http://192.168.1.20:8282`. Setup refuses a name unless it is in `MEDIAMAN_ALLOWED_HOSTS`, and a proxy mediaman is not told to trust. It works only until the first admin exists.
 
 The password needs 12 characters or more, with three of lowercase, uppercase, digits and symbols, or 20 or more as a phrase of several words. One that is common, holds the username, repeats a few characters or is mostly a run such as 12345 is refused.
 
-mediaman makes its secret key in `/data/secret.key` on first start. It encrypts the tokens and passwords you enter in Settings, and without it they cannot be read, so keep `/data` backed up with it.
+mediaman makes its secret key in `/data/secret.key` on first start. It encrypts the tokens and passwords you enter in Settings, and without it they cannot be read. Back it up on its own, apart from the database: whoever holds one backup with both can read them.
 
 Behind https, delete the `MEDIAMAN_FORCE_SECURE_COOKIES` line and run `docker compose up -d`: the session cookie is then `Secure` and named `__Host-session_token`. With the line, it is `session_token`, as a browser takes a `__Host-` cookie only when it is `Secure`.
 
