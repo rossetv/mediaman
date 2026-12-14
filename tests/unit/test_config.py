@@ -35,8 +35,11 @@ class TestLoadConfig:
         cfg = load_config()
         assert cfg.data_dir == "/data"
 
-    def test_raises_without_secret_key(self, monkeypatch):
+    def test_raises_without_secret_key(self, monkeypatch, tmp_path):
         monkeypatch.delenv("MEDIAMAN_SECRET_KEY", raising=False)
+        # An existing database with no key file is an install that lost its key.
+        (tmp_path / "mediaman.db").touch()
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
         with pytest.raises(ConfigError, match="MEDIAMAN_SECRET_KEY_FILE must be set"):
             load_config()
 

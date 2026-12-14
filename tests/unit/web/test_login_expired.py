@@ -24,6 +24,8 @@ _SAFETY = "You were signed out for safety."
 @pytest.fixture
 def client(app_factory, conn):
     _limiter.reset()
+    # /login sends visitors to /setup until an admin exists.
+    create_user(conn, "admin", "test-password-long-enough", enforce_policy=False)
     templates = Jinja2Templates(directory=str(_WEB / "templates"))
     app = app_factory(auth_router, library_router, conn=conn, state_extras={"templates": templates})
     return TestClient(app)
