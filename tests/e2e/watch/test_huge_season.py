@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -99,6 +100,29 @@ def _open_show(
     return page
 
 
+# The list as it stands, for a draw that never came: its place, its first and last rows and how
+# far they stand from the screen, whether it waits or has gone, and how many frames the page
+# drew in half a second.
+_LIST_STATE = """async () => {
+  const ttl = document.querySelector('.ttl');
+  const ol = ttl.querySelector('.watch-episodes');
+  const view = ttl.getBoundingClientRect();
+  const at = (li) => li.getAttribute('aria-posinset');
+  let frames = 0;
+  const from = performance.now();
+  await new Promise((done) => {
+    const tick = () => { frames += 1; if (performance.now() - from > 500) done(); else requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  return { lists: ttl.querySelectorAll('.watch-episodes').length, gone: !!ol.closest('.is-gone'),
+    inert: ol.inert, scrollTop: ttl.scrollTop, scrollHeight: ttl.scrollHeight, pad: ol.style.paddingTop,
+    rows: ol.children.length, first: at(ol.firstElementChild), last: at(ol.lastElementChild),
+    firstAbove: view.top - ol.firstElementChild.getBoundingClientRect().top,
+    lastBelow: ol.lastElementChild.getBoundingClientRect().bottom - view.bottom,
+    focus: document.activeElement.className, frames, visibility: document.visibilityState };
+}"""
+
+
 def _draw_rows(page: Any, at_least: int) -> None:
     """Scroll down the list until its rows are drawn as far as row *at_least*."""
     while (drawn := page.evaluate(_DRAWN)) < at_least:
@@ -106,7 +130,10 @@ def _draw_rows(page: Any, at_least: int) -> None:
             "() => document.querySelector('.ttl .watch-episodes').lastElementChild"
             ".scrollIntoView({ block: 'end' })"
         )
-        page.wait_for_function(f"() => ({_DRAWN})() > {drawn}", timeout=10000)
+        try:
+            page.wait_for_function(f"() => ({_DRAWN})() > {drawn}", timeout=10000)
+        except PlaywrightTimeoutError as e:
+            raise AssertionError(f"no rows drawn past {drawn}: {page.evaluate(_LIST_STATE)}") from e
 
 
 # Counts the episode rows put on the page from now on, and starts the stall afresh.
