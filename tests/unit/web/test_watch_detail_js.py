@@ -2609,7 +2609,14 @@ def test_a_huge_season_draws_its_rows_as_the_focus_or_the_screen_nears_them() ->
 
 
 def test_a_season_of_up_to_a_hundred_episodes_is_drawn_whole_and_counted_as_ever() -> None:
-    assert _run("hugeSeason")["usual"] == {
+    usual = _run("hugeSeason")["usual"]
+    assert {"opened": usual["opened"], "first": usual["first"]} == {
         "opened": {"rows": 100, "watching": []},
         "first": [None, None],
     }
+
+
+def test_a_title_opened_draws_only_the_rows_its_window_can_show_before_its_first_frame() -> None:
+    out = _run("hugeSeason")
+    # A 900 px window shows no more than 19 rows of at least 48 px.
+    assert [out["huge"]["atFirst"], out["usual"]["atFirst"]] == [19, 19]

@@ -1251,9 +1251,11 @@ const scenarios = {
     const painted = [];
     p.ctx.MMWatch.marks = { paint: (mark, w) => painted.push([mark, w]) };
     p.draw();
+    p.tick();
     const drawn = painted.slice();
     p.detail.openDrawn();
     await settle();
+    p.tick();
     return { drawn, opened: painted };
   },
 
@@ -5038,6 +5040,8 @@ scenarios.hugeSeason = async () => {
     p.run();
     p.ctx.MMWatch.marks = { paint: () => {} };
     await openCard(p, 'show-300');
+    const atFirst = p.ttl().querySelectorAll('.watch-eprow').length;
+    p.tick();
     const rows = () => p.ttl().querySelectorAll('.watch-eprow');
     const watching = () => seen.filter((o) => o.on.length).map((o) => o.on.map((t) => t.getAttribute('aria-posinset')));
     const look = () => ({ rows: rows().length, watching: watching() });
@@ -5046,7 +5050,7 @@ scenarios.hugeSeason = async () => {
       a.focus();
       fire(p.doc, a, 'focusin');
     };
-    const out = { opened: look(), first: [rows()[0].getAttribute('aria-posinset'), rows()[0].getAttribute('aria-setsize')] };
+    const out = { atFirst, opened: look(), first: [rows()[0].getAttribute('aria-posinset'), rows()[0].getAttribute('aria-setsize')] };
     if (n <= 100) return out;
     focusRow(90);
     out.focusFar = look();
