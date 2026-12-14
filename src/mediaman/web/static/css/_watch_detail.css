@@ -279,7 +279,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__title { font-size: clamp(30px, 4.2vw, 46px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; overflow-wrap: anywhere; max-width: 22ch; }
 .ttl__title--long { font-size: clamp(26px, 3.2vw, 36px); line-height: 1.1; max-width: 30ch; }
 .ttl__title:focus { outline: none; }
-.ttl__title-skel { width: min(320px, 70%); height: .8em; }
+.ttl__title-skel { width: min(320px, 70%); height: .8em; margin-block: calc((1lh - .8em) / 2); }
 .ttl__tagline {
   max-width: 60ch;
   min-height: 1lh;
