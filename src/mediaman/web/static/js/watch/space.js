@@ -487,6 +487,12 @@
     return on.length > 0 && on.every(function (d) { return !d.readable; });
   }
 
+  /* What is reclaimable is not known when the libraries have folders but no disk could be read. */
+  function blind() {
+    var s = stats.storage;
+    return s.configured && !s.disks.some(function (d) { return d.readable; });
+  }
+
   function held(kind) {
     var by = null;
     (kind.disks || []).forEach(function (key) { var d = diskOf(key); if (d && d.held_by) by = by || d.held_by; });
@@ -1639,6 +1645,7 @@
     var above = s.above_keep_free_bytes;
     var keeps = s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes));
     // A part that is nothing is said in words, never as "0 GB".
+    if (blind()) return 'Free space is known, but what is reclaimable is not: no disk could be read.';
     var head = short
       ? room
         ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') +
@@ -2037,8 +2044,8 @@
         }
         var why = MM.api.messageOf(err, 'Try again.');
         var part = ids.filter(function (id) { return gone.indexOf(String(id)) >= 0; }).length;
-        core.toast(part && part < ids.length
-          ? 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why
+        core.toast(part === ids.length ? item.title + ' was deleted, but the server then reported a problem. ' + why
+          : part ? 'Only part of ' + item.title + ' was deleted: ' + part + ' of ' + plural(ids.length, 'season') + '. ' + why
           : 'Couldn’t delete ' + item.title + '. ' + why, { variant: 'error' });
         refreshQuietly();
       });
@@ -2360,7 +2367,8 @@
     var heldBytes = Math.max(0, s.evictable_bytes - s.reclaimable_bytes - s.disks.reduce(function (n, d) {
       return n + (d.readable ? 0 : d.evictable_bytes || 0);
     }, 0));
-    var nothing = !k && !idle() && !s.reclaimable_bytes && !(h.length && heldBytes);
+    var unknown = !k && !idle() && blind();
+    var nothing = !k && !idle() && !unknown && !s.reclaimable_bytes && !(h.length && heldBytes);
     var none = k === 'other' || (!!kind && !kind.reclaimable_bytes && !stopped);
     var room = k ? kind.reclaimable_bytes || 0 : s.reclaimable_bytes;
     var st = Z.stat;
@@ -2369,9 +2377,9 @@
     setStat(st.stays, out ? null : k ? kind.size_bytes - room : s.stays_bytes, swap);
     put(st.stays.cap, out ? 'not in the total' : k === 'other' ? 'never evicted' : stopped ? 'for now' : 'won’t be evicted', swap);
     st.room.box.classList.toggle('is-none', none || nothing);
-    st.room.box.classList.toggle('is-dim', !none && !nothing && (stopped || idle() || (!k && h.length > 0)));
-    setStat(st.room, none || stopped || nothing ? null : room, swap);
-    (swap ? roll : say)(st.room.cap, none ? 'none of it' : nothing ? 'nothing to reclaim' : idle() ? 'with eviction on'
+    st.room.box.classList.toggle('is-dim', !none && !nothing && (unknown || stopped || idle() || (!k && h.length > 0)));
+    setStat(st.room, none || stopped || nothing || unknown ? null : room, swap);
+    (swap ? roll : say)(st.room.cap, none ? 'none of it' : unknown ? 'not checked' : nothing ? 'nothing to reclaim' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
       : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
       : 'evicted if needed');

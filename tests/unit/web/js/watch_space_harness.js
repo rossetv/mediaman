@@ -653,6 +653,8 @@ scenarios.deleteShowPlaying = () => deleting({ kind: 'tv', replies: [PLAYING],
 const SHOW = [heavyItem(11, 'Dockside', { kind: 'tv', ref: 'show-40', media_ids: ['11', '12', '13'], seasons: 3 })];
 scenarios.deletePlayingUnknown = () => deleting({ replies: [{ ...PLAYING, data: { playing: true, plex_unreadable: true },
   message: 'mediaman couldn’t check whether Sundial is playing on Plex. Delete it anyway?' }] });
+scenarios.deleteShowAllGone = () => deleting({ kind: 'tv', items: SHOW,
+  replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11', '12', '13'] }, message: 'Sonarr refused the delete.' }] });
 scenarios.deleteShowPartly = () => deleting({ kind: 'tv', items: SHOW,
   replies: [{ status: 409, error: 'delete_refused', data: { deleted: ['11'] }, message: 'Sonarr refused the delete.' }] });
 
@@ -694,6 +696,53 @@ scenarios.nothingToReclaim = async () => {
   const room = p.one('.space-stat[data-part="room"]');
   return { room: room.textContent.replace(/ /g, ' '), none: room.classList.contains('is-none') };
 };
+
+/* One disk that cannot be read: what lies only on it is not in the total. */
+scenarios.unreadDisk = async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    const d = st.disks[0];
+    Object.assign(d, { readable: false, state: 'unreadable', total_bytes: 0, free_bytes: 0, reclaimable_bytes: 0 });
+    // The other disk is held by the limit: the held figure leaves out what lies on the unreadable one.
+    Object.assign(st.disks[1], { held_by: 'limit', reclaimable_bytes: 0 });
+    st.reclaimable_bytes = 0;
+    st.evictable_bytes = 1189 * GB;
+    st.kinds.movie.reclaimable_bytes = 0;
+  });
+  await p.open();
+  const overall = p.one('.space-stat[data-part="room"]').textContent.replace(/ /g, ' ');
+  const cat = p.one('.space-cat[data-k="movie"]');
+  const tvCat = p.one('.space-cat[data-k="tv"]');
+  const flags = { unread: cat.classList.contains('is-unread'), empty: cat.classList.contains('is-empty'), tvUnread: tvCat.classList.contains('is-unread') };
+  const words = p.text('.space-cat[data-k="movie"]');
+  await p.click(cat);
+  await settled(p);
+  const stays = p.one('.space-stat[data-part="stays"]');
+  return { overall, flags, words, stays: stays.textContent.replace(/ /g, ' '), dim: stays.classList.contains('is-dim') };
+};
+
+/* No disk can be read, or none is listed though the libraries are set: what is reclaimable is not known. */
+const unknownRoom = (shape) => async () => {
+  const p = await page((s) => {
+    const st = s.stats.storage;
+    shape(st);
+  });
+  await p.open();
+  const room = p.one('.space-stat[data-part="room"]');
+  return { text: p.text('.space-body').replace(/ /g, ' '), room: room ? room.textContent.replace(/ /g, ' ') : null };
+};
+scenarios.noDiskReadable = unknownRoom((st) => {
+  st.disks.forEach((d) => Object.assign(d, { readable: false, state: 'unreadable', reclaimable_bytes: 0, evictable_bytes: 0 }));
+  st.reclaimable_bytes = 0;
+  st.evictable_bytes = 0;
+  Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
+});
+scenarios.noDiskListed = unknownRoom((st) => {
+  st.disks = [];
+  st.reclaimable_bytes = 0;
+  st.evictable_bytes = 0;
+  Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
+});
 
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
