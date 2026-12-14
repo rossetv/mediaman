@@ -807,11 +807,9 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   /* An item whose own visibility eased would not take the focus yet; a drawn part, such as the
      handle's bar, would stay a frame after the sheet has gone. */
   .profile-menu *,
-  .profile-menu *::before,
-  .profile-menu *::after,
   .profile-btn > .ico,
   .nav-back > .ico { transition: none; }
-  /* The chip and its list only fade; the arc stands still. */
+  /* The chip only fades and the arc stands still; the list below closes at once, with no fade. */
   .dl-chip-slot { transition: opacity var(--dur) var(--ease-out), visibility 0s linear var(--dur); }
   .dl-chip-slot.is-on { transition: opacity var(--dur) var(--ease-out); }
   .dl-chip,
