@@ -122,7 +122,7 @@ const SCENARIOS = {
       await t.step(5000);
     }
     const reports = t.paths('poll').map((c) => c.body.report).filter(Boolean).map((r) => r.state);
-    return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors, reports };
+    return { at, calls: made[0].calls, streams: made.length, resumed, asks: asks(t), errors: t.errors, reports, config: made[0].config };
   },
   // A film picked up after a restart, on a page opened again, whose stream never plays: asked for
   // again rather than given up on.
