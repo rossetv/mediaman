@@ -6,13 +6,14 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from contextlib import AbstractContextManager
 from typing import Literal
 
 import requests as _requests
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from mediaman.core.audit import log_audit
 from mediaman.core.time import now_utc
@@ -145,6 +146,14 @@ class _DownloadRequest(SeasonPicks):
     media_type: Literal["movie", "tv"]
     tmdb_id: int = Field(ge=1, le=TMDB_ID_MAX)
     title: str = Field(max_length=256)
+
+    @field_validator("title")
+    @classmethod
+    def _one_line(cls, title: str) -> str:
+        # A line break would end the subject line of the mail sent when it arrives.
+        if any(unicodedata.category(c) == "Cc" for c in title):
+            raise ValueError("A title can’t hold a line break or other control character.")
+        return title
 
 
 def _resolve_admin_email(conn: sqlite3.Connection, admin: str) -> str | None:

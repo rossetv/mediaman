@@ -244,6 +244,84 @@ class TestSonarrSeriesMatching:
         assert row["notified"] == 1
         assert sent, "Mailgun send should have been invoked"
 
+    def test_the_log_of_a_sent_notice_masks_the_address(self, tmp_path, monkeypatch, caplog):
+        from unittest.mock import MagicMock
+
+        from mediaman.services.downloads.notifications import check_download_notifications
+
+        conn, sent = self._setup(tmp_path, monkeypatch)
+        insert_download_notification(
+            conn,
+            email="user@example.com",
+            title="Severance",
+            media_type="tv",
+            tvdb_id=370524,
+            service="sonarr",
+        )
+        sonarr_client = MagicMock()
+        sonarr_client.get_series.return_value = [
+            {"tvdbId": 370524, "title": "Severance", "seasons": [self._season(1, 9, 9)]}
+        ]
+        monkeypatch.setattr(
+            "mediaman.services.arr.build.build_sonarr_from_db", lambda *a, **kw: sonarr_client
+        )
+        monkeypatch.setattr(
+            "mediaman.services.arr.build.build_radarr_from_db", lambda *a, **kw: None
+        )
+
+        with caplog.at_level("INFO", logger="mediaman.services.downloads.notifications"):
+            check_download_notifications(conn, secret_key="x" * 64)
+
+        assert sent
+        assert "user@example.com" not in caplog.text
+        assert "u***@example.com" in caplog.text
+
+    def test_a_row_whose_send_raises_value_error_is_skipped_and_the_rest_still_go(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        conn, sent = self._setup(tmp_path, monkeypatch)
+        for who in ("first", "middle", "last"):
+            insert_download_notification(
+                conn,
+                email=f"{who}@example.com",
+                title="Example Show",
+                media_type="tv",
+                tvdb_id=1000,
+                service="sonarr",
+            )
+        from unittest.mock import MagicMock
+
+        from mediaman.services.downloads.notifications import check_download_notifications
+        from mediaman.services.mail import mailgun as mailgun_module
+
+        mailgun = mailgun_module.MailgunClient()
+
+        def send(to, subject, html):
+            if to == "middle@example.com":
+                raise ValueError("bad address")
+            sent.append({"to": to, "subject": subject})
+
+        mailgun.send.side_effect = send
+        sonarr = MagicMock()
+        sonarr.get_series.return_value = [
+            {"tvdbId": 1000, "title": "Example Show", "seasons": [self._season(1, 9, 9)]}
+        ]
+        monkeypatch.setattr("mediaman.services.arr.build.build_sonarr_from_db", lambda *a: sonarr)
+        monkeypatch.setattr("mediaman.services.arr.build.build_radarr_from_db", lambda *a: None)
+
+        with caplog.at_level("INFO", logger="mediaman.services.downloads.notifications"):
+            check_download_notifications(conn, secret_key="x" * 64)
+
+        assert [c["to"] for c in sent] == ["first@example.com", "last@example.com"]
+        # An address Mailgun can never take is given up, not tried again each tick.
+        left = conn.execute(
+            "SELECT email FROM download_notifications WHERE notified != 1"
+        ).fetchall()
+        assert [r["email"] for r in left] == []
+        assert "middle@example.com" not in caplog.text
+        assert "m***@example.com" in caplog.text
+        assert not any(r.exc_info for r in caplog.records)
+
     def test_an_email_that_went_out_is_not_sent_again_when_writing_so_failed(
         self, tmp_path, monkeypatch
     ):

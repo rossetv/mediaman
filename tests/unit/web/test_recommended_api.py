@@ -6,6 +6,7 @@ Covers share-token minting and related guards.
 from __future__ import annotations
 
 import json
+import sqlite3
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -573,3 +574,65 @@ def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str, said: str
             picks=None,
         )
     assert json.loads(resp.body)["error"] == said
+
+
+def _arr(kind: str, *, holds: bool) -> MagicMock:
+    arr = MagicMock()
+    arr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True} if holds else None
+    arr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+    arr.get_series_by_tvdb.return_value = {"tvdbId": 999} if holds else None
+    return arr
+
+
+def _post_rec(conn, kind: str, arr: MagicMock):
+    create_user(conn, "admin", "password1234", enforce_policy=False)
+    sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type=kind)
+    builder = "build_radarr_from_db" if kind == "movie" else "build_sonarr_from_db"
+    with patch(f"mediaman.web.routes.recommended.api.{builder}", return_value=arr):
+        return _make_rec_app(conn).post(f"/api/recommended/{sid}/download")
+
+
+class TestAnAlreadyAddedRecommendationIsMarked:
+    """A title the service already holds is marked as sent, so its card stops offering it."""
+
+    @pytest.mark.parametrize("kind", ["movie", "tv"])
+    def test_a_title_the_service_holds_is_marked_downloaded(self, conn, kind):
+        resp = _post_rec(conn, kind, _arr(kind, holds=True))
+
+        assert resp.status_code == 409
+        assert conn.execute("SELECT downloaded_at FROM suggestions").fetchone()[0] is not None
+
+    @pytest.mark.parametrize("kind", ["movie", "tv"])
+    def test_an_add_that_races_to_a_409_is_marked_downloaded(self, conn, kind):
+        arr = _arr(kind, holds=False)
+        arr.add_movie.side_effect = arr.add_series.side_effect = SafeHTTPError(409, "exists", "a/b")
+
+        resp = _post_rec(conn, kind, arr)
+
+        assert resp.status_code == 409
+        assert conn.execute("SELECT downloaded_at FROM suggestions").fetchone()[0] is not None
+
+
+class TestAWriteThatFailsAfterTheAdd:
+    """The service took the add; a database that fails afterwards does not turn it into a crash."""
+
+    @pytest.mark.parametrize("kind", ["movie", "tv"])
+    def test_a_failed_record_after_the_add_still_answers_that_it_was_asked_for(self, conn, kind):
+        with patch(
+            "mediaman.web.routes.recommended.api.log_audit",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            resp = _post_rec(conn, kind, _arr(kind, holds=False))
+
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "message": "Asked for Severance"}
+
+    def test_a_failed_note_of_who_asked_still_answers_that_it_was_asked_for(self, conn):
+        with patch(
+            "mediaman.services.downloads.requested.record",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            resp = _post_rec(conn, "movie", _arr("movie", holds=False))
+
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True

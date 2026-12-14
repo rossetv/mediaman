@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, cast
 
 import requests
 
+from mediaman.core.format import mask_email
 from mediaman.core.time import now_utc, parse_iso_utc
 from mediaman.services.arr._types import RadarrMovie
 from mediaman.services.arr.base import ArrError
@@ -603,13 +604,18 @@ def _process_one_notification(
         # Successful send — drop any backoff/poll-throttle state we may
         # have built up for this row during a previous outage or wait.
         _clear_backoff(int(row_id))
-        logger.info("Download notification sent to %s for '%s'", email, title)
+        logger.info("Download notification sent to %s for '%s'", mask_email(email), title)
 
     except (SafeHTTPError, requests.RequestException, ArrError, sqlite3.Error):
         # rationale: outer boundary — scheduler must survive a single bad row;
         # covers Mailgun transport failures (SafeHTTPError, RequestException),
-        # Radarr/Sonarr errors (ArrError), and DB write failures (sqlite3.Error).
-        logger.exception("Failed to process download notification id=%s for '%s'", row_id, title)
+        # Radarr/Sonarr errors (ArrError) and DB write failures (sqlite3.Error).
+        logger.exception(
+            "Failed to process download notification id=%s to %s for '%s'",
+            row_id,
+            mask_email(email),
+            title,
+        )
         # Mailgun (or another downstream) failed — apply genuine *arr backoff
         # so a Mailgun-down period doesn't burn N tries per minute.
         _record_arr_failure(int(row_id), now_dt)
@@ -617,6 +623,17 @@ def _process_one_notification(
         # otherwise a transient Mailgun outage strands the row at
         # ``notified=2`` forever.
         _release_claim(conn, row)
+    except ValueError:
+        # Data no try can send, such as a malformed address (requests' own ValueErrors go above).
+        logger.warning(
+            "Download notification id=%s to %s for '%s' cannot be sent — giving it up",
+            row_id,
+            mask_email(email),
+            title,
+        )
+        with conn:
+            conn.execute("UPDATE download_notifications SET notified=1 WHERE id=?", (row_id,))
+        _clear_backoff(int(row_id))
 
 
 def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> None:

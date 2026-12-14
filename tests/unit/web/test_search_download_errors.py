@@ -225,3 +225,16 @@ def test_a_tracked_show_sonarr_cannot_be_read_for_is_a_502_that_can_be_retried_a
 
     assert statuses == [502, 502]
     sonarr.remonitor_season.assert_not_called()
+
+
+@pytest.mark.parametrize("title", ["Two\nLines", "Carriage\rReturn", "Tab\tbed", "Nul\x00"])
+def test_a_title_with_a_control_character_is_refused_before_anything_is_added(authed_client, title):
+    radarr = MagicMock()
+    radarr.get_movie_by_tmdb.return_value = None
+    with patch(f"{_MODULE}.build_radarr_from_db", return_value=radarr):
+        resp = authed_client.post(
+            "/api/search/download", json={**_valid_body(tmdb_id=11), "title": title}
+        )
+    assert resp.status_code == 422
+    assert [e["loc"] for e in resp.json()["detail"]] == [["body", "title"]]
+    radarr.add_movie.assert_not_called()

@@ -12,9 +12,11 @@ from mediaman import rotate_key
 from mediaman.crypto import decrypt_value, encrypt_value, is_canary_valid
 from mediaman.db import init_db
 
-OLD_KEY = "0123456789abcdef" * 4
-NEW_KEY = "fedcba9876543210" * 4
-OTHER_KEY = "a1b2c3d4e5f60789" * 4
+# Random-looking keys: a patterned one is warned of, and the warning would land in stderr.
+OLD_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
+NEW_KEY = "d84b2e7f1c9a5d30e6b8f2c4a7d1e9b5f0c3a8e6d2b7f4c1a9e5d0b3f8c6a274"
+OTHER_KEY = "3c7e1a9f5b2d8c40f6a3e9b1d7c5f2a8e0b4d6c9a1f3e7b5d2c8a6f0e4b9d153"
+PATTERNED_KEY = "0123456789abcdef" * 4
 
 
 def _store(conn: sqlite3.Connection, key: str, plaintext: str, secret: str) -> None:
@@ -86,6 +88,16 @@ class TestRotateKeyCli:
         _no_secret_in(out.out + out.err)
         assert _reads_under(old_db, "plex_token", NEW_KEY) == "plex-secret-value"
         assert _reads_under(old_db, "plex_token", OLD_KEY) is None
+
+    def test_a_patterned_old_key_is_not_told_to_rotate(self, old_db, monkeypatch, caplog):
+        """The old key is on its way out; telling the operator to rotate it is wrong advice."""
+        _env(monkeypatch, old_db, previous=PATTERNED_KEY)
+
+        # The database is under OLD_KEY, so the run stops after the config is read.
+        with caplog.at_level("WARNING", logger="mediaman.config"), pytest.raises(SystemExit):
+            rotate_key.rotate_key_cli()
+
+        assert not any("pattern" in r.getMessage() for r in caplog.records)
 
     def test_reads_both_keys_from_files(self, old_db, monkeypatch, tmp_path, capsys):
         """Keys kept as Docker secrets reach the command through the same config."""

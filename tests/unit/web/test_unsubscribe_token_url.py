@@ -262,3 +262,18 @@ class TestUnsubscribeAuditAtomicity:
             "subscriber must remain active when the audit write fails — "
             "deactivation must be rolled back atomically"
         )
+
+
+@pytest.mark.parametrize("subscribed", [True, False])
+def test_an_unsubscribe_logs_the_address_masked(client, app, secret_key, caplog, subscribed):
+    _setup_limiter()
+    if subscribed:
+        _insert_subscriber(app.state.db, "clara@example.com")
+    token = generate_unsubscribe_token(email="clara@example.com", secret_key=secret_key)
+
+    with caplog.at_level("INFO", logger="mediaman.web.routes.subscribers"):
+        client.post("/unsubscribe", data={"token": token})
+
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "clara@example.com" not in logged
+    assert "c***@example.com" in logged

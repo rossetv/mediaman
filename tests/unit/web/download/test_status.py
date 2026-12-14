@@ -532,5 +532,5 @@ class TestStatusTellsWhatTheArrHolds:
 
         data = self._status(app_factory, authed_client, conn, "sonarr", sonarr)
 
-        assert (data["size_done"], data["size_total"]) == ("9.0 GB", "18.0 GB")
+        assert (data["size_done"], data["size_total"]) == ("9 GB", "18 GB")
         assert len(data["episodes"]) == 4

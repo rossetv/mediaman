@@ -103,6 +103,35 @@ class TestLoadConfig:
         assert cfg.secret_key
 
 
+class TestPatternedSecretKey:
+    """A key that passes the bar but follows a pattern is warned of, never refused."""
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "0123456789" * 7,
+            "0123456789abcdef" * 4,
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
+            "3141592653589793238462643383279502884197169399375105820974944592",
+        ],
+    )
+    def test_a_patterned_key_starts_with_a_warning(self, monkeypatch, caplog, key):
+        monkeypatch.setenv("MEDIAMAN_SECRET_KEY", key)
+        with caplog.at_level("WARNING", logger="mediaman.config"):
+            cfg = load_config()
+        assert cfg.secret_key == key
+        assert any("pattern" in r.getMessage() for r in caplog.records)
+
+    def test_a_random_key_starts_without_a_warning(self, monkeypatch, caplog):
+        monkeypatch.setenv(
+            "MEDIAMAN_SECRET_KEY",
+            "9f1c4e7a2b8d3f60c5e1a947d2b6f8031e7c5a9d4b2f6e8a0c3d7b1f5e9a2c48",
+        )
+        with caplog.at_level("WARNING", logger="mediaman.config"):
+            load_config()
+        assert not caplog.records
+
+
 class TestSecretKeyFile:
     """``MEDIAMAN_SECRET_KEY_FILE`` reads the key from a file, as Docker secrets mount it."""
 

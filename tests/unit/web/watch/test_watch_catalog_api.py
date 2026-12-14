@@ -1246,7 +1246,7 @@ class TestTmdbTitle:
 
         body = viewer.get("/api/watch/title/tmdb-movie-12").json()
 
-        assert (body["evicted"]["step"], body["evicted"]["size"]) == ("evicted", "14.0 GB")
+        assert (body["evicted"]["step"], body["evicted"]["size"]) == ("evicted", "14 GB")
         assert body["download_again"] is True
         assert body["download"]["request"] == {
             "url": "/api/media/redownload",

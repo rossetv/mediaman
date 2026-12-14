@@ -114,8 +114,8 @@ def test_a_root_folder_low_on_space_is_told_by_size_or_share(conn, arrs):
         {"path": "/films/b", "freeSpace": 400 * GB, "totalSpace": 1000 * GB},
     ]
     assert run(conn, NOON) == [
-        "Your TV folder has 6.0 GB left; new episodes will stop importing soon.",
-        "Your film folder /films/a has 40.0 GB left; new films will stop importing soon.",
+        "Your TV folder has 6 GB left; new episodes will stop importing soon.",
+        "Your film folder /films/a has 40 GB left; new films will stop importing soon.",
         "mediaman holds its own searches in Radarr until there is more room.",
         "mediaman holds its own searches in Sonarr until there is more room.",
     ]
@@ -399,7 +399,7 @@ def test_a_folder_is_low_by_what_is_available_not_by_what_is_free(conn, arrs, mo
 
     said = run(conn, NOON)
 
-    assert "Your TV folder has 3.0 GB left; new episodes will stop importing soon." in said
+    assert "Your TV folder has 3 GB left; new episodes will stop importing soon." in said
     assert not any("film folder" in line for line in said)
     assert self_care.searches_paused(conn) == {"sonarr"}
 
@@ -412,7 +412,7 @@ def test_a_folder_on_no_library_disk_is_judged_by_the_free_space_the_service_rep
     monkeypatch.setattr(self_care, "available_on", lambda *a, **k: None)
 
     assert run(conn, NOON) == [
-        "Your TV folder has 2.0 GB left; new episodes will stop importing soon.",
+        "Your TV folder has 2 GB left; new episodes will stop importing soon.",
         "mediaman holds its own searches in Sonarr until there is more room.",
     ]
 
@@ -620,4 +620,4 @@ def test_a_windows_drive_is_matched_with_either_slash_and_any_case_of_its_letter
     sonarr, _ = arrs
     sonarr.roots = [{"path": "d:\\tv"}]
     sonarr.disks = [{"path": "D:\\", "freeSpace": 5 * GB, "totalSpace": 100 * GB}]
-    assert "Your TV folder has 5.0 GB left" in run(conn, NOON)[0]
+    assert "Your TV folder has 5 GB left" in run(conn, NOON)[0]

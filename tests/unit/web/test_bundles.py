@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.app_factory import _STATIC_DIR, create_app
 from mediaman.db import set_connection
-from mediaman.web.bundles import BUNDLES
+from mediaman.web.bundles import BUNDLES, build_bundles
 from tests.helpers.assets import loaded_files
 
 _KEPT = "public, max-age=31536000, immutable"
@@ -64,9 +66,14 @@ def page(conn, secret_key, authed_client):
     return _get
 
 
+@pytest.fixture(scope="module")
+def joined() -> dict[str, bytes]:
+    return build_bundles(_STATIC_DIR)
+
+
 @pytest.mark.parametrize("name", BUNDLES)
-def test_a_bundle_holds_its_files_whole_and_in_order(client, version, name):
-    body = client.get(f"/static/bundle/{name}?v={version}").content
+def test_a_bundle_holds_its_files_whole_and_in_order(joined, name):
+    body = joined[f"bundle/{name}"]
     at = 0
     for file in BUNDLES[name]:
         at = body.index((_STATIC_DIR / file).read_bytes(), at)
@@ -96,6 +103,53 @@ def test_a_script_bundle_parses_as_one_script(client, version, name, tmp_path):
     joined.write_bytes(client.get(f"/static/bundle/{name}?v={version}").content)
     result = subprocess.run(["node", "--check", str(joined)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+_SAME_AST = Path(__file__).parent / "js" / "same_ast.js"
+
+
+def test_a_script_bundle_is_served_smaller_as_the_same_program(client, version, joined, tmp_path):
+    pairs = []
+    for name in (n for n in BUNDLES if n.endswith(".js")):
+        served = client.get(f"/static/bundle/{name}?v={version}").content
+        assert len(served) < 0.8 * len(joined[f"bundle/{name}"]), name
+        (tmp_path / name).write_bytes(served)
+        (tmp_path / f"joined-{name}").write_bytes(joined[f"bundle/{name}"])
+        pairs += [str(tmp_path / name), str(tmp_path / f"joined-{name}")]
+    result = subprocess.run(
+        ["node", "--expose-internals", str(_SAME_AST), *pairs], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert set(json.loads(result.stdout).values()) == {True}, result.stdout
+
+
+def _css_tokens(sheet: str) -> str:
+    """*sheet* with its comments and the whitespace between its tokens gone, strings kept whole."""
+    out, i = [], 0
+    while i < len(sheet):
+        c = sheet[i]
+        if sheet.startswith("/*", i):
+            i = sheet.index("*/", i + 2) + 2
+        elif c in "\"'":
+            end = i + 1
+            while sheet[end] != c:
+                end += 2 if sheet[end] == "\\" else 1
+            out.append(sheet[i : end + 1])
+            i = end + 1
+        else:
+            if not c.isspace():
+                out.append(c)
+            i += 1
+    return "".join(out).replace(";}", "}")
+
+
+@pytest.mark.parametrize("name", [n for n in BUNDLES if n.endswith(".css")])
+def test_a_style_bundle_is_served_smaller_with_only_comments_and_spaces_taken_out(
+    client, version, joined, name
+):
+    served = client.get(f"/static/bundle/{name}?v={version}").content
+    assert len(served) < 0.8 * len(joined[f"bundle/{name}"])
+    assert _css_tokens(served.decode()) == _css_tokens(joined[f"bundle/{name}"].decode())
 
 
 @pytest.mark.parametrize("path", ["/login", "/keep/x", "/download/x", "/unsubscribe", "/nope"])

@@ -11,7 +11,8 @@
  *       the subscribers while the panel is open; a list that cannot be read again
  *       stays as it was, and says so (#newsletter-recipient-note)
  *     - Send (#btn-confirm-newsletter, a dialog naming how many people get it,
- *       then POST /api/newsletter/send)
+ *       then POST /api/newsletter/send, which sends in the background; the send is
+ *       followed through GET /api/newsletter/send/status and its outcome toasted)
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
@@ -467,6 +468,67 @@
         });
       });
 
+      // The server sends in the background: its answer says a send is under way, and the
+      // status read says how it went once it is over.
+      var POLL_MS = 1500;
+      var MAX_FAILURES = 4;
+      var STATUS_URL = '/api/newsletter/send/status';
+
+      // The server puts the send in History as it starts, so the time it began finds it there.
+      function lostSince(at) {
+        var when = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return 'A send started at ' + when + '. Check History before sending again.';
+      }
+
+      // Resolves with the send's outcome; once the send is accepted, losing track of it is never
+      // put as "try again", which could mail everyone twice.
+      function followSend() {
+        var failures = 0;
+        var LOST = lostSince(new Date());
+        return new Promise(function (resolve) {
+          function tick() {
+            MM.api.get(STATUS_URL).then(function (st) {
+              failures = 0;
+              if (st.status === 'running') { setTimeout(tick, POLL_MS); return; }
+              resolve(st.status === 'done' && st.result ? st.result : { ok: false, message: LOST });
+            }, function (err) {
+              failures += 1;
+              if (failures < MAX_FAILURES) { setTimeout(tick, POLL_MS * failures); return; }
+              resolve({ ok: false, message: MM.api.messageOf(err, LOST) });
+            });
+          }
+          setTimeout(tick, POLL_MS);
+        });
+      }
+
+      function failed(said) {
+        btnConfirmNL.textContent = 'Send weekly email';
+        // The note above the buttons already says it: say it once, where it was.
+        if (said === setupNeeds()) { clearStatus(); noteBaseUrl(); return; }
+        answer(said, 'err');
+        window.UIFeedback.error(said);
+        noteBaseUrl();
+      }
+
+      function told(data) {
+        enableConfirm();
+        var sentTo = data.sent_to;
+        if (data.ok === false || typeof sentTo !== 'number') {
+          failed(data.message || 'Couldn’t send. Try again.');
+        } else if (sentTo === 0) {
+          btnConfirmNL.textContent = 'Send weekly email';
+          clearStatus();
+          window.UIFeedback.toast(data.message || 'Nothing to send');
+        } else if (data.failed) {
+          failed('Sent to ' + sentTo + ' of ' + (sentTo + data.failed) + ' (' + data.failed + ' failed)');
+        } else {
+          btnConfirmNL.textContent = 'Sent ✓';
+          clearStatus();
+          window.UIFeedback.success('Sent to ' + sentTo + ' recipient' + (sentTo !== 1 ? 's' : ''));
+          setTimeout(function () { btnConfirmNL.textContent = 'Send weekly email'; }, 2400);
+        }
+      }
+
       function sendNewsletter(recipients) {
         btnConfirmNL.disabled = true;
         btnConfirmNL.textContent = 'Sending…';
@@ -474,26 +536,11 @@
         rows.reveal(newsletterStatus);
         MM.api.post('/api/newsletter/send', { recipients: recipients })
           .then(function (data) {
-            enableConfirm();
-            if (data.sent_to === 0) {
-              btnConfirmNL.textContent = 'Send weekly email';
-              answer(data.message || 'Nothing to send', 'ok');
-            } else if (data.failed) {
-              btnConfirmNL.textContent = 'Send weekly email';
-              answer('Sent to ' + data.sent_to + ' of ' + (data.sent_to + data.failed) + ' (' + data.failed + ' failed)', 'err');
-            } else {
-              btnConfirmNL.textContent = 'Sent ✓';
-              answer('Sent to ' + data.sent_to + ' recipient' + (data.sent_to !== 1 ? 's' : ''), 'ok');
-              setTimeout(function () { btnConfirmNL.textContent = 'Send weekly email'; }, 2400);
-            }
+            return data.status === 'started' ? followSend() : data;
           })
-          .catch(function (err) {
+          .then(told, function (err) {
             enableConfirm();
-            btnConfirmNL.textContent = 'Send weekly email';
-            var said = MM.api.messageOf(err, "Couldn’t send. Try again.");
-            // The note above the buttons already says it: say it once, where it was.
-            if (said === setupNeeds()) clearStatus(); else answer(said, 'err');
-            noteBaseUrl();
+            failed(MM.api.messageOf(err, 'Couldn’t send. Try again.'));
           });
       }
 

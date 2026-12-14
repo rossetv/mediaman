@@ -82,7 +82,7 @@ class TestSecurityHeadersMiddleware:
         csp = TestClient(_build_app()).get("/ping").headers["Content-Security-Policy"]
         directives = {d.split(" ", 1)[0]: d for d in csp.split("; ")}
         assert directives["media-src"] == "media-src 'self' blob:"
-        # The player runs hls.js without a worker, and nothing else is loosened.
+        # The players' hls.js workers are our own files, under script-src 'self'; nothing is loosened.
         assert "worker-src" not in directives
         assert directives["connect-src"] == "connect-src 'self'"
         assert directives["default-src"] == "default-src 'self'"
