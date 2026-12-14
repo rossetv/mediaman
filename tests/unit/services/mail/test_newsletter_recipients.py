@@ -16,7 +16,7 @@ from tests.helpers.factories import insert_media_item, insert_subscriber
 _SECRET_KEY = "0123456789abcdef" * 4
 _MONDAY = datetime(2026, 5, 11, 9, 30, tzinfo=UTC)
 _SETTINGS_LINK = (
-    'href="http://mediaman.local/login?next=%2Faccount%3Fyou%3Dprofile%2Fnotifications"'
+    'href="http://mediaman.local/login?next=%2F%3Fyou%3Dprofile%2Fnotifications"'
 )
 
 

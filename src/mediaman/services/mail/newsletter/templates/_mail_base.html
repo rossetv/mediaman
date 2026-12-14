@@ -78,10 +78,9 @@
     account) a link to the person's notification settings, through sign-in when they are out;
     with *unsubscribe* the mail's unsubscribe link. Each link is 44px tall for a thumb. -#}
 {%- macro foot(why,site="",unsubscribe="") -%}
-{%- set a = 'class="link" style="display:inline-block;padding:12px 6px;line-height:20px;color:#0060c7;text-decoration:underline"' -%}
 <tr><td class="pad t2" align="center" style="padding:16px 32px 0;font-size:13px;line-height:20px;color:#5f5f66;{{ ff }}">{{ why }}
 {%- if site or unsubscribe %}<br>{% endif %}
-{%- if site %}<a href="{{ site }}/login?next=%2Faccount%3Fyou%3Dprofile%2Fnotifications" {{ a|safe }}>Notification settings</a>{% endif %}
+{%- if site %}<a href="{{ site }}/login?next=%2F%3Fyou%3Dprofile%2Fnotifications" class="link" style="display:inline-block;padding:12px 6px;line-height:20px;color:#0060c7;text-decoration:underline">Notification settings</a>{% endif %}
 {%- if site and unsubscribe %} <span aria-hidden="true" style="color:#aeaeb2">&middot;</span> {% endif %}
-{%- if unsubscribe %}<a href="{{ unsubscribe }}" {{ a|safe }}>Unsubscribe</a>{% endif %}</td></tr>
+{%- if unsubscribe %}<a href="{{ unsubscribe }}" class="link" style="display:inline-block;padding:12px 6px;line-height:20px;color:#0060c7;text-decoration:underline">Unsubscribe</a>{% endif %}</td></tr>
 {%- endmacro -%}

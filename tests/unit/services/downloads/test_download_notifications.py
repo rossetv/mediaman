@@ -1992,7 +1992,7 @@ class TestReadyMailFollowsTheUser:
         html = tick().send.call_args.kwargs["html"]
 
         assert "You get this because you asked for Dune." in html
-        settings = "https://mm.example/login?next=%2Faccount%3Fyou%3Dprofile%2Fnotifications"
+        settings = "https://mm.example/login?next=%2F%3Fyou%3Dprofile%2Fnotifications"
         assert f'href="{settings}"' in html
 
     def test_a_mail_to_no_user_has_no_settings_link(self, conn, tick):

@@ -131,7 +131,7 @@ def _notices(conn: sqlite3.Connection, user: sqlite3.Row) -> list[_Notice]:
         " AND julianday(created_at) >= julianday(:since)"
         " AND NOT EXISTS (SELECT 1 FROM admin_users u WHERE u.email = :email COLLATE NOCASE"
         " AND u.id != :id) AS by_address"
-        " FROM download_notifications WHERE title != '' AND email != ''"
+        " FROM download_notifications WHERE title != '' AND (email != '' OR username = :name)"
         " AND (username IS NULL OR username = :name) ORDER BY id",
         {
             "email": user["email"] or None,

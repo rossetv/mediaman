@@ -226,6 +226,12 @@ class TestWhose:
         assert item["poster_url"] == "/api/poster/101?w=360"
         assert (item["mark_kind"], item["mark_key"], item["tmdb_id"]) == ("movie", "101", 11)
 
+    def test_a_request_recorded_with_no_email_is_still_the_signed_in_persons(self, aoife, conn):
+        _film(conn, "101", "Glass House", 11)
+        _ask(conn, "Glass House", 11, email="")
+
+        assert _titles(aoife) == ["Glass House"]
+
     @pytest.mark.parametrize("role", ["viewer", "admin"])
     def test_another_persons_request_is_never_there(self, client_of, conn, role):
         other = client_of("cian", role=role, email="cian@example.com")
