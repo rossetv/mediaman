@@ -93,6 +93,17 @@ _AT_REST = """() => document.getAnimations().every(a => {
   return end === undefined || getComputedStyle(target, pseudoElement).getPropertyValue(prop) === end;
 })"""
 _TWO_FRAMES = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+# Once a click's handlers have run, every animation it started is held at its first moment, so the
+# frames a slow machine takes before the first reading cannot play the motion on unseen.
+HOLD_AT_CLICK = """() => addEventListener('click', () => {
+  const seen = window.__watchSeen = new Map();
+  for (const a of document.getAnimations()) {
+    if (!(a.timeline instanceof DocumentTimeline)) continue;
+    seen.set(a, 0);
+    a.pause();
+    a.currentTime = 0;
+  }
+}, { once: true })"""
 # Hides all of the page but the element *k* names, its ancestors and what it holds.
 _ONLY = """k => {
   for (let n = document.querySelector(k); n && n !== document.body; n = n.parentElement) {

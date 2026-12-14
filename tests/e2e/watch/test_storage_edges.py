@@ -17,7 +17,7 @@ from PIL import Image
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
-from tests.e2e.watch.test_storage_panel import HOLD_AT_CLICK
+from tests.e2e.watch.capture import HOLD_AT_CLICK
 
 pytestmark = pytest.mark.e2e
 

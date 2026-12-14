@@ -17,6 +17,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.capture import HOLD_AT_CLICK
 
 pytestmark = pytest.mark.e2e
 
@@ -202,19 +203,6 @@ def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
         _moved(kept, reduced)
     finally:
         page.context.close()
-
-
-# Once a click's handlers have run, every animation it started is held at its first moment, so the
-# frames a slow machine takes before the first reading cannot play the motion on unseen.
-HOLD_AT_CLICK = """() => addEventListener('click', () => {
-  const seen = window.__watchSeen = new Map();
-  for (const a of document.getAnimations()) {
-    if (!(a.timeline instanceof DocumentTimeline)) continue;
-    seen.set(a, 0);
-    a.pause();
-    a.currentTime = 0;
-  }
-}, { once: true })"""
 
 
 def _along(page: Any, action: Any, measure: str, to_ms: int = 450, every_ms: int = 10) -> list[Any]:
