@@ -26,9 +26,7 @@ def _iso(seconds_ago: float) -> str:
 @pytest.fixture
 def mailgun(monkeypatch):
     client = MagicMock()
-    monkeypatch.setattr(
-        "mediaman.services.mail.mailgun.load_mailgun_client", lambda conn, key: client
-    )
+    monkeypatch.setattr("mediaman.services.mail.provider.load_mailer", lambda conn, key: client)
     return client
 
 
@@ -182,9 +180,7 @@ class TestStillLooking:
         assert mailgun.send.call_count == 2
 
     def test_nothing_is_sent_or_claimed_without_mail_set_up(self, conn, monkeypatch):
-        monkeypatch.setattr(
-            "mediaman.services.mail.mailgun.load_mailgun_client", lambda conn, key: None
-        )
+        monkeypatch.setattr("mediaman.services.mail.provider.load_mailer", lambda conn, key: None)
         row_id = _ask(conn)
 
         _pass(conn, [_film()])
@@ -426,3 +422,93 @@ def test_a_whole_show_request_partly_given_up_and_then_mailed_ready_counts_as_ma
     )
 
     assert to_come is False
+
+
+class TestThroughTheChosenProvider:
+    @pytest.fixture
+    def ses(self, conn, monkeypatch):
+        from tests.helpers.factories import insert_settings
+
+        insert_settings(
+            conn,
+            mail_provider="ses",
+            ses_region="eu-west-1",
+            ses_access_key_id="AKIAIOSFODNN7EXAMPLE",
+            ses_secret_access_key="ses-secret-test",
+            ses_from_address="media@example.com",
+            mailgun_domain="mg.example.com",
+            mailgun_api_key="key-test",
+            mailgun_from_address="media@example.com",
+        )
+        client = MagicMock()
+        monkeypatch.setattr("mediaman.services.mail.ses.SesClient", lambda *a, **kw: client)
+        monkeypatch.setattr(
+            "mediaman.services.mail.mailgun.MailgunClient",
+            lambda *a, **kw: pytest.fail("Mailgun used though Amazon SES is chosen"),
+        )
+        return client
+
+    def test_amazon_ses_sends_it(self, conn, ses):
+        _ask(conn)
+
+        _pass(conn, [_film()])
+
+        assert _subjects(ses) == ["Still looking for Dune"]
+
+    def test_an_amazon_ses_refusal_is_tried_again_and_logged_masked_without_a_traceback(
+        self, conn, ses, caplog
+    ):
+        row_id = _ask(conn, email="bob@example.com")
+        ses.send.side_effect = [
+            SafeHTTPError(
+                400,
+                '{"message":"Email address is not verified. The following identities failed '
+                'the check in region EU-WEST-1: bob@example.com"}',
+                "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
+            ),
+            None,
+        ]
+
+        _pass(conn, [_film()])
+        assert _row(conn, row_id)["looking_sent_at"] is None
+        _pass(conn, [_film()])
+
+        assert ses.send.call_count == 2
+        [record] = [r for r in caplog.records if "trying again later" in r.getMessage()]
+        assert "HTTP 400" in record.getMessage()
+        assert "EU-WEST-1: b***@example.com" in record.getMessage()
+        assert record.exc_info is None
+        assert "bob@example.com" not in caplog.text
+
+    def test_an_smtp_failure_is_tried_again_and_logged_masked(self, conn, monkeypatch, caplog):
+        import smtplib
+
+        from mediaman.services.mail.sending import MailTransportError
+        from tests.helpers.factories import insert_settings
+
+        insert_settings(
+            conn,
+            mail_provider="smtp",
+            smtp_host="smtp.example.com",
+            smtp_from_address="media@example.com",
+        )
+
+        def refuse(**_kwargs):
+            refused = smtplib.SMTPRecipientsRefused(
+                {"a@example.com": (451, b"<a@example.com> later")}
+            )
+            raise MailTransportError(
+                "SMTPRecipientsRefused", server="smtp.example.com:587"
+            ) from refused
+
+        smtp = MagicMock()
+        smtp.send.side_effect = refuse
+        monkeypatch.setattr("mediaman.services.mail.smtp.SmtpClient", lambda *a, **kw: smtp)
+        row_id = _ask(conn)
+
+        _pass(conn, [_film()])
+
+        assert _row(conn, row_id)["looking_sent_at"] is None
+        [record] = [r for r in caplog.records if "trying again later" in r.getMessage()]
+        assert record.getMessage().endswith(": smtp.example.com:587 451 <a***@example.com> later")
+        assert record.exc_info is None
