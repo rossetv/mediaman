@@ -1,0 +1,69 @@
+"""Watch, loaded at a pane's address, gives the pane the width of the view it opens at, so the
+pane is that wide from its first frame and does not grow once the view's fragment is in."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from fastapi.templating import Jinja2Templates
+from fastapi.testclient import TestClient
+
+from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.web.routes.account import router as account_router
+from mediaman.web.routes.history import router as history_router
+from mediaman.web.routes.settings import router as settings_router
+from mediaman.web.routes.watch import pages as watch_pages
+
+_TEMPLATES = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+_TEMPLATES.env.globals["static_v"] = "v1"
+
+
+@pytest.fixture
+def app(app_factory, conn):
+    return app_factory(
+        account_router,
+        history_router,
+        settings_router,
+        watch_pages.router,
+        conn=conn,
+        state_extras={"templates": _TEMPLATES},
+    )
+
+
+def _pane_classes(client: TestClient, path: str) -> set[str]:
+    page = client.get(path, headers={"sec-fetch-mode": "navigate"})
+    assert page.status_code == 200, path
+    found = re.search(r'<div class="([^"]*)" id="you"', page.text)
+    assert found, path
+    return set(found[1].split())
+
+
+@pytest.mark.parametrize(
+    ("path", "width"),
+    [
+        ("/settings", {"is-wider"}),
+        ("/settings/integrations/plex", {"is-wider"}),
+        ("/?you=settings/integrations/openai", {"is-wider"}),
+        ("/history", {"is-wide"}),
+        ("/?you=history&h=q%3Ddune", {"is-wide"}),
+        ("/account", set()),
+        ("/", set()),
+    ],
+)
+def test_an_admin_s_pane_starts_as_wide_as_the_view_it_opens_at(
+    app, authed_client, conn, path, width
+):
+    client = authed_client(app, conn)
+    assert _pane_classes(client, path) - {"you"} == width
+
+
+def test_a_viewer_left_on_watch_at_a_settings_address_gets_no_wide_pane(app, viewer_client, conn):
+    @app.middleware("http")
+    async def _as_viewer(request, call_next):
+        request.state.user_role = "viewer"
+        return await call_next(request)
+
+    client = viewer_client(app, conn)
+    assert _pane_classes(client, "/?you=settings") == {"you"}
+    assert _pane_classes(client, "/history") == {"you", "is-wide"}

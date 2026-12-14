@@ -4,10 +4,13 @@
    watch/space.js fills both once the page has loaded. #}
 {% from "_components.html" import icon %}
 
-{# A size as watch/space.js writes it: "1.17 TB", "445 GB", "20.5 GB". #}
+{# A size as watch/space.js writes it: "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB". #}
 {% macro amount(n) -%}
 {%- set gb = (n or 0) / 1073741824 -%}
-{%- if gb >= 1000 -%}{{ ("%.2f"|format(gb / 1024)).rstrip("0").rstrip(".") }} TB
+{%- set tb = gb / 1024 -%}
+{%- if gb >= 1000 and tb >= 99.95 -%}{{ tb|round|int }} TB
+{%- elif gb >= 1000 and tb >= 9.995 -%}{{ ("%.1f"|format(tb)).rstrip("0").rstrip(".") }} TB
+{%- elif gb >= 1000 -%}{{ ("%.2f"|format(tb)).rstrip("0").rstrip(".") }} TB
 {%- elif gb >= 100 -%}{{ gb|round|int }} GB
 {%- else -%}{{ ("%.1f"|format(gb)).rstrip("0").rstrip(".") }} GB
 {%- endif -%}

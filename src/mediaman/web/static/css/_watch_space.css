@@ -137,11 +137,11 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
   --accent-text: var(--g-accent-text);
   --danger-text: var(--g-danger-text);
   position: absolute;
-  /* Under the top bar, so the meter that opened it stays in sight. */
+  /* Under the top bar, so the meter that opened it stays in sight; its right edge is the bar's. */
   top: calc(var(--nav-h) + 4px);
-  right: max(12px, env(safe-area-inset-right, 0px));
+  right: var(--pad);
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  width: min(520px, calc(100vw - 24px));
+  width: min(520px, calc(100vw - var(--pad) - 12px));
   display: flex;
   flex-direction: column;
   background: var(--g-regular);
@@ -304,7 +304,10 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 /* The figure of the whole and of a kind take turns: the one that goes rolls up out of the clip
    as the one that comes rolls up into it (script), so the two are never in the same pixels. */
 .space-fig.is-rolling { overflow: hidden; }
-.space-fig > .space-fig__one:not(.is-on) { opacity: 0; }
+/* Words that never change (eviction off, a trial run) keep no room for more. */
+.space-fig.is-fixed { min-height: 0; }
+/* Only the figure on show sizes the clip, so a long line of the whole keeps no room under a kind's. */
+.space-fig > .space-fig__one:not(.is-on) { opacity: 0; height: 0; }
 .space-fig__n {
   display: flex;
   flex-wrap: wrap;
@@ -326,9 +329,17 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-c--free .space-dot,
 .space-seg--free::before { box-shadow: inset 0 0 0 1.5px var(--space-free-line); }
 
-.space-bar { position: relative; flex: none; display: flex; align-items: center; gap: 3px; height: 60px; margin: 0 -2px; }
-.space-seg { position: relative; flex: var(--v) 1 0; min-width: 12px; height: 60px; border-radius: var(--r-sm); transition: flex-grow var(--dur-draw) var(--ease-out); }
-.space-seg:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -6px; border-radius: var(--r-sm); }
+/* 60px tall to a pointer (the script hands a press above or below the track to the part under it);
+   the parts are drawn in a 22px track whose own round ends clip them, so both ends are round however
+   thin the part at either end is, and a part grown past the track keeps its height. */
+.space-bar { position: relative; flex: none; display: flex; align-items: center; height: 60px; margin: 0 -2px; }
+.space-bar__track { flex: 1; min-width: 0; display: flex; gap: 3px; height: 22px; border-radius: 11px; overflow: hidden; }
+.space-seg { position: relative; flex: var(--v) 1 0; min-width: 12px; height: 100%; border-radius: 1px; transition: flex-grow var(--dur-draw) var(--ease-out); }
+.space-seg--first { border-start-start-radius: 11px; border-end-start-radius: 11px; }
+.space-seg--last { border-start-end-radius: 11px; border-end-end-radius: 11px; }
+/* The ring lies inside the part, on a dark band, so it reads on every kind's colour. */
+.space-seg:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+.space-seg:focus-visible::before { box-shadow: inset 0 0 0 4px rgb(0 0 0 / .45); }
 /* 22px tall at rest, grown by --k from its middle: resized rather than scaled, so Free's edge and
    the round ends keep their width instead of stretching. */
 .space-seg::before {
@@ -338,7 +349,7 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
   right: calc(var(--part, 0) * 100%);
   border-radius: 1px;
   background: var(--c);
-  transition: top var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out), right var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out);
+  transition: top var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out), right var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out), filter var(--dur-fast) var(--ease-out);
 }
 /* A kind's solid run stays; its hatched run, at the end, is reclaimable. */
 .space-seg > .space-seg__room {
@@ -349,22 +360,24 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
   width: calc(var(--part, 0) * 100%);
   border-radius: 1px;
   pointer-events: none;
-  transition: top var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out), width var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out);
+  transition: top var(--dur) var(--ease-out), bottom var(--dur) var(--ease-out), width var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out), filter var(--dur-fast) var(--ease-out);
 }
 .space-hatch {
   --hc: var(--c, color-mix(in srgb, var(--t1) 72%, transparent));
   background-color: color-mix(in srgb, var(--hc) 20%, transparent);
   background-image: repeating-linear-gradient(-45deg, var(--hc) 0, var(--hc) 1.3px, transparent 2.3px, transparent 5px, var(--hc) 6px);
 }
-/* Only the bar's two outer ends are round; every corner between parts is nearly square. */
+/* Only the bar's two outer ends are round; every corner between parts is nearly square. A part
+   thinned below the track rounds its own outer end. */
 .space-seg--first::before { border-start-start-radius: 11px; border-end-start-radius: 11px; }
 .space-seg--last::before { border-start-end-radius: 11px; border-end-end-radius: 11px; }
+/* In a kind, the others thin and fade; the chosen part fills the track, which holds it to the bar's height. */
 .space-bar.has-active .space-seg::before,
 .space-bar.has-active .space-seg > .space-seg__room { --k: .72; opacity: .28; }
 .space-bar.has-active .space-seg.is-active::before,
 .space-bar.has-active .space-seg.is-active > .space-seg__room { --k: 1.5; opacity: 1; }
 .space-bar:not(.has-active) .space-seg:active::before,
-.space-bar:not(.has-active) .space-seg:active > .space-seg__room { --k: 1.2; }
+.space-bar:not(.has-active) .space-seg:active > .space-seg__room { --k: 1.2; filter: brightness(1.2); }
 .space-seg--free::before { background: transparent; }
 
 /* Stays, Reclaimable, Free: the bar's key and its three figures in one. Pointing at one lights its
@@ -423,10 +436,11 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-body[data-show] .space-stat:not(.is-shown) { opacity: .5; }
 .space-count { font-variant-numeric: tabular-nums; }
 .space-stage { position: relative; flex: 1 0 auto; display: grid; min-height: 560px; }
-.space-layer { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; transition: opacity var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-push); }
-/* The old layer goes first, then the new one comes: they never print over each other. */
+.space-layer { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; transition: opacity var(--dur) linear, transform var(--dur-slow) var(--ease-push); }
+/* The old layer goes first, then the new one comes: they never print over each other. A linear fade
+   holds the old one until the new one starts, as an eased one would leave nothing for a beat. */
 .space-layer.is-off { opacity: 0; transform: translateX(calc(18px * var(--dx, 1))); pointer-events: none; }
-.space-cats { display: flex; flex-direction: column; margin: 8px -10px 0; }
+.space-cats { display: flex; flex-direction: column; margin: 8px 0 0; }
 .space-cat {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto minmax(66px, auto) 14px;
@@ -454,6 +468,10 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-cat[aria-disabled="true"]:hover { background: none; }
 }
 .space-cat[aria-disabled="true"] > .ico { visibility: hidden; }
+/* A kind that holds nothing, or nothing in the total, is drawn quieter than one that fills a part. */
+.space-cat.is-empty b, .space-cat.is-empty .space-cat__size > .space-count,
+.space-cat.is-unread .space-cat__size > .space-count { color: var(--t3); }
+.space-cat.is-empty .space-dot { opacity: .45; }
 .space-peek { display: flex; min-height: 42px; }
 .space-peek .space-mini { width: 28px; height: 42px; margin-left: -12px; border-radius: var(--r-xxs); outline: 1px solid var(--g-edge); outline-offset: 0; transition: transform var(--dur) var(--ease-out); }
 .space-peek .space-mini:nth-child(1) { z-index: 3; }
@@ -526,52 +544,65 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 }
 .space-all > .ico { font-size: 9px; }
 
-.space-heavy { list-style: none; margin: 0 -10px; }
+/* Its rows, the cards a pointer lights, lie inside the column like the stats above them. In a list
+   with a Delete every row keeps the end of it for one, so the figures line up and nothing in a row
+   moves when Delete shows; a list with none keeps no room for it. */
+.space-heavy { --del: 36px; list-style: none; }
 .space-heavy__slot { position: relative; display: grid; min-height: 64px; }
 .space-heavy__slot.is-moving { min-height: 0; overflow: hidden; }
 .space-heavy__slot > * { grid-area: 1 / 1; min-width: 0; }
+/* The size stands beside the title; the line under it and the bar run on under the size. */
 .space-heavy__row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 72px;
-  align-items: center;
-  gap: 2px 13px;
-  padding: 5px 10px;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
+  column-gap: 13px;
+  min-height: 64px;
+  padding: 5px var(--row-pad, 10px);
   border-radius: var(--r-lg);
-  transition: background-color var(--dur-fast) var(--ease-out), padding var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out);
 }
+.space-heavy:has(.can-delete) .space-heavy__row { padding-right: calc(var(--del) + 8px); }
+.space-heavy__row > .space-mini { grid-area: 1 / 1 / -1 / 2; align-self: center; }
+.space-heavy__row > b { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-heavy__row > b { grid-area: 2 / 2; align-self: baseline; font-size: 14px; font-weight: 500; line-height: 1.3; }
+/* Where it is too long for the row it goes on to a second line, between its parts, never cut. */
+.space-heavy__row > small { grid-area: 3 / 2 / 4 / 4; display: block; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--t3); }
+.space-heavy__row > small > span { white-space: nowrap; }
+.space-heavy__row > .space-line { grid-area: 4 / 2 / 5 / 4; }
+.space-heavy__size { grid-area: 2 / 3; align-self: baseline; text-align: right; font-size: 14px; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (hover: hover) {
   .space-heavy__slot:hover > a.space-heavy__row { background: var(--s2); }
 }
-/* An admin's Delete waits at the end of the row and comes forward as the row is pointed at or
-   reached by the keyboard; the size steps aside to make room for it. */
+/* An admin's Delete: quiet until its row is pointed at or reached by the keyboard, then it fades in
+   where it waits; red only under the pointer or the press. */
 .space-heavy__del {
-  position: absolute; top: calc(50% - 16px); right: 8px;
-  display: grid; place-items: center; width: 32px; height: 32px;
+  position: absolute; top: calc(50% - var(--del) / 2); right: 4px;
+  display: grid; place-items: center; width: var(--del); height: var(--del);
   border-radius: 50%; color: var(--t3); font-size: 14px;
-  opacity: 0; transform: translateX(6px) scale(.85); pointer-events: none;
-  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--dur) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.space-heavy__del > .ico { transition: transform var(--dur) var(--ease-out); }
-.space-heavy__slot.can-delete:has(:focus-visible) > .space-heavy__row { padding-right: 48px; }
-.space-heavy__slot:has(:focus-visible) > .space-heavy__del { opacity: 1; transform: none; pointer-events: auto; }
-.space-heavy__del:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 0; }
+.space-heavy__slot:has(:focus-visible) > .space-heavy__del { opacity: 1; pointer-events: auto; }
+.space-heavy__del:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 @media (hover: hover) {
-  .space-heavy__slot.can-delete:hover > .space-heavy__row { padding-right: 48px; }
-  .space-heavy__slot:hover > .space-heavy__del { opacity: 1; transform: none; pointer-events: auto; }
+  .space-heavy__slot:hover > .space-heavy__del { opacity: 1; pointer-events: auto; }
   .space-heavy__del:hover { background: var(--rgba-danger-bg); color: var(--danger-text); }
-  .space-heavy__del:hover > .ico { transform: rotate(-8deg); }
 }
+/* Without a pointer to point with, it is always there, and as large as a finger. */
 @media (hover: none) {
-  .space-heavy__slot.can-delete > .space-heavy__row { padding-right: 48px; }
-  .space-heavy__del { opacity: 1; transform: none; pointer-events: auto; }
+  .space-heavy__del { opacity: 1; pointer-events: auto; }
+}
+@media (pointer: coarse) {
+  .space-heavy { --del: 44px; }
 }
 .space-heavy__del:active { background: var(--rgba-danger-bg-hover); color: var(--danger-text); }
 /* While it goes, its row waits dimmed and its Delete turns. */
 .space-heavy__slot.is-deleting > .space-heavy__row { opacity: .45; pointer-events: none; }
-.space-heavy__slot.is-deleting > .space-heavy__del { opacity: 1; transform: none; pointer-events: none; color: var(--danger-text); }
+.space-heavy__slot.is-deleting > .space-heavy__del { opacity: 1; pointer-events: none; color: var(--danger-text); }
 .space-heavy__slot.is-deleting > .space-heavy__del > .ico { opacity: 0; }
 .space-heavy__slot.is-deleting > .space-heavy__del::after {
-  content: ""; position: absolute; inset: 8px; border-radius: 50%;
+  content: ""; position: absolute; inset: calc(var(--del) / 2 - 8px); border-radius: 50%;
   border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
 }
 .space-heavy { transition: opacity var(--dur) var(--ease-out); }
@@ -579,14 +610,8 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-heavy__none { margin: 6px 0 2px; padding: 18px 0; text-align: center; font-size: 13px; color: var(--t3); }
 .space-heavy__row:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-lg); }
 .space-heavy__row.is-old { pointer-events: none; }
-.space-heavy__text { min-width: 0; }
-.space-heavy__text b,
-.space-heavy__text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.space-heavy__text b { font-size: 14px; font-weight: 500; line-height: 1.3; }
-.space-heavy__text small { font-size: 12px; color: var(--t3); }
 .space-heavy.is-in .space-heavy__slot { animation: space-rise var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 28ms); }
 @keyframes space-rise { from { opacity: 0; transform: translateY(6px); } }
-.space-heavy__size { align-self: start; padding-top: 3px; text-align: right; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .space-heavy__size--none { font-size: 12px; color: var(--t3); }
 .space-line { display: block; height: 4px; margin-top: 6px; border-radius: var(--r-pill); background: var(--hair); overflow: hidden; }
 .space-line__fill { display: block; height: 100%; border-radius: inherit; background-color: var(--c); transform: scaleX(var(--share)); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
@@ -614,7 +639,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-skel__line { width: 120px; height: 11px; margin-top: 14px; border-radius: var(--r-pill); }
 .space-skel__bar { height: 22px; margin: 34px 0 24px; border-radius: 11px; }
 .space-skel__row { height: 44px; margin-bottom: 20px; border-radius: var(--r-md); }
-.space-skel__heavy { display: grid; grid-template-columns: 36px 1fr 60px; gap: 13px; align-items: center; min-height: 64px; padding: 5px 10px; }
+.space-skel__heavy { display: grid; grid-template-columns: 36px 1fr 60px; gap: 13px; align-items: center; min-height: 64px; padding: 5px 46px 5px 10px; }
 .space-skel__heavy > .skel { height: 11px; border-radius: var(--r-pill); }
 .space-skel__heavy > .skel:first-child { height: 54px; border-radius: 5px; }
 
@@ -707,7 +732,12 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-go:is(.is-queued, .is-downloading, .is-ready, .is-play)::before { opacity: 0; }
 .space-go .ico { flex: none; font-size: 11px; }
 .space-go__say { display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1; white-space: nowrap; }
-@media (max-width: 479.98px) { .space-go { min-width: 146px; padding-inline: 10px; font-size: 13px; } }
+/* On a phone it goes under the words, so a title keeps the row's width, and is as tall as a finger. */
+@media (max-width: 479.98px) {
+  .space-go { min-width: 146px; height: 44px; min-height: 44px; padding-inline: 14px; font-size: 13px; }
+  .space-item--evicted { grid-template-columns: 44px minmax(0, 1fr); row-gap: 8px; align-items: start; }
+  .space-item--evicted > .space-go { grid-column: 2; justify-self: start; }
+}
 
 /* Words that change in place: the old fade where they stood while the new rise in. */
 .space-ghost { position: absolute; pointer-events: none; white-space: nowrap; }
@@ -755,7 +785,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-fig__n { font-size: 28px; }
   .space-fig__n small { font-size: 15px; }
   .space-fig__line { margin-top: 2px; }
-  .space-bar, .space-seg { height: 44px; }
+  .space-bar { height: 44px; }
   .space__foot { min-height: 56px; padding-top: 6px; padding-bottom: 6px; }
 }
 
@@ -784,15 +814,8 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-tab { padding: 0 10px; }
   .space-pane { padding: 4px 16px 16px; }
   .space__foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
-  .space-fig { min-height: 82px; } /* room for a warning of two lines, so one that comes moves nothing */
+  .space-fig { min-height: 82px; } /* room for a line of two, so a kind's line of one moves nothing below */
   .space-fig__n { font-size: 34px; }
-  .space-fig__line:is(.space-fig__line--warn, .space-fig__line--bad) {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
   .space-item { gap: 12px; }
   .space-item__title { font-size: 14px; }
   .space-item__text:has(> a) { position: relative; }
@@ -804,8 +827,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 }
 @media (max-width: 479.98px) {
   /* The long figure wraps inside its own column, so a name and its count never give way to it. */
-  .space-cat { gap: 10px; }
-  .space-cat__size { min-width: 0; width: 112px; }
+  .space-cat { gap: 9px; padding-inline: 8px; }
+  .space-heavy { --row-pad: 8px; }
+  .space-cat__size { min-width: 0; width: 124px; }
   .space-cat__size > small { white-space: normal; text-wrap: balance; }
 }
 @media (max-width: 359.98px) {
@@ -821,7 +845,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 }
 /* Too little page beside the panel to hold one: inside the panel, just above its foot, where its pane ends above it. */
 @media (min-width: 700px) and (max-width: 1099.98px) {
-  html.has-space body .ui-toast-host { right: calc(max(12px, env(safe-area-inset-right, 0px)) + 20px); bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 84px); }
+  html.has-space body .ui-toast-host { right: calc(var(--pad) + 20px); bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 84px); }
 }
 @media (max-width: 699.98px) {
   html.has-space body .ui-toast-host { bottom: calc(env(safe-area-inset-bottom, 0px) + 78px); }
@@ -831,8 +855,8 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
    has gone. */
 @media (min-width: 700px) and (max-width: 1099.98px) and (max-height: 500px) {
   html.has-space body .ui-toast-host {
-    left: calc(100vw - max(12px, env(safe-area-inset-right, 0px)) - min(520px, calc(100vw - 24px)) + 8px);
-    right: calc(max(12px, env(safe-area-inset-right, 0px)) + 8px);
+    left: calc(100vw - var(--pad) - min(520px, calc(100vw - var(--pad) - 12px)) + 8px);
+    right: calc(var(--pad) + 8px);
     bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 6px);
     max-width: none;
     align-items: stretch;
@@ -868,7 +892,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-meter__held, .space-meter__fill, .space-disk__part, .space-seg, .space-seg::before, .space-seg > .space-seg__room,
   .space-prog > i, .space-line__fill, .space-art.is-settling, .space-art > img:not(.space-art__fill), .space-item .space-mini > img,
   .space-go, .space-go > .space-go__fill, .space-stat, .space-stat > .ico, .space-cat, .space__rule-dot, .space-pane::after,
-  .space-heavy__row, .space-heavy__del, .space-heavy__del > .ico, .space-heavy { transition: none; }
+  .space-heavy__row, .space-heavy__del, .space-heavy { transition: none; }
   .space-item.is-new, .space-group.is-new, .space-tab__count.is-pop, .space-heavy.is-in .space-heavy__slot,
   .space-notice > .ico.is-turning { animation: none; }
   /* What still changes only fades where it stands. */

@@ -207,8 +207,9 @@ def test_the_phone_sheet_stands_clear_of_the_home_bar_and_the_top_of_the_screen(
         .split("@media (prefers-reduced-motion", 1)[0]
     )
     menu = re.search(r"\.profile-menu \{[^}]*\}", sheet).group(0)  # type: ignore[union-attr]
-    assert "padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px))" in menu
+    assert "padding: 0;" in menu
     panel = re.search(r"\.profile-panel \{[^}]*\}", sheet).group(0)  # type: ignore[union-attr]
+    assert "padding: 8px 12px max(8px, env(safe-area-inset-bottom, 0px))" in panel
     assert "max-height: calc(100dvh - 24px)" in panel
 
 

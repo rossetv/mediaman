@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 _ASKED_MAX = 20
 _SEARCHES_MAX = 20
+# A search that a longer one it begins followed this soon was that one, half typed.
+_HALF_TYPED = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +66,6 @@ def read_taste(conn: sqlite3.Connection, username: str) -> Taste:
         " ORDER BY MAX(id) DESC LIMIT ?",
         (username, _ASKED_MAX),
     )
-    searches = conn.execute(
-        "SELECT phrase FROM user_searches WHERE user_id = ? ORDER BY searched_at DESC LIMIT ?",
-        (user["id"], _SEARCHES_MAX),
-    )
     seen = conn.execute(
         "SELECT media_type, tmdb_id, title, year FROM user_seen_titles WHERE user_id = ?",
         (user["id"],),
@@ -75,9 +74,35 @@ def read_taste(conn: sqlite3.Connection, username: str) -> Taste:
         may_send=bool(user["ai_history"]),
         ratings=tuple(Rating(*row) for row in ratings),
         asked_for=tuple(("movie" if r[0] == "movie" else "tv", r[1]) for r in asked),
-        searches=tuple(r["phrase"] for r in searches),
+        searches=tuple(p for p, _ in recent_searches_at(conn, user["id"], _SEARCHES_MAX)),
         seen=tuple(Seen(*row) for row in seen),
     )
+
+
+def recent_searches_at(conn: sqlite3.Connection, user_id: int, limit: int) -> list[tuple[str, str]]:
+    """(phrase, when it was searched) of the person's latest searches, the latest first.
+
+    A search followed within minutes by a longer one it begins is left out: it was that one,
+    half typed. One made after, or long before, the longer one is a search of its own.
+    """
+    rows = conn.execute(
+        "SELECT phrase_key, phrase, searched_at FROM user_searches WHERE user_id = ?"
+        " ORDER BY searched_at DESC, rowid DESC",
+        (user_id,),
+    ).fetchall()
+    at = [datetime.fromisoformat(r["searched_at"]) for r in rows]
+
+    def half_typed(i: int) -> bool:
+        key = rows[i]["phrase_key"]
+        return any(
+            other["phrase_key"] != key
+            and other["phrase_key"].startswith(key)
+            and timedelta(0) <= at[j] - at[i] <= _HALF_TYPED
+            for j, other in enumerate(rows)
+        )
+
+    whole = [(r["phrase"], r["searched_at"]) for i, r in enumerate(rows) if not half_typed(i)]
+    return whole[:limit]
 
 
 def disliked_titles(conn: sqlite3.Connection, username: str) -> list[str]:
