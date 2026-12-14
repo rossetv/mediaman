@@ -113,6 +113,10 @@ class App(Tv):
 
 @pytest.fixture
 def tv(app) -> App:
+    # Home's rows are made on threads that outlive a test: a row an earlier test left being
+    # made would be joined, and its answer given, by this test's app/row.
+    with tv_app._MAKING_LOCK:
+        tv_app._MAKING.clear()
     return App(app)
 
 
