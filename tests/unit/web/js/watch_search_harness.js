@@ -4644,15 +4644,18 @@ scenarios.similarUnnamed = async () => {
 
 // Without the AI: an admin is told what it needs under a wish, a viewer nothing, and Return asks nothing.
 scenarios.similarNoAi = async () => {
-  const run = async (admin, why) => {
-    const p = await asking({ available: false, why }, { page: { is_admin: admin } });
+  const run = async (admin, why, provider) => {
+    const p = await asking({ available: false, why, provider }, { page: { is_admin: admin } });
     await p.search(LIKE_Q);
     await p.answer('/api/watch/similar', { tmdb_configured: true, title: NAMED, items: [BLIND] });
     const out = aiPlace(p);
     out.enter = (p.key('Enter'), await settle(), p.sent('/ask').length);
     return out;
   };
-  return { admin: await run(true, 'refused'), noKey: await run(true, 'no_key'), off: await run(true, 'off'), viewer: await run(false, 'no_key') };
+  return {
+    admin: await run(true, 'refused'), noKey: await run(true, 'no_key'), off: await run(true, 'off'), viewer: await run(false, 'no_key'),
+    claudeRefused: await run(true, 'refused', 'Claude'), claudeNoKey: await run(true, 'no_key', 'Claude'),
+  };
 };
 
 // While the AI looks, the plain search does not say that no title has the words; once it is done and there is none, it does.

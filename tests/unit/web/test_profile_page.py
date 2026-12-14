@@ -15,8 +15,9 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
+from tests.helpers.templates import with_app_globals
 
-_TEMPLATES = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+_TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 
 
 class _Page(HTMLParser):

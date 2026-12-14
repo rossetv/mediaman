@@ -54,6 +54,7 @@ from mediaman.config import ConfigError, load_config
 from mediaman.core.scrub_filter import install_root_filter
 from mediaman.core.time import now_utc
 from mediaman.db.connection import SchemaTooOldError
+from mediaman.services.ai.models import catalogue
 from mediaman.services.setup import guard as setup_guard
 from mediaman.web.bundles import build_bundles, minify, preload_link
 from mediaman.web.encoding import best_coding
@@ -815,6 +816,8 @@ def create_app() -> FastAPI:
     )
     # Templates link assets as ``?v={{ static_v }}``; computed once, not per request.
     app.state.templates.env.globals["static_v"] = version.digest if version else ""
+    # The models each AI provider offers, for every page that lists them.
+    app.state.templates.env.globals["ai_models"] = catalogue()
 
     _register_routers(app)
     _register_probes(app)

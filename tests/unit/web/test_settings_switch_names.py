@@ -9,11 +9,14 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.web.routes.settings import router
+from tests.helpers.templates import with_app_globals
 
 
 def test_every_settings_switch_has_an_accessible_name(app_factory, authed_client, conn):
     app = app_factory(
-        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+        router,
+        conn=conn,
+        state_extras={"templates": with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))},
     )
     html = authed_client(app, conn).get("/settings?pane=1").text
 
@@ -25,7 +28,9 @@ def test_every_settings_switch_has_an_accessible_name(app_factory, authed_client
 
 def test_the_eviction_switch_has_an_accessible_name(app_factory, authed_client, conn):
     app = app_factory(
-        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+        router,
+        conn=conn,
+        state_extras={"templates": with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))},
     )
     html = authed_client(app, conn).get("/settings?pane=1").text
 
@@ -36,7 +41,9 @@ def test_the_eviction_switch_has_an_accessible_name(app_factory, authed_client, 
 
 def test_settings_number_and_time_inputs_have_an_accessible_name(app_factory, authed_client, conn):
     app = app_factory(
-        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+        router,
+        conn=conn,
+        state_extras={"templates": with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))},
     )
     html = authed_client(app, conn).get("/settings?pane=1").text
 
@@ -93,7 +100,9 @@ class _ControlNames(HTMLParser):
 
 def test_every_settings_control_has_an_accessible_name(app_factory, authed_client, conn):
     app = app_factory(
-        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+        router,
+        conn=conn,
+        state_extras={"templates": with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))},
     )
     parser = _ControlNames()
     parser.feed(authed_client(app, conn).get("/settings?pane=1").text)
@@ -106,7 +115,9 @@ def test_the_side_list_and_the_weekly_email_speak_of_eviction_and_the_weekly_ema
     app_factory, authed_client, conn
 ):
     app = app_factory(
-        router, conn=conn, state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
+        router,
+        conn=conn,
+        state_extras={"templates": with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))},
     )
     html = authed_client(app, conn).get("/settings?pane=1").text
 

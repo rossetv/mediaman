@@ -62,7 +62,7 @@ def test_every_chip_lays_the_floor_as_its_background_image(sheet: str) -> None:
                 "docker",
                 "mailgun",
                 "email",
-                "openai",
+                "ai",
                 "tmdb",
                 "omdb",
             )
@@ -91,6 +91,7 @@ SHEET_ORDER = [
     "_settings",
     "_settings_pg",
     "_settings_pg_panels",
+    "_settings_ai",
     "_profile",
     "_profile_plex",
     "_profile_picture",

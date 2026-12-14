@@ -3374,7 +3374,7 @@ const scenarios = {
     item.setAttribute('data-sec', 'integrations');
     const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, the *arrs, mail, AI' }, item);
     const pills = {};
-    ['plex', 'sonarr', 'openai'].forEach((svc) => {
+    ['plex', 'sonarr', 'ai'].forEach((svc) => {
       const pill = h.add('span', { className: 'conn untested' });
       pill.setAttribute('data-conn', svc);
       const lbl = h.add('span', {}, pill);
@@ -3394,7 +3394,7 @@ const scenarios = {
     await h.flush();
     const read = (svc) => ({ label: pills[svc].textContent, refused: pills[svc].classList.contains('is-refused'), err: pills[svc].classList.contains('err') });
     const badge = item.querySelector('.stx-badge');
-    const first = { plex: read('plex'), sonarr: read('sonarr'), openai: read('openai'), line: line.textContent, badge: badge ? badge.textContent : null };
+    const first = { plex: read('plex'), sonarr: read('sonarr'), ai: read('ai'), line: line.textContent, badge: badge ? badge.textContent : null };
     // A later check that cannot reach the service takes the refusal away.
     h.ctx.MM.settings.integrations.setConnStatus('sonarr', 'err', 'Down');
     return { first, after: read('sonarr') };
