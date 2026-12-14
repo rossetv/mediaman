@@ -54,6 +54,12 @@ def pytest_addoption(parser):
         metavar="K/N",
         help="run only the K-th of N even slices of the selected tests (1-based), for CI",
     )
+    parser.addoption(
+        "--engine",
+        action="append",
+        choices=["chromium", "webkit"],
+        help="run the browser tests in this engine only (repeatable); every engine when not given",
+    )
 
 
 class _Shard:

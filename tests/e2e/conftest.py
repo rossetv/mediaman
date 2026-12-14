@@ -96,6 +96,21 @@ def playwright():
         yield driver
 
 
+def pytest_collection_modifyitems(config, items):
+    """``--engine`` keeps the browser tests of the engines named; the rest are deselected."""
+    engines = config.getoption("--engine")
+    if not engines:
+        return
+    kept, dropped = [], []
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        engine = callspec.params.get("browser") if callspec else None
+        (dropped if engine and engine not in engines else kept).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
 @pytest.fixture(scope="session", params=["chromium", "webkit"])
 def browser(request, playwright):
     launched = getattr(playwright, request.param).launch()

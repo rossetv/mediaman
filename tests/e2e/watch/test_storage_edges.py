@@ -406,6 +406,7 @@ def _sampled(page: Any, action: Callable[[], object], to_ms: int = 320) -> list[
     return seen
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_the_whole_and_a_kind_cross_by_an_even_fade_with_no_blank_beat(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -444,6 +445,7 @@ _SLOW_FRAME = """() => { window.__crossed = new Promise(done => {
 }); }""".replace("LAYERS", _LAYERS)
 
 
+@pytest.mark.frames
 def test_storage_a_slow_frame_never_leaves_the_whole_and_a_kind_both_gone(
     browser: Any, watch_state: WatchApp
 ) -> None:

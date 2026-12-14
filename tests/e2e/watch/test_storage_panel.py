@@ -78,6 +78,7 @@ def _moved(taken: capture.Frames, reduced: bool) -> None:
         assert taken.properties & capture.MOVING and len(pictures) > 1, taken.properties
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_the_meter_opens_the_panel_on_what_is_available(
@@ -112,6 +113,7 @@ def test_storage_the_meter_opens_the_panel_on_what_is_available(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_a_kind_opens_its_heaviest_titles_and_escape_comes_back(
@@ -162,6 +164,7 @@ def _line(page: Any) -> list[str]:
     return [t.replace(" ", " ") for t in rows.all_inner_texts()]
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
     browser: Any, watch_state: WatchApp, frames: Path, reduced: bool
@@ -226,6 +229,7 @@ def _never_overlap(boxes: list[list[float]]) -> None:
         assert below[0] >= above[1] - 0.5, (above, below)
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_keep_and_undo_never_set_one_row_over_another(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -256,6 +260,7 @@ def test_storage_keep_and_undo_never_set_one_row_over_another(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -406,6 +411,7 @@ def _film(page: Any, action: Any) -> list[dict[str, Any]]:
     )
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
 @pytest.mark.parametrize("way", ["in", "kind", "back"])
@@ -445,6 +451,7 @@ _ROWS = """() => ({ busy: BUSY, rows: [...document.querySelectorAll('.space-stag
 }) })""".replace("BUSY", _BUSY)
 
 
+@pytest.mark.frames
 @capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_a_kind_change_fades_the_old_rows_out_once_and_brings_the_new_in_once(
@@ -501,6 +508,7 @@ _FIGS = """() => {
 }""".replace("BUSY", _BUSY)
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "768"])
 @pytest.mark.parametrize("gap", [1, 2, 4], ids=["next-frame", "two-frames", "four-frames"])
 def test_storage_kind_changes_close_together_never_print_two_figures_over_each_other(
@@ -541,6 +549,7 @@ def test_storage_kind_changes_close_together_never_print_two_figures_over_each_o
         page.context.close()
 
 
+@pytest.mark.frames
 def test_storage_keep_goes_from_its_dim_straight_into_the_collapse(
     browser: Any, watch_state: WatchApp
 ) -> None:
@@ -587,6 +596,7 @@ def test_storage_escape_closes_the_keep_menu_first_and_the_panel_on_the_second(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
     browser: Any, watch_state: WatchApp, reduced: bool
@@ -650,6 +660,7 @@ def test_storage_on_a_phone_a_kind_and_its_count_never_break_for_the_long_figure
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -779,6 +790,7 @@ _SIDEWAYS = {"top": 0, "right": 47, "bottom": 21, "left": 47}
 
 
 # A phone held upright; tablets and windows; phones on their side, notched, where the panel is short.
+@pytest.mark.frames
 @pytest.mark.parametrize(
     ("size", "notch", "reduced"),
     [
@@ -870,6 +882,7 @@ def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("size", [(390, 844), (768, 1024)], ids=["390", "768x1024"])
 @pytest.mark.parametrize("reduced", [False, True], ids=["motion", "reduced"])
 def test_storage_a_slow_undo_moves_the_pane_end_once(
@@ -928,6 +941,7 @@ def _button(page: Any) -> str:
     return _text(page, "#space-evicted .space-item[data-id] .space-go")
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_download_again_runs_the_way_back_and_the_row_leaves(
     browser: Any, watch_state: WatchApp, frames: Path, viewport: str
@@ -980,6 +994,7 @@ def test_storage_download_again_runs_the_way_back_and_the_row_leaves(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("watch_state", ["making_room"], indirect=True)
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_making_room_evicts_the_front_of_the_line_one_by_one(
@@ -1061,6 +1076,7 @@ def test_storage_the_held_figure_under_reclaimable_stays_on_one_line_on_a_phone(
         page.context.close()
 
 
+@pytest.mark.frames
 @pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
 def test_storage_allow_lets_the_held_download_go_on(
     browser: Any, watch_state: WatchApp, frames: Path
