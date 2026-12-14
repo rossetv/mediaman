@@ -200,4 +200,8 @@ def test_an_unfinished_setup_resumes_at_the_first_step_not_done_or_skipped(brows
         assert progress["next"] == "address"
         page.goto(f"{app.url}/settings/overview")
         page.wait_for_selector('[data-setup-count]:has-text("3 of 6 done")')
+        # The open steps' badge sits beside Overview's line without cutting it short.
+        line = page.locator('.stx-link[data-sec="overview"] .stx-link__sub')
+        page.wait_for_selector('.stx-link[data-sec="overview"] .stx-badge')
+        assert line.evaluate("e => e.scrollWidth <= e.clientWidth")
         context.close()
