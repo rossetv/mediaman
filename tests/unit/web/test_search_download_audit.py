@@ -218,8 +218,8 @@ class TestSubmitTvTransaction:
             "BEGIN SELECT RAISE(ABORT, 'refused'); END"
         )
 
-        with pytest.raises(sqlite3.IntegrityError):
-            self._submit(conn)
+        # Sonarr took the add, so the answer still says it was asked for.
+        assert self._submit(conn).status_code == 200
 
         assert not conn.in_transaction
         assert self._seen_elsewhere(db_path, "download_notifications") == 0

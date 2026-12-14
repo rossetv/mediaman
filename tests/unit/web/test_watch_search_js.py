@@ -1603,6 +1603,12 @@ def test_a_search_is_kept_when_it_is_meant_and_not_at_every_key() -> None:
     assert out["off"] == 0  # the person's history is not used, or nothing can use it
 
 
+def test_a_longer_search_replaces_the_half_typed_one_in_recent_at_once() -> None:
+    out = _run("askFolds")
+    assert out["soon"] == ["star wars", "heist", "tessera"]
+    assert out["late"][:2] == ["sea salt", "sea"]
+
+
 def test_tonight_shows_what_fits_the_time_pressed_last() -> None:
     out = _run("tonight")
     assert out["first"] == "watch-option-tonight-0"

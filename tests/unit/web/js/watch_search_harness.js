@@ -3995,6 +3995,30 @@ scenarios.askRecorded = async () => {
   return out;
 };
 
+// A longer search begun by a shorter one made minutes before takes its place in Recent at once; one
+// made long after the shorter is a search of its own.
+scenarios.askFolds = async () => {
+  const p = await asking();
+  let clock = Date.UTC(2026, 5, 1, 12);
+  p.ctx.Date = class extends Date { static now() { return clock; } };
+  const kept = async (q) => { p.type(q); p.key('Enter'); await settle(); await p.reply('POST', '/searches', { recorded: true }); };
+  const recent = async () => {
+    p.type(''); p.press(); await settle();
+    const shown = p.sheet.querySelectorAll('.watch-recent .watch-try').map((n) => n.textContent);
+    p.key('Escape'); await settle();
+    return shown;
+  };
+  await kept('star');
+  clock += 60 * 1000;
+  await kept('star wars');
+  const out = { soon: await recent() };
+  await kept('sea');
+  clock += 11 * 60 * 1000;
+  await kept('sea salt');
+  out.late = await recent();
+  return out;
+};
+
 scenarios.tonight = async () => {
   const item = (n, more) => ({ ref: 'movie-' + n, kind: 'movie', title: 'Film ' + n, year: 2020, minutes: 100, season: null, episode: null, left: false, genre: 'Drama', reason: 'why', poster_url: '/api/poster/' + n, href: '/watch/movie/' + n, in_library: true, tmdb_ref: 'tmdb-movie-' + n, ...more });
   const away = (n, more) => ({ ref: 'tmdb-movie-' + n, kind: 'movie', title: 'Away ' + n, year: 2021, minutes: 95, in_library: false, library_ref: null, href: null, poster_url: '/img/' + n, can_download: false, ...more });

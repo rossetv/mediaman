@@ -628,6 +628,7 @@
      has begun to show; it is given back, easing, only once the toast has gone from that place. */
   var toastBox = null;
   var toastRoomNow = 0;
+  var roomHeld = 0; // an Undo on its way keeps its toast's room for the toast that answers it
 
   function toastRoom() {
     var host = byId('ui-toast-host');
@@ -646,6 +647,7 @@
       });
     }
     foot.classList.toggle('is-covered', covered);
+    if (roomHeld && isOpen) room = Math.max(room, toastRoomNow);
     if (room === toastRoomNow) return;
     var more = room > toastRoomNow;
     toastRoomNow = room;
@@ -1828,8 +1830,7 @@
     if (item.tag === 'arrived_today') bits.push('Stays at least a day');
     else if (item.tag === 'not_reclaimable') bits.push(whyWords(item.why, item.kind));
     else bits.push(item.last_watched_at ? 'Watched ' + ago(item.last_watched_at) : 'Never watched');
-    // Each part whole, its dot kept at the end of a line, so a line too long breaks between parts.
-    bits.forEach(function (b) { add(sub, text('\u00a0· '), el('span', '', b)); });
+    bits.forEach(function (b) { add(sub, el('span', '', b)); });
     var line = el('span', 'space-line');
     var fill = el('span', 'space-line__fill' + (item.tag === 'reclaimable' && !stopped ? ' space-hatch' : ''));
     fill.style.setProperty('--share', max ? item.size_bytes / max : 0);
@@ -2784,13 +2785,18 @@
     var back = done.undo();
     if (back) back.focus({ preventScroll: true });
     busy(id, true);
-    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
-      core.toast('Keep undone for ' + name + '.', { variant: 'info' });
+    roomHeld += 1;
+    var answer = function (message, variant) {
+      core.toast(message, { variant: variant });
+      roomHeld -= 1;
+      toastRoom();
       busy(id, false);
+    };
+    MM.api.post('/api/media/' + encodeURIComponent(id) + '/unprotect', { read: made }).then(function () {
+      answer('Keep undone for ' + name + '.', 'info');
     }, function (err) {
       kept(id, null);
-      core.toast(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), { variant: 'error' });
-      busy(id, false);
+      answer(MM.api.messageOf(err, 'Couldn’t undo for ' + name + '. It stays kept.'), 'error');
     });
   }
 

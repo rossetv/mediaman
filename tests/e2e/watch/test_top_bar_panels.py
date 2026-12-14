@@ -33,7 +33,9 @@ _STYLE = "([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop]"
 PHONES = {"402": (402, 874), "440": (440, 956)}
 
 
-def _open(browser: Any, app: WatchApp, viewport: str, reduced: bool = False) -> Any:
+def _open(
+    browser: Any, app: WatchApp, viewport: str, reduced: bool = False, path: str = "/"
+) -> Any:
     if viewport in PHONES:
         width, height = PHONES[viewport]
         context = browser.new_context(
@@ -49,9 +51,48 @@ def _open(browser: Any, app: WatchApp, viewport: str, reduced: bool = False) -> 
             browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
         )
     page = context.new_page()
-    page.goto(f"{app.url}/")
+    page.goto(f"{app.url}{path}")
     capture.settle(page)
     return page
+
+
+# Watches a sheet frame by frame from before it shuts until well after: on each frame once it has
+# shut, what in it (itself, its parts and their drawn ::before and ::after) is still drawn. Read
+# back with _DRAWN_AFTER once it is done.
+_WATCH_SHUT = """wrap => {
+  const sheet = document.querySelector(wrap);
+  const drawn = [];
+  const look = (el, alpha) => {
+    const style = getComputedStyle(el);
+    if (style.display === 'none') return;
+    const a = alpha * parseFloat(style.opacity);
+    for (const part of ['', '::before', '::after']) {
+      const s = part ? getComputedStyle(el, part) : style;
+      if (part && (s.content === 'none' || s.content === 'normal')) continue;
+      const shown = (part ? a * parseFloat(s.opacity) : a) > 0 && s.visibility === 'visible';
+      if (shown) drawn.push((el.className.baseVal ?? el.className) + part);
+    }
+    if (a > 0) for (const child of el.children) look(child, a);
+  };
+  window.__shut = { frames: [], done: false };
+  let after = 0;
+  const tick = () => {
+    if (!sheet.hasAttribute('open')) {
+      drawn.length = 0;
+      look(sheet, 1);
+      window.__shut.frames.push(drawn.slice());
+      after += 1;
+    }
+    if (after < 24) requestAnimationFrame(tick); else window.__shut.done = true;
+  };
+  requestAnimationFrame(tick);
+}"""
+
+
+def _drawn_after_shut(page: Any) -> list[list[str]]:
+    """What _WATCH_SHUT saw drawn on each frame after the sheet shut, those that drew any."""
+    page.wait_for_function("() => window.__shut.done", timeout=5000)
+    return [f for f in page.evaluate("() => window.__shut.frames") if f]
 
 
 def _open_you(page: Any) -> None:
@@ -245,5 +286,114 @@ def test_top_bar_downloads_header_draws_an_edge_only_while_rows_are_under_it(
         page.wait_for_selector(".dl-pop__panel:not(.is-scrolled)")
         capture.settle(page)
         assert edge() == ["rgba(0, 0, 0, 0)", "0"]
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test_top_bar_downloads_sheet_has_a_handle_that_drags_it_shut_on_a_phone(
+    browser: Any, watch_state: WatchApp, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "390", reduced)
+    try:
+        _open_downloads(page)
+        grab = page.locator(".dl-pop__grab")
+        assert grab.is_visible()
+        box = grab.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        handle_top = box["y"]
+        # At the sheet's top, inside its 1px edge.
+        assert abs(handle_top - page.evaluate(_RECT, ".dl-pop__panel")["top"]) <= 1
+        # A nudge leaves it open, where it was.
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 12, steps=3)
+        page.mouse.up()
+        capture.settle(page)
+        assert page.locator(".dl-pop[open]").count() == 1
+        assert abs(grab.bounding_box()["y"] - handle_top) < 1
+        # Pulled well down, it follows the finger, then shuts and gives the focus back to the pill.
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 200, steps=8)
+        assert grab.bounding_box()["y"] > handle_top + 150
+        if reduced:
+            page.evaluate(_WATCH_SHUT, ".dl-pop")
+        page.mouse.up()
+        if reduced:
+            # Gone from where it was let go, on the first frame: never back at rest, nor fading.
+            assert _drawn_after_shut(page) == []
+            moving = page.evaluate(
+                "() => document.querySelector('.dl-pop__panel').getAnimations()"
+                ".filter(a => a.transitionProperty === 'transform').length"
+            )
+            assert moving == 0
+        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
+        # It opens again at rest, not where the drag left it.
+        _open_downloads(page)
+        assert abs(grab.bounding_box()["y"] - handle_top) < 1
+        assert page.evaluate(_STYLE, [".dl-pop__panel", "opacity"]) == "1"
+    finally:
+        page.context.close()
+
+
+def test_top_bar_profile_sheet_dragged_shut_with_reduced_motion_is_gone_from_where_it_was_dropped(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390", reduced=True, path="/pair")
+    try:
+        page.click(".profile-btn")
+        page.wait_for_selector(".profile-menu[open]")
+        capture.settle(page)
+        rest_top = page.evaluate(_RECT, ".profile-panel")["top"]
+        box = page.locator(".profile-panel > .profile-handle").bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 200, steps=8)
+        assert page.evaluate(_RECT, ".profile-panel")["top"] > rest_top + 150
+        page.evaluate(_WATCH_SHUT, ".profile-menu")
+        page.mouse.up()
+        # Gone on the first frame: no handle bar, close or icon left where it was dropped.
+        assert _drawn_after_shut(page) == []
+        page.wait_for_selector(".profile-menu:not([open])", state="attached")
+        assert page.evaluate("() => document.activeElement.classList.contains('profile-btn')")
+        page.click(".profile-btn")
+        page.wait_for_selector(".profile-menu[open]")
+        capture.settle(page)
+        assert abs(page.evaluate(_RECT, ".profile-panel")["top"] - rest_top) < 1
+        assert page.evaluate(_STYLE, [".profile-panel", "opacity"]) == "1"
+    finally:
+        page.context.close()
+
+
+@pytest.mark.parametrize("way", ["close", "dim", "escape"])
+def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_lets_taps_through(
+    browser: Any, watch_state: WatchApp, way: str
+) -> None:
+    page = _open(browser, watch_state, "390", reduced=True)
+    try:
+        _open_downloads(page)
+        panel = page.evaluate(_RECT, ".dl-pop__panel")
+        page.evaluate(_WATCH_SHUT, ".dl-pop")
+        if way == "close":
+            page.click(".dl-pop__close")
+        elif way == "dim":
+            page.touchscreen.tap(195, panel["top"] / 2)
+        else:
+            page.keyboard.press("Escape")
+        page.wait_for_selector(".dl-pop:not([open])", state="attached")
+        assert page.evaluate("() => document.activeElement.classList.contains('dl-chip')")
+        # A tap where the sheet stood, straight away, is the page's.
+        page.evaluate(
+            "() => document.addEventListener('pointerdown', e => { window.__tapped = e.target; },"
+            " { capture: true, once: true })"
+        )
+        page.touchscreen.tap(195, (panel["top"] + panel["bottom"]) / 2)
+        assert page.evaluate(
+            "() => !!window.__tapped && !document.querySelector('.dl-pop').contains(window.__tapped)"
+        )
+        assert _drawn_after_shut(page) == []
     finally:
         page.context.close()

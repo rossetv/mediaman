@@ -135,6 +135,7 @@
   var SHUT_PX = 80;      // dragged this far down, the sheet shuts
   var FLICK_PX_MS = 0.5; // or flicked down this fast, from 20 px on, over the last bit of the drag
   var FLICK_WINDOW_MS = 80;
+  var dropDrag = dragShut(handle, panel, isOpen, function () { close(true); });
 
   function items() {
     return Array.prototype.slice.call(menu.querySelectorAll('[role="menuitem"]')).filter(function (n) { return !n.hasAttribute('hidden'); });
@@ -164,11 +165,7 @@
 
   function open(button, last) {
     opener = button;
-    // A drag-close leaves the panel far below: put it back unseen, so every opening rises alike.
-    panel.style.transition = 'none';
-    panel.style.transform = '';
-    void panel.offsetWidth;
-    panel.style.transition = '';
+    atRest(panel);
     menu.inert = false;
     openedAt = Date.now();
     menu.setAttribute('open', '');
@@ -180,7 +177,7 @@
 
   function close(returnFocus) {
     if (!isOpen()) return;
-    if (drag) { drag = null; panel.style.transition = ''; panel.style.transform = ''; }
+    dropDrag();
     menu.removeAttribute('open');
     releasePage();
     // CSS keeps the menu visible for the fade, so only this keeps it out of focus and the tree.
@@ -252,12 +249,14 @@
     e.stopPropagation();
   }, true);
 
-  // The handle drags the sheet down after the finger: shut past a distance or a flick, back otherwise.
-  var drag = null;
-  function dragTo(y) { panel.style.transform = 'translateY(' + Math.max(0, y - drag.y) + 'px)'; }
-  if (handle) {
+  /* A phone sheet's *handle* drags its *panel* down after the finger: shut past a distance or a
+     flick, back otherwise. Returns what lets go of a drag under way, for a sheet shut another way. */
+  function dragShut(handle, panel, shown, shut) {
+    var drag = null;
+    function letGo() { if (drag) { drag = null; panel.style.transition = ''; panel.style.transform = ''; } }
+    if (!handle) return letGo;
     handle.addEventListener('pointerdown', function (e) {
-      if (!isOpen() || !phone.matches || e.button) return;
+      if (!shown() || !phone.matches || e.button) return;
       drag = { id: e.pointerId, y: e.clientY, pts: [{ y: e.clientY, t: Date.now() }] };
       panel.style.transition = 'none';
       if (handle.setPointerCapture) handle.setPointerCapture(e.pointerId);
@@ -265,7 +264,7 @@
     handle.addEventListener('pointermove', function (e) {
       if (!drag || e.pointerId !== drag.id) return;
       drag.pts.push({ y: e.clientY, t: Date.now() });
-      dragTo(e.clientY);
+      panel.style.transform = 'translateY(' + Math.max(0, e.clientY - drag.y) + 'px)';
     });
     var lift = function (e) {
       if (!drag || e.pointerId !== drag.id) return;
@@ -282,9 +281,9 @@
       drag = null;
       panel.style.transition = '';
       if (e.type === 'pointerup' && !back && (far > SHUT_PX || flick)) {
-        if (calm.matches) panel.style.transform = '';
-        else panel.style.transform = 'translateY(100%)';
-        close(true);
+        // Reduced motion: it is gone from where it was let go, never springing back up first.
+        if (!calm.matches) panel.style.transform = 'translateY(100%)';
+        shut();
       } else {
         panel.style.transform = '';
       }
@@ -292,6 +291,15 @@
     handle.addEventListener('pointerup', lift);
     handle.addEventListener('pointercancel', lift);
     handle.addEventListener('lostpointercapture', lift); // a release that never came
+    return letGo;
+  }
+
+  /* A drag-close leaves a panel far below: put it back unseen, so every opening rises alike. */
+  function atRest(node) {
+    node.style.transition = 'none';
+    node.style.transform = '';
+    void node.offsetWidth;
+    node.style.transition = '';
   }
 
   // A menu becomes a sheet, or a sheet a menu.
@@ -460,6 +468,7 @@
   var popList = pop && pop.querySelector('.dl-pop__list');
   var popPanel = pop && pop.querySelector('.dl-pop__panel');
   var admin = !!pop && pop.hasAttribute('data-admin');
+  var dropPopDrag = popPanel ? dragShut(pop.querySelector('.dl-pop__grab'), popPanel, popOpen, function () { closePop(true); }) : function () {};
   var READY_MS = 10000; // how long the chip says one is ready
   var COMING = ['downloading', 'almost_ready', 'queued', 'needs_attention', 'finding_copy'];
   var LOOKING = ['searching', 'stuck'];
@@ -495,6 +504,7 @@
     if (!pop || popOpen()) return;
     if (isOpen()) close(false);
     popOpener = opener;
+    if (popPanel) atRest(popPanel);
     pop.inert = false;
     pop.setAttribute('open', '');
     chip.setAttribute('aria-expanded', 'true');
@@ -510,6 +520,7 @@
 
   function closePop(returnFocus) {
     if (!popOpen()) return;
+    dropPopDrag();
     pop.removeAttribute('open');
     pop.inert = true;
     chip.setAttribute('aria-expanded', 'false');
