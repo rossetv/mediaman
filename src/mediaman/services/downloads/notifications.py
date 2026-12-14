@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -66,6 +67,13 @@ from mediaman.services.downloads._notification_email import (
 )
 
 logger = logging.getLogger(__name__)
+
+_ADDRESS_RE = re.compile(r"[\w.+-]+(?:@|%40)[\w.-]+", re.IGNORECASE)
+
+
+def _mask_addresses(text: str) -> str:
+    """*text* with every address in it masked, plain or URL-encoded (``%40``), in any case."""
+    return _ADDRESS_RE.sub(lambda m: mask_email(re.sub("%40", "@", m.group(), flags=re.I)), text)
 
 
 def record_download_notification(
@@ -662,7 +670,7 @@ def _process_one_notification(
         why = ""
         if isinstance(refusal, SafeHTTPError):
             # Mailgun's own words, one line, with the address (if it echoes it) masked.
-            reply = log_snippet(refusal.body_snippet, 200).replace(email, mask_email(email))
+            reply = log_snippet(_mask_addresses(refusal.body_snippet), 200)
             why = f": HTTP {refusal.status_code} {reply}"
         logger.warning(
             "Download notification id=%s to %s for '%s' cannot be sent — giving it up%s",
