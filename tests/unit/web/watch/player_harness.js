@@ -5447,6 +5447,20 @@ const scenarios = {
     return out;
   },
 
+  /* Space on Cancel once the person, not the card, has the focus there. */
+  async upnext_cancel_refocused(p) {
+    const how = p.win.serverPlays;
+    await streamPlays(p, 0);
+    endsNow(p);
+    const cancel = p.q('[data-upnext-cancel]');
+    const asked = doc.activeElement === cancel;
+    if (how === 'tab') key('Tab');
+    else { p.q('[data-upnext-play]').focus(); cancel.focus(); }
+    const plays = p.video.plays;
+    key(' ');
+    return { asked, replayed: p.video.plays - plays, leaving: p.q('[data-upnext]').classList.contains('is-leaving') };
+  },
+
   /* Space after the mouse pressed a control, and after Tab reached one. */
   async space(p) {
     await streamPlays(p, 30);

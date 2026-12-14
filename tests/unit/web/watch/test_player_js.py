@@ -624,6 +624,12 @@ def test_a_stop_during_the_countdown_stays_at_the_end_and_never_replays(markup, 
     assert out["href"] == "/watch/play/1"
 
 
+@pytest.mark.parametrize("how", ["tab", "refocus"])
+def test_space_on_cancel_the_person_reached_cancels_it_and_does_not_replay(markup, how):
+    out = run(markup, "upnext_cancel_refocused", plays=how)
+    assert out == {"asked": True, "replayed": 0, "leaving": True}
+
+
 @pytest.mark.parametrize("way", ["button", "space", "k"])
 def test_play_during_the_countdown_stops_it_and_plays_the_episode_again(markup, way):
     out = run(markup, "upnext_stops")
