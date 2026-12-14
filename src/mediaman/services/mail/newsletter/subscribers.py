@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote as _url_quote
 
@@ -51,10 +51,19 @@ def _load_subscribers(conn: sqlite3.Connection, recipients: list[str] | None) ->
     return addresses
 
 
-def _account_addresses(conn: sqlite3.Connection) -> set[str]:
-    """The addresses, lowercased, that belong to an account: their copy links to its settings."""
-    rows = conn.execute("SELECT email FROM admin_users WHERE email IS NOT NULL AND email != ''")
-    return {row["email"].lower() for row in rows}
+def _account_addresses(conn: sqlite3.Connection) -> dict[str, bool]:
+    """The addresses, lowercased, that belong to an account, each with whether it is an admin's.
+
+    An account's copy links to its settings; only an admin's shows the storage line.
+    """
+    rows = conn.execute(
+        "SELECT email, role FROM admin_users WHERE email IS NOT NULL AND email != '' ORDER BY id"
+    )
+    accounts: dict[str, bool] = {}
+    for row in rows:
+        key = row["email"].lower()
+        accounts[key] = accounts.get(key, False) or row["role"] == "admin"
+    return accounts
 
 
 def _mint_evicted_tokens(
@@ -126,11 +135,13 @@ def _render_for_subscriber(
     secret_key: str,
     template: _JinjaTemplate,
     member: bool = False,
+    admin: bool = True,
 ) -> tuple[str, str]:
     """Mint per-subscriber tokens on shallow copies of the items (so URLs do not bleed
     between subscribers) and render the HTML. Returns the HTML and the unsubscribe URL
     in it ("" without a base URL). A *member* (an address with an account) also gets a link
-    to their notification settings. No side effects, no DB access.
+    to their notification settings; the storage line goes only to an *admin*, as in the app,
+    and to a guest. No side effects, no DB access.
     """
     unsub_token = generate_unsubscribe_token(email=email, secret_key=secret_key)
     # The email is encoded inside the signed token — no need to expose it
@@ -156,7 +167,7 @@ def _render_for_subscriber(
         template,
         report_date=report_date,
         preheader=preheader,
-        storage=storage,
+        storage=storage if admin else None,
         new_items=new_items,
         more_new=more_new,
         coming_items=coming_items,
@@ -187,15 +198,17 @@ def _send_to_subscribers(
     mailer: MailSender,
     report_date: str,
     own_picks: Mapping[str, list[NewsletterRecItem]] | None = None,
-    members: Collection[str] = (),
+    members: Mapping[str, bool] | None = None,
 ) -> list[str]:
     """Render and send to each subscriber, returning the addresses that succeeded.
 
-    *members* holds the lowercased addresses that belong to an account.
+    *members* maps each lowercased address that belongs to an account to whether it is an
+    admin's; an address not in it is a guest's.
 
     A subscriber's copy holds their own picks (*own_picks*, by address) beside the shared
     ones, and is skipped when that leaves nothing to report.
     """
+    accounts = members or {}
     successfully_sent: list[str] = []
     for email in recipient_emails:
         own = (own_picks or {}).get(email, [])
@@ -225,7 +238,8 @@ def _send_to_subscribers(
             base_url=base_url,
             secret_key=secret_key,
             template=template,
-            member=email.lower() in members,
+            member=email.lower() in accounts,
+            admin=accounts.get(email.lower(), True),
         )
         try:
             mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)

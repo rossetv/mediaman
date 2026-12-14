@@ -8,8 +8,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mediaman.db import init_db
+from mediaman.services.eviction.line import Storage
 from mediaman.services.mail.choices import set_choices
 from mediaman.services.mail.newsletter import send_newsletter
+from mediaman.services.mail.newsletter.weekly import build_storage_line
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from tests.helpers.factories import insert_media_item, insert_subscriber
 
@@ -113,3 +115,32 @@ def test_an_address_mailed_as_a_guest_is_not_mailed_again_that_week_as_a_user(co
 
     assert set(first) == {"Ana@Example.com"}
     assert later == {}
+
+
+def test_storage_goes_to_admins_and_guests_but_not_to_other_users(conn):
+    _user(conn, "ana", "ana@example.com")
+    create_user(conn, "boss", "TestPass!12345", enforce_policy=False, role="admin")
+    set_user_email(conn, "boss", "boss@example.com")
+    insert_subscriber(conn, email="guest@example.com")
+    line = build_storage_line(
+        Storage(
+            disks=(),
+            total_bytes=1000 << 30,
+            free_bytes=100 << 30,
+            keep_free_bytes=0,
+            reclaimable_bytes=200 << 30,
+            available_bytes=300 << 30,
+            stays_bytes=700 << 30,
+            other_bytes=0,
+            would_be=False,
+            by_kind={},
+        ),
+        evicted=0,
+    )
+
+    with patch("mediaman.services.mail.newsletter.load_storage_line", return_value=line):
+        sent = _send(conn)
+
+    assert "Storage:" not in sent["ana@example.com"]["html"]
+    assert "Storage:" in sent["boss@example.com"]["html"]
+    assert "Storage:" in sent["guest@example.com"]["html"]
