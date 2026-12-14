@@ -143,3 +143,13 @@ def test_extras_go_once_everything_in_them_is_set_up() -> None:
         }
     )
     assert "ov-extras" not in html
+
+
+def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
+    def extras(settings: dict) -> list[str]:
+        return re.findall(r'aria-label="Add (AI)"', _overview(settings))
+
+    assert extras({"ai_provider": "anthropic", "openai_api_key": "****"}) == ["AI"]
+    assert extras({"ai_provider": "openai", "anthropic_api_key": "****"}) == ["AI"]
+    assert extras({"ai_provider": "anthropic", "anthropic_api_key": "****"}) == []
+    assert extras({"openai_api_key": "****"}) == []

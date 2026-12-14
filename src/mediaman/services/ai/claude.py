@@ -36,11 +36,15 @@ from mediaman.services.openai.client import (
 
 logger = logging.getLogger(__name__)
 
-# As the OpenAI client waits: a quick connect, and long enough for twenty reasoned picks.
+# Every call is streamed, so the read timeout is the longest wait between two events, not
+# for the whole answer; the stream sends pings while the model thinks.
 _TIMEOUT = anthropic.Timeout(120.0, connect=5.0)
 _MAX_RETRIES = 2
-# Twenty picks are about 3,000 tokens; the rest is for what the model thinks before them.
-_MAX_TOKENS = 16_000
+# A whole call, paused web searches included, ends after this long, however it streams.
+_DEADLINE_SECONDS = 600.0
+# Thirty picks are about 3,000 tokens; the rest is for what the model thinks before them,
+# which at the highest efforts runs to tens of thousands.
+_MAX_TOKENS = 64_000
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search"}
@@ -60,6 +64,20 @@ _client_key: str | None = None
 
 class _NoAnswer(ValueError):
     """Anthropic answered without an answer that can be read."""
+
+
+class _TooSlow(_NoAnswer):
+    """The call took too long; raised in place of a timeout, which the SDK would send again."""
+
+
+def _no_resend_on_timeout(request: Any, call_next: Any) -> Any:
+    """Client middleware: a request that timed out is not sent again, since Anthropic may
+    have answered it, and billed it, all the same."""
+    try:
+        return call_next(request)
+    except anthropic.APITimeoutError:
+        # From None: the SDK retries an error caused by a timeout too.
+        raise _TooSlow("Anthropic took too long to answer") from None
 
 
 def get_anthropic_key(conn: sqlite3.Connection | None, secret_key: str | None = None) -> str:
@@ -116,7 +134,12 @@ def clear_refusal(api_key: str) -> None:
 def _client_for(api_key: str) -> anthropic.Anthropic:
     global _client, _client_key
     if _client is None or _client_key != api_key:
-        _client = anthropic.Anthropic(api_key=api_key, max_retries=_MAX_RETRIES, timeout=_TIMEOUT)
+        _client = anthropic.Anthropic(
+            api_key=api_key,
+            max_retries=_MAX_RETRIES,
+            timeout=_TIMEOUT,
+            middleware=[_no_resend_on_timeout],
+        )
         _client_key = api_key
     return _client
 
@@ -129,7 +152,7 @@ def build_params(
     *,
     schema: dict[str, object] | None,
     web_search: bool,
-    streamed: bool = False,
+    live_items: bool = False,
 ) -> dict[str, Any]:
     """The Messages-API request of one call."""
     output_config: dict[str, object] = {"effort": effort}
@@ -145,9 +168,9 @@ def build_params(
     }
     if web_search:
         params["tools"] = [_WEB_SEARCH_TOOL]
-    # A streamed answer's items are given out as they arrive, so the items of a model that
-    # then declined could not be taken back: a streamed call gets no fallback model.
-    if not streamed and any(m.id == model and m.fallbacks for m in ANTHROPIC):
+    # With *live_items* the answer's items are given out as they arrive, so the items of a
+    # model that then declined could not be taken back: that call gets no fallback model.
+    if not live_items and any(m.id == model and m.fallbacks for m in ANTHROPIC):
         params["betas"] = [_FALLBACK_BETA]
         params["fallbacks"] = "default"
     return params
@@ -219,27 +242,43 @@ def _log_error(exc: Exception) -> None:
 def _streamed(
     client: anthropic.Anthropic,
     params: dict[str, Any],
-    on_item: Callable[[dict[str, object]], None],
+    deadline: float,
+    on_text: Callable[[str], None] | None,
     on_event: Callable[[], None] | None,
 ) -> Any:
-    """The final message of a streamed call; *on_item* is given each item of the answer's list
-    as soon as it has arrived, and *on_event* told of every event."""
-    reader = _ItemReader()
+    """The final message of one streamed request; *on_text* is given the answer's text as it
+    arrives, and *on_event* told of every event."""
     with client.beta.messages.stream(**params) as stream:
         for event in stream:
+            if monotonic() > deadline:
+                raise _TooSlow("Anthropic took too long to answer")
             if on_event is not None:
                 on_event()
-            if event.type == "text":
-                for item in reader.feed(event.text):
-                    on_item(item)
+            if on_text is not None and event.type == "text":
+                on_text(event.text)
         return stream.get_final_message()
 
 
-def _created(client: anthropic.Anthropic, params: dict[str, Any], sent: list[Any]) -> Any:
+def _answered(
+    client: anthropic.Anthropic,
+    params: dict[str, Any],
+    sent: list[Any],
+    deadline: float,
+    on_item: Callable[[dict[str, object]], None] | None,
+    on_event: Callable[[], None] | None,
+) -> Any:
     """The message of a call, sent on while a web search comes back paused; *sent* is given
-    each message as it comes."""
+    each message as it comes, and *on_item* each item of the answer's list once whole."""
+    on_text: Callable[[str], None] | None = None
+    if on_item is not None:
+        reader = _ItemReader()
+
+        def on_text(text: str) -> None:
+            for item in reader.feed(text):
+                on_item(item)
+
     messages = list(params["messages"])
-    message = client.beta.messages.create(**{**params, "messages": messages})
+    message = _streamed(client, {**params, "messages": messages}, deadline, on_text, on_event)
     sent.append(message)
     for _ in range(_MAX_CONTINUES):
         if message.stop_reason != "pause_turn":
@@ -250,7 +289,7 @@ def _created(client: anthropic.Anthropic, params: dict[str, Any], sent: list[Any
         container = getattr(message, "container", None)
         if container is not None:
             resumed["container"] = container.id
-        message = client.beta.messages.create(**resumed)
+        message = _streamed(client, resumed, deadline, on_text, on_event)
         sent.append(message)
     return message
 
@@ -271,9 +310,9 @@ def ask_claude(
     """Ask Claude for *job* and parse the JSON list of its answer.
 
     *effort* is how hard the model thinks, brought to the nearest level the model takes.
-    *web_search* is whether the web-search tool is on, already gated by the caller. With
-    *on_item* and no web search the answer is streamed, each item given as soon as it has
-    arrived; *on_event* is called at every event, so it may raise to end the call early.
+    *web_search* is whether the web-search tool is on, already gated by the caller. Every
+    call is streamed; with *on_item* and no web search each item is given as soon as it has
+    arrived. *on_event* is called at every event, so it may raise to end the call early.
 
     Raises OpenAIUnavailable when no answer came: no key is set or Anthropic refused it
     (*refused* then), Anthropic could not be reached, declined, was cut off, or answered in a
@@ -287,7 +326,7 @@ def ask_claude(
         raise OpenAIUnavailable(refused=True) from None
 
     model = get_model(conn, job)
-    streamed = on_item is not None and not web_search
+    live_items = on_item is not None and not web_search
     params = build_params(
         model,
         clamp_effort(model, effort),
@@ -295,18 +334,17 @@ def ask_claude(
         prompt,
         schema=schema,
         web_search=web_search,
-        streamed=streamed,
+        live_items=live_items,
     )
     started = monotonic()
     message: Any = None
     sent: list[Any] = []
     try:
         client = _client_for(api_key)
-        if on_item is not None and streamed:
-            message = _streamed(client, params, on_item, on_event)
-            sent.append(message)
-        else:
-            message = _created(client, params, sent)
+        deadline = started + _DEADLINE_SECONDS
+        message = _answered(
+            client, params, sent, deadline, on_item if live_items else None, on_event
+        )
         _refused_key = None
         _check_stop(message)
         items = items_from_text(_answer_text(message))
@@ -319,7 +357,9 @@ def ask_claude(
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
         served = getattr(message, "model", None) or model
-        log_usage(job, "anthropic", served, monotonic() - started, _usage_of(sent), conn)
+        log_usage(
+            job, "anthropic", served, monotonic() - started, _usage_of(sent), conn, requested=model
+        )
     if items is None:
         raise OpenAIUnavailable
     return screen_web_items(items) if web_search else items

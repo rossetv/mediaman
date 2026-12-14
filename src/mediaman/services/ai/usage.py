@@ -51,19 +51,31 @@ def log_usage(
     seconds: float,
     used: Usage | None,
     conn: sqlite3.Connection | None = None,
+    *,
+    requested: str | None = None,
 ) -> None:
     """One line for each call, answered or not; a call that used nothing known logs zeros.
-    With *conn*, a call that used tokens is added to its month's count and cost."""
+    With *conn*, a call that used tokens is added to its month's count and cost.
+
+    *model_id* is the model that answered and *requested* the one asked, when they can
+    differ: a fallback model with no price of its own is priced as the one asked."""
+    requested = requested or model_id
+
+    def estimate_of(used: Usage) -> float | None:
+        priced = cost(model_id, used)
+        return cost(requested, used) if priced is None else priced
+
     if conn is not None and used is not None:
-        _record(conn, provider, cost(model_id, used) or 0.0, now_utc())
+        _record(conn, provider, estimate_of(used) or 0.0, now_utc())
     used = used or Usage()
-    estimate = cost(model_id, used)
+    estimate = estimate_of(used)
     logger.info(
-        "AI usage job=%s provider=%s model=%s seconds=%.1f input=%d output=%d "
+        "AI usage job=%s provider=%s model=%s requested=%s seconds=%.1f input=%d output=%d "
         "cache_read=%d cache_write=%d reasoning=%s web_searches=%d cost_usd=%s",
         job,
         provider,
         model_id,
+        requested,
         seconds,
         used.input,
         used.output,
