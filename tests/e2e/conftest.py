@@ -167,7 +167,7 @@ class Tv:
 
     def press(self, key: str) -> None:
         self.page.keyboard.press(key)
-        # The app takes one move a frame, as a remote's held key comes faster than a TV draws.
+        # The app moves at the next frame, as a remote's held key comes faster than a TV draws.
         self.page.evaluate(
             "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
         )

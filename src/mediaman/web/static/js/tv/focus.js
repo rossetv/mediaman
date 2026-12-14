@@ -19,7 +19,7 @@
   var TV = window.TV = window.TV || {};
   var roots = [];            // where the focus may go now, the rows found in them in this order
   var current = null;
-  var pending = null, frame = 0;
+  var pressed = [], frame = 0;  // the presses not yet moved, and the frame that moves them
   var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
 
   function rowOf(node) {
@@ -138,6 +138,13 @@
     return nearest(items, middle(from));
   }
 
+  function moves() {
+    frame = 0;
+    var dirs = pressed;
+    pressed = [];
+    for (var i = 0; i < dirs.length; i++) move(dirs[i]);
+  }
+
   function move(dir) {
     if (!current || !inScope(current)) { settle(); return; }
     var row = rowOf(current);
@@ -216,16 +223,11 @@
     all: every,
     /* Its place among every focusable of the scope, or -1. */
     place: function () { return indexOf(every(), current); },
-    /* A key held down sends presses faster than a TV draws: one move per frame. */
+    /* A key held down sends presses faster than a slow TV draws: the presses since the last
+       frame all move at the next, each of them, so the screen is drawn on and none is lost. */
     press: function (dir) {
-      pending = dir;
-      if (frame) return;
-      frame = raf.call(window, TV.safe(function () {
-        frame = 0;
-        var d = pending;
-        pending = null;
-        move(d);
-      }));
+      pressed.push(dir);
+      if (!frame) frame = raf.call(window, TV.safe(moves));
     },
     move: move,
     /* The focus into `row`, going `dir`, landing as a move into it would; with no row to go to, the
@@ -235,6 +237,8 @@
       else if (current) bump(current, dir);
     },
     ok: function () {
+      // OK presses where the presses before it took the focus.
+      if (pressed.length) moves();
       var item = TV.focus.current();
       if (item && item.click) item.click();
     },
