@@ -332,7 +332,7 @@ def api_send_newsletter(
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
     """Start a send in the background and answer at once; the page follows it through
-    GET /api/newsletter/send/status. A press while a send runs joins that send.
+    GET /api/newsletter/send/status. A press while a send runs is refused.
     """
     global _send_thread, _send_result
     conn = get_db()
@@ -356,7 +356,11 @@ def api_send_newsletter(
 
     with _send_lock:
         if _send_thread is not None and _send_thread.is_alive():
-            return respond_ok({"status": "running"}, status=202)
+            return respond_err(
+                "send_running",
+                status=409,
+                message="A newsletter is already being sent. Wait for it to finish.",
+            )
 
         reserved = _NEWSLETTER_LIMITER.reserve(admin)
         if reserved is None:
