@@ -26,6 +26,7 @@
   var POLL_TRIES = 5; // polls in a row that may fail
   var KEPT = 30; // questions this page remembers
   var RECENT = 6;
+  var HALF_TYPED_MS = 600000; // a search followed this soon by a longer one it begins was that one, as the server folds them
   var STORE = 'mm.watch.ask'; // of this tab: what was asked and the run begun last, with whose they are
   var LIKES = 20; // pages of titles like one it remembers
   var LONGEST = 200; // of a question, as the server takes it
@@ -165,14 +166,22 @@
 
   function same(a, b) { return tidy(a).toLowerCase() === tidy(b).toLowerCase(); }
 
+  var searchedAt = {}; // when this page recorded each search, by its words in lower case
+
   /* Keep a search the person made, where their history is used. */
   function record(text) {
     var phrase = tidy(text);
     if (!state || !state.records || !phrase || (state.recent[0] && same(state.recent[0], phrase))) return;
     var mine = wipes;
+    var at = Date.now();
     send('post', '/searches', { q: phrase }).then(function (data) {
       if (!data.recorded || mine !== wipes || !state) return;
-      var rest = state.recent.filter(function (r) { return !same(r, phrase); });
+      var key = phrase.toLowerCase();
+      var rest = state.recent.filter(function (r) {
+        var k = tidy(r).toLowerCase();
+        return k !== key && !(key.indexOf(k) === 0 && at - (searchedAt[k] || -Infinity) <= HALF_TYPED_MS);
+      });
+      searchedAt[key] = at;
       state = Object.assign({}, state, { recent: [phrase].concat(rest).slice(0, RECENT) });
     }).catch(function () { /* the search itself is not held up by it */ });
   }
