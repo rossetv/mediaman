@@ -75,6 +75,12 @@ echo "MEDIAMAN_SECRET_KEY=$(openssl rand -hex 32)" > .env
 
 with `MEDIAMAN_SECRET_KEY: ${MEDIAMAN_SECRET_KEY}` under `environment:`. To keep it out of `docker inspect`, see [The key in a file](#the-key-in-a-file).
 
+If `/data/secret.key` holds a different key, the log warns at each start: without the variable, mediaman would use the file's key and could not read your settings. Once Settings shows your services, copy the key in use into the file:
+
+```bash
+docker compose exec -T mediaman sh -c 'k=$(printenv MEDIAMAN_SECRET_KEY) && [ -n "$k" ] && echo "$k" > /data/secret.key && echo ok'
+```
+
 **An admin from the command line**, without the setup page:
 
 ```bash
@@ -431,7 +437,7 @@ To change the key, for example because someone else may have seen it, keep the o
    docker compose exec mediaman mediaman-rotate-key
    ```
 
-   It names the settings it changed. It changes all of them or none, and you can run it again. Until it has run, the log warns that settings are still under the old key.
+   It names the settings it changed. It changes all of them or none, and you can run it again. Until it has run, the log warns that settings are still under the old key. If `/data/secret.key` is there, copy the new key into it afterwards, as under [Advanced](#advanced).
 
 5. After 181 days, remove the `MEDIAMAN_SECRET_KEY_PREVIOUS` line from `.env` and run `docker compose up -d`. The new key stays in `.env` from now on, so back `.env` up too. Links made with the old key then stop working. Unsubscribe links and pictures in emails last up to 181 days, and download links 14 days.
 

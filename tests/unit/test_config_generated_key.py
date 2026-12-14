@@ -84,3 +84,59 @@ def test_a_data_dir_that_cannot_hold_the_key_names_both_ways_out(monkeypatch, no
 
     with pytest.raises(ConfigError, match="MEDIAMAN_SECRET_KEY"):
         load_config()
+
+
+_OTHER_KEY = "fedcba9876543210" * 4
+
+
+def test_an_env_key_unlike_the_key_file_warns_without_showing_either(
+    monkeypatch, no_env_key, caplog
+):
+    (no_env_key / "secret.key").write_text(_OTHER_KEY + "\n")
+    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+
+    with caplog.at_level("WARNING", logger="mediaman.config"):
+        assert load_config().secret_key == _GOOD_KEY
+
+    warned = [r.getMessage() for r in caplog.records if "secret.key" in r.getMessage()]
+    assert len(warned) == 1
+    assert _GOOD_KEY not in warned[0]
+    assert _OTHER_KEY not in warned[0]
+
+
+def test_an_env_key_that_matches_the_key_file_says_nothing(monkeypatch, no_env_key, caplog):
+    (no_env_key / "secret.key").write_text(_GOOD_KEY + "\n")
+    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _GOOD_KEY)
+
+    with caplog.at_level("WARNING", logger="mediaman.config"):
+        load_config()
+
+    assert not [r for r in caplog.records if "secret.key" in r.getMessage()]
+
+
+def _no_hard_links(*_args):
+    raise PermissionError(1, "Operation not permitted")
+
+
+def test_a_data_dir_without_hard_links_still_gets_a_private_key(monkeypatch, no_env_key):
+    monkeypatch.setattr(os, "link", _no_hard_links)
+
+    cfg = load_config()
+
+    key_file = no_env_key / "secret.key"
+    assert key_file.read_text().strip() == cfg.secret_key
+    assert stat.S_IMODE(os.stat(key_file).st_mode) == 0o600
+    assert [p.name for p in no_env_key.iterdir()] == ["secret.key"]
+
+
+def test_without_hard_links_a_start_that_loses_the_race_takes_the_winners_key(
+    monkeypatch, no_env_key
+):
+    def other_start_wins(*_args):
+        (no_env_key / "secret.key").write_text(_OTHER_KEY + "\n")
+        _no_hard_links()
+
+    monkeypatch.setattr(os, "link", other_start_wins)
+
+    assert load_config().secret_key == _OTHER_KEY
+    assert (no_env_key / "secret.key").read_text().strip() == _OTHER_KEY

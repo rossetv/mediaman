@@ -8,6 +8,7 @@ import logging
 import os
 import secrets
 import stat
+import time
 from dataclasses import dataclass, field
 
 
@@ -161,6 +162,11 @@ def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
             os.link(tmp, path)
         except FileExistsError:
             return _read_secret_file("The key file", path), path, where
+        except OSError:
+            # SMB/CIFS and some FUSE mounts cannot make hard links.
+            won = _write_key_exclusive(path, key)
+            if not won:
+                return _read_written_key(path), path, where
     except OSError as exc:
         raise ConfigError(
             f"MEDIAMAN_SECRET_KEY or MEDIAMAN_SECRET_KEY_FILE must be set: no key "
@@ -171,6 +177,66 @@ def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
             os.unlink(tmp)
     logger.info("Wrote a new secret key to %s; back it up with the database", path)
     return key, path, where
+
+
+def _write_key_exclusive(path: str, key: str) -> bool:
+    """Create *path* holding *key*, mode 0600; False when another start made it first."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        # A half-written key must not be left for the next start to read.
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        raise
+    return True
+
+
+def _read_written_key(path: str) -> str:
+    """Read the key another start is writing to *path*, waiting briefly while it is empty.
+
+    Without a hard link the file appears before its key is in it, so a start
+    that lost the race can find it empty for a moment.
+    """
+    for _ in range(40):
+        try:
+            if os.path.getsize(path) > 0:
+                break
+        except OSError:
+            break
+        time.sleep(0.05)
+    return _read_secret_file("The key file", path)
+
+
+def _warn_if_key_file_differs(data_dir: str, secret: str, variable: str) -> None:
+    """Warn when ``<data_dir>/secret.key`` holds a key other than the one *variable* gave.
+
+    Neither key is logged. Without the warning, removing the variable later
+    starts mediaman on the file's key, which cannot read the saved settings.
+    """
+    path = os.path.join(data_dir, _KEY_FILE_NAME)
+    if not os.path.lexists(path):
+        return
+    try:
+        on_disk = _read_secret_file("The key file", path)
+    except ConfigError:
+        return
+    if secrets.compare_digest(on_disk.encode(), secret.encode()):
+        return
+    logger.warning(
+        "%s holds a different key from %s, which is the one in use. A start "
+        "without %s would use the file's key and could not read your saved "
+        "settings. Put the same key in the file: see 'Your own key' in docs/install.md.",
+        path,
+        variable,
+        variable,
+    )
 
 
 def _check_secret_strength(where: str, secret: str, *, warn_patterned: bool = True) -> None:
@@ -259,10 +325,13 @@ def load_config() -> Config:
         raise ConfigError("MEDIAMAN_DATA_DIR must not be empty")
 
     current = _secret_from_env("MEDIAMAN_SECRET_KEY")
+    from_env = current is not None
     if current is None:
         current = _data_dir_key(data_dir)
     secret_key, current_var, current_where = current
     _check_secret_strength(current_where, secret_key)
+    if from_env:
+        _warn_if_key_file_differs(data_dir, secret_key, current_var)
 
     # Set only while rotating the key; see docs/install.md. It is held to the
     # same bar: a weak old key accepted here would still pass links as valid.
