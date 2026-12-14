@@ -29,6 +29,7 @@ from mediaman.web.auth.password_hash import (
     set_user_email,
     set_user_role,
 )
+from mediaman.web.auth.password_hash._user_crud import EmailRequiredError
 from mediaman.web.auth.password_policy import password_issues
 from mediaman.web.auth.reauth import has_recent_reauth
 from mediaman.web.auth.user_crud import find_username_by_user_id
@@ -65,6 +66,14 @@ def _email_refused(address: str, exc: ValueError) -> Response:
 
 
 _LAST_ADMIN_MESSAGE = "There must be at least one admin. Make someone else an admin first."
+
+
+def _email_kept() -> Response:
+    return respond_err(
+        "email_required",
+        status=400,
+        message="An email address can be changed but not removed.",
+    )
 
 
 class _CreateUserBody(CreateUserBody):
@@ -337,8 +346,9 @@ def api_set_my_email(
     username: str = Depends(get_current_user),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Set or clear the signed-in user's notification email. Requires a recent reauth ticket, so
-    a stolen session cookie alone cannot redirect download alerts to an attacker's inbox.
+    """Set or change the signed-in user's notification email; once set it cannot be removed.
+    Requires a recent reauth ticket, so a stolen session cookie alone cannot redirect download
+    alerts to an attacker's inbox.
     """
     reserved = _reserve(
         request, _USER_MGMT_LIMITER, username, session_token, "user.email_update", audited=True
@@ -353,6 +363,9 @@ def api_set_my_email(
     except ValueError as exc:
         _USER_MGMT_LIMITER.release(username, reserved)
         return _email_refused(body.email, exc)
+    except EmailRequiredError:
+        _USER_MGMT_LIMITER.release(username, reserved)
+        return _email_kept()
     except EmailTakenError:
         # Counts, unlike other refused input: it tells that someone else has the address.
         logger.warning("user.email_update_rejected actor=%s", _sanitise_log_field(username))
@@ -367,11 +380,7 @@ def api_set_my_email(
             "internal_error", status=500, message="Couldn’t change the email. Try again."
         )
 
-    logger.info(
-        "user.email_updated actor=%s cleared=%s",
-        _sanitise_log_field(username),
-        not body.email.strip(),
-    )
+    logger.info("user.email_updated actor=%s", _sanitise_log_field(username))
     return respond_ok()
 
 
@@ -383,8 +392,9 @@ def api_set_user_email(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Set or clear another user's notification email. Requires a recent reauth ticket, like a
-    role change. A newsletter subscriber's address may be given, another user's never.
+    """Set or change another user's notification email; once set it cannot be removed.
+    Requires a recent reauth ticket, like a role change. A newsletter subscriber's address may
+    be given, another user's never.
     """
     reserved = _reserve(
         request,
@@ -421,6 +431,9 @@ def api_set_user_email(
     except ValueError as exc:
         _USER_MGMT_LIMITER.release(admin, reserved)
         return _email_refused(body.email, exc)
+    except EmailRequiredError:
+        _USER_MGMT_LIMITER.release(admin, reserved)
+        return _email_kept()
     except EmailTakenError:
         _USER_MGMT_LIMITER.release(admin, reserved)
         return respond_err("email_taken", status=409, message="Another user has this address.")
@@ -433,10 +446,9 @@ def api_set_user_email(
         )
     email = body.email.strip() or None
     logger.info(
-        "user.email_updated actor=%s target=%s cleared=%s",
+        "user.email_updated actor=%s target=%s",
         _sanitise_log_field(admin),
         _sanitise_log_field(target_username),
-        email is None,
     )
     return respond_ok({"email": email})
 

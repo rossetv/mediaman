@@ -1,7 +1,7 @@
 """Tests for ``PATCH /api/users/me/email``.
 
-The endpoint lets the current authenticated admin set or clear their
-notification email. It is gated by the same has_recent_reauth ticket
+The endpoint lets the current authenticated admin set or change their
+notification email; once set it is never removed. It is gated by the same has_recent_reauth ticket
 already used by POST /api/users and POST /api/users/{id}/unlock — a
 stolen session cookie alone cannot redirect download alerts.
 """
@@ -65,9 +65,19 @@ class TestPatchOwnEmail:
         assert resp.json()["ok"] is True
         assert get_user_email(conn, "admin") == "ops@example.com"
 
-    def test_empty_email_clears_email(self, app_factory, authed_client, conn):
+    def test_an_empty_email_is_refused_and_the_old_one_stays(
+        self, app_factory, authed_client, conn
+    ):
         client = _ticketed_client(app_factory, authed_client, conn)
         set_user_email(conn, "admin", "ops@example.com")
+        resp = client.patch("/api/users/me/email", json={"email": "  "})
+        assert (resp.status_code, resp.json()["error"]) == (400, "email_required")
+        assert get_user_email(conn, "admin") == "ops@example.com"
+
+    def test_an_empty_email_without_one_on_file_changes_nothing(
+        self, app_factory, authed_client, conn
+    ):
+        client = _ticketed_client(app_factory, authed_client, conn)
         resp = client.patch("/api/users/me/email", json={"email": ""})
         assert resp.status_code == 200
         assert get_user_email(conn, "admin") is None
@@ -140,18 +150,15 @@ class TestPatchOwnEmail:
         assert row["actor"] == "admin"
         assert '"cleared":false' in row["detail"]
 
-    def test_patch_clear_email_writes_audit_with_cleared_true(
-        self, app_factory, authed_client, conn
-    ):
+    def test_a_refused_removal_writes_no_audit_row(self, app_factory, authed_client, conn):
         client = _ticketed_client(app_factory, authed_client, conn)
         set_user_email(conn, "admin", "ops@example.com")
         resp = client.patch("/api/users/me/email", json={"email": ""})
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         row = conn.execute(
             "SELECT detail FROM audit_log WHERE action = 'sec:user.email_updated'"
         ).fetchone()
-        assert row is not None
-        assert '"cleared":true' in row["detail"]
+        assert row is None
 
     def test_patch_email_writes_audit_row_on_rate_limit(self, app_factory, authed_client, conn):
         client = _ticketed_client(app_factory, authed_client, conn)
@@ -221,13 +228,13 @@ class TestAnAddressOfSomeoneElse:
         assert self._set(viewer, "casey@example.com").status_code == 400
         assert get_user_email(conn, "admin") == "reader@example.com"
 
-    def test_an_address_already_held_can_be_saved_again_and_given_up(self, viewer, conn):
+    def test_an_address_already_held_can_be_saved_again_but_not_given_up(self, viewer, conn):
         conn.execute("UPDATE admin_users SET email = 'casey@example.com' WHERE username = 'admin'")
         conn.commit()
 
         assert self._set(viewer, "Casey@example.com").status_code == 200
-        assert self._set(viewer, "").status_code == 200
-        assert self._set(viewer, "casey@example.com").status_code == 400
+        assert self._set(viewer, "").status_code == 400
+        assert get_user_email(conn, "admin") == "Casey@example.com"
 
     def test_the_record_says_which_address_was_set_and_which_it_replaced(self, viewer, conn):
         self._set(viewer, "one@example.com")
@@ -261,13 +268,14 @@ class TestAnAdminSetsSomeoneElses:
     def _set(self, client, user_id, email):
         return client.patch(f"/api/users/{user_id}/email", json={"email": email})
 
-    def test_a_newsletter_readers_address_can_be_given_and_taken_back(self, client, vic, conn):
+    def test_a_newsletter_readers_address_can_be_given_but_not_taken_back(self, client, vic, conn):
         assert self._set(client, vic, " reader@example.com ").status_code == 200
         assert get_user_email(conn, "vic") == "reader@example.com"
         assert get_user_email(conn, "admin") is None
 
-        assert self._set(client, vic, "").status_code == 200
-        assert get_user_email(conn, "vic") is None
+        resp = self._set(client, vic, "")
+        assert (resp.status_code, resp.json()["error"]) == (400, "email_required")
+        assert get_user_email(conn, "vic") == "reader@example.com"
 
     def test_an_address_another_user_holds_is_never_given(self, client, vic, conn):
         set_user_email(conn, "admin", "boss@example.com")
