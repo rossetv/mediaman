@@ -617,11 +617,33 @@ def test_cancel_under_reduced_motion_hides_the_card_at_once(markup):
     assert out["afterClick"]["hidden"] is True
 
 
-@pytest.mark.parametrize("way", ["click", "touch", "space", "escape", "button"])
+@pytest.mark.parametrize("way", ["click", "touch", "escape"])
 def test_a_stop_during_the_countdown_stays_at_the_end_and_never_replays(markup, way):
     out = run(markup, "upnext_stops")
-    assert out[way] == {"counting": "Pause", "replayed": 0, "leaving": True, "after": "Play"}
+    assert out[way] == {"counting": "Play", "replayed": 0, "leaving": True, "after": "Play"}
     assert out["href"] == "/watch/play/1"
+
+
+@pytest.mark.parametrize("how", ["tab", "refocus"])
+def test_space_on_cancel_the_person_reached_cancels_it_and_does_not_replay(markup, how):
+    out = run(markup, "upnext_cancel_refocused", plays=how)
+    assert out == {"asked": True, "replayed": 0, "leaving": True}
+
+
+@pytest.mark.parametrize("way", ["button", "space", "k"])
+def test_play_during_the_countdown_stops_it_and_plays_the_episode_again(markup, way):
+    out = run(markup, "upnext_stops")
+    assert out[way]["counting"] == "Play"
+    assert (out[way]["replayed"], out[way]["leaving"]) == (1, True)
+    assert out["href"] == "/watch/play/1"
+
+
+def test_hls_js_runs_in_the_page_s_own_worker_file_and_lets_go_of_what_has_played(markup):
+    out = run(markup, "hls_config")
+    assert out["worker"] is True
+    assert out["path"] == out["named"]
+    assert out["path"].startswith("/static/")
+    assert out["backBuffer"] == 90
 
 
 def test_after_the_countdown_only_play_itself_replays(markup):
@@ -1084,6 +1106,28 @@ def test_a_menu_that_would_open_past_the_left_of_the_window_is_moved_in(markup):
         "fits": "",
         "chooser": "-143px",
     }
+
+
+def test_a_menu_opened_on_a_phone_on_its_side_clears_its_notch_and_the_title(markup):
+    out = run(markup, "menu_clear")
+    # 12 px from the notch (47 px), and 12 px under the title, whose foot is at 120.
+    assert out == {"marginRight": "-39px", "maxHeight": "164px"}
+
+
+def test_a_menu_that_would_open_past_the_right_of_the_window_is_moved_in_clear_of_a_notch(markup):
+    # Its right at 1100, the window 1000 wide, 10 px of notch and 12 px of edge: 122 px in.
+    assert run(markup, "menu_short_right")["marginRight"] == "122px"
+
+
+def test_a_menu_in_a_short_window_keeps_a_few_rows_and_a_deeper_view_is_measured_again(markup):
+    out = run(markup, "languages_short_menu")
+    # 14 px would be left under the title: it keeps its head and two rows.
+    assert out["short"] == {"maxHeight": "132px"}
+    # Where two rows would not fit under the top of the window, it reaches 12 px from it, no further.
+    assert out["tiny"] == {"maxHeight": "104px"}
+    assert out["roomy"] == {"maxHeight": ""}
+    # The first view fits under the title; the deeper one, 396 px from a foot at 296, does not.
+    assert out["deeper"] == {"first": "", "deeper": "164px", "deep": True}
 
 
 def test_an_open_menu_is_kept_inside_a_window_that_narrows_or_turns(markup):
@@ -1697,7 +1741,7 @@ def test_autoplay_off_shows_the_next_episode_and_waits(markup):
 
 def test_autoplay_turned_on_and_off_over_the_card_starts_and_stops_the_countdown(markup):
     out = run(markup, "autoplay_off")
-    assert out["on"] == {"hidden": False, "counts": True, "play": "Pause"}
+    assert out["on"] == {"hidden": False, "counts": True, "play": "Play"}
     assert out["offAgain"] == {"hidden": False, "counts": False, "play": "Play"}
 
 
@@ -3900,12 +3944,14 @@ def test_a_full_row_of_controls_gives_up_the_mute_then_shortens_its_pills_then_d
     out = run(markup, "row_fit")
     # Not inside the observer's own call: a change there logs a ResizeObserver loop in WebKit.
     assert out["early"] == []
+    # Out to the screen's edges only where the shorter pills are not enough on their own.
     assert out["widths"] == [
         [],
         ["is-snug"],
         ["is-snug", "is-tight"],
-        ["is-snug", "is-tight", "is-crowded"],
-        ["is-snug", "is-tight", "is-crowded"],
+        ["is-snug", "is-tight", "is-to-edge"],
+        ["is-snug", "is-tight", "is-to-edge", "is-crowded"],
+        ["is-snug", "is-tight", "is-to-edge", "is-crowded"],
         [],
     ]
     # A control shown, hidden or relabelled is seen even where the row keeps its own size.
