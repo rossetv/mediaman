@@ -180,9 +180,10 @@
 
   var shownStorage = null;
 
+  // What the eviction switch on the page says, or null with no switch to read.
   function evictionOn() {
     var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
-    return !tog || tog.getAttribute('aria-checked') === 'true';
+    return tog ? tog.getAttribute('aria-checked') === 'true' : null;
   }
 
   // The same figures in words, above Cleanup's settings.
@@ -201,9 +202,20 @@
         : 'Couldn’t read the disks. Reload to try again.';
       return;
     }
-    // The switch turned off and not yet saved: read as it will once saved, with only the free space available.
-    if (f.configured && !f.would_be && !evictionOn()) {
+    // The switch turned and not yet saved: read as it will once saved. Off, only the free space is
+    // available; on, each disk's free space above what it keeps free plus what it could reclaim.
+    if (f.configured && !f.would_be && evictionOn() === false) {
       f = Object.assign({}, f, { would_be: true, available_bytes: f.free_bytes, above_keep_free_bytes: f.free_bytes, short_of_keep_free_bytes: 0 });
+    } else if (f.configured && f.would_be && evictionOn() === true) {
+      var above = 0, available = 0;
+      (f.disks || []).forEach(function (d) {
+        above += Math.max(d.free_bytes - d.keep_free_bytes, 0);
+        available += Math.max(d.free_bytes + d.reclaimable_bytes - d.keep_free_bytes, 0);
+      });
+      f = Object.assign({}, f, {
+        would_be: false, available_bytes: available, above_keep_free_bytes: above,
+        short_of_keep_free_bytes: Math.max(above + f.reclaimable_bytes - available, 0),
+      });
     }
     box.classList.toggle('is-idle', f.would_be);
     var total = f.total_bytes || 1;

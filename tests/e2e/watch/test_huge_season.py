@@ -442,3 +442,43 @@ def test_a_fast_scroll_up_a_huge_season_keeps_the_rows_on_screen_where_they_stan
     page.context.close()
     # Rows drawn again above the screen eased in anew, which moved those on it by 1 to 8 px.
     assert most < 0.5
+
+
+# Scrolls the panel so that the first row wholly in it starts just under its top, behind the bar
+# that stays there on a phone; that row's place, and the bar's foot.
+_ROW_UNDER_BAR = """() => {
+  const ttl = document.querySelector('.ttl');
+  const top = () => ttl.getBoundingClientRect().top;
+  const first = () => [...ttl.querySelectorAll('.watch-eprow')]
+    .find((li) => li.getBoundingClientRect().top >= top());
+  ttl.scrollTop += first().getBoundingClientRect().top - top() - 2;
+  const li = first();
+  return [li.getAttribute('aria-posinset'), li.getBoundingClientRect().top,
+    document.querySelector('.ttl__bar').getBoundingClientRect().bottom];
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_tab_from_a_list_on_a_phone_skips_the_row_behind_the_bar(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open_show(browser, watch_state, 2400, viewport="390")
+    capture.settle(page)
+    page.locator(_row(3)).locator(".watch-ep").focus()
+    _draw_rows(page, 600)
+    page.locator(".ttl .watch-eprow").last.scroll_into_view_if_needed()
+    capture.settle(page)
+    held = page.evaluate("() => document.activeElement.className")
+    hidden, top, bar = page.evaluate(_ROW_UNDER_BAR)
+    capture.settle(page)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(300)
+    row = page.evaluate(
+        "() => { const li = document.activeElement.closest('.watch-eprow');"
+        " return [li.getAttribute('aria-posinset'), li.getBoundingClientRect().top]; }"
+    )
+    page.context.close()
+    assert held == "watch-episodes"
+    assert top < bar, (top, bar)
+    assert row[0] != hidden
+    assert row[1] >= bar - 1, (row, bar)

@@ -347,6 +347,11 @@ _EPISODE = """() => {
 }"""
 
 
+# Whether each of the season's episodes *ns*, counted from 1, is drawn.
+_SHOWN = """(ns) => ns.map((n) => getComputedStyle(
+  document.querySelector(`.is-eps .tvt-card:nth-child(${n})`)).visibility === 'visible')"""
+
+
 def _swell(route) -> None:
     """A season's episodes, told as thousands."""
     answer = route.fetch()
@@ -378,13 +383,16 @@ def test_presses_along_a_season_of_thousands_land_one_episode_each_without_a_han
     while tv.page.evaluate(_EPISODE) != 1:
         tv.press("ArrowDown")
     tv.page.evaluate(_FRAME_GAPS)
-    presses = 12
+    # Past the cards drawn either side of the focus, so those it leaves behind go.
+    presses = 40
     for _ in range(presses):
         tv.page.keyboard.press("ArrowRight")
         tv.page.wait_for_timeout(REMOTE_MS)
     tv.focus_shown()
     assert tv.page.evaluate(_EPISODE) == presses + 1
     assert tv.page.evaluate("() => window.__gap") < FRAME_GAP_MS
+    shown = tv.page.evaluate(_SHOWN, [1, 11, presses + 1, presses + 31, presses + 32])
+    assert shown == [False, True, True, True, False], shown
 
 
 # ── mediaman killed while a TV plays, and started again ──

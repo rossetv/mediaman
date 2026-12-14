@@ -1410,9 +1410,13 @@
     var search = window.MMWatch.search;
     var like = search && search.canLike && search.canLike(cur.ref) && actions.appendChild(skel('skel--pill', '205px'));
     if (like) like.style.minWidth = '181px'; // as its words are on a phone
-    var trailer = actions.appendChild(skel('skel--pill', '158px'));
+    // Most titles have a trailer: room is kept for one unless what is known of it already says not.
+    var early = cur.data || (ahead && ahead.ref === cur.ref ? ahead.data : null);
+    var trailer = !early || trailerKey(early) ? actions.appendChild(skel('skel--pill', '158px')) : null;
     // Watched: round, beside the first button after Play, as fillActions puts it.
-    if (held) (like || trailer).after(skel('skel--pill mk-title'));
+    var mark = held && skel('skel--pill mk-title');
+    if (mark && (like || trailer)) (like || trailer).after(mark);
+    else if (mark) actions.appendChild(mark);
     main.appendChild(actions);
     var under = el('div', 'ttl__under');
     // Its card says how far it was watched, as the page is about to.
@@ -4700,9 +4704,11 @@
     ol.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab' || e.target !== ol || e.altKey || e.ctrlKey || e.metaKey) return;
       var view = root.getBoundingClientRect();
+      // Not under the bar that stays at the top on a phone.
+      var top = view.top + (parseFloat(getComputedStyle(root).scrollPaddingTop) || 0);
       var seen = toArray(ol.children).filter(function (li) {
         var r = li.getBoundingClientRect();
-        return r.top >= view.top && r.bottom <= view.bottom;
+        return r.top >= top && r.bottom <= view.bottom;
       });
       var li = seen[e.shiftKey ? seen.length - 1 : 0];
       var stops = li ? toArray(li.querySelectorAll('a, button')).filter(function (n) { return n.getClientRects().length; }) : [];
