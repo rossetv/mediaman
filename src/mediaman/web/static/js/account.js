@@ -326,11 +326,12 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var email = input.value.trim();
-      if (isBusy(submit) || !changed()) return;
+      if (isBusy(submit)) return;
       if (!email) {
-        refuse('An email address can be changed but not removed.', true);
+        refuse(saved ? 'An email address can be changed but not removed.' : 'Enter an email address.', true);
         return;
       }
+      if (!changed()) return;
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
         refuse('That is not an email address.', true);
         return;

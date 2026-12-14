@@ -736,6 +736,15 @@ const scenarios = {
     }
     return out;
   },
+  // someone with no email who sends the field empty is asked for one, not told it cannot be removed
+  async emailNeverSet() {
+    const sent = [];
+    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: (url, body) => { sent.push(body); return Promise.resolve({ ok: true }); } }, { email: '' });
+    p.$('account-email').value = '  ';
+    p.fire('account-email-form', 'submit');
+    await settle();
+    return { sent, said: p.say('account-email-result') };
+  },
   async email() {
     const sent = [];
     let answer = () => Promise.resolve({ ok: true });

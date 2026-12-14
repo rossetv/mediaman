@@ -387,6 +387,12 @@ def test_email_is_sent_once_trimmed_and_each_outcome_is_said() -> None:
     assert out["cancelled"] == ["me-msg", "", False]
 
 
+def test_an_empty_email_from_someone_with_none_is_asked_for_one_not_told_it_cannot_be_removed() -> None:
+    out = _run("emailNeverSet")
+    assert out["sent"] == []
+    assert out["said"] == ["me-msg err", "Enter an email address."]
+
+
 def test_a_notification_switch_moves_at_once_and_is_saved_alone() -> None:
     out = _run("notifySwitches")
     # one request for the one switch pressed, however often it is pressed meanwhile
