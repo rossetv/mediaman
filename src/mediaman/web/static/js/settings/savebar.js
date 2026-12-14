@@ -412,6 +412,7 @@
       else el.value = values[el.id];
     });
     if (MM.settings.toggles && MM.settings.toggles.sync) MM.settings.toggles.sync();
+    if (MM.settings.integrations && MM.settings.integrations.showMailProvider) MM.settings.integrations.showMailProvider();
   }
 
   function restoreSaved() {

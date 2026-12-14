@@ -26,7 +26,7 @@ Anything in this repository is in scope, including:
 - Token signing, encryption, and key derivation (`src/mediaman/crypto/`, anything that consumes `MEDIAMAN_SECRET_KEY`).
 - Web request handling and route input validation (`src/mediaman/web/`).
 - Filesystem operations performed during deletion or scanning.
-- Outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, TMDB, OMDb, OpenAI).
+- Outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI).
 
 Out of scope:
 

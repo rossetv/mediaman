@@ -1,0 +1,80 @@
+"""What every mail provider's client offers, and the checks they share."""
+
+from __future__ import annotations
+
+import smtplib
+from typing import Protocol
+
+import requests
+from urllib3.exceptions import NewConnectionError
+
+from mediaman.core.format import log_snippet, mask_addresses
+from mediaman.services.infra import SafeHTTPError
+
+
+class MailSender(Protocol):
+    def send(
+        self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None
+    ) -> None: ...
+
+    def check_reachable(self) -> None: ...
+
+
+class MailTransportError(Exception):
+    """A send or check through a mail server failed; a later try may work. *server* is the
+    host and port it was sent to, when that is not an HTTP API.
+    """
+
+    def __init__(self, message: str = "", *, server: str | None = None) -> None:
+        super().__init__(message)
+        self.server = server
+
+
+def _said(reply: bytes | str) -> str:
+    return reply.decode("utf-8", "replace") if isinstance(reply, bytes) else reply
+
+
+def describe_refusal(exc: BaseException) -> str:
+    """What the provider answered, as one line for a log, with every address in it masked."""
+    server = exc.server if isinstance(exc, MailTransportError) else None
+    if isinstance(exc, MailTransportError) and exc.__cause__ is not None:
+        exc = exc.__cause__
+    if isinstance(exc, SafeHTTPError):
+        answer = f"HTTP {exc.status_code} {exc.body_snippet}"
+    elif isinstance(exc, smtplib.SMTPRecipientsRefused):
+        answer = "; ".join(f"{code} {_said(reply)}" for code, reply in exc.recipients.values())
+    elif isinstance(exc, smtplib.SMTPResponseException):
+        answer = f"{exc.smtp_code} {_said(exc.smtp_error)}"
+    elif isinstance(exc, MailTransportError):
+        answer = str(exc)
+    else:
+        answer = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    if server:
+        answer = f"{server} {answer}"
+    return log_snippet(mask_addresses(answer), 200)
+
+
+# Characters that must never appear in RFC 2822 header values (subject,
+# from, to) — a newline would allow header injection.
+_HEADER_INJECT_CHARS = frozenset("\r\n\0")
+
+
+def validate_header_value(value: str, field: str) -> None:
+    """Raise ValueError if *value* contains CR, LF, or NUL (header injection guard)."""
+    if any(c in value for c in _HEADER_INJECT_CHARS):
+        raise ValueError(f"Header field '{field}' contains illegal characters")
+
+
+def request_never_left(exc: Exception) -> bool:
+    """True when the failure happened before the request was sent, so a retry cannot duplicate it.
+
+    That is a connect timeout, or a connection that could not be opened (refused, no route,
+    DNS failure). A read timeout or a reset after the request went out may mean the provider
+    accepted the message, so it is not retried.
+    """
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    if isinstance(exc, requests.exceptions.ConnectionError) and exc.args:
+        reason = getattr(exc.args[0], "reason", None)
+        return isinstance(reason, NewConnectionError)
+    return False

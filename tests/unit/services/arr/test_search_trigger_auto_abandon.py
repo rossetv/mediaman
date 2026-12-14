@@ -586,9 +586,7 @@ class TestAutoAbandonClosesTheRequests:
         )
         mailgun = MagicMock()
         mailgun.send.side_effect = RuntimeError("mail down")
-        monkeypatch.setattr(
-            "mediaman.services.mail.mailgun.load_mailgun_client", lambda c, k: mailgun
-        )
+        monkeypatch.setattr("mediaman.services.mail.provider.load_mailer", lambda c, k: mailgun)
         monkeypatch.setattr(_st, "build_sonarr_from_db", lambda c, sk: None)
         monkeypatch.setattr(_st, "maybe_trigger_search", lambda *a, **kw: None)
         monkeypatch.setattr(_st, "retry_stuck_imports", lambda *a, **kw: None)

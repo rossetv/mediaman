@@ -4,7 +4,7 @@ Owns the "build the Jinja template, gather TMDB/Sonarr/Radarr metadata,
 and render the email payload" concern, kept apart from
 mediaman.services.downloads.notifications so the orchestration
 file stays scannable; the orchestrator drives DB claims, *arr probes,
-and Mailgun dispatch only.
+and the mail provider's dispatch only.
 
 Threat model
 ------------

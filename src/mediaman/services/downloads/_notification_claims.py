@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 #: How long an in-flight claim is allowed before reconcile treats the row as
 #: stranded by a crashed worker.  Generous enough to outlast the slowest
-#: legitimate notify pipeline (Mailgun retries, slow SMTP), short enough that
+#: legitimate notify pipeline (mail provider retries, slow SMTP), short enough that
 #: a stranded row is recovered on the next tick after it rather than waiting
 #: for the operator to notice.
 STRANDED_CLAIM_GRACE_SECONDS = 3600
@@ -191,7 +191,7 @@ def _release_claim(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> Non
 
 def _release_claims_bulk(conn: sqlite3.Connection, rows: list[ClaimedNotificationRow]) -> None:
     """Roll claimed rows back to notified=0 in one transaction; a no-op for empty *rows*.
-    Per-row release cost an fsync per row on every tick while Mailgun is unconfigured. A
+    Per-row release cost an fsync per row on every tick while email is unconfigured. A
     row another tick has claimed since is left to it.
     """
     if not rows:

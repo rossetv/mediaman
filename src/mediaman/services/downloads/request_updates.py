@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import requests
 
-from mediaman.core.format import log_snippet, mask_email
+from mediaman.core.format import mask_email
 from mediaman.core.time import now_iso, now_utc
 from mediaman.services.downloads._notification_claims import (
     STILL_LIVE,
@@ -37,13 +37,13 @@ from mediaman.services.downloads._notification_email import (
 from mediaman.services.downloads.notifications import (
     _fetch_suggestions_batch,
     _give_up,
-    _mask_addresses,
     _refused_for_good,
 )
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.mail.sending import MailTransportError, describe_refusal
 
 if TYPE_CHECKING:
-    from mediaman.services.mail.mailgun import MailgunClient
+    from mediaman.services.mail.sending import MailSender
 
 logger = logging.getLogger(__name__)
 
@@ -240,14 +240,15 @@ def _unclaim(conn: sqlite3.Connection, row_id: int, column: str, stamp: str) -> 
 
 def _deliver(
     conn: sqlite3.Connection,
-    mailgun: MailgunClient,
+    mailer: MailSender,
     row: ClaimedNotificationRow,
     column: str,
     payload: tuple[str, str],
 ) -> None:
     """Claim *row*'s mail by *column*, send it, and free the claim when the send fails.
 
-    An address Mailgun refuses for good is given up as the ready mail gives it up.
+    An address Mailgun refuses for good is given up as the ready mail gives it up. A
+    provider's refusal is logged as one line with every address in it masked.
     """
     guard = "notified = 0" if column == _LOOKING else _GIVEN_UP
     try:
@@ -259,28 +260,29 @@ def _deliver(
         return
     subject, html = payload
     try:
-        mailgun.send(to=row.email, subject=subject, html=html)
+        mailer.send(to=row.email, subject=subject, html=html)
     except SafeHTTPError as exc:
         if _refused_for_good(exc, row.email):
-            reply = log_snippet(_mask_addresses(exc.body_snippet), 200)
             logger.warning(
-                "Request update id=%s to %s for '%s' cannot be sent — giving it up: HTTP %s %s",
+                "Request update id=%s to %s for '%s' cannot be sent — giving it up: %s",
                 row.id,
                 mask_email(row.email),
                 row.title,
-                exc.status_code,
-                reply,
+                describe_refusal(exc),
             )
             if column == _LOOKING:
                 _give_up(conn, row)
             return
-        _failed(conn, row, column, stamp)
+        _failed(conn, row, column, stamp, describe_refusal(exc))
+        return
+    except MailTransportError as exc:
+        _failed(conn, row, column, stamp, describe_refusal(exc))
         return
     except requests.RequestException:
         _failed(conn, row, column, stamp)
         return
     except ValueError:
-        # Mailgun's client turns down an address or subject no try would change.
+        # The client turns down an address or subject no try would change.
         logger.warning(
             "Request update id=%s to %s for '%s' cannot be sent — giving it up",
             row.id,
@@ -294,14 +296,32 @@ def _deliver(
     logger.info("Request update sent to %s for '%s'", mask_email(row.email), row.title)
 
 
-def _failed(conn: sqlite3.Connection, row: ClaimedNotificationRow, column: str, stamp: str) -> None:
-    logger.warning(
-        "Request update id=%s to %s for '%s' failed; trying again later",
-        row.id,
-        mask_email(row.email),
-        row.title,
-        exc_info=True,
-    )
+def _failed(
+    conn: sqlite3.Connection,
+    row: ClaimedNotificationRow,
+    column: str,
+    stamp: str,
+    reply: str | None = None,
+) -> None:
+    """Log the failure and free the claim. With the provider's *reply*, already masked, the
+    line says it instead of a traceback, which would hold the reply unmasked.
+    """
+    if reply is None:
+        logger.warning(
+            "Request update id=%s to %s for '%s' failed; trying again later",
+            row.id,
+            mask_email(row.email),
+            row.title,
+            exc_info=True,
+        )
+    else:
+        logger.warning(
+            "Request update id=%s to %s for '%s' failed; trying again later: %s",
+            row.id,
+            mask_email(row.email),
+            row.title,
+            reply,
+        )
     _unclaim(conn, row.id, column, stamp)
 
 
@@ -313,19 +333,19 @@ def send_request_updates(
     now: float,
 ) -> None:
     """Send the "couldn't find it" mails owed and the "still looking" mails due, for the
-    titles *cards* show searching at *now*. Nothing is sent, or claimed, when Mailgun is not
-    set up.
+    titles *cards* show searching at *now*, through the mail provider chosen. Nothing is
+    sent, or claimed, when it is not set up.
     """
     from mediaman.services.infra import get_string_setting
-    from mediaman.services.mail.mailgun import load_mailgun_client
+    from mediaman.services.mail.provider import load_mailer
 
     not_found = _not_found_due(conn)
     looking = _still_looking_due(conn, cards, now)
     if not (not_found or looking):
         return
-    mailgun = load_mailgun_client(conn, secret_key)
-    if mailgun is None:
-        logger.debug("Request updates skipped — Mailgun not configured")
+    mailer = load_mailer(conn, secret_key)
+    if mailer is None:
+        logger.debug("Request updates skipped — mail not configured")
         return
     base_url = get_string_setting(conn, "base_url", secret_key=secret_key)
     suggestions = _fetch_suggestions_batch(conn, [row for row, _ in not_found] + looking)
@@ -344,7 +364,7 @@ def send_request_updates(
     ]
     for row, column, template, label in jobs:
         try:
-            _deliver(conn, mailgun, row, column, payload(row, template, label))
+            _deliver(conn, mailer, row, column, payload(row, template, label))
         except Exception:  # rationale: one row's mail must not stop every pass for the rest
             logger.warning(
                 "Request update id=%s to %s for '%s' could not be built",

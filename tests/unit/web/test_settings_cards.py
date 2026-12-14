@@ -93,6 +93,13 @@ def test_a_save_no_longer_sends_the_tmdb_api_key() -> None:
 # Sync now
 
 
+def test_a_passing_test_that_proves_less_says_what_is_still_unchecked() -> None:
+    note = "Amazon SES took the keys and the region."
+    out = _cards("passNote", json.dumps({"ok": True, "message": note}))
+    assert out == {"pill": "Connected", "said": [["toast", note]]}
+    assert _cards("passNote", json.dumps({"ok": True}))["said"] == []
+
+
 def test_sync_now_says_how_many_items_synced() -> None:
     out = _cards("sync", json.dumps({"ok": True, "synced": 1204, "errors": 0, "removed": 0}))
     assert out["shown"] == "Synced ✓"
@@ -145,7 +152,7 @@ def test_each_test_button_is_named_for_its_service() -> None:
         for el, _ in _tree().find(lambda el: "data-test-service" in el)
     }
     assert names["sonarr"] == "Test Sonarr"
-    assert names["mailgun"] == "Test Email (Mailgun)"
+    assert names["email"] == "Test Email"
     assert len(names) == 9
 
 
@@ -157,7 +164,9 @@ def test_the_server_has_no_card_since_its_size_comes_from_docker() -> None:
     assert ">Server</button>" not in _integrations()
 
 
-SERVICES = ["plex", "sonarr", "radarr", "nzbget", "docker", "mailgun", "openai", "tmdb", "omdb"]
+SERVICES = ["plex", "sonarr", "radarr", "nzbget", "docker", "email", "openai", "tmdb", "omdb"]
+# Email wears its provider's mark: Mailgun's, while no other provider has been chosen.
+MARKS = {"email": "mailgun"}
 
 
 def _logos() -> set[str]:
@@ -174,10 +183,10 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
             for el, around in tree.find(lambda el: el["tag"] == "use")
             if card in around and any(_has_class(a, "glyph") for a in around)
         ]
-        assert uses == [f"#logo-{service}"], service
+        assert uses == [f"#logo-{MARKS.get(service, service)}"], service
     # A tile holds its mark and no letters.
     assert not re.search(r'class="glyph[^"]*"[^>]*>\s*\w', _integrations())
-    assert {f"logo-{s}" for s in SERVICES} == _logos()
+    assert {f"logo-{s}" for s in SERVICES} | {"logo-mailgun"} == _logos()
 
 
 def test_the_overview_shows_each_service_s_logo_and_links_to_its_row() -> None:
@@ -185,13 +194,39 @@ def test_the_overview_shows_each_service_s_logo_and_links_to_its_row() -> None:
     html = env.get_template("settings/_sec_overview.html").render(settings={})
     for service in SERVICES:
         assert f'href="#intg-{service}"' in html, service
-        assert f'href="#logo-{service}"' in html, service
+        assert f'href="#logo-{MARKS.get(service, service)}"' in html, service
     # Docker is optional: with no proxy address it has no tile.
     assert re.search(r'<li[^>]*data-ov-service="docker"[^>]*\bhidden', html)
     shown = env.get_template("settings/_sec_overview.html").render(
         settings={"docker_proxy_url": "http://docker-proxy:2375"}
     )
     assert not re.search(r'<li[^>]*data-ov-service="docker"[^>]*\bhidden', shown)
+
+
+@pytest.mark.parametrize(
+    ("saved", "shown", "mark"),
+    [
+        ({}, "mailgun", "mailgun"),
+        ({"mail_provider": "mailgun"}, "mailgun", "mailgun"),
+        ({"mail_provider": "ses"}, "ses", "email"),
+        ({"mail_provider": "smtp"}, "smtp", "email"),
+    ],
+)
+def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, mark) -> None:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    html = env.get_template("settings/_sec_integrations.html").render(settings=saved)
+    rows = re.findall(
+        r'<div class="fld-row[^"]*"\s+data-shown-by="mail_provider"\s+data-shown-for="(\w+)"( hidden)?',
+        html,
+    )
+    assert {p for p, hidden in rows if not hidden} == {shown}
+    assert {p for p, _ in rows} == {"mailgun", "ses", "smtp"}
+    assert re.search(rf'<option value="{shown}" selected>', html)
+    card = html[html.index('id="intg-email"') :]
+    assert card.index(f'href="#logo-{mark}"') < card.index("intg-card-bd")
+    overview = env.get_template("settings/_sec_overview.html").render(settings=saved)
+    tile = overview[overview.index('data-ov-service="email"') :]
+    assert tile.index(f'href="#logo-{mark}"') < tile.index("</li>")
 
 
 def test_a_connected_service_is_a_dot_named_connected_with_no_words() -> None:

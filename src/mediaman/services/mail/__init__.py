@@ -1,6 +1,8 @@
-"""Mailgun email client — newsletter rendering, recipient management, and dispatch.
+"""Email — the provider clients, newsletter rendering, recipient management, and dispatch.
 
-Sub-packages: ``mailgun`` (low-level Mailgun API wrapper), ``newsletter``
+Modules: ``provider`` (which provider sends, and its client built from the
+settings), ``mailgun``, ``ses`` (Amazon SES v2, signed by ``sigv4``) and
+``smtp`` (the clients), ``sending`` (what they share), and ``newsletter``
 (HTML rendering, per-recipient token minting, and bulk dispatch). The
 unsubscribe-token flow is threaded through from ``mediaman.crypto`` so PII
 never appears in server logs or query strings.

@@ -19,6 +19,7 @@
  *   MM.dom  (core/dom.js)
  *   window.UIFeedback (confirm dialog, toasts)
  *   MM.settings.rows (settings/rows.js)
+ *   MM.settings.integrations.mailFields, .mailKeys (settings/integrations.js)
  *
  * Exposes:
  *   MM.settings.newsletter.init()
@@ -243,16 +244,20 @@
         rows.close(newsletterPanel, clearStatus);
       }
 
-      // A send needs Email (Mailgun) and a Base URL; say what is missing in the words the
-      // server answers with, or that a change waits for Save Settings.
-      var setupFields = ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address', 'base_url']
-        .map(function (id) { return document.getElementById(id); });
-      var baseUrlField = setupFields[3];
+      // A send needs Email, from the provider chosen, and a Base URL; say what is missing in
+      // the words the server answers with, or that a change waits for Save Settings.
+      function field(id) { return document.getElementById(id); }
+      function fieldText(id) { var f = field(id); return f ? f.value : ''; }
+      function mailFields() {
+        return MM.settings.integrations.mailFields(fieldText).map(field);
+      }
+      var baseUrlField = field('base_url');
       var baseNote = document.getElementById('newsletter-base-note');
       function setupNeeds() {
         var needs = [];
-        if (setupFields.slice(0, 3).some(function (f) { return f && !f.value.trim(); })) {
-          needs.push('set up Email (Mailgun) under Integrations');
+        var setupFields = [field('mail_provider')].concat(mailFields(), [baseUrlField]);
+        if (mailFields().some(function (f) { return f && !f.value.trim(); })) {
+          needs.push('set up Email under Integrations');
         }
         var url = baseUrlField ? baseUrlField.value.trim() : '';
         if (baseUrlField && !url) needs.push('set Base URL under General & Schedule');
@@ -278,8 +283,9 @@
 
       // A changed setting makes the last answer stale. A save happens away from the panel, so the
       // note is read again when the person comes back to it.
-      setupFields.forEach(function (f) {
-        if (f) f.addEventListener('input', function () { noteBaseUrl(); clearUnlessSending(); });
+      MM.settings.integrations.mailKeys.concat(['base_url']).map(field).forEach(function (f) {
+        if (!f) return;
+        f.addEventListener(f.tagName === 'SELECT' ? 'change' : 'input', function () { noteBaseUrl(); clearUnlessSending(); });
       });
 
       // A panel that is sending cannot be closed from its own buttons.

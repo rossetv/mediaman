@@ -23,8 +23,8 @@ from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.infra import SafeHTTPError, get_string_setting
-from mediaman.services.mail.mailgun import load_mailgun_client
 from mediaman.services.mail.newsletter import NewsletterConfigError
+from mediaman.services.mail.provider import load_mailer
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.rate_limit.instances import (
     NEWSLETTER_LIMITER as _NEWSLETTER_LIMITER,
@@ -209,9 +209,9 @@ def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] |
     """
     base_url = get_string_setting(conn, "base_url", secret_key=secret_key)
     needs = []
-    mail_missing = load_mailgun_client(conn, secret_key) is None
+    mail_missing = load_mailer(conn, secret_key) is None
     if mail_missing:
-        needs.append("set up Email (Mailgun) under Integrations")
+        needs.append("set up Email under Integrations")
     if not base_url:
         needs.append("set Base URL under General & Schedule")
     elif not base_url.lower().startswith(("http://", "https://")):
@@ -220,7 +220,7 @@ def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] |
         return None
     text = " and ".join(needs)
     if mail_missing:
-        code = "mailgun_not_configured"
+        code = "mail_not_configured"
     else:
         code = "base_url_missing" if not base_url else "base_url_invalid"
     return code, f"{text[0].upper()}{text[1:]} first"
@@ -273,8 +273,8 @@ def _send_outcome(
     if not result.configured:
         _NEWSLETTER_LIMITER.release(admin, reserved)
         code, message = _setup_fault(conn, secret_key) or (
-            "mailgun_not_configured",
-            "Set up Email (Mailgun) first",
+            "mail_not_configured",
+            "Set up Email first",
         )
         return {"ok": False, "error": code, "message": message}
     if result.attempted == 0:

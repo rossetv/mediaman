@@ -11,8 +11,8 @@ The check is deliberately small but stricter than bare ``parseaddr``:
 
 RFC 5321/5322 conformance is the mail server's job; this guard exists to
 reject obvious mistakes (e.g. a username stored where an address was
-expected) and header-injection attempts before they reach the SMTP /
-Mailgun layer.
+expected) and header-injection attempts before they reach the mail
+provider (Mailgun, Amazon SES or SMTP).
 """
 
 from __future__ import annotations

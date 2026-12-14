@@ -17,7 +17,7 @@
 
 Docker with Compose on an amd64 or arm64 machine, and a Plex Media Server that mediaman can reach, with its token. Everything else is optional:
 
-![mediaman needs Plex; Radarr, Sonarr, NZBGet, Mailgun, TMDB, OMDb and OpenAI are optional. It keeps its database in /data and evicts from the media mount.](images/connections.svg)
+![mediaman needs Plex; Radarr, Sonarr, NZBGet, email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and OpenAI are optional. It keeps its database in /data and evicts from the media mount.](images/connections.svg)
 
 ## Start it
 
@@ -145,13 +145,38 @@ In Settings, under Integrations, fill in a service, save, and press Test.
 | NZBGet | URL, user, password | How far a download has got |
 | OpenAI | API key | Picks, and asking in your own words |
 | OMDb | API key | Ratings |
-| Mailgun | domain, API key, from address | The weekly email and download alerts |
+| Email | Mailgun, Amazon SES or SMTP, and its settings | The weekly email and download alerts |
 
 URLs, all but Public URL, are as the container sees them: `http://plex:32400` for a container on the same Docker network, or the machine's own address. Public URL is optional: for Radarr and Sonarr it is the address your browser opens them at, for their links on Downloads. The browser never talks to Plex: mediaman passes the video on, and the token never leaves mediaman. Plex's help explains [how to find a token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
 
 Under Libraries & Paths choose the Plex libraries mediaman reads, and give each the path Plex has for it. Then press Sync now under General & Schedule, and they appear on Watch.
 
 Also under General & Schedule, Base URL is the address people open mediaman at. The links in emails and the TV page are made from it.
+
+### Email
+
+Under Email, choose who sends it:
+
+| Provider | You enter |
+|---|---|
+| Mailgun | domain, API key, from address |
+| Amazon SES | region (as in `eu-west-1`), access key ID, secret access key, from address |
+| SMTP | host, port, STARTTLS or TLS, user and password if the server asks for them, from address |
+
+An install that had Mailgun set up before there was a choice keeps sending through Mailgun.
+
+Amazon SES is reached through its v2 API. The access key needs only `ses:SendEmail`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": "ses:SendEmail", "Resource": "*" }]
+}
+```
+
+For Amazon SES, Test confirms the keys and the region, and nothing more. Amazon SES says whether the key may send from the from address, and whether that address is verified, only when an email goes out, so the first email is the real test.
+
+Mailgun and Amazon SES are reached over https, through `HTTPS_PROXY` when it is set. SMTP is not: it needs a direct connection to the mail server, and cannot go through an https proxy. SMTP always encrypts: STARTTLS (port 587) or TLS (port 465), and the server's certificate is checked against the same CAs as https, so `REQUESTS_CA_BUNDLE` below applies to it too.
 
 ### Https to your services
 
@@ -174,7 +199,7 @@ cat my-ca.pem >> ca-bundle.pem
       - ./ca-bundle.pem:/certs/ca-bundle.pem:ro
 ```
 
-Then `docker compose up -d`. mediaman trusts only what is in that file, so without the public CAs TMDB, OpenAI and Mailgun stop working. Make it again after an update, so it holds the image's newest list.
+Then `docker compose up -d`. mediaman trusts only what is in that file, so without the public CAs TMDB, OpenAI and your mail provider stop working. Make it again after an update, so it holds the image's newest list.
 
 ## People
 

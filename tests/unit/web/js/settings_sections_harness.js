@@ -289,6 +289,30 @@ const scenarios = {
     return out;
   },
 
+  // The panel asks for what the chosen provider needs, and follows a change of provider.
+  async providerNotes() {
+    const p = await newsletter();
+    const note = () => p.id('newsletter-base-note').textContent;
+    const set = (id, v, type) => { p.id(id).value = v; p.fire(p.id(id), type || 'input'); };
+    const out = {};
+    p.ctx.MM.settings.savebar = { isEdited: () => false };
+    out.mailgun = note();
+    set('mail_provider', 'ses', 'change');
+    out.sesEmpty = note();
+    ['ses_region', 'ses_access_key_id', 'ses_secret_access_key'].forEach((id) => set(id, 'x'));
+    out.sesNoFrom = note();
+    set('ses_from_address', 'x');
+    out.ses = note();
+    set('mail_provider', 'smtp', 'change');
+    out.smtpEmpty = note();
+    set('smtp_host', 'x');
+    set('smtp_from_address', 'x');
+    out.smtp = note();
+    set('mail_provider', '', 'change');
+    out.unset = note();
+    return out;
+  },
+
   // The panel names everything missing, as the server does, and says a typed value waits for a save.
   async setupNotes() {
     const p = await newsletter();
@@ -415,11 +439,16 @@ async function newsletter(people) {
         ['button', { id: 'btn-cancel-newsletter' }, 'Cancel'],
         ['button', { id: 'btn-confirm-newsletter' }, 'Send newsletter'],
         ['span', { id: 'newsletter-send-status' }]],
-      ['input', { id: 'base_url' }], ['input', { id: 'mailgun_domain' }],
+      ['input', { id: 'base_url' }], ['select', { id: 'mail_provider' }], ['input', { id: 'mailgun_domain' }],
       ['input', { id: 'mailgun_api_key' }], ['input', { id: 'mailgun_from_address' }],
-    ], ['rows', 'newsletter']);
+      ['input', { id: 'ses_region' }], ['input', { id: 'ses_access_key_id' }],
+      ['input', { id: 'ses_secret_access_key' }], ['input', { id: 'ses_from_address' }],
+      ['input', { id: 'smtp_host' }], ['input', { id: 'smtp_from_address' }],
+    ], ['rows', 'integrations', 'newsletter']);
     p.id('base_url').value = 'https://media.example.com';
     ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address'].forEach((id) => { p.id(id).value = 'x'; });
+    ['mail_provider', 'ses_region', 'ses_access_key_id', 'ses_secret_access_key', 'ses_from_address',
+      'smtp_host', 'smtp_from_address'].forEach((id) => { p.id(id).value = ''; });
     let failing = 0;
     let subs = (people || [1, 2]).map((n) => ({ id: n, email: 'p' + n + '@example.com', active: true }));
     const errors = [];

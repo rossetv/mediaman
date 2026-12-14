@@ -85,7 +85,7 @@ RUN groupadd --gid 1000 mediaman \
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
-# Outbound TLS (TMDB, OpenAI, Mailgun, OMDb, Plex and the Arrs over https) runs on
+# Outbound TLS (TMDB, OpenAI, mail, OMDb, Plex and the Arrs over https) runs on
 # this image's OpenSSL. From 3.5 it offers the hybrid post-quantum X25519MLKEM768
 # key exchange by default, and neither Python's ssl nor urllib3 replaces the group
 # list. A base image with an older OpenSSL fails the build here rather than

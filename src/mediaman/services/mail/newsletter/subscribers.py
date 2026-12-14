@@ -13,6 +13,7 @@ from requests.exceptions import RequestException
 from mediaman.core.format import mask_email
 from mediaman.crypto import generate_download_token, generate_unsubscribe_token
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.mail.sending import MailTransportError, describe_refusal
 from mediaman.services.watch_catalog import SeenTitles
 
 from ._types import (
@@ -27,7 +28,7 @@ from .render import render_to_fit
 if TYPE_CHECKING:
     from jinja2 import Template as _JinjaTemplate
 
-    from mediaman.services.mail.mailgun import MailgunClient as _MailgunClient
+    from mediaman.services.mail.sending import MailSender
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ def _send_to_subscribers(
     secret_key: str,
     trial: bool,
     template: _JinjaTemplate,
-    mailgun: _MailgunClient,
+    mailer: MailSender,
     report_date: str,
     own_picks: Mapping[str, list[NewsletterRecItem]] | None = None,
 ) -> list[str]:
@@ -217,8 +218,16 @@ def _send_to_subscribers(
             template=template,
         )
         try:
-            mailgun.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
+            mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
             successfully_sent.append(email)
-        except (SafeHTTPError, RequestException, ValueError):
+        except (MailTransportError, SafeHTTPError) as exc:
+            # No traceback: the provider's reply and smtplib's errors name addresses.
+            logger.warning(
+                "newsletter.send_failed subscriber=%s reply=%s",
+                mask_email(email),
+                describe_refusal(exc),
+                extra={"subscriber": mask_email(email)},
+            )
+        except (RequestException, ValueError):
             logger.exception("newsletter.send_failed", extra={"subscriber": mask_email(email)})
     return successfully_sent

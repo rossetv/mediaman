@@ -296,3 +296,139 @@ def test_a_given_up_address_is_masked_however_mailgun_echoes_it(conn, mailgun, c
     assert "ser@" not in text
     assert "ser%40" not in text
     assert "user@" not in text
+
+
+def test_a_mail_server_that_fails_frees_the_email_to_be_sent_later_not_given_up(
+    conn, mailgun, monkeypatch, caplog
+):
+    """An SMTP failure, even a refused recipient, may be the setup's: it is tried again."""
+    import smtplib
+
+    from mediaman.services.mail.sending import MailTransportError
+
+    insert_settings(
+        conn,
+        mail_provider="smtp",
+        smtp_host="smtp.example.com",
+        smtp_from_address="noreply@test.example.com",
+    )
+
+    def refuse(**_kwargs):
+        refused = smtplib.SMTPRecipientsRefused(
+            {"user@example.com": (550, b"5.1.1 <user@example.com> unknown")}
+        )
+        raise MailTransportError("SMTPRecipientsRefused") from refused
+
+    smtp = MagicMock()
+    smtp.send.side_effect = refuse
+    monkeypatch.setattr("mediaman.services.mail.smtp.SmtpClient", lambda *a, **kw: smtp)
+
+    _tick(conn)
+
+    assert smtp.send.call_count == 2
+    assert mailgun.sent == []
+    assert _notified(conn) == [0, 0]
+    # The server's status and reply, one line each, the address masked and no traceback.
+    records = [r for r in caplog.records if "to be tried again" in r.getMessage()]
+    assert len(records) == 2
+    for record in records:
+        assert record.getMessage().endswith(": 550 5.1.1 <u***@example.com> unknown")
+        assert record.exc_info is None
+    assert "user@example.com" not in caplog.text
+
+
+def test_an_amazon_ses_refusal_tried_again_logs_one_masked_line(conn, mailgun, monkeypatch, caplog):
+    from mediaman.services.infra import SafeHTTPError
+
+    insert_settings(
+        conn,
+        mail_provider="ses",
+        ses_region="eu-west-1",
+        ses_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        ses_secret_access_key="ses-secret-test",
+        ses_from_address="noreply@test.example.com",
+    )
+    ses = MagicMock()
+    ses.send.side_effect = SafeHTTPError(
+        400,
+        '{"message":"Email address is not verified. The following identities failed the '
+        'check in region EU-WEST-1: bob@example.com"}',
+        "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
+    )
+    monkeypatch.setattr("mediaman.services.mail.ses.SesClient", lambda *a, **kw: ses)
+
+    _tick(conn)
+
+    assert _notified(conn) == [0, 0]
+    records = [r for r in caplog.records if "to be tried again" in r.getMessage()]
+    assert len(records) == 2
+    for record in records:
+        assert "HTTP 400" in record.getMessage()
+        assert "EU-WEST-1: b***@example.com" in record.getMessage()
+        assert record.exc_info is None
+    assert "bob@example.com" not in caplog.text
+
+
+def test_a_given_up_email_says_amazon_ses_s_reply_masked_too(conn, mailgun, monkeypatch, caplog):
+    """The give-up line carries any provider's HTTP answer, not Mailgun's alone."""
+    from mediaman.services.downloads import notifications
+    from mediaman.services.infra import SafeHTTPError
+
+    insert_settings(
+        conn,
+        mail_provider="ses",
+        ses_region="eu-west-1",
+        ses_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        ses_secret_access_key="ses-secret-test",
+        ses_from_address="noreply@test.example.com",
+    )
+    ses = MagicMock()
+    ses.send.side_effect = SafeHTTPError(
+        400, '{"message":"Illegal address: user@example.com"}', "https://email/v2"
+    )
+    monkeypatch.setattr("mediaman.services.mail.ses.SesClient", lambda *a, **kw: ses)
+    monkeypatch.setattr(notifications, "_refused_for_good", lambda exc, email: True)
+
+    _tick(conn)
+
+    assert _notified(conn) == [1, 1]
+    lines = [r.getMessage() for r in caplog.records if "giving it up" in r.getMessage()]
+    assert len(lines) == 2
+    assert all(
+        line.endswith(': HTTP 400 {"message":"Illegal address: u***@example.com"}')
+        for line in lines
+    )
+    assert "user@example.com" not in caplog.text
+
+
+def test_an_smtp_login_smtplib_cannot_send_frees_the_emails_and_gives_none_up(
+    conn, mailgun, monkeypatch
+):
+    """A user name outside ASCII, saved before it was refused, leaves mail not set up."""
+    from mediaman.services.mail import smtp
+
+    def features(self):
+        self.esmtp_features = {"auth": "PLAIN"}
+
+    # A server that answers, so a login that is tried reaches smtplib's ASCII encoding.
+    for name, fake in (
+        ("connect", lambda self, *a, **k: (220, b"ok")),
+        ("starttls", lambda self, *a, **k: (220, b"ok")),
+        ("ehlo", lambda self, *a, **k: (250, b"ok")),
+        ("ehlo_or_helo_if_needed", features),
+        ("quit", lambda self: (221, b"bye")),
+    ):
+        monkeypatch.setattr(smtp._PinnedSMTP, name, fake)
+    insert_settings(
+        conn,
+        mail_provider="smtp",
+        smtp_host="smtp.example.com",
+        smtp_from_address="noreply@test.example.com",
+        smtp_username="jürgen",
+        smtp_password="secret",
+    )
+
+    _tick(conn)
+
+    assert mailgun.sent == []
+    assert _notified(conn) == [0, 0]

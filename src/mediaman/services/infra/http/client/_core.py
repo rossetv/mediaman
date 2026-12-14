@@ -140,7 +140,7 @@ class SafeHTTPClient:
 
         ``jitter_strategy``, ``retryable_statuses``, and ``retry_transport_error``
         thread through to ``dispatch_loop`` so retry-heavy callers (e.g. the
-        mailgun POST path) can opt into full-jitter backoff and a narrower
+        mail POST paths) can opt into full-jitter backoff and a narrower
         retry policy without rolling their own retry primitive.
 
         With *on_event*, a successful answer must be a server-sent event stream:

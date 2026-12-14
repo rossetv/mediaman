@@ -4,7 +4,7 @@ Responsibility
 --------------
 Compose ``dns_pinning``, ``streaming``, and ``retry`` into a
 single class that every outbound service call (Radarr, Sonarr, Plex, TMDB,
-OMDb, Mailgun, NZBGet, OpenAI) passes through.
+OMDb, Mailgun, Amazon SES, NZBGet, OpenAI) passes through.
 
 The six safety properties it enforces, in order:
 
