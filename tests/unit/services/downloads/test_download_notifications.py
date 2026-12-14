@@ -10,6 +10,7 @@ must escape every TMDB-sourced field so a malicious free-text value
 from __future__ import annotations
 
 import re
+import smtplib
 from datetime import UTC
 from pathlib import Path
 
@@ -321,6 +322,47 @@ class TestSonarrSeriesMatching:
         assert "middle@example.com" not in caplog.text
         assert "m***@example.com" in caplog.text
         assert not any(r.exc_info for r in caplog.records)
+
+    @pytest.mark.parametrize(
+        ("refusal", "given_up"),
+        [
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.1.1 no such user")}), True),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.7.1 relay denied")}), False),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (451, b"4.2.0 try later")}), False),
+        ],
+    )
+    def test_an_smtp_server_refusing_the_address_for_good_is_given_up_not_tried_for_months(
+        self, tmp_path, monkeypatch, refusal, given_up
+    ):
+        from unittest.mock import MagicMock
+
+        from mediaman.services.downloads.notifications import check_download_notifications
+        from mediaman.services.mail import mailgun as mailgun_module
+        from mediaman.services.mail.sending import MailTransportError
+
+        conn, _ = self._setup(tmp_path, monkeypatch)
+        insert_download_notification(
+            conn,
+            email="a@example.com",
+            title="Example Show",
+            media_type="tv",
+            tvdb_id=1000,
+            service="sonarr",
+        )
+        error = MailTransportError("x")
+        error.__cause__ = refusal
+        mailgun_module.MailgunClient().send.side_effect = error
+        sonarr = MagicMock()
+        sonarr.get_series.return_value = [
+            {"tvdbId": 1000, "title": "Example Show", "seasons": [self._season(1, 9, 9)]}
+        ]
+        monkeypatch.setattr("mediaman.services.arr.build.build_sonarr_from_db", lambda *a: sonarr)
+        monkeypatch.setattr("mediaman.services.arr.build.build_radarr_from_db", lambda *a: None)
+
+        check_download_notifications(conn, secret_key="x" * 64)
+
+        notified = conn.execute("SELECT notified FROM download_notifications").fetchone()[0]
+        assert (notified == 1) is given_up
 
     def test_an_email_that_went_out_is_not_sent_again_when_writing_so_failed(
         self, tmp_path, monkeypatch

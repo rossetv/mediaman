@@ -21,7 +21,11 @@ from requests.utils import DEFAULT_CA_BUNDLE_PATH
 from mediaman.core.email_validation import validate_email_address as _validate_recipient
 from mediaman.services.infra import resolve_safe_outbound_url
 from mediaman.services.mail.plaintext import html_to_text
-from mediaman.services.mail.sending import MailTransportError, validate_header_value
+from mediaman.services.mail.sending import (
+    MailTransportError,
+    fold_subject,
+    validate_header_value,
+)
 
 #: How the connection is made safe: STARTTLS on a plain port, or TLS from the first byte.
 SMTP_SECURITY = ("starttls", "tls")
@@ -121,6 +125,13 @@ class SmtpClient:
         literal = f"[{self._host}]" if ":" in self._host else self._host
         safe, _, pinned = resolve_safe_outbound_url(f"https://{literal}:{self._port}")
         if not safe:
+            # The guard refuses a name it cannot look up too; only the message tells them apart.
+            try:
+                socket.getaddrinfo(self._host, self._port)
+            except socket.gaierror as exc:
+                raise MailTransportError("host not found", server=self._server) from exc
+            except OSError:
+                pass
             raise MailTransportError("refused by SSRF guard", server=self._server)
         return pinned or (self._host,)
 
@@ -167,6 +178,7 @@ class SmtpClient:
         self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None
     ) -> EmailMessage:
         _validate_recipient(to)
+        subject = fold_subject(subject)
         validate_header_value(subject, "subject")
         msg = EmailMessage(policy=_POLICY)
         msg["From"] = self._from

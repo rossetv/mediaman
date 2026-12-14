@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import smtplib
 import time
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
@@ -13,6 +14,7 @@ from mediaman.db import init_db
 from mediaman.services.downloads import request_updates
 from mediaman.services.downloads._notification_claims import _claim_pending_notifications
 from mediaman.services.infra import SafeHTTPError
+from mediaman.services.mail.sending import MailTransportError
 from tests.helpers.factories import insert_download_notification
 
 NOW = time.time()
@@ -200,6 +202,30 @@ class TestStillLooking:
         assert mailgun.send.call_count == 1
         assert _row(conn, row_id)["notified"] == 1
         assert "bad@example.com" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("refusal", "given_up"),
+        [
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.1.1 no such user")}), True),
+            (smtplib.SMTPDataError(554, b"5.1.3 bad address syntax"), True),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"5.7.1 relay denied")}), False),
+            (smtplib.SMTPRecipientsRefused({"a@example.com": (451, b"4.2.0 try later")}), False),
+            (smtplib.SMTPSenderRefused(550, b"5.1.8 bad sender", "m@example.com"), False),
+        ],
+    )
+    def test_an_smtp_server_refusing_the_address_for_good_is_given_up(
+        self, conn, mailgun, refusal, given_up
+    ):
+        row_id = _ask(conn, email="bad@example.com")
+        error = MailTransportError("x")
+        error.__cause__ = refusal
+        mailgun.send.side_effect = error
+
+        _pass(conn, [_film()])
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == (1 if given_up else 2)
+        assert (_row(conn, row_id)["notified"] == 1) is given_up
 
 
 class TestCouldNotFind:

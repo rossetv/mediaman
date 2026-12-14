@@ -106,6 +106,10 @@ class TestTheMessage:
         assert body["FromEmailAddress"].startswith("=?utf-8?")
         assert body["FromEmailAddress"].endswith(" <mediaman@example.com>")
 
+    def test_a_subject_with_line_separators_beyond_cr_and_lf_is_folded_to_spaces(self, client):
+        body = client.message(to="user@example.com", subject="A\x0bB\u2028C\x85D", html="<p>x</p>")
+        assert body["Content"]["Simple"]["Subject"]["Data"] == "A B C D"
+
     @pytest.mark.parametrize(
         ("to", "subject", "unsub"),
         [
@@ -229,6 +233,39 @@ class TestTheCheck:
             client.check_reachable()
         assert caught.value.code == code
         assert words in str(caught.value)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '{"message":"1 validation error detected: Value null at \'content\' failed to '
+            'satisfy constraint: Member must not be null"}',
+            '{"message":"1 validation error detected: Value at \'content\' failed to satisfy '
+            'constraint: Member must not be null"}',
+        ],
+    )
+    def test_the_check_passes_however_ses_words_the_missing_content(
+        self, client, fake_http, fake_response, text
+    ):
+        fake_http.queue("POST", fake_response(status=400, text=text))
+        client.check_reachable()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '{"message":"Signature expired: 20261214T120000Z is now earlier than '
+            '20261214T120500Z (20261214T121000Z - 5 min.)"}',
+            '{"message":"Signature not yet current: 20261214T125000Z is still later than '
+            '20261214T121000Z (20261214T120500Z + 5 min.)"}',
+        ],
+    )
+    def test_a_clock_that_is_off_is_not_taken_for_a_wrong_secret(
+        self, client, fake_http, fake_response, text
+    ):
+        fake_http.queue("POST", fake_response(status=403, text=text))
+        with pytest.raises(SesCheckError) as caught:
+            client.check_reachable()
+        assert caught.value.code == "clock_skew"
+        assert "clock" in str(caught.value)
 
     def test_a_request_ses_took_fails_it(self, client, fake_http, fake_response):
         fake_http.queue("POST", fake_response(json_data={"MessageId": "m-1"}))

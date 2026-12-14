@@ -355,6 +355,14 @@ class TestFailures:
         assert isinstance(caught.value.__cause__, ssl.SSLCertVerificationError)
         assert server.logins == []
 
+    def test_a_subject_with_line_separators_beyond_cr_and_lf_goes_out_on_one_line(self, server_for):
+        server = server_for()
+        subject = "A\x0bB\x0cC\x1cD\x1dE\x1eF\x85G\u2028H\u2029I"
+        _client(server).send(to="user@example.com", subject=subject, html="<p>x</p>")
+        [(_, _, data)] = server.mails
+        msg = email.message_from_bytes(data, policy=policy.default)
+        assert msg["Subject"] == "A B C D E F G H I"
+
     def test_a_refused_recipient_is_a_transport_error_to_try_again(self, server_for):
         server = server_for(refuse_rcpt=True)
         with pytest.raises(MailTransportError):
@@ -517,3 +525,14 @@ def test_smtps_bundle_is_the_one_requests_uses():
     import requests.utils
 
     assert smtp.DEFAULT_CA_BUNDLE_PATH == requests.utils.DEFAULT_CA_BUNDLE_PATH
+
+
+def test_a_host_name_that_does_not_resolve_is_told_apart_from_a_refused_address(monkeypatch):
+    def nothing(*a, **k):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", nothing)
+    client = SmtpClient(HOST_NAME, 587, "starttls", "", "", "m@example.com")
+    with pytest.raises(MailTransportError) as caught:
+        client.check_reachable()
+    assert str(caught.value) == "host not found"

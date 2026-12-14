@@ -1302,6 +1302,7 @@ class TestEmailTester:
             (smtplib.SMTPNotSupportedError("no STARTTLS"), "not_supported"),
             (ConnectionRefusedError("refused"), "connection_refused"),
             (None, "ssrf_refused"),
+            ("host not found", "host_not_found"),
         ],
     )
     def test_smtp_failures_are_told_apart(
@@ -1313,6 +1314,8 @@ class TestEmailTester:
         def fail(self):
             if cause is None:
                 raise MailTransportError("refused by SSRF guard")
+            if isinstance(cause, str):
+                raise MailTransportError(cause)
             raise MailTransportError(type(cause).__name__) from cause
 
         monkeypatch.setattr(smtp.SmtpClient, "check_reachable", fail)
