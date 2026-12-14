@@ -126,6 +126,9 @@
         var sub = make('div', 'usr-sub');
         paintSub(user, sub);
         meta.appendChild(sub);
+        var chips = make('div', 'usr-chips');
+        paintChips(user, chips);
+        meta.appendChild(chips);
         row.appendChild(meta);
 
         if (own) {
@@ -142,10 +145,10 @@
         more.wrap.classList.add('usr-more');
         row.appendChild(more.wrap);
         var temp = buildTempPassword(user, more.btn);
-        var email = buildEmailForm(user, more.btn, sub);
+        var email = buildEmailForm(user, more.btn, sub, chips);
         row.appendChild(email.form);
         row.appendChild(temp.panel);
-        more.add('email', 'i-envelope', 'Change email', email.open);
+        more.add('email', 'i-envelope', user.email ? 'Change email' : 'Add email', email.open);
         more.add('reset', 'i-lock', 'Reset password', function () { resetFlow(user, more.btn, temp); });
         if (plex) {
           var unlink = more.add('unlink', 'i-plug', 'Unlink Plex', function () {
@@ -163,15 +166,20 @@
       function paintSub(user, sub) {
         var joined = new Date(user.created_at || NaN);
         sub.replaceChildren();
-        if (isNaN(joined)) { sub.textContent = user.email || 'No email'; return; }
-        if (user.email) {
-          var email = make('span', 'usr-addr', user.email);
-          email.title = user.email;
-          sub.appendChild(email);
-        }
-        sub.appendChild(make('span', 'usr-joined', (user.email ? ' · joined ' : 'Joined ') + MM.dom.day(joined)));
+        var email = make('span', 'usr-addr', user.email || 'No email');
+        if (user.email) email.title = user.email;
+        sub.appendChild(email);
+        if (!isNaN(joined)) sub.appendChild(make('span', 'usr-joined', ' · joined ' + MM.dom.day(joined)));
       }
 
+      // What this person gets by email, read-only: people choose on their own Profile.
+      function paintChips(user, box) {
+        box.replaceChildren();
+        if (!user.email) return;
+        if (user.notify_weekly) box.appendChild(make('span', 'usr-chip', 'Weekly email'));
+        if (user.notify_ready || user.notify_updates) box.appendChild(make('span', 'usr-chip', 'Requests'));
+        if (!box.children.length) box.appendChild(make('span', 'usr-chip is-off', 'Emails off'));
+      }
 
       // A badge; your own account is unlinked on Profile, anyone else's from their menu.
       function buildPlex(user) {
@@ -337,7 +345,7 @@
         });
       }
 
-      function buildEmailForm(user, opener, sub) {
+      function buildEmailForm(user, opener, sub, chips) {
         function button(type, cls, text) {
           var el = make('button', 'btn btn--sm ' + cls, text);
           el.type = type;
@@ -358,7 +366,7 @@
         input.setAttribute('spellcheck', 'false');
         input.maxLength = 320;
         field.appendChild(input);
-        field.appendChild(make('span', 'fld-sub', 'Download alerts for ' + user.username + ' go here. Leave empty to turn them off.'));
+        field.appendChild(make('span', 'fld-sub', 'Emails for ' + user.username + ' go here. It can be changed, never removed.'));
         inner.appendChild(field);
         var actions = make('div', 'inline-form-actions');
         var cancel = button('button', 'btn--ghost', 'Cancel');
@@ -413,9 +421,10 @@
             setBusy(save, false);
             user.email = res.email;
             paintSub(user, sub);
+            paintChips(user, chips);
             say('');
             toggle(false);
-            window.UIFeedback.success(user.username + (user.email ? "'s email is now " + user.email : ' has no email now'));
+            window.UIFeedback.success(user.username + "'s email is now " + user.email);
           }).catch(function (err) {
             setBusy(save, false);
             if (err && err.error === 'reauth_cancelled') { say(''); return; }

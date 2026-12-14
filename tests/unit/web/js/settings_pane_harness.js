@@ -27,7 +27,7 @@ function fragment() {
   return ['div', { 'data-you-group': 'settings' },
     ['div', { class: 'you-view', 'data-view': 'settings', 'data-title': 'Settings' },
       ['div', { class: 'setg-pg stx', 'data-stx': '' },
-        ['nav', { class: 'stx__nav' }, ['ul', { class: 'stx-list' }, link('overview'), link('general'), link('integrations')]],
+        ['nav', { class: 'stx__nav' }, ['ul', { class: 'stx-list' }, link('overview'), link('general'), link('integrations'), link('users')]],
         ['div', { class: 'stx__body' },
           ['section', { class: 'stx-sec', 'data-sec': 'overview', 'data-title': 'Overview' }, ['div', { class: 'setg-block', id: 'setg-overview' }]],
           ['section', { class: 'stx-sec', 'data-sec': 'general', 'data-title': 'General & Schedule' },
@@ -39,7 +39,8 @@ function fragment() {
               ['div', { class: 'intg-card is-collapsed', id: 'intg-openai' },
                 ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' },
                   ['h3', {}, ['button', { class: 'intg-fold', 'aria-expanded': 'false', 'aria-controls': 'intg-body-openai' }, 'OpenAI']]],
-                ['div', { class: 'intg-card-bd', id: 'intg-body-openai' }, ['input', { id: 'openai_model', type: 'text' }]]]]]]],
+                ['div', { class: 'intg-card-bd', id: 'intg-body-openai' }, ['input', { id: 'openai_model', type: 'text' }]]]]],
+          ['section', { class: 'stx-sec', 'data-sec': 'users', 'data-title': 'Users & Access' }, ['div', { class: 'setg-block', id: 'setg-users' }]]]],
       ['div', { class: 'stx-save', id: 'setg-savebar' },
         ['b', { class: 'sb-msg' }, 'Unsaved changes'], ['span', { id: 'save-status' }],
         ['button', { id: 'btn-discard' }], ['button', { id: 'btn-save' }]]]];
@@ -178,6 +179,11 @@ const scenarios = {
   },
   // Up from a section to the list: on a narrow screen the list comes back with the row that led
   // there focused; on a wide one the list never went, and Overview shows beside it.
+  // The weekly email's old address lands on the Users section, where the card now is.
+  async oldWeeklyAddress() {
+    const p = pane({ at: 'settings/newsletter', wide: false });
+    return p.on() && p.on().getAttribute('data-sec');
+  },
   async upToList() {
     const out = {};
     for (const wide of [false, true]) {
