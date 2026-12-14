@@ -212,6 +212,17 @@
     return fetched[href];
   }
 
+  /* Fetched now, all at once, though each runs only once the one before it has: one that fails
+     stops those after it, so asking again runs them in their order. */
+  function preload(src) {
+    if (!ours(src) || fetched[src] || had('script', 'src', src) || had('link[rel="preload"]', 'href', src)) return;
+    var link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'script';
+    link.href = src;
+    document.head.appendChild(link);
+  }
+
   function script(src) {
     if (!ours(src)) return Promise.reject(new Error(src));
     if (!fetched[src]) {
@@ -279,8 +290,10 @@
     return text.then(function (html) {
       if (html === null) return false;
       var node = window.MM.you.insert(html);
+      var scripts = words(node.getAttribute('data-scripts'));
+      scripts.forEach(preload);
       return Promise.all(words(node.getAttribute('data-styles')).map(style)).then(function () {
-        return words(node.getAttribute('data-scripts')).reduce(function (chain, src) {
+        return scripts.reduce(function (chain, src) {
           return chain.then(function () { return script(src); });
         }, Promise.resolve());
       }).then(function () {
