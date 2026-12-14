@@ -249,7 +249,7 @@ a.su-link { text-decoration: none; }
   .su-pair, .su-pair--port { grid-template-columns: minmax(0, 1fr); }
   .su-pair--port { grid-template-columns: minmax(0, 1fr) 88px; }
   .su-seg > button { flex-direction: column; gap: 4px; min-height: 58px; font-size: 12.5px; }
-  .su-seg--sm > button { flex-direction: row; min-height: 40px; }
+  .su-seg--sm > button { flex-direction: row; min-height: 44px; }
 }
 
 /* ── Motion: the sign-in page's own, and none at all under reduced motion ── */
@@ -264,7 +264,7 @@ a.su-link { text-decoration: none; }
   .intg-card:not(.is-collapsed) > .intg-card-bd > * { animation: login-rise var(--dur-slow) var(--ease-out); }
   .su-mail:not([hidden]) { animation: fade-in var(--dur) var(--ease-out); }
   .su-done-mark { animation: su-pop var(--dur-slow) var(--ease-spring) backwards; }
-  .su-done-mark path { stroke-dasharray: 1 1.2; animation: su-draw var(--dur-slow) 100ms var(--ease-out) backwards; }
+  .su-done-mark path { stroke-dasharray: 1 1.2; animation: su-draw var(--dur-slow) var(--delay-tick) var(--ease-out) backwards; }
   .su-check.is-busy .su-check-btn .btn-busy, form[data-busy] .login-btn .btn-busy { animation: login-busy-in var(--dur-slow) var(--ease-out) backwards; }
   .su-libs .lib-pill.is-skel { animation: loading-pulse 1.4s ease-in-out infinite; }
 }
