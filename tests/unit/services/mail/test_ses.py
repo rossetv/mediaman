@@ -10,7 +10,7 @@ import requests
 
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.mail import sigv4
-from mediaman.services.mail.ses import SesClient
+from mediaman.services.mail.ses import SesCheckError, SesClient
 
 # Shaped like AWS's documented example key, and no key at all.
 KEY_ID = "AKIAIOSFODNN7EXAMPLE"
@@ -81,6 +81,17 @@ class TestTheMessage:
             fake_http.calls.clear()
             client.send(to="user@example.com", subject="W", html="<p>x</p>", unsubscribe_url=url)
             assert "Headers" not in _sent(fake_http)[3]["Content"]["Simple"]
+
+    @pytest.mark.parametrize(("length", "sent"), [(980, True), (981, False)])
+    def test_list_unsubscribe_fits_ses_s_996_characters_for_name_and_value(
+        self, client, fake_http, fake_response, length, sent
+    ):
+        fake_http.queue("POST", fake_response(json_data={}))
+        base = "https://m.example/u?t="
+        url = base + "a" * (length - 2 - len(base))
+        assert len(f"<{url}>") == length
+        client.send(to="user@example.com", subject="W", html="<p>x</p>", unsubscribe_url=url)
+        assert ("Headers" in _sent(fake_http)[3]["Content"]["Simple"]) is sent
 
     def test_words_beyond_ascii_keep_their_letters(self, fake_http, fake_response):
         fake_http.queue("POST", fake_response(json_data={}))
@@ -170,18 +181,62 @@ class TestFailures:
         assert len(fake_http.calls) == 1
 
 
+NO_CONTENT = (
+    '{"message":"1 validation error detected: Value at \'content\' failed to satisfy '
+    'constraint: Member must not be null"}'
+)
+
+
 class TestTheCheck:
-    def test_it_signs_a_request_that_holds_no_message(self, client, fake_http, fake_response):
-        fake_http.queue("POST", fake_response(status=400, text='{"message":"Missing Content"}'))
+    def test_it_passes_on_ses_s_answer_to_a_request_with_no_content(
+        self, client, fake_http, fake_response
+    ):
+        fake_http.queue("POST", fake_response(status=400, text=NO_CONTENT))
         client.check_reachable()
         method, url, kwargs = fake_http.calls[0]
         assert (method, url, kwargs["data"]) == ("POST", URL, b"{}")
         assert kwargs["headers"]["Authorization"].startswith("AWS4-HMAC-SHA256 ")
+        assert len(fake_http.calls) == 1
 
-    @pytest.mark.parametrize("status", [401, 403, 404, 500])
-    def test_anything_but_the_empty_request_s_400_fails_it(
-        self, client, fake_http, fake_response, status
+    @pytest.mark.parametrize(
+        ("status", "body", "code", "words"),
+        [
+            (
+                403,
+                '{"message":"The security token included in the request is invalid."}',
+                "auth_failed",
+                "doesn’t know this access key ID",
+            ),
+            (
+                403,
+                '{"message":"The request signature we calculated does not match the signature '
+                'you provided."}',
+                "auth_failed",
+                "secret access key doesn’t match",
+            ),
+            (403, '{"message":"User is not authorized"}', "auth_failed", "refused the key"),
+            (400, '{"message":"Sending paused for this account."}', "other: HTTP 400", "paused"),
+            (400, '{"message":null}', "other: HTTP 400", "HTTP 400"),
+            (400, "not json", "other: HTTP 400", "not json"),
+            (404, '{"message":"Not found"}', "other: HTTP 404", "Not found"),
+        ],
+    )
+    def test_any_other_answer_fails_it_and_says_what_ses_said(
+        self, client, fake_http, fake_response, status, body, code, words
     ):
+        fake_http.queue("POST", fake_response(status=status, text=body))
+        with pytest.raises(SesCheckError) as caught:
+            client.check_reachable()
+        assert caught.value.code == code
+        assert words in str(caught.value)
+
+    def test_a_request_ses_took_fails_it(self, client, fake_http, fake_response):
+        fake_http.queue("POST", fake_response(json_data={"MessageId": "m-1"}))
+        with pytest.raises(SesCheckError):
+            client.check_reachable()
+
+    @pytest.mark.parametrize("status", [401, 500])
+    def test_other_statuses_are_raised_as_they_came(self, client, fake_http, fake_response, status):
         fake_http.queue("POST", fake_response(status=status, text="no"))
         with pytest.raises(SafeHTTPError):
             client.check_reachable()

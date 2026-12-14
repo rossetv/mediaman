@@ -93,6 +93,13 @@ def test_a_save_no_longer_sends_the_tmdb_api_key() -> None:
 # Sync now
 
 
+def test_a_passing_test_that_proves_less_says_what_is_still_unchecked() -> None:
+    note = "Amazon SES took the keys and the region."
+    out = _cards("passNote", json.dumps({"ok": True, "message": note}))
+    assert out == {"pill": "Connected", "said": [["toast", note]]}
+    assert _cards("passNote", json.dumps({"ok": True}))["said"] == []
+
+
 def test_sync_now_says_how_many_items_synced() -> None:
     out = _cards("sync", json.dumps({"ok": True, "synced": 1204, "errors": 0, "removed": 0}))
     assert out["shown"] == "Synced ✓"

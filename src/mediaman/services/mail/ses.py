@@ -14,7 +14,11 @@ from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
 from mediaman.services.infra.url_safety import AWS_REGION_PATTERN
 from mediaman.services.mail import sigv4
 from mediaman.services.mail.plaintext import html_to_text
-from mediaman.services.mail.sending import request_never_left, validate_header_value
+from mediaman.services.mail.sending import (
+    MailTransportError,
+    request_never_left,
+    validate_header_value,
+)
 
 AWS_REGION_RE = re.compile(AWS_REGION_PATTERN)
 
@@ -28,9 +32,48 @@ _CONTENT_TYPE = "application/json"
 # already accepted, and a send has no idempotency key, so repeating it could deliver twice.
 _RETRYABLE_POST_STATUSES = frozenset({429})
 
-# SES takes a header's value only as printable ASCII, at most this long.
+# SES takes a header's value only as printable ASCII: at most 995 characters, and name and
+# value together at most 996.
 _HEADER_VALUE_MAX = 995
+_HEADER_MAX = 996
 _PRINTABLE_ASCII = re.compile(r"[ -~]*")
+
+# What SES answers a SendEmail without Content: it checks a request's shape before the key's
+# permission or the from address, so this answer proves the key and its region, nothing more.
+_NO_CONTENT = re.compile(r"value at 'content' failed to satisfy constraint", re.IGNORECASE)
+
+
+class SesCheckError(MailTransportError):
+    """The check's refusal: *code* for the machine, the message for a person."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _ses_message(body: str) -> str:
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return body
+    return str(parsed.get("message") or "") if isinstance(parsed, dict) else body
+
+
+def _check_failure(exc: SafeHTTPError) -> SesCheckError:
+    message = _ses_message(exc.body_snippet)
+    text = message.lower()
+    if exc.status_code == 403:
+        if "security token" in text:
+            return SesCheckError("auth_failed", "Amazon SES doesn’t know this access key ID.")
+        if "signature" in text:
+            return SesCheckError(
+                "auth_failed", "The secret access key doesn’t match the access key ID."
+            )
+        return SesCheckError("auth_failed", "Amazon SES refused the key.")
+    said = f": {message}" if message else ""
+    return SesCheckError(
+        f"other: HTTP {exc.status_code}", f"Amazon SES answered HTTP {exc.status_code}{said}"
+    )
 
 
 def ses_host(region: str) -> str:
@@ -114,8 +157,13 @@ class SesClient:
             validate_header_value(unsubscribe_url, "List-Unsubscribe")
             value = f"<{unsubscribe_url}>"
             # The link is in the mail's body too; a header SES would refuse is left out.
-            if len(value) <= _HEADER_VALUE_MAX and _PRINTABLE_ASCII.fullmatch(value):
-                simple["Headers"] = [{"Name": "List-Unsubscribe", "Value": value}]
+            name = "List-Unsubscribe"
+            if (
+                len(value) <= _HEADER_VALUE_MAX
+                and len(name) + len(value) <= _HEADER_MAX
+                and _PRINTABLE_ASCII.fullmatch(value)
+            ):
+                simple["Headers"] = [{"Name": name, "Value": value}]
         return {
             "FromEmailAddress": self._from,
             "Destination": {"ToAddresses": [to]},
@@ -128,13 +176,19 @@ class SesClient:
         self._post(json.dumps(body).encode("utf-8"), retry=True)
 
     def check_reachable(self) -> None:
-        """Sign a ``SendEmail`` that holds no message, so nothing can be sent.
+        """Confirm the keys and the region, and nothing else; nothing can be sent.
 
-        SES checks the signature before the request: a refused key answers 403, while a
-        key it takes gets a 400 for the empty request.
+        It signs a ``SendEmail`` with no content. SES refuses an unknown key or a wrong secret
+        with a 403, then refuses the missing content with a 400, and only after that would it
+        weigh the key's permission and the from address. So whether this key may send from
+        that address, and whether it is verified, shows only when a real email is sent.
         """
         try:
             self._post(b"{}", retry=False)
         except SafeHTTPError as exc:
-            if exc.status_code != 400:
-                raise
+            if exc.status_code == 400 and _NO_CONTENT.search(_ses_message(exc.body_snippet)):
+                return
+            if exc.status_code in (400, 403, 404):
+                raise _check_failure(exc) from exc
+            raise
+        raise SesCheckError("other: unexpected answer", "Amazon SES took a request with no email.")

@@ -165,7 +165,7 @@ Under Email, choose who sends it:
 
 An install that had Mailgun set up before there was a choice keeps sending through Mailgun.
 
-Amazon SES is reached through its v2 API. The access key needs only `ses:SendEmail`, for sending and for Test:
+Amazon SES is reached through its v2 API. The access key needs only `ses:SendEmail`:
 
 ```json
 {
@@ -173,6 +173,8 @@ Amazon SES is reached through its v2 API. The access key needs only `ses:SendEma
   "Statement": [{ "Effect": "Allow", "Action": "ses:SendEmail", "Resource": "*" }]
 }
 ```
+
+For Amazon SES, Test confirms the keys and the region, and nothing more. Amazon SES says whether the key may send from the from address, and whether that address is verified, only when an email goes out, so the first email is the real test.
 
 Mailgun and Amazon SES are reached over https, through `HTTPS_PROXY` when it is set. SMTP is not: it needs a direct connection to the mail server, and cannot go through an https proxy. SMTP always encrypts: STARTTLS (port 587) or TLS (port 465), and the server's certificate is checked against the same CAs as https, so `REQUESTS_CA_BUNDLE` below applies to it too.
 

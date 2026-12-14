@@ -536,10 +536,12 @@
           btn.disabled = true; btn.textContent = 'Testing…'; btn.removeAttribute('aria-label');
         }
         MM.api.post('/api/settings/test/' + encodeURIComponent(service))
-          .then(function () {
+          .then(function (res) {
             if (!isNewest(service, run)) return;
             self.setConnStatus(service, 'ok', 'Connected');
             if (btn) { btn.textContent = 'OK ✓'; self.announce(service, serviceName(btn) + ': Connected'); }
+            // A pass that proves less than it seems says what is still unchecked.
+            if (btn && res && res.message) window.UIFeedback.toast(res.message, { duration: 8000 });
           })
           .catch(function (err) {
             if (!isNewest(service, run)) return;

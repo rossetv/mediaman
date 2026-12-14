@@ -30,6 +30,7 @@ from mediaman.services.mail.provider import (
     missing_settings,
 )
 from mediaman.services.mail.sending import MailTransportError
+from mediaman.services.mail.ses import SesCheckError
 from mediaman.services.media_meta.omdb import clear_refusal
 from mediaman.services.openai.client import clear_refusal as clear_openai_refusal
 from mediaman.web.models import _API_KEY_RE
@@ -319,6 +320,11 @@ def test_docker(settings: dict[str, object]) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+_SES_PASSED = (
+    "Amazon SES took the keys and the region. Whether they may send from this address, and "
+    "whether it is verified, shows only when the first email goes out."
+)
+
 _MAIL_REQUIRED_MSG = {
     "ses": "Amazon SES region, access key ID, secret access key and from address are required",
     "smtp": "SMTP host and from address are required",
@@ -342,8 +348,8 @@ def _smtp_failure(exc: MailTransportError) -> JSONResponse:
 
 @_register("email")
 def test_email(settings: dict[str, object]) -> JSONResponse:
-    """Check the provider chosen for email. Amazon SES's check sends a request that holds
-    no message, so it needs no permission beyond ``ses:SendEmail``.
+    """Check the provider chosen for email. Amazon SES's check confirms only the keys and the
+    region: SES says whether the key may send from the address only to a real email.
     """
     provider = chosen_provider(settings.get("mail_provider"))
     if provider == "mailgun":
@@ -370,8 +376,12 @@ def test_email(settings: dict[str, object]) -> JSONResponse:
         if isinstance(exc, _requests.Timeout):
             return _failure("timeout", _TIMED_OUT)
         return _failure("connection_refused", _UNREACHABLE)
+    except SesCheckError as exc:
+        return _failure(exc.code, str(exc))
     except MailTransportError as exc:
         return _smtp_failure(exc)
+    if provider == "ses":
+        return JSONResponse({"ok": True, "message": _SES_PASSED})
     return JSONResponse({"ok": True})
 
 

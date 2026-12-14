@@ -1236,9 +1236,15 @@ class TestEmailTester:
     def test_ses_passes_when_amazon_takes_the_key_and_refuses_the_empty_request(
         self, app_factory, authed_client, conn, fake_http, fake_response
     ):
-        fake_http.queue("POST", fake_response(status=400, text='{"message":"Missing From"}'))
+        no_content = (
+            '{"message":"1 validation error detected: Value at \'content\' failed to satisfy '
+            'constraint: Member must not be null"}'
+        )
+        fake_http.queue("POST", fake_response(status=400, text=no_content))
         data = self._test(app_factory, authed_client, conn, **self._SES)
-        assert data == {"ok": True}
+        assert data["ok"] is True
+        assert "keys and the region" in data["message"]
+        assert "first email" in data["message"]
         [(method, url, kwargs)] = fake_http.calls
         assert (method, url) == (
             "POST",
@@ -1249,9 +1255,19 @@ class TestEmailTester:
     def test_ses_with_a_refused_key_fails(
         self, app_factory, authed_client, conn, fake_http, fake_response
     ):
-        fake_http.queue("POST", fake_response(status=403, text="SignatureDoesNotMatch"))
+        body = '{"message":"The security token included in the request is invalid."}'
+        fake_http.queue("POST", fake_response(status=403, text=body))
         data = self._test(app_factory, authed_client, conn, **self._SES)
         assert (data["ok"], data["error"]) == (False, "auth_failed")
+        assert data["message"] == "Amazon SES doesn’t know this access key ID."
+
+    def test_ses_with_another_400_fails_with_what_ses_said(
+        self, app_factory, authed_client, conn, fake_http, fake_response
+    ):
+        fake_http.queue("POST", fake_response(status=400, text='{"message":"Account paused"}'))
+        data = self._test(app_factory, authed_client, conn, **self._SES)
+        assert (data["ok"], data["error"]) == (False, "other: HTTP 400")
+        assert data["message"] == "Amazon SES answered HTTP 400: Account paused"
 
     def test_ses_not_set_up_names_what_it_needs(self, app_factory, authed_client, conn):
         data = self._test(
@@ -1855,13 +1871,14 @@ class TestConnectionTestsSayWhy:
         path = _TESTER_PATH.get(service, service)
         return verb, _client(app_factory, authed_client, conn).post(f"/api/settings/test/{path}")
 
-    @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
+    # Amazon SES's check passes only on one answer of its own; TestEmailTester has it.
+    @pytest.mark.parametrize("service", [s for s in _TESTER_SETTINGS if s != "ses"])
     def test_success(self, app_factory, authed_client, conn, fake_http, fake_response, service):
         fake_http.default(fake_response(json_data=_OK_BODY[service]))
         _, resp = self._run(app_factory, authed_client, conn, fake_http, service)
         assert resp.json() == {"ok": True}
 
-    @pytest.mark.parametrize("service", list(_TESTER_SETTINGS))
+    @pytest.mark.parametrize("service", [s for s in _TESTER_SETTINGS if s != "ses"])
     @pytest.mark.parametrize("status", [401, 403])
     def test_rejected_credentials(
         self, app_factory, authed_client, conn, fake_http, fake_response, service, status

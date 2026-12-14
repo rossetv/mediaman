@@ -98,6 +98,18 @@ const scenarios = {
     return { painted, testing, repainted: look()[0] };
   },
 
+  // What a passing Test press says beside Connected, for the reply the server gives.
+  async passNote(reply) {
+    const p = load(['integrations.js']);
+    const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' }]));
+    const c = card(p.doc, page, 'email', 'Email');
+    p.post = () => Promise.resolve(reply);
+    p.ctx.MM.settings.integrations.init();
+    click(p.doc, p.doc.querySelector('[data-test-service="email"]'));
+    await settle();
+    return { pill: c.querySelector('[data-conn-label]').textContent, said: p.said };
+  },
+
   // Each answer as the list says it in a word, and as the open card says all of it.
   async answers() {
     const p = load(['integrations.js']);
