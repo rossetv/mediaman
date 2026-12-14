@@ -395,6 +395,46 @@ class TestTwoPassesAtOnce:
         assert mailgun.send.call_count == 0
 
 
+class TestGivenUpRowsOnly:
+    def test_a_row_mailed_ready_is_not_mailed_could_not_find(self, conn, mailgun):
+        whole = _ask_show(conn)
+        request_updates.close_given_up(conn, _show(), [1])
+        conn.execute("UPDATE download_notifications SET notified = 1 WHERE id = ?", (whole,))
+        conn.commit()
+
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 0
+
+    def test_a_row_given_up_meanwhile_gets_no_still_looking(self, conn, mailgun, monkeypatch):
+        _ask_show(conn)
+        render = request_updates.build_update_payload
+        closed = []
+
+        def render_while_a_season_is_given_up(*args, **kwargs):
+            if not closed:
+                closed.append(True)
+                request_updates.close_given_up(conn, _show(), [1])
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(
+            request_updates, "build_update_payload", render_while_a_season_is_given_up
+        )
+
+        _pass(conn, [_show()])
+
+        assert mailgun.send.call_count == 0
+
+    def test_seasons_given_up_in_two_goes_are_mailed_together(self, conn, mailgun):
+        _ask_show(conn)
+
+        request_updates.close_given_up(conn, _show(), [1])
+        request_updates.close_given_up(conn, _show(), [2])
+        _pass(conn, [])
+
+        assert _subjects(mailgun) == ["Couldn't find Severance seasons 1 and 2"]
+
+
 class TestTheMails:
     @pytest.mark.parametrize("template", ["still_looking.html", "not_found.html"])
     def test_the_title_is_escaped(self, conn, template):

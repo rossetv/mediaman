@@ -126,14 +126,16 @@ def close_given_up(
                 f"notified = CASE WHEN {keep} THEN notified ELSE 1 END, "
                 f"claimed_at = CASE WHEN {keep} THEN claimed_at END, "
                 f"gave_up_at = CASE WHEN {keep} THEN gave_up_at ELSE ? END, "
-                "gave_up_seasons = ? "
+                "gave_up_seasons = (SELECT NULLIF(json_group_array(value), '[]') FROM ("
+                "SELECT value FROM json_each(COALESCE(download_notifications.gave_up_seasons, '[]')) "
+                "UNION SELECT value FROM json_each(?) ORDER BY value)) "
                 f"WHERE notified != 1 AND {STILL_LIVE} AND {where}{season_sql}",
                 (
                     keep_whole,
                     keep_whole,
                     keep_whole,
                     now_iso(),
-                    json.dumps(sorted(seasons)) if seasons else None,
+                    json.dumps(sorted(seasons or [])),
                     live_since(),
                     *params,
                     *season_params,
@@ -250,7 +252,7 @@ def _deliver(
     An address Mailgun refuses for good is given up as the ready mail gives it up. A
     provider's refusal is logged as one line with every address in it masked.
     """
-    guard = "notified = 0" if column == _LOOKING else _GIVEN_UP
+    guard = "notified = 0 AND gave_up_seasons IS NULL" if column == _LOOKING else _GIVEN_UP
     try:
         stamp = _claim(conn, row.id, column, guard)
     except sqlite3.Error:
