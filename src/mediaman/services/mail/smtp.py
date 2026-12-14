@@ -143,8 +143,8 @@ class SmtpClient:
 
     @contextmanager
     def _session(self) -> Iterator[smtplib.SMTP]:
-        context = _tls_context()
         try:
+            context = _tls_context()
             smtp = self._connect(context)
             try:
                 if self._security == "starttls":

@@ -491,6 +491,17 @@ def test_the_tls_context_trusts_what_requests_would(monkeypatch, tmp_path, env, 
     assert made == [want]
 
 
+@pytest.mark.parametrize("bundle", ["missing.pem", "not-a-cert.pem"])
+def test_a_ca_bundle_that_cannot_be_read_is_a_transport_error(monkeypatch, tmp_path, bundle):
+    (tmp_path / "not-a-cert.pem").write_text("not a certificate")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / bundle))
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: pytest.fail("connected"))
+    client = SmtpClient("smtp.example.com", 587, "starttls", "", "", "m@example.com")
+    with pytest.raises(MailTransportError) as caught:
+        client.send(to="user@example.com", subject="W", html="<p>x</p>")
+    assert isinstance(caught.value.__cause__, OSError)
+
+
 def test_smtps_bundle_is_the_one_requests_uses():
     import requests.utils
 
