@@ -55,6 +55,10 @@ logger = logging.getLogger(__name__)
 #: be used hours later for privilege-establishing actions.
 _DEFAULT_REAUTH_WINDOW_SECONDS = 300
 
+#: Longest window a single grant may ask for (first-run setup asks for this
+#: much). A configured default above it still wins.
+_MAX_GRANT_SECONDS = 1800
+
 #: Environment override so paranoid deployments can shorten the window.
 _REAUTH_WINDOW_ENV = "MEDIAMAN_REAUTH_WINDOW_SECONDS"
 
@@ -80,6 +84,10 @@ def reauth_window_seconds() -> int:
     if value > 3600:
         return 3600
     return value
+
+
+def _longest_window_seconds() -> int:
+    return max(_MAX_GRANT_SECONDS, reauth_window_seconds())
 
 
 def _now() -> datetime:
@@ -187,6 +195,7 @@ def grant_recent_reauth(
         return
     if window_seconds is None:
         window_seconds = reauth_window_seconds()
+    window_seconds = max(0, min(window_seconds, _longest_window_seconds()))
     now = _now()
     expires = now + timedelta(seconds=window_seconds)
     token_hash = _hash_token(session_token)
@@ -217,22 +226,21 @@ def has_recent_reauth(
 
     * Exist for the SHA-256 hash of *session_token*.
     * Belong to *username* (cross-session swap protection).
-    * Not be older than ``max_age_seconds`` (defaults to the configured
-      reauth window). Even if a stored ticket has a longer ``expires_at``,
-      callers can demand a stricter window per-call — useful for
-      especially destructive actions.
+    * Not be past the ``expires_at`` it was granted with, nor older than
+      the longest window a grant may have, whatever the row says.
+    * Not be older than ``max_age_seconds`` when a caller passes one, to
+      demand a stricter window per call for especially destructive actions.
     """
     if not session_token or not username:
         return False
     if max_age_seconds is None:
-        max_age_seconds = reauth_window_seconds()
+        max_age_seconds = _longest_window_seconds()
     # Clamp a negative per-call window to 0 — the strictest possible.
     # A negative value is meaningless as an "age" and would otherwise make
     # ``now - granted > timedelta(seconds=max_age_seconds)`` reject every
     # ticket; clamping to 0 makes the intent ("require a brand-new ticket")
-    # explicit. The stored ``expires_at`` check independently caps any
-    # absurdly LARGE value, so no upper clamp is needed here.
-    max_age_seconds = max(0, max_age_seconds)
+    # explicit.
+    max_age_seconds = max(0, min(max_age_seconds, _longest_window_seconds()))
     token_hash = _hash_token(session_token)
     row = conn.execute(
         "SELECT username, granted_at, expires_at FROM reauth_tickets WHERE session_token_hash = ?",
@@ -270,7 +278,7 @@ def reauth_seconds_left(conn: sqlite3.Connection, session_token: str | None, use
     if granted is None or expires is None:
         return 0
     now = _now()
-    ends = min(expires, granted + timedelta(seconds=reauth_window_seconds()))
+    ends = min(expires, granted + timedelta(seconds=_longest_window_seconds()))
     return max(0, int((ends - now).total_seconds()))
 
 
