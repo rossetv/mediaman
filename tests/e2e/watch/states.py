@@ -40,7 +40,7 @@ STATES = (
     "upgrade",
     "fresh",  # no account yet: the first-visit setup, its code printed in the log
     "fresh_closed",  # ... after its 30 minutes have run out
-    "fresh_spent",  # ... after ten wrong codes
+    "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
     "setup_partial",  # amy has Plex and libraries; apps and email are skipped
     "mail",
     "no_mail",

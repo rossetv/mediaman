@@ -127,6 +127,6 @@ docker compose up -d
 docker logs mediaman
 ```
 
-Open `http://<host>:8282` in a browser, type the code, and make the admin account there. The code works for 30 minutes after start, from your home network. mediaman makes its secret key in `/data`; keep that folder backed up. The [guide](docs/install.md) covers connecting Plex and the rest, https, eviction, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
+Open `http://<host>:8282` in a browser, type the code, and make the admin account there. The code works for 30 minutes after start, from your home network. mediaman makes its secret key in `/data`; back it up as the [guide's Backup section](docs/install.md#backup-update-roll-back) says, the key apart from the data. The [guide](docs/install.md) covers connecting Plex and the rest, https, eviction, TVs, backups and updates, and [moving from `docker run`](docs/install.md#moving-from-docker-run).
 
 mediaman is under the [MIT licence](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).
