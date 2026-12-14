@@ -228,6 +228,10 @@ html.tv-ctl-out .tvx-toast.is-over, html.tv-ctl-out .tvx-toast.is-over.on { opac
 .start .av--s { width: 80px; height: 80px; }
 .start .av--s:before { width: 68px; height: 68px; line-height: 68px; font-size: 32px; }
 .start .av--s img { width: 68px; height: 68px; }
+/* A start that takes long offers Stop below it, the page above left where it is. */
+.slow { position: absolute; left: 160px; right: 160px; bottom: 80px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center;
+  -webkit-animation: in .25s cubic-bezier(.2, .8, .2, 1) backwards; animation: in .25s cubic-bezier(.2, .8, .2, 1) backwards; }
+.slow .t2 { margin-right: 40px; font-size: 34px; line-height: 48px; color: #c4c4c6; }
 /* As wide as what it says, within bounds. */
 .up { position: absolute; right: 120px; bottom: 96px; min-width: 560px; max-width: 940px; padding: 40px 48px 46px; border: 1px solid rgba(255, 255, 255, .14); border-top-color: rgba(255, 255, 255, .3); border-radius: 36px; background: #1d1d1f; background: rgba(28, 28, 32, .94); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .55); }
 .up .bs { margin-top: 34px; }
@@ -420,7 +424,7 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
   html.tv-ctl .tvx-toast, html.tv-ctl .tvx-toast.on { -webkit-transform: translate(-50%, -250px); transform: translate(-50%, -250px); }
   .tvx-toast.is-over, .tvx-toast.is-over.on, html.tv-ctl .tvx-toast.is-over, html.tv-ctl .tvx-toast.is-over.on,
   html.tv-ctl-out .tvx-toast.is-over, html.tv-ctl-out .tvx-toast.is-over.on { -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
-  .ov .wg.is-new, .ov .wg.is-gone, .start .who.is-new { -webkit-animation: none; animation: none; }
+  .ov .wg.is-new, .ov .wg.is-gone, .start .who.is-new, .slow { -webkit-animation: none; animation: none; }
   #fr.fr-dark { -webkit-animation: none; animation: none; }
   #fr.fr-back { -webkit-transition: none; transition: none; }
   .b, .ov, .sk, body:after, .dim:after { -webkit-transition: none; transition: none; }

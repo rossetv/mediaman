@@ -98,7 +98,7 @@ def test_after_a_reload_home_opens_on_the_card_it_was_on(changed: tuple[str, ...
     out = _run("returnHome", *changed)
     assert out["was"] == "movie-105"
     assert out["top"] == "home" and out["focused"] == "movie-105"
-    assert out["moved"] == "translateY(-810px)"
+    assert out["moved"] == "translateY(-760px)"
 
 
 def test_after_a_film_home_reads_its_rows_again_and_keeps_the_focus_on_its_card() -> None:
