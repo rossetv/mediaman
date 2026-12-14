@@ -17,6 +17,7 @@ from time import monotonic
 from typing import Any
 
 import anthropic
+import httpx2
 
 from mediaman.services.ai.models import (
     ANTHROPIC,
@@ -42,6 +43,8 @@ _TIMEOUT = anthropic.Timeout(120.0, connect=5.0)
 _MAX_RETRIES = 2
 # A whole call, paused web searches included, ends after this long, however it streams.
 _DEADLINE_SECONDS = 600.0
+# The events that end an answer: one whole by the deadline is kept, however late they come.
+_ENDS = ("message_delta", "message_stop")
 # Thirty picks are about 3,000 tokens; the rest is for what the model thinks before them,
 # which at the highest efforts runs to tens of thousands.
 _MAX_TOKENS = 64_000
@@ -71,11 +74,14 @@ class _TooSlow(_NoAnswer):
 
 
 def _no_resend_on_timeout(request: Any, call_next: Any) -> Any:
-    """Client middleware: a request that timed out is not sent again, since Anthropic may
-    have answered it, and billed it, all the same."""
+    """Client middleware: a request that timed out once sent is not sent again, since
+    Anthropic may have answered it, and billed it, all the same. One that timed out
+    before it was sent, waiting for a connection, is left to the SDK to send again."""
     try:
         return call_next(request)
-    except anthropic.APITimeoutError:
+    except anthropic.APITimeoutError as exc:
+        if isinstance(exc.__cause__, (httpx2.ConnectTimeout, httpx2.PoolTimeout)):
+            raise
         # From None: the SDK retries an error caused by a timeout too.
         raise _TooSlow("Anthropic took too long to answer") from None
 
@@ -163,7 +169,9 @@ def build_params(
         "max_tokens": _MAX_TOKENS,
         "system": [{"type": "text", "text": instructions, "cache_control": {"type": "ephemeral"}}],
         "messages": [{"role": "user", "content": prompt}],
-        "thinking": {"type": "adaptive"},
+        # Summarised, the thinking streams as it goes, so the deadline and *on_event* are
+        # heard while the model thinks; left out, nothing arrives until the answer starts.
+        "thinking": {"type": "adaptive", "display": "summarized"},
         "output_config": output_config,
     }
     if web_search:
@@ -188,17 +196,36 @@ def _answer_text(message: Any) -> str:
     return "".join(reversed(tail))
 
 
-def _usage_of(messages: list[Any]) -> Usage | None:
-    """The tokens of every request of one call, summed."""
-    used = [m.usage for m in messages if getattr(m, "usage", None) is not None]
-    if not used:
-        return None
+def _usage_of(messages: list[Any], requested: str) -> dict[str, Usage] | None:
+    """The tokens of every request of one call, summed for each model that spent them."""
+    parts: dict[str, Usage] = {}
+
+    def add(model: str, used: Usage) -> None:
+        parts[model] = parts.get(model, Usage()) + used
+
+    for message in messages:
+        used = getattr(message, "usage", None)
+        if used is None:
+            continue
+        served = getattr(message, "model", None) or requested
+        # Each attempt of a request is counted on its own when it is listed: the top-level
+        # count is only the attempt that answered, after a fallback to another model.
+        steps = getattr(used, "iterations", None) or []
+        fell_back = any(step.type == "fallback_message" for step in steps)
+        for step in steps or [used]:
+            # An attempt with no model named, in a request that fell back, is the declined one.
+            model = getattr(step, "model", None) or (requested if fell_back else served)
+            add(model, _tokens(step))
+        add(served, Usage(web_searches=_searches_of(used)))
+    return parts or None
+
+
+def _tokens(used: Any) -> Usage:
     return Usage(
-        input=sum(u.input_tokens or 0 for u in used),
-        output=sum(u.output_tokens or 0 for u in used),
-        cache_read=sum(u.cache_read_input_tokens or 0 for u in used),
-        cache_write=sum(u.cache_creation_input_tokens or 0 for u in used),
-        web_searches=sum(_searches_of(u) for u in used),
+        input=used.input_tokens or 0,
+        output=used.output_tokens or 0,
+        cache_read=used.cache_read_input_tokens or 0,
+        cache_write=used.cache_creation_input_tokens or 0,
     )
 
 
@@ -242,21 +269,38 @@ def _log_error(exc: Exception) -> None:
 def _streamed(
     client: anthropic.Anthropic,
     params: dict[str, Any],
+    sent: list[Any],
     deadline: float,
     on_text: Callable[[str], None] | None,
     on_event: Callable[[], None] | None,
 ) -> Any:
-    """The final message of one streamed request; *on_text* is given the answer's text as it
-    arrives, and *on_event* told of every event."""
+    """The final message of one streamed request, also given to *sent*; *on_text* is given
+    the answer's text as it arrives, and *on_event* told of every event. A request cut short
+    gives *sent* what had arrived of its message, since Anthropic bills it all the same."""
     with client.beta.messages.stream(**params) as stream:
-        for event in stream:
-            if monotonic() > deadline:
-                raise _TooSlow("Anthropic took too long to answer")
-            if on_event is not None:
-                on_event()
-            if on_text is not None and event.type == "text":
-                on_text(event.text)
-        return stream.get_final_message()
+        message = None
+        try:
+            for event in stream:
+                if monotonic() > deadline and event.type not in _ENDS:
+                    raise _TooSlow("Anthropic took too long to answer")
+                if on_event is not None:
+                    on_event()
+                if on_text is not None and event.type == "text":
+                    on_text(event.text)
+            message = stream.get_final_message()
+        finally:
+            part = message if message is not None else _snapshot(stream)
+            if part is not None:
+                sent.append(part)
+        return message
+
+
+def _snapshot(stream: Any) -> Any:
+    """What has arrived of the stream's message; None before its start."""
+    try:
+        return stream.current_message_snapshot
+    except AssertionError:
+        return None
 
 
 def _answered(
@@ -278,19 +322,19 @@ def _answered(
                 on_item(item)
 
     messages = list(params["messages"])
-    message = _streamed(client, {**params, "messages": messages}, deadline, on_text, on_event)
-    sent.append(message)
+    message = _streamed(client, {**params, "messages": messages}, sent, deadline, on_text, on_event)
     for _ in range(_MAX_CONTINUES):
         if message.stop_reason != "pause_turn":
             break
+        if monotonic() > deadline:
+            raise _TooSlow("Anthropic took too long to answer")
         messages = [*messages, {"role": "assistant", "content": message.content}]
         resumed = {**params, "messages": messages}
         # The search runs in a code-execution container, which the paused turn goes on in.
         container = getattr(message, "container", None)
         if container is not None:
             resumed["container"] = container.id
-        message = _streamed(client, resumed, deadline, on_text, on_event)
-        sent.append(message)
+        message = _streamed(client, resumed, sent, deadline, on_text, on_event)
     return message
 
 
@@ -337,7 +381,6 @@ def ask_claude(
         live_items=live_items,
     )
     started = monotonic()
-    message: Any = None
     sent: list[Any] = []
     try:
         client = _client_for(api_key)
@@ -356,9 +399,15 @@ def ask_claude(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        served = getattr(message, "model", None) or model
+        served = getattr(sent[-1], "model", None) if sent else None
         log_usage(
-            job, "anthropic", served, monotonic() - started, _usage_of(sent), conn, requested=model
+            job,
+            "anthropic",
+            served or model,
+            monotonic() - started,
+            _usage_of(sent, model),
+            conn,
+            requested=model,
         )
     if items is None:
         raise OpenAIUnavailable

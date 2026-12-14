@@ -16,6 +16,15 @@ logger = logging.getLogger(__name__)
 # What each web search costs, in US dollars: OpenAI and Anthropic both charge $10 for 1,000.
 WEB_SEARCH_FEE = 10 / 1000
 
+# Models Anthropic may fall back to that the settings do not offer, with their input and
+# output prices; a cache read costs a tenth of the input price on each.
+_FALLBACK_PRICES = {
+    "claude-opus-5": (5.00, 25.00),
+    "claude-opus-4-8": (5.00, 25.00),
+    "claude-sonnet-5": (2.00, 10.00),
+}
+_FALLBACK_CACHE_READ = 0.1
+
 
 @dataclass(frozen=True)
 class Usage:
@@ -29,19 +38,48 @@ class Usage:
     reasoning: int | None = None
     web_searches: int = 0
 
+    def __add__(self, other: Usage) -> Usage:
+        reasoning = (
+            None
+            if self.reasoning is None and other.reasoning is None
+            else (self.reasoning or 0) + (other.reasoning or 0)
+        )
+        return Usage(
+            input=self.input + other.input,
+            output=self.output + other.output,
+            cache_read=self.cache_read + other.cache_read,
+            cache_write=self.cache_write + other.cache_write,
+            reasoning=reasoning,
+            web_searches=self.web_searches + other.web_searches,
+        )
+
 
 def cost(model_id: str, used: Usage) -> float | None:
     """The estimated cost in US dollars at the model's standard prices; None for a model with
     a price not known."""
-    model = find(model_id)
-    if model is None or model.input is None or model.output is None or model.cache_read is None:
+    prices = _prices(model_id)
+    if prices is None:
         return None
+    input_price, output_price, cache_read_price = prices
     return (
-        used.input * model.input
-        + used.output * model.output
-        + used.cache_read * model.cache_read
-        + used.cache_write * model.input * CACHE_WRITE_FACTOR
+        used.input * input_price
+        + used.output * output_price
+        + used.cache_read * cache_read_price
+        + used.cache_write * input_price * CACHE_WRITE_FACTOR
     ) / 1_000_000 + used.web_searches * WEB_SEARCH_FEE
+
+
+def _prices(model_id: str) -> tuple[float, float, float] | None:
+    """The input, output and cache-read prices of *model_id*; None where one is not known."""
+    model = find(model_id)
+    if model is not None:
+        if model.input is None or model.output is None or model.cache_read is None:
+            return None
+        return model.input, model.output, model.cache_read
+    if model_id in _FALLBACK_PRICES:
+        input_price, output_price = _FALLBACK_PRICES[model_id]
+        return input_price, output_price, input_price * _FALLBACK_CACHE_READ
+    return None
 
 
 def log_usage(
@@ -49,7 +87,7 @@ def log_usage(
     provider: str,
     model_id: str,
     seconds: float,
-    used: Usage | None,
+    used: Usage | dict[str, Usage] | None,
     conn: sqlite3.Connection | None = None,
     *,
     requested: str | None = None,
@@ -58,17 +96,25 @@ def log_usage(
     With *conn*, a call that used tokens is added to its month's count and cost.
 
     *model_id* is the model that answered and *requested* the one asked, when they can
-    differ: a fallback model with no price of its own is priced as the one asked."""
+    differ. *used* may be split by the model that spent each part, each priced at its own
+    rate; a model with no price of its own is priced as the one asked."""
     requested = requested or model_id
+    if used is None:
+        parts: dict[str, Usage] = {}
+    elif isinstance(used, Usage):
+        parts = {model_id: used}
+    else:
+        parts = used
 
-    def estimate_of(used: Usage) -> float | None:
-        priced = cost(model_id, used)
+    def estimate_of(model: str, used: Usage) -> float | None:
+        priced = cost(model, used)
         return cost(requested, used) if priced is None else priced
 
-    if conn is not None and used is not None:
-        _record(conn, provider, estimate_of(used) or 0.0, now_utc())
-    used = used or Usage()
-    estimate = estimate_of(used)
+    estimates = [estimate_of(model, part) for model, part in (parts or {model_id: Usage()}).items()]
+    estimate = None if None in estimates else sum(e for e in estimates if e is not None)
+    if conn is not None and parts:
+        _record(conn, provider, estimate or 0.0, now_utc())
+    used = sum(parts.values(), Usage())
     logger.info(
         "AI usage job=%s provider=%s model=%s requested=%s seconds=%.1f input=%d output=%d "
         "cache_read=%d cache_write=%d reasoning=%s web_searches=%d cost_usd=%s",

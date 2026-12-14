@@ -27,7 +27,21 @@ def test_cost_prices_each_kind_of_token_at_the_models_rate(model, used, dollars)
 
 
 def test_a_model_with_no_known_price_has_no_estimate():
-    assert cost("claude-opus-4-8", Usage(input=1_000)) is None
+    assert cost("claude-future-9", Usage(input=1_000)) is None
+
+
+@pytest.mark.parametrize(
+    ("model", "dollars"),
+    [
+        # A million fresh, a million read from the cache at a tenth, a million written at 1.25x.
+        ("claude-opus-5", 5.00 + 25.00 + 0.50 + 6.25),
+        ("claude-opus-4-8", 5.00 + 25.00 + 0.50 + 6.25),
+        ("claude-sonnet-5", 2.00 + 10.00 + 0.20 + 2.50),
+    ],
+)
+def test_a_model_anthropic_may_fall_back_to_is_priced_at_its_own_rate(model, dollars):
+    used = Usage(input=1_000_000, output=1_000_000, cache_read=1_000_000, cache_write=1_000_000)
+    assert cost(model, used) == pytest.approx(dollars)
 
 
 def test_each_web_search_adds_its_fee_of_ten_dollars_a_thousand():

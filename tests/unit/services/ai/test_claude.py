@@ -76,6 +76,7 @@ def _stream_of(message, events=()):
     stream = manager.__enter__.return_value
     stream.__iter__.return_value = iter(list(events))
     stream.get_final_message.return_value = message
+    stream.current_message_snapshot = message
     return manager
 
 
@@ -106,7 +107,15 @@ class TestRequest:
         ]
         assert sent["messages"] == [{"role": "user", "content": "TODAY'S LIBRARY"}]
         assert sent["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
-        assert sent["thinking"] == {"type": "adaptive"}
+
+    def test_the_thinking_streams_as_it_goes_so_a_stop_is_heard_while_the_model_thinks(
+        self, conn, sdk
+    ):
+        # Thinking left out of the stream sends no event until the answer starts, and
+        # on_event, which ends the call on a stop, is only called at an event.
+        _reply(sdk, _answer([]))
+        claude.ask_claude("picks", "i", "p", conn)
+        assert _sent(sdk)["thinking"] == {"type": "adaptive", "display": "summarized"}
 
     def test_no_schema_sends_no_format(self, conn, sdk):
         _reply(sdk, _answer([]))
@@ -377,25 +386,70 @@ class TestStreaming:
         assert _sent(sdk)["max_tokens"] >= 32_000
         assert _sent(sdk)["fallbacks"] == "default"
 
-    def test_a_request_that_timed_out_is_not_sent_again(self, conn, monkeypatch):
-        sent = []
-
-        def timed_out(request):
-            sent.append(request)
-            raise httpx2.ReadTimeout("no answer", request=request)
-
-        monkeypatch.setattr(claude, "_client", None)
-        monkeypatch.setattr(claude, "_refused_key", None)
-        client = claude._client_for("sk-ant-test").with_options(
-            http_client=httpx2.Client(transport=httpx2.MockTransport(timed_out))
-        )
-        monkeypatch.setattr(claude, "_client_for", lambda api_key: client)
+    @pytest.mark.parametrize("timeout", [httpx2.ReadTimeout, httpx2.WriteTimeout])
+    def test_a_request_that_timed_out_once_sent_is_not_sent_again(self, conn, monkeypatch, timeout):
+        sent = _over_http(monkeypatch, lambda request, n: _raise(timeout, request))
 
         with pytest.raises(OpenAIUnavailable) as raised:
             claude.ask_claude("picks", "i", "p", conn)
 
         assert len(sent) == 1
         assert raised.value.refused is False
+
+    @pytest.mark.parametrize("timeout", [httpx2.ConnectTimeout, httpx2.PoolTimeout])
+    def test_a_request_that_timed_out_before_it_was_sent_is_sent_again(
+        self, conn, monkeypatch, timeout
+    ):
+        sent = _over_http(
+            monkeypatch, lambda request, n: _raise(timeout, request) if n == 1 else _ok(request)
+        )
+
+        assert claude.ask_claude("picks", "i", "p", conn) == [{"title": "Dune"}]
+        assert len(sent) == 2
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            lambda request: _error_response(request, 429, "rate_limit_error"),
+            lambda request: _error_response(request, 500, "api_error"),
+            lambda request: _error_response(request, 529, "overloaded_error"),
+            lambda request: _raise(httpx2.ConnectError, request),
+        ],
+        ids=["429", "500", "529", "connect-error"],
+    )
+    def test_a_busy_server_or_a_failed_connection_is_tried_again(self, conn, monkeypatch, failure):
+        sent = _over_http(
+            monkeypatch, lambda request, n: failure(request) if n == 1 else _ok(request)
+        )
+
+        assert claude.ask_claude("picks", "i", "p", conn) == [{"title": "Dune"}]
+        assert len(sent) == 2
+
+    def test_a_complete_answer_that_ends_just_past_the_deadline_is_kept(
+        self, conn, sdk, monkeypatch
+    ):
+        # The call starts at 0; the text comes at 100 and the end of the answer at 700.
+        readings = iter([0, 100])
+        monkeypatch.setattr(claude, "monotonic", lambda: next(readings, 700))
+        events = [
+            SimpleNamespace(type="text", text=""),
+            SimpleNamespace(type="message_delta"),
+            SimpleNamespace(type="message_stop"),
+        ]
+        sdk.beta.messages.stream.side_effect = [_stream_of(_answer([{"title": "Dune"}]), events)]
+
+        assert claude.ask_claude("picks", "i", "p", conn) == [{"title": "Dune"}]
+
+    def test_a_paused_search_is_not_sent_on_once_past_the_deadline(self, conn, sdk, monkeypatch):
+        readings = iter([0])
+        monkeypatch.setattr(claude, "monotonic", lambda: next(readings, 700))
+        paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
+        _reply(sdk, paused)
+
+        with pytest.raises(OpenAIUnavailable):
+            claude.ask_claude("research", "i", "p", conn, web_search=True)
+
+        assert sdk.beta.messages.stream.call_count == 1
 
     def test_a_stream_that_runs_past_the_deadline_ends_with_no_answer(self, conn, sdk, monkeypatch):
         # Each reading of the clock is 400 s after the last: the call starts at 0, the first
@@ -422,11 +476,198 @@ class TestStreaming:
 
 
 def test_a_fallback_model_with_no_price_is_priced_as_the_model_asked(conn, sdk, caplog):
-    _reply(sdk, _answer([], model="claude-opus-4-8", input_tokens=1_000_000))
+    _reply(sdk, _answer([], model="claude-future-9", input_tokens=1_000_000))
     with caplog.at_level(logging.INFO):
         claude.ask_claude("picks", "i", "p", conn)
 
     line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
     # Sonnet 5.5, the model asked: a million fresh input tokens at $2.
-    for part in ("model=claude-opus-4-8", "requested=claude-sonnet-5-5", "cost_usd=2.000000"):
+    for part in ("model=claude-future-9", "requested=claude-sonnet-5-5", "cost_usd=2.000000"):
         assert part in line
+
+
+def _sse(*events):
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+def _start(model="claude-sonnet-5-5", input_tokens=100):
+    return {
+        "type": "message_start",
+        "message": {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [],
+            "stop_reason": None,
+            "stop_sequence": None,
+            "usage": {
+                "input_tokens": input_tokens,
+                "output_tokens": 1,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+            },
+        },
+    }
+
+
+def _text_block(index, text):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "text_delta", "text": text},
+        },
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _end(**usage):
+    return [
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 50, **usage},
+        },
+        {"type": "message_stop"},
+    ]
+
+
+_DUNE = json.dumps({"items": [{"title": "Dune"}]})
+
+
+def _ok(request, events=None):
+    body = _sse(*(events or [_start(), *_text_block(0, _DUNE), *_end()]))
+    return httpx2.Response(
+        200, headers={"content-type": "text/event-stream"}, content=body, request=request
+    )
+
+
+def _error_response(request, status, kind):
+    body = {"type": "error", "error": {"type": kind, "message": "x"}}
+    return httpx2.Response(status, json=body, request=request)
+
+
+def _raise(error, request):
+    raise error("failed", request=request)
+
+
+class _Stalls(httpx2.SyncByteStream):
+    """A body that sends *first* and then times out waiting for more."""
+
+    def __init__(self, request, first):
+        self.request, self.first = request, first
+
+    def __iter__(self):
+        yield self.first
+        raise httpx2.ReadTimeout("stalled", request=self.request)
+
+
+def _over_http(monkeypatch, answer):
+    """Every request goes through the real SDK client to *answer*(request, n), the nth;
+    the requests sent are returned as they are made."""
+    sent = []
+
+    def handler(request):
+        sent.append(request)
+        return answer(request, len(sent))
+
+    monkeypatch.setattr(claude, "_client", None)
+    monkeypatch.setattr(claude, "_refused_key", None)
+    client = claude._client_for("sk-ant-test").with_options(
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler))
+    )
+    monkeypatch.setattr(client, "_calculate_retry_timeout", lambda *args, **kwargs: 0.0)
+    monkeypatch.setattr(claude, "_client_for", lambda api_key: client)
+    return sent
+
+
+def _usage_line(caplog):
+    return next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
+
+
+class TestBilledUsage:
+    def _stalled(self, request, n):
+        first = _sse(_start(input_tokens=5_000), *_text_block(0, '{"items": [')[:2])
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_Stalls(request, first),
+            request=request,
+        )
+
+    def test_a_call_cut_short_mid_stream_logs_the_tokens_it_was_billed(
+        self, conn, monkeypatch, caplog
+    ):
+        _over_http(monkeypatch, self._stalled)
+        with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
+            claude.ask_claude("picks", "i", "p", conn)
+        assert "input=5000" in _usage_line(caplog)
+
+    def test_a_call_stopped_mid_stream_logs_the_tokens_it_was_billed(
+        self, conn, monkeypatch, caplog
+    ):
+        class Stopped(Exception):
+            pass
+
+        heard = []
+
+        def listening():
+            heard.append(1)
+            if len(heard) == 2:
+                raise Stopped
+
+        _over_http(monkeypatch, lambda request, n: _ok(request))
+        with caplog.at_level(logging.INFO), pytest.raises(Stopped):
+            claude.ask_claude("picks", "i", "p", conn, on_event=listening)
+        assert "input=100" in _usage_line(caplog)
+
+    def test_a_fallback_mid_answer_logs_both_attempts_each_at_its_models_price(
+        self, conn, monkeypatch, caplog
+    ):
+        def attempt(kind, input_tokens, output_tokens, **model):
+            return {
+                "type": kind,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                **model,
+            }
+
+        events = [
+            _start(),
+            *_text_block(0, '{"items": [{"title": "Half'),
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {
+                    "type": "fallback",
+                    "from": {"model": "claude-sonnet-5-5"},
+                    "to": {"model": "claude-sonnet-5"},
+                },
+            },
+            {"type": "content_block_stop", "index": 1},
+            *_text_block(2, _DUNE),
+            *_end(
+                output_tokens=80,
+                input_tokens=120,
+                iterations=[
+                    attempt("message", 100, 40),
+                    attempt("fallback_message", 120, 80, model="claude-sonnet-5"),
+                ],
+            ),
+        ]
+        _over_http(monkeypatch, lambda request, n: _ok(request, events))
+        with caplog.at_level(logging.INFO):
+            assert claude.ask_claude("picks", "i", "p", conn) == [{"title": "Dune"}]
+
+        line = _usage_line(caplog)
+        # Sonnet 5.5 declined: 100 x $2 + 40 x $10; Sonnet 5 answered: 120 x $2 + 80 x $10.
+        for part in ("input=220", "output=120", "cost_usd=0.001640"):
+            assert part in line
