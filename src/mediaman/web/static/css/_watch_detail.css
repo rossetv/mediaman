@@ -598,6 +598,10 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 /* Languages that could not be read: quiet words, and a Try again that keeps the line's height and,
    wrapped, starts in line with the words. */
 .lp-langs.is-failed > .lp-langs-words { color: var(--t3); }
+/* While Plex is asked: a bar about as long as the usual words, and Add a language's place kept,
+   so the line wraps as it will when they come. */
+.lp-langs-skel { display: inline-block; width: 12em; vertical-align: middle; }
+.lp-langs.is-reading > .lp-langs-add { visibility: hidden; }
 .lp-langs-again { margin: -12px -4px; }
 /* Their 44px boxes reach 12px into the lines around them, so the ring is drawn round the words
    alone and, wrapped, keeps clear of the line above. */

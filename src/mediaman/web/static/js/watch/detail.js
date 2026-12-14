@@ -1607,6 +1607,7 @@
       if (err && err.status === 404) {
         var hadFocus = document.activeElement === again;
         line.hidden = true;
+        line.classList.remove('is-reading');
         c.langsSaid = null;
         if (hadFocus) titleEl.focus({ preventScroll: true });
         return;
@@ -1617,6 +1618,7 @@
     function shown(isFailed) {
       var hadFocus = document.activeElement === again;
       var coming = line.hidden;
+      line.classList.remove('is-reading');
       line.classList.toggle('is-failed', isFailed);
       add.hidden = isFailed;
       again.hidden = !isFailed;
@@ -1667,7 +1669,15 @@
       shown(c.langsSaid.failed);
     }
     if (drawn) c.readLangs = read;
-    else read();
+    else {
+      // Opened at its own address: its room is kept while Plex is asked, so nothing under it moves when it comes.
+      if (line.hidden) {
+        words.appendChild(skel('skel--line lp-langs-skel'));
+        line.classList.add('is-reading');
+        line.hidden = false;
+      }
+      read();
+    }
     return line;
   }
 
