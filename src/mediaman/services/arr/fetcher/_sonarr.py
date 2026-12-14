@@ -341,6 +341,8 @@ def _build_still_searching_cards(
         card["stuck_seasons"] = seasons
         if tmdb_id := series.get("tmdbId"):
             card["tmdb_id"] = tmdb_id
+        if tvdb_id := series.get("tvdbId"):
+            card["tvdb_id"] = tvdb_id
         items.append(card)
 
     each_record(

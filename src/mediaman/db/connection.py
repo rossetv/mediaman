@@ -176,6 +176,10 @@ _ADDED_COLUMNS = (
     ("tv_people", "quality", "TEXT"),
     ("eviction_notices", "free_bytes", "INTEGER"),
     ("eviction_facts", "evicted_title", "TEXT"),
+    ("download_notifications", "looking_sent_at", "TEXT"),
+    ("download_notifications", "gave_up_at", "TEXT"),
+    ("download_notifications", "gave_up_seasons", "TEXT"),
+    ("download_notifications", "gave_up_sent_at", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

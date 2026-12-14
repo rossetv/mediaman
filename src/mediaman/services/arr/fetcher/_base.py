@@ -242,6 +242,8 @@ class ArrCard(BaseArrCard, total=False):
     arr_id: int
     # On a film's card always, and on a show's in the queue: that has no arr_id to look it up by.
     tmdb_id: int
+    # On a show's card still searching, which the requests for it are matched by.
+    tvdb_id: int
     # What to call a film whose title another in Radarr has too.
     label: str
     title_slug: str

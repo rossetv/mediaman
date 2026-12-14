@@ -779,7 +779,14 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     tvdb_id INTEGER,
     claimed_at TEXT,
     season_number INTEGER,
-    username TEXT
+    username TEXT,
+    -- When the "still looking" mail was claimed for the row; it goes once.
+    looking_sent_at TEXT,
+    -- When auto-abandon gave the title up, closing the row; the seasons it gave up, as JSON;
+    -- when the "couldn't find it" mail was claimed.
+    gave_up_at TEXT,
+    gave_up_seasons TEXT,
+    gave_up_sent_at TEXT
 );
 
 -- What a person asked to download, for the top bar to show them their own. done_at: when the

@@ -1,0 +1,428 @@
+"""The "still looking" and "couldn't find it" mails a requester gets before a title is there."""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import UTC, datetime
+from unittest.mock import MagicMock
+
+import pytest
+
+from mediaman.db import init_db
+from mediaman.services.downloads import request_updates
+from mediaman.services.downloads._notification_claims import _claim_pending_notifications
+from mediaman.services.infra import SafeHTTPError
+from tests.helpers.factories import insert_download_notification
+
+NOW = time.time()
+HOUR = 3600
+
+
+def _iso(seconds_ago: float) -> str:
+    return datetime.fromtimestamp(NOW - seconds_ago, UTC).isoformat()
+
+
+@pytest.fixture
+def mailgun(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(
+        "mediaman.services.mail.mailgun.load_mailgun_client", lambda conn, key: client
+    )
+    return client
+
+
+def _film(searching_for: float = 2 * HOUR, **fields) -> dict:
+    return {
+        "kind": "movie",
+        "dl_id": "radarr:Dune#42",
+        "arr_id": 7,
+        "tmdb_id": 42,
+        "is_upcoming": False,
+        "searching_since": NOW - searching_for,
+        **fields,
+    }
+
+
+def _show(searching_for: float = 2 * HOUR) -> dict:
+    return {
+        "kind": "series",
+        "dl_id": "sonarr:Severance",
+        "arr_id": 9,
+        "tvdb_id": 99,
+        "is_upcoming": False,
+        "searching_since": NOW - searching_for,
+        "stuck_seasons": [
+            {"number": 1, "missing_episodes": 9, "aired": 1, "monitored": 1},
+            {"number": 2, "missing_episodes": 0, "aired": 0, "monitored": 1},
+        ],
+    }
+
+
+def _ask(conn, **fields) -> int:
+    row = {"email": "a@example.com", "title": "Dune", "tmdb_id": 42, "created_at": _iso(2 * HOUR)}
+    return insert_download_notification(conn, **{**row, **fields})
+
+
+def _ask_show(conn, season_number=None) -> int:
+    return _ask(
+        conn,
+        title="Severance",
+        media_type="tv",
+        service="sonarr",
+        tmdb_id=None,
+        tvdb_id=99,
+        season_number=season_number,
+    )
+
+
+def _pass(conn, cards) -> None:
+    request_updates.send_request_updates(conn, "key", cards, now=NOW)
+
+
+def _subjects(mailgun) -> list[str]:
+    return [c.kwargs["subject"] for c in mailgun.send.call_args_list]
+
+
+def _row(conn, row_id):
+    return conn.execute("SELECT * FROM download_notifications WHERE id = ?", (row_id,)).fetchone()
+
+
+class TestStillLooking:
+    def test_goes_once_the_title_has_been_searched_for_an_hour(self, conn, mailgun):
+        _ask(conn)
+
+        _pass(conn, [_film(searching_for=HOUR - 60)])
+        assert mailgun.send.call_count == 0
+
+        _pass(conn, [_film(searching_for=HOUR + 60)])
+        assert _subjects(mailgun) == ["Still looking for Dune"]
+        assert mailgun.send.call_args.kwargs["to"] == "a@example.com"
+
+    def test_a_second_pass_sends_none(self, conn, mailgun):
+        _ask(conn)
+
+        _pass(conn, [_film()])
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 1
+
+    def test_a_restart_sends_none_again(self, db_path, mailgun):
+        first = init_db(str(db_path))
+        _ask(first)
+        _pass(first, [_film()])
+        first.close()
+
+        again = init_db(str(db_path))
+        _pass(again, [_film()])
+        again.close()
+
+        assert mailgun.send.call_count == 1
+
+    def test_a_request_made_within_the_hour_waits(self, conn, mailgun):
+        _ask(conn, created_at=_iso(HOUR - 60))
+
+        _pass(conn, [_film(searching_for=30 * HOUR)])
+
+        assert mailgun.send.call_count == 0
+
+    def test_an_upcoming_title_gets_none(self, conn, mailgun):
+        _ask(conn)
+
+        _pass(conn, [_film(is_upcoming=True)])
+
+        assert mailgun.send.call_count == 0
+
+    @pytest.mark.parametrize("notified", [1, 2])
+    def test_a_request_sent_or_being_sent_gets_none(self, conn, mailgun, notified):
+        _ask(conn, notified=notified)
+
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+
+    def test_a_title_downloading_gets_none(self, conn, mailgun):
+        _ask(conn)
+        queued = _film()
+        del queued["searching_since"]
+
+        _pass(conn, [queued])
+
+        assert mailgun.send.call_count == 0
+
+    def test_another_title_gets_none(self, conn, mailgun):
+        _ask(conn, tmdb_id=43)
+
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+
+    def test_a_show_mails_the_rows_of_the_seasons_looked_for(self, conn, mailgun):
+        whole = _ask_show(conn)
+        first = _ask_show(conn, season_number=1)
+        unaired = _ask_show(conn, season_number=2)
+        other = _ask_show(conn, season_number=3)
+
+        _pass(conn, [_show()])
+
+        assert sorted(_subjects(mailgun)) == [
+            "Still looking for Severance",
+            "Still looking for Severance season 1",
+        ]
+        sent = {i for i in (whole, first, unaired, other) if _row(conn, i)["looking_sent_at"]}
+        assert sent == {whole, first}
+
+    def test_a_failed_send_is_tried_again_next_pass(self, conn, mailgun):
+        _ask(conn)
+        mailgun.send.side_effect = [SafeHTTPError(503, "", "mailgun"), None]
+
+        _pass(conn, [_film()])
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 2
+
+    def test_nothing_is_sent_or_claimed_without_mail_set_up(self, conn, monkeypatch):
+        monkeypatch.setattr(
+            "mediaman.services.mail.mailgun.load_mailgun_client", lambda conn, key: None
+        )
+        row_id = _ask(conn)
+
+        _pass(conn, [_film()])
+
+        assert _row(conn, row_id)["looking_sent_at"] is None
+
+    def test_an_address_mailgun_refuses_is_given_up_and_not_logged(self, conn, mailgun, caplog):
+        row_id = _ask(conn, email="bad@example.com")
+        mailgun.send.side_effect = SafeHTTPError(
+            400, "{'message': \"'to' parameter is not a valid address. bad@example.com\"}", "x"
+        )
+
+        with caplog.at_level(logging.INFO):
+            _pass(conn, [_film()])
+            _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 1
+        assert _row(conn, row_id)["notified"] == 1
+        assert "bad@example.com" not in caplog.text
+
+
+class TestCouldNotFind:
+    def test_an_abandoned_film_is_mailed_and_its_ready_mail_is_off(self, conn, mailgun):
+        row_id = _ask(conn)
+
+        request_updates.close_given_up(conn, _film(), None)
+        _pass(conn, [])
+        _pass(conn, [])
+
+        assert _subjects(mailgun) == ["Couldn't find Dune"]
+        assert _row(conn, row_id)["gave_up_at"] is not None
+        assert _claim_pending_notifications(conn) == []
+
+    def test_a_show_closes_only_the_seasons_given_up_and_names_them(self, conn, mailgun):
+        whole = _ask_show(conn)
+        given_up = _ask_show(conn, season_number=1)
+        kept = _ask_show(conn, season_number=3)
+
+        request_updates.close_given_up(conn, _show(), [1, 2])
+        _pass(conn, [])
+
+        assert sorted(_subjects(mailgun)) == [
+            "Couldn't find Severance season 1",
+            "Couldn't find Severance seasons 1 and 2",
+        ]
+        assert [_row(conn, i)["notified"] for i in (whole, given_up, kept)] == [1, 1, 0]
+
+    def test_a_failed_send_is_tried_again_and_the_row_stays_closed(self, conn, mailgun):
+        row_id = _ask(conn)
+        mailgun.send.side_effect = [SafeHTTPError(503, "", "mailgun"), None]
+
+        request_updates.close_given_up(conn, _film(), None)
+        _pass(conn, [])
+        assert _row(conn, row_id)["notified"] == 1
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 2
+        assert _row(conn, row_id)["gave_up_sent_at"] is not None
+
+    def test_a_give_up_older_than_a_week_is_no_longer_mailed(self, conn, mailgun):
+        stale = _ask(conn, email="old@example.com")
+        _ask(conn, email="new@example.com")
+        request_updates.close_given_up(conn, _film(), None)
+        conn.execute(
+            "UPDATE download_notifications SET gave_up_at = CASE WHEN id = ? THEN ? ELSE ? END",
+            (stale, _iso(8 * 24 * HOUR), _iso(6 * 24 * HOUR)),
+        )
+        conn.commit()
+
+        _pass(conn, [])
+
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["new@example.com"]
+
+    def test_a_whole_show_request_stays_open_while_more_of_it_is_monitored(self, conn, mailgun):
+        whole = _ask_show(conn)
+        given_up = _ask_show(conn, season_number=1)
+
+        request_updates.close_given_up(conn, _show(), [1])
+        _pass(conn, [_show()])
+        _pass(conn, [_show()])
+
+        assert sorted(_subjects(mailgun)) == [
+            "Couldn't find Severance season 1",
+            "Couldn't find Severance season 1",
+        ]
+        assert [_row(conn, i)["notified"] for i in (whole, given_up)] == [0, 1]
+        assert [r.id for r in _claim_pending_notifications(conn)] == [whole]
+
+    def test_a_whole_show_request_closes_once_the_rest_is_given_up_with_one_mail(
+        self, conn, mailgun
+    ):
+        whole = _ask_show(conn)
+        show = _show()
+        show["stuck_seasons"].append(
+            {"number": 0, "missing_episodes": 3, "aired": 1, "monitored": 1}
+        )
+
+        request_updates.close_given_up(conn, show, [1])
+        _pass(conn, [])
+        show["stuck_seasons"][0]["monitored"] = 0
+        request_updates.close_given_up(conn, show, [2])
+        _pass(conn, [])
+
+        assert _subjects(mailgun) == ["Couldn't find Severance season 1"]
+        assert _row(conn, whole)["notified"] == 1
+
+    def test_one_row_that_cannot_be_built_leaves_the_others_mailed(
+        self, conn, mailgun, monkeypatch
+    ):
+        broken = _ask(conn, email="broken@example.com")
+        _ask(conn, email="fine@example.com")
+        render = request_updates.build_update_payload
+
+        def render_or_fail(row, *args, **kwargs):
+            if row.id == broken:
+                raise KeyError("template")
+            return render(row, *args, **kwargs)
+
+        monkeypatch.setattr(request_updates, "build_update_payload", render_or_fail)
+        request_updates.close_given_up(conn, _film(), None)
+
+        _pass(conn, [])
+
+        assert [c.kwargs["to"] for c in mailgun.send.call_args_list] == ["fine@example.com"]
+        assert _row(conn, broken)["gave_up_sent_at"] is None
+
+
+class TestTwoPassesAtOnce:
+    """A pass that finds a row due while another is mailing it sends nothing more."""
+
+    @pytest.fixture
+    def overlapping(self, conn, monkeypatch):
+        render = request_updates.build_update_payload
+        nested = []
+
+        def render_then_let_another_pass_run(*args, **kwargs):
+            if not nested:
+                nested.append(True)
+                _pass(conn, [_film()])
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(
+            request_updates, "build_update_payload", render_then_let_another_pass_run
+        )
+
+    def test_still_looking_goes_once(self, conn, mailgun, overlapping):
+        _ask(conn)
+
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 1
+
+    def test_could_not_find_goes_once(self, conn, mailgun, overlapping):
+        _ask(conn)
+        request_updates.close_given_up(conn, _film(), None)
+
+        _pass(conn, [])
+
+        assert mailgun.send.call_count == 1
+
+    def test_a_row_the_ready_mail_claims_meanwhile_gets_no_still_looking(
+        self, conn, mailgun, monkeypatch
+    ):
+        render = request_updates.build_update_payload
+
+        def render_while_the_ready_mail_claims(*args, **kwargs):
+            _claim_pending_notifications(conn)
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(
+            request_updates, "build_update_payload", render_while_the_ready_mail_claims
+        )
+        _ask(conn)
+
+        _pass(conn, [_film()])
+
+        assert mailgun.send.call_count == 0
+
+
+class TestTheMails:
+    @pytest.mark.parametrize("template", ["still_looking.html", "not_found.html"])
+    def test_the_title_is_escaped(self, conn, template):
+        from mediaman.services.downloads._notification_claims import ClaimedNotificationRow
+        from mediaman.services.downloads._notification_email import build_update_payload
+
+        row = ClaimedNotificationRow(
+            id=1,
+            email="a@example.com",
+            title="<script>alert(1)</script>",
+            media_type="movie",
+            tmdb_id=None,
+            tvdb_id=None,
+            service="radarr",
+            claimed_at="",
+        )
+
+        _, html = build_update_payload(row, template, "", {}, conn=conn)
+
+        assert "<script>alert(1)</script>" not in html
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_asking_again_after_a_give_up_waits_for_a_ready_mail(conn):
+    from mediaman.services.downloads.notifications import record_notification_on_its_way
+
+    _ask(conn)
+    request_updates.close_given_up(conn, _film(), None)
+
+    to_come = record_notification_on_its_way(
+        conn,
+        {"added": _iso(30 * 86_400), "hasFile": False},
+        email="a@example.com",
+        title="Dune",
+        media_type="movie",
+        service="radarr",
+        tmdb_id=42,
+    )
+
+    assert to_come is True
+
+
+def test_a_whole_show_request_partly_given_up_and_then_mailed_ready_counts_as_mailed(conn):
+    from mediaman.services.downloads.notifications import record_notification_on_its_way
+
+    whole = _ask_show(conn)
+    request_updates.close_given_up(conn, _show(), [1])
+    conn.execute("UPDATE download_notifications SET notified = 1 WHERE id = ?", (whole,))
+    conn.commit()
+
+    to_come = record_notification_on_its_way(
+        conn,
+        {"added": _iso(30 * 86_400), "seasons": []},
+        email="a@example.com",
+        title="Severance",
+        media_type="tv",
+        service="sonarr",
+        tmdb_id=0,
+        tvdb_id=99,
+    )
+
+    assert to_come is False

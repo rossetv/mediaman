@@ -257,6 +257,11 @@ class TestFetchSonarrQueueSearching:
         (card,) = fetch_sonarr_queue(client)
         assert card["tmdb_id"] == 77
 
+    def test_a_searching_show_carries_its_tvdb_id_for_its_requests(self):
+        client = _client(series=[_searching_series(tvdbId=81)])
+        (card,) = fetch_sonarr_queue(client)
+        assert card["tvdb_id"] == 81
+
     def test_unmonitored_series_excluded(self):
         series = [
             {
