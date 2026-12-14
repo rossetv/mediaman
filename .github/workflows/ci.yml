@@ -29,6 +29,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7]
+    env:
+      # What "Install ffmpeg" fetches, and so part of the key its cache is kept under.
+      FFMPEG_PACKAGES: ffmpeg
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -57,7 +60,7 @@ jobs:
         id: ffmpeg-debs
         with:
           path: ~/ffmpeg-debs
-          key: ffmpeg-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}
+          key: ffmpeg-debs-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ env.FFMPEG_PACKAGES }}
 
       - name: Install ffmpeg
         # The real-ffmpeg test for "Reduce loud sounds" skips without it. It needs
@@ -68,14 +71,19 @@ jobs:
           if [ "$CACHED" != true ]; then
             # ffmpeg comes from Ubuntu's archive alone.
             sudo rm -f /etc/apt/sources.list.d/microsoft*
-            sudo apt-get update
-            mkdir -p ~/ffmpeg-debs/partial
-            download=(apt-get install -y --no-install-recommends --download-only
-              -o "Dir::Cache::archives=$HOME/ffmpeg-debs" ffmpeg)
-            # The runner's first mirror crawls at times: what it has not sent in four minutes
+            # The runner's first mirror crawls at times: what it has not sent in a few minutes
             # comes from Ubuntu's own archive, keeping what had come.
+            to_archive() { echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt; }
+            if ! sudo timeout 180 apt-get update; then
+              to_archive
+              sudo apt-get update
+            fi
+            mkdir -p ~/ffmpeg-debs/partial
+            read -ra packages <<< "$FFMPEG_PACKAGES"
+            download=(apt-get install -y --no-install-recommends --download-only
+              -o "Dir::Cache::archives=$HOME/ffmpeg-debs" "${packages[@]}")
             if ! sudo timeout 240 "${download[@]}"; then
-              echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt
+              to_archive
               sudo "${download[@]}"
             fi
             sudo rm -rf ~/ffmpeg-debs/partial ~/ffmpeg-debs/lock
