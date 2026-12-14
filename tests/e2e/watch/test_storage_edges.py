@@ -115,7 +115,7 @@ def test_storage_the_bar_s_ends_are_round_however_thin_the_part_at_either_end(
         # The parts themselves are drawn: the middle of the left end is Movies' colour.
         assert not _near(shot.getpixel((int(x + 6 * scale), int(y + h / 2))), ground)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -138,7 +138,7 @@ def test_storage_a_kind_s_part_keeps_the_bar_s_height_and_its_round_end(
         corner = shot.getpixel((int(x + scale), max(0, int(y - 12 * scale))))
         assert _near(shot.getpixel((int(x + scale), int(y + scale))), corner)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_a_finger_on_a_thin_part_s_edge_or_above_the_track_opens_that_part(
@@ -155,7 +155,7 @@ def test_storage_a_finger_on_a_thin_part_s_edge_or_above_the_track_opens_that_pa
         page.wait_for_selector(".space-layer[data-layer='anime']:not(.is-off)")
         assert page.get_attribute(".space-seg[data-k='anime']", "aria-expanded") == "true"
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 _ROW = """() => {
@@ -188,7 +188,7 @@ def test_storage_pointing_at_a_heavy_row_moves_nothing_and_stays_in_the_column(
         assert after["row"][0] >= after["stats"][0] and after["row"][2] <= after["stats"][2]
         assert after["del"][2] <= after["row"][2] and after["del"][0] >= after["size"][2]
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_the_keyboard_reaches_a_heavy_row_s_delete(
@@ -205,7 +205,7 @@ def test_storage_the_keyboard_reaches_a_heavy_row_s_delete(
         assert "space-heavy__del" in focused
         assert page.evaluate(_ROW)["shown"] == "1"
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_on_a_phone_delete_and_download_again_are_a_finger_s_size(
@@ -232,7 +232,7 @@ def test_storage_on_a_phone_delete_and_download_again_are_a_finger_s_size(
         # Under the words, so a title keeps the row's width.
         assert go[1] >= words[1] + words[3] and abs(go[0] - words[0]) < 1
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _no_anime(s: Stats) -> None:
@@ -261,7 +261,7 @@ def test_storage_a_kind_with_no_titles_says_so_and_opens_nothing(
         assert page.locator(".space-layer[data-layer='all']:not(.is-off)").count() == 1
         assert page.locator(".space-skel__heavy").count() == 0
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _nothing_reclaimable(s: Stats) -> None:
@@ -283,7 +283,7 @@ def test_storage_nothing_reclaimable_and_none_kept_are_said_in_words(
         subs = page.locator(".space-cat > span:nth-child(2) > small").all_inner_texts()
         assert subs and not any("0 kept" in s for s in subs), subs
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _huge(s: Stats) -> None:
@@ -314,7 +314,7 @@ def test_storage_hundreds_of_tb_keep_three_figures_and_the_phone_s_meter_keeps_i
         sizes = page.locator(".space-cat__size > .space-count").all_inner_texts()
         assert sizes[:2] == ["88.5 TB", "105 TB"], sizes
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["untrusted"], indirect=True)
@@ -331,7 +331,7 @@ def test_storage_a_disk_that_cannot_be_read_is_left_out_of_the_bar_as_of_the_tot
         assert parts == ["movie", "other", "free"], parts
         assert page.inner_text(".space-cat[data-k='free'] small") == "Each disk keeps 20 GB free"
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["stopped", "limit"], indirect=True)
@@ -347,7 +347,7 @@ def test_storage_a_kind_where_eviction_stopped_says_so_rather_than_none_of_it(
         assert "none of it" not in room and room.endswith(("eviction stopped", "held for today"))
         assert stays != "won’t be evicted"
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["trial", "off"], indirect=True)
@@ -361,7 +361,7 @@ def test_storage_words_that_never_change_keep_no_room_above_the_bar(
         line = page.evaluate(_BOX, ".space-fig__one.is-on .space-fig__line")
         assert fig[1] + fig[3] - (line[1] + line[3]) < 2
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_opening_storage_by_its_address_asks_for_each_list_once(
@@ -427,7 +427,7 @@ def test_storage_the_whole_and_a_kind_cross_by_an_even_fade_with_no_blank_beat(
             assert len(blank) <= 2, (blank, seen[:16])
             assert seen[-1][came] == 1
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # Real time, no seeking: the first frame after the click holds a 300ms task, as a slow machine's can,
@@ -465,7 +465,7 @@ def test_storage_a_slow_frame_never_leaves_the_whole_and_a_kind_both_gone(
                 since = None
         assert blank < 40, (blank, log[:12])
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # Each heavy row's detail line: whether all of it shows, and how many lines it takes.
@@ -487,7 +487,7 @@ def test_storage_a_heavy_row_s_detail_is_never_cut_on_a_phone(
         assert details and all(whole for whole, _ in details), details
         assert all(lines <= 2 for _, lines in details), details
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["limit", "stopped"], indirect=True)
@@ -501,7 +501,7 @@ def test_storage_a_stopped_heavy_row_s_longer_detail_is_never_cut_on_a_phone(
         details = page.evaluate(_DETAILS)
         assert details and all(whole for whole, _ in details), details
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # A heavy row's right edge, its padding there, and where its slot's Delete stands, if it has one.
@@ -549,8 +549,7 @@ def test_storage_heavy_rows_keep_a_tight_gutter_for_delete_and_none_without_it(
         # A list with no Delete keeps no room for one: its figures end where the rows' edge is.
         assert rows and all(not r["del"] and r["pad"] == r["left"] for r in rows), rows
     finally:
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)
 
 
 def _gb(words: str) -> list[float]:
@@ -579,7 +578,7 @@ def test_storage_no_part_said_is_more_than_the_whole_while_a_disk_cannot_be_read
         strip = _gb(page.inner_text(".space-stats"))
         assert all(n <= total for n in strip), (strip, total)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # The room the figure leaves under the line it shows.
@@ -607,7 +606,7 @@ def test_storage_a_kind_where_eviction_is_held_keeps_no_long_gap_above_the_bar(
         capture.settle(page)
         assert page.evaluate(_FIG_SPARE) < 2
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # Each dot a reader sees in a heavy row's detail line, as [its left, its top, whether something of the
@@ -652,4 +651,4 @@ def test_storage_a_heavy_row_s_detail_that_wraps_leaves_no_dot_at_a_line_s_end_o
         dots = page.evaluate(_DOTS)
         assert dots and all(after and before for _, _, after, before in dots), dots
     finally:
-        page.context.close()
+        capture.close(page)

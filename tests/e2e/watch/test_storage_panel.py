@@ -113,7 +113,7 @@ def test_storage_the_meter_opens_the_panel_on_what_is_available(
         _moved(taken, reduced)
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -158,7 +158,7 @@ def test_storage_a_kind_opens_its_heaviest_titles_and_escape_comes_back(
         _moved(into, reduced)
         _moved(back, reduced)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _line(page: Any) -> list[str]:
@@ -202,7 +202,7 @@ def test_storage_keep_takes_a_title_off_the_line_and_undo_puts_it_back(
         assert line[0]["title"] == "Brass Sparrow"
         _moved(kept, reduced)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _along(page: Any, action: Any, measure: str, to_ms: int = 450, every_ms: int = 10) -> list[Any]:
@@ -257,7 +257,7 @@ def test_storage_keep_and_undo_never_set_one_row_over_another(
             == "0"
         )
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -274,7 +274,7 @@ def test_storage_a_tab_changes_without_two_panes_on_show_at_once(
         assert all(sorted(o)[-2] < 0.06 for o in seen), max(seen, key=lambda o: sorted(o)[-2])
         assert seen[0][0] > 0.9 and seen[-1][1] > 0.99
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _record(page: Any, action: Any, sample: str, done: str, timeout_ms: int = 20000) -> list[Any]:
@@ -401,17 +401,16 @@ def _no_two_words_in_the_same_pixels(rec: list[dict[str, Any]], still: tuple[str
 
 
 def _film(page: Any, action: Any) -> list[dict[str, Any]]:
-    # From before the click to the first quiet frame after something moved.
-    return _record(
-        page,
-        action,
-        _FILM,
-        "rec => rec.some(f => f.busy) && !rec[rec.length - 1].busy",
-    )
+    """The figures as the page stands, then with every animation held from *action* on and moved
+    on a step at a time, until nothing moves."""
+    before = page.evaluate(_FILM)
+    capture.hold(page)
+    action()
+    rec = capture.film(page, _FILM, until=f"() => !({_BUSY})", every_ms=10)
+    capture.let_go(page)
+    return [before, *rec]
 
 
-@pytest.mark.frames
-@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
 @pytest.mark.parametrize("way", ["in", "kind", "back"])
 def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_closes(
@@ -422,12 +421,15 @@ def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_cl
         _panel(page)
         drill = ".space-cat[data-k='movie']"
         back = ".space-layer:not(.is-off) .space-back"
-        if way != "in":
+        if way == "back":
+            # Back straight away is the hard case: the list that came has not yet shed its delay.
+            capture.hold(page)
+            page.click(drill)
+            capture.move_on(page, 32)
+        elif way == "kind":
             page.click(drill)
             page.wait_for_selector(back)
-            # Back straight away is the hard case: the list that came has not yet shed its delay.
-            if way == "kind":
-                capture.settle(page)
+            capture.settle(page)
         if way == "kind":
             action = lambda: page.click(".space-seg[data-k='tv']")  # noqa: E731
         else:
@@ -436,10 +438,11 @@ def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_cl
         _truly_rolls(rec)
         _no_two_words_in_the_same_pixels(rec, ("Heaviest first",) if way == "kind" else ())
         assert any(f["free"] for f in rec) == (way != "kind"), "the Free tile rolls with the others"
+        capture.settle(page)
         free = page.inner_text(".space-stat[data-part='free'] .space-count")
         assert free == ("—" if way != "back" else "45 GB")
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # Each title row of the list with how much of it shows: its opacity times every one above it.
@@ -450,48 +453,41 @@ _ROWS = """() => ({ busy: BUSY, rows: [...document.querySelectorAll('.space-stag
 }) })""".replace("BUSY", _BUSY)
 
 
-@pytest.mark.frames
-@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_a_kind_change_fades_the_old_rows_out_once_and_brings_the_new_in_once(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
-    # The page's own clock: WebKit reads animations at a time out of step with a stand-in one.
-    page = _open(browser, watch_state, viewport, clock=False)
+    page = _open(browser, watch_state, viewport)
     try:
         _panel(page)
         page.click(".space-cat[data-k='movie']")
         page.wait_for_selector(".space-layer[data-layer='movie'] .space-heavy__row")
         capture.settle(page)
         old = {title for title, _ in page.evaluate(_ROWS)["rows"]}
-        rec = _record(
-            page,
-            lambda: page.click(".space-seg[data-k='tv']"),
-            _ROWS,
-            "rec => rec.some(f => f.busy) && !rec[rec.length - 1].busy",
-        )
+        rec = [page.evaluate(_ROWS)]
+        capture.hold(page)
+        page.click(".space-seg[data-k='tv']")
+        rec += capture.film(page, _ROWS, until=f"() => !({_BUSY})", every_ms=10)
+        capture.let_go(page)
         runs: dict[str, list[float]] = {}
         for frame in rec:
             for title, seen in frame["rows"]:
                 runs.setdefault(title, []).append(seen)
         new = set(runs) - old
         assert old and new, (old, new)
-        # WebKit's computed opacity can read a few hundredths behind for the frame an animation
-        # ends in, while the animation's own time runs on; a row that comes twice drops to nothing.
-        slack = 0.15 if browser.browser_type.name == "webkit" else 1e-3
         for title in old:
             # From what it showed down to nothing: never a jump to nothing, never back up.
             going = runs[title]
             back_up = max(o - min(going[: i + 1]) for i, o in enumerate(going))
-            assert back_up <= slack, f"{title}: {going}"
+            assert back_up <= 1e-3, f"{title}: {going}"
             assert any(0.05 < o < 0.95 for o in going), f"{title}: {going}"
         for title in new:
             coming = runs[title]
             down = max(max(coming[: i + 1]) - o for i, o in enumerate(coming))
-            assert down <= slack, f"{title}: {coming}"
+            assert down <= 1e-3, f"{title}: {coming}"
             assert coming[-1] > 0.99, f"{title}: {coming}"
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # Every figure in the clip that holds them, as much of its words as shows through it.
@@ -507,30 +503,26 @@ _FIGS = """() => {
 }""".replace("BUSY", _BUSY)
 
 
-@pytest.mark.frames
 @pytest.mark.parametrize("viewport", ["390", "768"])
 @pytest.mark.parametrize("gap", [1, 2, 4], ids=["next-frame", "two-frames", "four-frames"])
 def test_storage_kind_changes_close_together_never_print_two_figures_over_each_other(
     browser: Any, watch_state: WatchApp, viewport: str, gap: int
 ) -> None:
-    # The page's own clock: WebKit reads animations at a time out of step with a stand-in one.
-    page = _open(browser, watch_state, viewport, clock=False)
+    page = _open(browser, watch_state, viewport)
     try:
         _panel(page)
         page.click(".space-cat[data-k='movie']")
         page.wait_for_selector(".space-layer[data-layer='movie'] .space-heavy__row")
         capture.settle(page)
-        twice = """async (gap) => {
-          document.querySelector(".space-seg[data-k='anime']").click();
-          for (let i = 0; i < gap; i++) await new Promise(r => requestAnimationFrame(r));
-          document.querySelector(".space-seg[data-k='tv']").click();
-        }"""
-        rec = _record(
-            page,
-            lambda: page.evaluate(twice, gap),
-            _FIGS,
-            "rec => rec.some(f => f.busy) && !rec[rec.length - 1].busy",
-        )
+        rec = [page.evaluate(_FIGS)]
+        capture.hold(page)
+        page.evaluate("() => document.querySelector(\".space-seg[data-k='anime']\").click()")
+        # The second change comes *gap* frames into the first one.
+        rec += capture.film(page, _FIGS, at_least_ms=16 * gap)
+        page.evaluate("() => document.querySelector(\".space-seg[data-k='tv']\").click()")
+        rec += capture.film(page, _FIGS, until=f"() => !({_BUSY})", every_ms=10)
+        capture.let_go(page)
+        capture.settle(page)
         for frame in rec:
             shown = frame["shown"]
             # One going and one coming at most, and never two in the same pixels.
@@ -545,7 +537,7 @@ def test_storage_kind_changes_close_together_never_print_two_figures_over_each_o
         assert _text(page, f"{layer} .space-all") == "See all 15 by size"
         assert page.locator(".space-layer[data-layer='tv'] .space-heavy__row").count() > 0
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.frames
@@ -572,7 +564,7 @@ def test_storage_keep_goes_from_its_dim_straight_into_the_collapse(
         assert all(b <= a + 1e-6 for a, b in itertools.pairwise(seen)), seen
         assert seen[-1] < 0.1
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -592,7 +584,7 @@ def test_storage_escape_closes_the_keep_menu_first_and_the_panel_on_the_second(
         page.keyboard.press("Escape")
         page.wait_for_selector(".space:not(.is-open)", state="attached")
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.frames
@@ -635,7 +627,7 @@ def test_storage_with_reduced_motion_a_tab_and_a_kind_change_in_one_frame(
                 " && !!document.querySelector('.space-layer[data-layer=\"tv\"] .space-heavy')"
             )
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
@@ -656,7 +648,7 @@ def test_storage_on_a_phone_a_kind_and_its_count_never_break_for_the_long_figure
         # One line each: a name of 20px or less, a count of 20px or less.
         assert all(height <= 20 and small <= 20 for _, height, small in lines), lines
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _stop_timers(page: Any) -> None:
@@ -717,7 +709,7 @@ def test_storage_undo_swaps_its_toast_without_two_toasts_on_show_at_once(
         assert seen[-1] == [1], seen
         assert all(sorted(o)[-2] < 0.06 for o in seen if len(o) == 2)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
@@ -749,7 +741,7 @@ def test_storage_on_a_phone_a_toast_covers_no_row_and_moves_none(
         )
         assert under >= 0
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 # The toast is clear of the panel, or wholly inside it below the end of the pane: between the pane
@@ -914,7 +906,7 @@ def test_storage_the_toast_never_sits_over_any_part_of_the_panel(
             " >= document.querySelector('.space__foot').getBoundingClientRect().top - 1; }"
         )
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.frames
@@ -969,7 +961,7 @@ def test_storage_a_slow_undo_moves_the_pane_end_once(
             assert len(steps) <= 1, ends
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _button(page: Any) -> str:
@@ -1026,7 +1018,7 @@ def test_storage_download_again_runs_the_way_back_and_the_row_leaves(
         assert len(taken.paths) == 13
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.frames
@@ -1086,7 +1078,7 @@ def test_storage_making_room_evicts_the_front_of_the_line_one_by_one(
         assert page.inner_text("#space-tab-evicted .space-tab__count") == ""
         assert "Just now" in _text(page, "#space-evicted .space-group")
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
@@ -1108,7 +1100,7 @@ def test_storage_the_held_figure_under_reclaimable_stays_on_one_line_on_a_phone(
             )
             assert lines < 1.5, (width, lines)
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["limit"], indirect=True)
@@ -1142,7 +1134,7 @@ def test_storage_allow_lets_the_held_download_go_on(
         )
         assert taken.paths
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["stopped"], indirect=True)
@@ -1165,7 +1157,7 @@ def test_storage_check_the_disk_again_starts_eviction_there_again(
         disks = app.get_json("/api/dashboard/stats", who="amy")["storage"]["disks"]
         assert disks[1]["state"] != "stopped"
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["trial"], indirect=True)
@@ -1178,7 +1170,7 @@ def test_storage_a_saved_trial_run_reads_as_off(browser: Any, watch_state: Watch
         _tab(page, "evicted")
         assert "Dockside" not in _text(page, "#space-evicted")
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["upgrade"], indirect=True)
@@ -1193,7 +1185,7 @@ def test_storage_the_upgrade_notice_is_shown_once(browser: Any, watch_state: Wat
         notices = app.get_json("/api/dashboard/stats", who="amy")["notices"]
         assert [n["kind"] for n in notices] == []
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
@@ -1219,7 +1211,7 @@ def test_storage_settings_opens_the_panel_over_itself_and_escape_returns(
         page.wait_for_function("() => !document.querySelector('.space.is-open')")
         assert page.is_visible("#you.is-open")
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 _MOVIES = ".space-layer[data-layer='movie']"
@@ -1277,7 +1269,7 @@ def test_storage_in_a_kind_stays_and_reclaimable_cut_its_titles_and_a_second_pre
         page.wait_for_selector(".space-tab[aria-selected='true']:has-text('Reclaimable')")
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 def _gone_on_delete(page: Any) -> set[str]:
@@ -1339,9 +1331,7 @@ def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
         assert len(gone) == 1
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
-        # A list still being fetched through the stand-in is let go, not failed, as the page closes.
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
@@ -1366,7 +1356,7 @@ def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
         assert title in page.locator(f"{_MOVIES} .space-heavy__row b").all_inner_texts()
         assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
     finally:
-        page.context.close()
+        capture.close(page)
 
 
 _REAUTH_JS = (Path(__file__).parents[3] / "src/mediaman/web/static/js/core/reauth.js").read_text()
@@ -1444,8 +1434,7 @@ def test_storage_a_delete_that_wants_the_password_asks_for_it_then_goes_through(
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert len(sent) == 2
     finally:
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_backing_out_of_the_password_puts_the_title_back_without_a_word(
@@ -1464,8 +1453,7 @@ def test_storage_backing_out_of_the_password_puts_the_title_back_without_a_word(
         assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
         assert len(sent) == 1
     finally:
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
@@ -1485,8 +1473,7 @@ def test_storage_a_title_that_is_playing_is_deleted_only_after_a_second_yes(
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert sent == [None, {"even_if_playing": True}]
     finally:
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_saying_no_to_a_playing_title_puts_it_back_without_a_word(
@@ -1508,8 +1495,7 @@ def test_storage_saying_no_to_a_playing_title_puts_it_back_without_a_word(
         assert page.locator(f"{_MOVIES} .space-heavy__slot.is-deleting").count() == 0
         assert len(sent) == 1
     finally:
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)
 
 
 def test_storage_a_whole_show_is_deleted_in_one_request(
@@ -1522,5 +1508,4 @@ def test_storage_a_whole_show_is_deleted_in_one_request(
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert len(sent) == 1 and len(sent[0]["seasons"]) >= 1, sent
     finally:
-        page.unroute_all(behavior="ignoreErrors")
-        page.context.close()
+        capture.close(page)

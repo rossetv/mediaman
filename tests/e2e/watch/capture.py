@@ -7,6 +7,9 @@ Two ways to take them:
   start later (after a timer, say) are caught at the step they appear and run from there.
 - ``timed_frames``: real time, a picture every few milliseconds, for motion driven by script.
 
+A test that reads the motion itself can ``hold`` the page's animations, and with them its paused
+clock, and ``film`` what a page function answers as they are moved on a step at a time.
+
 Video is a context option (``new_context(..., video=dir)``). Frames are named
 ``<page>-<state>-<browser>[-reduced]-<width>-frameNN.png`` under ``frames_dir()``.
 """
@@ -89,7 +92,7 @@ _AT_REST = """() => document.getAnimations().every(a => {
   if (a.playState !== 'finished' || !prop) return true;
   if (!target.checkVisibility({ contentVisibilityAuto: true })) return true;
   const key = prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-  const end = a.effect.getKeyframes().at(-1)[key];
+  const end = (a.effect.getKeyframes().at(-1) || {})[key];
   return end === undefined || getComputedStyle(target, pseudoElement).getPropertyValue(prop) === end;
 })"""
 _TWO_FRAMES = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
@@ -104,6 +107,131 @@ HOLD_AT_CLICK = """() => addEventListener('click', () => {
     a.currentTime = 0;
   }
 }, { once: true })"""
+# Holds every animation and transition on the page still, from the moment it is made, and keeps
+# the time each has run, for `move_on` to move on by hand. A held one is at playback rate 0, so the
+# page reads it as running, as it would mid-motion; a rate the page sets is kept for when it runs
+# again. One the page pauses stays paused. One that reaches its end is finished, so whatever the page
+# does when it ends is done. Anything made in a click, a key or a timer the page clock fires is held
+# before a frame is drawn.
+_HOLD = """() => {
+  if (window.__held) return;
+  const rate = Object.getOwnPropertyDescriptor(Animation.prototype, 'playbackRate');
+  const animate = Element.prototype.animate;
+  const h = window.__held = { rates: new Map(), ran: new Map(), done: new WeakSet(), probes: new WeakSet(),
+    ended: 0, rate, animate };
+  const hold = (a, ran) => {
+    if (h.rates.has(a) || h.done.has(a) || h.probes.has(a) || !(a.timeline instanceof DocumentTimeline)) return;
+    h.rates.set(a, rate.get.call(a));
+    h.ran.set(a, ran);
+    rate.set.call(a, 0);
+    a.currentTime = ran;
+  };
+  h.on = dt => {
+    // One held at its very end leaves getAnimations() in Chromium, so the held are kept apart too.
+    for (const a of new Set([...document.getAnimations(), ...h.rates.keys()])) {
+      if (h.done.has(a) || h.probes.has(a) || !(a.timeline instanceof DocumentTimeline) || !a.effect) continue;
+      if (a.playState === 'finished' && !h.rates.has(a)) { h.done.add(a); continue; }
+      if (!h.rates.has(a)) { hold(a, a.currentTime || 0); continue; }
+      if (a.playState === 'paused') continue;
+      const r = h.rates.get(a);
+      const ran = h.ran.get(a) + dt * r;
+      h.ran.set(a, ran);
+      const end = a.effect.getComputedTiming().endTime;
+      if (r > 0 && Number.isFinite(end) && ran >= end - 1e-6) {
+        rate.set.call(a, r);
+        h.rates.delete(a);
+        h.done.add(a);
+        a.finish();
+        h.ended++;
+      } else a.currentTime = ran;
+    }
+  };
+  Object.defineProperty(Animation.prototype, 'playbackRate', {
+    configurable: true,
+    get() { return h.rates.has(this) ? h.rates.get(this) : rate.get.call(this); },
+    set(r) { if (h.rates.has(this)) h.rates.set(this, r); else rate.set.call(this, r); },
+  });
+  Element.prototype.animate = function () {
+    const a = animate.apply(this, arguments);
+    hold(a, 0);
+    return a;
+  };
+  h.now = () => h.on(0);
+  h.types = ['input', 'keydown', 'keyup', 'click', 'pointerdown', 'pointerup', 'focusin', 'focusout', 'scroll'];
+  for (const t of h.types) addEventListener(t, h.now, { passive: true });
+  // Two real frames: what a finished animation's page does on its finish event has been done.
+  h.frame = () => new Promise(done => {
+    const probe = () => {
+      const p = animate.call(document.documentElement, [], { duration: 1 });
+      h.probes.add(p);
+      return p.finished;
+    };
+    probe().then(probe).then(() => done());
+  });
+}"""
+_LET_GO = """() => {
+  const h = window.__held;
+  if (!h) return;
+  for (const t of h.types) removeEventListener(t, h.now);
+  Object.defineProperty(Animation.prototype, 'playbackRate', h.rate);
+  Element.prototype.animate = h.animate;
+  for (const [a, r] of h.rates) h.rate.set.call(a, r);
+  window.__held = undefined;
+}"""
+
+
+def hold(page: Any) -> None:
+    """From now on, every animation on *page* stands still until `move_on` moves it on."""
+    page.evaluate(_HOLD)
+
+
+def move_on(page: Any, ms: float, *, clock: bool = False) -> None:
+    """Every held animation runs *ms* on. With *clock*, the page's paused clock runs as far first,
+    firing its timers, and an animation one of them starts is held before it is drawn."""
+    if clock:
+        page.evaluate("ms => setTimeout(() => window.__held.on(ms), ms)", ms)
+        page.clock.run_for(ms)
+    else:
+        page.evaluate("ms => window.__held.on(ms)", ms)
+    page.evaluate(
+        "async () => { const h = window.__held; if (h.ended) { h.ended = 0; await h.frame(); } h.now(); }"
+    )
+
+
+def let_go(page: Any) -> None:
+    """The animations held run on in real time, from where they stand."""
+    page.evaluate(_LET_GO)
+
+
+def film(
+    page: Any,
+    measure: str,
+    *,
+    until: str = "() => true",
+    at_least_ms: float = 0,
+    every_ms: float = 16,
+    clock: bool = False,
+    quiet: str | None = None,
+    limit_ms: float = 5000,
+) -> list[Any]:
+    """What the page function *measure* answers now and after each *every_ms* the held animations
+    run on (see `move_on`), until *at_least_ms* have run and the page function *until* holds. With
+    *quiet*, a page function, each step waits in real time for it before the reading: an answer
+    from the network, say, takes no time on the page's own. A motion that never ends past
+    *limit_ms* is an error."""
+    seen = [page.evaluate(measure)]
+    ran = 0.0
+    while ran < at_least_ms or not page.evaluate(until):
+        if ran >= limit_ms:
+            raise AssertionError(f"the motion never ended in {limit_ms:.0f} ms")
+        move_on(page, every_ms, clock=clock)
+        ran += every_ms
+        if quiet:
+            page.wait_for_function(quiet)
+        seen.append(page.evaluate(measure))
+    return seen
+
+
 # Hides all of the page but the element *k* names, its ancestors and what it holds.
 _ONLY = """k => {
   for (let n = document.querySelector(k); n && n !== document.body; n = n.parentElement) {
@@ -151,6 +279,14 @@ def new_context(
     if token:
         context.add_cookies([{"name": "session_token", "value": token, "url": url}])
     return context
+
+
+def close(page: Any) -> None:
+    """Close *page*'s context. A request a route of the page or the context is still answering is
+    let go first: its handler would otherwise fail on the closed context, in the next test."""
+    page.unroute_all(behavior="ignoreErrors")
+    page.context.unroute_all(behavior="ignoreErrors")
+    page.context.close()
 
 
 def settle(page: Any, timeout_ms: int = 10000) -> None:
