@@ -6,7 +6,7 @@ import pytest
 
 from mediaman.crypto import encrypt_value
 from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER
-from mediaman.web.repository.settings import load_settings
+from mediaman.web.repository.settings import load_settings, write_settings
 from mediaman.web.routes.settings import router
 from tests.helpers.factories import insert_settings
 
@@ -41,3 +41,18 @@ def test_the_untouched_mask_passes_and_keeps_the_secret(client, conn, secret_key
 def test_a_secret_with_asterisks_of_its_own_is_stored(client, conn, secret_key):
     assert client.put("/api/settings", json={"nzbget_password": "**a*b**"}).status_code == 200
     assert _stored(conn, secret_key) == "**a*b**"
+
+
+def test_the_anthropic_key_is_stored_encrypted_and_never_sent_back(client, conn, secret_key):
+    write_settings(
+        conn,
+        body_dict={"anthropic_api_key": "sk-ant-secret"},
+        allowed_keys=["anthropic_api_key"],
+        secret_key=secret_key,
+        now="2026-01-01T00:00:00",
+    )
+    row = conn.execute("SELECT value, encrypted FROM settings WHERE key = 'anthropic_api_key'")
+    value, encrypted = row.fetchone()
+    assert (encrypted, "sk-ant-secret" in value) == (1, False)
+
+    assert "sk-ant-secret" not in client.get("/api/settings").text

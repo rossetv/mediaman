@@ -8,12 +8,11 @@ const { makeDocument, build, click, settle } = require('./fake_dom');
 
 const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/integrations.js');
 
-const NEEDS = ['p', {}, 'Needs an ', ['a', { href: '#intg-openai' }, 'OpenAI key'], '.'];
-const REFUSED = ['p', {}, 'OpenAI refused the key. Check it in the ', ['a', { href: '#intg-openai' }, 'OpenAI card'], '.'];
+const NEEDS = ['p', {}, 'Needs an ', ['a', { href: '#intg-ai' }, 'OpenAI key'], '.'];
+const REFUSED = ['p', {}, 'OpenAI refused the key. Check it in the ', ['a', { href: '#intg-ai' }, 'AI card'], '.'];
 
 // The page as served: *need* is what the server found the switch lacks ('', 'key' or 'refused').
-// *tested* is how the OpenAI Test answers: true for a pass, false for a failure.
-async function load({ key = '', on = true, need = 'key', tested } = {}) {
+async function load({ key = '', on = true, need = 'key' } = {}) {
   const doc = makeDocument();
   const add = (spec) => doc.body.appendChild(build(doc, spec));
   add(['input', { id: 'openai_api_key' }]).value = key;
@@ -28,9 +27,8 @@ async function load({ key = '', on = true, need = 'key', tested } = {}) {
   });
   add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need },
     ['div', {}, need === 'refused' ? REFUSED : NEEDS]]);
-  const card = add(['div', { id: 'intg-openai', class: 'intg-card is-collapsed' },
-    ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' }, ['h3', {}, ['button', { id: 'openai-fold', class: 'intg-fold' }, 'OpenAI']],
-      ['button', { class: 'btn-test', 'data-test-service': 'openai' }, 'Test']]]);
+  const card = add(['div', { id: 'intg-ai', class: 'intg-card is-collapsed' },
+    ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' }, ['h3', {}, ['button', { id: 'ai-fold', class: 'intg-fold' }, 'AI']]]]);
   const p = { doc, sw, input, card };
   const ctx = {
     document: doc, console, Promise,
@@ -39,10 +37,7 @@ async function load({ key = '', on = true, need = 'key', tested } = {}) {
     UIFeedback: { toast() {}, success() {}, error() {} },
     MM: { api: {
       get: () => new Promise(() => {}),
-      post: (url) => {
-        if (tested === undefined || url !== '/api/settings/test/openai') return new Promise(() => {});
-        return tested ? Promise.resolve({ ok: true }) : Promise.reject(Object.assign(new Error('x'), { status: 200 }));
-      },
+      post: () => new Promise(() => {}),
       messageOf: (e, w) => w,
     } },
   };
@@ -52,6 +47,7 @@ async function load({ key = '', on = true, need = 'key', tested } = {}) {
   ctx.MM.settings.integrations.init();
   await settle();
   p.recheck = (keys, values) => ctx.MM.settings.integrations.recheck(keys, values);
+  p.answered = (tone, label) => ctx.MM.settings.integrations.setConnStatus('ai', tone, label);
   p.look = () => {
     const line = doc.getElementById('setg-ai-need');
     return { open: line.classList.contains('is-open'), text: line.textContent.trim() };
@@ -88,13 +84,13 @@ const scenarios = {
     return out;
   },
   async tested() {
-    const at = async (tested) => {
-      const p = await load({ key: '****', need: 'refused', tested });
-      click(p.doc, p.doc.querySelector('[data-test-service="openai"]'));
-      await settle();
+    // How the saved key's check answers, as the AI card's Test reports it.
+    const at = async (tone, label) => {
+      const p = await load({ key: '****', need: 'refused' });
+      p.answered(tone, label);
       return p.look();
     };
-    return { passed: await at(true), failed: await at(false) };
+    return { passed: await at('ok', 'Connected'), failed: await at('refused', 'Key refused') };
   },
 };
 

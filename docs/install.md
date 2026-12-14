@@ -17,7 +17,7 @@
 
 Docker with Compose on an amd64 or arm64 machine, and a Plex Media Server that mediaman can reach, with its token. Everything else is optional:
 
-![mediaman needs Plex; Radarr, Sonarr, NZBGet, email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and OpenAI are optional. It keeps its database in /data and evicts from the media mount.](images/connections.svg)
+![mediaman needs Plex; Radarr, Sonarr, NZBGet, email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and an AI (OpenAI or Claude) are optional. It keeps its database in /data and evicts from the media mount.](images/connections.svg)
 
 ## Start it
 
@@ -172,7 +172,7 @@ In Settings, under Integrations, fill in a service, save, and press Test.
 | TMDB | API Read Token | Search past your library, trending and popular rows, title pages, collections |
 | Radarr, Sonarr | URL, API key | Asking for films and shows, downloading evicted ones again, checking a copy can still be found, and deleting titles they hold, by hand or by eviction |
 | NZBGet | URL, user, password | How far a download has got |
-| OpenAI | API key | Picks, and asking in your own words |
+| AI | An OpenAI or a Claude API key, and which of them answers | Picks, and asking in your own words |
 | OMDb | API key | Ratings |
 | Email | Mailgun, Amazon SES or SMTP, and its settings | The weekly email and download alerts |
 
@@ -228,7 +228,7 @@ cat my-ca.pem >> ca-bundle.pem
       - ./ca-bundle.pem:/certs/ca-bundle.pem:ro
 ```
 
-Then `docker compose up -d`. mediaman trusts only what is in that file, so without the public CAs TMDB, OpenAI and your mail provider stop working. Make it again after an update, so it holds the image's newest list.
+Then `docker compose up -d`. mediaman trusts only what is in that file, so without the public CAs TMDB, the AI and your mail provider stop working. Make it again after an update, so it holds the image's newest list.
 
 ## People
 
@@ -356,7 +356,7 @@ Turning it off stops no Chromecast that is playing: stop it there first. AirPlay
 
 ## The AI, and what it is sent
 
-With an OpenAI key, these go to OpenAI, never with the name of an account:
+With an AI key, these go to the provider chosen in the AI card, OpenAI or Anthropic, never with the name of an account:
 
 - for each person's picks: the titles they played (in Plex's apps too, once they link their account), their picks of the last 30 days and, for the server's owner, their Plex stars once linked. Then the titles it proposed, with year, TMDB description, and draft reason, to choose from. To mix them, the same data about the person goes again, with each candidate's type (film or show) and which of their played titles led to it;
 - for the new and popular picks everyone sees: those of the last 30 days, and the titles it proposed in the same way. Nothing of what anyone watched;
@@ -367,7 +367,7 @@ With an OpenAI key, these go to OpenAI, never with the name of an account:
 
 AI recommendations, under General & Schedule, turns both kinds of picks off. A mark as watched is not sent on its own. Once a title is marked, one already played is sent as finished, and one only started is sent as played.
 
-Each person may ask 20 questions a day, and everyone together makes 100 calls. Both are under OpenAI in Settings, and 0 turns asking off.
+Each person may ask 20 questions a day, and everyone together makes 100 calls. Both are under the AI card's Limits and extras in Settings, and 0 turns asking off.
 
 Plex gets no watched marks, progress or history from mediaman. Trailers play from youtube-nocookie.com; Play trailers on hover, in a preview's More menu, turns them off in that browser.
 

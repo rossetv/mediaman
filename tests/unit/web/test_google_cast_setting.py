@@ -16,13 +16,14 @@ from mediaman.web import SecurityHeadersMiddleware
 from mediaman.web.routes.settings import router
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_settings
+from tests.helpers.templates import with_app_globals
 
 SCRIPT = "js/watch/cast-sender.js"
 
 
 @pytest.fixture
 def app(app_factory, conn):
-    templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    templates = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
     return app_factory(router, conn=conn, state_extras={"templates": templates})
 
 
@@ -110,7 +111,7 @@ def _scripts(path: str, conn, stored: str) -> list[str]:
     app = FastAPI()
     app.state.config = SimpleNamespace(secret_key="k" * 64)
     app.add_middleware(SecurityHeadersMiddleware)
-    templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    templates = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 
     @app.get(path)
     def page(request: Request):
@@ -143,7 +144,7 @@ def _page(conn, path: str, stored: str, username: str | None) -> str:
     app = FastAPI()
     app.state.config = SimpleNamespace(secret_key="k" * 64)
     app.add_middleware(SecurityHeadersMiddleware)
-    templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+    templates = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 
     @app.get(path)
     def page(request: Request):

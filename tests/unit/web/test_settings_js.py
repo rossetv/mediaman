@@ -188,7 +188,7 @@ def test_a_refused_key_reads_as_refused_and_is_counted_apart_from_not_answering(
     out = _run("refusedKey")
     first = out["first"]
     assert first["plex"] == {"label": "Not answering", "refused": False, "err": True}
-    for svc in ("sonarr", "openai"):
+    for svc in ("sonarr", "ai"):
         assert first[svc]["refused"] is True and first[svc]["err"] is True
         assert "refused" in first[svc]["label"].lower()
         assert "answering" not in first[svc]["label"].lower()

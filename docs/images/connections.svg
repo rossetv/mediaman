@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="560" viewBox="0 0 830 560" role="img" aria-labelledby="t d">
 <title id="t">What mediaman connects to</title>
-<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and OpenAI on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and evicts files from the media mount when a disk needs room.</desc>
+<desc id="d">mediaman runs in one container. It needs Plex to scan. Radarr, Sonarr and NZBGet on the left and email (Mailgun, Amazon SES or SMTP), TMDB, OMDb and an AI (OpenAI or Claude) on the right are optional: each feature that uses one is skipped until it is set up. Their keys are entered under Settings and stored encrypted. It keeps its database on the /data volume and evicts files from the media mount when a disk needs room.</desc>
 <style>
   .bg { fill: #fbfbfd; }
   .card { fill: #ffffff; stroke: #d2d2d7; stroke-width: 1; }
@@ -76,7 +76,7 @@
   <rect class="opt" x="602" y="322" width="196" height="56" rx="10"/>
   <text class="n" x="618" y="345">OMDb</text><text class="s" x="782" y="345" text-anchor="end">optional</text><text class="s" x="618" y="364">ratings</text>
   <rect class="opt" x="602" y="392" width="196" height="56" rx="10"/>
-  <text class="n" x="618" y="415">OpenAI</text><text class="s" x="782" y="415" text-anchor="end">optional</text><text class="s" x="618" y="434">picks, AI search</text>
+  <text class="n" x="618" y="415">AI</text><text class="s" x="782" y="415" text-anchor="end">optional</text><text class="s" x="618" y="434">OpenAI or Claude</text>
 </g>
 <g>
   <path class="line" d="M540 210 H600"/><path class="head" d="M594 205 L600 210 L594 215"/>

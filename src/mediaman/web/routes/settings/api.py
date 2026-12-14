@@ -35,6 +35,9 @@ from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_
 from mediaman.core.audit import security_event
 from mediaman.core.time import now_iso
 from mediaman.db import get_db
+from mediaman.services.ai import claude
+from mediaman.services.ai.call import PROVIDER_NAMES, get_provider
+from mediaman.services.ai.models import current_model
 from mediaman.services.arr.base import ArrError
 from mediaman.services.arr.build import build_plex_from_db
 from mediaman.services.infra import (
@@ -46,7 +49,7 @@ from mediaman.services.infra import (
 )
 from mediaman.services.infra.settings_reader import get_setting
 from mediaman.services.infra.storage.disk_reads import settings_disk_reads
-from mediaman.services.openai.client import key_refused
+from mediaman.services.openai import client as openai_client
 from mediaman.services.rate_limit import get_client_ip
 from mediaman.services.rate_limit.instances import (
     SETTINGS_AUTO_TEST_LIMITER as _SETTINGS_AUTO_TEST_LIMITER,
@@ -122,6 +125,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+#: Whether each AI provider refused the key now saved.
+_KEY_REFUSED: dict[str, Callable[[sqlite3.Connection, str], bool]] = {
+    "openai": openai_client.key_refused,
+    "anthropic": claude.key_refused,
+}
+
+#: The model settings, read back as the model that replaced a saved one.
+MODEL_KEYS = ("openai_model", "openai_search_model", "anthropic_model", "anthropic_search_model")
+
 
 @router.get("/api/settings")
 def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
@@ -145,6 +157,9 @@ def api_get_settings(request: Request, admin: str = Depends(get_current_admin)) 
             message="Saved secrets couldn’t be read. Check the secret key.",
         )
     settings = _mask_encrypted_keys(plain, enc_keys)
+    for key in MODEL_KEYS:
+        if isinstance(settings.get(key), str):
+            settings[key] = current_model(str(settings[key]))
     return JSONResponse(settings)
 
 
@@ -327,28 +342,38 @@ def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
 _ARR_KEYS = (("radarr_url", "radarr_api_key"), ("sonarr_url", "sonarr_api_key"))
 
 
-def _arr_set_after(conn: sqlite3.Connection, body_dict: dict[str, object]) -> bool:
-    """Whether Radarr or Sonarr would have a URL and a key once *body_dict* is saved.
+def _set_after(conn: sqlite3.Connection, body_dict: dict[str, object], key: str) -> bool:
+    """Whether *key* would hold a value once *body_dict* is saved.
 
     A secret sent as the mask or empty keeps what is stored, and one sent as the clear
-    sentinel is deleted; a URL sent empty is cleared.
+    sentinel is deleted; anything else sent empty is cleared.
     """
-
-    def stored(key: str) -> bool:
+    if key not in body_dict:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return bool(row and row["value"])
+    value = str(body_dict[key]).strip()
+    if key in SECRET_FIELDS:
+        if value in (SECRET_PLACEHOLDER, ""):
+            return _set_after(conn, {}, key)
+        return value != SECRET_CLEAR_SENTINEL
+    return bool(value)
 
-    def after(key: str) -> bool:
-        if key not in body_dict:
-            return stored(key)
-        value = str(body_dict[key]).strip()
-        if key in SECRET_FIELDS:
-            if value in (SECRET_PLACEHOLDER, ""):
-                return stored(key)
-            return value != SECRET_CLEAR_SENTINEL
-        return bool(value)
 
-    return any(after(url) and after(key) for url, key in _ARR_KEYS)
+def _arr_set_after(conn: sqlite3.Connection, body_dict: dict[str, object]) -> bool:
+    """Whether Radarr or Sonarr would have a URL and a key once *body_dict* is saved."""
+    return any(
+        _set_after(conn, body_dict, url) and _set_after(conn, body_dict, key)
+        for url, key in _ARR_KEYS
+    )
+
+
+def _switch_without_key(conn: sqlite3.Connection, body_dict: dict[str, object]) -> str | None:
+    """The provider *body_dict* switches the AI to while that provider would have no key once
+    saved, so the AI does not stop answering; None for any other save."""
+    provider = body_dict.get("ai_provider")
+    if not isinstance(provider, str) or provider == get_provider(conn):
+        return None
+    return None if _set_after(conn, body_dict, f"{provider}_api_key") else provider
 
 
 @router.put("/api/settings")
@@ -398,6 +423,16 @@ def api_update_settings(
                     "Set one up first.",
                 }
             ],
+        )
+
+    keyless = _switch_without_key(conn, body_dict)
+    if keyless is not None:
+        text = f"{PROVIDER_NAMES[keyless]} needs a key before the AI can switch to it."
+        return respond_err(
+            "ai_key_missing",
+            status=422,
+            message=text,
+            detail=[{"loc": ["body", "ai_provider"], "msg": "no key is set", "text": text}],
         )
 
     config = request.app.state.config
@@ -597,9 +632,10 @@ def api_test_service(
     """
     conn = get_db()
     config = request.app.state.config
-    if service == "openai" and key_refused(conn, config.secret_key):
+    refused = _KEY_REFUSED.get(service)
+    if refused is not None and refused(conn, config.secret_key):
         # A passing result kept from before the refusal must not hide it.
-        _invalidate_test_cache_for_keys({"openai_api_key"})
+        _invalidate_test_cache_for_keys({f"{service}_api_key"})
     typed = _typed_values(service, body)
     typed_settings: dict[str, object] | None = None
     if typed:

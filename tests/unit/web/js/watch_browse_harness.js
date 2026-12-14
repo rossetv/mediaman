@@ -816,6 +816,7 @@ const scenarios = {
       few: await at(MINE.few),
       noKeyViewer: await at(MINE.noKey),
       noKeyAdmin: await at(MINE.noKey, { admin: true }),
+      noClaudeKeyAdmin: await at({ ...MINE.noKey, provider: 'Claude' }, { admin: true }),
       noTmdbAdmin: await at(MINE.noKey, { admin: true, tmdb: false }),
       noTmdbViewer: await at(MINE.noKey, { tmdb: false }),
       refused: await at({ ...MINE.noKey, reason: 'unavailable' }),

@@ -66,14 +66,14 @@ def test_similar_to_asks_tmdb_for_the_title_alone_and_outlives_the_sentence_fail
 def test_where_the_ai_is_set_up_and_fails_a_question_tells_an_admin_why() -> None:
     out = _run("offSaid")
     assert out["refused"]["note"].startswith("OpenAI refused the key |")
-    assert out["refused"]["link"] == "/settings#intg-openai"
+    assert out["refused"]["link"] == "/settings#intg-ai"
     assert "spelling" not in out["refused"]["none"]
 
 
-def test_with_no_key_an_admin_is_nudged_to_the_openai_card_and_a_viewer_told_nothing() -> None:
+def test_with_no_key_an_admin_is_nudged_to_the_ai_card_and_a_viewer_told_nothing() -> None:
     out = _run("offSaid")
     assert out["noKey"]["note"].startswith("AI could answer this |")
-    assert out["noKey"]["link"] == "/settings#intg-openai"
+    assert out["noKey"]["link"] == "/settings#intg-ai"
     for who in ("off", "viewer"):
         assert (out[who]["note"], out[who]["link"]) == (None, None)
 

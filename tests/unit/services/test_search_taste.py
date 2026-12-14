@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.services import search_taste as taste_mod
+from mediaman.services.ai import call as ai_call
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai import client as openai_client
 from mediaman.services.search_taste import DEFAULT_ORDER, search_taste
 from mediaman.services.watch_catalog import GENRES, _title_meta
 from mediaman.web.repository.watch_progress import save_progress
@@ -289,8 +289,8 @@ def test_it_asks_neither_tmdb_nor_the_ai(conn, lib, monkeypatch):
 
     monkeypatch.setattr(TmdbClient, "_get", never)
     monkeypatch.setattr(TmdbClient, "from_db", never)
-    monkeypatch.setattr(openai_client, "ask_openai", never)
-    monkeypatch.setattr(openai_client, "call_openai", never)
+    monkeypatch.setattr(ai_call, "ask_openai", never)
+    monkeypatch.setattr(ai_call, "ask_claude", never)
     user_id, played, rated = _person(conn, "ann")
     for tmdb_id in (1, 2, 3):
         lib(tmdb_id, ["comedy"], cast=[(700, "Al", None)])

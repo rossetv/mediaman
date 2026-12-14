@@ -596,7 +596,7 @@ def test_a_tinted_chip_on_a_panel_has_a_floor_under_its_tint(chip: str, sheet: s
 
 
 @pytest.mark.parametrize(
-    "brand", ["plex", "sonarr", "radarr", "docker", "mailgun", "email", "openai", "tmdb", "omdb"]
+    "brand", ["plex", "sonarr", "radarr", "docker", "mailgun", "email", "tmdb", "omdb"]
 )
 def test_a_service_s_letters_hold_on_the_lit_head_of_its_open_card(brand: str) -> None:
     letters = re.fullmatch(

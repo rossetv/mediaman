@@ -39,12 +39,12 @@ def _found(item, tmdb_id):
 def model(monkeypatch):
     sent: dict[str, object] = {"items": [_item(n) for n in NAMES], "prompts": [], "asked": []}
 
-    def ask(prompt, conn, *, secret_key, **kw):
-        sent["prompts"].append(prompt)
-        sent["asked"].append(kw)
+    def ask(job, instructions, prompt, conn, *, secret_key, **kw):
+        sent["prompts"].append(f"{instructions}\n{prompt}")
+        sent["asked"].append({"job": job, **kw})
         return sent["items"]
 
-    monkeypatch.setattr(answers, "ask_openai", ask)
+    monkeypatch.setattr(answers, "ask", ask)
     return sent
 
 
@@ -179,14 +179,14 @@ def test_a_down_tmdb_ends_the_run_while_the_model_is_still_answering(model, monk
     monkeypatch.setattr(answers, "CHECKERS", 1)
     streamed = []
 
-    def ask(prompt, conn, *, on_item, on_event, **kw):
+    def ask(job, instructions, prompt, conn, *, on_item, on_event, **kw):
         for item in model["items"]:
             on_event()
             streamed.append(item)
             on_item(item)
         return model["items"]
 
-    monkeypatch.setattr(answers, "ask_openai", ask)
+    monkeypatch.setattr(answers, "ask", ask)
 
     def check(item, at):
         raise answers.TmdbUnavailable("down")
@@ -199,13 +199,13 @@ def test_a_down_tmdb_ends_the_run_while_the_model_is_still_answering(model, monk
 def test_a_stop_is_seen_at_any_event_not_only_when_a_title_arrives(model, monkeypatch):
     stop = threading.Event()
 
-    def ask(prompt, conn, *, on_event, **kw):
+    def ask(job, instructions, prompt, conn, *, on_event, **kw):
         on_event()
         stop.set()
         on_event()
         raise AssertionError("the call went on after the stop")
 
-    monkeypatch.setattr(answers, "ask_openai", ask)
+    monkeypatch.setattr(answers, "ask", ask)
     assert _answer(stopped=stop.is_set) is None
 
 
@@ -412,14 +412,14 @@ def test_a_question_that_names_a_title_sends_both_and_asks_for_more_like_it(mode
 def _streaming(model, monkeypatch, during):
     """A model that gives its items one by one, calling *during* after each, before it ends."""
 
-    def ask(prompt, conn, *, secret_key, on_item, **kw):
+    def ask(job, instructions, prompt, conn, *, secret_key, on_item, **kw):
         model["asked"].append(kw)
         for at, item in enumerate(model["items"]):
             on_item(item)
             during(at)
         return model["items"]
 
-    monkeypatch.setattr(answers, "ask_openai", ask)
+    monkeypatch.setattr(answers, "ask", ask)
 
 
 def test_titles_are_checked_and_shown_while_the_model_is_still_answering(model, monkeypatch):
@@ -461,10 +461,11 @@ def test_a_stop_while_the_model_answers_ends_it_with_nothing(model, monkeypatch)
     assert _answer(stopped=stop.is_set) is None
 
 
-def test_the_model_is_asked_to_think_briefly(model, monkeypatch):
+def test_the_model_is_asked_for_a_search_answer_held_to_its_schema(model, monkeypatch):
     _check_with(monkeypatch, lambda item, at: None)
     _answer()
-    assert model["asked"][-1]["effort"] == "low"
+    assert model["asked"][-1]["job"] == "answer"
+    assert model["asked"][-1]["schema"] is answers.SCHEMA
 
 
 def test_a_chip_that_may_not_be_shown_is_logged(model, monkeypatch, caplog):

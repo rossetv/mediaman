@@ -12,7 +12,7 @@ import requests
 from mediaman.db import init_db
 from mediaman.scanner.repository.media_items import delete_media_items
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations import personal, prompts, user_picks
+from mediaman.services.openai.recommendations import mix, personal, prompts, user_picks
 from mediaman.services.openai.recommendations.persist import refresh_recommendations
 from mediaman.services.openai.recommendations.plays import person_plays
 from mediaman.services.openai.recommendations.user_picks import RefreshState
@@ -58,14 +58,14 @@ def openai(monkeypatch):
     """Answers every call with ``items`` (or raises ``error``); ``prompts`` are what was sent."""
     fake = MagicMock(prompts=[], items=[], error=None)
 
-    def call(prompt, conn, use_web_search=False, *, secret_key=None):
-        fake.prompts.append(prompt)
+    def call(job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False):
+        fake.prompts.append(f"{instructions}\n{prompt}")
         if fake.error:
             raise fake.error
         return fake.items
 
-    monkeypatch.setattr(prompts, "call_openai", call)
-    monkeypatch.setattr(prompts, "ask_openai", call)
+    monkeypatch.setattr(prompts, "ask", call)
+    monkeypatch.setattr(mix, "ask", call)
     monkeypatch.setattr("mediaman.services.media_meta.tmdb.TmdbClient.from_db", lambda *_a: None)
     monkeypatch.setattr("mediaman.services.media_meta.omdb.fetch_ratings", lambda *_a, **_k: {})
     return fake
@@ -262,8 +262,8 @@ class TestMaking:
     def test_a_failed_second_pass_still_stores_the_first(self, conn, openai, monkeypatch):
         _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta", "Epsilon")
         answers = iter([[_pick(f"New {n}") for n in range(20)], []])
-        monkeypatch.setattr(prompts, "call_openai", lambda *_a, **_k: next(answers))
-        monkeypatch.setattr(prompts, "ask_openai", lambda *_a, **_k: next(answers))
+        monkeypatch.setattr(prompts, "ask", lambda *_a, **_k: next(answers))
+        monkeypatch.setattr(mix, "ask", lambda *_a, **_k: next(answers))
         assert _make(conn, "amy") == 14
         assert next(answers, "both calls made") == "both calls made"
         assert conn.execute("SELECT status FROM user_pick_runs").fetchone()[0] == "done"

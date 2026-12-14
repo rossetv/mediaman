@@ -14,7 +14,8 @@ import requests
 from plexapi.exceptions import PlexApiException
 
 from mediaman.core.time import now_utc
-from mediaman.services.openai.client import OpenAIUnavailable, get_openai_key, key_refused
+from mediaman.services.ai.call import key_state
+from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations._types import RecommendationItem
 from mediaman.services.openai.recommendations.enrich import (
@@ -109,11 +110,7 @@ def refresh_people(
     """Make the picks of up to ten people one after another, none begun after five minutes;
     returns for how many. One person's failure leaves their old picks and the others alone;
     no answer from OpenAI ends the scan's picks, since the next person would get none either."""
-    try:
-        get_openai_key(conn, secret_key)
-    except ValueError:
-        return 0
-    if key_refused(conn, secret_key):
+    if key_state(conn, secret_key) != "ok":
         return 0
     started = clock()
     made = 0

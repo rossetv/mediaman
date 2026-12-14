@@ -33,6 +33,7 @@ from mediaman.core.audit import security_event
 from mediaman.core.time import now_utc
 from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
 from mediaman.db import close_db, get_db
+from mediaman.services.ai.call import key_state
 from mediaman.services.cast.tickets import TICKET_SECONDS
 from mediaman.services.infra import disk_cache
 from mediaman.services.media_meta import plex_stream
@@ -45,7 +46,6 @@ from mediaman.services.media_meta.plex_stream import (
     get_stream_manager,
 )
 from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, PlexWatch, is_in_libraries
-from mediaman.services.openai.client import get_openai_key
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.tv.codes import CODE_SECONDS, get_codes
 from mediaman.services.tv.players import (
@@ -2435,12 +2435,8 @@ _SettingsBody = Annotated[_Settings, Depends(_read(_Settings))]
 _SearchAskBody = Annotated[_SearchAsk, Depends(_read(_SearchAsk))]
 
 
-def _has_openai_key(request: Request) -> bool:
-    try:
-        get_openai_key(get_db(), request.app.state.config.secret_key)
-    except ValueError:
-        return False
-    return True
+def _has_ai_key(request: Request) -> bool:
+    return key_state(get_db(), request.app.state.config.secret_key) != "no_key"
 
 
 def _me(held: repo.Tv, request: Request) -> dict[str, Any]:
@@ -2456,7 +2452,7 @@ def _me(held: repo.Tv, request: Request) -> dict[str, Any]:
         "people": people,
         "viewer": _viewer_of(held),
         "capabilities": {
-            "ai": _has_openai_key(request),
+            "ai": _has_ai_key(request),
             "requests": True,
             "voice_openai": False,
             "pin": False,

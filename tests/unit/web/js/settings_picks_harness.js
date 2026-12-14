@@ -15,7 +15,7 @@ async function load(opts = {}) {
   [['openai_api_key', opts.key === undefined ? '****' : opts.key], ['suggestions_enabled', opts.on || 'true']].forEach(([id, value]) => {
     doc.body.appendChild(build(doc, ['input', { id }])).value = value;
   });
-  const button = doc.body.appendChild(build(doc, ['button', { id: 'btn-refresh-picks' }, 'Refresh shared picks for everyone']));
+  const button = doc.body.appendChild(build(doc, ['button', { id: 'btn-refresh-picks' }, 'Refresh']));
   const p = { button, calls: [], said: [], timers: [], clock: NOW, status: opts.status || { status: 'idle' }, post: opts.post || (() => Promise.resolve({ status: 'started' })) };
   const say = (kind) => (m) => p.said.push([kind, m]);
   class Clock extends Date { static now() { return p.clock; } }
