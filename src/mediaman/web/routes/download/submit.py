@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import log_audit
 from mediaman.core.deleted_media import DeletedMedia, fill_show_tvdb_id
+from mediaman.core.format import mask_email
 from mediaman.core.time import now_utc
 from mediaman.crypto import generate_poll_token, validate_download_token
 from mediaman.crypto.tokens import DownloadTokenPayload
@@ -329,7 +330,7 @@ def _submit_to_radarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
         "Download token: added movie '%s' (tmdb:%s) to Radarr for %s",
         title,
         tmdb_id,
-        payload["email"],
+        mask_email(payload["email"]),
     )
 
     return _record_and_respond(
@@ -461,7 +462,7 @@ def _submit_to_sonarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
         title,
         tvdb_id,
         "all" if season_number is None else season_number,
-        payload["email"],
+        mask_email(payload["email"]),
     )
 
     return _record_and_respond(

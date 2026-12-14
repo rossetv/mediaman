@@ -38,6 +38,14 @@ def log_snippet(text: str, limit: int = 200) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
+def mask_email(address: str | None) -> str:
+    """*address* for a log message: its first letter and its domain, ``"a***@example.com"``."""
+    if not address:
+        return ""
+    local, at, domain = address.rpartition("@")
+    return f"{local[:1]}***@{domain}" if at and local else "***"
+
+
 def title_from_audit_detail(detail: str | None, *, strict: bool = False) -> str:
     """Extract a media title from an ``audit_log.detail`` string.
 

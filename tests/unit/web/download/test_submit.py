@@ -494,3 +494,31 @@ class TestDownloadSubmitSonarrWords:
 
         assert resp.status_code == 503
         assert resp.json()["message"] == "Downloads aren’t set up"
+
+
+@pytest.mark.parametrize(
+    ("media_type", "builder"),
+    [("movie", "build_radarr_from_db"), ("tv", "build_sonarr_from_db")],
+)
+def test_the_log_of_an_add_masks_the_address_it_is_for(
+    app_factory, conn, secret_key, caplog, media_type, builder
+):
+    _clear_used_tokens()
+    _DOWNLOAD_LIMITER_POST.reset()
+    arr = MagicMock()
+    arr.get_movie_by_tmdb.return_value = None
+    arr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}]
+    arr.get_series_by_tvdb.return_value = None
+    token = _make_token(secret_key, media_type=media_type)
+
+    with (
+        patch(f"mediaman.web.routes.download.submit.{builder}", return_value=arr),
+        caplog.at_level("INFO", logger="mediaman.web.routes.download.submit"),
+    ):
+        resp = TestClient(_app(app_factory, conn)).post(f"/download/{token}")
+
+    assert resp.status_code == 200
+    said = caplog.text
+    assert "Download token: added" in said
+    assert "viewer@example.com" not in said
+    assert "v***@example.com" in said
