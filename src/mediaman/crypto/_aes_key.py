@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import itertools
 import re
 import secrets
 import sqlite3
@@ -96,6 +97,27 @@ def _is_secret_key_strong(secret: str) -> bool:
             return False
         return len(set(secret)) >= _MIN_URLSAFE_UNIQUE
     return False
+
+
+# A run this long of characters each one up or down from the last is next to impossible in a random key.
+_PATTERN_RUN = 8
+
+
+def _is_secret_key_patterned(secret: str) -> bool:
+    """Return True if *secret* follows a pattern a random key would not: a block said over again,
+    a long run such as ``"abcdefgh"``, or characters all of one kind (digits, or letters of one
+    case). Such a key may pass _is_secret_key_strong and still be guessable.
+    """
+    n = len(secret)
+    if any(all(secret[i] == secret[i - p] for i in range(p, n)) for p in range(1, n // 2 + 1)):
+        return True
+    for step in (1, -1):
+        run = 1
+        for a, b in itertools.pairwise(secret):
+            run = run + 1 if ord(b) - ord(a) == step else 1
+            if run >= _PATTERN_RUN:
+                return True
+    return secret.isdigit() or (secret.isalpha() and (secret.islower() or secret.isupper()))
 
 
 def _derive_aes_key_hkdf(secret_key: str, salt: bytes) -> bytes:
