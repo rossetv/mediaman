@@ -11,7 +11,8 @@ import pytest
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 
-pytestmark = pytest.mark.e2e
+# Each test starts in the usual state, whatever the one before it left.
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 AUDIO = [
     {"id": "61", "label": "English", "language": "en", "language_name": "English", "channels": 6},

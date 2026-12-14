@@ -11,7 +11,8 @@ import pytest
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 
-pytestmark = pytest.mark.e2e
+# Each test starts in the usual state, whatever the one before it left.
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 # Holds the library's answers back by window.__delay.lib ms and TMDB's by .tmdb; window.__asked
 # and window.__answered are when the last of each was asked and came.
