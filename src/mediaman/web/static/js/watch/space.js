@@ -2124,15 +2124,29 @@
     // In as soon as the old one's 100ms fade has ended: never over it, never a beat of nothing between.
     next.style.transitionDelay = '100ms';
     next.classList.remove('is-off');
-    setTimeout(function () { next.style.transitionDelay = ''; }, 500);
     old.forEach(function (o) {
       o.style.setProperty('--dx', -dx);
       o.style.transitionDuration = '100ms';
       o.style.transitionDelay = '0ms';
       o.classList.add('is-off');
       o.inert = true;
-      setTimeout(function () { o.remove(); }, 200);
     });
+    // Both fades start in this one style pass, and each layer's next step waits on its own fade, not
+    // on a clock: a slow frame can then never take the old layer away before the new one comes.
+    faded(next, function () { next.style.transitionDelay = ''; });
+    old.forEach(function (o) { faded(o, function () { o.remove(); }); });
+  }
+
+  /* *fn* once no transition of *node* is still to run; at once if none is. Looked for, not awaited:
+     a transition seeked past its end while held can go without a finish or cancel event. */
+  function faded(node, fn) {
+    void getComputedStyle(node).opacity;
+    (function look() {
+      var live = node.getAnimations && node.getAnimations().some(function (a) {
+        return a.transitionProperty && a.playState !== 'finished';
+      });
+      if (live) setTimeout(look, 50); else fn();
+    })();
   }
 
   /* From one kind's titles to another's, in the layer that is there: the back arrow and its words
