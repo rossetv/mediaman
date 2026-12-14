@@ -3438,7 +3438,7 @@
   }
   /* A menu that opens from its control near either side of a narrow window would open past it:
      it is moved in, as far as it must, clear of a notch too. In a short window it stops short of
-     the title above it, though never shorter than a few rows. */
+     the title above it, though never shorter than a few rows where the window has room for them. */
   function keepInside(menu) {
     menu.style.marginRight = '';
     menu.style.maxHeight = '';
@@ -3456,7 +3456,9 @@
     });
     /* Its place in the layout, not where its opening animation has it now. */
     var top = menu.offsetParent.getBoundingClientRect().top + menu.offsetTop;
-    if (head && top < head + MENU_EDGE) menu.style.maxHeight = Math.max(MENU_MIN_H, top + menu.offsetHeight - head - MENU_EDGE) + 'px';
+    var foot = top + menu.offsetHeight;
+    // The few rows it keeps may cover the title, never reach past the top of the window.
+    if (head && top < head + MENU_EDGE) menu.style.maxHeight = Math.max(Math.min(MENU_MIN_H, foot - MENU_EDGE), foot - head - MENU_EDGE) + 'px';
   }
   function openTrigger() { return root.querySelector('[data-menu-trigger][aria-expanded="true"]'); }
   function menuOpen() { return !!openTrigger() || !!(chooser && chooser.isOpen()); }

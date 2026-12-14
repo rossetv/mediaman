@@ -4991,6 +4991,8 @@ const scenarios = {
     return {
       // Its foot at 146: 14 px would be left under the title.
       short: await shortMenu(p, 150, 200, false),
+      // Its foot at 116: two rows would reach past the top of the window.
+      tiny: await shortMenu(fresh(), 120, 200, false),
       roomy: await shortMenu(fresh(), 300, 146, false),
       deeper: await shortMenu(fresh(), 300, 396, true),
     };
