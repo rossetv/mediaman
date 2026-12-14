@@ -1209,6 +1209,14 @@ def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
     }
 
 
+def test_the_right_now_card_follows_the_eviction_switch_and_discard() -> None:
+    out = _run("nowFollowsSwitch")
+    assert "reclaimable, less" not in out["turnedOff"] and "plus" not in out["turnedOff"]
+    assert "only what is free" in out["turnedOff"] and out["turnedOffIdle"] is True
+    assert out["turnedOff"].startswith("Right now: 45\u00a0GB available")
+    assert out["discarded"] == out["start"] and "reclaimable" in out["start"]
+
+
 def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
     out = _run("evictionSave")
     assert out["edited"] == {"eviction_mode": "off", "keep_free_gb": 30}

@@ -178,8 +178,16 @@
       : 'Whole media folder. Give each library a folder under Libraries & Paths to see what is reclaimable.';
   }
 
+  var shownStorage = null;
+
+  function evictionOn() {
+    var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
+    return !tog || tog.getAttribute('aria-checked') === 'true';
+  }
+
   // The same figures in words, above Cleanup's settings.
   function paintNow(f) {
+    shownStorage = f;
     var box = document.getElementById('set-now');
     var bar = document.getElementById('set-now-bar');
     var words = document.getElementById('set-now-words');
@@ -192,6 +200,10 @@
         ? 'Not set up: give the libraries a folder under Libraries & Paths to see their disks here.'
         : 'Couldn’t read the disks. Reload to try again.';
       return;
+    }
+    // The switch turned off and not yet saved: read as it will once saved, with only the free space available.
+    if (f.configured && !f.would_be && !evictionOn()) {
+      f = Object.assign({}, f, { would_be: true, available_bytes: f.free_bytes, above_keep_free_bytes: f.free_bytes, short_of_keep_free_bytes: 0 });
     }
     box.classList.toggle('is-idle', f.would_be);
     var total = f.total_bytes || 1;
@@ -244,6 +256,7 @@
     var tog = document.querySelector('[data-toggle][data-target="eviction_mode"]');
     var line = document.querySelector('.stx-link[data-sec="cleanup"] .stx-link__sub');
     if (tog && line) line.textContent = SIDE_LINES[tog.getAttribute('aria-checked') === 'true' ? 'on' : 'off'];
+    if (shownStorage) paintNow(shownStorage);
   }
 
   // Whether Radarr or Sonarr has both its address and its key entered on the page.

@@ -2352,6 +2352,40 @@ const scenarios = {
     return out;
   },
 
+  // Cleanup's "Right now" card reads as it will once saved: off says only the free space is available.
+  async nowFollowsSwitch() {
+    const h = build();
+    const G = 1 << 30;
+    ['set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+    h.add('div', { id: 'set-now' });
+    const page = h.add('div', { className: 'setg-pg' });
+    const input = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
+    const tog = h.add('span', { className: 'tog on' }, page);
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'eviction_mode');
+    tog.setAttribute('data-on-value', 'on'); tog.setAttribute('data-off-value', 'off');
+    tog.setAttribute('aria-checked', 'true');
+    const storage = {
+      configured: true, readable: true, would_be: false, total_bytes: 1000 * G, free_bytes: 45 * G,
+      above_keep_free_bytes: 25 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
+      reclaimable_bytes: 300 * G, available_bytes: 325 * G, stays_bytes: 655 * G,
+    };
+    h.ctx.MM.api = { get: () => Promise.resolve({ mode: 'on', storage }) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    h.ctx.MM.settings.toggles.init();
+    await h.flush();
+    const words = () => h.doc.getElementById('set-now-words').textContent;
+    const out = { start: words() };
+    tog.fire('click');
+    out.turnedOff = words();
+    out.turnedOffIdle = h.doc.getElementById('set-now').classList.contains('is-idle');
+    input.value = 'on';
+    h.ctx.MM.settings.toggles.sync();
+    out.discarded = words();
+    return out;
+  },
+
   // Only what can be downloaded again follows whether Radarr or Sonarr is entered on the page, and the words with it.
   async recoverableNeedsArr() {
     const h = build();
