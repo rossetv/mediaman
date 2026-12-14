@@ -12,7 +12,7 @@ import threading
 from typing import cast
 
 import requests
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.infra import SafeHTTPError, get_string_setting
+from mediaman.services.mail.choices import set_choices, user_choices, weekly_recipients
 from mediaman.services.mail.newsletter import NewsletterConfigError
 from mediaman.services.mail.provider import load_mailer
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
@@ -38,10 +39,11 @@ from mediaman.web.repository.subscribers import (
     AddSubscriberOutcome,
     deactivate_subscriber,
     delete_subscriber,
-    fetch_active_subscribers_in,
     find_subscriber_by_id,
     find_subscriber_status_by_email,
+    find_user_by_email,
     list_subscribers,
+    list_turned_off_users,
     try_add_subscriber,
 )
 from mediaman.web.responses import respond_err, respond_ok
@@ -77,10 +79,10 @@ def _validate_email(email: str) -> bool:
 def _resolve_newsletter_recipients(
     conn: sqlite3.Connection, raw_recipients: list[str]
 ) -> tuple[list[str], int]:
-    """Resolve the requested recipient list to deliverable subscriber emails.
+    """Resolve the requested recipient list to deliverable addresses.
 
-    The raw list is normalised, intersected with the active subscribers so the endpoint can
-    only mail an opted-in address, then filtered for CRLF injection and email format.
+    The raw list is normalised, intersected with who gets the weekly email (users who have it
+    on, and guests) so the endpoint can only mail an opted-in address, then filtered for CRLF injection and email format.
     Returns (recipients, rejected); rejected counts candidates that passed the intersection
     but failed that check, and feeds the newsletter.sent audit detail.
     """
@@ -88,7 +90,7 @@ def _resolve_newsletter_recipients(
     if not requested:
         return [], 0
 
-    allowed_emails = fetch_active_subscribers_in(conn, requested)
+    allowed_emails = [r.address for r in weekly_recipients(conn) if r.address.lower() in requested]
 
     recipients: list[str] = []
     rejected = 0
@@ -105,10 +107,18 @@ def _resolve_newsletter_recipients(
 
 @router.get("/api/subscribers")
 def api_list_subscribers(username: str = Depends(get_current_admin)) -> JSONResponse:
+    """The guest subscribers, with who the weekly email goes to and the users who turned it off."""
     conn = get_db()
     subs = list_subscribers(conn)
     return JSONResponse(
         {
+            "recipients": [
+                {"email": r.address, "username": r.username} for r in weekly_recipients(conn)
+            ],
+            "turned_off": [
+                {"username": name, "email": address}
+                for name, address in list_turned_off_users(conn)
+            ],
             "subscribers": [
                 {
                     "id": s.id,
@@ -117,7 +127,7 @@ def api_list_subscribers(username: str = Depends(get_current_admin)) -> JSONResp
                     "created_at": s.created_at,
                 }
                 for s in subs
-            ]
+            ],
         }
     )
 
@@ -142,6 +152,13 @@ def api_add_subscriber(
         return respond_err("invalid_email", status=422, message="Invalid email address")
 
     conn = get_db()
+    if find_user_by_email(conn, email) is not None:
+        _SUBSCRIBER_WRITE_LIMITER.release(username, reserved)
+        return respond_err(
+            "is_user",
+            status=409,
+            message="That address belongs to a user, who already gets it unless they turned it off.",
+        )
     now = now_iso()
     try:
         outcome = try_add_subscriber(conn, email=email, now=now)
@@ -467,9 +484,16 @@ def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
     if not email_from_token:
         return _generic_invalid_response(request)
 
-    sub_status = find_subscriber_status_by_email(get_db(), email_from_token)
+    conn = get_db()
+    owner = find_user_by_email(conn, email_from_token)
+    if owner is not None:
+        choices = user_choices(conn, owner)
+        still_on = choices is not None and choices["weekly"]
+    else:
+        sub_status = find_subscriber_status_by_email(conn, email_from_token)
+        still_on = sub_status is not None and sub_status[1]
     # An unknown address gets the same page, so the link is no oracle for who is listed.
-    if sub_status is None or not sub_status[1]:
+    if not still_on:
         return _render_result(request, _UNSUB_ALREADY_MSG, success=True)
 
     templates = cast(Jinja2Templates, request.app.state.templates)
@@ -484,12 +508,19 @@ def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
 def unsubscribe_confirm(
     request: Request,
     token: str = Form(default=""),
+    one_click: str = Form(default="", alias="List-Unsubscribe"),
+    query_token: str = Query(default="", alias="token"),
 ) -> HTMLResponse:
     """Process the unsubscribe after confirmation. CSRF-exempt: the route is
     HMAC-token-authenticated (the token rides in the form body) and submitted from email
     clients whose Origin is whichever webmail host the recipient uses.
+
+    A mail client's one-click unsubscribe posts ``List-Unsubscribe=One-Click`` to the link in
+    the header, where the token is in the query string, so only then is the query token read.
     """
     config = request.app.state.config
+    if not token and one_click == "One-Click":
+        token = query_token
 
     if not _UNSUB_LIMITER.check(get_client_ip(request)):
         return _render_result(
@@ -508,7 +539,24 @@ def unsubscribe_confirm(
         return _generic_invalid_response(request)
 
     conn = get_db()
+    owner = find_user_by_email(conn, email_from_token)
     sub_status = find_subscriber_status_by_email(conn, email_from_token)
+
+    if owner is not None:
+        # A user's weekly email follows their own choice, so it is that which goes off.
+        with conn:
+            set_choices(conn, owner, weekly=False)
+            if sub_status is not None and sub_status[1]:
+                deactivate_subscriber(conn, sub_status[0])
+            security_event_or_raise(
+                conn,
+                event="subscriber.opted_out",
+                actor=email_from_token,
+                ip=get_client_ip(request),
+                detail={"user": owner},
+            )
+        logger.info("Unsubscribed via link: %s", mask_email(email_from_token))
+        return _render_result(request, _UNSUB_CONFIRMATION_MSG, success=True)
 
     if sub_status is None:
         logger.info("Unsubscribe link used for unknown email: %s", mask_email(email_from_token))

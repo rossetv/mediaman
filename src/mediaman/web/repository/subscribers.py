@@ -13,6 +13,8 @@ import sqlite3
 from dataclasses import dataclass
 from enum import Enum
 
+from mediaman.services.mail.choices import WEEKLY_SQL
+
 
 @dataclass(frozen=True)
 class SubscriberRow:
@@ -29,8 +31,11 @@ class AddSubscriberOutcome(Enum):
 
 
 def list_subscribers(conn: sqlite3.Connection) -> list[SubscriberRow]:
+    """The guest subscribers: addresses on the list that no user has."""
     rows = conn.execute(
-        "SELECT id, email, active, created_at FROM subscribers ORDER BY created_at ASC"
+        "SELECT id, email, active, created_at FROM subscribers"
+        " WHERE NOT EXISTS (SELECT 1 FROM admin_users u WHERE u.email = subscribers.email"
+        " COLLATE NOCASE) ORDER BY created_at ASC"
     ).fetchall()
     return [
         SubscriberRow(
@@ -41,6 +46,24 @@ def list_subscribers(conn: sqlite3.Connection) -> list[SubscriberRow]:
         )
         for r in rows
     ]
+
+
+def find_user_by_email(conn: sqlite3.Connection, email: str) -> str | None:
+    """The username of the user whose address is *email*, capitals aside."""
+    row = conn.execute(
+        "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE ORDER BY id LIMIT 1",
+        (email,),
+    ).fetchone()
+    return row["username"] if row is not None else None
+
+
+def list_turned_off_users(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """(username, email) of users with an address whose weekly email is off."""
+    rows = conn.execute(
+        "SELECT u.username, u.email FROM admin_users u WHERE u.email IS NOT NULL"
+        f" AND u.email != '' AND NOT {WEEKLY_SQL} ORDER BY u.id"
+    ).fetchall()
+    return [(r["username"], r["email"]) for r in rows]
 
 
 def find_subscriber_by_id(conn: sqlite3.Connection, subscriber_id: int) -> str | None:
@@ -55,24 +78,6 @@ def find_subscriber_status_by_email(
     if row is None:
         return None
     return row["id"], bool(row["active"])
-
-
-def fetch_active_subscribers_in(conn: sqlite3.Connection, emails: set[str]) -> list[str]:
-    """Return the subset of ``emails`` that are active subscribers.
-
-    Uses a batched IN-clause against the UNIQUE INDEX on subscribers.email.
-    The column is normalised to lowercase on write and carries COLLATE NOCASE,
-    so no lower() wrapper is needed — that would defeat the index.
-    """
-    if not emails:
-        return []
-    # rationale: placeholders is purely "?" * len(emails) — no user value ever enters the SQL text
-    placeholders = ",".join("?" * len(emails))
-    rows = conn.execute(
-        f"SELECT email FROM subscribers WHERE active=1 AND email IN ({placeholders})",
-        tuple(emails),
-    ).fetchall()
-    return [r["email"] for r in rows]
 
 
 def try_add_subscriber(conn: sqlite3.Connection, *, email: str, now: str) -> AddSubscriberOutcome:

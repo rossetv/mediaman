@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from mediaman.crypto import generate_unsubscribe_token
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.services.mail.choices import set_choices, user_choices
+from mediaman.web.auth.password_hash import create_user, set_user_email
 from mediaman.web.routes.subscribers import _UNSUB_LIMITER
 from tests.helpers.factories import insert_subscriber
 
@@ -42,6 +44,11 @@ def client(app):
 
 def _insert_subscriber(conn, email: str) -> None:
     insert_subscriber(conn, email=email)
+
+
+def _add_user(conn, username: str, email: str) -> None:
+    create_user(conn, username, "TestPass!12345", enforce_policy=False)
+    set_user_email(conn, username, email)
 
 
 def _setup_limiter():
@@ -151,6 +158,66 @@ class TestUnsubscribeRoute:
         ).fetchone()
         assert row is not None
         assert row["active"] == 0
+
+    def test_a_users_unsubscribe_turns_their_weekly_choice_off(self, client, app, secret_key):
+        conn = app.state.db
+        _add_user(conn, "reader", "Reader@example.com")
+        _insert_subscriber(conn, "reader@example.com")
+        token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
+
+        resp = client.post("/unsubscribe", data={"token": token})
+
+        assert resp.status_code == 200
+        assert user_choices(conn, "reader")["weekly"] is False
+        assert conn.execute("SELECT notify_weekly FROM admin_users").fetchone()[0] == 0
+        row = conn.execute("SELECT active FROM subscribers").fetchone()
+        assert row["active"] == 0
+        assert conn.execute(
+            "SELECT 1 FROM audit_log WHERE action = 'sec:subscriber.opted_out'"
+        ).fetchone()
+
+    def test_a_users_unsubscribe_without_a_subscriber_row_still_turns_it_off(
+        self, client, app, secret_key
+    ):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
+
+        client.post("/unsubscribe", data={"token": token})
+
+        assert user_choices(conn, "reader")["weekly"] is False
+
+    def test_get_for_a_user_whose_weekly_email_is_off_says_already_unsubscribed(
+        self, client, app, secret_key
+    ):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
+        assert 'name="token"' in client.get(f"/unsubscribe?token={token}").text
+
+        set_choices(conn, "reader", weekly=False)
+
+        assert "already unsubscribed" in client.get(f"/unsubscribe?token={token}").text
+
+    def test_one_click_post_reads_the_token_from_the_query(self, client, app, secret_key):
+        conn = app.state.db
+        _insert_subscriber(conn, "oneclick@example.com")
+        token = generate_unsubscribe_token(email="oneclick@example.com", secret_key=secret_key)
+
+        resp = client.post(f"/unsubscribe?token={token}", data={"List-Unsubscribe": "One-Click"})
+
+        assert resp.status_code == 200
+        row = conn.execute("SELECT active FROM subscribers").fetchone()
+        assert row["active"] == 0
+
+    def test_a_query_token_alone_does_not_unsubscribe(self, client, app, secret_key):
+        conn = app.state.db
+        _insert_subscriber(conn, "query@example.com")
+        token = generate_unsubscribe_token(email="query@example.com", secret_key=secret_key)
+
+        client.post(f"/unsubscribe?token={token}", data={})
+
+        assert conn.execute("SELECT active FROM subscribers").fetchone()["active"] == 1
 
     def test_post_with_tampered_token_rejected(self, client, app, secret_key):
         conn = app.state.db
