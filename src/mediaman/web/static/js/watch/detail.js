@@ -5235,7 +5235,9 @@
   function showSeason(c, s, data, still) {
     takeSeason(c, s, data);
     c.opened = {};
-    var fresh = seasonPanel(s, c.picked);
+    // The rows the window shows are drawn now, the rest once it is on screen: a hundred drawn and
+    // fitted in the same task as the swap held the page up, as they did a title opening.
+    var fresh = seasonPanel(s, c.picked, undefined, undefined, true);
     var sec = body.querySelector('.ttl__seasonsec');
     // Of the season that leaves, only the rows in sight fade out: all of them would hold the page up.
     var leaving = sec.querySelector('.ttl__season:not(.is-gone) .watch-episodes');
