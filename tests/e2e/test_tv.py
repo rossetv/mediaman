@@ -518,8 +518,9 @@ def _serve(data_dir: Path, port: int) -> None:
 class _Mediaman:
     """The stand-in server in its own process, which a test may kill outright and start again."""
 
-    def __init__(self, data: Path) -> None:
+    def __init__(self, data: Path, env: dict[str, str] | None = None) -> None:
         self.data = data
+        self.env = env or {}
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -533,7 +534,7 @@ class _Mediaman:
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "tests.e2e.test_tv", str(self.data), str(self.port)],
             cwd=root,
-            env={**env, "PYTHONPATH": str(root / "src")},
+            env={**env, **self.env, "PYTHONPATH": str(root / "src")},
             stdout=self.log,
             stderr=subprocess.STDOUT,
         )
@@ -664,7 +665,8 @@ NO_HLS_OF_ITS_OWN = """(() => {
 
 # WebKit can freeze a film after a seek made as it starts, as hls.js makes one over a gap at its
 # start (video-dev/hls.js#8177): from its first "playing" on, the playhead reads still, though the
-# video holds plenty past it, until the page itself moves it; *seeking*: the seek never ends, as
+# video holds plenty past it, until the page itself moves it (hls.js's own seek, which may come
+# after that "playing", only moves where it stands still); *seeking*: the seek never ends, as
 # Linux WebKit's GStreamer media can leave one.
 def _frozen_at_start(seeking: bool) -> str:
     return """(() => {
@@ -674,7 +676,10 @@ def _frozen_at_start(seeking: bool) -> str:
   Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
     configurable: true,
     get() { return held === null ? own.get.call(this) : held; },
-    set(t) { held = null; own.set.call(this, t); },
+    set(t) {
+      own.set.call(this, t);
+      held = held !== null && new Error().stack.includes('/vendor/hls/') ? t : null;
+    },
   });
   if (SEEKING) Object.defineProperty(HTMLMediaElement.prototype, 'seeking', {
     configurable: true,

@@ -1925,6 +1925,9 @@
     });
     hls = h;
     failsInRow = 0;
+    nudges = 0;
+    nudgedAtPlayed = playedS;
+    nudged = personSeeks = false;
     var waits = true;        // for the playlist
     watchSlow(function () { return waits && h === hls; }, function () { loseLoads(h, 'manifest'); });
     h.on(Hls.Events.MEDIA_ATTACHING, function () { offerTv(h); });
@@ -2522,6 +2525,8 @@
         holdFrame();
         heldForSeek = true;
       }
+      personSeeks = true;
+      nudged = false;
       video.currentTime = t;
     } else {
       /* Nothing loaded yet: move where the stream will start. */
@@ -2662,6 +2667,12 @@
     setLoading(false);
   });
   onVideo('seeking', function () {
+    /* The page's own step on a frozen start is no move: what it played still counts as played. */
+    if (nudged) {
+      nudged = false;
+      lastTime = null;
+      return;
+    }
     /* A jump from where it played; hls.js only nudges. */
     var jumped = lastTime !== null && Math.abs(video.currentTime - lastTime) > 2;
     if (jumped) noteActivity();
@@ -2685,6 +2696,7 @@
     watchWait();
   });
   onVideo('seeked', function () {
+    personSeeks = false;
     settleStart();
     if (heldForSeek && !swapping) releaseOnceSeen();
     saveAfterSeek();
@@ -2719,6 +2731,40 @@
     maybeStepUp();
     render();
   });
+
+  /* WebKit can freeze what hls.js plays after a seek made as it starts (hls.js makes one over a
+     gap at a film's start): it says it plays and waits for nothing, and the playhead stays still
+     with plenty loaded past it (video-dev/hls.js#8177). No `waiting` comes, so the page looks for
+     itself: a step on, as hls.js steps on a stall of its own, sets it going again. Twice a
+     stream at most, until a minute of it has played. */
+  var FROZEN_MS = 1500;
+  var nudges = 0;            // steps on given since the stream was attached
+  var nudgedAtPlayed = 0;    // playedS then, or at the last step forgiven
+  var nudged = false;        // the seek to come is that step
+  var personSeeks = false;   // a seek of the person's is on its way
+  var seenS = -1, movedAt = 0;
+  function frozen() {
+    if (!hls || video !== local || nudges >= 2 || !wantPlaying || local.paused || local.ended || swapping ||
+        airplayed() || isAway() || dragging || aimS !== null || pendingStart !== null || personSeeks) return false;
+    if (!local.seeking && local.readyState < 3) return false;
+    var b = local.buffered, at = local.currentTime;
+    for (var i = 0; i < b.length; i++) if (b.start(i) <= at + 1 && b.end(i) > at + 2) return true;
+    return false;
+  }
+  setInterval(function () {
+    var at = local.currentTime;
+    if (playedS - nudgedAtPlayed > 60) { nudges = 0; nudgedAtPlayed = playedS; }
+    if (at !== seenS || !frozen()) {
+      seenS = at;
+      movedAt = Date.now();
+      return;
+    }
+    if (Date.now() - movedAt < FROZEN_MS) return;
+    nudges += 1;
+    movedAt = Date.now();
+    nudged = true;
+    local.currentTime = at + hls.config.nudgeOffset;
+  }, 500);
 
   onVideo('ended', function () {
     /* Presses that led back from the end are to be followed; ones that led on have been. */

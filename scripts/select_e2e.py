@@ -195,6 +195,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         ),
         (f"{E2E}watch/test_top_bar_panels.py",),
     ),
+    ((f"{W}static/js/player.js",), (*WATCH_TESTS, f"{E2E}test_player.py")),
     # The rest of Watch, shared by its features.
     (
         (
@@ -205,7 +206,6 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/js/watch-rows.js",
             f"{W}static/js/watch/*",
             f"{W}static/js/ratings.js",
-            f"{W}static/js/player.js",
             f"{W}static/css/_watch*.css",
             f"{W}static/css/_ratings.css",
             # Every other route: Watch is the page that calls the rest of the JSON API.
