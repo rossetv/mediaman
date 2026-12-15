@@ -159,10 +159,14 @@ def test_rate_limited_service_is_not_counted_as_not_connected() -> None:
 
 
 def test_the_list_says_how_many_services_are_not_answering_or_how_many_are_connected() -> None:
-    # OMDb not set up counts against the total; Docker, which is optional, does not.
+    # Plex and Sonarr set up; Radarr, NZBGet and Email, which mediaman needs, are not; the rest,
+    # which it can do without, are only not set up.
     out = _run("listLine")
     assert out["down"] == {"text": "1 service is not answering", "bad": True}
-    assert out["up"] == {"text": "2 of 3 connected", "bad": False}
+    assert out["up"]["text"].replace("\u00a0", " ") == (
+        "3 services need attention · 2 connected · 4 not set up"
+    )
+    assert out["up"]["bad"] is True
 
 
 def test_a_refused_key_reads_as_refused_and_is_counted_apart_from_not_answering() -> None:

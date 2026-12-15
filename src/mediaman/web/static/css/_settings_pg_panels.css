@@ -242,6 +242,9 @@
   background-image: var(--g-chip-floor);
 }
 .setg-pg .intg-card-hd .conn.off .conn-dot { background: var(--warning); box-shadow: var(--glow-warning); }
+/* A service mediaman can do without, left unset, says so quietly. */
+.setg-pg .intg-card-hd .conn.is-spare { color: var(--t3); font-weight: 500; }
+.setg-pg .intg-card-hd .conn.is-spare .conn-dot { background: var(--t4); box-shadow: none; }
 /* Room round the lone dot for its tooltip, with nothing drawn behind it. */
 .setg-pg .intg-card-hd .conn.ok, .setg-pg .intg-card-hd .conn.untested {
   padding: 8px; background-color: transparent; background-image: none;

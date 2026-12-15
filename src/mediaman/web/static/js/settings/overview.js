@@ -13,12 +13,13 @@
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
+ *   MM.settings.integrations.summary (settings/integrations.js) — the line above the services
  *   MM.settings.savebar.isEdited, MM.settings.savebar.markDirty
  *
  * Exposes:
  *   MM.settings.overview.init({ boot })
  *   MM.settings.overview.refreshOverviewHero(sent) — `sent`: the values of the last save, by id
- *   MM.settings.overview.paintService(service, tone, word) — called by integrations.js
+ *   MM.settings.overview.paintService(service, tone, word, optional) — called by integrations.js
  */
 (function () {
   'use strict';
@@ -332,66 +333,49 @@
   }
 
   /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.
-     One mediaman can do without (data-optional), left unset, says so quietly beside a grey dot. */
+     An optional one left unset says so quietly beside a grey dot. */
   var DOT = { ok: 'ok', warn: 'warn', off: 'warn', err: 'err', refused: 'err' };
 
-  function paintService(service, tone, word) {
+  function paintService(service, tone, word, optional) {
     var tile = document.querySelector('[data-ov-service="' + service + '"]');
     if (!tile) return;
-    var spare = tone === 'off' && tile.hasAttribute('data-optional');
+    var spare = tone === 'off' && !!optional;
     var bad = tone !== 'ok' && tone !== 'untested' && !spare;
+    var says = bad || spare;
     tile.setAttribute('data-tone', tone);
     var link = tile.querySelector('.ov-svc');
     if (link) {
       link.classList.toggle('is-bad', bad);
       link.classList.toggle('is-spare', spare);
       // The word beside a tile already says it.
-      if (bad || spare) link.removeAttribute('title'); else link.setAttribute('title', word);
+      if (says) link.removeAttribute('title'); else link.setAttribute('title', word);
     }
     var said = tile.querySelector('[data-ov-word]');
     if (said) {
-      said.textContent = bad || spare ? word : '';
-      said.hidden = !(bad || spare);
+      said.textContent = says ? word : '';
+      said.hidden = !says;
     }
     var dot = tile.querySelector('.conn-dot');
     if (dot) {
       dot.classList.remove('ok', 'warn', 'err', 'off');
-      if (spare) dot.classList.add('off');
-      else if (DOT[tone]) dot.classList.add(DOT[tone]);
-      dot.setAttribute('role', 'img');
-      dot.setAttribute('aria-label', word);
-    }
-    paintSummary();
-  }
-
-  /* "All 9 services connected"; "7 connected · 2 not set up"; a problem first, by name when it is
-     the only one: "Radarr not answering · 8 of 9 connected". */
-  function paintSummary() {
-    var line = document.getElementById('ov-services-sum');
-    if (!line) return;
-    var tiles = Array.prototype.slice.call(document.querySelectorAll('[data-ov-service]'));
-    var tone = function (tile) { return tile.getAttribute('data-tone'); };
-    var ok = tiles.filter(function (t) { return tone(t) === 'ok'; }).length;
-    var unset = tiles.filter(function (t) { return tone(t) === 'off'; }).length;
-    var bad = tiles.filter(function (t) { return ['ok', 'off'].indexOf(tone(t)) === -1; });
-    var text;
-    if (tiles.some(function (t) { return !tone(t) || tone(t) === 'untested'; })) text = 'Checking services…';
-    else if (ok === tiles.length) text = 'All ' + ok + ' services connected';
-    else if (!ok && !bad.length) text = 'None set up yet';
-    else {
-      var counts = unset ? ok + ' connected · ' + unset + ' not set up' : ok + ' of ' + tiles.length + ' connected';
-      var problem = '';
-      if (bad.length === 1) {
-        var name = bad[0].querySelector('.nm');
-        var word = bad[0].querySelector('[data-ov-word]');
-        problem = (name ? name.textContent : '') + ' ' + (word ? word.textContent.toLowerCase() : 'has a problem');
-      } else if (bad.length) {
-        problem = bad.length + ' services need attention';
+      dot.classList.add(spare ? 'off' : DOT[tone] || 'off');
+      // Named only where no word beside it says the same.
+      if (says) {
+        dot.removeAttribute('role');
+        dot.removeAttribute('aria-label');
+        dot.setAttribute('aria-hidden', 'true');
+      } else {
+        dot.removeAttribute('aria-hidden');
+        dot.setAttribute('role', 'img');
+        dot.setAttribute('aria-label', word);
       }
-      text = problem ? problem + ' · ' + counts : counts;
     }
-    line.textContent = text;
-    line.classList.toggle('is-bad', bad.length > 0);
+    var line = document.getElementById('ov-services-sum');
+    if (line && MM.settings.integrations) {
+      var sum = MM.settings.integrations.summary();
+      line.textContent = sum.text;
+      line.classList.toggle('is-bad', sum.problems > 0);
+    }
   }
 
   MM.settings.overview = {

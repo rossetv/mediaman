@@ -213,8 +213,6 @@ def test_the_overview_shows_every_service_s_logo_and_links_to_its_row() -> None:
         assert f'href="#logo-{MARKS.get(service, service)}"' in tile, service
         # Each is listed once, on the services card and not again under Extras.
         assert html.count(f'href="#intg-{service}"') == 1, service
-    optional = re.findall(r'data-ov-service="(\w+)" data-optional', html)
-    assert sorted(optional) == ["ai", "docker", "omdb", "tmdb"]
     assert "OMDB" not in html
 
 
@@ -256,6 +254,7 @@ def test_a_connected_service_is_a_dot_named_connected_with_no_words() -> None:
         "name": "Connected",
         "tip": "Connected",
         "word": None,
+        "quiet": False,
     }
     # Still being checked, it says nothing beside its dot either.
     assert out["testing"]["word"] is None and out["testing"]["name"] == "Testing…"
@@ -273,14 +272,31 @@ def test_a_service_with_a_problem_says_it_in_words_beside_its_dot() -> None:
         assert out[tone]["shown"] and out[tone]["tip"] == word
 
 
-def test_an_optional_service_left_unset_shows_nothing() -> None:
+def test_an_optional_service_left_unset_says_so_quietly_on_its_card() -> None:
     out = _cards("dots")
-    assert out["optionalOff"]["shown"] is False
+    assert out["optionalOff"]["shown"] and out["optionalOff"]["word"] == "Not set up"
+    assert out["optionalOff"]["quiet"] is True
+    # A service mediaman needs, left unset, is not quiet about it.
+    assert out["off"]["quiet"] is False
     assert out["optionalOk"]["shown"] is True and out["optionalOk"]["name"] == "Connected"
 
 
+def _plain(out: dict) -> dict:
+    """The lines as read, with the spaces that keep each part of them together made plain."""
+    return {
+        **out,
+        "summary": out["summary"].replace("\u00a0", " "),
+        "list": out["list"].replace("\u00a0", " "),
+    }
+
+
 def _overview(tones: dict[str, str]):
-    return _cards("overview", json.dumps(tones))
+    return _plain(_cards("overview", json.dumps({"tones": tones})))
+
+
+def _overview_saved(settings: dict[str, str]):
+    """The overview once the page's own checks have answered for the saved settings."""
+    return _plain(_cards("overview", json.dumps({"settings": settings})))
 
 
 def test_the_overview_says_once_that_every_service_is_connected() -> None:
@@ -297,8 +313,9 @@ def test_an_unset_optional_service_is_shown_as_not_set_up_and_not_as_a_problem()
     assert out["tiles"]["ai"] == {
         "href": "#intg-ai",
         "word": "Not set up",
-        "name": "Not set up",
+        "name": None,
         "bad": False,
+        "tone": "off",
         "dot": "off",
     }
     assert out["summary"] == "7 connected · 2 not set up"
@@ -309,27 +326,64 @@ def test_one_service_down_is_named_in_the_line_above_the_tiles() -> None:
     assert out["tiles"]["radarr"] == {
         "href": "#intg-radarr",
         "word": "Not answering",
-        "name": "Not answering",
+        "name": None,
         "bad": True,
+        "tone": "err",
         "dot": "err",
     }
     assert out["summary"] == "Radarr not answering · 8 of 9 connected"
 
 
+def test_a_needed_service_left_unset_is_a_problem_and_named() -> None:
+    out = _overview({**dict.fromkeys(SERVICES, "ok"), "email": "off"})
+    assert out["tiles"]["email"]["word"] == "Not set up" and out["tiles"]["email"]["bad"]
+    assert out["summary"] == "Email not set up · 8 of 9 connected"
+
+
 def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     out = _overview(
-        {**dict.fromkeys(SERVICES, "ok"), "radarr": "err", "sonarr": "off", "ai": "refused"}
+        {
+            **dict.fromkeys(SERVICES, "ok"),
+            "radarr": "err",
+            "sonarr": "off",
+            "ai": "refused",
+            "tmdb": "off",
+        }
     )
-    # A service mediaman needs, left unset, still stands out on its tile.
-    assert out["tiles"]["sonarr"]["word"] == "Not set up" and out["tiles"]["sonarr"]["bad"]
     assert out["tiles"]["ai"]["word"] == "Key refused"
-    assert out["summary"] == "2 services need attention · 6 connected · 1 not set up"
+    # Radarr down, Sonarr needed and unset, AI's key refused; TMDB can be done without.
+    assert out["summary"] == "3 services need attention · 5 connected · 1 not set up"
+    # A narrow line breaks between its parts and never inside one.
+    raw = _cards(
+        "overview", json.dumps({"tones": {**dict.fromkeys(SERVICES, "ok"), "tmdb": "off"}})
+    )
+    assert raw["summary"] == "8\u00a0connected · 1\u00a0not\u00a0set\u00a0up"
 
 
 def test_the_overview_says_so_when_nothing_is_set_up() -> None:
     out = _overview(dict.fromkeys(SERVICES, "off"))
     assert len(out["tiles"]) == 9
     assert out["summary"] == "None set up yet"
+
+
+def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
+    other = _overview_saved({"ai_provider": "anthropic", "openai_api_key": "****"})
+    assert other["tiles"]["ai"]["tone"] == "off" and other["tiles"]["ai"]["word"] == "Not set up"
+    own = _overview_saved({"ai_provider": "anthropic", "anthropic_api_key": "****"})
+    assert own["tiles"]["ai"]["tone"] == "ok"
+
+
+@pytest.mark.parametrize(
+    "tones",
+    [
+        dict.fromkeys(SERVICES, "ok"),
+        {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
+        {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
+    ],
+)
+def test_the_section_list_counts_the_services_as_the_overview_does(tones) -> None:
+    out = _overview(tones)
+    assert out["list"] == out["summary"]
 
 
 def test_the_overview_says_it_is_checking_until_every_service_has_answered() -> None:

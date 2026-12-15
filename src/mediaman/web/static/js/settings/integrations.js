@@ -25,6 +25,7 @@
  * Exposes:
  *   MM.settings.integrations.init()
  *   MM.settings.integrations.setConnStatus(service, tone, label, typed)
+ *   MM.settings.integrations.summary() — how the services stand, as { text, checking, problems }
  *   MM.settings.integrations.paintListCount()
  *   MM.settings.integrations.paintTests()   — called by savebar.js
  *   MM.settings.integrations.recheck(keys, values) — called by savebar.js: the settings just stored
@@ -176,18 +177,55 @@
 
   /* `fields` are what a service must have to be checked (or a function of the settings that
      returns them), `also` what else its check reads, and `test` the check to ask for, where it is
-     not the service's own. An `optional` one left unset is out of the list's count. */
+     not the service's own. One mediaman can do without is `optional`: left unset it reads as not
+     set up, quietly, and is never counted as a problem. */
   var AUTO_CHECKS = [
-    { service: 'plex',    fields: ['plex_url', 'plex_token'] },
-    { service: 'sonarr',  fields: ['sonarr_url', 'sonarr_api_key'] },
-    { service: 'radarr',  fields: ['radarr_url', 'radarr_api_key'] },
-    { service: 'nzbget',  fields: ['nzbget_url'], also: ['nzbget_username', 'nzbget_password'] },
-    { service: 'docker',  fields: ['docker_proxy_url'], optional: true },
-    { service: 'email',   fields: mailCheckFields, also: MAIL_KEYS },
-    { service: 'ai',      fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider },
-    { service: 'tmdb',    fields: ['tmdb_read_token'] },
-    { service: 'omdb',    fields: ['omdb_api_key'] },
+    { service: 'plex',    name: 'Plex',   fields: ['plex_url', 'plex_token'] },
+    { service: 'sonarr',  name: 'Sonarr', fields: ['sonarr_url', 'sonarr_api_key'] },
+    { service: 'radarr',  name: 'Radarr', fields: ['radarr_url', 'radarr_api_key'] },
+    { service: 'nzbget',  name: 'NZBGet', fields: ['nzbget_url'], also: ['nzbget_username', 'nzbget_password'] },
+    { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
+    { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
+    { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
+    { service: 'tmdb',    name: 'TMDB',   fields: ['tmdb_read_token'], optional: true },
+    { service: 'omdb',    name: 'OMDb',   fields: ['omdb_api_key'], optional: true },
   ];
+
+  function isOptional(service) {
+    return AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
+  }
+
+  /* How each service last answered, by service: its tone and its word. */
+  var standing = {};
+
+  /* How the services stand, in one line, for the overview and the section list alike:
+     "All 9 services connected", "7 connected · 2 not set up", or a problem first, by name when it is
+     the only one: "Radarr not answering · 8 of 9 connected". A needed service left unset is a
+     problem; an optional one is only not set up. */
+  function summary() {
+    var total = AUTO_CHECKS.length;
+    var ok = 0, spare = 0, unset = 0, problems = [];
+    var checking = AUTO_CHECKS.some(function (c) {
+      var s = standing[c.service];
+      if (!s || s.tone === 'untested') return true;
+      if (s.tone === 'ok') ok += 1;
+      else if (s.tone === 'off') unset += 1;
+      if (s.tone === 'off' && c.optional) spare += 1;
+      else if (s.tone !== 'ok') problems.push({ name: c.name, word: s.word });
+      return false;
+    });
+    if (checking) return { text: 'Checking services…', checking: true, problems: 0 };
+    if (ok === total) return { text: 'All ' + total + ' services connected', problems: 0 };
+    if (unset === total) return { text: 'None set up yet', problems: 0 };
+    var counts = spare ? ok + ' connected · ' + spare + ' not set up' : ok + ' of ' + total + ' connected';
+    var problem = problems.length === 1 ? problems[0].name + ' ' + problems[0].word.toLowerCase()
+      : problems.length ? problems.length + ' services need attention' : '';
+    // A narrow line breaks only between its parts, never inside "3 not set up".
+    var text = (problem ? [problem, counts].join(' · ') : counts).split(' · ').map(function (part) {
+      return part.replace(/ /g, '\u00a0');
+    }).join(' · ');
+    return { text: text, problems: problems.length };
+  }
 
   /* How a service stands, in a word, on its pill; an open card says a longer answer above its fields.
      `refused` is a service that answered but turned the key, token or login away: drawn as `err`, marked apart. */
@@ -534,25 +572,17 @@
     if (!line) return;
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
     var failed = f.down + f.refused;
-    var all = Array.prototype.filter.call(document.querySelectorAll('[data-conn]'), function (el) {
-      if (!el.classList.contains('off')) return true;
-      var service = el.getAttribute('data-conn');
-      return !AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
-    }).length;
-    var ok = document.querySelectorAll('[data-conn].ok').length;
-    var waiting = document.querySelectorAll('[data-conn].untested').length;
-    var text = failed ? failureWords(f)
-      : waiting ? line.getAttribute('data-idle')
-      : ok ? ok + ' of ' + all + ' connected'
-      : 'None set up yet';
-    line.textContent = text;
-    line.classList.toggle('is-bad', !!failed);
+    var said = summary();
+    line.textContent = failed ? failureWords(f) : said.checking ? line.getAttribute('data-idle') : said.text;
+    line.classList.toggle('is-bad', !!(failed || said.problems));
   }
 
   MM.settings.integrations = {
 
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
-       and an optional service left unset shows nothing. */
+       or quietly for an optional service left unset. */
+    summary: summary,
+
     setConnStatus: function (service, tone, label, typed) {
       // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.
       var mailOf = null;
@@ -563,12 +593,13 @@
         mailPillTyped = typed ? mailOf : null;
       }
       var word = (mailOf && refusedWord(tone, mailOf)) || SHORT[tone] || label;
-      var optional = AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
+      var optional = isOptional(service);
+      standing[service] = { tone: tone, word: word };
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
         if (tone === 'refused') el.classList.add('err', 'is-refused');
         else el.classList.add(tone);
-        el.hidden = tone === 'off' && optional;
+        el.classList.toggle('is-spare', tone === 'off' && optional);
         el.setAttribute('title', word);
         var dot = el.querySelector('.conn-dot');
         if (dot) {
