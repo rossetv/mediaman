@@ -518,8 +518,9 @@ def _serve(data_dir: Path, port: int) -> None:
 class _Mediaman:
     """The stand-in server in its own process, which a test may kill outright and start again."""
 
-    def __init__(self, data: Path) -> None:
+    def __init__(self, data: Path, env: dict[str, str] | None = None) -> None:
         self.data = data
+        self.env = env or {}
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -533,7 +534,7 @@ class _Mediaman:
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "tests.e2e.test_tv", str(self.data), str(self.port)],
             cwd=root,
-            env={**env, "PYTHONPATH": str(root / "src")},
+            env={**env, **self.env, "PYTHONPATH": str(root / "src")},
             stdout=self.log,
             stderr=subprocess.STDOUT,
         )
