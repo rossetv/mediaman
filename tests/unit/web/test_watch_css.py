@@ -203,10 +203,11 @@ def test_no_rule_asks_by_has_what_a_card_holds() -> None:
     # A browser asks it of every card of the page for each one added, marked or pointed at.
     css = "".join(sheet.read_text(encoding="utf-8") for sheet in SHEET.parent.glob("*.css"))
     found = {one.removesuffix("::after") for one in _compounds(css) if _asks_a_card(one)}
-    # These two cost next to nothing: a poster's own child, of which there is one at most.
+    # These cost next to nothing: a poster's own child, of which there is one at most.
     assert found <= {
         ".watch-card__poster:has(> .watch-bar)",
         ".watch-card__poster:has(> .card-barend)",
+        ".watch-card__poster:has(> .watch-badge--state)",
     }
 
 
