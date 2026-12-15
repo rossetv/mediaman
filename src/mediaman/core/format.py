@@ -225,7 +225,7 @@ def format_day_month(dt: datetime, *, long_month: bool = False) -> str:
     The internal month table sidesteps ``strftime``'s locale awareness:
     on a host with a non-English ``LC_TIME``, ``%b`` / ``%B`` would
     render the month in the host's language and break newsletters
-    rendered for English-speaking subscribers.
+    rendered for English-speaking readers.
 
     Args:
         dt: A datetime instance (aware or naive).

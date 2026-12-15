@@ -163,7 +163,7 @@ def load_evicted_items(
 
     An admin's deletion is not an eviction and is not listed, nor is a disk-level row, which
     names a disk and no title. The type and ids are the ones recorded with the eviction. The
-    subscriber loop mints a download link only when there is a tmdb_id: a title alone could
+    recipient loop mints a download link only when there is a tmdb_id: a title alone could
     fetch another title of the same name.
     """
     week_ago = (since or now - WEEK).isoformat()

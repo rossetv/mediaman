@@ -126,10 +126,6 @@
 {%- if dashboard_url %}
 <tr><td align="center" style="padding:32px 24px 4px"><table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr><td>{{ m.btn(dashboard_url,"Open mediaman") }}</td></tr></table></td></tr>
 {%- endif %}
-{%- if member %}
 {{ m.foot("You get this because you get the weekly email on mediaman.",base_url,unsubscribe_url) }}
-{%- else %}
-{{ m.foot("You get this because you are subscribed to mediaman.","",unsubscribe_url) }}
-{%- endif %}
 </table></td></tr></table>
 </body></html>

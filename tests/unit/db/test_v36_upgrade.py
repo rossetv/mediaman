@@ -110,7 +110,6 @@ _ROWS = {
             "actor": "owner",
         },
     ],
-    "subscribers": [{"email": "s@x.org", "active": 1, "created_at": _T}],
     "suggestions": [
         {
             "title": "Pick",

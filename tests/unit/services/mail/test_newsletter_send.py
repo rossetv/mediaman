@@ -12,7 +12,6 @@ from mediaman.db import init_db
 from mediaman.services.mail.newsletter import NewsletterConfigError, send_newsletter
 from tests.helpers.factories import (
     insert_media_item,
-    insert_subscriber,
     insert_suggestion,
 )
 
@@ -37,8 +36,13 @@ def _configure_mailgun(conn) -> None:
     _insert_setting(conn, "base_url", "http://mediaman.local")
 
 
-def _add_subscriber(conn, email: str) -> None:
-    insert_subscriber(conn, email=email)
+def _add_reader(conn, email: str) -> None:
+    """A user named after *email*, who gets the weekly email."""
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at, email) VALUES (?, 'h', ?, ?)",
+        (email.split("@")[0], datetime.now(UTC).isoformat(), email),
+    )
+    conn.commit()
 
 
 def _add_new_title(conn) -> None:
@@ -73,7 +77,7 @@ class TestSendNewsletterNoMailgunConfig:
     def test_no_mailgun_config_sends_nothing(self, db_path):
         """When Mailgun is not configured at all, send_newsletter exits early without sending."""
         conn = init_db(str(db_path))
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
 
         mock_mailgun_cls = MagicMock()
         with patch(_PATCH_MAILGUN, mock_mailgun_cls):
@@ -88,7 +92,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "mailgun_api_key", "key-testvalue")
         # from_address deliberately omitted
         _insert_setting(conn, "base_url", "http://mediaman.local")
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
@@ -109,7 +113,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "mailgun_api_key", "key-testvalue")
         _insert_setting(conn, "mailgun_from_address", "media@example.com")
         # base_url deliberately omitted
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
@@ -145,7 +149,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "mailgun_api_key", "key-testvalue")
         _insert_setting(conn, "mailgun_from_address", "media@example.com")
         _insert_setting(conn, "base_url", bad_url)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
@@ -166,7 +170,7 @@ class TestSendNewsletterNoMailgunConfig:
         _insert_setting(conn, "mailgun_from_address", "media@example.com")
         _insert_setting(conn, "base_url", "http://mediaman.local")
         # mailgun_domain deliberately omitted
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         mock_mailgun_cls = MagicMock()
@@ -180,7 +184,7 @@ class TestSendNewsletterNoMailgunConfig:
             send_newsletter(conn, _SECRET_KEY)
 
 
-class TestSendNewsletterNoSubscribers:
+class TestSendNewsletterNoRecipients:
     @pytest.fixture(autouse=True)
     def _patch_boundaries(self):
         with (
@@ -190,8 +194,8 @@ class TestSendNewsletterNoSubscribers:
         ):
             yield
 
-    def test_no_subscribers_sends_nothing(self, db_path):
-        """When there are no active subscribers, no email is sent even if Mailgun is configured."""
+    def test_no_recipients_sends_nothing(self, db_path):
+        """When nobody gets the weekly email, no email is sent even if Mailgun is configured."""
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         _add_new_title(conn)
@@ -216,7 +220,7 @@ class TestSendNewsletterWithNewTitles:
     def test_a_new_title_triggers_the_email(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
@@ -233,7 +237,7 @@ class TestSendNewsletterWithNewTitles:
         """When Mailgun raises, send_newsletter logs and goes on without propagating."""
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
@@ -247,8 +251,8 @@ class TestSendNewsletterWithNewTitles:
     def test_a_refused_address_is_logged_masked_and_the_rest_still_go(self, db_path, caplog):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
+        _add_reader(conn, "alice@example.com")
+        _add_reader(conn, "bob@example.com")
         _add_new_title(conn)
 
         def send(*, to, **_kwargs):
@@ -269,11 +273,11 @@ class TestSendNewsletterWithNewTitles:
         assert "bob@example.com" not in logged
         assert "a***@example.com" in logged
 
-    def test_multiple_subscribers_each_get_an_email(self, db_path):
+    def test_multiple_recipients_each_get_an_email(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
+        _add_reader(conn, "alice@example.com")
+        _add_reader(conn, "bob@example.com")
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
@@ -291,8 +295,8 @@ class TestSendNewsletterWithNewTitles:
     def test_the_weekly_send_leaves_a_history_row_with_how_many_got_it(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
+        _add_reader(conn, "alice@example.com")
+        _add_reader(conn, "bob@example.com")
         _add_new_title(conn)
 
         with patch(_PATCH_MAILGUN, return_value=MagicMock()):
@@ -305,7 +309,7 @@ class TestSendNewsletterWithNewTitles:
     def test_a_weekly_send_that_reaches_nobody_leaves_no_row(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         down = MagicMock()
@@ -318,7 +322,7 @@ class TestSendNewsletterWithNewTitles:
     def test_an_admin_s_send_leaves_its_row_to_the_caller(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         with patch(_PATCH_MAILGUN, return_value=MagicMock()):
@@ -337,10 +341,10 @@ class TestSendNewsletterRecipientOverride:
         ):
             yield
 
-    def test_recipients_override_bypasses_subscriber_table(self, db_path):
+    def test_recipients_override_bypasses_who_gets_it(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        # No subscribers in the DB
+        # Nobody gets it in the DB
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
@@ -373,7 +377,7 @@ class TestNewsletterSuggestionContext:
 
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
 
         now = datetime.now(UTC).isoformat()
         # Insert a suggestion row with extra DB columns that must NOT leak into the template.
@@ -442,7 +446,7 @@ class TestNewsletterSuggestionContext:
 
 
 class TestEmptyRecipientsNotFallthrough:
-    """Passing recipients=[] must send to nobody, not to all subscribers."""
+    """Passing recipients=[] must send to nobody, not to everyone who gets it."""
 
     @pytest.fixture(autouse=True)
     def _patch_boundaries(self):
@@ -452,7 +456,7 @@ class TestEmptyRecipientsNotFallthrough:
     def test_empty_recipients_list_sends_to_nobody(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "should-not-receive@example.com")
+        _add_reader(conn, "should-not-receive@example.com")
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
@@ -500,11 +504,11 @@ class TestTheWeeklyMailGoesOncePerWeek:
     def test_a_scan_later_in_the_week_mails_only_who_had_none(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         self._arrived(conn, "Heat", self._MONDAY - timedelta(days=1))
 
         monday = self._send(conn, self._MONDAY + timedelta(minutes=30))
-        _add_subscriber(conn, "bob@example.com")
+        _add_reader(conn, "bob@example.com")
         wednesday = self._send(conn, self._MONDAY + timedelta(days=2))
         self._arrived(conn, "Ronin", self._MONDAY + timedelta(days=3))
         next_week = self._send(conn, self._MONDAY + timedelta(days=7, minutes=30))
@@ -516,7 +520,7 @@ class TestTheWeeklyMailGoesOncePerWeek:
     def test_each_title_is_in_one_mail_however_long_the_scan_took(self, db_path):
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         self._arrived(conn, "Heat", self._MONDAY + timedelta(minutes=20))
 
         first = self._send(conn, self._MONDAY + timedelta(minutes=30))
@@ -535,7 +539,7 @@ def test_last_week_s_evictions_are_mailed_whatever_the_mode_is_now(db_path, mode
 
     conn = init_db(str(db_path))
     _configure_mailgun(conn)
-    _add_subscriber(conn, "alice@example.com")
+    _add_reader(conn, "alice@example.com")
     _insert_setting(conn, "eviction_mode", mode)
     insert_media_item(
         conn,
@@ -592,7 +596,7 @@ class TestSendNewsletterThroughTheChosenProvider:
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         _configure_ses(conn)
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         ses = MagicMock()
@@ -614,7 +618,7 @@ class TestSendNewsletterThroughTheChosenProvider:
         _configure_ses(conn)
         conn.execute("DELETE FROM settings WHERE key = 'ses_secret_access_key'")
         conn.commit()
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         with (
@@ -627,7 +631,7 @@ class TestSendNewsletterThroughTheChosenProvider:
     def test_a_chosen_provider_with_nothing_set_up_is_not_configured(self, db_path):
         conn = init_db(str(db_path))
         _insert_setting(conn, "mail_provider", "smtp")
-        _add_subscriber(conn, "alice@example.com")
+        _add_reader(conn, "alice@example.com")
         _add_new_title(conn)
 
         with patch(_PATCH_SMTP) as smtp_cls:
@@ -635,7 +639,7 @@ class TestSendNewsletterThroughTheChosenProvider:
         assert result.configured is False
         smtp_cls.assert_not_called()
 
-    def test_a_mail_server_failing_for_one_subscriber_does_not_stop_the_rest(self, db_path, caplog):
+    def test_a_mail_server_failing_for_one_recipient_does_not_stop_the_rest(self, db_path, caplog):
         import smtplib
 
         from mediaman.services.mail.sending import MailTransportError
@@ -645,8 +649,8 @@ class TestSendNewsletterThroughTheChosenProvider:
         _insert_setting(conn, "smtp_host", "smtp.example.com")
         _insert_setting(conn, "smtp_from_address", "media@example.com")
         _insert_setting(conn, "base_url", "http://mediaman.local")
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
+        _add_reader(conn, "alice@example.com")
+        _add_reader(conn, "bob@example.com")
         _add_new_title(conn)
 
         def send(*, to, **_kwargs):
@@ -663,7 +667,7 @@ class TestSendNewsletterThroughTheChosenProvider:
         assert (result.sent, result.attempted) == (1, 2)
         [record] = [r for r in caplog.records if "newsletter.send_failed" in r.getMessage()]
         assert record.getMessage() == (
-            "newsletter.send_failed subscriber=a***@example.com reply=550 <a***@example.com> no"
+            "newsletter.send_failed recipient=a***@example.com reply=550 <a***@example.com> no"
         )
         assert record.exc_info is None
         assert "alice@example.com" not in caplog.text
@@ -675,8 +679,8 @@ class TestSendNewsletterThroughTheChosenProvider:
 
         conn = init_db(str(db_path))
         _configure_ses(conn)
-        _add_subscriber(conn, "alice@example.com")
-        _add_subscriber(conn, "bob@example.com")
+        _add_reader(conn, "alice@example.com")
+        _add_reader(conn, "bob@example.com")
         _add_new_title(conn)
 
         def send(*, to, **_kwargs):

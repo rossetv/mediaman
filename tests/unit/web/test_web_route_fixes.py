@@ -31,12 +31,11 @@ from mediaman.web.routes.keep import _KEEP_POST_LIMITER
 from mediaman.web.routes.keep import router as keep_router
 from mediaman.web.routes.kept_show import _KEEP_SHOW_LIMITER
 from mediaman.web.routes.kept_show import router as kept_show_router
-from mediaman.web.routes.subscribers import _UNSUB_LIMITER
+from mediaman.web.routes.newsletter import _UNSUB_LIMITER
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
     insert_scheduled_action,
-    insert_subscriber,
     insert_suggestion,
 )
 
@@ -520,7 +519,9 @@ class TestUnsubscribeWritesSecurityEvent:
         """After a valid unsubscribe POST, an audit_log row with
         action='sec:subscriber.opted_out' must be present in the DB."""
         app, conn = full_app
-        insert_subscriber(conn, email="unsub@example.com", active=1)
+        insert_admin_user(conn, username="reader", role="viewer")
+        conn.execute("UPDATE admin_users SET email = 'unsub@example.com' WHERE username = 'reader'")
+        conn.commit()
         token = generate_unsubscribe_token(email="unsub@example.com", secret_key=secret_key)
         _UNSUB_LIMITER.reset()
 
@@ -537,9 +538,8 @@ class TestUnsubscribeWritesSecurityEvent:
         )
         assert row["actor"] == "unsub@example.com"
 
-    def test_inactive_subscriber_does_not_write_security_event(self, full_app, secret_key):
+    def test_an_address_nobody_holds_does_not_write_security_event(self, full_app, secret_key):
         app, conn = full_app
-        insert_subscriber(conn, email="already@example.com", active=0)
         token = generate_unsubscribe_token(email="already@example.com", secret_key=secret_key)
         _UNSUB_LIMITER.reset()
 
@@ -550,23 +550,7 @@ class TestUnsubscribeWritesSecurityEvent:
             "SELECT action FROM audit_log WHERE action = ? AND media_item_id = '_security'",
             (self._OPTED_OUT_ACTION,),
         ).fetchone()
-        assert row is None, "Inactive subscriber must not produce a security event in audit_log"
-
-    def test_subscriber_deactivated_on_unsubscribe(self, full_app, secret_key):
-        """The subscriber's active flag must be 0 after successful unsubscribe."""
-        app, conn = full_app
-        insert_subscriber(conn, email="deactivate@example.com", active=1)
-        token = generate_unsubscribe_token(email="deactivate@example.com", secret_key=secret_key)
-        _UNSUB_LIMITER.reset()
-
-        client = TestClient(app)
-        client.post("/unsubscribe", data={"token": token})
-
-        row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'deactivate@example.com'"
-        ).fetchone()
-        assert row is not None
-        assert row["active"] == 0
+        assert row is None, "An address nobody holds must not produce a security event"
 
     def test_an_account_holder_keeps_the_weekly_email_when_the_audit_write_fails(
         self, full_app, secret_key
@@ -578,11 +562,10 @@ class TestUnsubscribeWritesSecurityEvent:
             " WHERE username = 'viewer'"
         )
         conn.commit()
-        insert_subscriber(conn, email="v@example.com", active=1)
         token = generate_unsubscribe_token(email="v@example.com", secret_key=secret_key)
 
         with patch(
-            "mediaman.web.routes.subscribers.security_event_or_raise",
+            "mediaman.web.routes.newsletter.security_event_or_raise",
             side_effect=sqlite3.OperationalError("audit write failed"),
         ):
             TestClient(app, raise_server_exceptions=False).post(
@@ -591,5 +574,3 @@ class TestUnsubscribeWritesSecurityEvent:
 
         weekly = conn.execute("SELECT notify_weekly FROM admin_users WHERE username='viewer'")
         assert weekly.fetchone()[0] == 1
-        active = conn.execute("SELECT active FROM subscribers WHERE email='v@example.com'")
-        assert active.fetchone()[0] == 1

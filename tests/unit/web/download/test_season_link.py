@@ -23,7 +23,7 @@ from mediaman.services.arr.spec import SONARR_SPEC
 from mediaman.services.downloads.notifications import record_download_notification
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.mail.newsletter.subscribers import _mint_evicted_tokens
+from mediaman.services.mail.newsletter.recipients import _mint_evicted_tokens
 from mediaman.services.mail.newsletter.weekly import load_evicted_items
 from mediaman.services.media_meta._plex_types import _season_to_item
 from mediaman.web.repository.library_api import snapshot_media_for_delete

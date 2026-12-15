@@ -1,7 +1,7 @@
 """Hardening tests for ``mediaman.web.models``.
 
 These tests cover ``extra="forbid"`` on the legacy ``LoginRequest`` /
-``KeepRequest`` / ``SubscriberCreate`` models, NUL rejection in the CRLF
+``KeepRequest`` models, NUL rejection in the CRLF
 guard, the ``DiskThresholds.thresholds`` size cap, and the per-field
 ``max_length`` caps on ``SettingsUpdate``.
 """
@@ -19,7 +19,6 @@ from mediaman.web.models import (
     LoginRequest,
     ReauthBody,
     SettingsUpdate,
-    SubscriberCreate,
     _reject_crlf,
 )
 
@@ -167,43 +166,6 @@ class TestSettingsUpdateMaxLengthCaps:
         """Each entry in ``plex_libraries`` is capped at 256 chars."""
         with pytest.raises(ValidationError):
             SettingsUpdate(plex_libraries=["a" * 257])
-
-
-class TestSubscriberCreateHardened:
-    """``SubscriberCreate`` rejects too-long emails, invalid emails, and
-    extra keys."""
-
-    def test_valid_email_passes(self):
-        req = SubscriberCreate(email="alice@example.com")
-        assert req.email == "alice@example.com"
-
-    def test_email_lowercased(self):
-        req = SubscriberCreate(email="Alice@Example.COM")
-        assert req.email == "alice@example.com"
-
-    def test_invalid_email_rejected(self):
-        with pytest.raises(ValidationError):
-            SubscriberCreate(email="not-an-email")
-
-    def test_email_with_crlf_rejected(self):
-        with pytest.raises(ValidationError):
-            SubscriberCreate(email="ok@example.com\r\nBcc: evil@evil")
-
-    def test_email_with_nul_rejected(self):
-        with pytest.raises(ValidationError):
-            SubscriberCreate(email="ok\x00@example.com")
-
-    def test_too_long_email_rejected(self):
-        # 320 is the RFC 5321 max; build something larger.
-        too_long = "a" * 310 + "@example.com"
-        assert len(too_long) > 320
-        with pytest.raises(ValidationError):
-            SubscriberCreate(email=too_long)
-
-    def test_unknown_key_rejected(self):
-        with pytest.raises(ValidationError, match="active") as exc:
-            SubscriberCreate(email="a@b.com", active=False)
-        assert "active" in str(exc.value)
 
 
 class TestUserBodyLengthCaps:
