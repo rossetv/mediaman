@@ -96,6 +96,7 @@ def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_
     out = _run("oldPagesLoadedDirectly")
     assert out == {
         "card": ["/settings/integrations/ai", "/settings/integrations/ai"],
+        "docker": ["/settings/integrations/docker", "/settings/integrations/docker"],
         "account": ["/profile", "/profile"],
         "history": ["/history?action=plays", "/history?action=plays"],
         "viewer": ["/", "/"],

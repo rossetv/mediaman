@@ -31,7 +31,7 @@
     'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
     'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/ai',
-    'settings/integrations/tmdb', 'settings/integrations/omdb'];
+    'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
   var TITLES = { profile: 'Profile', history: 'History', settings: 'Settings' };

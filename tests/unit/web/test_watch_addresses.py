@@ -114,6 +114,7 @@ def test_a_path_with_no_screen_is_not_found(signed_in, path):
         "/settings/users",
         "/settings/integrations/plex",
         "/settings/newsletter",
+        "/settings/integrations/docker",
         "/settings/integrations/openai",
         "/library",
         "/settings",
