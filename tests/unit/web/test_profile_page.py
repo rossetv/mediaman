@@ -16,6 +16,8 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
+from mediaman.web.routes.users import email_change as email_change_route
+from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
@@ -546,8 +548,10 @@ def test_the_notification_switches_are_off_and_unavailable_until_there_is_an_ema
 
 
 def test_an_address_waiting_for_its_link_is_shown_beside_the_one_in_use(
-    app_factory, authed_client, conn
+    app_factory, authed_client, conn, monkeypatch
 ):
+    monkeypatch.setattr(email_change_route, "load_mailer", lambda conn, key: object())
+    insert_settings(conn, base_url="https://media.example.com")
     app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
     client = authed_client(app, conn)
     conn.execute("UPDATE admin_users SET email = 'was@example.com'")

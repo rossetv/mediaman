@@ -30,6 +30,7 @@ from mediaman.web.auth.password_hash import (
     delete_user,
     existing_username,
     get_user_email,
+    get_user_role,
     is_last_admin,
     list_users,
     reset_password,
@@ -378,6 +379,9 @@ def api_set_my_email(
     current = get_user_email(conn, username)
     sender = link_sender(conn, secret_key)
     if sender is not None and typed and typed.lower() != (current or "").lower():
+        if not sender[1]:
+            _USER_MGMT_LIMITER.release(username, reserved)
+            return _no_site_address(conn, username)
         return _ask_by_link(request, background, username, typed, reserved, sender)
 
     try:
@@ -404,6 +408,19 @@ def api_set_my_email(
         _USER_MGMT_LIMITER.release(username, reserved)
     logger.info("user.email_updated actor=%s", _sanitise_log_field(username))
     return respond_ok()
+
+
+def _no_site_address(conn: sqlite3.Connection, username: str) -> Response:
+    """The answer to any change of one's own address while mail is set up but no link could be
+    opened: the same whatever the address, so it tells nothing of other accounts."""
+    if get_user_role(conn, username) == "admin":
+        message = (
+            "Changing your email needs the site address: set the Base URL in Settings, "
+            "under General & Schedule, then try again."
+        )
+    else:
+        message = "Changing your email needs the site address set in Settings. Ask an admin."
+    return respond_err("site_address_missing", status=409, message=message)
 
 
 def _ask_by_link(
@@ -450,6 +467,10 @@ def api_resend_my_email_link(
     conn = get_db()
     pending = pending_email_of(conn, username)
     sender = link_sender(conn, request.app.state.config.secret_key)
+    if pending is not None and (sender is None or not sender[1]):
+        # No link could be sent or opened, so the change can never be confirmed.
+        cancel_email_change(conn, username)
+        pending = None
     if pending is None or sender is None:
         _USER_MGMT_LIMITER.release(username, reserved)
         return respond_err(
@@ -461,9 +482,16 @@ def api_resend_my_email_link(
 
 
 @router.delete("/api/users/me/email/pending")
-def api_cancel_my_email_change(username: str = Depends(get_current_user)) -> Response:
-    """Drop the address the signed-in user is waiting to confirm; its link stops working."""
-    cancel_email_change(get_db(), username)
+def api_cancel_my_email_change(
+    request: Request, username: str = Depends(get_current_user)
+) -> Response:
+    """Drop the address the signed-in user is waiting to confirm; its link stops working.
+    Counted against the same limit as asking, with no reauth: it only takes a change back."""
+    reserved = _USER_MGMT_LIMITER.reserve(username)
+    if reserved is None:
+        logger.warning("user.email_change_cancel_throttled actor=%s", _sanitise_log_field(username))
+        return too_many(_USER_MGMT_LIMITER, username, "Too many changes.")
+    cancel_email_change(get_db(), username, audit_ip=get_client_ip(request))
     logger.info("user.email_change_cancelled actor=%s", _sanitise_log_field(username))
     return respond_ok()
 

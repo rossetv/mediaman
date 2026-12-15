@@ -92,20 +92,31 @@ def _waiting(asked_at: str | None) -> bool:
 
 
 def pending_email_of(conn: sqlite3.Connection, username: str) -> str | None:
-    """The address *username* is waiting to confirm, or ``None``, also once its day is over."""
+    """The address *username* is waiting to confirm, or ``None``; a change over a day old is
+    dropped here, so an address it named does not stay on the account."""
     row = conn.execute(
         "SELECT pending_email, pending_email_at FROM admin_users WHERE username = ?",
         (username,),
     ).fetchone()
-    if row is None or not row["pending_email"] or not _waiting(row["pending_email_at"]):
+    if row is None or not row["pending_email"]:
+        return None
+    if not _waiting(row["pending_email_at"]):
+        cancel_email_change(conn, username)
         return None
     pending: str = row["pending_email"]
     return pending
 
 
-def cancel_email_change(conn: sqlite3.Connection, username: str) -> None:
+def cancel_email_change(
+    conn: sqlite3.Connection, username: str, *, audit_ip: str | None = None
+) -> None:
+    """Drop the change *username* is waiting on; with *audit_ip*, as the person's own act."""
     with conn:
         conn.execute(f"UPDATE admin_users SET {_CLEAR} WHERE username = ?", (username,))
+        if audit_ip is not None:
+            security_event_or_raise(
+                conn, event="user.email_change_cancelled", actor=username, ip=audit_ip
+            )
 
 
 _ROW = (

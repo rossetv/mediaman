@@ -32,18 +32,18 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-#: Per address: how often the link's page may be opened or sent.
+#: Per IP address: how often the link's page may be opened or its form sent.
 _CONFIRM_LIMITER = RateLimiter(max_attempts=20, window_seconds=60)
 
 
 def link_sender(conn: sqlite3.Connection, secret_key: str) -> tuple[MailSender, str] | None:
-    """The mailer and the site's address a link can be sent with; ``None`` when either is
-    missing, as then no link could be sent or opened."""
+    """The mailer, and the site's address a link is made with: "" when that is not set, so no
+    link could be opened. ``None`` when no mail is set up."""
     mailer = load_mailer(conn, secret_key)
-    site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
-    if mailer is None or not site.lower().startswith(("http://", "https://")):
+    if mailer is None:
         return None
-    return mailer, site
+    site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
+    return mailer, site if site.lower().startswith(("http://", "https://")) else ""
 
 
 def mail_link(

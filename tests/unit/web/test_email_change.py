@@ -262,3 +262,102 @@ class TestTheNotice:
         _ask(_signed_in(app, conn, email=None), "first@example.com")
         _confirm(app, _link(mailer.sent[0]))
         assert [m["to"] for m in mailer.sent] == ["first@example.com"]
+
+
+def _pending(conn, username="amy"):
+    return conn.execute(
+        "SELECT pending_email, pending_email_at, pending_email_nonce FROM admin_users"
+        " WHERE username = ?",
+        (username,),
+    ).fetchone()
+
+
+class TestWithoutTheSiteAddress:
+    def test_a_taken_and_a_free_address_are_refused_alike_and_nothing_changes(
+        self, app, conn, mailer
+    ):
+        conn.execute("DELETE FROM settings WHERE key = 'base_url'")
+        conn.commit()
+        create_user(conn, "bob", "password1234", enforce_policy=False)
+        set_user_email(conn, "bob", "bob@example.com")
+        free = _ask(_signed_in(app, conn, "amy"), "new@example.com")
+        taken = _ask(_signed_in(app, conn, "cat", "cat@example.com"), "bob@example.com")
+
+        assert free.status_code == taken.status_code == 409
+        assert free.json() == taken.json()
+        assert "site address" in free.json()["message"]
+        assert get_user_email(conn, "amy") == "amy@example.com"
+        assert get_user_email(conn, "cat") == "cat@example.com"
+        assert mailer.sent == []
+
+    def test_an_admin_is_told_where_to_set_it(self, app, conn, mailer):
+        conn.execute("DELETE FROM settings WHERE key = 'base_url'")
+        conn.commit()
+        client = _signed_in(app, conn, "amy")
+        conn.execute("UPDATE admin_users SET role = 'admin' WHERE username = 'amy'")
+        conn.commit()
+        message = _ask(client, "new@example.com").json()["message"]
+        assert "Settings" in message and "Ask an admin" not in message
+
+
+class TestTheWording:
+    def test_the_mail_and_the_page_say_to_confirm_only_ones_own_request(self, app, conn, mailer):
+        _ask(_signed_in(app, conn), "new@example.com")
+        page = TestClient(app).get("/email/confirm", params={"token": _link(mailer.sent[0])})
+        for text in (mailer.sent[0]["html"], page.text):
+            assert "Only confirm if you asked for this on your own account" in text
+            assert "amy" not in text.replace("amy@example.com", "")
+
+
+class TestCancel:
+    def test_a_cancel_is_audited(self, app, conn, mailer):
+        client = _signed_in(app, conn)
+        _ask(client, "new@example.com")
+        client.delete("/api/users/me/email/pending", headers=_ORIGIN)
+        row = conn.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'sec:user.email_change_cancelled'"
+        ).fetchone()
+        assert row[0] == 1
+
+    def test_cancels_are_limited_as_asking_is(self, app, conn, mailer):
+        client = _signed_in(app, conn)
+        codes = [
+            client.delete("/api/users/me/email/pending", headers=_ORIGIN).status_code
+            for _ in range(_USER_MGMT_LIMITER._max_attempts + 1)
+        ]
+        assert codes[-1] == 429
+
+
+class TestAStaleChange:
+    def _age(self, conn):
+        conn.execute(
+            "UPDATE admin_users SET pending_email_at = ? WHERE username = 'amy'",
+            ((now_utc() - timedelta(hours=25)).isoformat(),),
+        )
+        conn.commit()
+
+    def test_a_change_over_a_day_old_is_cleared_when_the_panel_is_read(self, app, conn, mailer):
+        client = _signed_in(app, conn)
+        _ask(client, "new@example.com")
+        self._age(conn)
+        client.get("/account?pane=1")
+        assert tuple(_pending(conn)) == (None, None, None)
+
+    def test_a_change_over_a_day_old_is_cleared_and_not_sent_again(self, app, conn, mailer):
+        client = _signed_in(app, conn)
+        _ask(client, "new@example.com")
+        self._age(conn)
+        resp = client.post("/api/users/me/email/resend", headers=_ORIGIN)
+        assert resp.json()["error"] == "nothing_pending"
+        assert tuple(_pending(conn)) == (None, None, None)
+        assert len(mailer.sent) == 1
+
+
+class TestMailSwitchedOff:
+    def test_a_waiting_change_is_dropped_and_not_offered(self, app, conn, mailer, monkeypatch):
+        client = _signed_in(app, conn)
+        _ask(client, "new@example.com")
+        monkeypatch.setattr(route, "load_mailer", lambda conn, key: None)
+        html = client.get("/account?pane=1").text
+        assert re.search(r'id="account-email-pending" hidden', html)
+        assert tuple(_pending(conn)) == (None, None, None)

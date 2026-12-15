@@ -239,6 +239,11 @@
 @media (hover: hover) {
   .nt-wait .yo-link:hover { text-decoration: underline; }
 }
+/* A finger's 44px, reached past the 32px drawn, so the row keeps its look. */
+@media (pointer: coarse) {
+  .nt-wait .yo-link { position: relative; }
+  .nt-wait .yo-link::after { content: ""; position: absolute; inset: -6px 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .yo-tile:active, .yo-mini:active { transform: none; }
