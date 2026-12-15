@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 #: injection guard in mediaman.core.email_validation.
 _AUDIT_INJECT_CHARS = ("\r", "\n", "\0")
 
-#: Actions whose ``actor`` is not a signed-in account: a typed name, or a subscriber's address.
+#: Actions whose ``actor`` is not a signed-in account: a typed name, or an address from an unsubscribe link.
 UNSIGNED_ACTIONS = ("sec:login.failed", "sec:subscriber.opted_out")
 #: The action and actor of an unlock run from the command line, where no account is signed in
 #: even if one has that name.

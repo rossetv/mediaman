@@ -76,9 +76,7 @@ class TestNewsletterSkipsMintWithoutTmdb:
     """
 
     def test_evicted_item_without_tmdb_has_empty_redownload_url(self):
-        from mediaman.services.mail.newsletter.subscribers import (
-            _send_to_subscribers as _send_to_recipients,
-        )
+        from mediaman.services.mail.newsletter.recipients import _send_to_recipients
 
         captured: dict = {}
 

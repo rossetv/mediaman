@@ -1,4 +1,4 @@
-"""Subscriber resolution and per-subscriber delivery loop."""
+"""Who the weekly email goes to, and the loop that renders and sends each copy."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _load_subscribers(conn: sqlite3.Connection, recipients: list[str] | None) -> list[str] | None:
+def _load_recipients(conn: sqlite3.Connection, recipients: list[str] | None) -> list[str] | None:
     """Return the addresses to mail, or None to mean skip (nobody gets the weekly email).
 
     *recipients*, when not None, is returned as-is even if empty: an explicit empty list
@@ -46,7 +46,7 @@ def _load_subscribers(conn: sqlite3.Connection, recipients: list[str] | None) ->
         return recipients
     addresses = [r.address for r in weekly_recipients(conn)]
     if not addresses:
-        logger.debug("newsletter.skipped", extra={"reason": "no_active_subscribers"})
+        logger.debug("newsletter.skipped", extra={"reason": "no_recipients"})
         return None
     return addresses
 
@@ -120,7 +120,7 @@ def _mint_rec_tokens(
             rec_item["download_url"] = ""
 
 
-def _render_for_subscriber(
+def _render_for_recipient(
     *,
     email: str,
     evicted_items: list[EvictedNewsletterItem],
@@ -134,14 +134,12 @@ def _render_for_subscriber(
     base_url: str,
     secret_key: str,
     template: _JinjaTemplate,
-    member: bool = False,
-    admin: bool = True,
+    admin: bool = False,
 ) -> tuple[str, str]:
-    """Mint per-subscriber tokens on shallow copies of the items (so URLs do not bleed
-    between subscribers) and render the HTML. Returns the HTML and the unsubscribe URL
-    in it ("" without a base URL). A *member* (an address with an account) also gets a link
-    to their notification settings; the storage line goes only to an *admin*, as in the app,
-    and to a guest. No side effects, no DB access.
+    """Mint per-recipient tokens on shallow copies of the items (so URLs do not bleed
+    between recipients) and render the HTML. Returns the HTML and the unsubscribe URL
+    in it ("" without a base URL). The storage line goes only to an *admin*, as in the app.
+    No side effects, no DB access.
     """
     unsub_token = generate_unsubscribe_token(email=email, secret_key=secret_key)
     # The email is encoded inside the signed token — no need to expose it
@@ -149,19 +147,19 @@ def _render_for_subscriber(
     unsub_url = (
         f"{base_url}/unsubscribe?token={_url_quote(unsub_token, safe='')}" if base_url else ""
     )
-    logger.debug("newsletter.unsub_url_minted", extra={"subscriber": mask_email(email)})
+    logger.debug("newsletter.unsub_url_minted", extra={"recipient": mask_email(email)})
 
-    # Build per-subscriber shallow copies so token URLs don't bleed between subscribers.
-    # Without this, subscriber N's tokens overwrite subscriber N-1's in the shared dicts.
-    subscriber_evicted: list[EvictedNewsletterItem] = [
+    # Build per-recipient shallow copies so token URLs don't bleed between recipients.
+    # Without this, recipient N's tokens overwrite recipient N-1's in the shared dicts.
+    own_evicted: list[EvictedNewsletterItem] = [
         cast(EvictedNewsletterItem, dict(item)) for item in evicted_items
     ]
-    subscriber_this_week: list[NewsletterRecItem] = [
+    own_this_week: list[NewsletterRecItem] = [
         cast(NewsletterRecItem, dict(item)) for item in this_week_items
     ]
 
-    _mint_evicted_tokens(subscriber_evicted, email=email, base_url=base_url, secret_key=secret_key)
-    _mint_rec_tokens(subscriber_this_week, email=email, base_url=base_url, secret_key=secret_key)
+    _mint_evicted_tokens(own_evicted, email=email, base_url=base_url, secret_key=secret_key)
+    _mint_rec_tokens(own_this_week, email=email, base_url=base_url, secret_key=secret_key)
 
     html = render_to_fit(
         template,
@@ -171,17 +169,16 @@ def _render_for_subscriber(
         new_items=new_items,
         more_new=more_new,
         coming_items=coming_items,
-        evicted_items=subscriber_evicted,
-        this_week_items=subscriber_this_week,
+        evicted_items=own_evicted,
+        this_week_items=own_this_week,
         dashboard_url=base_url,
         base_url=base_url,
         unsubscribe_url=unsub_url,
-        member=member,
     )
     return html, unsub_url
 
 
-def _send_to_subscribers(
+def _send_to_recipients(
     *,
     recipient_emails: list[str],
     new_items: list[NewTitleItem],
@@ -200,12 +197,12 @@ def _send_to_subscribers(
     own_picks: Mapping[str, list[NewsletterRecItem]] | None = None,
     members: Mapping[str, bool] | None = None,
 ) -> list[str]:
-    """Render and send to each subscriber, returning the addresses that succeeded.
+    """Render and send to each recipient, returning the addresses that succeeded.
 
     *members* maps each lowercased address that belongs to an account to whether it is an
-    admin's; an address not in it is a guest's.
+    admin's.
 
-    A subscriber's copy holds their own picks (*own_picks*, by address) beside the shared
+    A recipient's copy holds their own picks (*own_picks*, by address) beside the shared
     ones, and is skipped when that leaves nothing to report.
     """
     accounts = members or {}
@@ -225,7 +222,7 @@ def _send_to_subscribers(
         ]
         if not (new_items or coming_items or evicted_items or recs):
             continue  # only others have picks: nothing is worth an email
-        html, unsub_url = _render_for_subscriber(
+        html, unsub_url = _render_for_recipient(
             email=email,
             evicted_items=evicted_items,
             this_week_items=recs,
@@ -238,8 +235,7 @@ def _send_to_subscribers(
             base_url=base_url,
             secret_key=secret_key,
             template=template,
-            member=email.lower() in accounts,
-            admin=accounts.get(email.lower(), True),
+            admin=accounts.get(email.lower(), False),
         )
         try:
             mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
@@ -247,11 +243,11 @@ def _send_to_subscribers(
         except (MailTransportError, SafeHTTPError) as exc:
             # No traceback: the provider's reply and smtplib's errors name addresses.
             logger.warning(
-                "newsletter.send_failed subscriber=%s reply=%s",
+                "newsletter.send_failed recipient=%s reply=%s",
                 mask_email(email),
                 describe_refusal(exc),
-                extra={"subscriber": mask_email(email)},
+                extra={"recipient": mask_email(email)},
             )
         except (RequestException, ValueError):
-            logger.exception("newsletter.send_failed", extra={"subscriber": mask_email(email)})
+            logger.exception("newsletter.send_failed", extra={"recipient": mask_email(email)})
     return successfully_sent

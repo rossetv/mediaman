@@ -22,7 +22,6 @@ from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
     insert_settings,
-    insert_subscriber,
     insert_suggestion,
     insert_user_pick,
 )
@@ -198,7 +197,6 @@ def test_the_newsletter_sent_has_this_site_s_pick_posters(conn, secret_key):
     from mediaman.services.mail.newsletter import send_newsletter
 
     _mail_settings(conn, base_url=SITE)
-    insert_subscriber(conn, email="amy@example.com")
     insert_admin_user(conn, username="amy", role="viewer")
     with conn:
         conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")

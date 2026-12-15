@@ -271,28 +271,6 @@ def insert_kept_show(conn: sqlite3.Connection, **fields) -> int:
     return int(cursor.lastrowid)
 
 
-def insert_subscriber(conn: sqlite3.Connection, **fields) -> int:
-    """Persist a ``subscribers`` row; return the assigned id.
-
-    Defaults to a single active subscriber.  Override any column via
-    kwargs.
-    """
-    row: dict = {
-        "email": "subscriber@example.com",
-        "active": 1,
-        "created_at": datetime.now(UTC).isoformat(),
-        **fields,
-    }
-    if isinstance(row.get("created_at"), datetime):
-        row["created_at"] = row["created_at"].isoformat()
-    cursor = conn.execute(
-        "INSERT INTO subscribers (email, active, created_at) VALUES (?, ?, ?)",
-        (row["email"], int(row["active"]), row["created_at"]),
-    )
-    conn.commit()
-    return int(cursor.lastrowid)
-
-
 def insert_suggestion(conn: sqlite3.Connection, **fields) -> int:
     """Persist a ``suggestions`` row; return the assigned id.
 

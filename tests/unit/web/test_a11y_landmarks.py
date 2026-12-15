@@ -149,12 +149,3 @@ def test_disk_folder_inputs_name_their_library():
     that says which library it belongs to."""
     js = (REPO / "src/mediaman/web/static/js/settings/disk_thresholds.js").read_text("utf-8")
     assert "pathInput.setAttribute('aria-label', 'Filesystem path, ' + lib.title)" in js
-
-
-def test_savebar_ignores_the_add_subscriber_row():
-    """The subscriber email has its own Add button and is not a saved setting."""
-    js = (REPO / "src/mediaman/web/static/js/settings/savebar.js").read_text("utf-8")
-    assert ".sub-add" in js
-    # Nothing the savebar sends may live inside .sub-add.
-    sub_add = _tpl("settings/_sec_newsletter.html").split('class="sub-add"')[1].split("</div>")[0]
-    assert "data-field" not in sub_add and 'name="' not in sub_add

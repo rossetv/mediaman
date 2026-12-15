@@ -10,12 +10,13 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from mediaman.services.mail.newsletter import SendResult
-from mediaman.web.routes import subscribers as subscribers_module
-from mediaman.web.routes.subscribers import _validate_email
-from mediaman.web.routes.subscribers import (
-    router as subscribers_router,
+from mediaman.web.auth.password_hash import create_user
+from mediaman.web.routes import newsletter as newsletter_module
+from mediaman.web.routes.newsletter import _validate_email
+from mediaman.web.routes.newsletter import (
+    router as newsletter_router,
 )
-from tests.helpers.factories import insert_settings, insert_subscriber
+from tests.helpers.factories import insert_settings
 
 _TEMPLATE_DIR = (
     Path(__file__).parent.parent.parent.parent / "src" / "mediaman" / "web" / "templates"
@@ -23,13 +24,16 @@ _TEMPLATE_DIR = (
 
 
 def _templates_state() -> dict[str, object]:
-    """Subscriber routes render via app.state.templates; the shared factory
+    """The newsletter routes render via app.state.templates; the shared factory
     does not wire one up by default, so pass it as ``state_extras``."""
     return {"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))}
 
 
-def _insert_subscriber(conn, email: str, active: int = 1) -> None:
-    insert_subscriber(conn, email=email, active=active)
+def _add_reader(conn, username: str, email: str) -> None:
+    """A user with *email* written straight in, as a tampered database could hold it."""
+    create_user(conn, username, "TestPass!12345", enforce_policy=False)
+    conn.execute("UPDATE admin_users SET email = ? WHERE username = ?", (email, username))
+    conn.commit()
 
 
 class TestUnsubscribeHtmlEscaping:
@@ -53,18 +57,17 @@ class TestUnsubscribeHtmlEscaping:
         """A malicious email payload baked into a valid token must be
         HTML-escaped by the Jinja2 template — no raw ``<script>`` ever
         reaches the rendered page."""
-        app = app_factory(subscribers_router, conn=conn, state_extras=_templates_state())
+        app = app_factory(newsletter_router, conn=conn, state_extras=_templates_state())
         client = TestClient(app)
 
         malicious = '"><script>alert(1)</script>@evil.com'
+        _add_reader(conn, "mallory", malicious)
         token = self._signed_token_for(malicious)
         resp = client.get(f"/unsubscribe?token={token}")
 
-        # The route is configured to bail with a generic invalid-link
-        # response if the token's email fails the inner sanity check;
-        # we accept either outcome but neither must contain a raw
-        # ``<script>`` injected from the email field.
+        # The address is on the page, escaped, and never as a raw ``<script>``.
         assert "<script>alert(1)" not in resp.text
+        assert "&lt;script&gt;alert(1)" in resp.text
         # Defensive: confirm the response renders normally rather than
         # 500ing.
         assert resp.status_code == 200
@@ -73,7 +76,7 @@ class TestUnsubscribeHtmlEscaping:
         """The unsubscribe result page must HTML-escape the rendered
         message so an attacker cannot land an ``<img onerror>`` in the
         confirmation banner."""
-        app = app_factory(subscribers_router, conn=conn, state_extras=_templates_state())
+        app = app_factory(newsletter_router, conn=conn, state_extras=_templates_state())
 
         # Render the result template directly to assert the auto-escape
         # behaviour without needing to manufacture a 429 path.
@@ -105,14 +108,14 @@ class TestNewsletterRecipientHeaderInjection:
 
     @pytest.fixture(autouse=True)
     def _reset_limiter(self):
-        from mediaman.web.routes.subscribers import _NEWSLETTER_LIMITER
+        from mediaman.web.routes.newsletter import _NEWSLETTER_LIMITER
 
         _NEWSLETTER_LIMITER.reset()
 
     def test_crlf_recipient_rejected_but_valid_still_sent(
         self, app_factory, authed_client, conn, db_path
     ):
-        """A subscriber row with embedded \\r\\n is skipped; clean rows still send."""
+        """A user address with embedded \\r\\n is skipped; clean ones still send."""
         insert_settings(
             conn,
             mailgun_domain="mg.example.com",
@@ -120,13 +123,13 @@ class TestNewsletterRecipientHeaderInjection:
             mailgun_from_address="media@example.com",
             base_url="http://mediaman.local",
         )
-        # Clean row
-        _insert_subscriber(conn, "good@example.com")
-        # Poisoned row — simulates a DB compromise writing CRLF into the email.
-        _insert_subscriber(conn, "evil@example.com\r\nBcc: attacker@evil.com")
+        # Clean address
+        _add_reader(conn, "good", "good@example.com")
+        # Poisoned address — simulates a DB compromise writing CRLF into the email.
+        _add_reader(conn, "evil", "evil@example.com\r\nBcc: attacker@evil.com")
 
         app = app_factory(
-            subscribers_router,
+            newsletter_router,
             conn=conn,
             state_extras={**_templates_state(), "db_path": str(db_path)},
         )
@@ -145,7 +148,7 @@ class TestNewsletterRecipientHeaderInjection:
                     "recipients": ["good@example.com", "evil@example.com\r\nBcc: attacker@evil.com"]
                 },
             )
-            subscribers_module._send_thread.join(5)
+            newsletter_module._send_thread.join(5)
 
         # The clean recipient must still get the send — the poisoned row
         # is skipped but does not abort the flow.
@@ -157,8 +160,8 @@ class TestNewsletterRecipientHeaderInjection:
 
     def test_only_poisoned_recipient_returns_400(self, app_factory, authed_client, conn):
         """If every matching row is poisoned, caller gets 400 — no send."""
-        _insert_subscriber(conn, "evil@example.com\r\nBcc: attacker@evil.com")
-        app = app_factory(subscribers_router, conn=conn, state_extras=_templates_state())
+        _add_reader(conn, "evil", "evil@example.com\r\nBcc: attacker@evil.com")
+        app = app_factory(newsletter_router, conn=conn, state_extras=_templates_state())
         client = authed_client(app, conn)
 
         resp = client.post(

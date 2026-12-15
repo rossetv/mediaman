@@ -3,7 +3,7 @@
 
 {% call c.setg_block("setg-general", "General & Schedule", "Server URL, the weekly email, sync, and AI recommendations") %}
 
-  {% call c.setg_card(title="Application", sub="Where mediaman is reachable from subscribers’ email clients.") %}
+  {% call c.setg_card(title="Application", sub="Where the links in mediaman’s emails lead.") %}
     {% call c.setg_row("Base URL", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN.") %}
       <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Base URL"
              value="{{ settings.get('base_url', '') }}"

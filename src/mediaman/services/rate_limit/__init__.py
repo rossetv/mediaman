@@ -1,7 +1,7 @@
 """Domain-agnostic rate-limiting package.
 
 The limiters guard API endpoints across scanner, settings, library,
-subscriber, and admin auth routes — they are not specific to any one
+newsletter, and admin auth routes — they are not specific to any one
 domain.
 
 Public surface
