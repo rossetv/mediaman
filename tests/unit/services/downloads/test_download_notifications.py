@@ -112,8 +112,8 @@ class TestDownloadReadyTemplate:
         html = _render(ratings=ratings)
         assert "<script>" not in html
         assert "&lt;script&gt;" in html
-        # The benign ratings still render visibly.
-        assert "8.2" in html
+        # One star shows, IMDb's score before TMDB's, so the hostile one is the one escaped above.
+        assert "8.2" not in html
         assert "92%" in html
 
     def test_no_safe_filter_on_new_variables(self):
