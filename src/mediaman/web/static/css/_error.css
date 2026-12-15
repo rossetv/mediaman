@@ -31,12 +31,18 @@
   line-height: 1.5;
   margin: 0 0 28px;
 }
+.err-msg:last-child { margin-bottom: 0; }
 .err-title,
 .err-msg { text-wrap: balance; overflow-wrap: anywhere; }
 
 .err-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 /* Under a large text zoom a label takes two lines rather than push the card past the screen. */
 .err-actions .btn { white-space: normal; text-align: center; padding-block: 10px; line-height: 1.25; }
+
+/* The share notices' rule: on a phone a button takes the card's width. */
+@media (max-width: 699.98px) {
+  .err-actions .btn { flex: 1 1 100%; }
+}
 
 @media (max-width: 479.98px) {
   .login-card.err-card { padding: 36px 24px; }

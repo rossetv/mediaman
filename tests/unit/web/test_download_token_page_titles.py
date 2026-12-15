@@ -73,6 +73,7 @@ def test_a_link_that_is_not_a_genuine_one_is_told_as_broken_not_expired(client, 
 
     assert _BROKEN in text
     assert _EXPIRED not in text
+    assert text.count("Open mediaman") == 1
 
 
 def test_a_genuine_link_past_its_days_is_told_as_expired(client, secret_key) -> None:
@@ -91,6 +92,7 @@ def test_a_genuine_link_past_its_days_is_told_as_expired(client, secret_key) -> 
 
     assert _EXPIRED in text
     assert _BROKEN not in text
+    assert text.count("Open mediaman") == 1
 
 
 def test_a_link_signed_with_another_key_is_told_as_broken(client) -> None:

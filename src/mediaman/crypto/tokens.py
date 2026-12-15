@@ -494,10 +494,8 @@ def validate_download_token(token: str, secret_key: str) -> DownloadTokenPayload
 
 def download_token_expired(token: str, secret_key: str) -> bool:
     """True when *token* is a genuine download token whose time has run out."""
-    return (
-        _validate_signed(token, secret_key, _TOKEN_PURPOSE_DOWNLOAD, allow_expired=True)
-        is not None
-    )
+    payload = _validate_signed(token, secret_key, _TOKEN_PURPOSE_DOWNLOAD, allow_expired=True)
+    return payload is not None and cast(float, payload["exp"]) < time.time()
 
 
 def generate_unsubscribe_token(

@@ -19,14 +19,17 @@
     <div class="err-code" aria-hidden="true">{{ status }}</div>
     <h1 class="err-title">{{ title }}</h1>
     <p class="err-msg">{{ message }}</p>
+    {# Where the bar above has "Open mediaman" the card does not say it again. #}
+    {% if in_app or (status == 500 and request.method == "GET") %}
     <div class="err-actions">
       {% if status == 500 and request.method == "GET" %}
       <a class="btn btn--primary btn--lg" href="">Try again</a>
-      <a class="btn btn--ghost btn--lg" href="/">Open mediaman</a>
-      {% else %}
-      <a class="btn btn--primary btn--lg" href="/">Open mediaman</a>
+      {% endif %}
+      {% if in_app %}
+      <a class="btn {{ 'btn--ghost' if status == 500 and request.method == 'GET' else 'btn--primary' }} btn--lg" href="/">Open mediaman</a>
       {% endif %}
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

@@ -70,6 +70,7 @@ def test_an_error_page_for_nobody_signed_in_has_no_nav(app, cookie):
     assert "nav-glass" not in resp.text
     assert 'class="share-bar"' in resp.text
     assert "Open mediaman" in resp.text.split('class="share-bar"')[1].split("</header>")[0]
+    assert resp.text.count("Open mediaman") == 1
     assert '<use href="#i-wordmark"/>' in resp.text
 
 
@@ -79,6 +80,39 @@ def test_a_signed_in_person_s_error_page_has_the_app_nav_and_no_share_bar(app, c
     assert resp.status_code == 404
     assert _NAV in resp.text
     assert 'class="share-bar"' not in resp.text
+
+
+def test_a_signed_out_error_page_links_the_share_styles(app):
+    resp = TestClient(app).get("/no/such/page", headers=_HTML)
+
+    assert "/static/css/_share.css" in resp.text
+
+
+def test_a_person_who_must_change_their_password_sees_the_share_bar_on_a_404(conn, app):
+    create_user(conn, "fresh", "password1234", enforce_policy=False, must_change_password=True)
+    client = TestClient(app, cookies={HOST_SESSION_COOKIE: create_session(conn, "fresh")})
+
+    resp = client.get("/login-missing", headers=_HTML)
+
+    assert resp.status_code == 404
+    assert 'class="share-bar"' in resp.text
+    assert _NAV not in resp.text
+    assert resp.text.count("Open mediaman") == 1
+
+
+@pytest.mark.parametrize("read", ["resolve_cached_session", "get_user_role"])
+def test_a_500_drawn_without_the_nav_has_the_bar_once_and_keeps_its_try_again(
+    app, conn, monkeypatch, read
+):
+    def fail(*_args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(viewer_guard, read, fail)
+    resp = _client(app, conn, "admin").get("/no/such/page", headers=_HTML)
+
+    assert resp.status_code == 500
+    assert resp.text.count("Open mediaman") == 1
+    assert ">Try again</a>" in resp.text
 
 
 @pytest.mark.parametrize("read", ["resolve_cached_session", "get_user_role"])
