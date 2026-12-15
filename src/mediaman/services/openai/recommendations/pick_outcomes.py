@@ -124,12 +124,12 @@ def pick_outcomes(
             (user_id,),
         )
     }
-    requests: dict[tuple[str, int], list[str]] = {}
+    request_times: dict[tuple[str, int], list[str]] = {}
     for r in conn.execute(
         "SELECT media_type, tmdb_id, requested_at FROM user_download_requests WHERE user_id = ?",
         (user_id,),
     ):
-        requests.setdefault((r["media_type"], r["tmdb_id"]), []).append(r["requested_at"])
+        request_times.setdefault((r["media_type"], r["tmdb_id"]), []).append(r["requested_at"])
     dismissed: dict[tuple[str, int], str] = {}
     for kind, tmdb_id, _, at in dismissed_titles(conn, username):
         if tmdb_id:
@@ -153,7 +153,7 @@ def pick_outcomes(
                 picked_at=pick["picked_at"],
                 opened=bool(pick["opened"]),
                 asked=bool(pick["downloaded"])
-                or any(_after(at, since) for at in requests.get(key, ())),
+                or any(_after(at, since) for at in request_times.get(key, ())),
                 played=was_played,
                 course=course
                 if course in ("finished", "watched again") or course.startswith("left")
