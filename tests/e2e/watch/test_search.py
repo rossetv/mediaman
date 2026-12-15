@@ -6,6 +6,7 @@ on any machine; either answer can be held back, as a slow disk or a slow TMDB wo
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -117,6 +118,18 @@ _AT_REST = """() => !document.querySelector('.results-ghosts > *, .is-leaving')
     || !Number.isFinite(a.effect.getComputedTiming().endTime))"""
 
 
+_opened: list[Any] = []
+
+
+@pytest.fixture(autouse=True)
+def _closed_after() -> Iterator[None]:
+    """Each page a test opens is closed after it: one left open goes on answering focus and
+    visibility in the tests after, signed in, in whatever state they set."""
+    yield
+    while _opened:
+        capture.close(_opened.pop())
+
+
 def _open(
     browser: Any, app: WatchApp, viewport: str, slow_ms: int = 0, paused: bool = False
 ) -> Any:
@@ -129,6 +142,7 @@ def _open(
         context.clock.pause_at(datetime.fromisoformat(lib.NOW) + timedelta(seconds=1))
     context.add_init_script(f"({_DELAY})({slow_ms})")
     page = context.new_page()
+    _opened.append(page)
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.errors = errors  # type: ignore[attr-defined]

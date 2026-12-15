@@ -2,7 +2,9 @@
 
 Run as ``python -m tests.e2e.server <data dir> <port>``. Before it serves, it seeds a library and
 two people, and writes ``people.json`` (each person's session token) to the data dir. Any attempt
-to reach a host other than this machine is refused and written to ``escaped.log`` there.
+to reach a host other than this machine is refused and written to ``escaped.log`` there, one line
+each, with the requests the app was answering, the test named in the data dir's ``test`` file, and
+the code that tried.
 """
 
 from __future__ import annotations
@@ -15,8 +17,10 @@ import secrets
 import socket
 import sys
 import threading
+import traceback
 from functools import cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -37,6 +41,51 @@ ORIGINAL_POSTER = (1000, 1500)
 ORIGINAL_ART = (1920, 1080)
 
 _escaped_lock = threading.Lock()
+# The requests the app is answering now, by their ASGI scope's id: "METHOD /path".
+_serving: dict[int, str] = {}
+# Frames of the app's own code named in an escape, the newest first.
+_STACK_FRAMES = 10
+
+
+class ServingMarker:
+    """ASGI middleware that keeps each request while the app answers it, for an escape to name."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        key = id(scope)
+        with _escaped_lock:
+            _serving[key] = f"{scope['method']} {scope['path']}"
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            with _escaped_lock:
+                _serving.pop(key, None)
+
+
+def _stack() -> str:
+    """Where the attempt came from: the app's own frames, else the last frames outside this
+    file, the newest first."""
+    import mediaman
+
+    app_root = str(Path(mediaman.__file__).parent)
+    frames = [f for f in traceback.extract_stack() if f.filename != __file__]
+    own = [f for f in frames if f.filename.startswith(app_root)] or frames[-3:]
+    return " < ".join(
+        f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(own[-_STACK_FRAMES:])
+    )
+
+
+def _escape_line(what: str, log: Path) -> str:
+    with _escaped_lock:
+        serving = sorted(_serving.values())
+    named = log.parent / "test"
+    test = named.read_text().strip() if named.exists() else "unknown"
+    return f"{what} | serving {', '.join(serving) or 'no request'} | test {test} | from {_stack()}"
 
 
 def _is_loopback(host: str) -> bool:
@@ -54,8 +103,9 @@ def _guard_sockets(log: Path) -> None:
     real_connect_ex = socket.socket.connect_ex
 
     def escaped(what: str) -> None:
+        line = _escape_line(what, log)
         with _escaped_lock, log.open("a") as out:
-            out.write(f"{what}\n")
+            out.write(f"{line}\n")
 
     def getaddrinfo(host, port, *args, **kwargs):
         name = host.decode() if isinstance(host, bytes) else str(host)
@@ -180,8 +230,9 @@ def _install_fakes(log: Path) -> None:
             return _answer(200, _jpeg(342, 513), "image/jpeg")
         if parts.hostname == "api.themoviedb.org":
             return _answer(200, '{"results": [], "page": 1, "total_pages": 0}', "application/json")
+        line = _escape_line(f"{method} {url}", log)
         with _escaped_lock, log.open("a") as out:
-            out.write(f"{method} {url}\n")
+            out.write(f"{line}\n")
         raise requests.ConnectionError(f"e2e: no fake answers {url}")
 
     class StreamSession:
@@ -299,7 +350,9 @@ def main() -> None:
 
     # No scans or jobs: the library is seeded, and they would only add requests to count.
     app_factory.bootstrap_scheduling = lambda _app, _config: False
-    uvicorn.run(app_factory.create_app(), host="127.0.0.1", port=port, log_level="warning")
+    app = app_factory.create_app()
+    app.add_middleware(ServingMarker)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

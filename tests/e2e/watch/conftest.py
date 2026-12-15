@@ -3,6 +3,7 @@ with one fixture parameter, and where frames go. The browsers are tests/e2e/conf
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -17,7 +18,19 @@ def watch_app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[WatchApp]:
     """The app, started once per worker; nothing it did may have left this machine."""
     with running(tmp_path_factory.mktemp("watch")) as app:
         yield app
-        assert app.escaped() == []
+        escaped = app.escaped()
+        assert escaped == [], "Left this machine:\n" + "\n".join(escaped)
+
+
+@pytest.fixture(autouse=True)
+def _named_to_the_app(request: pytest.FixtureRequest) -> None:
+    """Tell the app which test runs, so that what tries to leave the machine names it."""
+    if "watch_app" in request.fixturenames:
+        app: WatchApp = request.getfixturevalue("watch_app")
+        target = app.data / "test"
+        scratch = target.with_name("test.tmp")
+        scratch.write_text(request.node.nodeid)
+        os.replace(scratch, target)
 
 
 @pytest.fixture
