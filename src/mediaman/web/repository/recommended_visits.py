@@ -62,8 +62,9 @@ def choose_spotlight(
 
 
 def continue_visit(conn: sqlite3.Connection, username: str, now: datetime) -> Visit:
-    """The visit going on, seen again at *now*: what it shows stays, and it last ends at *now*,
-    so picks shown to it, made during it, are not new on the next."""
+    """The visit going on, read again at *now*: what it shows stays, and the picks it shows
+    now are not new on the next visit. Whether the next load is the same sitting is still
+    judged from when this visit's page loaded."""
     with write_transaction(conn):
         row = conn.execute(
             "SELECT previous_at, spotlight FROM recommended_visits WHERE username = ?",
@@ -72,7 +73,7 @@ def continue_visit(conn: sqlite3.Connection, username: str, now: datetime) -> Vi
         if row is None:
             return Visit(None, None)
         conn.execute(
-            "UPDATE recommended_visits SET visited_at = ? WHERE username = ?",
+            "UPDATE recommended_visits SET seen_at = ? WHERE username = ?",
             (now.isoformat(), username),
         )
     return Visit(_when(row["previous_at"]), row["spotlight"])
@@ -85,14 +86,16 @@ def start_visit(
     was within the same sitting, and the next of *candidates* is put at the top."""
     with write_transaction(conn):
         row = conn.execute(
-            "SELECT visited_at, previous_at, spotlight FROM recommended_visits WHERE username = ?",
+            "SELECT visited_at, seen_at, previous_at, spotlight FROM recommended_visits"
+            " WHERE username = ?",
             (username,),
         ).fetchone()
         last_visit = _when(row["visited_at"]) if row else None
         if last_visit is not None and now - last_visit < VISIT_GAP:
             since = _when(row["previous_at"])
         else:
-            since = last_visit
+            # A screen left open reads the picks long after its page loaded: they were seen then.
+            since = (_when(row["seen_at"]) or last_visit) if row else None
         shown = {
             r["title_key"]: r["shown_at"]
             for r in conn.execute(
@@ -102,11 +105,18 @@ def start_visit(
         }
         spotlight = choose_spotlight(candidates, row["spotlight"] if row else None, shown)
         conn.execute(
-            "INSERT INTO recommended_visits (username, visited_at, previous_at, spotlight)"
-            " VALUES (?, ?, ?, ?) ON CONFLICT (username) DO UPDATE SET"
-            " visited_at = excluded.visited_at, previous_at = excluded.previous_at,"
+            "INSERT INTO recommended_visits"
+            " (username, visited_at, seen_at, previous_at, spotlight) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (username) DO UPDATE SET visited_at = excluded.visited_at,"
+            " seen_at = excluded.seen_at, previous_at = excluded.previous_at,"
             " spotlight = excluded.spotlight",
-            (username, now.isoformat(), since.isoformat() if since else None, spotlight),
+            (
+                username,
+                now.isoformat(),
+                now.isoformat(),
+                since.isoformat() if since else None,
+                spotlight,
+            ),
         )
         if spotlight is not None:
             conn.execute(

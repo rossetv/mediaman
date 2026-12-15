@@ -3,6 +3,7 @@
  * Seen it, the title's page and the ratings). On MMWatch.spotlight:
  *
  *   node(item)   the spotlight of a card of /api/watch/recommended, or null for none
+ *   stop(root)   the spotlights in *root*, about to be taken off the page, stop listening
  *
  * Its title and More info are links with the card's data-title-ref, so the detail opens them as
  * it opens a card; the eye is the title page's (watch/marks.js), the thumbs ratings.js's.
@@ -21,6 +22,8 @@
   var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var TMDB_RE = /^tmdb-(movie|tv)-[0-9]{1,10}$/;
   var PREVIEW_URL = '/api/watch/preview/';
+
+  var live = []; // each spotlight's Download on the page, and how it stops listening
 
   function button(cls, text, iconName) {
     var b = el('button', cls);
@@ -150,7 +153,7 @@
 
     /* Fetched or let go elsewhere on the page (its title page, a card): the button follows. */
     function changed(e) {
-      if (!b.isConnected) { document.removeEventListener('mm:title-changed', changed); return; }
+      if (!b.isConnected) { off(); return; }
       var d = e.detail;
       if (!d || sending || (d.ref !== item.pick_ref && !sameTitle(d, item))) return;
       var state = d.download_state;
@@ -159,10 +162,20 @@
       else if (state === 'in_library' || state === 'partial') settled('Ready to watch', 'i-circle-check');
       else read();
     }
+    function off() {
+      document.removeEventListener('mm:title-changed', changed);
+      live = live.filter(function (l) { return l.node !== b; });
+    }
     document.addEventListener('mm:title-changed', changed);
+    live.push({ node: b, off: off });
 
     read();
     return b;
+  }
+
+  /* Spotlights within *root*, as it is emptied, stop following the page. */
+  function stop(root) {
+    live.filter(function (l) { return root.contains(l.node); }).forEach(function (l) { l.off(); });
   }
 
   function sameTitle(d, item) {
@@ -273,5 +286,5 @@
     return box;
   }
 
-  watch.spotlight = { node: node };
+  watch.spotlight = { node: node, stop: stop };
 })();

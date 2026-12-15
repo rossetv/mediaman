@@ -212,6 +212,29 @@ class TestNewPicks:
 
         assert not any(i.get("new") for i in _visit(viewer)["items"])
 
+    def test_a_visit_after_days_of_idle_reads_takes_new_from_the_last_read(
+        self, viewer, conn, clock
+    ):
+        _picks(conn, 3)
+        _visit(viewer)
+        clock.step(days=1)
+        _visit(viewer)
+        clock.step(hours=1)
+        insert_user_pick(
+            conn, "viewer", title="Shown", tmdb_id=900, created_at=clock.now.isoformat()
+        )
+        # A screen left open re-reads the picks, for two days and until a minute ago.
+        for _ in range(12):
+            clock.step(hours=4)
+            _get(viewer)
+        clock.step(minutes=1)
+        insert_user_pick(
+            conn, "viewer", title="Fresh", tmdb_id=901, created_at=clock.now.isoformat()
+        )
+        clock.step(minutes=1)
+
+        assert {i["title"] for i in _visit(viewer)["items"] if i.get("new")} == {"Fresh"}
+
     def test_a_pick_made_since_the_last_visit_is_new_first_and_stays_new_through_the_visit(
         self, viewer, conn, clock
     ):
