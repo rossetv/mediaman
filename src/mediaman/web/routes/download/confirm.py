@@ -16,10 +16,10 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.core.title_path import title_path
 from mediaman.crypto import (
+    download_token_expired,
     generate_poll_token,
     sign_tmdb_image_url,
     site_tmdb_image_url,
-    download_token_expired,
     validate_download_token,
 )
 from mediaman.db import get_db
@@ -521,9 +521,7 @@ def download_page(request: Request, token: str) -> HTMLResponse:
         """Expired only where the link is genuine and its fourteen days are over; any other
         link that does not check out is a broken one."""
         state = "expired" if download_token_expired(token, config.secret_key) else "invalid"
-        return templates.TemplateResponse(
-            request, "download.html", {"state": state, "item": None}
-        )
+        return templates.TemplateResponse(request, "download.html", {"state": state, "item": None})
 
     if len(token) > 4096:
         return templates.TemplateResponse(
