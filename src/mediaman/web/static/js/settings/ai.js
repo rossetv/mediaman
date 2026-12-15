@@ -56,13 +56,19 @@
     xhigh: { label: 'Extra high', seg: 'Extra', hint: 'It thinks much longer: slower, and it costs more.', mult: 2.4 },
     max: { label: 'Max', seg: 'Max', hint: 'It thinks as long as it can: the slowest and the most costly.', mult: 3.5 },
   };
-  /* One run of each job as measured on this server, at the job's default effort: picks of 800 tokens in,
-     half of them 50 titles of history, writing a model's picks_output with 30 asked for, thinking and all;
-     an answer in search of 440 tokens in and 1,300 out with 24 titles. A phrase writes about 40. */
+  /* One run of each job as measured on this server, at the job's default effort. A person's picks: the
+     first call reads 10,700 tokens (its rules, their history, taste portrait and earlier picks, and 48
+     candidates with their facts) and writes a model's picks_output with 30 asked for, thinking and all;
+     the mix call, which always follows, reads 8,600 and writes about 0.38 of that; and one run in four
+     asks again for a few reasons, 4,400 in and 0.03 out each time. About 1,200 of what is read is 50
+     titles of history. The shared picks read 5,700 over their two calls. An answer in search reads 440
+     tokens and writes 1,300 with 24 titles. A phrase writes about 40. */
   var MONTH = {
-    picks: { tokensIn: 800, tokensOut: 2350, base: 'medium' },
+    picks: { tokensIn: 20400, historyIn: 1200, sharedIn: 5700, tokensOut: 2350, base: 'medium' },
     search: { tokensIn: 440, tokensOut: 1300, base: 'low' },
   };
+  // What a run writes beside the first call's picks_output: the mix call and the odd second ask.
+  var MIX_OUT = 0.4;
   var PHRASE_OUT = 40;
   var WEEKS_A_MONTH = 52 / 12;
   /* A month of a person's use, as is usual: about 75 questions in search, the day's phrases, and new
@@ -146,14 +152,14 @@
     var month = 30;
     if (job === 'picks') {
       var asked = Math.min(40, Math.max(30, 2 * use('ai_picks_per_person')));
-      var out = (m.picks_output || j.tokensOut) * asked / 30;
+      var out = (m.picks_output || j.tokensOut) * (asked / 30 + MIX_OUT);
       var every = [1, 3, 7].indexOf(use('ai_picks_every_days')) === -1 ? USE.ai_picks_every_days : use('ai_picks_every_days');
       var made = Math.min(people() * month / every, use('ai_people_per_scan') * month);
-      var own = j.tokensIn * (0.5 + 0.5 * use('ai_history_titles') / USE.ai_history_titles);
+      var own = j.tokensIn + j.historyIn * (use('ai_history_titles') / USE.ai_history_titles - 1);
       var asksMost = Math.min(use('ai_refreshes_per_day'), people() * TRIES_A_DAY) * month;
       var asks = most ? asksMost
         : Math.min(asksMost, people() * month / (ASKS_EVERY_OTHER * Math.max(1, use('ai_refresh_every_days'))));
-      return cost(scansAMonth(), j.tokensIn / 2, out) + cost(made + asks, own, out);
+      return cost(scansAMonth(), j.sharedIn, out) + cost(made + asks, own, out);
     }
     var everyone = use('ai_everyone_per_day');
     if (!use('ai_questions_per_day') || !everyone) return 0;
