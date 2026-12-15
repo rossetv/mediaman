@@ -148,6 +148,7 @@ _ADDED_COLUMNS = (
     ("pruned_show_seasons", "tracked_files", "TEXT"),
     ("pruned_watches", "tracked_files", "TEXT"),
     ("admin_users", "ai_history", "INTEGER NOT NULL DEFAULT 1"),
+    ("user_pick_runs", "intro", "TEXT"),
     ("admin_sessions", "device_label", "TEXT"),
     ("admin_sessions", "public_id", "TEXT"),
     ("admin_sessions", "remembered", "INTEGER NOT NULL DEFAULT 0"),

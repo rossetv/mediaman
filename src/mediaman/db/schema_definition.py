@@ -675,14 +675,16 @@ CREATE TABLE IF NOT EXISTS taste_portrait_runs (
 CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_user ON taste_portrait_runs(user_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_started ON taste_portrait_runs(started_at);
 
--- Each try at making one person's picks, for their refresh wait and the daily cap.
+-- Each try at making one person's picks, for their refresh wait and the daily cap. intro: the
+-- line the run wrote to open the person's weekly email.
 CREATE TABLE IF NOT EXISTS user_pick_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
     requested_by TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'running',
     started_at TEXT NOT NULL,
-    finished_at TEXT
+    finished_at TEXT,
+    intro TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_user_pick_runs_user ON user_pick_runs(username, started_at);
 CREATE INDEX IF NOT EXISTS idx_user_pick_runs_started ON user_pick_runs(started_at);

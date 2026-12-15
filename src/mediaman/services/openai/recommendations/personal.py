@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -14,24 +15,32 @@ import requests
 from plexapi.exceptions import PlexApiException
 
 from mediaman.core.time import now_utc
+from mediaman.services.ai import options as ai_options
 from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import key_state
 from mediaman.services.ai.options import option
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations._types import RecommendationItem
+from mediaman.services.openai.recommendations.candidates import (
+    Candidate,
+    candidate_pool,
+    seeds_of,
+)
 from mediaman.services.openai.recommendations.enrich import (
     ENRICH_SECONDS,
     enrich_recommendations,
 )
 from mediaman.services.openai.recommendations.mix import choose_mix
 from mediaman.services.openai.recommendations.persist import (
+    Title,
     held_titles,
     new_titles,
-    recent_rows,
+    pool_rows,
     row_titles,
     store_batch,
 )
+from mediaman.services.openai.recommendations.pick_outcomes import dismissed_titles, pick_outcomes
 from mediaman.services.openai.recommendations.plays import (
     PlayedTitle,
     marked_titles,
@@ -44,6 +53,10 @@ from mediaman.services.openai.recommendations.prompts import (
 )
 from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.taste import Taste, read_taste
+from mediaman.services.openai.recommendations.taste_portrait import (
+    portrait_prompt_block,
+    read_portrait,
+)
 from mediaman.services.plex_link.plex_tv import OWNER_ACCOUNT_ID
 from mediaman.services.plex_link.repository import PlexLink, get_link
 
@@ -62,17 +75,52 @@ _SCAN_MOST_SECONDS = 1200.0
 # The second call to the model begins only with this much of it left.
 _MIX_SECONDS = 30.0
 _PRESENT_WITHIN = timedelta(days=30)
+# Picks this old are made again whether or not anything changed.
+_PICKS_STALE = timedelta(days=7)
+_EARLY = timedelta(hours=1)
 _FAILED_WAITS = timedelta(hours=24)
+# The most of a person's time finding the real titles their picks are chosen from may take.
+_POOL_SECONDS = 45.0
+# A pick nothing was done with yet is told as left untouched only once it is this old.
+_OUTCOME_AFTER = timedelta(days=3)
 
 
 def has_enough_plays(conn: sqlite3.Connection, username: str) -> bool:
     return len(person_plays(conn, username)) >= MIN_TITLES
 
 
+def _every_days(conn: sqlite3.Connection) -> int:
+    """The days the admin set between a person's runs when something changed; one where that
+    setting is not known."""
+    read = getattr(ai_options, "picks_every_days", None)
+    return int(read(conn)) if callable(read) else 1
+
+
+def _changed_at(conn: sqlite3.Connection, username: str, plays: list[PlayedTitle]) -> str:
+    """When *username* last did something their picks are made from: played, rated, took off
+    Continue watching or marked watched a title, linked Plex, or had their portrait made."""
+    row = conn.execute(
+        "SELECT (SELECT MAX(r.updated_at) FROM user_ratings r JOIN admin_users u"
+        "   ON u.id = r.user_id WHERE u.username = :u),"
+        " (SELECT MAX(dismissed_at) FROM watch_dismissed WHERE username = :u),"
+        " (SELECT MAX(marked_at) FROM watch_progress WHERE username = :u)",
+        {"u": username},
+    ).fetchone()
+    link = get_link(conn, username)
+    times = [
+        plays[0].last_played if plays else "",
+        link.linked_at if link else "",
+        read_portrait(conn, username).made_at or "",
+        *(value or "" for value in row),
+    ]
+    return max(times)
+
+
 def eligible_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
-    """Who a scan makes picks for, the longest without a try first: people here in the last
-    30 days with enough plays, something new among them, no picks, or picks over 28 days old. One whose last run
-    failed waits a day."""
+    """Who picks are made for, the longest without a try first: people here in the last 30
+    days with enough plays and no picks, or whose last picks are a week old, or who did
+    something new since them that are as old as the admin's days between runs. One whose last
+    run failed waits a day."""
     since = (now - _PRESENT_WITHIN).isoformat()
     # Playing here takes a session, which signing out deletes.
     present = conn.execute(
@@ -82,6 +130,9 @@ def eligible_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
         "  WHERE w.username = u.username AND w.updated_at >= ?)",
         (since, since),
     ).fetchall()
+    # A run a little short of its days old counts: the daily job does not start to the second.
+    every = (now + _EARLY - timedelta(days=_every_days(conn))).isoformat()
+    week_ago = (now + _EARLY - _PICKS_STALE).isoformat()
     due: list[tuple[str, str]] = []
     for row in present:
         name = row["username"]
@@ -91,11 +142,9 @@ def eligible_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
         if len(plays) < MIN_TITLES:
             continue
         made = user_picks.last_started(conn, name, done_only=True)
-        link = get_link(conn, name)
-        newest = max(plays[0].last_played, link.linked_at if link else "")
         if (
-            newest > made
-            or made < (now - user_picks.PICKS_LAST).isoformat()
+            made <= week_ago
+            or (made <= every and _changed_at(conn, name, plays) > made)
             or not user_picks.fetch_picks(conn, name, latest_only=True)
         ):
             due.append((user_picks.last_started(conn, name, done_only=False), name))
@@ -165,6 +214,61 @@ def make_picks(
     return count
 
 
+@dataclass(frozen=True, slots=True)
+class _Beyond:
+    """What the model is told of a person beyond their plays: their taste portrait as its block,
+    the titles its lanes are shown best by, and what they did with earlier picks."""
+
+    taste: str = ""
+    anchors: tuple[tuple[str, ...], ...] = ()
+    outcomes: tuple[tuple[str, str, str], ...] = ()
+
+
+def _beyond(conn: sqlite3.Connection, username: str, plays: list[PlayedTitle]) -> _Beyond:
+    block = portrait_prompt_block(conn, username)
+    stored = read_portrait(conn, username).portrait
+    lanes = stored.lanes if block and stored else ()
+    fresh = (now_utc() - _OUTCOME_AFTER).isoformat()
+    outcomes = tuple(
+        (o.media_type, o.title, o.words)
+        for o in pick_outcomes(conn, username, plays)
+        # Left untouched is no news of a pick made a day ago.
+        if o.opened
+        or o.asked
+        or o.played
+        or o.dismissed
+        or o.level is not None
+        or o.picked_at <= fresh
+    )
+    return _Beyond(block, tuple(lane.anchors for lane in lanes), outcomes)
+
+
+def _known(
+    conn: sqlite3.Connection,
+    username: str,
+    plays: list[PlayedTitle],
+    marked: list[PlayedTitle],
+    stars: list[PlexRatedItem],
+    taste: Taste,
+    earlier: list[sqlite3.Row],
+) -> list[Title]:
+    """What may not be picked for *username*: what they played, marked watched, rated or took
+    off Continue watching, what the library holds, their recent picks and the shared ones."""
+    return [
+        *((p.kind, p.tmdb_id, p.title, None) for p in (*plays, *marked)),
+        *((r["type"], None, r["title"], None) for r in stars),
+        *held_titles(conn),
+        *row_titles(earlier),
+        *(
+            (kind, tmdb_id, title, None)
+            for kind, tmdb_id, title, _ in dismissed_titles(conn, username)
+        ),
+        # One rated up is known to them; one rated "not for me" may return, last.
+        *((r.media_type, r.tmdb_id, r.title or "", r.year) for r in taste.ratings if r.level != -1),
+        *((s.media_type, s.tmdb_id, s.title or "", s.year) for s in taste.seen),
+    ]
+
+
 def _make(
     conn: sqlite3.Connection,
     username: str,
@@ -173,6 +277,8 @@ def _make(
     secret_key: str,
     clock: Callable[[], float],
 ) -> int:
+    from mediaman.services.media_meta.tmdb import TmdbClient
+
     ends_at = clock() + _PERSON_SECONDS
     now = now_utc()
     # Before the plays, so plays of a link made after it cannot pass for its.
@@ -182,28 +288,38 @@ def _make(
         return 0
     marked = marked_titles(conn, username, plays)
     ratings = _own_ratings(link, plex_client)
-    own = recent_rows(conn, now, username=username)
+    own = pool_rows(conn, now, username)
     shared = conn.execute(  # nosec B608 - SHARED_ONLY is a fixed string
         f"SELECT title, year, media_type, tmdb_id FROM suggestions WHERE {SHARED_ONLY} AND"
         f" batch_id = (SELECT MAX(batch_id) FROM suggestions WHERE {SHARED_ONLY})"
     ).fetchall()
     previous = [r["title"] for r in own]
     history = option(conn, "ai_history_titles")
-    portrait = _portrait(plays, marked, ratings, read_taste(conn, username), previous, history)
-    items = generate_personal(conn, portrait, secret_key=secret_key)
+    taste = read_taste(conn, username)
+    beyond = _beyond(conn, username, plays)
+    portrait = _portrait(plays, marked, ratings, taste, previous, history, beyond)
+    client = TmdbClient.from_db(conn, secret_key)
+    pool: list[Candidate] = []
+    if client is not None:
+        pool_ends = min(ends_at, clock() + _POOL_SECONDS)
+        pool = candidate_pool(
+            client,
+            seeds_of(plays, taste.ratings, beyond.anchors),
+            new_titles(_known(conn, username, plays, marked, ratings, taste, [*own, *shared])),
+            today=now.date(),
+            has_time=lambda: clock() < pool_ends,
+        )
+    items = generate_personal(conn, portrait, pool, secret_key=secret_key)
     suggested = len(items)
     # Read again: they may have rated or marked something while the model was thinking.
-    taste = read_taste(conn, username)
-    known = [
-        *((p.kind, p.tmdb_id, p.title, None) for p in (*plays, *marked)),
-        *((r["type"], None, r["title"], None) for r in ratings),
-        *held_titles(conn),
-        *row_titles(own),
-        *row_titles(shared),
-        # One rated up is known to them; one rated "not for me" may return, last.
-        *((r.media_type, r.tmdb_id, r.title or "", r.year) for r in taste.ratings if r.level != -1),
-        *((s.media_type, s.tmdb_id, s.title or "", s.year) for s in taste.seen),
-    ]
+    is_new = new_titles(
+        _known(conn, username, plays, marked, ratings, read_taste(conn, username), [*own, *shared])
+    )
+    intro: list[str] = []
+
+    def accept(item: RecommendationItem) -> bool:
+        # A title of the model's own that TMDB did not find is no pick.
+        return (client is None or item.get("tmdb_id") is not None) and is_new(item)
 
     def choose(found: list[RecommendationItem]) -> list[RecommendationItem]:
         # What they cleared, kept from the AI or unlinked since the first call is not sent again.
@@ -214,20 +330,21 @@ def _make(
             found,
             option(conn, "ai_picks_per_person"),
             conn,
-            portrait=_portrait(plays, marked, ratings, told, previous, history),
+            portrait=_portrait(plays, marked, ratings, told, previous, history, beyond),
             levels=told.levels,
             may_ask=same_link
             # Not once the person is gone, nor for someone made anew under their name.
             and user_picks.is_unfinished(conn, username, run_id)
             and ends_at - clock() >= _MIX_SECONDS,
             secret_key=secret_key,
+            on_intro=intro.append,
         )
 
     enrich_recommendations(
         items,
         conn,
         secret_key,
-        accept=new_titles(known),
+        accept=accept,
         choose=choose,
         seconds=min(ENRICH_SECONDS, ends_at - clock()),
         clock=clock,
@@ -248,6 +365,7 @@ def _make(
         run_id=run_id,
         uses_plex=uses_plex,
         linked_at=link.linked_at if link else None,
+        intro=intro[0] if intro else None,
     )
 
 
@@ -258,11 +376,14 @@ def _portrait(
     taste: Taste,
     previous: list[str],
     history_titles: int,
+    beyond: _Beyond,
 ) -> Portrait:
     """What the model is told. Someone who keeps their history from the AI has the names of
-    what they played or marked watched, their stars and earlier picks sent, and nothing more."""
+    what they played or marked watched, their stars and earlier picks sent, and their taste
+    portrait where it was made without their history, and nothing more."""
     levels = taste.levels
     seen = [(m.kind, m.title) for m in marked if m.title]
+    named = [title for lane in beyond.anchors for title in lane]
     history: list[dict[str, object]] = [
         {
             "title": p.title,
@@ -274,7 +395,13 @@ def _portrait(
     ]
     if not taste.may_send:
         return make_portrait(
-            history, stars, list(dict.fromkeys(previous)), marked=seen, history=history_titles
+            history,
+            stars,
+            list(dict.fromkeys(previous)),
+            marked=seen,
+            history=history_titles,
+            taste=beyond.taste,
+            named=named,
         )
     ratings: list[dict[str, object]] = [
         {"title": r.title, "type": r.media_type, "level": r.level} for r in taste.ratings if r.title
@@ -289,6 +416,9 @@ def _portrait(
         asked_for=taste.asked_for,
         searches=taste.searches,
         history=history_titles,
+        outcomes=beyond.outcomes,
+        taste=beyond.taste,
+        named=named,
     )
 
 
