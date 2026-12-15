@@ -108,6 +108,7 @@
   var onSettled = null;
   var trailerLeftAt = 0;
   var drawnFor = null; // the title whose content stands in the body
+  var pageWork = null; // work for the page under a title still loading, done once the title is on screen
   var cameBack = null; // the title Back or Forward has just brought back, while the address settles
   var trailerStuck = null;
   var heroEase = null; // the hero's height, easing as the trailer comes or goes
@@ -785,6 +786,7 @@
     dropPicture();
     keepPlace();
     isOpen = false;
+    letPageOn();
     closedAt = Date.now();
     stopPolling();
     closeTrailer(false);
@@ -825,6 +827,7 @@
   }
 
   function shut() {
+    letPageOn(); // a preview taken back never drew the title its held work waited on
     stopMorph();
     root.hidden = true;
     unpull();
@@ -1150,8 +1153,10 @@
       settleHero();
       renderContent(true, old);
     }
-    // Its cards may have been drawn before it was marked elsewhere.
-    if (core.markOf(data) && window.MMWatch.marks) window.MMWatch.marks.paint(core.markOf(data), !!data.watched);
+    // Its cards may have been drawn before it was marked elsewhere; under the title, they wait for it to be drawn.
+    if (core.markOf(data) && window.MMWatch.marks) {
+      afterPaint(function () { if (c.data === data) window.MMWatch.marks.paint(core.markOf(data), !!data.watched); });
+    }
     if (c.atEpisodes) toEpisodes();
     if (data.download && data.download.answered === false && !c.askedLate) askLate(c);
     if (hasFacts(c)) loadFacts(c);
@@ -1376,6 +1381,7 @@
   }
 
   function renderLoading() {
+    pageWork = pageWork || [];
     root.setAttribute('aria-busy', 'true');
     root.classList.remove('is-short', 'is-late');
     var origin = cur.origin && cur.origin.closest ? cur.origin : null;
@@ -1486,6 +1492,7 @@
   }
 
   function renderFailed(err) {
+    letPageOn();
     root.removeAttribute('aria-busy');
     if (cur.data && cur.data.draft) {
       // What its preview says of it stays.
@@ -1882,6 +1889,7 @@
     // A title come back to stands where it stood when it was left.
     var rows = drawnFor === cur && body.querySelector('.ttl__season:not(.is-gone) .watch-episodes');
     var rowsAt = rows ? rows.place && rows.place() : cur.rows;
+    var firstDraw = drawnFor !== cur;
     cur.rows = null;
     // A long season drawn again in place keeps its rows where they stand: laid out anew, they would hold the page up.
     var keep = !fresh && !old && rows && rows.renew ? rows.closest('.ttl__seasonsec') : null;
@@ -1934,7 +1942,9 @@
       return;
     }
     if (!d.in_library) placeSeasons();
-    var sec = d.in_library && d.kind !== 'movie' && d.episodes && d.episodes.length ? episodesSection(d, rowsAt, keep) : null;
+    // Drawn for the first time, the rows out of sight come once it is on screen.
+    var soon = fresh && firstDraw && !rowsAt;
+    var sec = d.in_library && d.kind !== 'movie' && d.episodes && d.episodes.length ? episodesSection(d, rowsAt, keep, soon) : null;
     if (keep && sec !== keep) keep.remove();
     if (!sec) cur.seasonLoading = null;
     else if (sec !== keep) body.appendChild(sec);
@@ -1970,6 +1980,25 @@
     restoreFocus(key);
     drawnFor = cur;
     if (view) settleView(view);
+    letPageOn();
+  }
+
+  /* *fn* once the frame being drawn is on screen. */
+  function afterPaint(fn) {
+    requestAnimationFrame(function () { setTimeout(fn, 0); });
+  }
+
+  /* *fn*, work for the page under the title: at once, or, while a title loads, once it is drawn,
+     as that is what is looked at and what would wait on it. */
+  function underTitle(fn) {
+    if (pageWork) pageWork.push(fn);
+    else fn();
+  }
+
+  function letPageOn() {
+    var fns = pageWork;
+    pageWork = null;
+    if (fns && fns.length) afterPaint(function () { fns.forEach(function (fn) { fn(); }); });
   }
 
   var castShown = null; // the cast section drawn last, and of whom
@@ -4632,9 +4661,12 @@
   var ROWS_NEAR = 10;
   var ROWS_NEAR_PX = 1500;
   var ROWS_KEPT_PX = 3000;
+  // No row is shorter than this: a list drawn afresh draws as many as fit the window before its first frame.
+  var ROW_LEAST_PX = 48;
 
-  /* *at*: the rows to draw at once, as the list's place() told them when it is drawn anew. */
-  function episodeList(episodes, label, at) {
+  /* *at*: the rows to draw at once, as the list's place() told them when it is drawn anew.
+     *soon*: only the rows the window can show are drawn now, the rest once it is on screen. */
+  function episodeList(episodes, label, at, soon) {
     var ol = el('ol', 'watch-episodes');
     ol.setAttribute('aria-label', label);
     var whole = episodes.length <= ROWS_AT_ONCE || typeof IntersectionObserver !== 'function';
@@ -4657,7 +4689,17 @@
       for (; drawn < to; drawn++) fresh.push(ol.appendChild(row(drawn)));
       return fresh;
     }
-    more(whole ? episodes.length : Math.max(ROWS_AT_ONCE, (at ? at.to : 0) - first));
+    var n = whole ? episodes.length : Math.max(ROWS_AT_ONCE, (at ? at.to : 0) - first);
+    var upTo = first + n;
+    more(soon ? Math.min(n, Math.ceil(window.innerHeight / ROW_LEAST_PX)) : n);
+    if (drawn < upTo) {
+      afterPaint(function () {
+        if (!ol.isConnected) return;
+        var fresh = more(upTo - drawn);
+        if (fresh.length && typeof ResizeObserver === 'function') fitNow(fresh);
+        if (!whole) watch();
+      });
+    }
     if (whole) return ol;
     if (pad) ol.style.paddingTop = pad + 'px';
     /* Where the list stands: the rows drawn down to the last in sight, and the room above them. */
@@ -4756,9 +4798,16 @@
     var near = new IntersectionObserver(function (seen) {
       if (seen.some(function (one) { return one.isIntersecting; })) grow();
     }, { root: root, rootMargin: '0px 0px ' + ROWS_NEAR_PX + 'px 0px' });
+    /* The first row come within reach of the screen from above, or below its top as by a jump:
+       an engine may tell a scroll frames late, and the rows there are wanted at once. */
+    var head = new IntersectionObserver(function (seen) {
+      if (seen.some(function (one) { return one.isIntersecting; })) lookUp();
+    }, { root: root, rootMargin: ROWS_NEAR_PX + 'px 0px 1000000px 0px' });
     function watch() {
       near.disconnect();
       if (drawn < episodes.length) near.observe(ol.lastElementChild);
+      head.disconnect();
+      if (first) head.observe(ol.firstElementChild);
     }
     function grow() {
       near.disconnect();
@@ -4825,6 +4874,7 @@
       looking = false;
       if (!ol.isConnected) {
         root.removeEventListener('scroll', onScroll);
+        head.disconnect();
         return;
       }
       if (!first) return;
@@ -4853,8 +4903,8 @@
   }
 
   /* The season on show: what is said of it, and its episodes. *was*: the panel on show, which
-     stays with its list where that takes these episodes. */
-  function seasonPanel(s, episodes, at, was) {
+     stays with its list where that takes these episodes. *soon*: as episodeList takes it. */
+  function seasonPanel(s, episodes, at, was, soon) {
     var about = (cur.picked && cur.pickedAbout) || s || {};
     var name = s ? seasonName(s) : 'Season';
     var list = was && was.querySelector('.watch-episodes');
@@ -4873,7 +4923,7 @@
       return was;
     }
     panel.appendChild(box);
-    panel.appendChild(episodeList(episodes, name + ' episodes', at));
+    panel.appendChild(episodeList(episodes, name + ' episodes', at, soon));
     return panel;
   }
 
@@ -5063,8 +5113,9 @@
   function seasonName(s) { return s.name || 'Season ' + s.number; }
 
   /* *at*: where the season on show stands, for it to be drawn anew there. *was*: the section on
-     show, which stays, with its season's rows, where it shows these episodes. */
-  function episodesSection(d, at, was) {
+     show, which stays, with its season's rows, where it shows these episodes. *soon*: as
+     episodeList takes it. */
+  function episodesSection(d, at, was, soon) {
     var sec = el('section', 'ttl__seasonsec');
     sec.style.marginTop = cur.room ? cur.room + 'px' : '';
     var head = el('div', 'ttl__sec-head');
@@ -5104,7 +5155,7 @@
       viewport.appendChild(nav);
       sec.appendChild(viewport);
     }
-    var panel = seasonPanel(shown, cur.picked || d.episodes, at, was && was.querySelector('.ttl__season:not(.is-gone)'));
+    var panel = seasonPanel(shown, cur.picked || d.episodes, at, was && was.querySelector('.ttl__season:not(.is-gone)'), soon);
     if (cur.seasonLoading) seasonWaits(panel, true);
     if (was && panel.parentNode === was) {
       was.style.marginTop = sec.style.marginTop;
@@ -5829,6 +5880,7 @@
     openDrawn: openDrawn,
     undraw: undraw,
     // Whether the address leads back to a title left earlier, which comes back as it was.
-    waiting: function () { var ref = hashRef(); return !!ref && !!kept[ref]; }
+    waiting: function () { var ref = hashRef(); return !!ref && !!kept[ref]; },
+    underTitle: underTitle
   };
 })();

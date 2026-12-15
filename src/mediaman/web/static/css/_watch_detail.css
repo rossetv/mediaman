@@ -860,7 +860,10 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 
 /* ── Episodes ── */
 
-.ttl .watch-episodes { list-style: none; display: flex; flex-direction: column; gap: 4px; padding: 0; margin-left: 0; max-width: none; }
+/* A block, not a flex column: WebKit lays every row of a flex column out twice, which a long
+   season's hundred rows drawn at a time feel. */
+.ttl .watch-episodes { list-style: none; padding: 0; margin-left: 0; max-width: none; }
+.ttl .watch-eprow + .watch-eprow { margin-top: 4px; }
 .ttl .watch-ep {
   grid-area: 1 / 1;
   --ep-thumb: 184px;

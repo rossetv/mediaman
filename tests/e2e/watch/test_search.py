@@ -1,33 +1,49 @@
 """Typed searches in a real browser, Chromium and WebKit: what the results show from one animation
-frame to the next while the library and TMDB answer. Each frame is read in the page as it is drawn;
-either answer can be held back, as a slow disk or a slow TMDB would."""
+frame to the next while the library and TMDB answer. Each frame is read in the page as it is drawn,
+or, where a test holds the page, at set steps of its paused clock and its held animations, the same
+on any machine; either answer can be held back, as a slow disk or a slow TMDB would."""
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
 from tests.e2e.watch import capture
+from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
 
 # Each test starts in the usual state, whatever the one before it left.
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 # Holds the library's answers back by window.__delay.lib ms and TMDB's by .tmdb; window.__asked
-# and window.__answered are when the last of each was asked and came.
+# and window.__answered are when the last of each was asked and came. An answer is read whole, then
+# handed over on the page clock's next turn, so on a paused clock it takes no time of the page's own
+# and lands in the step after it came; window.__out counts those still on the network.
 _DELAY = """lib => {
   const f = window.fetch;
   window.__delay = { lib, tmdb: 0 };
   window.__asked = {};
   window.__answered = {};
+  window.__out = 0;
+  const later = v => new Promise((ok, no) => setTimeout(() => (v instanceof Error ? no : ok)(v)));
   window.fetch = function (u, o) {
     const url = String((u && u.url) || u);
     const own = /\\/api\\/watch\\/search\\?/.test(url);
     const part = own ? 'lib' : /\\/api\\/watch\\/search\\/tmdb\\?/.test(url) ? 'tmdb' : '';
     if (!part) return f.call(this, u, o);
     window.__asked[part] = performance.now();
-    const go = () => f.call(this, u, o).then(r => { window.__answered[part] = performance.now(); return r; });
+    const go = () => {
+      window.__out++;
+      return f.call(this, u, o).then(r => r.text().then(body => {
+        window.__answered[part] = performance.now();
+        const { status, statusText, ok, headers, url, redirected, type } = r;
+        return { status, statusText, ok, headers, url, redirected, type,
+          text: () => Promise.resolve(body), json: () => Promise.resolve().then(() => JSON.parse(body)) };
+      })).catch(e => e).then(v => { window.__out--; return later(v); });
+    };
     const ms = window.__delay[part];
     return ms ? new Promise(r => setTimeout(r, ms)).then(go) : go();
   };
@@ -38,10 +54,9 @@ _DELAY = """lib => {
 # while the library is slow to answer, its box and its words' boxes; each results grid's own
 # opacity and whether it waits (aria-busy); the headings; the "No
 # matches" lines, and whether each is fading out. window.__lineAt is when a line first showed.
-_RECORD = """() => {
-  const ids = new WeakMap();
-  let next = 1;
-  const id = n => { if (!ids.has(n)) ids.set(n, next++); return ids.get(n); };
+_READ = """() => {
+  const ids = window.__ids || (window.__ids = new WeakMap());
+  const id = n => { if (!ids.has(n)) ids.set(n, ids.next = (ids.next || 0) + 1); return ids.get(n); };
   const box = n => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
   const shows = (n, stop) => {
     let o = 1;
@@ -87,49 +102,92 @@ _RECORD = """() => {
     }
     return f;
   };
+  return read();
+}"""
+_RECORD = """() => {
   window.__frames = [];
   window.__lineAt = 0;
+  const read = READ;
   const tick = () => { if (!window.__frames) return; window.__frames.push(read()); requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
-}"""
+}""".replace("READ", _READ)
 _STOP = "() => { const f = window.__frames; window.__frames = null; return f; }"
 _AT_REST = """() => !document.querySelector('.results-ghosts > *, .is-leaving')
   && document.getAnimations().every(a => a.playState !== 'running'
     || !Number.isFinite(a.effect.getComputedTiming().endTime))"""
 
 
-def _open(browser: Any, app: WatchApp, viewport: str, slow_ms: int = 0) -> Any:
+def _open(
+    browser: Any, app: WatchApp, viewport: str, slow_ms: int = 0, paused: bool = False
+) -> Any:
+    """The home page with its search open. *paused*: the page's clock stands still from the start
+    and runs only as a test moves it on, so its timers fire at set moments."""
     context = capture.new_context(
-        browser, app.url, viewport=viewport, token=app.token("amy"), clock=False
+        browser, app.url, viewport=viewport, token=app.token("amy"), clock=paused
     )
+    if paused:
+        context.clock.pause_at(datetime.fromisoformat(lib.NOW) + timedelta(seconds=1))
     context.add_init_script(f"({_DELAY})({slow_ms})")
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.errors = errors  # type: ignore[attr-defined]
     page.goto(f"{app.url}/")
-    capture.settle(page)
+    _rest(page, paused)
     if viewport == "390":
         page.click(".watch-search")
+        _rest(page, paused)
     page.click("#watch-search")
+    _rest(page, paused)
     return page
+
+
+def _rest(page: Any, paused: bool) -> None:
+    if paused:
+        page.clock.run_for(1000)
+    capture.settle(page)
 
 
 def _type(page: Any, text: str) -> None:
     page.keyboard.type(text, delay=100)
 
 
+_SHOWN = (
+    "t => t === null ? !!document.querySelector('.watch-results__line')"
+    " : [...document.querySelectorAll('#watch-results .watch-card__title')]"
+    ".some(n => n.textContent.trim() === t)"
+)
+
+
 def _search(page: Any, text: str, title: str | None) -> None:
     """Type *text* and wait until the results, *title* among them, stand at rest; with no
     *title*, until "No matches" does."""
     _type(page, text)
-    page.wait_for_function(
-        "t => t === null ? !!document.querySelector('.watch-results__line')"
-        " : [...document.querySelectorAll('#watch-results .watch-card__title')]"
-        ".some(n => n.textContent.trim() === t)",
-        arg=title,
-    )
+    page.wait_for_function(_SHOWN, arg=title)
     page.wait_for_function(_AT_REST)
+
+
+def _film(page: Any, until: str = "() => true", at_least_ms: float = 0) -> list[dict]:
+    """Frames of a held page on its paused clock, one each 16 ms (see `capture.film`)."""
+    return capture.film(
+        page,
+        _READ,
+        until=until,
+        at_least_ms=at_least_ms,
+        clock=True,
+        quiet="() => window.__out === 0",
+    )
+
+
+def _search_held(page: Any, text: str, title: str) -> list[dict]:
+    """`_search`, a key each 100 ms, on a held page and its paused clock: every frame from the
+    first key until the results, *title* among them, stand at rest."""
+    frames = []
+    for key in text:
+        page.keyboard.type(key)
+        frames += _film(page, at_least_ms=100)
+    frames += _film(page, f"() => ({_SHOWN})({json.dumps(title)}) && ({_AT_REST})()")
+    return frames
 
 
 def _meet(a: list[float], b: list[float], margin: float = 4) -> bool:
@@ -177,16 +235,13 @@ def _copies_out_of_place(frames: list[dict]) -> list[str]:
     return out
 
 
-@pytest.mark.frames
-@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_skeletons_fade_where_they_stood_when_the_library_answers(
     browser: Any, watch_app: WatchApp, viewport: str
 ) -> None:
-    page = _open(browser, watch_app, viewport, slow_ms=700)
-    page.evaluate(_RECORD)
-    _search(page, "Tallow Hill", "Tallow Hill")
-    frames = page.evaluate(_STOP)
+    page = _open(browser, watch_app, viewport, slow_ms=700, paused=True)
+    capture.hold(page)
+    frames = _search_held(page, "Tallow Hill", "Tallow Hill")
     assert any(c["skel"] and c["ghost"] for f in frames for c in f["cards"]), "no skeleton left"
     assert _copies_out_of_place(frames) == []
     assert _words_over_words(frames) == []
@@ -286,27 +341,24 @@ def test_a_search_that_swaps_two_neighbours_keeps_every_card_in_its_section_and_
     assert page.errors == []
 
 
-@pytest.mark.frames
-@capture.steady_frames
 @pytest.mark.parametrize("scrolled", [False, True])
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_cleared_results_fade_where_they_stood_before_the_rows_and_sheet_come_in(
     browser: Any, watch_app: WatchApp, viewport: str, scrolled: bool
 ) -> None:
-    page = _open(browser, watch_app, viewport)
+    page = _open(browser, watch_app, viewport, paused=True)
+    capture.hold(page)
     # Sixteen titles: the results are taller than the screen, to be scrolled.
-    _search(page, "The", "The Salt Merchant")
+    _search_held(page, "The", "The Salt Merchant")
     if scrolled:
         page.evaluate("() => window.scrollBy(0, 200)")
         page.wait_for_function("() => window.scrollY > 0")
+        _film(page, _AT_REST)
     top = page.eval_on_selector(
         "#watch-results .results-group__title", "h => h.getBoundingClientRect().top"
     )
-    page.evaluate(_RECORD)
     page.click("#watch-search-clear")
-    page.wait_for_function("() => document.querySelector('.watch-sheet.is-on')")
-    page.wait_for_function(_AT_REST)
-    frames = page.evaluate(_STOP)
+    frames = _film(page, f"() => !!document.querySelector('.watch-sheet.is-on') && ({_AT_REST})()")
     leaving = [
         (n, f["leaving"][0])
         for n, f in enumerate(frames)
@@ -393,23 +445,18 @@ def test_a_no_matches_still_coming_in_never_brightens_as_it_goes(
     assert page.errors == []
 
 
-@pytest.mark.frames
-@capture.steady_frames
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_first_search_arrives_as_one_set_in_order_with_no_skeleton_for_a_quick_answer(
     browser: Any, watch_app: WatchApp, viewport: str
 ) -> None:
     # A library that answers in a few tens of milliseconds, as a busy one does.
-    page = _open(browser, watch_app, viewport, slow_ms=60)
-    page.evaluate(_RECORD)
-    _search(page, "Orchard", "Glass Orchard")
-    frames = page.evaluate(_STOP)
+    page = _open(browser, watch_app, viewport, slow_ms=60, paused=True)
+    capture.hold(page)
+    frames = _search_held(page, "Orchard", "Glass Orchard")
     quick = page.evaluate("() => window.__answered.lib - window.__asked.lib")
-    if quick < 130:
-        skeleton = max([c["o"] for f in frames for c in f["cards"] if c["skel"]] or [0])
-        assert skeleton < 0.05, (
-            f"a skeleton showed at {skeleton:.2f} for an answer in {quick:.0f} ms"
-        )
+    assert quick < 130, quick
+    skeleton = max([c["o"] for f in frames for c in f["cards"] if c["skel"]] or [0])
+    assert skeleton < 0.05, f"a skeleton showed at {skeleton:.2f} for an answer in {quick:.0f} ms"
     end = page.eval_on_selector_all(
         "#watch-results .results-group__title, #watch-results .watch-card__title",
         "ns => ns.map(n => n.textContent.trim())",

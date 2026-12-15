@@ -138,7 +138,7 @@
     if (track.mmPager) { track.mmPager.shift(-x); return; }
     if (x === (track.mmX || 0)) return;
     track.mmX = x;
-    move(track, 'translateX(' + x + 'px)');
+    move(track.parentNode, 'translateX(' + x + 'px)');
   }
 
   /* The pictures of the cards near `at`; the rest wait, so a long row costs a weak TV little. */
@@ -155,17 +155,31 @@
   }
 
   /* Only the cards near `at` are drawn: painting every card of a season of thousands took seconds
-     a frame. Each move touches only the cards that come near or go far. */
+     a frame. Each move touches only the cards that come near or go far. The far ones but the first
+     two and the last are also taken out of the layout, a margin standing in for them, so that what a
+     move changes lays out a few dozen cards, not thousands; those three keep their places measured
+     (slide, measure). */
   function near(track, at) {
-    var cards = track.children, was = track.mmNear, i;
-    var lo = Math.max(0, at - NEAR), hi = Math.min(cards.length - 1, at + NEAR);
+    var cards = track.children, n = cards.length, was = track.mmNear, i;
+    var lo = Math.max(0, at - NEAR), hi = Math.min(n - 1, at + NEAR);
     if (!was) {
-      for (i = 0; i < cards.length; i++) cards[i].classList[i < lo || i > hi ? 'add' : 'remove']('is-far');
+      track.mmStep = n > 1 ? measure(track)[0] : 0;
+      for (i = 0; i < n; i++) {
+        far(cards[i], i < lo || i > hi, i > 1 && i < n - 1);
+        cards[i].style.marginLeft = '';
+      }
     } else {
-      for (i = was[0]; i <= was[1] && i < cards.length; i++) if (i < lo || i > hi) cards[i].classList.add('is-far');
-      for (i = lo; i <= hi; i++) cards[i].classList.remove('is-far');
+      for (i = was[0]; i <= was[1] && i < n; i++) if (i < lo || i > hi) far(cards[i], true, i > 1 && i < n - 1);
+      for (i = lo; i <= hi; i++) far(cards[i], false, false);
+      if (cards[was[0]]) cards[was[0]].style.marginLeft = '';
     }
+    if (lo > 2) cards[lo].style.marginLeft = (lo - 2) * track.mmStep + 'px';
+    if (n > 1) cards[n - 1].style.marginLeft = hi < n - 2 ? (n - 2 - hi) * track.mmStep + 'px' : '';
     track.mmNear = [lo, hi];
+  }
+  function far(card, hidden, out) {
+    card.classList[hidden ? 'add' : 'remove']('is-far');
+    card.classList[hidden && out ? 'add' : 'remove']('is-out');
   }
 
   /* A row of cards under `heading`, on `page`: {section, track}. `fill(track)` adds the cards. */
@@ -173,16 +187,19 @@
     var section = parent.appendChild(node('section', 'tvt-sec' + (className ? ' ' + className : '')));
     if (heading) section.appendChild(node('h2', 'tvt-h', heading));
     var holder = section.appendChild(node('div', 'tvt-strip'));
-    var track = holder.appendChild(node('div', 'tvt-track'));
+    // The cards slide on a holder of their own: WebKit styles every child of an element whose
+    // transform changes afresh, thousands in a long season.
+    var track = holder.appendChild(node('div', 'tvt-slide')).appendChild(node('div', 'tvt-track'));
     track.mmPager = TV.rows.pager(holder, track, function () { return measure(track); }, function (first, whole) {
       wake(track, first + Math.floor(whole / 2));
-    });
+    }, track.parentNode);
     TV.focus.row(track, {
       onFocus: function (item, at, how) {
         // A page moved under a pointer would bring another row under it.
         if (how !== 'pointer') page.reach(section);
-        slide(track, item, how);
+        // The cards about it drawn first: a card far along was out of the layout, with no place.
         wake(track, at);
+        slide(track, item, how);
       },
     });
     return { section: section, track: track };
@@ -196,17 +213,17 @@
 
   /* After the cards are in: pictures near `at` load, and coming into the row lands on it, at once. */
   function ready(track, at) {
-    var look = track.style;
+    var slider = track.parentNode, look = slider.style;
     look.webkitTransition = look.transition = 'none';
     track.mmPager.shift(0);
-    move(track, 'translateX(0px)');
+    move(slider, 'translateX(0px)');
     if (at > 0 && track.children[at]) {
       track.mmLast = at;
       slide(track, track.children[at], 'key');
     } else {
       track.mmLast = -1;
     }
-    void track.offsetWidth;
+    void slider.offsetWidth;
     look.webkitTransition = look.transition = '';
     track.mmNear = null;
     wake(track, at);
@@ -948,7 +965,7 @@
 
   function tabsOf(s, low, shown, at) {
     var holder = low.appendChild(node('section', 'tvt-sec is-tabs')).appendChild(node('div', 'tvt-strip'));
-    var tabs = TV.focus.row(holder.appendChild(node('div', 'tvt-track tvt-tabs')), {
+    var tabs = TV.focus.row(holder.appendChild(node('div', 'tvt-slide')).appendChild(node('div', 'tvt-track tvt-tabs')), {
       onFocus: function (item, at, how) {
         if (how !== 'pointer') s.page.reach(s.eps.section);
         slide(tabs, item, how);
@@ -970,7 +987,7 @@
       tab.mmKey = 'season ' + shown[i].number;
     }
     // A pointer pages the tabs as it does a row of cards.
-    tabs.mmPager = TV.rows.pager(holder, tabs, function () { return spread(tabs); }, function () {});
+    tabs.mmPager = TV.rows.pager(holder, tabs, function () { return spread(tabs); }, function () {}, tabs.parentNode);
     tabs.mmPager.shift(0);
     if (at > 0) slide(tabs, tabs.children[at], 'key');
   }

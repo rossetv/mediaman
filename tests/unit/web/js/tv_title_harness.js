@@ -228,19 +228,19 @@ const SCENARIOS = {
       'app/title/show-5': SHOW({ episodes: [1, 2, 3, 4, 5].map(EPISODE) }),
       'app/title/show-5/season/2': { ok: true, episodes: [EPISODE(1), EPISODE(2)] },
     }, true);
-    const track = t.appDoc.querySelector('.is-eps .tvt-track');
+    const track = t.appDoc.querySelector('.is-eps .tvt-track'), slider = track.parentNode;
     const moves = [];
-    let shown = track.style.transform;
-    Object.defineProperty(track.style, 'transform', {
+    let shown = slider.style.transform;
+    Object.defineProperty(slider.style, 'transform', {
       get: () => shown,
-      set: (how) => { shown = how; moves.push({ how, transition: track.style.transition || '' }); },
+      set: (how) => { shown = how; moves.push({ how, transition: slider.style.transition || '' }); },
     });
     t.win.TV.focus.to(track.children[3]);
     await t.step(50);
     const slid = moves.length;
     t.hit('Season 2', '.tvt-tab');
     await t.step(400);
-    return { slid, switched: moves.slice(slid), transition: track.style.transition || '', errors: t.errors };
+    return { slid, switched: moves.slice(slid), transition: slider.style.transition || '', errors: t.errors };
   },
   // A library show Plex does not answer for: Try again, focused, reads it again (`how`: 'back'
   // for Plex answering by then, 'still' for it still not answering).

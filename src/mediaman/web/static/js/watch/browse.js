@@ -1072,8 +1072,12 @@
       var content = el('div', 'watch-discover');
       content.appendChild(el('p', 'watch-group-label', 'Discover'));
       rows.forEach(function (r) { content.appendChild(r); });
-      fill(slot, content);
-      if (landing) showRecommended();
+      function show() {
+        fill(slot, content);
+        if (landing) showRecommended();
+      }
+      if (watch.detail) watch.detail.underTitle(show);
+      else show();
     });
   }
 

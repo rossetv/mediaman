@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -14,11 +15,11 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 HUGE = 9999
-# The longest the page may go without answering, in ms; drawing every row at once took many
-# seconds, so this leaves room for a slow, shared machine.
-STALL_MS = 2500
-# Opening a season of thousands also parses its page and its list, which a slow shared machine
-# takes seconds over; drawing every row took far longer still.
+# The longest the page may go without answering, in ms; drawing every row at once took seconds.
+STALL_MS = 1000
+# Opening the title, from the page's first script on: WebKit on a shared CI runner goes over a
+# second without answering there (up to two), where Chromium keeps under one; drawing every row
+# took far longer still.
 OPEN_STALL_MS = 5000
 
 # From the page's first script on, the longest gap between two ticks of a 10 ms timer: how long
@@ -96,7 +97,35 @@ def _open_show(
     href = page.locator(f'a[href^="{show}"]').first.get_attribute("href")
     page.goto(f"{app.url}{href}")
     page.wait_for_selector(".ttl .watch-eprow", timeout=60000)
+    # An admin's facts are asked for once the title has come, and what stands below glides when
+    # they take their placeholder's place: a reading of the rows taken then sees that glide.
+    page.wait_for_function(
+        "() => !document.querySelector('.ttl-facts[aria-busy=\"true\"]')", timeout=10000
+    )
     return page
+
+
+# The list as it stands, for a draw that never came: its place, its first and last rows and how
+# far they stand from the screen, whether it waits or has gone, and how many frames the page
+# drew in half a second.
+_LIST_STATE = """async () => {
+  const ttl = document.querySelector('.ttl');
+  const ol = ttl.querySelector('.watch-episodes');
+  const view = ttl.getBoundingClientRect();
+  const at = (li) => li.getAttribute('aria-posinset');
+  let frames = 0;
+  const from = performance.now();
+  await new Promise((done) => {
+    const tick = () => { frames += 1; if (performance.now() - from > 500) done(); else requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  return { lists: ttl.querySelectorAll('.watch-episodes').length, gone: !!ol.closest('.is-gone'),
+    inert: ol.inert, scrollTop: ttl.scrollTop, scrollHeight: ttl.scrollHeight, pad: ol.style.paddingTop,
+    rows: ol.children.length, first: at(ol.firstElementChild), last: at(ol.lastElementChild),
+    firstAbove: view.top - ol.firstElementChild.getBoundingClientRect().top,
+    lastBelow: ol.lastElementChild.getBoundingClientRect().bottom - view.bottom,
+    focus: document.activeElement.className, frames, visibility: document.visibilityState };
+}"""
 
 
 def _draw_rows(page: Any, at_least: int) -> None:
@@ -106,7 +135,10 @@ def _draw_rows(page: Any, at_least: int) -> None:
             "() => document.querySelector('.ttl .watch-episodes').lastElementChild"
             ".scrollIntoView({ block: 'end' })"
         )
-        page.wait_for_function(f"() => ({_DRAWN})() > {drawn}", timeout=10000)
+        try:
+            page.wait_for_function(f"() => ({_DRAWN})() > {drawn}", timeout=10000)
+        except PlaywrightTimeoutError as e:
+            raise AssertionError(f"no rows drawn past {drawn}: {page.evaluate(_LIST_STATE)}") from e
 
 
 # Counts the episode rows put on the page from now on, and starts the stall afresh.
@@ -330,9 +362,12 @@ def test_a_row_with_the_focus_far_above_is_let_go_and_has_it_again_once_back(
 
 
 # Frames drawn after the panel is scrolled to *at* until one shows an episode row on screen; it
-# gives up at 120, which is what a list that stays blank comes to.
-_BLANK_FRAMES = """(at) => new Promise((done) => {
+# gives up at 120, which is what a list that stays blank comes to. *late*: the page is told of
+# the scroll no sooner than that, as an engine on a slow machine can tell it frames late.
+_BLANK_FRAMES = """([at, late]) => new Promise((done) => {
   const ttl = document.querySelector('.ttl');
+  const hush = (e) => { if (e.target === ttl) e.stopImmediatePropagation(); };
+  if (late) window.addEventListener('scroll', hush, true);
   ttl.scrollTop = at;
   let frames = 0;
   const look = () => {
@@ -341,7 +376,10 @@ _BLANK_FRAMES = """(at) => new Promise((done) => {
       const r = li.getBoundingClientRect();
       return r.bottom > view.top && r.top < view.bottom;
     });
-    if (seen || frames > 120) done(frames);
+    if (seen || frames > 120) {
+      window.removeEventListener('scroll', hush, true);
+      done(frames);
+    }
     else { frames += 1; requestAnimationFrame(look); }
   };
   requestAnimationFrame(look);
@@ -349,8 +387,9 @@ _BLANK_FRAMES = """(at) => new Promise((done) => {
 
 
 @pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+@pytest.mark.parametrize("late", [False, True], ids=["told-at-once", "told-late"])
 def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, late: bool
 ) -> None:
     page = _open_show(browser, watch_state, HUGE)
     capture.settle(page)
@@ -361,13 +400,13 @@ def test_a_jump_into_the_middle_of_a_huge_season_shows_its_rows_at_once(
         " return document.querySelector('.ttl').scrollTop + ol.getBoundingClientRect().top"
         " + parseFloat(ol.style.paddingTop) / 2; }"
     )
-    blank = page.evaluate(_BLANK_FRAMES, middle)
+    blank = page.evaluate(_BLANK_FRAMES, [middle, late])
     at = page.evaluate(
         "() => [...document.querySelectorAll('.ttl .watch-eprow')].map((li) =>"
         " Number(li.getAttribute('aria-posinset')))[0]"
     )
     page.context.close()
-    # A slow machine takes a few frames to draw; a list drawn a hundred rows a frame takes twenty.
+    # Linux WebKit tells the page of the scroll some 5 frames late, before the page can act on it.
     assert blank <= 10
     assert 1300 < at < 2700
 
