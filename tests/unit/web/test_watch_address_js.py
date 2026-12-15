@@ -274,6 +274,10 @@ def test_a_held_row_that_goes_on_moving_is_the_persons() -> None:
     assert _run("aRowTheyScrollWithoutAnEvent") == {"left": 600}
 
 
+def test_a_held_row_scrolled_to_a_card_given_the_focus_without_a_key_is_the_persons() -> None:
+    assert _run("aRowScrolledToAFocusedCard") == {"focused": 5000, "alone": 0}
+
+
 def test_a_swap_leaves_the_page_where_the_person_had_it() -> None:
     assert _run("aSwap") == {"back": 2000, "withTheRow": 1940, "theirs": 1700, "fromTheTop": 90}
 

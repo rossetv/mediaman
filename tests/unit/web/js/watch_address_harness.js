@@ -352,6 +352,25 @@ const scenarios = {
     return { held, snap, taken, alone: again.scrollLeft, theirs: theirs.scrollLeft };
   },
 
+  // A screen reader or voice control moves the focus to a card far along a held row, with no key:
+  // the row scrolled to it is the person's. With the focus left where it was, it is Safari's own.
+  async aRowScrolledToAFocusedCard() {
+    const run = (focus) => {
+      const p = open(makeTab('/watch'), { unstarted: true });
+      const s = rowOf(p, 'trending', 6000);
+      const card = s.appendChild(build(p.doc, ['a', { 'data-title-ref': 'tmdb-movie-1' }]));
+      // The card stands 5000 px along the row's content, wherever the row is scrolled.
+      s.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 200, width: 100, height: 200 });
+      card.getBoundingClientRect = () => ({ left: 5000 - s.scrollLeft, right: 5050 - s.scrollLeft, top: 0, bottom: 200, width: 50, height: 200 });
+      p.address.start();
+      if (focus) card.focus();
+      s.scrollTo({ left: 5000 });
+      p.frame(4);
+      return s.scrollLeft;
+    };
+    return { focused: run(true), alone: run(false) };
+  },
+
   async aRowTheyScrollWithoutAnEvent() {
     const p = comeBack();
     const s = rowOf(p, 'movies', 2000);
