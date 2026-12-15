@@ -93,3 +93,15 @@ def test_a_second_start_changes_nothing(tmp_path):
     again = connection.init_db(path)
 
     assert _users(again) == users
+
+
+def test_dropping_the_list_logs_how_many_without_an_address(tmp_path, caplog):
+    path = str(tmp_path / "old.db")
+    _old_database(path)
+
+    with caplog.at_level("INFO", logger="mediaman.db.connection"):
+        connection.init_db(path)
+
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "guests=4 weekly_turned_off=1" in logged
+    assert "@" not in logged

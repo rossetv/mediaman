@@ -264,12 +264,14 @@ def _drop_guest_list(conn: sqlite3.Connection) -> None:
     ).fetchone()
     if listed is None:
         return
-    conn.execute(
+    turned_off = conn.execute(
         "UPDATE admin_users SET notify_weekly = 0"
         " WHERE notify_weekly IS NULL AND email IS NOT NULL AND EXISTS (SELECT 1 FROM subscribers s"
         " WHERE s.email = admin_users.email COLLATE NOCASE AND s.active = 0)"
-    )
+    ).rowcount
+    guests = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
     conn.execute("DROP TABLE subscribers")
+    logger.info("db.guest_list_dropped guests=%d weekly_turned_off=%d", guests, turned_off)
 
 
 def _take_over_plays(conn: sqlite3.Connection) -> None:

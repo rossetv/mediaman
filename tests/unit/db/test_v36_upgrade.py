@@ -26,6 +26,7 @@ _ROWS = {
             "password_hash": "$2b$h2",
             "created_at": _T,
             "must_change_password": 1,
+            "email": "second@x.org",
         },
     ],
     "admin_sessions": [
@@ -162,6 +163,11 @@ _ROWS = {
 }
 
 
+# The guest list a v36 database held, which an upgrade drops: owner's address had left it,
+# second's was still on it.
+_GUESTS = [("O@x.org", 0), ("second@x.org", 1), ("guest@x.org", 1)]
+
+
 def _v36_database(path: Path) -> dict[str, list[tuple]]:
     """Write a v36 database at *path* and return each table's rows as stored."""
     conn = sqlite3.connect(path)
@@ -173,6 +179,10 @@ def _v36_database(path: Path) -> dict[str, list[tuple]]:
                 f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                 tuple(row.values()),
             )
+    conn.executemany(
+        "INSERT INTO subscribers (email, active, created_at) VALUES (?, ?, ?)",
+        [(email, active, _T) for email, active in _GUESTS],
+    )
     conn.commit()
     stored = {
         table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in _ROWS
@@ -225,3 +235,12 @@ def test_an_upgraded_v36_database_is_sound(upgraded):
 
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_an_upgrade_drops_the_guest_list_and_turns_off_the_weekly_email_it_kept_off(upgraded):
+    conn, _ = upgraded
+
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    weekly = dict(conn.execute("SELECT username, notify_weekly FROM admin_users").fetchall())
+    assert "subscribers" not in tables
+    assert weekly == {"owner": 0, "second": None}
