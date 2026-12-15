@@ -243,7 +243,7 @@ async function page(opts = {}) {
       dismissConfirm: () => { const was = !!pageState.answer; if (was) { pageState.answer(false); pageState.answer = null; } pageState.dismissed = (pageState.dismissed || 0) + 1; return was; },
     },
     ModalA11y: { register() {}, onOpened() {}, onClosed() {} },
-    MM: { api: { APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), post: (u, b, o) => call('POST', u, b, o), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
+    MM: { api: { poll: (fn) => fn, APIError: RealAPIError, get: (u, o) => call('GET', u, null, o), post: (u, b, o) => call('POST', u, b, o), put: (u, b) => call('PUT', u, b), delete: (u) => call('DELETE', u, null), messageOf: (e, f) => f } },
   };
   // What cast-sender.js tells and does; the tab that follows the play is another with `away`.
   const cast = { now: null, over: null, did: [], away: false, saved: true, hold: null, refuse: null, change() {}, ...opts.cast };

@@ -4070,7 +4070,7 @@
     stopPolling();
     if (!pollable() || document.hidden) return;
     if (!cur.movedAt) cur.movedAt = Date.now();
-    pollTimer = setTimeout(poll, inFlight(stateOf(cur.ref)) || cur.cameBack ? delay : POLL_SLOW_MS);
+    pollTimer = setTimeout(MM.api.poll(poll), inFlight(stateOf(cur.ref)) || cur.cameBack ? delay : POLL_SLOW_MS);
   }
 
   /* Every 5 s while the download moves, every 30 s once it has sat still

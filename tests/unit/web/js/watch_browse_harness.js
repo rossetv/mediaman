@@ -141,7 +141,7 @@ function load(opts = {}) {
     scrollY: opts.scrollY || 0,
     scrollBy(o) { scrolls.push(o); },
     UIFeedback: { toast: (message, o) => toasts.push({ message, opts: o }) },
-    MM: { api: { get: call('GET'), post: call('POST'), messageOf: (e, f) => (e && e.data && e.data.message) || f } },
+    MM: { api: { poll: (fn) => fn, get: call('GET'), post: call('POST'), messageOf: (e, f) => (e && e.data && e.data.message) || f } },
     addEventListener() {},
     removeEventListener() {},
   };

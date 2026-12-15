@@ -35,7 +35,7 @@ async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
     setTimeout: () => 0, clearTimeout: () => {},
     matchMedia: () => ({ matches: false }),
     UIFeedback: { toast() {}, success() {}, error() {} },
-    MM: { api: {
+    MM: { api: { poll: (fn) => fn,
       get: () => new Promise(() => {}),
       post: () => new Promise(() => {}),
       messageOf: (e, w) => w,

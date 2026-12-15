@@ -727,7 +727,7 @@
     // Nothing plays: a TV's ask or its app is watched for only while the page is seen.
     if (idle && (!(hasBar && (asker || inApp)) || isHidden())) return;
     var every = idle ? (asker ? ASKED_MS : APP_MS) : isOpen && (!gone || resuming) ? OPEN_MS : BAR_MS;
-    timer = setTimeout(tick, isHidden() ? HIDDEN_MS : Math.max(every, wait || 0));
+    timer = setTimeout(MM.api.poll(tick), isHidden() ? HIDDEN_MS : Math.max(every, wait || 0));
   }
 
   /* ── commands ── */

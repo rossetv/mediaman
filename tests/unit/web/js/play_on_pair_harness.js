@@ -46,7 +46,7 @@ async function loaded(extra, answer) {
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     MM: {
-      api: {
+      api: { poll: (fn) => fn,
         get: (u) => call('GET', u), post: (u, b) => call('POST', u, b), patch: (u, b) => call('PATCH', u, b),
         delete: (u) => call('DELETE', u), messageOf: (e, f) => f,
       },

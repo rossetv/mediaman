@@ -155,7 +155,7 @@ async function page(opts = {}) {
   };
   ctx.window = ctx;
   doc.dispatchEvent = (e) => { (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
-  ctx.MM = { inertPage: { hold() {}, release() {} }, api: { get: (url) => {
+  ctx.MM = { inertPage: { hold() {}, release() {} }, api: { poll: (fn) => fn, get: (url) => {
     asked.push(url);
     if (url === '/api/activity' && holding) return new Promise((resolve, reject) => holding.push(() => (refusal ? reject(refusal) : resolve(JSON.parse(JSON.stringify(answer))))));
     if (url === '/api/activity') return refusal ? Promise.reject(refusal) : Promise.resolve(JSON.parse(JSON.stringify(answer)));

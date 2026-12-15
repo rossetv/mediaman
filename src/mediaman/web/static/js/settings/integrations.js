@@ -348,7 +348,7 @@
         return;
       }
       MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');
-      setTimeout(function () {
+      setTimeout(MM.api.poll(function () {
         if (!isNewest(c.service, run)) return;
         MM.api.post('/api/settings/test/' + encodeURIComponent(c.test ? c.test(valueOf) : c.service) + '?auto=1')
           .then(function () {
@@ -359,7 +359,7 @@
             // occurrences, but it is still shown distinctly if it fires.
             if (isNewest(c.service, run)) setFailedStatus(c.service, err);
           });
-      }, idx * 200);
+      }), idx * 200);
     });
   }
 
@@ -446,7 +446,7 @@
     var idle = 0;
     picks.running = true;
     drawPicks();
-    function later(ms) { setTimeout(tick, ms); }
+    function later(ms) { setTimeout(MM.api.poll(tick), ms); }
     function tick() {
       if (document.hidden) { later(POLL_MS); return; }
       MM.api.get(PICKS_URL + '/status').then(function (st) {

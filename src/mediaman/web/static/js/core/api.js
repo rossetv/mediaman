@@ -59,12 +59,13 @@
  * A write answered 401 while edits are held never leaves: it shows the error
  * and rejects, as the edits it was sending would be lost.
  *
- * From the moment the page is asked to go (beforeunload) a new request waits,
- * and is sent only once the page has stayed after all: the person acts on it,
- * it is shown again from the browser's cache, or it is still there a few
- * seconds on. Safari refuses a request started while the page is going and
- * logs that as an error. ``MM.api.whenStaying(send)`` gives a raw fetch the
- * same wait.
+ * A poll's timer runs ``MM.api.poll(ask)`` in place of ``ask``: an ask that
+ * comes due once the page has been asked to go (beforeunload) waits, and is
+ * made only if the page stays after all (the person acts on it, it is shown
+ * again from the browser's cache, or it is still there a few seconds on).
+ * Safari refuses a request started while the page is going and logs that as
+ * an error.
+ * A request a person starts is never held.
  *
  * A redirected read rejects with status 401 (to /login) or 403 (to
  * /force-password-change) and ``.data.redirect`` naming the page.
@@ -138,7 +139,7 @@
       (window.location.hash || '');
   }
 
-  /* ── Holding requests while the page is going ── */
+  /* ── Holding a poll while the page is going ── */
 
   /* A page still here this long after being sent away was kept, and its reads must not wait on. */
   var LEAVE_WAIT_MS = 5000;
@@ -162,12 +163,21 @@
     timer = setTimeout(stayed, LEAVE_WAIT_MS);
   }
 
-  // Added before any page's guard, so a guard that stops the event does not hide it.
-  window.addEventListener('beforeunload', function () { if (!going) stays(); }, true);
+  // Only a page that polls listens, from its first poll on.
+  var listening = false;
+  function listen() {
+    if (listening) return;
+    listening = true;
+    window.addEventListener('beforeunload', function () { if (!going) stays(); }, true);
+  }
 
-  /* ``send()`` now, or once a page that was asked to go has stayed. */
-  function whenStaying(send) {
-    return going ? going.then(send) : send();
+  /* *ask* as a poll's next ask: one that comes due while the page is going waits until it has stayed. */
+  function poll(ask) {
+    listen();
+    return function () {
+      if (going) going.then(ask);
+      else ask();
+    };
   }
 
   var NETWORK_MESSAGE = 'Couldn’t reach mediaman. Check your connection and try again.';
@@ -199,7 +209,7 @@
     /* Allow callers to pass through any remaining fetch options (e.g. signal). */
     if (options.signal) fetchOpts.signal = options.signal;
 
-    return whenStaying(function () { return fetch(endpoint, fetchOpts); }).catch(function (err) {
+    return fetch(endpoint, fetchOpts).catch(function (err) {
       /* fetch rejects with a TypeError only when the request never reached
        * the server; an abort keeps its native AbortError. */
       if (err && err.name === 'TypeError') {
@@ -319,7 +329,7 @@
 
     loginUrl: loginUrl,
 
-    whenStaying: whenStaying,
+    poll: poll,
 
     /* The app's own message for a failure, or ``fallback``. Only a JSON body
      * that set ``message`` counts: otherwise the error holds a status line

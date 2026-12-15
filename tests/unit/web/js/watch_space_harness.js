@@ -235,7 +235,7 @@ async function page(setup = () => {}) {
   };
   ctx.window = ctx;
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
-  ctx.MM = { api: {
+  ctx.MM = { api: { poll: (fn) => fn,
     get: (url) => server.request('GET', url), post: (url, body) => server.request('POST', url, body),
     postForm: (url, body) => server.request('FORM', url, body), messageOf: (e, f) => (e && e.message !== 'refused' ? e.message : f),
     APIError: class extends Error { constructor(error, message, status) { super(message); this.error = error; this.status = status; } } } };

@@ -59,7 +59,9 @@ if (c.unsaved) window.MM.api.hasUnsavedChanges = () => true;
 // The page's own guard, as Watch's pane adds one while edits are held.
 window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
 const out = { settled: 'pending', toasts, asked, all: [] };
-// The page asked to go before the read: c.leaving says how it turns out to stay.
+// A poll the page set up, then the page asked to go before the read: c.leaving says how it stays.
+let polled = 0;
+const pollAsk = c.leaving ? window.MM.api.poll(() => { polled += 1; }) : null;
 if (c.leaving) dispatch('beforeunload');
 const call = (method) => (method === 'post' ? window.MM.api.post('/api/x', {}, c.options) : window.MM.api.get('/api/x', c.options));
 for (let i = 0; i < (c.reads || 1); i++) {
@@ -80,11 +82,12 @@ const tick = () => new Promise((r) => setImmediate(() => setImmediate(r)));
 (async () => {
   await tick();
   if (c.leaving) {
-    out.whileGoing = { sent, settled: out.settled };
+    pollAsk(); // its timer comes due
+    out.whileGoing = { polled, sent, settled: out.settled };
     if (c.leaving === 'time') timers.splice(0).forEach((fn) => fn && fn());
     else dispatch(c.leaving);
     await tick();
-    out.sent = sent;
+    out.polled = polled;
   }
   out.href = location.href === start ? null : location.href;
   out.guardAsks = dispatch('beforeunload').defaultPrevented;

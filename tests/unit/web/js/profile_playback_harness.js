@@ -49,7 +49,7 @@ function page(held, { put = null, fails = false, more = {}, hold = false } = {})
   const timers = [];
   const answer = () => ({ ...held, languages: LANGUAGES, ...more });
   const MM = {
-    api: {
+    api: { poll: (fn) => fn,
       get: () => Promise.resolve(answer()),
       put: (url, body) => {
         puts.push([url, body]);

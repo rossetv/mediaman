@@ -450,7 +450,7 @@
       if (asking === mine) asking = 0;
       if (mine !== opening || !list) return;
       draw();
-      if (!document.hidden) timer = window.setTimeout(ask, POLL_MS);
+      if (!document.hidden) timer = window.setTimeout(window.MM.api.poll(ask), POLL_MS);
     });
   }
 
