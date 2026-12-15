@@ -98,6 +98,7 @@
       ai_people_per_scan:    v('ai_people_per_scan'),
       ai_refresh_every_days: v('ai_refresh_every_days'),
       ai_refreshes_per_day:  v('ai_refreshes_per_day'),
+      ai_picks_every_days:   v('ai_picks_every_days'),
       ai_history_titles:     v('ai_history_titles'),
       ai_answer_titles:      v('ai_answer_titles'),
       ai_phrases:            v('ai_phrases'),

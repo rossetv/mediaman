@@ -126,17 +126,27 @@ def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_co
     assert out["on"] == {"shut": False, "inert": False}
 
 
-def test_the_line_of_when_picks_are_made_follows_the_weekly_email() -> None:
-    out = _run("when", {"scan_day": "sun", "scan_time": "03:00"})
-    assert out["first"].startswith(
-        "New picks are made just before each weekly email: Sundays at 03:00."
+def test_how_often_picks_are_made_is_chosen_and_the_line_says_what_happens() -> None:
+    out = _run("every", {"ai_picks_every_days": 7})
+    assert out["first"]["checked"] == ["Weekly"]
+    assert out["first"]["line"] == "New picks are made once a week for each person."
+    assert out["clicked"]["value"] == "3" and out["clicked"]["checked"] == ["Every 3 days"]
+    assert out["clicked"]["line"] == (
+        "New picks are made every 3 days for anyone whose watching changed, and at least once a week."
     )
-    assert out["changed"].startswith(
-        "New picks are made just before each weekly email: Saturdays and Wednesdays at 07:30."
+    assert out["keyed"]["value"] == "7" and out["keyed"]["focused"] == "7"
+    assert out["back"]["checked"] == ["Daily"] and out["back"]["line"].startswith(
+        "New picks are made each day"
     )
-    assert out["none"].startswith(
-        "No weekly email is set, so new picks are made only when someone asks."
-    )
+    # The thumb slides under the one chosen, and each choice is an edit the save bar hears.
+    assert [out[k]["thumb"] for k in ("clicked", "keyed", "back")] == [1, 2, 0]
+    assert out["edits"] == ["ai_picks_every_days", "ai_picks_every_days"]
+
+
+def test_a_stored_choice_not_offered_is_served_as_daily() -> None:
+    html = _section({"ai_picks_every_days": 5})
+    assert 'value="1"' in _tag(html, "ai_picks_every_days")
+    assert re.search(r'data-aio-every="1" aria-checked="true"', html)
 
 
 def test_values_put_back_without_an_event_are_drawn_when_told() -> None:

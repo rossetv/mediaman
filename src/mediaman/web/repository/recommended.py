@@ -9,6 +9,9 @@ from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, fetch_picks
 from mediaman.web.repository.ratings import suggestible
 
+#: The most picks for the person the latest batch holds: the newest still fresh, of any batch.
+POOL = 40
+
 _SUGGESTIONS_COLS = (
     "id, title, year, media_type, category, tmdb_id, description, reason, "
     "poster_url, trailer_url, rating, rt_rating, tagline, runtime, genres, cast_json, "
@@ -69,6 +72,31 @@ def fetch_recommendations_page(
     return [dict(r) for r in rows], total
 
 
+def _pool(
+    groups: Mapping[str, Mapping[str, list[dict[str, object]]]],
+    oldest: str,
+    levels: Mapping[tuple[str, int], int],
+    seen: Container[tuple[str, int]],
+) -> list[dict[str, object]]:
+    """The newest picks for the person, newest batch first, of the first batch and those since
+    *oldest*: none rated or marked watched, each title once, at most POOL."""
+    pool: list[dict[str, object]] = []
+    titles: set[tuple[object, object]] = set()
+    for place, (bid, group) in enumerate(groups.items()):
+        if place and bid < oldest:
+            break
+        for row in group["personal"]:
+            key = (row.get("media_type"), row.get("tmdb_id"))
+            title = (row.get("media_type"), str(row.get("title") or "").casefold())
+            if key in seen or key in levels or title in titles:
+                continue
+            titles.add(title)
+            pool.append(row)
+            if len(pool) == POOL:
+                return pool
+    return pool
+
+
 def _relative_label(batch_date: date | None, index: int, today: date) -> str:
     if index == 0:
         return "Latest picks"
@@ -108,15 +136,17 @@ def group_into_batches(
     """Group recommendations by batch, newest first, every batch kept.
 
     A batch is ``{"id", "label", "date_label", "items"}``; its items are the
-    person's own picks followed by the shared ones. The first holds the latest of
-    both, unless old, also where one is from an earlier batch, which has them too.
+    person's own picks followed by the shared ones. The first holds the pool of picks for
+    the person: up to POOL of the newest not yet rated or marked watched, from its own batch
+    and any within PICKS_LAST, each title once; and the latest shared ones, unless old, also
+    where those are from an earlier batch. The earlier batches keep their picks too.
     The first batch's date is that of its picks, or empty when its own and shared picks
     are from different days. A row without a ``batch_id`` falls back to the date of its ``created_at``.
 
     *levels* are the person's ratings, and *seen* the titles they marked watched. The grouping
-    does not depend on them, so that a row read in parts stays whole when a title is rated or
-    marked in between: a batch may be left with no items, and the first with some is named as
-    the latest.
+    of the earlier batches does not depend on them, so that a row read in parts stays whole when
+    a title is rated or marked in between: a batch may be left with no items, and the first with
+    some is named as the latest.
     """
     groups: OrderedDict[str, dict[str, list[dict[str, object]]]] = OrderedDict()
     for row in recommendations:
@@ -125,11 +155,11 @@ def group_into_batches(
 
     oldest = (today - PICKS_LAST).isoformat()
     for latest in list(groups.values())[:1]:
-        for kind in latest:
-            if not latest[kind]:
-                latest[kind] = next(
-                    (g[kind] for bid, g in groups.items() if bid >= oldest and g[kind]), []
-                )
+        if not latest["trending"]:
+            latest["trending"] = next(
+                (g["trending"] for bid, g in groups.items() if bid >= oldest and g["trending"]), []
+            )
+        latest["personal"] = _pool(groups, oldest, levels or {}, seen)
 
     batches: list[dict[str, object]] = []
     place = 0

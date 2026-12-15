@@ -91,7 +91,7 @@ def test_choosing_a_provider_with_no_key_keeps_the_one_saved_until_a_key_is_type
 def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
     out = _run("switching", OPENAI_IN_USE)
     assert out["first"]["rows"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $0.27 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $0.91 a month"],
         "search": ["GPT-6.1 Terra · Low thinking", "about $0.58 a month, at most $4.23"],
     }
     # The rows follow the provider chosen, with its own defaults.
@@ -101,16 +101,18 @@ def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
 
 def test_the_estimate_follows_the_ai_options_the_people_and_the_weekly_email_s_days() -> None:
     out = _run("estimate", OPENAI_IN_USE)
-    # One person and one email a week, as the page holds none of them.
-    assert out["before"]["picks"][1] == "about $0.27 a month"
-    # Three people, two emails a week, 20 kept of 40 asked, 100 titles of history, and each
-    # asking for new picks every other week; search off.
+    # One person with new picks each day and one email a week, as the page holds none of them.
+    assert out["before"]["picks"][1] == "about $0.91 a month"
+    # Three people with new picks each day, two emails a week, 20 kept of 40 asked, 100 titles
+    # of history, and each asking for new picks every other week; search off.
     assert out["more"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $1.37 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $3.53 a month"],
         "search": ["GPT-6.1 Terra · Low thinking", "off"],
     }
-    # With no refreshes a day, only the weekly email's picks are made.
-    assert out["noAsking"] == "about $1.16 a month"
+    # With no refreshes a day, only the picks made on their own.
+    assert out["noAsking"] == "about $3.31 a month"
+    # New picks once a week cost about a seventh of daily ones, beside the shared picks.
+    assert out["weekly"] == "about $0.71 a month"
     # 75 questions a person a month, 30 titles each, and no phrases; at most, every question
     # three people may ask a day.
     assert out["search"] == "about $1.93 a month, at most $15"

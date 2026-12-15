@@ -230,16 +230,19 @@ class TestOwnMarks:
         cards = [(i["title"], i["level"], i["watched"]) for i in _get(viewer)["items"]]
         assert cards == [("Mine", None, False), ("Shared", None, False)]
 
-    def test_a_pick_carries_what_it_is_rated_by(self, viewer, conn, rows):
-        conn.execute(
-            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
-            " VALUES (?, 'movie', 5, 1, '2026')",
-            (self._user(conn, "viewer"),),
-        )
+    def test_a_shared_pick_carries_what_it_is_rated_by_and_an_own_one_rated_is_gone(
+        self, viewer, conn, rows
+    ):
+        for tmdb_id in (5, 6):
+            conn.execute(
+                "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+                " VALUES (?, 'movie', ?, 1, '2026')",
+                (self._user(conn, "viewer"), tmdb_id),
+            )
         conn.commit()
 
-        mine = _get(viewer)["items"][0]
-        assert (mine["tmdb_ref"], mine["level"]) == ("tmdb-movie-5", 1)
+        (shared,) = _get(viewer)["items"]
+        assert (shared["tmdb_ref"], shared["level"]) == ("tmdb-movie-6", 1)
 
 
 class TestCards:

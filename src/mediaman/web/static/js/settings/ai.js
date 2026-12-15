@@ -74,6 +74,7 @@
   var USE = {
     ai_picks_per_person: 14, ai_people_per_scan: 10, ai_history_titles: 50, ai_answer_titles: 24, ai_phrases: 6,
     ai_questions_per_day: 20, ai_everyone_per_day: 100, ai_refreshes_per_day: 10, ai_refresh_every_days: 7,
+    ai_picks_every_days: 1,
   };
   var CHECK = '<span class="ai2-radio" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.4 5 8.8 9.6 3.4"/></svg></span>';
 
@@ -135,8 +136,9 @@
 
   /* An estimate in US dollars of a month of *job* on *m* at *effort*, with the settings on the page:
      as people usually use it, or with *most*, if everyone used every daily question and refresh.
-     Picks: after each weekly email's scan, the new and popular ones and those of each person served,
-     and those people ask for. Search: each person's questions and the day's phrases. */
+     Picks: after each weekly email's scan, the new and popular ones; each person's own as often as
+     the page says, taking their watching to change in between, up to the people a day served; and
+     those people ask for. Search: each person's questions and the day's phrases. */
   function monthly(m, job, effort, most) {
     var j = MONTH[job];
     var think = (EFFORT[effort] || EFFORT[j.base]).mult / EFFORT[j.base].mult;
@@ -145,12 +147,13 @@
     if (job === 'picks') {
       var asked = Math.min(40, Math.max(30, 2 * use('ai_picks_per_person')));
       var out = (m.picks_output || j.tokensOut) * asked / 30;
-      var served = Math.min(people(), use('ai_people_per_scan'));
+      var every = [1, 3, 7].indexOf(use('ai_picks_every_days')) === -1 ? USE.ai_picks_every_days : use('ai_picks_every_days');
+      var made = Math.min(people() * month / every, use('ai_people_per_scan') * month);
       var own = j.tokensIn * (0.5 + 0.5 * use('ai_history_titles') / USE.ai_history_titles);
       var asksMost = Math.min(use('ai_refreshes_per_day'), people() * TRIES_A_DAY) * month;
       var asks = most ? asksMost
         : Math.min(asksMost, people() * month / (ASKS_EVERY_OTHER * Math.max(1, use('ai_refresh_every_days'))));
-      return cost(scansAMonth(), j.tokensIn / 2, out) + cost(scansAMonth() * served + asks, own, out);
+      return cost(scansAMonth(), j.tokensIn / 2, out) + cost(made + asks, own, out);
     }
     var everyone = use('ai_everyone_per_day');
     if (!use('ai_questions_per_day') || !everyone) return 0;

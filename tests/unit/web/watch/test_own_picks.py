@@ -24,7 +24,7 @@ from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import ratings
-from mediaman.web.repository.recommended import group_into_batches
+from mediaman.web.repository.recommended import POOL, group_into_batches
 from mediaman.web.routes import recommended
 from mediaman.web.routes.recommended import api as recommended_api_module
 from mediaman.web.routes.recommended import own
@@ -120,11 +120,13 @@ class TestRow:
         insert_user_pick(conn, "amy", title="Amys old", tmdb_id=4, batch_id="2099-01-01")
 
         body = _row(people["amy"])
-        assert [i["title"] for i in body["items"]] == ["Amys", "Shared new"]
+        titles = [i["title"] for i in body["items"]]
+        # The pool's own picks, in the order of the day, before the shared ones.
+        assert sorted(titles[:2]) == ["Amys", "Amys old"] and titles[2:] == ["Shared new"]
         assert (body["batch"], body["next_batch"]) == ("2099-01-03", "2099-01-02")
         assert [b["id"] for b in body["batches"]] == ["2099-01-03", "2099-01-02", "2099-01-01"]
         assert _titles(people["amy"], batch="2099-01-02", start="2099-01-03") == ["Shared mid"]
-        assert _titles(people["amy"], batch="2099-01-01", start="2099-01-03") == ["Amys old"]
+        assert _titles(people["amy"], batch="2099-01-01", start="2099-01-03") == []
         # Chosen by itself, a batch has all of its own.
         assert _titles(people["amy"], batch="2099-01-02") == ["Amys", "Shared mid"]
         assert _titles(people["bob"]) == ["Shared new"]
@@ -147,6 +149,40 @@ class TestRow:
         ]
         first = group_into_batches(rows, date(2026, 5, 20))[0]
         assert [i["title"] for i in first["items"]] == titles
+
+    def test_the_first_batch_is_the_newest_fresh_picks_of_every_recent_batch(self):
+        def pick(title, tmdb_id, batch):
+            return {"title": title, "media_type": "movie", "tmdb_id": tmdb_id, "batch_id": batch}
+
+        rows = [
+            pick("New", 1, "2026-05-20"),
+            pick("Rated", 2, "2026-05-20"),
+            pick("Week old", 3, "2026-05-13"),
+            pick("new", 4, "2026-05-13"),
+            pick("Watched", 5, "2026-05-13"),
+            pick("Too old", 6, "2026-04-01"),
+            {"title": "Shared", "category": "trending", "batch_id": "2026-05-20"},
+        ]
+        levels = {("movie", 2): 1}
+        first = group_into_batches(rows, date(2026, 5, 20), levels, {("movie", 5)})[0]
+
+        assert [i["title"] for i in first["items"]] == ["New", "Week old", "Shared"]
+        assert first["date_label"] == ""
+
+    def test_the_first_batch_holds_at_most_the_pools_newest_picks(self):
+        rows = [
+            {
+                "title": f"T{n}",
+                "media_type": "movie",
+                "tmdb_id": n,
+                "batch_id": f"2026-05-{20 - n // 3:02}",
+            }
+            for n in range(POOL + 1)
+        ]
+
+        first = group_into_batches(rows, date(2026, 5, 20))[0]
+
+        assert [i["title"] for i in first["items"]] == [f"T{n}" for n in range(POOL)]
 
     def test_the_first_batch_names_no_date_when_its_own_and_shared_picks_differ_in_day(self):
         rows = [
@@ -176,8 +212,11 @@ class TestRow:
         conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '9'")
         pick = insert_user_pick(conn, "amy", title="Held", tmdb_id=77, batch_id=DAY, reason="")
         rec = insert_suggestion(conn, title="Shared", tmdb_id=78, batch_id=DAY)
+        insert_suggestion(conn, title="Newer", tmdb_id=79, batch_id="2099-01-03")
 
-        own_card, shared_card = _row(people["amy"])["items"]
+        # The library holds it, so it is out of the pool; its own batch still shows it.
+        assert _titles(people["amy"]) == ["Newer"]
+        own_card, shared_card = _row(people["amy"], batch=DAY)["items"]
 
         assert own_card["ref"] == "movie-9"
         assert own_card["pick_ref"] == f"pick-{pick}"
@@ -241,9 +280,11 @@ class TestRatedRow:
         assert people["amy"].get("/api/watch/recommended").json()["few_ratings"] is False
         assert people["bob"].get("/api/watch/recommended").json()["few_ratings"] is True
 
-    def test_a_title_rated_down_comes_last_in_its_own_batch(self, people, picks):
+    def test_an_own_pick_rated_leaves_the_pool_and_a_title_rated_down_comes_last(
+        self, people, picks
+    ):
         picks(-1, 30, 1)
-        assert _titles(people["amy"]) == ["S3", "A3"]
+        assert _titles(people["amy"]) == ["S3"]
         assert _titles(people["amy"], batch="2099-01-01") == ["S4", "S1"]
 
     def test_a_batch_left_empty_is_not_listed_and_the_next_is_the_latest(self, people, picks):
@@ -267,17 +308,18 @@ class TestRatedRow:
         assert [i["title"] for i in body["items"]] == ["S1", "S4"]
         assert (body["batch"], body["next_batch"]) == ("2099-01-01", None)
 
-    def test_rating_a_title_of_the_first_batch_borrows_none_of_the_older_ones(
+    def test_the_pool_holds_own_picks_of_older_batches_once_and_loses_one_rated(
         self, people, picks, conn
     ):
         insert_user_pick(
             conn, "amy", title="A2", tmdb_id=20, media_type="movie", batch_id="2099-01-02"
         )
         conn.commit()
-        assert _titles(people["amy"]) == ["A3", "S3"]
+        titles = _titles(people["amy"])
+        assert sorted(titles[:2]) == ["A2", "A3"] and titles[2:] == ["S3"]
+        assert _titles(people["amy"], batch="2099-01-02", start="2099-01-03") == ["S2"]
         picks(-2, 30)
-        assert _titles(people["amy"]) == ["S3"]
-        assert _titles(people["amy"], batch="2099-01-02", start="2099-01-03") == ["A2", "S2"]
+        assert _titles(people["amy"]) == ["A2", "S3"]
 
     def test_the_first_batch_says_the_day_of_what_is_left_in_it(self, people, picks, conn):
         insert_user_pick(

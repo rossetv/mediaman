@@ -48,6 +48,7 @@ STATES = (
     "no_mail",
     "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
+    "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
 )
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
@@ -1099,6 +1100,41 @@ def _picks(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+_POOL_WORDS = (
+    ("Quiet", "Northern", "Paper", "Silver", "Late", "Broken", "Golden", "Distant"),
+    ("Harbour", "Signal", "Orchard", "Winter", "Lantern"),
+)
+
+
+def _picks_pool(conn: sqlite3.Connection, world: World) -> None:
+    """As picks, with 31 more of amy's own from three earlier batches, 9 Dec back to 3 Dec:
+    44 in all, so the row holds its most, the newest 40."""
+    _picks(conn, world)
+    names = [f"The {a} {b}" for b in _POOL_WORDS[1] for a in _POOL_WORDS[0]]
+    for n in range(31):
+        day = 9 - 3 * (n // 11)
+        kind = "movie" if n % 3 else "tv"
+        tmdb = 9700 + n
+        conn.execute(
+            "INSERT INTO user_picks (username, title, year, media_type, tmdb_id, description,"
+            " reason, because_of, poster_url, rating, batch_id, created_at) VALUES"
+            " ('amy', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                names[n],
+                2010 + n % 14,
+                kind,
+                tmdb,
+                f"{names[n]}: a story worth your evening.",
+                _PICK_REASONS[n % len(_PICK_REASONS)],
+                json.dumps(["Brass Sparrow"]),
+                f"/poster-{kind}-{tmdb}.jpg",
+                6.5 + (n % 6) / 5,
+                f"2026-12-{day:02}",
+                f"2026-12-{day:02}T06:00:00+00:00",
+            ),
+        )
+
+
 def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """Mail set up or not, nobody with an address or choices, and the add-your-email prompt
     unanswered; the state adds what it shows. With mail the site's address is the stand-in's own,
@@ -1246,6 +1282,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "no_mail": _no_mail,
     "ai_budget_near": _ai_budget_near,
     "picks": _picks,
+    "picks_pool": _picks_pool,
     "taste": _taste,
 }
 
