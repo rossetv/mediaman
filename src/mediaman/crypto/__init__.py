@@ -28,6 +28,7 @@ from .aes import (
 from .rotation import RotationError, RotationReport, reencrypt_settings
 from .tokens import (
     device_token_is_of,
+    download_token_expired,
     generate_device_token,
     generate_download_token,
     generate_keep_token,
@@ -59,6 +60,7 @@ __all__ = [
     "RotationReport",
     "decrypt_value",
     "device_token_is_of",
+    "download_token_expired",
     "encrypt_value",
     "generate_device_token",
     "generate_download_token",

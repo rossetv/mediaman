@@ -267,7 +267,9 @@ def _sign(secret_key: str, purpose: bytes, payload: bytes) -> bytes:
     return hmac.new(subkey, payload, hashlib.sha256).digest()
 
 
-def _validate_signed(token: str, secret_key: str, purpose: bytes) -> TokenPayload | None:
+def _validate_signed(
+    token: str, secret_key: str, purpose: bytes, *, allow_expired: bool = False
+) -> TokenPayload | None:
     """Shared validator for ``payload.signature`` tokens.
 
     Order of checks:
@@ -324,7 +326,7 @@ def _validate_signed(token: str, secret_key: str, purpose: bytes) -> TokenPayloa
             isinstance(exp, bool)
             or not isinstance(exp, (int, float))
             or not math.isfinite(exp)
-            or exp < time.time()
+            or (exp < time.time() and not allow_expired)
         ):
             return None
         return cast(TokenPayload, payload)
@@ -488,6 +490,12 @@ def generate_download_token(
 def validate_download_token(token: str, secret_key: str) -> DownloadTokenPayload | None:
     result = _validate_signed(token, secret_key, _TOKEN_PURPOSE_DOWNLOAD)
     return cast(DownloadTokenPayload, result) if result is not None else None
+
+
+def download_token_expired(token: str, secret_key: str) -> bool:
+    """True when *token* is a genuine download token whose time has run out."""
+    payload = _validate_signed(token, secret_key, _TOKEN_PURPOSE_DOWNLOAD, allow_expired=True)
+    return payload is not None and cast(float, payload["exp"]) < time.time()
 
 
 def generate_unsubscribe_token(

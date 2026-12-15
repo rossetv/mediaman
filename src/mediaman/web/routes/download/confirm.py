@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.core.title_path import title_path
 from mediaman.crypto import (
+    download_token_expired,
     generate_poll_token,
     sign_tmdb_image_url,
     site_tmdb_image_url,
@@ -516,18 +517,20 @@ def download_page(request: Request, token: str) -> HTMLResponse:
         limited.headers["Retry-After"] = "60"
         return limited
 
-    _expired = templates.TemplateResponse(
-        request,
-        "download.html",
-        {"state": "expired", "item": None},
-    )
+    def _dead_link() -> HTMLResponse:
+        """Expired only where the link is genuine and its fourteen days are over; any other
+        link that does not check out is a broken one."""
+        state = "expired" if download_token_expired(token, config.secret_key) else "invalid"
+        return templates.TemplateResponse(request, "download.html", {"state": state, "item": None})
 
     if len(token) > 4096:
-        return _expired
+        return templates.TemplateResponse(
+            request, "download.html", {"state": "invalid", "item": None}
+        )
 
     payload = validate_download_token(token, config.secret_key)
     if payload is None:
-        return _expired
+        return _dead_link()
 
     item = _build_item_from_payload(payload, conn, config.secret_key)
     _enrich_item_fields(item)

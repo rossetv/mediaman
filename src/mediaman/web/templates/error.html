@@ -1,33 +1,35 @@
 {% extends "base.html" %}
 {% from "_components.html" import icon %}
+{% import "_share.html" as share %}
 
 {% block title %}{{ title }} · mediaman{% endblock %}
 
-{% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">
+{% if not in_app %}<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">{% endif %}{% endblock %}
 
 {# A person who must change their password first reaches no other page: no nav, remote or Play on. #}
 {% set signed_out_page = shut_out|default(false) %}
 {# The role is on the request only when it came with a valid session that could be read. #}
 {% set in_app = not signed_out_page and request.state.user_role is defined %}
-{% block nav %}{% if in_app %}{% include "_nav.html" %}{% endif %}{% endblock %}
+{% block nav %}{% if in_app %}{% include "_nav.html" %}{% else %}{{ share.bar() }}{% endif %}{% endblock %}
 
 {% block content %}
 <div class="login-page">
   <div class="login-card err-card">
-    {% if not in_app %}
-    <div class="login-brand err-brand"><a href="/" aria-label="mediaman">{{ icon("i-wordmark", "wordmark") }}</a></div>
-    {% endif %}
     <div class="err-code" aria-hidden="true">{{ status }}</div>
     <h1 class="err-title">{{ title }}</h1>
     <p class="err-msg">{{ message }}</p>
+    {# Where the bar above has "Open mediaman" the card does not say it again. #}
+    {% if in_app or (status == 500 and request.method == "GET") %}
     <div class="err-actions">
       {% if status == 500 and request.method == "GET" %}
       <a class="btn btn--primary btn--lg" href="">Try again</a>
-      <a class="btn btn--ghost btn--lg" href="/">Open mediaman</a>
-      {% else %}
-      <a class="btn btn--primary btn--lg" href="/">Open mediaman</a>
+      {% endif %}
+      {% if in_app %}
+      <a class="btn {{ 'btn--ghost' if status == 500 and request.method == 'GET' else 'btn--primary' }} btn--lg" href="/">Open mediaman</a>
       {% endif %}
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

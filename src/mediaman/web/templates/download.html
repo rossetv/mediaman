@@ -195,9 +195,10 @@
 {{ share.limited() }}
 <script src="/static/js/share.js?v={{ static_v }}" defer></script>
 
+{% elif state == "expired" %}
+{{ share.notice("clock", "This link does not work any more", "Links in our emails work for 14 days.") }}
+
 {% else %}
-{% call share.notice("clock", "This link does not work any more", "Links in our emails work for 14 days. If you copied it by hand, part of it may be missing.") %}
-<a class="btn btn--lg btn--primary" href="/">Open mediaman</a>
-{% endcall %}
+{{ share.notice("broken", "This link does not work any more", "It may have run out, or part of it may be missing.") }}
 {% endif %}
 {% endblock %}
