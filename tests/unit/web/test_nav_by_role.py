@@ -390,3 +390,14 @@ class TestAccountPage:
         assert re.search(r'href="/account"[^>]*>', watch.text)
         assert 'href="/settings"' not in watch.text
         assert "Viewer" in pane.text
+
+
+@pytest.mark.parametrize(
+    ("at", "said"),
+    [("warn", "AI spending is near its limit"), ("cap", "AI spending has reached its limit")],
+)
+def test_the_ai_budget_s_words_say_whether_the_limit_is_near_or_reached(at, said):
+    html = _render("admin", ai_budget_alert={"level": at, "notice": None})
+    assert f"{said}" in _buttons(html)[0]
+    assert f'<span class="sr-only">, {said}</span>' in _menu(html)
+    assert html.count("its limit") == 2

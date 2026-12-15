@@ -384,12 +384,19 @@ def test_the_name_is_on_its_island_s_glass_before_the_page_moves_under_it() -> N
 
 
 def test_the_name_s_blue_is_the_brand_s_blue_in_every_rule_that_colours_it() -> None:
+    # The bar, the sign-in card and a shared link's bar draw one blue, though the card lifts
+    # --accent for its glass: the blue is mixed at the root, from the brand's own.
+    assert _root()["--wordmark-blue"] == "color-mix(in srgb, var(--accent) 60%, var(--accent-hi))"
     strokes = [
         decls["stroke"]
         for where, sels, decls in rules(NAV)
         if "stroke" in decls and any(".wm-man" in s for s in sels)
     ]
-    assert strokes == ["color-mix(in srgb, var(--accent) 60%, var(--accent-hi))"]
+    assert strokes == ["var(--wordmark-blue)"]
+    # A name drawn from the sprite takes only what it inherits: its --accent, which .wm-man draws in.
+    assert style(".wm-man", "_base.css")["stroke"] == "var(--accent)"
+    for selector, sheet in ((".login-brand .wordmark", LOGIN), (".share-bar .wordmark", SHARE)):
+        assert style(selector, sheet)["--accent"] == "var(--wordmark-blue)", selector
 
 
 @pytest.mark.parametrize("variant", [".ui-toast--success", ".ui-toast--error", ".ui-toast--info"])

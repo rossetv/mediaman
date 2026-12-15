@@ -150,3 +150,12 @@ def claim_mail(conn: sqlite3.Connection, at: Level, now: datetime) -> bool:
                 (month_of(now), now.astimezone(UTC).isoformat()),
             )
     return claimed == 1
+
+
+def release_mail(conn: sqlite3.Connection, at: Level, now: datetime) -> None:
+    """Give back the month's claim of level *at* when none of its mail went out, so a later
+    check sends it."""
+    with write_transaction(conn):
+        conn.execute(
+            "DELETE FROM ai_budget_mails WHERE month = ? AND level = ?", (month_of(now), at)
+        )

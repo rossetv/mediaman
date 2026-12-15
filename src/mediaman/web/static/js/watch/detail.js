@@ -795,11 +795,10 @@
     e.preventDefault();
     e.stopPropagation();
     afterClose = true;
-    requestClose();
-    // A close that never comes must not leave the press waiting for some later one. By then the
-    // address has made its step or given it up and shut the title itself, so a title still open
-    // is staying; one that has begun to shut keeps the press however long its close takes.
-    setTimeout(function () { if (isOpen) afterClose = false; }, 1000);
+    // A close that never comes must not leave the press waiting for some later one: once the
+    // address is done with it, a title still open is staying; one that has begun to shut keeps
+    // the press however long its close takes.
+    address.close('title', function () { if (isOpen) afterClose = false; });
   });
 
   /* *aside*: another page takes the place of what is under the title, which

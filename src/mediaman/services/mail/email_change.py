@@ -31,7 +31,7 @@ def mail_template(name: str) -> Template:
         return _templates[name]
 
 
-def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str) -> None:
+def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str) -> bool:
     # rationale: these run after the answer has gone, so a failure has no one to tell but the log.
     try:
         mailer.send(to=to, subject=subject, html=html)
@@ -39,8 +39,9 @@ def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str)
         logger.warning(
             "mail.%s_failed to=%s reason=%s", what, mask_email(to), describe_refusal(exc)
         )
-        return
+        return False
     logger.info("mail.%s_sent to=%s", what, mask_email(to))
+    return True
 
 
 def send_confirm_link(mailer: MailSender, *, to: str, url: str, site: str) -> None:

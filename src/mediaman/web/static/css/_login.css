@@ -74,6 +74,9 @@
 .login-brand a { display: inline-flex; align-items: center; min-width: 0; color: inherit; }
 /* In the card it cannot wrap as words do, so under a large text zoom it narrows to the card instead. */
 .login-brand .wordmark { max-width: 100%; height: auto; aspect-ratio: 4.4316 / 1.0211; }
+/* The bar's blue, not the card's lifted one; set as --accent, as a name drawn from the sprite
+   takes no rule that reaches into it, only what it inherits. */
+.login-brand .wordmark { --accent: var(--wordmark-blue); }
 /* The name draws itself once, media and then man, as the sign-in page opens. */
 @media (prefers-reduced-motion: no-preference) {
   .login-brand--drawn .wm-media > path { animation: wm-draw var(--dur-draw) var(--ease-out) backwards; }

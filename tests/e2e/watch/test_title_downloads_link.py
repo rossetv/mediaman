@@ -126,3 +126,27 @@ def test_a_slow_step_back_through_the_history_still_opens_downloads_once_the_car
         assert page.evaluate("() => !!document.activeElement.closest('.dl-pop')")
     finally:
         context.close()
+
+
+def test_a_step_back_the_browser_never_makes_still_opens_downloads_once_the_card_shuts(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    watch_state.download("Windward", "downloading", 40)
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=False
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
+        capture.settle(page)
+        # A history lost to the browser: the step is given up and the card shut without it.
+        page.evaluate("() => { history.go = () => {}; }")
+        page.click("#ttl [data-dl-open]")
+        page.wait_for_function("() => document.getElementById('ttl').hidden", timeout=5000)
+        page.wait_for_selector(".dl-pop[open]")
+        assert page.evaluate("() => !!document.activeElement.closest('.dl-pop')")
+    finally:
+        context.close()

@@ -20,7 +20,7 @@
    The links follow the role on the request (`request.state.user_role`). A viewer
    sees only what the viewer role may open; a missing role gets the admin links.
 #}
-{% from "_components.html" import icon, ai_dot %}
+{% from "_components.html" import icon, ai_dot, ai_budget_words %}
 {% from "_avatar.html" import avatar %}
 
 {% set state = request.state if request is defined else none %}
@@ -63,8 +63,8 @@
       <span class="dl-chip__ready" aria-hidden="true">{{ icon("i-check", "dl-chip__ok") }}<span class="dl-chip__said">Ready<span class="dl-chip__colon">:</span></span><span class="dl-chip__name"></span><span class="dl-chip__play">{{ icon("i-play") }}Play</span></span>
     </button>
   </span>
-  <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}{% if budget %}, AI spending is near its limit{% endif %}">
-    <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}{% if budget %}{{ ai_dot(false) }}{% endif %}</span>
+  <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}{% if budget %}, {{ ai_budget_words(budget.level) }}{% endif %}">
+    <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}{% if budget %}{{ ai_dot(budget.level, false) }}{% endif %}</span>
     <span class="profile-btn-name" title="{{ who }}">{{ who }}</span>
     {{ icon("i-chevron-down") }}
   </button>
@@ -110,7 +110,7 @@
       <a class="profile-item" role="menuitem" tabindex="-1" href="/account"{{ current('account') }}>{{ icon("i-user") }}Profile</a>
       <a class="profile-item" role="menuitem" tabindex="-1" href="/history"{{ current('history') }}>{{ icon("i-clock-rotate-left") }}History</a>
       {% if not is_viewer %}
-      <a class="profile-item" role="menuitem" tabindex="-1" href="/settings"{{ current('settings') }}>{{ icon("i-gear") }}Settings{% if budget %}{{ ai_dot() }}{% endif %}</a>
+      <a class="profile-item" role="menuitem" tabindex="-1" href="/settings"{{ current('settings') }}>{{ icon("i-gear") }}Settings{% if budget %}{{ ai_dot(budget.level) }}{% endif %}</a>
       {% endif %}
       <div class="profile-sep" role="separator"></div>
       <form role="none" method="post" action="/api/auth/logout">

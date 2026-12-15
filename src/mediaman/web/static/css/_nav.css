@@ -112,9 +112,7 @@
 .nav-glass:not(.is-scrolled) .brand::before { box-shadow: var(--g-inset); }
 /* Where the browser put the page back, until the person moves it (nav.js): no fade in or out. */
 .nav-glass.is-still .brand::before { transition: none; }
-/* The brand's blue, as the name is drawn everywhere else, lifted by a touch: the brand's own is just
-   under 3:1 on its glass over a white page. */
-.nav-glass .brand .wm-man { stroke: color-mix(in srgb, var(--accent) 60%, var(--accent-hi)); }
+.nav-glass .brand .wm-man { stroke: var(--wordmark-blue); }
 /* Inside the island, on its glass, as the profile button's is: outside it the ring lies on the page. */
 .nav-glass .brand:focus-visible { outline-color: var(--g-focus); outline-offset: -3px; border-radius: var(--r-pill); }
 

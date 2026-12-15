@@ -36,7 +36,7 @@ def signed_in_avatar(request: Request) -> dict[str, object]:
 
     `email_prompt` is "ask" where the page opens the prompt on load, and None where it is not
     drawn (including once this session has answered it). `ai_budget_alert` is None, or not given,
-    while the month's AI spending is under the warning; otherwise `{"notice": ...}`, the pop-up
+    while the month's AI spending is under the warning; otherwise `{"level": ..., "notice": ...}`: the level reached ("warn" or "cap"), and the pop-up
     this admin is due (its level and line), or None once they dismissed it.
     """
     username = getattr(request.state, "username", None)
@@ -69,9 +69,10 @@ def _ai_budget(request: Request, conn: sqlite3.Connection) -> dict[str, object] 
         return None
     now = now_utc()
     try:
-        if level(conn, now) is None:
+        at = level(conn, now)
+        if at is None:
             return None
-        return {"notice": notice_for(conn, request.state.username, now)}
+        return {"level": at, "notice": notice_for(conn, request.state.username, now)}
     except sqlite3.Error:
         # rationale: the warning is in Settings too; the page must still be drawn.
         logger.warning("could not read the AI budget for the menu", exc_info=True)

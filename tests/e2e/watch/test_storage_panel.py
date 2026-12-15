@@ -1554,3 +1554,45 @@ def test_storage_evicted_download_is_a_short_button_and_full_history_opens_the_e
         assert box["x"] + box["width"] <= row["x"] + row["width"] + 1
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("viewport", ["768", "1280"])
+def test_storage_a_download_s_button_keeps_one_width_through_every_step_so_the_title_stays(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    app = watch_state
+    page = _open(browser, app, viewport, reduced=True)
+
+    def sizes() -> tuple[float, float]:
+        return (
+            page.locator(go).bounding_box()["width"],
+            page.locator(title).bounding_box()["width"],
+        )
+
+    try:
+        _panel(page)
+        _tab(page, "evicted")
+        row = page.locator("#space-evicted .space-item[data-id]").first
+        assert "Windward" in row.inner_text()
+        at = f'#space-evicted .space-item[data-id="{row.get_attribute("data-id")}"]'
+        go, title = f"{at} .space-go", f"{at} .space-item__title"
+        idle = sizes()
+        page.locator(go).click()
+        page.wait_for_function(
+            f"() => document.querySelector('{go}').textContent.trim() === 'Queued'", timeout=1000
+        )
+        seen = {"Queued": sizes()}
+        for pct in (5, 40, 100):
+            app.download("Windward", "downloading", pct)
+            page.wait_for_function(
+                f"() => document.querySelector('{go}').textContent.includes('Downloading {pct}%')",
+                timeout=10000,
+            )
+            seen[f"{pct}%"] = sizes()
+        # From the press on, one width: no step moves the title beside it or where it is cut.
+        assert len(set(seen.values())) == 1, seen
+        # At rest it is the short button, and never wider than the steps it makes room for.
+        assert idle[0] < 120 and idle[0] <= seen["Queued"][0], (idle, seen)
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        capture.close(page)

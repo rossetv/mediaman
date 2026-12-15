@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 from datetime import UTC, datetime
@@ -10,7 +11,7 @@ import pytest
 
 from mediaman.db import init_db
 from mediaman.services.ai import budget
-from mediaman.services.mail import ai_budget
+from mediaman.services.mail import ai_budget, provider
 from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -49,7 +50,7 @@ def conn(db_path):
 @pytest.fixture
 def mailer(monkeypatch):
     fake = _Mailer()
-    monkeypatch.setattr(ai_budget, "load_mailer", lambda conn, key: fake)
+    monkeypatch.setattr(ai_budget, "load_mailer", lambda conn, key, **kw: fake)
     return fake
 
 
@@ -120,9 +121,9 @@ def test_no_cap_means_no_mail(conn, mailer):
 
 def test_a_month_with_no_mail_set_up_is_mailed_once_it_is(conn, mailer, monkeypatch):
     _spend(conn, 170)
-    monkeypatch.setattr(ai_budget, "load_mailer", lambda conn, key: None)
+    monkeypatch.setattr(ai_budget, "load_mailer", lambda conn, key, **kw: None)
     assert _send(conn) == 0
-    monkeypatch.setattr(ai_budget, "load_mailer", lambda conn, key: mailer)
+    monkeypatch.setattr(ai_budget, "load_mailer", lambda conn, key, **kw: mailer)
     assert _send(conn) == 2
 
 
@@ -156,3 +157,71 @@ def test_the_mail_says_the_spend_the_cap_the_day_and_links_to_ai_settings(conn, 
         in html
     )
     assert "sk-live" not in html and "secret" not in html
+
+
+def test_a_mail_that_fails_to_render_is_tried_again_on_the_next_check(conn, mailer, monkeypatch):
+    _spend(conn, 170)
+    real = ai_budget.mail_template
+
+    def broken(name):
+        raise RuntimeError("template missing")
+
+    monkeypatch.setattr(ai_budget, "mail_template", broken)
+    with pytest.raises(RuntimeError):
+        _send(conn)
+    monkeypatch.setattr(ai_budget, "mail_template", real)
+    assert _send(conn) == 2
+
+
+def test_a_month_whose_every_send_failed_is_tried_again_and_then_sent_once(conn, mailer):
+    _spend(conn, 170)
+    working = mailer.send
+
+    def refuse(**kwargs):
+        raise OSError("provider down")
+
+    mailer.send = refuse
+    assert _send(conn) == 0
+    mailer.send = working
+    assert _send(conn) == 2
+    assert _send(conn) == 0
+    assert len(mailer.sent) == 2
+
+
+def test_a_month_where_one_send_went_through_is_not_sent_again(conn, mailer):
+    _spend(conn, 170)
+    working = mailer.send
+
+    def refuse_amy(**kwargs):
+        if kwargs["to"].startswith("amy"):
+            raise OSError("mailbox full")
+        working(**kwargs)
+
+    mailer.send = refuse_amy
+    _send(conn)
+    mailer.send = working
+    assert _send(conn) == 0
+    assert [m["to"] for m in mailer.sent] == ["cat@example.test"]
+
+
+def test_unusable_mail_settings_are_warned_of_once_a_month_and_level(conn, monkeypatch, caplog):
+    monkeypatch.setattr(ai_budget, "_unusable_told", set(), raising=False)
+    insert_settings(
+        conn,
+        mail_provider="smtp",
+        smtp_host="mail.example.test",
+        smtp_port="not-a-port",
+        smtp_from_address="media@example.test",
+    )
+    _spend(conn, 170)
+    with caplog.at_level(logging.DEBUG, logger=provider.logger.name):
+        for _ in range(3):
+            assert _send(conn) == 0
+        _spend(conn, 200)
+        _send(conn)
+    warnings = [
+        r
+        for r in caplog.records
+        if "settings_unusable" in r.getMessage() and r.levelno >= logging.WARNING
+    ]
+    assert len(warnings) == 2
