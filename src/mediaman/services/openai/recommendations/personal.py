@@ -14,6 +14,7 @@ import requests
 from plexapi.exceptions import PlexApiException
 
 from mediaman.core.time import now_utc
+from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import key_state
 from mediaman.services.ai.options import option
 from mediaman.services.openai.client import OpenAIUnavailable
@@ -130,6 +131,9 @@ def refresh_people(
             run = user_picks.start_run(conn, username, "scan", now_utc())
             if isinstance(run, int):
                 made += make_picks(conn, username, plex_client, run, secret_key=secret_key) > 0
+        except AIPaused as exc:
+            logger.warning("AI is paused until %s; no picks this scan", until_text(exc.until))
+            break
         except OpenAIUnavailable:
             break  # the client has said why in one line
         except Exception:  # rationale: one bad run must not cost the others theirs
@@ -147,14 +151,14 @@ def make_picks(
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """Make *username*'s picks as run *run_id*, ending it; returns how many. With none, their
-    earlier batch stays. A run that OpenAI refused the key for ends "unavailable", which holds
+    earlier batch stays. A run that OpenAI refused the key for, or the month's cap stopped, ends "unavailable", which holds
     nobody back; OpenAIUnavailable is raised again."""
     count = 0
     failed = "failed"
     try:
         count = _make(conn, username, plex_client, run_id, secret_key, clock)
     except OpenAIUnavailable as exc:
-        failed = "unavailable" if exc.refused else "failed"
+        failed = "unavailable" if exc.refused or isinstance(exc, AIPaused) else "failed"
         raise
     finally:
         user_picks.finish_run(conn, run_id, "done" if count else failed, now_utc())

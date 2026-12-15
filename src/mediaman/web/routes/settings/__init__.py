@@ -21,6 +21,8 @@ from starlette.responses import Response
 
 from mediaman.core.time import now_utc
 from mediaman.services.ai import claude
+from mediaman.services.ai.budget import SETTING as BUDGET_SETTING
+from mediaman.services.ai.budget import monthly_budget, next_month, spent, until_text, warns
 from mediaman.services.ai.call import get_provider, key_state, provider_name
 from mediaman.services.ai.models import current_model
 from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
@@ -103,6 +105,7 @@ def settings_page(request: Request) -> Response:
     settings = mask_encrypted_keys(plain, enc_keys)
     for limit_key in DAILY_LIMITS:
         settings[limit_key] = daily_limit(conn, limit_key)
+    settings[BUDGET_SETTING] = monthly_budget(conn)
     for option_key in AI_OPTIONS:
         settings[option_key] = option(conn, option_key)
 
@@ -140,6 +143,11 @@ def settings_page(request: Request) -> Response:
             "ai_key_state": ai_key_state,
             "ai_provider_name": provider_name(conn),
             "ai_usage": month_usage(conn, now_utc()),
+            # This month's spend on every provider, the cap, whether to warn, and the day
+            # new AI work starts again once the cap is spent.
+            "ai_spent": spent(conn, now_utc()),
+            "ai_budget_warns": warns(conn, now_utc()),
+            "ai_resumes": until_text(next_month(now_utc())),
             # Who the estimate of a month's AI use counts: everyone who can sign in.
             "ai_people": conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0],
         },

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, open_thread_connection
+from mediaman.services.ai.budget import resumes
 from mediaman.services.ai.call import key_state, provider_name
 from mediaman.services.arr.build import build_plex_from_db
 from mediaman.services.infra import ConfigDecryptError, SSRFRefused, get_bool_setting
@@ -37,6 +38,8 @@ def _state(conn: sqlite3.Connection, username: str, secret_key: str) -> RefreshS
         return RefreshState("not_configured")
     if key == "refused":
         return RefreshState("unavailable")
+    if resumes(conn, now_utc()):
+        return RefreshState("paused")
     state = user_picks.refresh_state(conn, username, now_utc())
     if state.reason is None and not has_enough_plays(conn, username):
         return RefreshState("not_enough_plays")
@@ -52,6 +55,8 @@ def my_refresh(conn: sqlite3.Connection, username: str, secret_key: str) -> dict
         "running": state.reason == "running",
         # The AI the reasons are of, as people know it.
         "provider": provider_name(conn),
+        # When new picks start again, while they are paused.
+        "resumes": resumes(conn, now_utc()),
     }
 
 

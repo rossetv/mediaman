@@ -73,3 +73,20 @@ def test_a_timeout_stops_the_scan_at_the_first_person(conn, openai):
     openai.error = requests.Timeout("slow")
     assert personal.refresh_people(conn, None, secret_key=_KEY) == 0
     assert openai.calls == 1
+
+
+def test_a_paused_month_is_said_once_and_holds_nobody_back(conn, monkeypatch, caplog):
+    from datetime import date
+
+    from mediaman.services.ai.budget import AIPaused
+
+    def paused(*_a, **_k):
+        raise AIPaused(date(2027, 1, 1))
+
+    monkeypatch.setattr(personal, "_make", paused)
+    with caplog.at_level(logging.INFO, logger="mediaman"):
+        assert personal.refresh_people(conn, None, secret_key=_KEY) == 0
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and "1 January" in warnings[0]
+    assert "failed" not in _statuses(conn)
+    assert sorted(personal.eligible_people(conn, NOW)) == ["amy", "bob"]

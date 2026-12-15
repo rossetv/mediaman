@@ -158,6 +158,12 @@
 }
 .ai2-usage { margin: -8px 2px 0; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .ai2-usage b { font-weight: 500; color: var(--t2); }
+.ai2-budget { margin: 0 2px; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ai2-budget-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--s4); overflow: hidden; }
+.ai2-budget-bar i { display: block; height: 100%; border-radius: inherit; background: var(--t3); }
+.ai2-budget.is-near, .ai2-budget.is-over { color: var(--t2); }
+.ai2-budget.is-near .ai2-budget-bar i { background: var(--warning); }
+.ai2-budget.is-over .ai2-budget-bar i { background: var(--danger); }
 
 /* The chooser: a dialog; on a phone a sheet from the foot. */
 .ai2-veil {

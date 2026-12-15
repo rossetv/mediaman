@@ -74,12 +74,13 @@ def test_a_poll_landing_as_stop_finishes_is_not_taken_for_the_ask_running_out() 
         (409, "running", "Still answering your last question. Try again in a moment."),
         (409, "stopping", "Still answering your last question. Try again in a moment."),
         (400, "too_short", "Add a few more words to ask."),
+        (409, "paused", "AI answers are paused until 1 January. Search still works."),
         (0, "", "Can’t reach mediaman. Try again."),
         (500, "boom", "Ask isn’t working right now. Try again."),
     ],
 )
 def test_each_way_asking_fails_says_so_in_its_own_words(status, error, said) -> None:
-    out = _run("askFails", str(status), error)
+    out = _run("askFails", str(status), error, "1 January")
     assert out["toast"] == said
     assert out["label"].startswith("Ask:") and out["again"] is False
 
@@ -89,6 +90,7 @@ def test_each_way_asking_fails_says_so_in_its_own_words(status, error, said) -> 
     [
         ("failed", "Ask couldn’t answer that. Try again."),
         ("endless", "Ask is taking too long. Try again."),
+        ("paused", "AI answers are paused until 1 January. Search still works."),
     ],
 )
 def test_a_run_that_fails_or_never_ends_says_so(how, said) -> None:

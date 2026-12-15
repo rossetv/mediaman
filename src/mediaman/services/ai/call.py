@@ -6,7 +6,9 @@ import sqlite3
 from collections.abc import Callable
 from typing import Literal
 
+from mediaman.core.time import now_utc
 from mediaman.services.ai import claude
+from mediaman.services.ai.budget import AIPaused, paused_until
 from mediaman.services.ai.claude import ask_claude
 from mediaman.services.ai.models import EFFORT_DEFAULTS, EFFORT_LEVELS
 from mediaman.services.openai import client as openai_client
@@ -109,8 +111,12 @@ def ask(
     The model thinks as hard as the job's effort setting says, brought to the nearest level
     the model takes.
 
-    Raises AIUnavailable when no answer came: see ``ask_openai`` and ``ask_claude``.
+    Raises AIPaused, a kind of AIUnavailable, without asking, once the month's spending cap
+    is reached; otherwise AIUnavailable when no answer came: see ``ask_openai`` and
+    ``ask_claude``.
     """
+    if conn is not None and (until := paused_until(conn, now_utc())):
+        raise AIPaused(until)
     web_search_active = web_search and is_web_search_enabled(conn)
     provider = get_provider(conn)
     effort = get_effort(conn, job, provider)
