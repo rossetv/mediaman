@@ -762,10 +762,13 @@
     return kind === 'movie' || kind === 'show' ? kind : '';
   }
 
-  /* Where focus goes from a title no card opened, or whose card has gone. */
+  /* Where focus goes from a title no card opened, or whose card has gone: a card on the screen, as one
+     off it would send the next Tab far down the page. */
   function cardOf(ref) {
     return toArray(document.querySelectorAll('[data-title-ref="' + ref + '"]')).filter(function (n) {
-      return n.getClientRects().length && !n.closest('.is-leaving');
+      var r = n.getBoundingClientRect();
+      return n.getClientRects().length && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth &&
+        !n.closest('.is-leaving');
     })[0];
   }
 
@@ -805,7 +808,7 @@
     }
     root.classList.add(aside ? 'is-aside' : 'is-leaving');
     var to = aside ? null : origin && document.body.contains(origin) && !origin.closest('.is-leaving') ? origin
-      : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs));
+      : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs) || core.byId('main-content'));
     // A card of the search sheet, shut now, takes no focus: the spare does, as for the sheet's own picks.
     var inSheet = to && to.closest && to.closest('.watch-sheet');
     if (inSheet && !inSheet.classList.contains('is-on')) to = core.spareFocus();

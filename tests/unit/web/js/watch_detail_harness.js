@@ -844,7 +844,8 @@ const scenarios = {
   },
 
   // Closed after the address alone opened it: which of the title's cards has the focus, where the
-  // first is on its way out and the next is not shown; and a TMDB title that the library holds.
+  // first is on its way out, the next is not shown and the one after is below the screen; and a TMDB
+  // title that the library holds.
   async directLinkFocus() {
     const p = load({ hash: '#title=show-300', routes: { '/api/watch/title/show-300': LIB_SHOW } });
     const rows = p.doc.querySelector('.watch-rows');
@@ -852,6 +853,8 @@ const scenarios = {
     first.closest('.watch-card').classList.add('is-leaving');
     const unseen = rows.appendChild(build(p.doc, ['a', { 'data-title-ref': 'show-300', id: 'unseen' }]));
     unseen.getClientRects = () => [];
+    const below = rows.appendChild(build(p.doc, ['a', { 'data-title-ref': 'show-300', id: 'below' }]));
+    below.getBoundingClientRect = () => ({ top: 2400, bottom: 2420, left: 0, right: 20, width: 20, height: 20 });
     rows.appendChild(build(p.doc, ['a', { 'data-title-ref': 'show-300', id: 'shown' }]));
     p.run();
     await settle();
