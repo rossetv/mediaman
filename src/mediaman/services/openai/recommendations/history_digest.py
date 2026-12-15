@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from mediaman.core.time import parse_iso_strict_utc
 from mediaman.services.openai.recommendations.pick_outcomes import dismissed_titles, pick_outcomes
@@ -84,10 +85,12 @@ def _take(lines: Iterable[str], budget: int) -> tuple[list[str], int]:
     return taken, left
 
 
-def _genres(conn: sqlite3.Connection, titles: Iterable[tuple[str, int | None]]) -> dict:
+def _genres(
+    conn: sqlite3.Connection, titles: Iterable[tuple[str, int | None]]
+) -> dict[tuple[str, int | None], list[str]]:
     """The genre names TMDB gives each (media type, TMDB id) of *titles* the library knows."""
     wanted = {(kind, tmdb_id) for kind, tmdb_id in titles if tmdb_id}
-    found: dict[tuple[str, int], list[str]] = {}
+    found: dict[tuple[str, int | None], list[str]] = {}
     if not wanted:
         return found
     for row in conn.execute(
@@ -125,7 +128,7 @@ def _bucket(last_played: str, now: datetime) -> int:
 
 def _played_lines(
     plays: Sequence[PlayedTitle],
-    genres: dict,
+    genres: dict[tuple[str, int | None], list[str]],
     may_send: bool,
     now: datetime,
     budget: int,
@@ -171,7 +174,7 @@ def _section(heading: str, lines: Sequence[str], budget: int) -> str:
     return f"{heading}:\n" + "\n".join(taken) + more + "\n\n"
 
 
-def _previous_lines(previous: dict | None) -> list[str]:
+def _previous_lines(previous: dict[str, Any] | None) -> list[str]:
     if not previous:
         return []
     lines = [
@@ -189,7 +192,7 @@ def build_digest(
     username: str,
     now: datetime,
     *,
-    previous: dict | None = None,
+    previous: dict[str, Any] | None = None,
     note: str | None = None,
 ) -> Digest:
     """What the model is told of *username* for their taste portrait, from their whole

@@ -171,11 +171,15 @@ def _text(raw: object, max_len: int, field: str) -> str | None:
     return value
 
 
+def _items(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
 def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
     """The model's answer, without what may not be shown; None when no summary or lane is left."""
     summary = _text(raw.get("summary"), _SUMMARY_MAX, "portrait.summary")
     lanes: list[Lane] = []
-    for item in raw.get("lanes") or []:
+    for item in _items(raw.get("lanes")):
         if not isinstance(item, Mapping):
             continue
         name = _text(item.get("name"), _NAME_MAX, "portrait.lane")
@@ -196,7 +200,7 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
         return None
     stretch = raw.get("stretch") if isinstance(raw.get("stretch"), Mapping) else {}
     appetite = stretch.get("appetite") if isinstance(stretch, Mapping) else None
-    avoid = [_text(a, _TITLE_MAX, "portrait.avoid") for a in raw.get("avoid") or []]
+    avoid = [_text(a, _TITLE_MAX, "portrait.avoid") for a in _items(raw.get("avoid"))]
     return TastePortrait(
         lanes=tuple(lanes[:_LANES_MOST]),
         avoid=tuple(a for a in avoid if a)[:_AVOID_MOST],
