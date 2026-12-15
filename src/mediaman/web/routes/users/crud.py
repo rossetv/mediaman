@@ -363,7 +363,9 @@ def api_set_my_email(
     client_ip = get_client_ip(request)
 
     try:
-        set_user_email(conn, username, body.email, audit_actor=username, audit_ip=client_ip)
+        changed = set_user_email(
+            conn, username, body.email, audit_actor=username, audit_ip=client_ip
+        )
     except ValueError as exc:
         _USER_MGMT_LIMITER.release(username, reserved)
         return _email_refused(body.email, exc)
@@ -379,6 +381,9 @@ def api_set_my_email(
             "internal_error", status=500, message="Couldn’t change the email. Try again."
         )
 
+    if not changed:
+        # Only the letter case differs: nothing was changed that the limit is there to slow.
+        _USER_MGMT_LIMITER.release(username, reserved)
     logger.info("user.email_updated actor=%s", _sanitise_log_field(username))
     return respond_ok()
 
@@ -419,7 +424,7 @@ def api_set_user_email(
             "cannot_change_own_email", status=400, message="Change your own email on your Profile"
         )
     try:
-        set_user_email(
+        changed = set_user_email(
             conn,
             target_username,
             body.email,
@@ -442,6 +447,8 @@ def api_set_user_email(
         return respond_err(
             "internal_error", status=500, message="Couldn’t change the email. Try again."
         )
+    if not changed:
+        _USER_MGMT_LIMITER.release(admin, reserved)
     email = body.email.strip() or None
     logger.info(
         "user.email_updated actor=%s target=%s",
