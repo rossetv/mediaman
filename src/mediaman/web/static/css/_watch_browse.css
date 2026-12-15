@@ -415,21 +415,24 @@
 /* A card far off the screen is not drawn until it comes near. */
 .watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: calc(var(--watch-card-w) * 1.5); }
 
-/* New: a pick made since the person's visit before, in its caption and over the spotlight. */
+/* New: a pick made since the person's visit before, on its poster and over the spotlight. Solid,
+   as it stands on a picture: white on the CTA blue keeps 4.5:1 whatever is behind it. */
 .rec-new {
   flex: none;
   padding: 1px 6px;
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent-text);
+  background: var(--accent-cta);
+  color: var(--t1);
   font-size: 10px;
   font-weight: 700;
   line-height: 1.4;
   letter-spacing: .04em;
   text-transform: uppercase;
 }
-/* On a poster, at its top left: the top right is for how its download stands. */
-.watch-badge.rec-new { left: 8px; padding: 3px 7px; background: color-mix(in srgb, var(--accent-cta) 92%, transparent); color: var(--t1); }
+/* On a poster, at its top left: the top right is for how its download stands. Once that shows,
+   New has done its work and gives way, so a narrow card never holds the two side by side. */
+.watch-badge.rec-new { left: 8px; padding: 3px 7px; }
+.watch-card__poster:has(> .watch-badge--state) > .rec-new { display: none; }
 @media (max-width: 599.98px) { .watch-badge.rec-new { left: 6px; } }
 
 /* Recommended's spotlight: one pick large over its grid, its picture darkened behind the words

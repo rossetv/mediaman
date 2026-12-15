@@ -125,10 +125,22 @@ def _untouched(card: dict[str, object]) -> bool:
     )
 
 
+def _can_fetch(card: dict[str, object], arr: catalog.ArrView) -> bool:
+    """Whether Download can fetch a pick: a TMDB title, its service set up, and not a show
+    Sonarr has already."""
+    tmdb_id = card["tmdb_id"]
+    if not isinstance(tmdb_id, int):
+        return False
+    if card["kind"] == "movie":
+        return "radarr" not in arr.not_set_up
+    return "sonarr" not in arr.not_set_up and not arr.sonarr_tracked(tmdb_id)
+
+
 def _freshen(
     conn: sqlite3.Connection,
     username: str,
     pairs: list[tuple[dict[str, object], dict[str, object]]],
+    arr: catalog.ArrView,
     *,
     visit: bool,
 ) -> tuple[list[dict[str, object]], str | None]:
@@ -141,12 +153,14 @@ def _freshen(
         for row, card in pairs
     ]
     if visit:
-        free = [i for i, (_row, card) in enumerate(pairs) if _untouched(card)]
+        free = [
+            i for i, (_row, card) in enumerate(pairs) if _untouched(card) and _can_fetch(card, arr)
+        ]
         # Newer batches first, and in a batch the order the picks were made in.
         free.sort(key=lambda i: str(pairs[i][0].get("created_at") or "")[:10], reverse=True)
         seen = visits.start_visit(conn, username, now_utc(), [keys[i] for i in free])
     else:
-        seen = visits.read_visit(conn, username)
+        seen = visits.continue_visit(conn, username, now_utc())
     spotlight = seen.spotlight if seen.spotlight in keys else None
     today = date.today()
 
@@ -286,6 +300,6 @@ def api_watch_recommended(
     scored(conn, items)
     latest = next(p for p, b in enumerate(batches) if b["items"])
     if chosen == latest and (start is None or places[start] == chosen):
-        items, payload["spotlight"] = _freshen(conn, username, pairs, visit=visit)
+        items, payload["spotlight"] = _freshen(conn, username, pairs, arr, visit=visit)
     payload["items"] = items
     return respond_ok(payload)

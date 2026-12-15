@@ -107,9 +107,11 @@ class TestChooseSpotlight:
         shown = {"a": "2026-12-03", "b": "2026-12-01", "c": "2026-12-02"}
         assert choose_spotlight(["a", "b", "c"], None, shown) == "b"
 
-    def test_with_only_the_last_one_left_none_is_shown(self):
-        assert choose_spotlight(["a"], "a", {}) is None
-        assert choose_spotlight([], None, {}) is None
+    def test_with_only_the_last_one_left_it_is_shown_again(self):
+        assert choose_spotlight(["a"], "a", {}) == "a"
+
+    def test_with_no_candidate_none_is_shown(self):
+        assert choose_spotlight([], "a", {}) is None
 
 
 class TestSpotlight:
@@ -147,10 +149,29 @@ class TestSpotlight:
 
         assert _visit(viewer)["items"][0]["title"] == "Free"
         clock.step(hours=2)
-        # Free was the last one: none is left to show at the top.
+        # Free is the only one left: it stays at the top rather than none.
         second = _visit(viewer)
-        assert second["spotlight"] is None
-        assert not any(i.get("spotlight") for i in second["items"])
+        assert [i["title"] for i in second["items"] if i.get("spotlight")] == ["Free"]
+
+    def test_a_show_sonarr_has_or_a_title_that_cannot_be_fetched_is_never_put_at_the_top(
+        self, viewer, conn, clock, arr, monkeypatch
+    ):
+        insert_user_pick(conn, "viewer", title="Added", media_type="tv", tmdb_id=1, created_at=MADE)
+        # Unmonitored, so it has no download state: only being tracked marks it.
+        arr.series.append({"tmdbId": 1, "tvdbId": 71, "title": "Added", "monitored": False})
+        insert_user_pick(conn, "viewer", title="No TMDB", tmdb_id=None, created_at=MADE)
+        insert_user_pick(conn, "viewer", title="Free", tmdb_id=3, created_at=MADE)
+
+        tops = []
+        for _ in range(3):
+            tops.append(_visit(viewer)["items"][0]["title"])
+            clock.step(hours=2)
+        assert tops == ["Free"] * 3
+
+        # With Radarr not set up, no film can be fetched, so none is put there.
+        monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: None)
+        catalog.invalidate()
+        assert _visit(viewer)["spotlight"] is None
 
     def test_reading_the_picks_again_in_a_visit_keeps_its_spotlight(self, viewer, conn, clock):
         _picks(conn, 3)
@@ -167,6 +188,25 @@ class TestSpotlight:
 
 
 class TestNewPicks:
+    def test_a_pick_made_and_shown_during_a_visit_is_not_new_on_the_next(self, viewer, conn, clock):
+        _picks(conn, 3)
+        _visit(viewer)
+        clock.step(minutes=5)
+        insert_user_pick(
+            conn,
+            "viewer",
+            title="Made while here",
+            tmdb_id=900,
+            batch_id="2026-12-14",
+            created_at=clock.now.isoformat(),
+        )
+        clock.step(minutes=1)
+        # The row read again once the new picks are in.
+        assert "Made while here" in _titles(_get(viewer))
+        clock.step(hours=3)
+
+        assert not any(i.get("new") for i in _visit(viewer)["items"])
+
     def test_nothing_is_new_on_the_first_visit(self, viewer, conn, clock):
         _picks(conn, 3)
 

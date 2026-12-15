@@ -141,11 +141,32 @@
       });
     });
 
-    MM.api.get(PREVIEW_URL + encodeURIComponent(item.pick_ref)).then(draw, function () {
-      b.classList.remove('is-waiting');
-      b.removeAttribute('aria-disabled');
-    });
+    function read() {
+      return MM.api.get(PREVIEW_URL + encodeURIComponent(item.pick_ref)).then(draw, function () {
+        b.classList.remove('is-waiting');
+        b.removeAttribute('aria-disabled');
+      });
+    }
+
+    /* Fetched or let go elsewhere on the page (its title page, a card): the button follows. */
+    function changed(e) {
+      if (!b.isConnected) { document.removeEventListener('mm:title-changed', changed); return; }
+      var d = e.detail;
+      if (!d || sending || (d.ref !== item.pick_ref && !sameTitle(d, item))) return;
+      var state = d.download_state;
+      if (state === 'queued' || state === 'needs_attention') settled('Queued', 'i-clock');
+      else if (state === 'downloading') settled('Downloading', 'i-clock');
+      else if (state === 'in_library' || state === 'partial') settled('Ready to watch', 'i-circle-check');
+      else read();
+    }
+    document.addEventListener('mm:title-changed', changed);
+
+    read();
     return b;
+  }
+
+  function sameTitle(d, item) {
+    return !!d.title && d.title === item.title && d.kind === item.kind && (d.year || null) === (item.year || null);
   }
 
   /* The seasons of a show still to be had, or null for a film or a show with no choice. */

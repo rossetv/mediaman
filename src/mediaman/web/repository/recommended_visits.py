@@ -53,27 +53,36 @@ def choose_spotlight(
     candidates: Sequence[str], last: str | None, shown: Mapping[str, str]
 ) -> str | None:
     """The next pick to show at the top, of *candidates* in the order they are preferred:
-    never *last*, one never shown before any shown, then the one shown longest ago."""
-    pool = [key for key in candidates if key != last]
+    not *last* unless it is the only one, one never shown before any shown, then the one shown
+    longest ago."""
+    pool = [key for key in candidates if key != last] or list(candidates)
     if not pool:
         return None
     return min(pool, key=lambda key: (shown.get(key, ""), candidates.index(key)))
 
 
-def read_visit(conn: sqlite3.Connection, username: str) -> Visit:
-    row = conn.execute(
-        "SELECT previous_at, spotlight FROM recommended_visits WHERE username = ?", (username,)
-    ).fetchone()
-    if row is None:
-        return Visit(None, None)
+def continue_visit(conn: sqlite3.Connection, username: str, now: datetime) -> Visit:
+    """The visit going on, seen again at *now*: what it shows stays, and it last ends at *now*,
+    so picks shown to it, made during it, are not new on the next."""
+    with write_transaction(conn):
+        row = conn.execute(
+            "SELECT previous_at, spotlight FROM recommended_visits WHERE username = ?",
+            (username,),
+        ).fetchone()
+        if row is None:
+            return Visit(None, None)
+        conn.execute(
+            "UPDATE recommended_visits SET visited_at = ? WHERE username = ?",
+            (now.isoformat(), username),
+        )
     return Visit(_when(row["previous_at"]), row["spotlight"])
 
 
 def start_visit(
     conn: sqlite3.Connection, username: str, now: datetime, candidates: Sequence[str]
 ) -> Visit:
-    """Begin a visit at *now*: picks made since the last one began are new, unless that was
-    within the same sitting, and the next of *candidates* is put at the top."""
+    """Begin a visit at *now*: picks made since the last one was last seen are new, unless that
+    was within the same sitting, and the next of *candidates* is put at the top."""
     with write_transaction(conn):
         row = conn.execute(
             "SELECT visited_at, previous_at, spotlight FROM recommended_visits WHERE username = ?",
@@ -113,9 +122,9 @@ __all__ = [
     "VISIT_GAP",
     "Visit",
     "choose_spotlight",
+    "continue_visit",
     "day_place",
     "is_new",
-    "read_visit",
     "start_visit",
     "title_key",
 ]
