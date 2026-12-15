@@ -22,6 +22,8 @@ Seams, all in this process and none in the app:
   account own no server.
 - mail: Mailgun answers every send, and each mail sent is written to ``mail.jsonl`` in the
   data dir (to, subject, html), so a test can open the link it holds.
+- AI: a taste portrait asked of the model is answered, after a second and a half, with
+  ``states.NEW_PORTRAIT``; nothing else is asked of it here.
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON.
@@ -65,6 +67,21 @@ def _install_clock() -> None:
     import mediaman.core.time as clock
 
     clock.now_utc = world.now
+
+
+def _install_portrait_answer() -> None:
+    import time
+
+    from mediaman.services.openai.recommendations import taste_portrait
+
+    def ask(job: str, *_args: object, **_kwargs: object) -> list[dict[str, Any]]:
+        if job != "portrait":
+            raise AssertionError(f"e2e: no fake answers the AI's {job!r}")
+        # Long enough for the page to show the update on its way.
+        time.sleep(1.5)
+        return [states.NEW_PORTRAIT]
+
+    taste_portrait.ask = ask  # type: ignore[assignment]
 
 
 def _install_disks() -> None:
@@ -684,6 +701,7 @@ def main() -> None:
     _install_fakes(escaped)
     _install_disks()
     _install_smtp()
+    _install_portrait_answer()
 
     from mediaman.crypto import is_canary_valid
     from mediaman.db import init_db

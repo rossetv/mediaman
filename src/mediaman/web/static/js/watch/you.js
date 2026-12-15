@@ -26,7 +26,7 @@
   if (!root || !address) return;
 
   var PATHS = ['profile', 'profile/picture', 'profile/email', 'profile/password', 'profile/plex', 'profile/devices',
-    'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language',
+    'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
