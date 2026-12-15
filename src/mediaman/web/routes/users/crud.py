@@ -488,10 +488,7 @@ def api_cancel_my_email_change(
     """Drop the address the signed-in user is waiting to confirm; its link stops working.
     Not counted against the limit of asking, and needs no reauth: it only takes a change back, and
     a person who has hit the limit must still be able to withdraw a mistyped address."""
-    conn = get_db()
-    if pending_email_of(conn, username) is None:
-        return respond_ok()
-    cancel_email_change(conn, username, audit_ip=get_client_ip(request))
+    cancel_email_change(get_db(), username, audit_ip=get_client_ip(request))
     logger.info("user.email_change_cancelled actor=%s", _sanitise_log_field(username))
     return respond_ok()
 

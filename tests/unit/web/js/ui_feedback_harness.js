@@ -510,5 +510,19 @@ function countdown() {
   frames.forEach((fn) => fn());
   return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length, said: first.textContent.replace('Too many changes. ', '') };
 }
-const scenarios = { countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+function numbered() {
+  const doc = makeDocument();
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout() {}, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  ctx.UIFeedback.error('Couldn’t delete 1917.');
+  ctx.UIFeedback.error('Couldn’t delete 2012.');
+  return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length };
+}
+const scenarios = { numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

@@ -200,11 +200,12 @@
     });
   }
 
-  // An error that counts down ("Try again in 48 seconds") is the same error a second later.
+  // A refusal that ends "Try again in 48 seconds." is the same refusal a second later.
   function sameSaying(a, b, variant) {
     if (a === b) return true;
     if (variant !== 'error' || typeof a !== 'string' || typeof b !== 'string') return false;
-    return a.replace(/\d+/g, '#') === b.replace(/\d+/g, '#');
+    var count = /\d+( (?:second|minute|hour)s?\.)$/;
+    return a.replace(count, '#$1') === b.replace(count, '#$1');
   }
 
   function toast(message, opts) {

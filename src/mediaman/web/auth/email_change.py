@@ -112,8 +112,11 @@ def cancel_email_change(
 ) -> None:
     """Drop the change *username* is waiting on; with *audit_ip*, as the person's own act."""
     with conn:
-        conn.execute(f"UPDATE admin_users SET {_CLEAR} WHERE username = ?", (username,))
-        if audit_ip is not None:
+        cleared = conn.execute(
+            f"UPDATE admin_users SET {_CLEAR} WHERE username = ? AND pending_email IS NOT NULL",
+            (username,),
+        ).rowcount
+        if audit_ip is not None and cleared > 0:
             security_event_or_raise(
                 conn, event="user.email_change_cancelled", actor=username, ip=audit_ip
             )
