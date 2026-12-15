@@ -15,6 +15,17 @@ pytestmark = pytest.mark.e2e
 
 LINE = "#ov-services-sum"
 
+# Narrows the summary to 60% of its one-line width, so it must wrap whatever the font.
+_NARROW = """(sel) => {
+  const el = document.querySelector(sel);
+  const range = document.createRange();
+  el.style.whiteSpace = 'nowrap';
+  range.selectNodeContents(el.firstChild);
+  const natural = range.getBoundingClientRect().width;
+  el.style.whiteSpace = '';
+  el.style.width = natural * 0.6 + 'px';
+}"""
+
 # The text of each rendered line of the summary, read by where each character sits.
 _LINES = """(sel) => {
   const node = document.querySelector(sel).firstChild;
@@ -58,8 +69,9 @@ def test_no_line_of_the_summary_ends_with_a_separator(browser: Any, watch_state:
             arg=LINE,
         )
         capture.settle(page)
+        page.evaluate(_NARROW, LINE)
         lines = page.evaluate(_LINES, LINE)
-        assert len(lines) > 1, lines  # at 390 it wraps, which is what is under test
+        assert len(lines) > 1, lines  # narrowed, so it wraps, which is what is under test
         assert not any(line.endswith("·") for line in lines), lines
     finally:
         capture.close(page)
