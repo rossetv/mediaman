@@ -13,8 +13,9 @@ from mediaman.services.openai import client as openai_client
 from mediaman.services.openai.client import OpenAIUnavailable, ask_openai, is_web_search_enabled
 
 #: What a call is for. picks: recommendations; research: recommendations from a web search;
-#: answer: search's answer in a person's own words, streamed; phrases: search's suggestions.
-Job = Literal["picks", "research", "answer", "phrases"]
+#: answer: search's answer in a person's own words, streamed; phrases: search's suggestions;
+#: portrait: what one person's taste is, from their whole history.
+Job = Literal["picks", "research", "answer", "phrases", "portrait"]
 
 #: Whether the chosen provider's key can be sent: "ok", "no_key" when none is set, or
 #: "refused" when the provider refused the key now set.
@@ -68,7 +69,7 @@ def key_state(conn: sqlite3.Connection | None, secret_key: str | None = None) ->
 
 def get_effort(conn: sqlite3.Connection | None, job: str, provider: str = DEFAULT_PROVIDER) -> str:
     """The thinking effort *provider* has saved for *job*; the job's default when none, or
-    one not known, is. Picks and research share a setting, as do answer and phrases."""
+    one not known, is. Picks, research and portrait share a setting, as do answer and phrases."""
     pair = "picks" if job in openai_client.MAIN_JOBS else "search"
     default = EFFORT_DEFAULTS[pair]
     if conn is None:

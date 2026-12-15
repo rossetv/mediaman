@@ -620,6 +620,28 @@ CREATE TABLE IF NOT EXISTS user_picks (
 );
 CREATE INDEX IF NOT EXISTS idx_user_picks_user_batch ON user_picks(username, batch_id);
 
+-- When a person first opened the card of one of their own picks from Recommended.
+CREATE TABLE IF NOT EXISTS user_pick_opens (
+    pick_id INTEGER PRIMARY KEY REFERENCES user_picks(id) ON DELETE CASCADE,
+    opened_at TEXT NOT NULL
+);
+
+-- What the AI makes of one person's taste, shown to them alone. portrait: the model's answer
+-- (JSON); summary: its words to them; fingerprint: of what it was made from; with_history: 1
+-- when their ratings, searches and how their plays went were among that. note: what the person
+-- added or corrected, which counts above the rest. asked_at: the last update a note asked for.
+CREATE TABLE IF NOT EXISTS taste_portraits (
+    user_id INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
+    portrait TEXT,
+    summary TEXT,
+    made_at TEXT,
+    fingerprint TEXT,
+    with_history INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    note_at TEXT,
+    asked_at TEXT
+);
+
 -- Each try at making one person's picks, for their refresh wait and the daily cap.
 CREATE TABLE IF NOT EXISTS user_pick_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
