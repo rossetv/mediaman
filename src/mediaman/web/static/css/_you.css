@@ -183,7 +183,8 @@
 .you__panel :focus-visible { outline-color: var(--g-focus); }
 
 /* The views are clipped here: the panel clips nothing, or it would cut off its glass's shadow. */
-.you__views { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0 0 19px 19px; }
+/* Clipped, not hidden: the views waiting off to the side would let a scrollIntoView slide this box. */
+.you__views { position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; border-radius: 0 0 19px 19px; }
 /* Each view is as wide as the panel it ends in, pinned to the right edge the panel grows from,
    so its text never reflows while the panel widens or narrows: the views' box clips it meanwhile.
    A step pushes the deeper view (--dir 1, on the right) in or out over the other, on top; the
