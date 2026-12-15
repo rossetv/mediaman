@@ -675,3 +675,10 @@ def test_a_poster_s_title_breaks_only_between_its_words() -> None:
         "words": [[word, "Supercalifragilistic"], [word, "Nights"]],
         "text": "Supercalifragilistic Nights",
     }
+
+
+def test_new_picks_on_request_turned_off_is_told_and_offers_no_refresh() -> None:
+    out = _run("ownOff")
+    assert out["own"]["text"] == "From your plays. New picks on request are turned off."
+    assert out["none"]["text"] == "New picks on request are turned off."
+    assert out["own"]["button"] in ("", None)
