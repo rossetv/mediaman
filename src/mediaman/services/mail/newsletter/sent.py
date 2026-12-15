@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -14,6 +15,8 @@ from mediaman.core.time import now_iso, parse_iso_utc
 logger = logging.getLogger(__name__)
 
 SENT_KEY = "newsletter_sent"
+MAILED_PICKS_KEY = "newsletter_picks_sent"
+_KEPT_PICKS = 60
 WEEK = timedelta(days=7)
 #: A mail that has not gone for weeks covers no more than this.
 _LONGEST = 2 * WEEK
@@ -55,6 +58,39 @@ def write_sent(conn: sqlite3.Connection, sent: Sent) -> None:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
             " updated_at = excluded.updated_at",
             (SENT_KEY, value, now_iso()),
+        )
+
+
+def read_mailed_picks(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
+    """The picks each address has had in a weekly mail, newest first, as (media type, TMDB id),
+    by lowercase address; empty when none is recorded or it cannot be read."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (MAILED_PICKS_KEY,)).fetchone()
+    if row is None:
+        return {}
+    try:
+        held = json.loads(row["value"])
+        return {str(e): [(str(t), int(i)) for t, i in keys] for e, keys in held.items()}
+    except (ValueError, TypeError, AttributeError):
+        logger.warning("newsletter.mailed_picks_unreadable")
+        return {}
+
+
+def write_mailed_picks(
+    conn: sqlite3.Connection, sent: Mapping[str, Iterable[tuple[str, int]]]
+) -> None:
+    """Put what went in this mail first in each address's record, which keeps the latest few."""
+    held = read_mailed_picks(conn)
+    for email, keys in sent.items():
+        fresh = list(dict.fromkeys(keys))
+        held[email.lower()] = (fresh + [k for k in held.get(email.lower(), []) if k not in fresh])[
+            :_KEPT_PICKS
+        ]
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_at = excluded.updated_at",
+            (MAILED_PICKS_KEY, json.dumps(held), now_iso()),
         )
 
 

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
 from mediaman.crypto import mail_tmdb_image_url
+from mediaman.services.ai.options import option
 from mediaman.services.openai.recommendations.reasons import names_any
 from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.taste import disliked_titles
-from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, fetch_picks
+from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, pool_picks
 
 from ._types import NewsletterRecItem
 
@@ -62,43 +63,62 @@ def load_own_picks(
     *,
     base_url: str = "",
     secret_key: str = "",
+    mailed: Mapping[str, Collection[tuple[str, int]]] | None = None,
 ) -> dict[str, list[NewsletterRecItem]]:
-    """The latest own picks with a TMDB id, not over 28 days old, of each address that is
+    """The best own picks with a TMDB id, not over 28 days old, of each address that is
     exactly one person's, by address.
 
-    A title they rated a strong no is left out, and one they rated down comes last. A reason
-    that names a title they rated down is left out, since it would give that as why.
+    They come from the person's pool, as Recommended shows it, less any title the library
+    holds: none they rated or marked watched. As many as the admin's "Picks for each person"
+    are drawn, those not yet in a mail to that address (*mailed*, by lowercase address) first,
+    each group newest first. A reason that names a title they rated down is left out, since it would give
+    that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
     pick's id nor the titles that led to it: the email and its links can be passed on.
     """
     found: dict[str, list[NewsletterRecItem]] = {}
     oldest = (now - PICKS_LAST).strftime("%Y-%m-%d")
+    shown = option(conn, "ai_picks_per_person")
     for email in emails:
         people = conn.execute(
             "SELECT id, username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
         ).fetchall()
         if len(people) == 1:
-            picks = fetch_picks(conn, people[0]["username"], latest_only=True)
-            levels = {
-                (r["media_type"], r["tmdb_id"]): r["level"]
-                for r in conn.execute(
-                    "SELECT media_type, tmdb_id, level FROM user_ratings"
-                    " WHERE user_id = ? AND level < 0",
-                    (people[0]["id"],),
-                )
-            }
-            picks.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in levels)
-            disliked = disliked_titles(conn, people[0]["username"])
-            found[email] = [
-                _rec_item(p, None, base_url, secret_key)
-                for p in picks
-                if p["tmdb_id"]
-                and str(p["batch_id"]) >= oldest
-                and levels.get((p["media_type"], p["tmdb_id"])) != -2
+            pool = [
+                p
+                for p in pool_picks(conn, people[0]["username"], oldest)
+                if p["tmdb_id"] and str(p["batch_id"]) >= oldest
             ]
+            had = set((mailed or {}).get(email.lower(), ()))
+            pool.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in had)
+            disliked = disliked_titles(conn, people[0]["username"])
+            found[email] = [_rec_item(p, None, base_url, secret_key) for p in pool[:shown]]
             for item in found[email]:
                 if item["reason"] and names_any(item["reason"], disliked):
                     item["reason"] = None
+    return found
+
+
+def load_own_intros(conn: sqlite3.Connection, emails: Iterable[str]) -> dict[str, str]:
+    """The intro line of the latest finished run of each address that is exactly one person's,
+    by address; none for one without. The column may not exist yet, then there are none."""
+    found: dict[str, str] = {}
+    for email in emails:
+        people = conn.execute(
+            "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
+        ).fetchall()
+        if len(people) != 1:
+            continue
+        try:
+            row = conn.execute(
+                "SELECT intro FROM user_pick_runs WHERE username = ? AND status = 'done'"
+                " ORDER BY started_at DESC, id DESC LIMIT 1",
+                (people[0]["username"],),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+        if row and row["intro"] and row["intro"].strip():
+            found[email] = row["intro"].strip()
     return found
 
 

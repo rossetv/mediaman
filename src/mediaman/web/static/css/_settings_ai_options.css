@@ -54,6 +54,24 @@
 .setg-pg .aio-step-v::-webkit-inner-spin-button, .setg-pg .aio-step-v::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .setg-pg .aio-step-v.is-tick { animation: aio-tick var(--dur) var(--ease-out); }
 @keyframes aio-tick { from { transform: translateY(var(--aio-tick, 0)); opacity: .35; } }
+/* A choice of a few, the stepper's pill with the chosen one lit on a thumb that slides to it. */
+.setg-pg .aio-seg {
+  position: relative; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; height: 38px; padding: 1px;
+  border-radius: var(--r-pill); background: var(--s3); box-shadow: inset 0 0 0 1px var(--hair-strong);
+}
+.setg-pg .aio-seg-thumb {
+  position: absolute; top: 1px; bottom: 1px; left: 1px; width: calc((100% - 2px) / 3); border-radius: var(--r-pill);
+  background: var(--s5); transform: translateX(calc(var(--i, 0) * 100%));
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+.setg-pg .aio-seg-b {
+  position: relative; min-width: 0; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; cursor: pointer;
+  font: 500 13px/1 var(--font-text); color: var(--t2); white-space: nowrap; -webkit-tap-highlight-color: transparent;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.setg-pg .aio-seg-b[aria-checked="true"] { color: var(--t1); font-weight: 600; }
+@media (hover: hover) { .setg-pg .aio-seg-b[aria-checked="false"]:hover { color: var(--t1); } }
+.setg-pg .aio-seg-b:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .setg-pg .aio-unit { min-width: 58px; font-size: 13px; color: var(--t3); white-space: nowrap; }
 
 /* Inside the fold of what the AI gets, the row keeps the fold's measure. */
@@ -81,11 +99,12 @@
   .setg-pg .aio--in-fold .aio-ctl { justify-self: start; }
 }
 @media (pointer: coarse) {
-  .setg-pg .aio-step { height: 46px; }
+  .setg-pg .aio-step, .setg-pg .aio-seg { height: 46px; }
   .setg-pg .aio-step-b { width: 44px; height: 44px; }
   .setg-pg .aio-step-v { font-size: 16px; }
 }
+@media (forced-colors: active) { .setg-pg .aio-seg-thumb { background: Highlight; } .setg-pg .aio-seg-b[aria-checked="true"] { color: HighlightText; } }
 @media (prefers-reduced-motion: reduce) {
-  .setg-pg .aio-fold, .setg-pg .aio-step-b { transition: none; }
+  .setg-pg .aio-fold, .setg-pg .aio-step-b, .setg-pg .aio-seg-thumb { transition: none; }
   .setg-pg .aio-step-v.is-tick, .setg-pg .aio-reset { animation: none; }
 }
