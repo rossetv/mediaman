@@ -371,6 +371,37 @@ const scenarios = {
     return { focused: run(true), alone: run(false) };
   },
 
+  // A focused card that only peeks into view at the held place does not make the row the person's.
+  async aRowScrolledWithAPeekingCardFocused() {
+    const p = comeBack();
+    const s = rowOf(p, 'movies', 2000);
+    const card = s.appendChild(build(p.doc, ['a', { 'data-title-ref': 'tmdb-movie-1' }]));
+    s.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 200, width: 100, height: 200 });
+    card.getBoundingClientRect = () => ({ left: 1228 - s.scrollLeft, right: 1278 - s.scrollLeft, top: 0, bottom: 200, width: 50, height: 200 });
+    p.address.start();
+    p.frame(4);
+    card.focus();
+    s.scrollTo({ left: 1200 });
+    p.frame(4);
+    return { left: s.scrollLeft };
+  },
+
+  // A row put back when it grows, with nothing being followed, still leaves a focused card off the screen where it is.
+  async aGrowingRowWithAFocusedCardOffTheScreen() {
+    const p = comeBack();
+    const s = rowOf(p, 'movies', 600);
+    const card = s.appendChild(build(p.doc, ['a', { 'data-title-ref': 'tmdb-movie-1' }]));
+    s.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 200, width: 100, height: 200 });
+    card.getBoundingClientRect = () => ({ left: 100 - s.scrollLeft, right: 150 - s.scrollLeft, top: 0, bottom: 200, width: 50, height: 200 });
+    p.address.start();
+    p.frame(4);
+    card.focus();
+    s.width = 2000;
+    p.observers.forEach((o) => { if (!o.off) o.fn(); });
+    p.frame(4);
+    return { left: s.scrollLeft };
+  },
+
   async aRowTheyScrollWithoutAnEvent() {
     const p = comeBack();
     const s = rowOf(p, 'movies', 2000);
