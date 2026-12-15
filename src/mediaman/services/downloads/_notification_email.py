@@ -32,6 +32,7 @@ from mediaman.crypto import mail_tmdb_image_url
 from mediaman.services.arr._types import ArrImage, RadarrMovie, SonarrSeries
 from mediaman.services.downloads._notification_claims import ClaimedNotificationRow
 from mediaman.services.downloads.download_format import extract_poster_url
+from mediaman.services.mail.sending import one_line
 from mediaman.services.media_meta.item_enrichment import safe_backdrop
 
 if TYPE_CHECKING:
@@ -329,7 +330,8 @@ def build_email_payload(
     season_label = f"Season {row.season_number}" if row.season_number is not None else ""
     if row.season_number == 0:
         season_label = "Specials"
-    what = f"'{title}' {season_label.lower()}" if season_label else f"'{title}'"
+    subject_title = one_line(title)
+    what = f"'{subject_title}' {season_label.lower()}" if season_label else f"'{subject_title}'"
     verb = "are" if row.season_number == 0 else "is"
     subject = f"{what} {verb} now available to watch"
     html = template.render(
@@ -384,7 +386,8 @@ def build_update_payload(
     """
     meta = gather_email_meta(row, None, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
     poster = meta["poster_url"].replace("/w300", "/w500").replace("/w200", "/w500")
-    what = f"{row.title} {label.lower()}" if label else row.title
+    subject_title = one_line(row.title)
+    what = f"{subject_title} {label.lower()}" if label else subject_title
     html = get_notification_template(template_name).render(
         title=row.title,
         season_label=label,

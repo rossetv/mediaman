@@ -8,6 +8,8 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mediaman.services.mail.sending import one_line
+
 from ._types import ComingItem, EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
 
 if TYPE_CHECKING:
@@ -130,14 +132,11 @@ def render_to_fit(
     return html
 
 
-_CONTROL_RUN = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
-
-
 def _build_subject(new_items: list[NewTitleItem], more_new: int) -> str:
     """Names what is new: the first title, then how many more; the plain name when nothing is."""
     if not new_items:
         return "This week on mediaman"
     rest = len(new_items) + more_new - 1
     # A line break or other control character in a title would make the header unsendable.
-    title = " ".join(_CONTROL_RUN.sub(" ", new_items[0]["title"]).split())
+    title = one_line(new_items[0]["title"])
     return f"New this week: {title}" + (f" and {rest} more" if rest else "")

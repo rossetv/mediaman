@@ -2037,3 +2037,26 @@ class TestAnAddresslessRequest:
         self._record(conn, email="", username="robin")
 
         assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 2
+
+
+class TestAvailableEmailSubjectHoldsOneLine:
+    def test_a_title_with_a_line_break_still_makes_a_sendable_subject(self):
+        from mediaman.services.downloads._notification_claims import ClaimedNotificationRow
+        from mediaman.services.downloads._notification_email import build_email_payload
+        from mediaman.services.mail.sending import validate_header_value
+
+        row = ClaimedNotificationRow(
+            id=1,
+            email="u@x",
+            title="Sever\r\nance\x00 Two",
+            media_type="tv",
+            tmdb_id=None,
+            tvdb_id=7,
+            service="sonarr",
+            claimed_at="",
+            season_number=None,
+        )
+        subject, _html = build_email_payload(row, None, {}, _load_template())
+
+        validate_header_value(subject, "Subject")
+        assert subject == "'Sever ance Two' is now available to watch"

@@ -357,7 +357,7 @@ def test_several_problems_are_counted_apart_from_what_is_not_set_up() -> None:
     raw = _cards(
         "overview", json.dumps({"tones": {**dict.fromkeys(SERVICES, "ok"), "tmdb": "off"}})
     )
-    assert raw["summary"] == "8\u00a0connected · 1\u00a0not\u00a0set\u00a0up"
+    assert raw["summary"] == "8\u00a0connected ·\u00a01\u00a0not\u00a0set\u00a0up"
 
 
 def test_the_overview_says_so_when_nothing_is_set_up() -> None:

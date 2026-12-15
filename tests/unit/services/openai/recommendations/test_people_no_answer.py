@@ -86,6 +86,20 @@ def _failing_for(monkeypatch, *who):
     return tried
 
 
+def test_a_refused_key_leaves_the_rest_of_the_people_untried(conn, monkeypatch):
+    from mediaman.services.openai.client import OpenAIUnavailable
+
+    tried: list[str] = []
+
+    def make(_conn, username, *_a):
+        tried.append(username)
+        raise OpenAIUnavailable(refused=True)
+
+    monkeypatch.setattr(personal, "_make", make)
+    assert personal.refresh_people(conn, None, secret_key=_KEY) == 0
+    assert len(tried) == 1
+
+
 def test_one_persons_timeout_leaves_the_next_their_picks(conn, monkeypatch):
     _failing_for(monkeypatch, "amy")
     assert personal.refresh_people(conn, None, secret_key=_KEY) == 1
