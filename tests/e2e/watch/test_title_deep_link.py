@@ -17,10 +17,14 @@ pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 FILM = "/movie/copper-lane-2021-1021"  # in the library, so its languages are read
 HELD_MS = 1500
 
-# Where the cast section's top sits in the page once nothing in it moves, or null while it moves.
+# Where the cast section's top sits in the page once every motion with an end has ended, or null
+# till then: the sheet that holds it rises from the screen's foot, and a slow machine may still be
+# drawing the last pixels of that rise.
 _CAST_TOP = """() => {
   const cast = document.querySelector('.ttl__castsec');
-  if (!cast || cast.getAnimations({ subtree: true }).some((a) => a.playState === 'running')) return null;
+  const moving = document.getAnimations().some((a) =>
+    a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime));
+  if (!cast || moving) return null;
   const ttl = cast.closest('.ttl');
   return cast.getBoundingClientRect().top - ttl.getBoundingClientRect().top + ttl.scrollTop;
 }"""
