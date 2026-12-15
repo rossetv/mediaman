@@ -200,6 +200,13 @@
     });
   }
 
+  // An error that counts down ("Try again in 48 seconds") is the same error a second later.
+  function sameSaying(a, b, variant) {
+    if (a === b) return true;
+    if (variant !== 'error' || typeof a !== 'string' || typeof b !== 'string') return false;
+    return a.replace(/\d+/g, '#') === b.replace(/\d+/g, '#');
+  }
+
   function toast(message, opts) {
     opts = opts || {};
     var variant = opts.variant || 'info';
@@ -209,11 +216,12 @@
     if (!(action && action.label)) {
       var twin = Array.prototype.filter.call(host.children, function (c) {
         return !c.classList.contains('is-leaving') && !c.classList.contains('ui-toast--action') &&
-          c.classList.contains('ui-toast--' + variant) && said.get(c) === message;
+          c.classList.contains('ui-toast--' + variant) && sameSaying(said.get(c), message, variant);
       })[0];
       if (twin && restarts.has(twin)) {
         twin.classList.toggle('ui-toast--stay', !!opts.stay);
         restarts.get(twin)(opts.duration || 4000);
+        said.set(twin, message);
         if (variant === 'error') {
           // Emptied for a frame so a screen reader hears the same words again.
           twin.textContent = '';

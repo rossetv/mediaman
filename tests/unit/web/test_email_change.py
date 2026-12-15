@@ -319,13 +319,24 @@ class TestCancel:
         ).fetchone()
         assert row[0] == 1
 
-    def test_cancels_are_limited_as_asking_is(self, app, conn, mailer):
+    def test_a_change_can_be_cancelled_after_the_limit_on_changes_is_hit(self, app, conn, mailer):
         client = _signed_in(app, conn)
-        codes = [
-            client.delete("/api/users/me/email/pending", headers=_ORIGIN).status_code
-            for _ in range(_USER_MGMT_LIMITER._max_attempts + 1)
-        ]
-        assert codes[-1] == 429
+        _ask(client, "new@example.com")
+        while client.post("/api/users/me/email/resend", headers=_ORIGIN).status_code != 429:
+            pass
+        assert client.post("/api/users/me/email/resend", headers=_ORIGIN).status_code == 429
+        assert client.delete("/api/users/me/email/pending", headers=_ORIGIN).status_code == 200
+        row = conn.execute("SELECT pending_email FROM admin_users WHERE username = 'amy'")
+        assert row.fetchone()[0] is None
+
+    def test_cancelling_with_nothing_waiting_writes_no_audit_row(self, app, conn, mailer):
+        client = _signed_in(app, conn)
+        for _ in range(_USER_MGMT_LIMITER._max_attempts + 2):
+            assert client.delete("/api/users/me/email/pending", headers=_ORIGIN).status_code == 200
+        row = conn.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'sec:user.email_change_cancelled'"
+        ).fetchone()
+        assert row[0] == 0
 
 
 class TestAStaleChange:
