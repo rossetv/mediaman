@@ -182,18 +182,19 @@
           </div>
         </div>
       </div></div>
-      {# Every number in one fold, shut until one is changed from its default. #}
+      {# Every number in one fold, shut until one in view is changed from its default: the picks' are hidden while AI recommendations is off. #}
+      {% set search_keys = ['ai_answer_titles', 'ai_phrases'] %}
       {% set ns = namespace(changed=false) %}
       {% for key, (default, low, high) in ai_options.items() %}
-        {% if (settings.get(key, default) | int) != default %}{% set ns.changed = true %}{% endif %}
+        {% if (sugg_on or key in search_keys) and (settings.get(key, default) | int) != default %}{% set ns.changed = true %}{% endif %}
       {% endfor %}
       <details class="fold-more aio-more" id="aio-more"{% if ns.changed %} open{% endif %}>
         <summary id="aio-more-toggle">More settings {{ c.icon("i-chevron-down") }}</summary>
         <div>
           <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks-more"{% if not sugg_on %} inert{% endif %}><div>
-            <div class="aio-hd"><h4 class="aio-lbl">Picks</h4></div>
-            {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time; Watch keeps about the newest 40. New and popular picks get as many.", "pick", "picks") }}
-            {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. The rest get theirs the next day.", "person", "people") }}
+            <div class="aio-hd"><h4 class="aio-lbl">Picks and refreshes</h4></div>
+            {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time. Watch keeps about the newest 40; the weekly email shows up to 20. New and popular picks get as many.", "pick", "picks") }}
+            {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. A run starts no one new after about 20 minutes; the rest get theirs the next day.", "person", "people") }}
             {{ ai_option("ai_history_titles", "Watch history sent", "Each person’s most recent titles, for their picks. More can sharpen them, and costs a little more.", "title", "titles") }}
             {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}
             {{ ai_option("ai_refreshes_per_day", "Refreshes a day", "Asks for new picks, everyone together. 0 turns asking off.", "a day", "a day", "Off") }}

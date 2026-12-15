@@ -201,5 +201,12 @@ def test_more_settings_is_served_open_when_any_number_is_off_its_default() -> No
         assert " open" in _tag(_section(settings), "aio-more"), key
 
 
+def test_with_ai_recommendations_off_only_a_search_number_off_its_default_opens_it() -> None:
+    off = {"suggestions_enabled": "false"}
+    # The picks are hidden, so one of theirs changed would open the fold on search alone.
+    assert " open" not in _tag(_section({**off, "ai_picks_per_person": 30}), "aio-more")
+    assert " open" in _tag(_section({**off, "ai_phrases": 3}), "aio-more")
+
+
 def test_a_number_refused_by_a_save_opens_more_settings() -> None:
     assert _run("refused") == {"before": False, "picks": False, "number": True}
