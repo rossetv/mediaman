@@ -303,7 +303,15 @@ def test_with_no_site_address_the_ready_mail_names_its_ratings_in_words(secret_k
     html = _ready_mail(secret_key, "", ratings=("6.4", "6.6", "91%"))
 
     assert "/static/mail/" not in html
-    assert "IMDb 6.6" in html and "Rotten Tomatoes 91%" in html
+    assert "&#9733; 6.6" in html
+    assert "6.4" not in html and "IMDb" not in html
+    assert "Rotten Tomatoes 91%" in html
+
+
+def test_with_no_site_address_the_star_falls_back_to_tmdb_when_imdb_has_none(secret_key):
+    html = _ready_mail(secret_key, "", ratings=("6.4", "", "91%"))
+
+    assert "6.4" in html and "IMDb" not in html
 
 
 def test_the_rating_icons_are_served_to_a_mail_reader_with_no_session(conn, secret_key):

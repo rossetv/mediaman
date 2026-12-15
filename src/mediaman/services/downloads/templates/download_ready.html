@@ -32,8 +32,7 @@ Tomatoes' tomato, a splat when rotten. Pictures need the site's address; without
 {%- if star_by %}{% call chip() %}{{ mark("rating-star.png", star_by) }}{{ ratings.imdb_rating or ratings.rating }}{% endcall %}{% endif %}
 {%- if rt >= 0 %}{% call chip() %}{{ mark("rating-tomato.png" if rt >= 60 else "rating-splat.png", "Rotten Tomatoes") }}{{ rt }}%{% endcall %}{% endif %}
 {%- else %}
-{%- if ratings.rating %}{% call chip() %}&#9733; {{ ratings.rating }}{% endcall %}{% endif %}
-{%- if ratings.imdb_rating %}{% call chip() %}IMDb {{ ratings.imdb_rating }}{% endcall %}{% endif %}
+{%- if star_by %}{% call chip() %}&#9733; {{ ratings.imdb_rating or ratings.rating }}{% endcall %}{% endif %}
 {%- endif %}
 {%- if ratings.rt_rating and not (site and rt >= 0) %}{% call chip() %}Rotten Tomatoes {{ ratings.rt_rating }}{% endcall %}{% endif -%}
 </div>

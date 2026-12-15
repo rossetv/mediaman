@@ -51,7 +51,7 @@ def _load_recommendations(
 
     rows = conn.execute(
         "SELECT id, title, media_type, category, description, reason, "
-        "poster_url, tmdb_id, rating, rt_rating "
+        "poster_url, tmdb_id, rating, imdb_rating, rt_rating "
         f"FROM suggestions WHERE batch_id = ? AND {SHARED_ONLY}"
         " AND tmdb_id IS NOT NULL ORDER BY id",
         (batch_row["batch_id"],),
@@ -125,6 +125,15 @@ def load_own_intros(conn: sqlite3.Connection, emails: Iterable[str]) -> dict[str
     return found
 
 
+def _star(row: Mapping[str, Any] | sqlite3.Row) -> float | None:
+    """The one star a card shows: IMDb's score, TMDB's when IMDb has none (as the app's cards do)."""
+    try:
+        imdb = float(row["imdb_rating"])
+    except (TypeError, ValueError):
+        imdb = 0.0
+    return imdb or row["rating"]
+
+
 def _rec_item(
     row: Mapping[str, Any] | sqlite3.Row, rec_id: int | None, base_url: str, secret_key: str
 ) -> NewsletterRecItem:
@@ -138,6 +147,6 @@ def _rec_item(
         # From this site where it can be, so TMDB never learns who opens the mail.
         "poster_url": mail_tmdb_image_url(row["poster_url"], "w342", secret_key, base_url) or "",
         "tmdb_id": row["tmdb_id"],
-        "rating": row["rating"],
+        "rating": _star(row),
         "rt_rating": row["rt_rating"],
     }

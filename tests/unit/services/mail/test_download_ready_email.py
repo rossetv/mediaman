@@ -55,7 +55,7 @@ def test_the_plain_text_part_says_what_the_mail_says() -> None:
         "✓ Ready to watch",
         "The Salt Road",
         "2025 · Movie · 2 h 14 min",
-        "★ 7.9 IMDb 7.8 Rotten Tomatoes 91%",
+        "★ 7.8 Rotten Tomatoes 91%",
         "A map-maker leaves the coast.",
         "Directed by Li Ma",
         "Watch now (https://mm.example/watch#title=tmdb-movie-1)",
