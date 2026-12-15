@@ -364,8 +364,10 @@ def set_user_email(
             new = None if previous.lower() == normalised.lower() else normalised
         if new is not None and _held_by_another_user(conn, username, new):
             raise EmailTakenError
+        # A change set here ends one waiting for its link, and so every link made for it.
         conn.execute(
-            "UPDATE admin_users SET email = ? WHERE username = ?",
+            "UPDATE admin_users SET email = ?, pending_email = NULL, pending_email_at = NULL,"
+            " pending_email_nonce = NULL WHERE username = ?",
             (normalised, username),
         )
         if audit_actor is not None:

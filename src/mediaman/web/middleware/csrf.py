@@ -51,6 +51,9 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # NB: ``POST /api/keep/{token}/forever`` is NOT exempt; it sits
     # under ``/api/...`` and requires an admin session.
     ("POST", re.compile(r"^/keep/[^/]+$")),
+    # POST /email/confirm — the form of the page a mailed email-change link opens.
+    # Authorised by an HMAC-signed token submitted as a form field.
+    ("POST", re.compile(r"^/email/confirm$")),
     # POST /unsubscribe — public unsubscribe confirmation.  Authorised
     # by an HMAC-signed token submitted as a form field.
     ("POST", re.compile(r"^/unsubscribe$")),

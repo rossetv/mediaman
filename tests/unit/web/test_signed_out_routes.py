@@ -32,6 +32,8 @@ _OPEN = {
     ("POST", "/keep/{token}"),
     ("GET", "/download/{token}"),
     ("POST", "/download/{token}"),
+    ("GET", "/email/confirm"),
+    ("POST", "/email/confirm"),
     ("GET", "/unsubscribe"),
     ("POST", "/unsubscribe"),
     ("POST", "/api/tv/device/code"),

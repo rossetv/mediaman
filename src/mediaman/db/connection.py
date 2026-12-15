@@ -184,6 +184,9 @@ _ADDED_COLUMNS = (
     ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_sessions", "email_prompt_done", "INTEGER NOT NULL DEFAULT 0"),
+    ("admin_users", "pending_email", "TEXT"),
+    ("admin_users", "pending_email_at", "TEXT"),
+    ("admin_users", "pending_email_nonce", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

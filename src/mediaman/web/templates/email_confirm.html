@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_share.html" as share %}
+
+{% block title %}{{ "Email changed" if state == "changed" else "Confirm your email" }} · mediaman{% endblock %}
+
+{% block head %}<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">{% endblock %}
+
+{% block nav %}{{ share.bar() }}{% endblock %}
+
+{% block content %}
+{% if state == "limited" %}
+{{ share.limited(retry=request.method == "GET") }}
+<script src="/static/js/share.js?v={{ static_v }}" defer></script>
+{% elif state == "ask" %}
+<div class="login-page share-note">
+  <div class="login-card">
+    {{ share.mark("mail") }}
+    <h1>Use this email?</h1>
+    <p>mediaman’s emails will go to <b>{{ email }}</b></p>
+    <div class="share-note__acts">
+      <form method="POST" action="/email/confirm" data-submit-guard>
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="btn btn--lg btn--primary" data-busy-label="Confirming…">Confirm email</button>
+      </form>
+    </div>
+    <p class="share-note__small">Didn’t ask for this? Close this page and nothing changes.</p>
+  </div>
+</div>
+<script src="/static/js/submit-guard.js?v={{ static_v }}" defer></script>
+{% elif state == "changed" %}
+{{ share.notice("good", "Email changed", "mediaman’s emails go to " ~ email ~ " now.", "You can close this page.") }}
+{% elif state == "taken" %}
+{% call share.notice("broken", "Couldn’t change the email", "That address can’t be used here. Your email stays as it was.") %}
+<a class="btn btn--lg btn--primary" href="/?you=profile/notifications">Try another address</a>
+{% endcall %}
+{% else %}
+{% call share.notice("broken", "This link no longer works", "It was used already, it’s over a day old, or a newer one was sent.") %}
+<a class="btn btn--lg btn--primary" href="/?you=profile/notifications">Get a new link</a>
+{% endcall %}
+{% endif %}
+{% endblock %}

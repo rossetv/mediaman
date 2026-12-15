@@ -54,6 +54,8 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
       ['span', { id: 'account-password-live' }],
       ['form', { id: 'account-email-form' },
         ['input', { id: 'account-email' }], ['span', { id: 'account-email-result' }], ['div', { id: 'account-email-sub', 'data-live': '' }, 'Where your emails go.'],
+        ['div', { id: 'account-email-pending', hidden: '' }, ['b', { id: 'account-email-pending-to' }],
+          ['button', { id: 'account-email-resend', type: 'button' }, 'Resend'], ['button', { id: 'account-email-cancel', type: 'button' }, 'Cancel']],
         ['div', { id: 'account-notify' }, ...['weekly', 'ready', 'updates'].map((key) => ['button', { class: 'tog on', 'data-notify': key, 'aria-checked': 'true' }])],
         ['p', { id: 'account-notify-why' }, 'Each one saves as you switch it.'],
         ['span', { id: 'account-notify-saved' }, ['span', {}]],
@@ -1007,6 +1009,29 @@ const scenarios = {
       off, sent: sent.map((x) => x[0]), toasts: p.toasts,
       on: [sw('weekly').disabled, sw('weekly').getAttribute('aria-checked'), sw('updates').getAttribute('aria-checked'), p.$('account-row-email').textContent, p.$('account-notify-why').textContent, p.$('account-email-sub').textContent],
     };
+  },
+  // a new address that waits for its link leaves the one in use, and can be sent again or dropped
+  async emailPending() {
+    const sent = [];
+    const p = page({
+      get: () => Promise.resolve({ sessions: [] }),
+      patch: (url, body) => { sent.push(['patch', url, body.email]); return Promise.resolve({ ok: true, pending: body.email }); },
+      post: (url) => { sent.push(['post', url]); return Promise.resolve({ ok: true, pending: 'new@example.com' }); },
+      delete: (url) => { sent.push(['delete', url]); return Promise.resolve({ ok: true }); },
+    });
+    await settle();
+    const row = () => [p.$('account-email-pending').hidden, p.$('account-email-pending-to').textContent];
+    p.$('account-email').value = 'new@example.com';
+    p.fire('account-email-form', 'input');
+    p.fire('account-email-form', 'submit');
+    await settle();
+    const asked = { field: p.$('account-email').value, head: p.$('account-head-email').textContent, row: row(), save: p.$('account-submit-email').disabled, toast: p.toasts.slice(-1)[0] };
+    p.press('account-email-resend');
+    await settle();
+    const resent = { row: row(), toast: p.toasts.slice(-1)[0] };
+    p.press('account-email-cancel');
+    await settle();
+    return { asked, resent, cancelled: { row: row(), focused: p.focused(), toast: p.toasts.slice(-1)[0] }, sent };
   },
   // changing an address keeps the switches as they were
   async notifyChangedEmail() {

@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.avatars import drawn
+from mediaman.web.auth.email_change import start_email_change
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
@@ -542,3 +543,22 @@ def test_the_notification_switches_are_off_and_unavailable_until_there_is_an_ema
     assert _notify_switches(html) == dict.fromkeys(("weekly", "ready", "updates"), ("false", True))
     assert "Add an email to get these." in html
     assert re.search(r'id="account-row-email".*?Add an email', html, re.S)
+
+
+def test_an_address_waiting_for_its_link_is_shown_beside_the_one_in_use(
+    app_factory, authed_client, conn
+):
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = 'was@example.com'")
+    conn.commit()
+    pending = re.compile(r'<div class="nt-wait" id="account-email-pending"( hidden)?>')
+
+    assert pending.search(client.get("/account?pane=1").text).group(1) == " hidden"
+
+    start_email_change(conn, "admin", "new@example.com")
+    html = client.get("/account?pane=1").text
+
+    assert pending.search(html).group(1) is None
+    assert re.search(r'id="account-email-pending-to">new@example.com<', html)
+    assert 'value="was@example.com"' in html

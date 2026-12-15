@@ -13,6 +13,7 @@ from mediaman.db import get_db
 from mediaman.services.mail.choices import email_prompt_done
 from mediaman.services.mail.provider import load_mailer
 from mediaman.web.auth._token_hashing import hash_token
+from mediaman.web.auth.email_change import pending_email_of
 from mediaman.web.auth.password_hash import get_user_email
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.avatars import avatar_url
@@ -56,6 +57,8 @@ def _email_prompt(request: Request, conn: sqlite3.Connection, username: str) -> 
     """Drawn for someone with no email, on a server that can send mail, on Watch alone, until the
     session has answered it."""
     if not _PROMPT_PAGES.fullmatch(request.url.path) or get_user_email(conn, username):
+        return None
+    if pending_email_of(conn, username):
         return None
     if request.query_params.get("you", "").strip("/") in _OWN_EMAIL_FORMS:
         return None

@@ -190,6 +190,23 @@ def test_email_save_is_pressable_only_once_it_differs_and_a_wrong_one_is_refused
     assert out["undone"] == ["was@example.com", False, ""]
 
 
+def test_a_new_address_waits_for_its_link_and_can_be_sent_again_or_dropped() -> None:
+    out = _run("emailPending")
+    asked = out["asked"]
+    assert (asked["field"], asked["row"], asked["save"]) == (
+        "was@example.com",
+        [False, "new@example.com"],
+        True,
+    )
+    assert asked["head"] != "new@example.com"
+    assert "new@example.com" in asked["toast"] and "link" in asked["toast"]
+    assert out["resent"]["row"] == [False, "new@example.com"]
+    assert "new@example.com" in out["resent"]["toast"]
+    assert out["cancelled"]["row"][0] is True
+    assert out["cancelled"]["focused"] == "account-email"
+    assert [s[0] for s in out["sent"]] == ["patch", "post", "delete"]
+
+
 def test_why_the_others_cannot_be_signed_out_is_said_while_there_are_none() -> None:
     assert _run("onlySession") == {"disabled": True, "why": True}
     out = _run("sessions")

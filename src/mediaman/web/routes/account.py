@@ -15,6 +15,7 @@ from mediaman.services.avatars import drawn
 from mediaman.services.mail.choices import Choices, user_choices
 from mediaman.services.mail.provider import load_mailer
 from mediaman.services.plex_link import sync
+from mediaman.web.auth.email_change import pending_email_of
 from mediaman.web.auth.middleware import resolve_page_session
 from mediaman.web.auth.password_hash import get_user_email
 from mediaman.web.auth.password_hash._change_password import password_changed_at
@@ -89,6 +90,7 @@ def account_page(request: Request) -> Response:
         {
             "username": username,
             "email": email,
+            "pending_email": pending_email_of(conn, username),
             "choices": choices,
             "notify_summary": _notify_summary(email, choices),
             "mail_ready": load_mailer(conn, request.app.state.config.secret_key) is not None,

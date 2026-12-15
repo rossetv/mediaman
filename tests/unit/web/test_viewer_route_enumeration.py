@@ -196,6 +196,8 @@ _VIEWER_MAY_REACH = {
     ("GET", "/api/avatars/{user_id}"),
     ("POST", "/api/users/change-password"),
     ("PATCH", "/api/users/me/email"),
+    ("POST", "/api/users/me/email/resend"),
+    ("DELETE", "/api/users/me/email/pending"),
     ("GET", "/api/users/me/notifications"),
     ("PATCH", "/api/users/me/notifications"),
     ("POST", "/api/users/me/email-prompt"),
@@ -214,6 +216,8 @@ _VIEWER_MAY_REACH = {
     ("POST", "/keep/{token}"),
     ("GET", "/download/{token}"),
     ("POST", "/download/{token}"),
+    ("GET", "/email/confirm"),
+    ("POST", "/email/confirm"),
     ("GET", "/unsubscribe"),
     ("POST", "/unsubscribe"),
 }

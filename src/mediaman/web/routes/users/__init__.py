@@ -1,5 +1,6 @@
 """User-management routes package, assembled from .crud (list, create, delete, unlock),
-.sessions, .passwords, .reauth, .notifications (a person's own email choices) and
+.sessions, .passwords, .reauth, .notifications (a person's own email choices), .email_change
+(the link that confirms a person's new address) and
 .rate_limits (all RateLimiter instances).
 
 The combined router is exported here, and the rate limiters are re-exported so tests can
@@ -11,6 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from mediaman.web.routes.users.crud import router as _crud_router
+from mediaman.web.routes.users.email_change import router as _email_change_router
 from mediaman.web.routes.users.notifications import router as _notifications_router
 from mediaman.web.routes.users.passwords import router as _passwords_router
 from mediaman.web.routes.users.rate_limits import (
@@ -38,6 +40,7 @@ router.include_router(_sessions_router)
 router.include_router(_passwords_router)
 router.include_router(_reauth_router)
 router.include_router(_notifications_router)
+router.include_router(_email_change_router)
 
 __all__ = [
     "_PASSWORD_CHANGE_IP_LIMITER",

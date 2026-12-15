@@ -5,15 +5,21 @@ import secrets
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
 from mediaman.core.audit import security_event
 from mediaman.db import get_db
+from mediaman.services.mail.sending import MailSender
 from mediaman.services.plex_link import repository as plex_links
 from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.web.auth.email_change import (
+    cancel_email_change,
+    pending_email_of,
+    start_email_change,
+)
 from mediaman.web.auth.login_lockout import admin_unlock_with_audit
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import (
@@ -23,6 +29,7 @@ from mediaman.web.auth.password_hash import (
     create_user,
     delete_user,
     existing_username,
+    get_user_email,
     is_last_admin,
     list_users,
     reset_password,
@@ -39,6 +46,7 @@ from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.responses import respond_err, respond_failure, respond_ok
 from mediaman.web.routes._ids import RowId
 from mediaman.web.routes.tv import end_plays_of
+from mediaman.web.routes.users.email_change import link_sender, mail_link
 from mediaman.web.routes.users.passwords import rules_of
 from mediaman.web.routes.users.rate_limits import (
     _UNTICKETED_LIMITER,
@@ -347,12 +355,16 @@ def api_set_user_role(
 def api_set_my_email(
     body: UpdateEmailBody,
     request: Request,
+    background: BackgroundTasks,
     username: str = Depends(get_current_user),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Set or change the signed-in user's notification email; once set it cannot be removed.
     Needs a recent reauth ticket. A sign-in made in the last few minutes counts as one, so a
     stolen cookie is stopped only once that window has passed.
+
+    Where mail can be sent, a new address waits for the link mailed to it, and the answer is the
+    same whether another account holds it or not; elsewhere the change is made at once.
     """
     reserved = _reserve(
         request, _USER_MGMT_LIMITER, username, session_token, "user.email_update", audited=True
@@ -361,6 +373,12 @@ def api_set_my_email(
         return reserved
     conn = get_db()
     client_ip = get_client_ip(request)
+    secret_key = request.app.state.config.secret_key
+    typed = body.email.strip()
+    current = get_user_email(conn, username)
+    sender = link_sender(conn, secret_key)
+    if sender is not None and typed and typed.lower() != (current or "").lower():
+        return _ask_by_link(request, background, username, typed, reserved, sender)
 
     try:
         changed = set_user_email(
@@ -385,6 +403,68 @@ def api_set_my_email(
         # Only the letter case differs: nothing was changed that the limit is there to slow.
         _USER_MGMT_LIMITER.release(username, reserved)
     logger.info("user.email_updated actor=%s", _sanitise_log_field(username))
+    return respond_ok()
+
+
+def _ask_by_link(
+    request: Request,
+    background: BackgroundTasks,
+    username: str,
+    email: str,
+    reserved: float,
+    sender: tuple[MailSender, str],
+) -> Response:
+    """Hold *email* as the address *username* is changing to and mail it the link, unless
+    another account holds it; the answer says neither."""
+    try:
+        change = start_email_change(get_db(), username, email, audit_ip=get_client_ip(request))
+    except ValueError as exc:
+        _USER_MGMT_LIMITER.release(username, reserved)
+        return _email_refused(email, exc)
+    except sqlite3.Error:
+        logger.exception("user.email_change failed actor=%s", _sanitise_log_field(username))
+        return respond_err(
+            "internal_error", status=500, message="Couldn’t change the email. Try again."
+        )
+    if change is None:
+        return respond_err("not_found", status=404, message="User not found")
+    mail_link(background, sender, change, request.app.state.config.secret_key)
+    logger.info("user.email_change_asked actor=%s", _sanitise_log_field(username))
+    return respond_ok({"pending": change.email})
+
+
+@router.post("/api/users/me/email/resend")
+def api_resend_my_email_link(
+    request: Request,
+    background: BackgroundTasks,
+    username: str = Depends(get_current_user),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Mail the link for the address the signed-in user is waiting to confirm again; the link
+    sent before stops working."""
+    reserved = _reserve(
+        request, _USER_MGMT_LIMITER, username, session_token, "user.email_update", audited=True
+    )
+    if isinstance(reserved, Response):
+        return reserved
+    conn = get_db()
+    pending = pending_email_of(conn, username)
+    sender = link_sender(conn, request.app.state.config.secret_key)
+    if pending is None or sender is None:
+        _USER_MGMT_LIMITER.release(username, reserved)
+        return respond_err(
+            "nothing_pending",
+            status=409,
+            message="There’s no change waiting. Enter the address again.",
+        )
+    return _ask_by_link(request, background, username, pending, reserved, sender)
+
+
+@router.delete("/api/users/me/email/pending")
+def api_cancel_my_email_change(username: str = Depends(get_current_user)) -> Response:
+    """Drop the address the signed-in user is waiting to confirm; its link stops working."""
+    cancel_email_change(get_db(), username)
+    logger.info("user.email_change_cancelled actor=%s", _sanitise_log_field(username))
     return respond_ok()
 
 
