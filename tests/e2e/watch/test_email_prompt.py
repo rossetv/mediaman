@@ -1,10 +1,13 @@
 """The add-your-email prompt in a real browser, Chromium and WebKit: bob, a viewer with no email on
 a server that can send mail, is asked once a session. Not now and Escape put it off until he signs
-in again; Save stores the address and the emails he chose, asking for his password if the server
-wants it, and closes with a toast."""
+in again; Save keeps the emails he chose and mails the address a link, asking for his password if
+the server wants it, and closes with a toast; the address is his once the link is confirmed."""
 
 from __future__ import annotations
 
+import json
+import re
+from html import unescape
 from typing import Any
 
 import pytest
@@ -76,13 +79,22 @@ def test_save_stores_the_address_and_the_emails_chosen(browser, watch_state, red
         page.click(".reauth-sheet .btn--primary")
 
     page.wait_for_selector(".ui-toast:has-text('bob@example.test')")
-    assert watch_state.get_json("/api/users/me/notifications", who="bob") == {
-        "ok": True,
-        "email": "bob@example.test",
-        "weekly": False,
-        "ready": True,
-        "updates": True,
-        "mail_ready": True,
-    }
     page.wait_for_selector("#email-prompt", state="hidden")
+    chosen = {"ok": True, "weekly": False, "ready": True, "updates": True, "mail_ready": True}
+    assert watch_state.get_json("/api/users/me/notifications", who="bob") == {
+        **chosen,
+        "email": None,
+    }
     assert page.errors == []  # type: ignore[attr-defined]
+
+    mails = (watch_state.data / "mail.jsonl").read_text().splitlines()
+    mail = json.loads([m for m in mails if json.loads(m)["to"] == "bob@example.test"][-1])
+    link = re.search(r'href="([^"]*/email/confirm\?token=[^"]+)"', mail["html"])
+    assert link
+    page.goto(unescape(link.group(1)))
+    page.click("button[type=submit]")
+    page.wait_for_selector("h1:has-text('Email changed')")
+    assert watch_state.get_json("/api/users/me/notifications", who="bob") == {
+        **chosen,
+        "email": "bob@example.test",
+    }

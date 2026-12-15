@@ -20,6 +20,8 @@ Seams, all in this process and none in the app:
   (``states.SETUP_CODE``); plex.tv, Radarr, Sonarr, NZBGet at nzbget.test:6789 and an SMTP
   server at smtp.test are fakes too. ``/_watch/plex_tv?mode=no_server`` makes plex.tv's
   account own no server.
+- mail: Mailgun answers every send, and each mail sent is written to ``mail.jsonl`` in the
+  data dir (to, subject, html), so a test can open the link it holds.
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON.
@@ -90,6 +92,8 @@ NEW_HOSTS = {
     "smtp.test": "10.0.0.6",
     "plex.tv": "93.184.215.20",
     "remote.plex.test": "93.184.215.21",
+    "api.mailgun.net": "93.184.215.22",
+    "api.eu.mailgun.net": "93.184.215.22",
 }
 PIN_ID = 4242
 PLEX_TOKEN = "plex-tv-e2e"
@@ -405,6 +409,10 @@ def _plex_tv(method: str, path: str) -> requests.Response:
     return base._answer(404, "{}", js)
 
 
+def _json_line(value: object) -> str:
+    return json.dumps(value) + "\n"
+
+
 def _install_fakes(log: Path) -> None:
     from mediaman.services.infra.http.client import _core
     from mediaman.services.media_meta import _plex_session, plex_stream
@@ -441,6 +449,12 @@ def _install_fakes(log: Path) -> None:
             return base._answer(200, base._jpeg(342, 513), "image/jpeg")
         if parts.hostname == "api.themoviedb.org":
             return base._answer(*tmdb.answer(parts.path, query), "application/json")
+        if parts.hostname in ("api.mailgun.net", "api.eu.mailgun.net") and method == "POST":
+            sent = {k: _kwargs["data"][k] for k in ("to", "subject", "html")}  # type: ignore[index]
+            with base._escaped_lock, (log.parent / "mail.jsonl").open("a") as out:
+                # The parameter ``json`` hides the module here.
+                out.write(_json_line(sent))
+            return base._answer(200, '{"id": "<e2e>"}', "application/json")
         with base._escaped_lock, log.open("a") as out:
             out.write(f"{method} {url}\n")
         raise requests.ConnectionError(f"e2e: no fake answers {url}")
