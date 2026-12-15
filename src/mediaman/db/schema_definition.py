@@ -1013,6 +1013,23 @@ CREATE TABLE IF NOT EXISTS ai_usage (
     PRIMARY KEY (month, provider)
 );
 
+-- The month's AI budget mails, one row a level (warn at 80% of the cap, cap at all of it): the
+-- row is claimed before the mails go, so each is sent once a month whatever runs at once.
+CREATE TABLE IF NOT EXISTS ai_budget_mails (
+    month TEXT NOT NULL,
+    level TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    PRIMARY KEY (month, level)
+);
+
+-- Each admin's AI budget pop-up dismissed, by month and level, so it is not shown again.
+CREATE TABLE IF NOT EXISTS ai_budget_seen (
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    month TEXT NOT NULL,
+    level TEXT NOT NULL,
+    PRIMARY KEY (user_id, month, level)
+);
+
 CREATE TABLE IF NOT EXISTS eviction_meta (
     key TEXT PRIMARY KEY,
     value TEXT

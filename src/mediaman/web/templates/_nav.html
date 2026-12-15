@@ -20,7 +20,7 @@
    The links follow the role on the request (`request.state.user_role`). A viewer
    sees only what the viewer role may open; a missing role gets the admin links.
 #}
-{% from "_components.html" import icon %}
+{% from "_components.html" import icon, ai_dot %}
 {% from "_avatar.html" import avatar %}
 
 {% set state = request.state if request is defined else none %}
@@ -28,6 +28,9 @@
 {% set who = (state.username if state else none) | default('Profile', true) %}
 {% set path = request.url.path if request is defined else '' %}
 {% set active = nav_active or ('watch' if (path == '/' or path.startswith('/watch/')) else '') %}
+
+{# The AI budget's warning, an admin's alone (template_context.py): its dot, and the pop-up due. #}
+{% set budget = none if is_viewer else ai_budget_alert|default(none) %}
 
 {% set titles = {
   'history':     'History',
@@ -60,8 +63,8 @@
       <span class="dl-chip__ready" aria-hidden="true">{{ icon("i-check", "dl-chip__ok") }}<span class="dl-chip__said">Ready<span class="dl-chip__colon">:</span></span><span class="dl-chip__name"></span><span class="dl-chip__play">{{ icon("i-play") }}Play</span></span>
     </button>
   </span>
-  <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}">
-    <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}</span>
+  <button type="button" class="profile-btn{% if in_menu %} on{% endif %}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-items" aria-label="Profile menu, {{ who }}{% if in_menu %}, {{ titles[active] }} is open{% endif %}{% if budget %}, AI spending is near its limit{% endif %}">
+    <span class="profile-ava">{{ avatar(who, avatar_url, 96, true) }}{% if budget %}{{ ai_dot(false) }}{% endif %}</span>
     <span class="profile-btn-name" title="{{ who }}">{{ who }}</span>
     {{ icon("i-chevron-down") }}
   </button>
@@ -88,6 +91,8 @@
 {% if not is_viewer %}{% include "_dl_abandon_modal.html" %}
 <script src="/static/js/dl-abandon.js?v={{ static_v }}" defer></script>{% endif %}
 
+{% if budget and budget.notice %}<script type="application/json" id="ai-budget-notice">{{ budget.notice | tojson }}</script>{% endif %}
+
 {# Profile menu — a direct child of <body>, so nav.js can make the rest of the page inert under the sheet #}
 <div class="profile-menu" id="profile-menu">
   <div class="profile-panel">
@@ -105,7 +110,7 @@
       <a class="profile-item" role="menuitem" tabindex="-1" href="/account"{{ current('account') }}>{{ icon("i-user") }}Profile</a>
       <a class="profile-item" role="menuitem" tabindex="-1" href="/history"{{ current('history') }}>{{ icon("i-clock-rotate-left") }}History</a>
       {% if not is_viewer %}
-      <a class="profile-item" role="menuitem" tabindex="-1" href="/settings"{{ current('settings') }}>{{ icon("i-gear") }}Settings</a>
+      <a class="profile-item" role="menuitem" tabindex="-1" href="/settings"{{ current('settings') }}>{{ icon("i-gear") }}Settings{% if budget %}{{ ai_dot() }}{% endif %}</a>
       {% endif %}
       <div class="profile-sep" role="separator"></div>
       <form role="none" method="post" action="/api/auth/logout">

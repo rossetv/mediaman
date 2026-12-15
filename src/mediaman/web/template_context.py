@@ -9,7 +9,9 @@ from typing import Literal
 
 from fastapi import Request
 
+from mediaman.core.time import now_utc
 from mediaman.db import get_db
+from mediaman.services.ai.budget import level, notice_for
 from mediaman.services.mail.choices import email_prompt_done
 from mediaman.services.mail.provider import load_mailer
 from mediaman.web.auth._token_hashing import hash_token
@@ -28,29 +30,52 @@ _OWN_EMAIL_FORMS = ("profile/email", "profile/notifications")
 EmailPrompt = Literal["ask"] | None
 
 
-def signed_in_avatar(request: Request) -> dict[str, str | None]:
-    """The person's picture for the menu, and the add-your-email prompt as `email_prompt`.
+def signed_in_avatar(request: Request) -> dict[str, object]:
+    """The person's picture for the menu, the add-your-email prompt as `email_prompt`, and for an
+    admin the AI budget's warning as `ai_budget_alert`.
 
     `email_prompt` is "ask" where the page opens the prompt on load, and None where it is not
-    drawn (including once this session has answered it).
+    drawn (including once this session has answered it). `ai_budget_alert` is None, or not given,
+    while the month's AI spending is under the warning; otherwise `{"notice": ...}`, the pop-up
+    this admin is due (its level and line), or None once they dismissed it.
     """
     username = getattr(request.state, "username", None)
+    nobody: dict[str, object] = {"avatar_url": None, "email_prompt": None}
     if username is None:
-        return {"avatar_url": None, "email_prompt": None}
+        return nobody
     try:
         conn = get_db()
         picture = avatar_url(conn, username)
     except (sqlite3.Error, RuntimeError):
         # rationale: a page must still be drawn, with initials, when the picture cannot be read.
         logger.warning("could not read a person's avatar for the menu", exc_info=True)
-        return {"avatar_url": None, "email_prompt": None}
+        return nobody
     try:
         prompt = _email_prompt(request, conn, username)
     except sqlite3.Error:
         # rationale: the prompt can wait for another page; this one must still be drawn.
         logger.warning("could not tell whether to ask for an email", exc_info=True)
         prompt = None
-    return {"avatar_url": picture, "email_prompt": prompt}
+    return {
+        "avatar_url": picture,
+        "email_prompt": prompt,
+        "ai_budget_alert": _ai_budget(request, conn),
+    }
+
+
+def _ai_budget(request: Request, conn: sqlite3.Connection) -> dict[str, object] | None:
+    """The AI budget's warning, for an admin alone, while the month has reached it."""
+    if getattr(request.state, "user_role", None) != "admin":
+        return None
+    now = now_utc()
+    try:
+        if level(conn, now) is None:
+            return None
+        return {"notice": notice_for(conn, request.state.username, now)}
+    except sqlite3.Error:
+        # rationale: the warning is in Settings too; the page must still be drawn.
+        logger.warning("could not read the AI budget for the menu", exc_info=True)
+        return None
 
 
 def _email_prompt(request: Request, conn: sqlite3.Connection, username: str) -> EmailPrompt:

@@ -22,6 +22,7 @@
         <li><a class="stx-link" href="/?you=settings/{{ id }}" data-sec="{{ id }}">
           <span class="stx-link__ico stx-tone--{{ tone }}">{{ c.icon(ico) }}</span>
           <span class="stx-link__text"><span class="stx-link__name">{{ name }}</span><span class="stx-link__sub">{{ sub }}</span></span>
+          {% if id == "integrations" and ai_budget_alert %}{{ c.ai_dot() }}{% endif %}
           {{ c.icon("i-chevron-right", "stx-link__chev") }}
         </a></li>
         {% endfor %}

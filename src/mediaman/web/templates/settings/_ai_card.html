@@ -18,7 +18,7 @@
     {{ c.logo_tile("ai") }}
     <div class="hd-main">
       <div class="h-info">
-        <h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="intg-body-ai" aria-describedby="intg-sub-ai">AI</button></h3>
+        <h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="intg-body-ai" aria-describedby="intg-sub-ai">AI{% if ai_budget_alert %}{{ c.ai_dot() }}{% endif %}</button></h3>
         <div class="sub" id="intg-sub-ai">Picks on Watch and in the weekly email, and answers in search.</div>
       </div>
       <div class="hd-actions">

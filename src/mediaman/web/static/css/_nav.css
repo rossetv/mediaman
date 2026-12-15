@@ -112,8 +112,9 @@
 .nav-glass:not(.is-scrolled) .brand::before { box-shadow: var(--g-inset); }
 /* Where the browser put the page back, until the person moves it (nav.js): no fade in or out. */
 .nav-glass.is-still .brand::before { transition: none; }
-/* The name's blue is lifted on its glass: the brand's own blue is under 3:1 there over a white page. */
-.nav-glass .brand .wm-man { stroke: var(--g-accent-text); }
+/* The brand's blue, as the name is drawn everywhere else, lifted by a touch: the brand's own is just
+   under 3:1 on its glass over a white page. */
+.nav-glass .brand .wm-man { stroke: color-mix(in srgb, var(--accent) 60%, var(--accent-hi)); }
 /* Inside the island, on its glass, as the profile button's is: outside it the ring lies on the page. */
 .nav-glass .brand:focus-visible { outline-color: var(--g-focus); outline-offset: -3px; border-radius: var(--r-pill); }
 
@@ -408,6 +409,29 @@
   transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 .dl-chip.is-alert .dl-chip__dot { opacity: 1; transform: none; }
+
+/* The AI budget's warning: a red dot on the way into Settings (_components.html ai_dot). It sits
+   after the words it marks, and on the avatar's shoulder, as the download pill's does. */
+.ai-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: middle;
+}
+.profile-ava > .ai-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  margin: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
+}
+.profile-item > .ai-dot { margin-left: auto; }
 
 /* What the pill opens: glass under the bar, as the profile menu is. */
 .dl-pop {
@@ -860,7 +884,8 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip__fill { stroke: Highlight; }
   .dl-chip__track { stroke: GrayText; }
   .dl-chip__dot,
-  .dl-pop__dot { background: Mark; forced-color-adjust: none; }
+  .dl-pop__dot,
+  .ai-dot { background: Mark; forced-color-adjust: none; }
   .dl-pop__bar > i,
   .dl-pop__bar.is-importing > i { background: Highlight; forced-color-adjust: none; }
   .dl-pop__act { border: 1px solid ButtonText; }

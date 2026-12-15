@@ -5,7 +5,6 @@ cannot or should not be drawn."""
 
 from __future__ import annotations
 
-import colorsys
 import math
 import re
 
@@ -346,13 +345,14 @@ def test_a_control_s_words_on_glass_keep_4_5_to_1_over_a_white_page_in_every_sta
         assert contrast(words, under) >= 4.5, (control + state, round(contrast(words, under), 2))
 
 
-def test_the_name_s_blue_on_its_island_keeps_4_5_to_1_and_stays_the_brand_s_blue() -> None:
+def test_the_name_s_blue_on_its_island_keeps_3_to_1_and_is_the_brand_s_blue() -> None:
+    # A logo's mark is a graphic: 3:1 over the worst page under the glass, a white one.
     blue = _colour(style(".nav-glass .brand .wm-man", NAV)["stroke"], {})
     glass = _glass_over(WHITE, float(token("--g-a")), filtered=True)
-    assert contrast(_over(blue, glass), glass) >= 4.5
-    hue = colorsys.rgb_to_hsv(*(c / 255 for c in blue[:3]))[0]
-    brand = colorsys.rgb_to_hsv(*(c / 255 for c in rgb(token("--accent"))))[0]
-    assert abs(hue - brand) * 360 < 10
+    assert contrast(_over(blue, glass), glass) >= 3
+    # The blue the name is drawn in elsewhere, not a pale one of its own.
+    brand = rgb(token("--accent"))
+    assert all(abs(c - b) <= 20 for c, b in zip(blue[:3], brand, strict=True)), blue
 
 
 def test_the_name_is_on_its_island_s_glass_before_the_page_moves_under_it() -> None:
@@ -383,13 +383,13 @@ def test_the_name_is_on_its_island_s_glass_before_the_page_moves_under_it() -> N
     assert rest == {"box-shadow": "var(--g-inset)"}, rest
 
 
-def test_the_name_s_blue_is_the_lifted_blue_in_every_rule_that_colours_it() -> None:
+def test_the_name_s_blue_is_the_brand_s_blue_in_every_rule_that_colours_it() -> None:
     strokes = [
         decls["stroke"]
         for where, sels, decls in rules(NAV)
         if "stroke" in decls and any(".wm-man" in s for s in sels)
     ]
-    assert strokes == ["var(--g-accent-text)"]
+    assert strokes == ["color-mix(in srgb, var(--accent) 60%, var(--accent-hi))"]
 
 
 @pytest.mark.parametrize("variant", [".ui-toast--success", ".ui-toast--error", ".ui-toast--info"])

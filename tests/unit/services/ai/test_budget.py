@@ -107,3 +107,38 @@ def test_a_real_openai_call_is_recorded_in_the_months_usage(conn, fake_http, fak
     assert (row[0], row[1]) == ("openai", 1)
     assert row[2] > 0
     assert budget.spent(conn, datetime.now(UTC)) == pytest.approx(row[2])
+
+
+def _people(conn):
+    conn.executemany(
+        "INSERT INTO admin_users (username, password_hash, created_at, role) VALUES (?, 'x', '', ?)",
+        [("amy", "admin"), ("cat", "admin")],
+    )
+
+
+def test_a_dismissed_pop_up_stays_dismissed_for_that_admin_alone(conn):
+    _people(conn)
+    _spend(conn, 170)
+    assert budget.notice_for(conn, "amy", NOW)["level"] == "warn"
+    budget.dismiss_notice(conn, "amy", "warn", NOW)
+    assert budget.notice_for(conn, "amy", NOW) is None
+    assert budget.notice_for(conn, "cat", NOW) is not None
+
+
+def test_a_dismissed_warning_still_lets_the_cap_s_pop_up_and_next_month_s_through(conn):
+    _people(conn)
+    _spend(conn, 170)
+    budget.dismiss_notice(conn, "amy", "warn", NOW)
+    conn.execute("UPDATE ai_usage SET cost_usd = 200")
+    assert budget.notice_for(conn, "amy", NOW)["level"] == "cap"
+    _spend(conn, 170, month="2027-01")
+    assert budget.notice_for(conn, "amy", datetime(2027, 1, 2, tzinfo=UTC))["level"] == "warn"
+
+
+def test_no_pop_up_under_the_warning_or_with_no_cap(conn):
+    _people(conn)
+    _spend(conn, 159)
+    assert budget.notice_for(conn, "amy", NOW) is None
+    insert_settings(conn, ai_monthly_budget="0")
+    _spend(conn, 900, provider="anthropic")
+    assert budget.notice_for(conn, "amy", NOW) is None

@@ -1,5 +1,5 @@
 """The two mails of a person's own email change: the link to the new address, and the notice to
-the old one once the change is made."""
+the old one once the change is made; and the loading and sending that other mails of the app share."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ _templates: dict[str, Template] = {}
 _lock = threading.Lock()
 
 
-def _template(name: str) -> Template:
+def mail_template(name: str) -> Template:
     with _lock:
         if name not in _templates:
             # The second folder holds what the mails share.
@@ -31,7 +31,7 @@ def _template(name: str) -> Template:
         return _templates[name]
 
 
-def _send(mailer: MailSender, to: str, subject: str, html: str, what: str) -> None:
+def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str) -> None:
     # rationale: these run after the answer has gone, so a failure has no one to tell but the log.
     try:
         mailer.send(to=to, subject=subject, html=html)
@@ -45,11 +45,11 @@ def _send(mailer: MailSender, to: str, subject: str, html: str, what: str) -> No
 
 def send_confirm_link(mailer: MailSender, *, to: str, url: str, site: str) -> None:
     """Mail *to* the link that makes it the account's address."""
-    html = _template("email_confirm.html").render(email=to, url=url, site=site)
-    _send(mailer, to, "Confirm your new mediaman email", html, "email_change_link")
+    html = mail_template("email_confirm.html").render(email=to, url=url, site=site)
+    send_logged(mailer, to, "Confirm your new mediaman email", html, "email_change_link")
 
 
 def send_changed_notice(mailer: MailSender, *, to: str, email: str, site: str) -> None:
     """Tell the old address *to* that the account's address is now *email*."""
-    html = _template("email_changed.html").render(email=email, site=site)
-    _send(mailer, to, "Your mediaman email was changed", html, "email_changed_notice")
+    html = mail_template("email_changed.html").render(email=email, site=site)
+    send_logged(mailer, to, "Your mediaman email was changed", html, "email_changed_notice")

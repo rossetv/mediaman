@@ -28,6 +28,14 @@
  *                          With `dialog`, the aria-modal it came from, it does
  *                          while that one is open too.
  *
+ *   window.UIFeedback.toast('Spending is near the limit', {
+ *     action: { label: 'View', onClick: function () { ... } },
+ *     close: function () { ... }
+ *   })
+ *                          with `close`, a dismiss button too, which runs it; the toast
+ *                          stays until one of its buttons is pressed, and is never
+ *                          dropped to make room.
+ *
  *   window.UIFeedback.dismiss(node)   takes away a toast, as toast() returned it
  *
  *   window.UIFeedback.hold(true)      hides the toasts, whose time stops; hold(false)
@@ -214,7 +222,7 @@
     var host = ensureToastHost();
     var action = opts.action;
     // The same plain message already up is shown again from its full time, not stacked twice.
-    if (!(action && action.label)) {
+    if (!(action && action.label) && !opts.close) {
       var twin = Array.prototype.filter.call(host.children, function (c) {
         return !c.classList.contains('is-leaving') && !c.classList.contains('ui-toast--action') &&
           c.classList.contains('ui-toast--' + variant) && sameSaying(said.get(c), message, variant);
@@ -233,9 +241,13 @@
     }
     var node = el('div', 'ui-toast ui-toast--' + variant, null, { role: variant === 'error' ? 'alert' : 'status' });
     // One that stays is never dropped to make room: it says what is still true.
-    if (opts.stay) node.classList.add('ui-toast--stay');
+    if (opts.stay || opts.close) node.classList.add('ui-toast--stay');
     said.set(node, message);
-    if (action && action.label && typeof action.onClick === 'function') {
+    var close = typeof opts.close === 'function' ? opts.close : null;
+    if (!(action && action.label && typeof action.onClick === 'function')) action = null;
+    if (action || close) node.appendChild(el('span', 'ui-toast__msg', message));
+    else node.textContent = message;
+    if (action) {
       node.classList.add('ui-toast--action');
       var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
       if (opts.dialog) raisedFrom.set(btn, opts.dialog);
@@ -244,11 +256,18 @@
         dismissToast(node);
         action.onClick();
       });
-      node.appendChild(el('span', 'ui-toast__msg', message));
       node.appendChild(btn);
-    } else {
-      action = null;
-      node.textContent = message;
+    }
+    if (close) {
+      node.classList.add('ui-toast--closable');
+      var shut = el('button', 'ui-toast__close', null, { type: 'button', 'aria-label': 'Dismiss' });
+      shut.appendChild(global.MM.dom.icon('i-xmark'));
+      shut.addEventListener('click', function () {
+        if (node.classList.contains('is-leaving')) return;
+        dismissToast(node);
+        close();
+      });
+      node.appendChild(shut);
     }
     if (action && action.label === 'Undo') {
       node.classList.add('ui-toast--undo');
@@ -306,7 +325,7 @@
       var mine = ++runs;
       if (!held) setTimeout(function () { if (mine === runs) expire(); }, ms);
     }
-    restarts.set(node, function (ms) { if (ms) duration = ms; run(duration); });
+    if (!close) restarts.set(node, function (ms) { if (ms) duration = ms; run(duration); });
     function expire() {
       // Never take the button away from someone about to press it, nor an
       // error from under the pointer of someone reading it. A touch screen's
@@ -318,7 +337,8 @@
       }
       dismissToast(node);
     }
-    run(duration);
+    // One with its own dismiss waits for it.
+    if (!close) run(duration);
     return node;
   }
 

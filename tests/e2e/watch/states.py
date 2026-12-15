@@ -46,6 +46,7 @@ STATES = (
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
+    "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
 )
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
@@ -78,6 +79,8 @@ _TABLES = (
     "user_download_requests",
     "media_items",
     "ai_usage",
+    "ai_budget_seen",
+    "ai_budget_mails",
     # What the app learned of each person as the last state was used: left, it is the taste
     # the AI makes search phrases from, so a state with a provider keyed would ask it.
     "plex_plays",
@@ -1061,6 +1064,13 @@ def _no_mail(conn: sqlite3.Connection, world: World) -> None:
     _email(conn, "amy", "amy@example.test")
 
 
+def _ai_budget_near(conn: sqlite3.Connection, world: World) -> None:
+    conn.execute(
+        "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, 'openai', 40, 170)",
+        (lib.NOW[:7],),
+    )
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1080,6 +1090,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "ai_anthropic": lambda conn, world: None,  # its keys need the secret key: see apply
     "mail": _mail,
     "no_mail": _no_mail,
+    "ai_budget_near": _ai_budget_near,
 }
 
 
