@@ -545,6 +545,10 @@ def test_a_kind_in_the_address_is_in_view_as_the_pane_is_shown() -> None:
     assert out["scrolled"] == [{"left": 136, "behavior": "auto"}]
 
 
+def test_evictions_in_the_address_open_with_that_kind_pressed() -> None:
+    assert _run("evictionsInAddress")["pressed"] == ["evictions"]
+
+
 def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -> None:
     mine = "/api/avatars/1?v=ab"
     assert _run("avatarSizes") == {

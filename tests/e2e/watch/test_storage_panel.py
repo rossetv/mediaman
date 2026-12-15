@@ -1527,3 +1527,30 @@ def test_storage_a_whole_show_is_deleted_in_one_request(
         assert len(sent) == 1 and len(sent[0]["seasons"]) >= 1, sent
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
+def test_storage_evicted_download_is_a_short_button_and_full_history_opens_the_evictions(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _panel(page)
+        _tab(page, "evicted")
+        assert page.get_attribute("#space-evicted .space-more", "href") == (
+            "/history?action=evictions"
+        )
+        button = page.locator("#space-evicted .space-item .space-go").first
+        assert _text(page, "#space-evicted .space-item .space-go") == "Download"
+        title = button.evaluate(
+            "b => b.closest('.space-item').querySelector('.space-item__title').textContent"
+        )
+        assert button.get_attribute("aria-label") == f"Download {title} again"
+        # It sizes to its word, and sits inside its row.
+        box = button.bounding_box()
+        row = button.locator("xpath=..").bounding_box()
+        assert box is not None and row is not None
+        assert box["width"] < 120
+        assert box["x"] + box["width"] <= row["x"] + row["width"] + 1
+    finally:
+        capture.close(page)
