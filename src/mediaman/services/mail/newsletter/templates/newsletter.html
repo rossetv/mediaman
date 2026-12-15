@@ -81,7 +81,7 @@
 {{ grid(new_items) }}
 {%- if more_new %}{{ more("and " ~ more_new ~ " more new titles in mediaman", "/all/recent") }}{% endif %}
 {%- endif %}
-{%- if picked %}{{ sec("Picked for you","AI picks, from what you watched.") }}{{ grid(picked) }}{% endif %}
+{%- if picked %}{{ sec("Picked for you",picks_intro or "AI picks, from what you watched.") }}{{ grid(picked) }}{% endif %}
 {%- if tr %}{{ sec("Worth a look this week","AI picks, the same for everyone.") }}{{ grid(tr) }}{% endif %}
 {%- if unlisted_picks %}{{ more("and " ~ unlisted_picks ~ " more pick" ~ ("" if unlisted_picks == 1 else "s") ~ " in mediaman", "/all/recommended") }}{% endif %}
 {%- if coming_items %}

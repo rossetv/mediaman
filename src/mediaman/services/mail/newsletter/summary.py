@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +14,9 @@ from mediaman.services.openai.recommendations.taste import disliked_titles
 from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, fetch_picks
 
 from ._types import NewsletterRecItem
+
+#: How many of a person's newest fresh picks the mail chooses from.
+POOL = 40
 
 
 def _load_recommendations(
@@ -62,9 +65,14 @@ def load_own_picks(
     *,
     base_url: str = "",
     secret_key: str = "",
+    mailed: Mapping[str, Collection[tuple[str, int]]] | None = None,
 ) -> dict[str, list[NewsletterRecItem]]:
-    """The latest own picks with a TMDB id, not over 28 days old, of each address that is
+    """The best own picks with a TMDB id, not over 28 days old, of each address that is
     exactly one person's, by address.
+
+    They come from the newest ``POOL`` picks across batches, as many as the latest batch
+    holds, those not yet in a mail to that address (*mailed*, by lowercase address) first,
+    each group newest first.
 
     A title they rated a strong no is left out, and one they rated down comes last. A reason
     that names a title they rated down is left out, since it would give that as why.
@@ -78,7 +86,7 @@ def load_own_picks(
             "SELECT id, username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
         ).fetchall()
         if len(people) == 1:
-            picks = fetch_picks(conn, people[0]["username"], latest_only=True)
+            picks = fetch_picks(conn, people[0]["username"])
             levels = {
                 (r["media_type"], r["tmdb_id"]): r["level"]
                 for r in conn.execute(
@@ -87,18 +95,49 @@ def load_own_picks(
                     (people[0]["id"],),
                 )
             }
-            picks.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in levels)
-            disliked = disliked_titles(conn, people[0]["username"])
-            found[email] = [
-                _rec_item(p, None, base_url, secret_key)
+            pool = [
+                p
                 for p in picks
                 if p["tmdb_id"]
                 and str(p["batch_id"]) >= oldest
                 and levels.get((p["media_type"], p["tmdb_id"])) != -2
-            ]
+            ][:POOL]
+            shown = sum(1 for p in pool if p["batch_id"] == pool[0]["batch_id"]) if pool else 0
+            had = set((mailed or {}).get(email.lower(), ()))
+            pool.sort(
+                key=lambda p: (
+                    (p["media_type"], p["tmdb_id"]) in levels,
+                    (p["media_type"], p["tmdb_id"]) in had,
+                )
+            )
+            disliked = disliked_titles(conn, people[0]["username"])
+            found[email] = [_rec_item(p, None, base_url, secret_key) for p in pool[:shown]]
             for item in found[email]:
                 if item["reason"] and names_any(item["reason"], disliked):
                     item["reason"] = None
+    return found
+
+
+def load_own_intros(conn: sqlite3.Connection, emails: Iterable[str]) -> dict[str, str]:
+    """The intro line of the latest finished run of each address that is exactly one person's,
+    by address; none for one without. The column may not exist yet, then there are none."""
+    found: dict[str, str] = {}
+    for email in emails:
+        people = conn.execute(
+            "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
+        ).fetchall()
+        if len(people) != 1:
+            continue
+        try:
+            row = conn.execute(
+                "SELECT intro FROM user_pick_runs WHERE username = ? AND status = 'done'"
+                " ORDER BY started_at DESC, id DESC LIMIT 1",
+                (people[0]["username"],),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+        if row and row["intro"] and row["intro"].strip():
+            found[email] = row["intro"].strip()
     return found
 
 

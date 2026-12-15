@@ -135,6 +135,7 @@ def _render_for_recipient(
     secret_key: str,
     template: _JinjaTemplate,
     admin: bool = False,
+    picks_intro: str = "",
 ) -> tuple[str, str]:
     """Mint per-recipient tokens on shallow copies of the items (so URLs do not bleed
     between recipients) and render the HTML. Returns the HTML and the unsubscribe URL
@@ -174,6 +175,7 @@ def _render_for_recipient(
         dashboard_url=base_url,
         base_url=base_url,
         unsubscribe_url=unsub_url,
+        picks_intro=picks_intro,
     )
     return html, unsub_url
 
@@ -196,6 +198,7 @@ def _send_to_recipients(
     report_date: str,
     own_picks: Mapping[str, list[NewsletterRecItem]] | None = None,
     members: Mapping[str, bool] | None = None,
+    own_intros: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Render and send to each recipient, returning the addresses that succeeded.
 
@@ -236,6 +239,7 @@ def _send_to_recipients(
             secret_key=secret_key,
             template=template,
             admin=accounts.get(email.lower(), False),
+            picks_intro=(own_intros or {}).get(email, "") if own else "",
         )
         try:
             mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
