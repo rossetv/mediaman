@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -402,7 +403,7 @@ def _evict(conn, key, title, *, action="evicted", tmdb_id=None, tvdb_id=None, se
     conn.commit()
 
 
-def test_anyone_sees_what_was_evicted_with_what_download_again_posts(titled, viewer, conn):
+def test_anyone_finds_what_was_evicted_as_ordinary_cards_that_open_its_title(titled, viewer, conn):
     _evict(conn, "70", "Windward", tmdb_id=44)
     _evict(conn, "71", "Hand Picked", action="deleted", tmdb_id=45)
     _evict(conn, "72", "Northern Line", tmdb_id=9, tvdb_id=90, season=1)
@@ -411,28 +412,33 @@ def test_anyone_sees_what_was_evicted_with_what_download_again_posts(titled, vie
     got = viewer.get(f"{ROW}?type=evicted").json()
 
     said = [(c["title"], c["subtitle"]) for c in got["items"]]
-    assert said == [("Northern Line", "S1–2 · Today"), ("Windward", "Today")]
+    assert said == [("Northern Line", "TV · 2 seasons"), ("Windward", "Movie")]
     assert (got["total"], got["counts"]["evicted"]) == (2, 2)
     assert "Anyone can download one again" in got["fact"]
     show, film = got["items"]
-    assert film["evicted"]["step"] == "evicted"
-    # A viewer is never shown a disk.
-    assert film["evicted"]["for"] == "To make room"
-    assert film["evicted"]["request"] == {
-        "url": "/api/media/redownload",
-        "body": {"title": "Windward", "tmdb_id": 44},
-    }
-    assert show["evicted"]["seasons"] == [1, 2]
-    assert show["evicted"]["request"]["body"]["search_seasons"] == [1, 2]
+    # Nothing marks a card evicted: it is drawn as any title not on disk is.
+    assert "evicted" not in film and "evicted" not in show
+    assert (film["download_state"], film["in_library"]) == (None, False)
+    assert film["href"] == "/movie/windward-tmdb44"
     assert show["href"] == "/show/northern-line-tmdb9"
 
 
-def test_an_admin_is_told_which_disk_an_eviction_kept_free(titled, read, conn):
+def test_an_evicted_film_s_card_says_its_year_as_any_film_s_does(titled, viewer, conn):
+    _movie(conn, "70", "Windward", days=30)
+    conn.execute("UPDATE media_items SET year = 1989 WHERE id = '70'")
+    _evict(conn, "70", "Windward", tmdb_id=44)
+
+    (film,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert film["subtitle"] == "Movie · 1989"
+
+
+def test_no_card_names_the_disk_an_eviction_kept_free(titled, read, conn):
     _evict(conn, "70", "Windward", tmdb_id=44)
 
     (film,) = read("type=evicted")["items"]
 
-    assert film["evicted"]["for"] == "To keep 20 GB free on /media/movies"
+    assert "/media/movies" not in json.dumps(film)
 
 
 class _Arr:
@@ -450,19 +456,19 @@ class _Arr:
 
 
 @pytest.mark.parametrize(
-    ("state", "pct", "step"),
-    [(None, None, "evicted"), ("queued", 0, "queued"), ("downloading", 40, "downloading"),
-     ("in_library", None, "arriving")],
+    ("state", "pct", "badge"),
+    [(None, None, (None, None)), ("queued", 0, ("queued", None)),
+     ("downloading", 40, ("downloading", 40)), ("in_library", None, ("downloading", None))],
 )  # fmt: skip
-def test_an_evicted_card_says_how_far_it_is_on_its_way_back(
-    titled, viewer, conn, monkeypatch, state, pct, step
+def test_an_evicted_card_says_how_its_download_stands_as_any_title_s_does(
+    titled, viewer, conn, monkeypatch, state, pct, badge
 ):
     _evict(conn, "70", "Windward", tmdb_id=44)
     monkeypatch.setattr(library_row_api.catalog, "arr_view", lambda *_a, **_k: _Arr(state, pct))
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
-    assert (card["evicted"]["step"], card["evicted"]["pct"]) == (step, pct if pct else None)
+    assert (card["download_state"], card["download_pct"]) == badge
 
 
 def test_a_film_evicted_before_the_next_scan_is_no_longer_on_disk(titled, read, viewer, conn):
@@ -516,7 +522,7 @@ def _sonarr_view(*, downloading: bool) -> ArrView:
     return ArrView(caches, frozenset({"radarr", "sonarr"}), season_queue=queue)
 
 
-def test_a_season_evicted_under_its_tvdb_id_alone_has_a_way_back_through_sonarr(
+def test_a_season_evicted_under_its_tvdb_id_alone_opens_its_show_through_sonarr(
     titled, viewer, conn, monkeypatch
 ):
     _evict(conn, "72", "Northern Line", tvdb_id=90, season=1)
@@ -525,17 +531,7 @@ def test_a_season_evicted_under_its_tvdb_id_alone_has_a_way_back_through_sonarr(
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
-    assert card["evicted"]["request"] == {
-        "url": "/api/search/download",
-        "body": {
-            "media_type": "tv",
-            "tmdb_id": 9,
-            "title": "Northern Line",
-            "monitored_seasons": [1],
-            "search_seasons": [1],
-        },
-        "tvdb_id": 90,
-    }
+    assert (card["ref"], card["tmdb_ref"]) == ("tmdb-tv-9", "tmdb-tv-9")
     assert card["href"] == "/show/northern-line-tmdb9"
 
 
@@ -546,10 +542,10 @@ def test_a_season_on_its_way_back_says_how_far_its_download_is(titled, viewer, c
 
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
-    assert (card["evicted"]["step"], card["evicted"]["pct"]) == ("downloading", 40)
+    assert (card["download_state"], card["download_pct"]) == ("downloading", 40)
 
 
-def test_a_season_of_a_show_the_library_still_holds_comes_back_by_the_show_s_tmdb_id(
+def test_a_season_of_a_show_the_library_still_holds_opens_the_show_it_holds(
     titled, viewer, conn, monkeypatch
 ):
     _season(conn, "502", "500", "Dunmarrow", number=2)
@@ -561,8 +557,6 @@ def test_a_season_of_a_show_the_library_still_holds_comes_back_by_the_show_s_tmd
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
     assert card["ref"] == "show-500"
-    assert card["evicted"]["request"]["body"]["tmdb_id"] == 9
-    assert card["evicted"]["request"]["body"]["search_seasons"] == [3]
 
 
 def _set_aside_watch(conn, who, days, *, tmdb_id, position_s=2460):

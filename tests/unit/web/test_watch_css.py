@@ -43,35 +43,6 @@ def _background(selector: str) -> str:
 BROWSE = SHEET.with_name("_watch_browse.css")
 
 
-def test_an_evicted_mark_is_dark_enough_for_its_white_words_and_has_an_edge_in_forced_colours() -> (
-    None
-):
-    dark = re.fullmatch(
-        r"color-mix\(in srgb, var\(--scrim\) (\d+)%, transparent\)",
-        _of(".watch-badge--evicted", sheet=BROWSE).split("background:")[1].split(";")[0].strip(),
-    )
-    # White on black this dense over a white poster is 4.5:1 from 55%.
-    assert dark and int(dark.group(1)) >= 55
-    assert "background: Canvas" in _of(".watch-badge--evicted", FORCED)
-
-
-def test_an_evicted_picture_is_drained_until_it_is_back_and_its_colour_rises_with_what_came() -> (
-    None
-):
-    drained = ".watch-art > img:not(.watch-art__fill)"
-    assert "saturate(" in _of(drained, sheet=BROWSE)
-    assert "filter: none" in _of(".watch-art.is-back > img:not(.watch-art__fill)", sheet=BROWSE)
-    assert "var(--got)" in _of(".watch-art > .watch-art__fill", sheet=BROWSE)
-
-
-def test_with_reduced_motion_the_way_back_changes_at_once() -> None:
-    still = _of(".watch-again", "prefers-reduced-motion", BROWSE) + _of(
-        ".watch-art.is-settling", "prefers-reduced-motion", BROWSE
-    )
-    assert still.count("transition: none") == 2
-    assert "transition: none" in _of(".watch-again__fill", "prefers-reduced-motion", BROWSE)
-
-
 def test_next_to_go_gives_each_card_s_line_the_whole_width() -> None:
     assert "display: none" in _of('#watch-all[data-sort="next"] .card-tools', sheet=BROWSE)
 

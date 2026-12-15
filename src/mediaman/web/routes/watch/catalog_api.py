@@ -38,7 +38,7 @@ from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.services.downloads.notifications import has_unsent_notification
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.eviction.copies import is_fresh
-from mediaman.services.eviction.line import ARRIVED_TODAY_FOR
+from mediaman.services.eviction.line import ARRIVED_TODAY_FOR, scan_zone
 from mediaman.services.infra import disk_cache
 from mediaman.services.mail.choices import user_choices
 from mediaman.services.mail.provider import load_mailer
@@ -206,18 +206,6 @@ def api_watch_search_tmdb(
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
     arr = _arr(request, conn)
     cards = [card for item in found if (card := catalog.tmdb_card(item, index, arr)) is not None]
-    evicted = evicted_marks(
-        conn,
-        libraries,
-        arr,
-        {int(str(c["ref"]).rpartition("-")[2]) for c in cards if not c["in_library"]},
-        {
-            int(str(c["ref"]).rpartition("-")[2])
-            for c in cards
-            if not c["in_library"] and str(c["ref"]).startswith("tmdb-tv-")
-        },
-        admin=get_user_role(conn, username) == "admin",
-    )
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
     search = TitleSearch(conn, term)
@@ -233,14 +221,7 @@ def api_watch_search_tmdb(
             "items": scored(
                 conn,
                 [
-                    marked(
-                        {
-                            **card,
-                            **lib.mark_fields(None, set()),
-                            "evicted": evicted.get(cast(str, card["ref"])),
-                        },
-                        marks,
-                    )
+                    marked({**card, **lib.mark_fields(None, set())}, marks)
                     for card in cards
                     if not card["in_library"]
                 ],
@@ -443,37 +424,6 @@ def api_watch_discover(
         for (shelf_id, title, _), row_cards in zip(shelves, cards, strict=True)
     ]
     return respond_ok({"tmdb_configured": True, "stale": False, "rows": rows})
-
-
-def evicted_marks(
-    conn: sqlite3.Connection,
-    libraries: list[str],
-    arr: catalog.ArrView | None,
-    tmdb_ids: Collection[int],
-    show_ids: Collection[int] = (),
-    *,
-    admin: bool = False,
-) -> dict[str, dict[str, Any]]:
-    """By TMDB ref, what the card of an evicted film or show of *tmdb_ids* says of it: the
-    seasons evicted, when, its step on the way back and what its Download again posts.
-    *show_ids* are those of *tmdb_ids* that are shows, whose seasons may have been removed
-    under the TVDB id Sonarr holds them by alone."""
-    if not tmdb_ids:
-        return {}
-    tvdb_ids = {t for i in show_ids if arr and (t := arr.tvdb_id(i))}
-    groups = all_titles.evicted_groups(
-        lib.evicted_titles(conn, libraries, tmdb_ids=tmdb_ids, tvdb_ids=tvdb_ids),
-        arr,
-        read_eviction_config(conn).keep_free_gb,
-        admin=admin,
-    )
-    return {
-        f"tmdb-{'tv' if g['seasons'] else 'movie'}-{g['tmdb_id']}": {
-            k: g[k] for k in ("seasons", "at", "size", "for", "step", "pct", "request")
-        }
-        for g in reversed(groups)
-        if g["tmdb_id"]
-    }
 
 
 def held_fields(
@@ -683,7 +633,9 @@ def _payload(ref: str, kind: str, tmdb_configured: bool) -> dict[str, Any]:
         # of a show, each season so evicted.
         "evicted": None,
         "evicted_seasons": [],
-        # The download button reads Download again.
+        # What the page says of it in one line: when it was evicted and what for.
+        "evicted_note": None,
+        # Every season out was evicted: Download brings the show back.
         "download_again": False,
         "seasons": [],
         "episodes": [],
@@ -1141,6 +1093,7 @@ def fill_evicted(
         tmdb_ids=[tmdb_id] if tmdb_id is not None else [],
         tvdb_ids=[tvdb_id] if tvdb_id is not None and kind != "movie" else [],
     )
+    seasons: list[lib.Evicted] = []
     for e in found:
         if kind == "movie" and e.season_number is None and e.tmdb_id == tmdb_id:
             place = kept_place(conn, username, e.media_key) if username else None
@@ -1149,11 +1102,26 @@ def fill_evicted(
                 "kept_place": None if place is None else int(place),
             }
             out["download_again"] = True
+            out["evicted_note"] = _evicted_note(conn, [e], keep_free, admin, bool(place))
             return
         is_of_show = (tvdb_id and e.tvdb_id == tvdb_id) or (tmdb_id and e.tmdb_id == tmdb_id)
         if kind != "movie" and e.season_number is not None and is_of_show:
-            out["evicted_seasons"].append(all_titles.evicted_fields(e, arr, keep_free, admin=admin))
+            fields = all_titles.evicted_fields(e, arr, keep_free, admin=admin)
+            out["evicted_seasons"].append(fields)
+            if fields["step"] == "evicted":
+                seasons.append(e)
     out["evicted_seasons"].sort(key=lambda f: f["season"])
+    if seasons:
+        out["evicted_note"] = _evicted_note(conn, seasons, keep_free, admin, False)
+
+
+def _evicted_note(
+    conn: sqlite3.Connection, found: list[lib.Evicted], keep_free: int, admin: bool, kept: bool
+) -> str | None:
+    """The line a title's page says of what of it was evicted, on the admin's clock."""
+    return all_titles.evicted_note(
+        found, keep_free, admin=admin, kept=kept, now=now_utc(), zone=scan_zone(conn)
+    )
 
 
 def _tmdb_title(
@@ -1331,7 +1299,7 @@ def _with_facts_ahead(
     """*title*, given what of the facts *admin* will be shown takes room, for their
     placeholder: whether a keep holds it (its Cleanup row then has no line of why), whether
     they watched it last (Last watched has one), and of an evicted film whether a date it came
-    is kept and its Evicted row says what for."""
+    is kept."""
     if title is None:
         return None
     try:
@@ -1340,12 +1308,11 @@ def _with_facts_ahead(
         logger.warning("watch: the facts could not be read ahead of a title", exc_info=True)
         return title
     if facts is not None:
-        keep, evicted = facts["keep"], facts["evicted"]
+        keep = facts["keep"]
         title["facts_ahead"] = {
             "kept": bool(keep and keep["state"] != "none"),
             "watched_by_you": bool(facts.get("last_watched_by_you")),
             "added": facts["added"] is not None,
-            "evicted_for": bool(evicted and evicted["for"]),
         }
     return title
 
@@ -1892,7 +1859,6 @@ def _last_watched_by(
 def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted, username: str) -> dict[str, Any]:
     """An evicted film's facts, from its eviction: no scan holds it now. When it was last
     watched says whether *username* did, and where they left it."""
-    keep_free = read_eviction_config(conn).keep_free_gb
     last_watched = _last_watched_by(conn, e.media_key, username)
     return {
         "size": format_bytes(e.size_bytes) if e.size_bytes else None,
@@ -1903,10 +1869,7 @@ def _evicted_facts(conn: sqlite3.Connection, e: lib.Evicted, username: str) -> d
         "deletions": [],
         "keep": None,
         "cleanup": None,
-        "evicted": {
-            "at": e.evicted_at,
-            "for": all_titles.room_for(e.detail, keep_free, admin=True),
-        },
+        "evicted": {"at": e.evicted_at},
         "actions": {"keep_wrapper": None, "delete": None},
     }
 
@@ -1933,7 +1896,7 @@ def _evicted_film(
 @router.get("/api/watch/admin/title/{ref}")
 def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> JSONResponse:
     """Size, dates, keeps and cleanup of a library title, and what its Keep and Delete
-    controls act on; of a film evicted, its size then and what the room went to."""
+    controls act on; of a film evicted, its size then and when it was evicted."""
     if not REF_RE.fullmatch(ref):
         return not_found()
     conn = get_db()

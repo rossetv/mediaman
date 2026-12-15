@@ -161,7 +161,7 @@
      that has come out of its place is put there. */
   function order(badge) {
     var poster = badge.closest('.watch-card__poster');
-    if (!poster || !badge.matches('.watch-badge--state, .watch-badge--evicted, .watch-badge--new')) return;
+    if (!poster || !badge.matches('.watch-badge--state, .watch-badge--new')) return;
     var after = toArray(poster.querySelectorAll('.watch-badge--watched')).filter(function (b) { return b !== badge; })[0];
     var all = toArray(poster.children);
     if (after && all.indexOf(after) < all.indexOf(badge)) poster.insertBefore(badge, after);

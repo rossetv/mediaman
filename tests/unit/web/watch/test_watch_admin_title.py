@@ -284,7 +284,7 @@ def test_a_movie_that_arrived_today_stays_at_least_a_day(admin, library):
     assert _facts(admin, "movie-100")["cleanup"]["sub"] == "downloaded again today"
 
 
-def test_an_evicted_film_says_its_size_then_and_what_its_room_went_to(admin, library):
+def test_an_evicted_film_says_its_size_then_and_when_it_was_evicted(admin, library):
     _evict_film(library, "201", 77)
     library.execute(
         "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
@@ -297,7 +297,6 @@ def test_an_evicted_film_says_its_size_then_and_what_its_room_went_to(admin, lib
 
     assert (body["size_bytes"], body["last_watched"]) == (14 * GIB, "2026-11-21T20:00:00+00:00")
     assert (body["last_watched_by_you"], body["last_watched_place"]) == (True, 2460)
-    assert body["evicted"]["for"] == "To make room for Quiet Engines"
     assert body["evicted"]["at"]
     assert (body["cleanup"], body["actions"]["delete"], body["actions"]["keep_wrapper"]) == (
         None,

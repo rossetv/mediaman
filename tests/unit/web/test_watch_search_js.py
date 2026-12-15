@@ -808,119 +808,14 @@ def test_a_library_result_carries_its_mark_and_eye_and_no_keep() -> None:
     assert _run("marks") == [["movie/1", True, 1, 0], [None, False, 0, 0]]
 
 
-def test_an_evicted_title_found_is_drained_marked_and_its_suggestion_says_evicted() -> None:
-    out = _run("evicted")
-    assert out["suggested"] == ["Tallow Hill | Movie · 2019 · Evicted"]
-    assert out["fills"] == 1
-    assert out["start"] == {
-        "words": "Download again",
-        "label": "Download Tallow Hill again",
-        "disabled": None,
-        "got": "",
-        "badge": 1,
-        "eye": 0,
-    }
-
-
-def test_download_again_promises_no_email_to_someone_without_one() -> None:
-    toasts = _run("evictedNoEmail")["toasts"]
-    assert toasts == [
-        [
-            "Tallow Hill is queued to download again. "
-            "No email is set up, so you won’t be told by email.",
-            "Notification settings",
-        ]
-    ]
-
-
-def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
-    toasts = _run("evictedNoMailServer")["toasts"]
-    assert toasts == [["Tallow Hill is queued to download again.", None]]
-
-
-def test_download_again_is_queued_at_once_and_its_button_says_each_step_to_play() -> None:
-    out = _run("evicted")
-    assert out["queued"]["posts"] == [
-        ["/api/media/redownload", {"title": "Tallow Hill", "tmdb_id": 5}]
-    ]
-    assert (out["queued"]["words"], out["queued"]["disabled"]) == ("Queued", "true")
-    assert out["queued"]["toasts"] == [
-        "Tallow Hill is queued to download again. You’ll get an email when it’s ready."
-    ]
-    assert out["again"] == 1
-    assert (out["fromDownloads"]["words"], out["fromDownloads"]["got"]) == ("Downloading 22%", 0.22)
-    assert (out["downloading"]["words"], out["downloading"]["got"]) == ("Downloading 40%", 0.4)
-    assert out["later"]["words"] == "Downloading 91%"
-    # The Evicted mark stays until Ready, and goes with it; the picture is whole.
-    assert [out[s]["badge"] for s in ("downloading", "ready")] == [1, 0]
-    assert (out["ready"]["words"], out["ready"]["back"]) == ("Ready", True)
-    assert out["ready"]["toasts"] == ["Tallow Hill is ready to watch."]
-    assert (out["play"]["words"], out["play"]["label"], out["play"]["disabled"]) == (
-        "Play",
-        "Play Tallow Hill",
-        None,
-    )
-    # One request asks after the title by its own id; back, nothing is asked after any more.
-    assert out["asked"] == ["/api/watch/again?movie=5"]
-    assert out["polls"] == 4
-
-
-def test_a_show_asked_again_by_seasons_is_ready_only_once_each_of_them_is_back() -> None:
-    out = _run("evictedShow")
-    assert out["url"] == "/api/watch/again?show=9"
-    assert out["partly"] == "Queued"
-    assert out["downloading"] == "Downloading 30%"
-    assert out["failed"] == "Downloading 30%"
-    assert out["ready"] == "Ready"
-    assert out["toasts"] == ["Dockside is ready to watch."]
-
-
-def test_a_title_on_its_way_back_is_asked_after_often_for_five_minutes_then_every_15_s() -> None:
-    out = _run("evictedPaced")
-    assert out["soon"] == [3000]
-    assert out["later"] == [15000]
-
-
-def test_a_title_on_its_way_back_is_not_asked_after_while_the_page_is_hidden() -> None:
-    out = _run("evictedPaced")
-    assert (out["hidden"], out["askedHidden"], out["askedShown"]) == ([], 0, 1)
-
-
-def test_a_title_an_admin_deleted_since_the_press_goes_back_to_download_again_for_an_admin() -> (
-    None
-):
-    assert _run("evictedGoneAdmin") == {
-        "words": "Download again",
-        "disabled": None,
-        "toasts": [],
-        "askedAfter": 0,
-    }
-
-
-def test_a_title_an_admin_deleted_since_the_press_is_unavailable_to_a_viewer_not_asked_again() -> (
-    None
-):
-    assert _run("evictedGone") == {
-        "words": "Unavailable",
-        "disabled": "true",
-        "toasts": [],
-        "askedAfter": 0,
-    }
-
-
-def test_a_title_unchanged_for_an_hour_is_no_longer_asked_after_until_the_page_is_touched() -> None:
-    out = _run("evictedStops")
-    assert out["asking"] == [3000]
-    assert out["stopped"] == []
-    assert out["touched"] == 1
-
-
-def test_a_refused_download_again_puts_the_button_back_and_says_why() -> None:
-    assert _run("evictedRefused") == [
-        "Download again",
-        None,
-        "error: Couldn’t download Tallow Hill again. Try again.",
-    ]
+def test_an_evicted_card_is_drawn_as_any_title_s_with_the_badge_of_its_download() -> None:
+    out = _run("evictedCard")
+    resting, coming, queued = out["resting"], out["coming"], out["queued"]
+    assert resting["classes"] == "watch-card has-tools"
+    assert (resting["sub"], resting["badges"], resting["imgs"]) == ("Movie · 2019", [], 1)
+    assert all(b.startswith("card-tool ") for b in resting["buttons"])
+    assert coming["badges"] == ["Downloading 40%"]
+    assert queued["badges"] == ["Queued"]
 
 
 def test_a_search_before_the_categories_are_in_waits_for_them_and_lists_its_own() -> None:
@@ -2327,19 +2222,5 @@ def test_the_field_is_shown_once_its_room_is_measured() -> None:
     assert _run("barFit") is True
 
 
-def test_a_file_the_library_does_not_hold_yet_reads_almost_ready_and_only_the_title_no_longer_named_is_ready() -> (
-    None
-):
-    out = _run("evictedArriving")
-    assert out["url"] == "/api/watch/again?show=9&tvdb=77"
-    assert out["arriving"] == {"words": "Almost ready", "toasts": []}
-    assert out["unresolved"] == {"words": "Almost ready", "toasts": []}
-    assert out["ready"] == {"words": "Ready", "toasts": ["Dockside is ready to watch."]}
-
-
 def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it() -> None:
     assert _run("headingStaysWithItsArrivingCard") == {"measured": True, "slid": False}
-
-
-def test_the_words_of_a_card_leave_before_the_next_step_comes_in() -> None:
-    assert _run("stepWordsDoNotOverlap") == {"both": True, "apart": True}
