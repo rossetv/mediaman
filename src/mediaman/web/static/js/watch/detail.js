@@ -782,6 +782,19 @@
 
   function requestClose() { address.close('title'); }
 
+  /* The link to Downloads inside the title: the panel opens over the page, so the title shuts
+     first, and its own close puts the focus, the scroll and the address right; the press is
+     then made again, on a link of the page, once the title has shut. */
+  var afterClose = false;
+  root.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('[data-dl-open]');
+    if (!link || !isOpen || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    afterClose = true;
+    requestClose();
+  });
+
   /* *aside*: another page takes the place of what is under the title, which
      Back will bring back. */
   function close(aside) {
@@ -840,6 +853,14 @@
     root.removeAttribute('aria-busy');
     emptyBody();
     lockPage(false);
+    if (afterClose) {
+      afterClose = false;
+      var link = document.body.appendChild(el('a'));
+      link.setAttribute('href', '/?dl=1');
+      link.setAttribute('data-dl-open', '');
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      link.remove();
+    }
   }
 
   /* The title left the library: its cards and banner go from the library's rows, and those
