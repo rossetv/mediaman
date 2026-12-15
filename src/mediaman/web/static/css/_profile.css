@@ -227,11 +227,29 @@
 .nt-group .tog:disabled { cursor: not-allowed; }
 .nt-group .tog[aria-disabled="true"] { cursor: progress; }
 .nt-why { margin: 10px 4px 0; }
+/* A new address waiting for its link: what it is, and the two things to do about it. */
+.nt-wait { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 12px; margin-top: -6px; padding: 10px 14px; border-radius: 14px; background: var(--s2); animation: fade-in var(--dur) var(--ease-out); }
+.nt-wait[hidden] { display: none; }
+.nt-wait__ico { grid-row: 1 / 3; }
+.nt-wait__text { margin: 0; font-size: 14px; line-height: 1.4; color: var(--t2); overflow-wrap: anywhere; }
+.nt-wait__text b { font-weight: 600; color: var(--t1); }
+.nt-wait__acts { display: flex; align-items: center; gap: 2px; margin: 0 0 0 -8px; font-size: 13px; color: var(--t4); }
+.nt-wait .yo-link { min-height: 32px; padding: 0 8px; border-radius: var(--r-xxs); font-weight: 500; color: var(--accent-text); }
+.nt-wait .yo-link[aria-disabled="true"] { cursor: progress; opacity: .6; }
+@media (hover: hover) {
+  .nt-wait .yo-link:hover { text-decoration: underline; }
+}
+/* A finger's 44px, reached past the 32px drawn, so the row keeps its look. */
+@media (pointer: coarse) {
+  .nt-wait .yo-link { position: relative; }
+  .nt-wait .yo-link::after { content: ""; position: absolute; inset: -6px 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .yo-tile:active, .yo-mini:active { transform: none; }
   .yo-pick-row.is-picked .yo-pick-row__tick { animation: none; }
   .nt-saved, .nt-group { transition: none; }
+  .nt-wait { animation: none; }
 }
 @media (forced-colors: active) {
   .yo-pic__badge, .dev-ico, .dev-here, .yo-row__ico { border: 1px solid CanvasText; }

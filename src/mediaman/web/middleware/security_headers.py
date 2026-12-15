@@ -159,7 +159,7 @@ _STATIC_HEADERS: dict[str, str] = {
 }
 
 # The pages a mailed or shared link opens: their address is the link.
-_LINK_PAGES = ("/keep/", "/download/", "/unsubscribe")
+_LINK_PAGES = ("/keep/", "/download/", "/unsubscribe", "/email/confirm")
 
 # HSTS — 2 years, includeSubDomains. ``preload`` is set conservatively only
 # when the operator opts in via env var; submitting to the HSTS preload

@@ -119,16 +119,21 @@
       title: 'Confirm it’s you',
       descText: 'Enter your mediaman password to add your email.',
       confirmLabel: 'Continue',
-    }).then(function () {
+    }).then(function (data) {
       answered();
+      // A new address may wait for the link mailed to it; the choices are kept for it either way.
+      var pending = data && data.pending;
       return MM.api.patch('/api/users/me/notifications', choices).then(
-        function () { return true; },
-        function () { return false; }
+        function () { return { chosen: true, pending: pending }; },
+        function () { return { chosen: false, pending: pending }; }
       );
-    }).then(function (chosen) {
+    }).then(function (saved) {
       setBusy(false);
       close();
-      if (chosen) UIFeedback.toast('We’ll email you at ' + email, { variant: 'success' });
+      if (saved.chosen && saved.pending) {
+        UIFeedback.toast('We’ve sent a link to ' + saved.pending + '. Open it to finish adding your email.', { variant: 'success' });
+      } else if (saved.chosen) UIFeedback.toast('We’ll email you at ' + email, { variant: 'success' });
+      else if (saved.pending) UIFeedback.error('We’ve sent a link to ' + saved.pending + ', but couldn’t save which emails you want. Choose them in Profile.');
       else UIFeedback.error('Your email is saved, but not which emails you want. Choose them in Profile.');
     }, function (err) {
       setBusy(false);

@@ -123,6 +123,22 @@ class DeviceTokenPayload(TypedDict):
     """UNIX timestamp at which the token expires."""
 
 
+class EmailChangeTokenPayload(TypedDict):
+    """Payload of the link that confirms a person's new email address."""
+
+    uid: int
+    """Id of the account whose address changes."""
+    new: str
+    """The new address, as the person typed it."""
+    cur: str
+    """Keyed digest of the address the account had when the link was made, so the link tells
+    whoever holds it nothing of that address and ends when it changes."""
+    n: str
+    """The change's nonce, as the account's row holds it while the change waits."""
+    exp: int | float
+    """UNIX timestamp at which the token expires."""
+
+
 class PollTokenPayload(TypedDict):
     """Payload carried by a short-lived polling-capability token."""
 
@@ -202,6 +218,8 @@ _TOKEN_PURPOSE_WATCH_NEXT = b"mediaman-token-watch-next-v1"
 _TOKEN_PURPOSE_TV_RESUME = b"mediaman-token-tv-resume-v1"
 _TOKEN_PURPOSE_DEVICE = b"mediaman-token-device-v1"
 _TOKEN_PURPOSE_DEVICE_ACCOUNT = b"mediaman-token-device-account-v1"
+_TOKEN_PURPOSE_EMAIL_CHANGE = b"mediaman-token-email-change-v1"
+_TOKEN_PURPOSE_EMAIL_CHANGE_FROM = b"mediaman-token-email-change-from-v1"
 
 _DEVICE_ID_RE = re.compile(r"[0-9a-f]{32}")
 
@@ -221,7 +239,7 @@ _SUBKEY_CACHE_MAX_ENTRIES = 64
 
 # Per-process HMAC sub-key cache; avoids re-deriving for every token validation.
 # Single-worker invariant. The entry count is bounded by
-# N_PURPOSES (10) × the keys in use (the current and, while rotating, the
+# N_PURPOSES (12) × the keys in use (the current and, while rotating, the
 # previous one) — well below 64 in practice, so the
 # clear-all eviction path is never triggered in production; a comment rather
 # than lru_cache suffices here.
@@ -682,6 +700,66 @@ def device_token_is_of(payload: DeviceTokenPayload, account: str, secret_key: st
     previous = previous_token_key()
     if previous is not None:
         matched |= hmac.compare_digest(held, _device_account_digest(previous, account))
+    return matched
+
+
+def _email_change_from_digest(secret_key: str, current_email: str | None) -> str:
+    held = (current_email or "").lower().encode()
+    return _b64encode(_sign(secret_key, _TOKEN_PURPOSE_EMAIL_CHANGE_FROM, held))
+
+
+def generate_email_change_token(
+    *,
+    user_id: int,
+    new_email: str,
+    current_email: str | None,
+    nonce: str,
+    secret_key: str,
+    ttl_s: int = 86400,
+) -> str:
+    """Issue the link that moves *user_id* from *current_email* to *new_email*."""
+    payload = {
+        "uid": user_id,
+        "new": new_email,
+        "cur": _email_change_from_digest(secret_key, current_email),
+        "n": nonce,
+        "exp": int(time.time()) + ttl_s,
+    }
+    return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_EMAIL_CHANGE)
+
+
+def validate_email_change_token(token: str, secret_key: str) -> EmailChangeTokenPayload | None:
+    """Validate and decode a token of generate_email_change_token; ``None`` when it is invalid,
+    expired or tampered. Whether it still fits the account is email_change_token_is_from's
+    and the caller's to say."""
+    result = _validate_signed(token, secret_key, _TOKEN_PURPOSE_EMAIL_CHANGE)
+    if result is None:
+        return None
+    fields = cast(dict[str, object], result)
+    uid = fields.get("uid")
+    if isinstance(uid, bool) or not isinstance(uid, int):
+        return None
+    if not all(isinstance(fields.get(k), str) and fields.get(k) for k in ("new", "cur", "n")):
+        return None
+    return cast(EmailChangeTokenPayload, result)
+
+
+def email_change_token_is_from(
+    payload: EmailChangeTokenPayload, current_email: str | None, secret_key: str
+) -> bool:
+    """Whether *payload* was issued while the account's address was *current_email*.
+
+    Both digests are computed and compared, as in _signed_by_an_accepted_key.
+    """
+    held = payload["cur"].encode()
+    matched = hmac.compare_digest(
+        held, _email_change_from_digest(secret_key, current_email).encode()
+    )
+    previous = previous_token_key()
+    if previous is not None:
+        matched |= hmac.compare_digest(
+            held, _email_change_from_digest(previous, current_email).encode()
+        )
     return matched
 
 

@@ -9,6 +9,7 @@ switched in any order on one running app.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -1017,19 +1018,22 @@ def _ai_anthropic(conn: sqlite3.Connection, secret_key: str) -> None:
 
 def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """Mail set up or not, nobody with an address or choices, and the add-your-email prompt
-    unanswered; the state adds what it shows."""
+    unanswered; the state adds what it shows. With mail the site's address is the stand-in's own,
+    so a mailed link opens it."""
     conn.execute(
-        "DELETE FROM settings WHERE key IN"
-        " ('mail_provider', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address')"
+        "DELETE FROM settings WHERE key IN ('mail_provider', 'mailgun_domain', 'mailgun_api_key',"
+        " 'mailgun_from_address', 'base_url')"
     )
     if on:
+        _set(conn, "base_url", f"http://127.0.0.1:{os.environ['MEDIAMAN_PORT']}")
         _set(conn, "mail_provider", "mailgun")
         _set(conn, "mailgun_domain", "mg.example.test")
         _set(conn, "mailgun_from_address", "mediaman@mg.example.test")
         _set_secret(conn, "mailgun_api_key", "key-e2e", secret_key)
     conn.execute(
         "UPDATE admin_users SET email = NULL, notify_weekly = NULL, notify_ready = 1,"
-        " notify_updates = 1"
+        " notify_updates = 1, pending_email = NULL, pending_email_at = NULL,"
+        " pending_email_nonce = NULL"
     )
     conn.execute("UPDATE admin_sessions SET email_prompt_done = 0")
 

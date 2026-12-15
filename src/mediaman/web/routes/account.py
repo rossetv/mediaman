@@ -13,8 +13,8 @@ from starlette.responses import Response
 from mediaman.core.format import format_day_month
 from mediaman.services.avatars import drawn
 from mediaman.services.mail.choices import Choices, user_choices
-from mediaman.services.mail.provider import load_mailer
 from mediaman.services.plex_link import sync
+from mediaman.web.auth.email_change import cancel_email_change, pending_email_of
 from mediaman.web.auth.middleware import resolve_page_session
 from mediaman.web.auth.password_hash import get_user_email
 from mediaman.web.auth.password_hash._change_password import password_changed_at
@@ -22,6 +22,7 @@ from mediaman.web.auth.reauth import reauth_seconds_left
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import search_assist as assist_repo
+from mediaman.web.routes.users.email_change import link_sender
 from mediaman.web.routes.watch.pages import watch_shell
 
 router = APIRouter()
@@ -67,6 +68,18 @@ def _notify_summary(email: str | None, choices: Choices) -> str:
     return "All on" if on == 3 else "All off" if on == 0 else f"{on} of 3 on"
 
 
+def _pending_email(
+    conn: sqlite3.Connection, username: str, sender: tuple[object, str] | None
+) -> str | None:
+    """The address waiting for its link; a change no link could now be sent for or opened is
+    dropped, so the panel offers no Resend that cannot work."""
+    pending = pending_email_of(conn, username)
+    if pending is not None and (sender is None or not sender[1]):
+        cancel_email_change(conn, username)
+        return None
+    return pending
+
+
 @router.get("/account", response_class=HTMLResponse)
 def account_page(request: Request) -> Response:
     resolved = resolve_page_session(request)
@@ -81,6 +94,7 @@ def account_page(request: Request) -> Response:
     sync.read_when_opened(conn, request.app.state, username)
 
     email = get_user_email(conn, username)
+    sender = link_sender(conn, request.app.state.config.secret_key)
     choices = user_choices(conn, username) or {"weekly": False, "ready": False, "updates": False}
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
@@ -89,9 +103,10 @@ def account_page(request: Request) -> Response:
         {
             "username": username,
             "email": email,
+            "pending_email": _pending_email(conn, username, sender),
             "choices": choices,
             "notify_summary": _notify_summary(email, choices),
-            "mail_ready": load_mailer(conn, request.app.state.config.secret_key) is not None,
+            "mail_ready": sender is not None,
             "password_changed": _password_changed(conn, username),
             "picture": _picture(conn, username),
             "auto_ask": assist_repo.asks_on_its_own(

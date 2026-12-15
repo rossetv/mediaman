@@ -10,11 +10,14 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.services.avatars import drawn
+from mediaman.web.auth.email_change import start_email_change
 from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.settings import router as settings_router
+from mediaman.web.routes.users import email_change as email_change_route
+from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
@@ -542,3 +545,24 @@ def test_the_notification_switches_are_off_and_unavailable_until_there_is_an_ema
     assert _notify_switches(html) == dict.fromkeys(("weekly", "ready", "updates"), ("false", True))
     assert "Add an email to get these." in html
     assert re.search(r'id="account-row-email".*?Add an email', html, re.S)
+
+
+def test_an_address_waiting_for_its_link_is_shown_beside_the_one_in_use(
+    app_factory, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(email_change_route, "load_mailer", lambda conn, key: object())
+    insert_settings(conn, base_url="https://media.example.com")
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = 'was@example.com'")
+    conn.commit()
+    pending = re.compile(r'<div class="nt-wait" id="account-email-pending"( hidden)?>')
+
+    assert pending.search(client.get("/account?pane=1").text).group(1) == " hidden"
+
+    start_email_change(conn, "admin", "new@example.com")
+    html = client.get("/account?pane=1").text
+
+    assert pending.search(html).group(1) is None
+    assert re.search(r'id="account-email-pending-to">new@example.com<', html)
+    assert 'value="was@example.com"' in html

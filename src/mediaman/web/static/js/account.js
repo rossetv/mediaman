@@ -288,6 +288,10 @@
     if (!form || !input || !submit || !result) return { changed: function () { return false; }, undo: function () {} };
     var head = document.getElementById('account-head-email');
     var saved = input.defaultValue;
+    var wait = document.getElementById('account-email-pending');
+    var waitTo = document.getElementById('account-email-pending-to');
+    var resend = document.getElementById('account-email-resend');
+    var cancel = document.getElementById('account-email-cancel');
 
     function changed() { return input.value.trim() !== saved; }
 
@@ -319,6 +323,60 @@
       if (there) MM.dom.refuse(input, result);
     }
 
+    // The new address that waits for its link; '' for none. The address in use stays in the field.
+    function waiting(email) {
+      if (!wait) return;
+      waitTo.textContent = email;
+      wait.hidden = !email;
+    }
+
+    // The two links of the waiting address are pressed one at a time, each saying it is at work.
+    function waitBusy() { return isBusy(resend) || isBusy(cancel); }
+    function waitHold(button, on) {
+      if (on) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+
+    if (wait && waitTo && resend && cancel) {
+      resend.addEventListener('click', function () {
+        if (waitBusy()) return;
+        var to = waitTo.textContent;
+        waitHold(resend, true);
+        working(result, 'Sending…');
+        confirmed('send the link again', function () {
+          return MM.api.post('/api/users/me/email/resend');
+        }).then(function (data) {
+          waitHold(resend, false);
+          say('');
+          waiting((data && data.pending) || to);
+          done('Sent again to ' + ((data && data.pending) || to) + '.');
+        }).catch(function (err) {
+          waitHold(resend, false);
+          say('');
+          if (err && err.error === 'reauth_cancelled') return;
+          if (err && err.error === 'nothing_pending') {
+            waiting('');
+            input.focus({ preventScroll: true });
+          }
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t send it. Try again.'));
+        });
+      });
+
+      cancel.addEventListener('click', function () {
+        if (waitBusy()) return;
+        waitHold(cancel, true);
+        MM.api.delete('/api/users/me/email/pending').then(function () {
+          waitHold(cancel, false);
+          waiting('');
+          input.focus({ preventScroll: true });
+          done(saved ? 'Change cancelled. Your email stays ' + saved + '.' : 'Change cancelled.');
+        }, function (err) {
+          waitHold(cancel, false);
+          UIFeedback.error(MM.api.messageOf(err, 'Couldn’t cancel it. Try again.'));
+        });
+      });
+    }
+
     form.addEventListener('input', function () {
       if (isBusy(submit)) return;
       say('');
@@ -345,11 +403,20 @@
       var first = !saved;
       confirmed('change your email', function () {
         return MM.api.patch('/api/users/me/email', { email: email });
-      }).then(function () {
+      }).then(function (data) {
         setBusy(submit, '');
-        saved = email;
         say('');
+        if (data && data.pending) {
+          // Nothing changes until the link is opened: the field goes back to the address in use.
+          input.value = saved;
+          follow();
+          waiting(data.pending);
+          done('We’ve sent a link to ' + data.pending + '. Open it to finish the change.');
+          return;
+        }
+        saved = email;
         follow();
+        waiting('');
         shown(email);
         done(first ? 'We’ll email you at ' + email + '.' : 'Email saved.');
       }).catch(function (err) {

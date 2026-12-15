@@ -14,6 +14,7 @@ from mediaman.db import set_connection
 from mediaman.services.mail.choices import mark_email_prompt_done
 from mediaman.web import template_context
 from mediaman.web.auth._token_hashing import hash_token
+from mediaman.web.auth.email_change import start_email_change
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url
@@ -102,6 +103,12 @@ def test_a_session_that_answered_is_not_asked_again_and_carries_no_prompt(conn, 
 
 def test_someone_with_an_email_is_never_asked(conn, robin, mail_set_up):
     conn.execute("UPDATE admin_users SET email = 'robin@example.com' WHERE username = 'robin'")
+
+    assert _prompt("robin", "/", robin) is None
+
+
+def test_someone_waiting_to_confirm_a_new_address_is_not_asked(conn, robin, mail_set_up):
+    start_email_change(conn, "robin", "robin@example.com")
 
     assert _prompt("robin", "/", robin) is None
 

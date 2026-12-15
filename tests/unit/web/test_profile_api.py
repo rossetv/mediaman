@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from mediaman.db import set_connection
@@ -23,7 +25,7 @@ _ORIGIN = {"origin": "http://testserver"}
 
 
 @pytest.fixture
-def client(conn, viewer_client):
+def client(conn, viewer_client, secret_key):
     _USER_MGMT_LIMITER.reset()
     _PASSWORD_CHANGE_LIMITER.reset()
     _SESSIONS_LIST_LIMITER.reset()
@@ -31,7 +33,9 @@ def client(conn, viewer_client):
     set_connection(conn)
     insert_admin_user(conn, username="boss")
     set_user_email(conn, "boss", "boss@example.com")
-    client = viewer_client(create_app(), conn)
+    app = create_app()
+    app.state.config = MagicMock(secret_key=secret_key)
+    client = viewer_client(app, conn)
     client.headers.update(_ORIGIN)
     return client
 

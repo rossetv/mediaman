@@ -51,7 +51,12 @@ CREATE TABLE IF NOT EXISTS admin_users (
     notify_ready INTEGER NOT NULL DEFAULT 1,
     -- 1 while this person is emailed when something they asked for is still being searched
     -- for, or could not be found.
-    notify_updates INTEGER NOT NULL DEFAULT 1
+    notify_updates INTEGER NOT NULL DEFAULT 1,
+    -- The address this person asked to change to, until the link mailed to it is opened or
+    -- the change is cancelled; when they asked, and the nonce the link must carry.
+    pending_email TEXT,
+    pending_email_at TEXT,
+    pending_email_nonce TEXT
 );
 
 -- A person's audio and subtitles for a show or movie (title_key), kept until they go back to

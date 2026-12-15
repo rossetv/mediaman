@@ -103,6 +103,7 @@ mediaman = [
     "web/auth/data/*.txt",
     "services/mail/newsletter/templates/*.html",
     "services/downloads/templates/*.html",
+    "services/mail/templates/*.html",
     "py.typed",
 ]
 
