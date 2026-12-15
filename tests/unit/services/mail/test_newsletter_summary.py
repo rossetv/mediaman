@@ -52,18 +52,20 @@ def _batches(conn, days_ago_and_titles):
             insert_user_pick(conn, "amy", title=t, tmdb_id=n, batch_id=day, reason=f"why {t}")
 
 
-def test_the_mail_draws_as_many_picks_as_the_latest_batch_from_older_batches_too(db_path):
+def test_the_mail_draws_picks_not_yet_mailed_first_from_older_batches_too(db_path):
     from mediaman.services.mail.newsletter.summary import load_own_picks
+    from tests.helpers.factories import insert_settings
 
     conn = init_db(str(db_path))
     _amy(conn)
-    _batches(conn, [(10, ["Old1", "Old2", "Old3"]), (0, ["New1", "New2"])])
-    # Nothing has been mailed, so only the count (two) limits it, newest first.
+    insert_settings(conn, ai_picks_per_person="6")
+    _batches(conn, [(10, ["Old1", "Old2", "Old3", "Old4", "Old5"]), (0, ["New1", "New2"])])
+    # Nothing has been mailed, so only the count (six) limits it, newest first.
     picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
-    assert [p["title"] for p in picks] == ["New1", "New2"]
-    mailed = {"amy@example.com": [("movie", 4), ("movie", 5)]}
+    assert [p["title"] for p in picks] == ["New1", "New2", "Old1", "Old2", "Old3", "Old4"]
+    mailed = {"amy@example.com": [("movie", 6), ("movie", 7)]}
     picks = load_own_picks(conn, ["amy@example.com"], _NOW, mailed=mailed)["amy@example.com"]
-    assert [p["title"] for p in picks] == ["Old1", "Old2"]
+    assert [p["title"] for p in picks] == ["Old1", "Old2", "Old3", "Old4", "Old5", "New1"]
 
 
 def test_a_pick_older_than_the_window_is_never_drawn(db_path):
@@ -160,3 +162,16 @@ def test_the_mail_leaves_out_picks_rated_marked_watched_or_in_the_library(db_pat
         )
     picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
     assert [p["title"] for p in picks] == ["Fresh"]
+
+
+def test_the_mail_shows_as_many_picks_as_the_setting_from_the_whole_pool(db_path):
+    from mediaman.services.mail.newsletter.summary import load_own_picks
+    from tests.helpers.factories import insert_settings
+
+    conn = init_db(str(db_path))
+    _amy(conn)
+    insert_settings(conn, ai_picks_per_person="6")
+    # The newest batch holds only two: the rest come from the batches before it.
+    _batches(conn, [(14, ["A", "B", "C"]), (7, ["D", "E", "F"]), (0, ["G", "H"])])
+    picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
+    assert [p["title"] for p in picks] == ["G", "H", "D", "E", "F", "A"]

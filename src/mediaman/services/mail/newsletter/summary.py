@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from mediaman.crypto import mail_tmdb_image_url
+from mediaman.services.ai.options import option
 from mediaman.services.openai.recommendations.reasons import names_any
 from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.taste import disliked_titles
@@ -68,15 +69,16 @@ def load_own_picks(
     exactly one person's, by address.
 
     They come from the person's pool, as Recommended shows it, less any title the library
-    holds: none they rated or marked watched. As many as the latest batch holds are drawn,
-    those not yet in a mail to that address (*mailed*, by lowercase address) first, each group
-    newest first. A reason that names a title they rated down is left out, since it would give
+    holds: none they rated or marked watched. As many as the admin's "Picks for each person"
+    are drawn, those not yet in a mail to that address (*mailed*, by lowercase address) first,
+    each group newest first. A reason that names a title they rated down is left out, since it would give
     that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
     pick's id nor the titles that led to it: the email and its links can be passed on.
     """
     found: dict[str, list[NewsletterRecItem]] = {}
     oldest = (now - PICKS_LAST).strftime("%Y-%m-%d")
+    shown = option(conn, "ai_picks_per_person")
     for email in emails:
         people = conn.execute(
             "SELECT id, username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
@@ -87,7 +89,6 @@ def load_own_picks(
                 for p in pool_picks(conn, people[0]["username"], oldest)
                 if p["tmdb_id"] and str(p["batch_id"]) >= oldest
             ]
-            shown = sum(1 for p in pool if p["batch_id"] == pool[0]["batch_id"]) if pool else 0
             had = set((mailed or {}).get(email.lower(), ()))
             pool.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in had)
             disliked = disliked_titles(conn, people[0]["username"])
