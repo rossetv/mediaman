@@ -11,6 +11,7 @@
  *
  * Cross-module dependencies:
  *   MM.api, MM.inertPage (modal-a11y.js), window.UIFeedback
+ *   MM.settings.providers (draw, bind) — the provider cards
  *   MM.settings.savebar (savedValue, isEdited, markDirty, save)
  *   MM.settings.integrations (setConnStatus, announce)
  *
@@ -204,21 +205,7 @@
   }
 
   function drawProviders() {
-    root.querySelectorAll('.ai2-prov').forEach(function (b) {
-      var p = b.getAttribute('data-prov');
-      var on = p === shown;
-      b.setAttribute('aria-checked', String(on));
-      b.tabIndex = on ? 0 : -1;
-      var st = stateOf(p);
-      var el = b.querySelector('.ai2-prov-st');
-      el.className = 'ai2-prov-st' + (st.cls ? ' ' + st.cls : '');
-      if (el.textContent !== st.text) {
-        el.textContent = '';
-        el.appendChild(document.createElement('i'));
-        el.appendChild(document.createElement('span')).textContent = st.text;
-      }
-      b.setAttribute('aria-label', (p === 'anthropic' ? 'Claude, by Anthropic' : NAMES[p]) + ': ' + st.text.replace(' · ', ', '));
-    });
+    MM.settings.providers.draw(root.querySelector('.ai2-provs'), shown, stateOf);
     var chip = $('ai-using');
     if (chip) {
       var using = inUse();
@@ -627,14 +614,7 @@
     shown = $('ai_provider').value === 'anthropic' ? 'anthropic' : 'openai';
     written = $('ai_provider').value;
 
-    root.querySelectorAll('.ai2-prov').forEach(function (b) {
-      b.addEventListener('click', function () { choose(b.getAttribute('data-prov')); });
-      b.addEventListener('keydown', function (e) {
-        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(e.key) === -1) return;
-        e.preventDefault();
-        choose(b.getAttribute('data-prov') === 'openai' ? 'anthropic' : 'openai', true);
-      });
-    });
+    MM.settings.providers.bind(root.querySelector('.ai2-provs'), choose);
     PROVIDERS.forEach(function (p) {
       var el = input(p);
       if (!el) return;

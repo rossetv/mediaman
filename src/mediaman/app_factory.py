@@ -618,6 +618,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.kept import router as kept_router
     from mediaman.web.routes.library import router as library_router
     from mediaman.web.routes.library_api import router as library_api_router
+    from mediaman.web.routes.newsletter import router as newsletter_router
     from mediaman.web.routes.plex_link import router as plex_link_router
     from mediaman.web.routes.poster import router as poster_router
     from mediaman.web.routes.ratings import router as ratings_router
@@ -629,7 +630,6 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.settings import router as settings_router
     from mediaman.web.routes.setup import router as setup_router
     from mediaman.web.routes.setup_plex import router as setup_plex_router
-    from mediaman.web.routes.subscribers import router as subscribers_router
     from mediaman.web.routes.tv import images as tv_images_router
     from mediaman.web.routes.tv import router as tv_router
     from mediaman.web.routes.tv_app import router as tv_app_router
@@ -670,7 +670,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(kept_router)
     app.include_router(scan_router)
     app.include_router(settings_router)
-    app.include_router(subscribers_router)
+    app.include_router(newsletter_router)
     app.include_router(search_router)
     app.include_router(search_assist_router)
     app.include_router(recommended_router)

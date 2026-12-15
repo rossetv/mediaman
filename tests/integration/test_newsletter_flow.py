@@ -22,7 +22,6 @@ from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
     insert_media_item,
-    insert_subscriber,
     insert_suggestion,
     insert_user_pick,
 )
@@ -45,7 +44,6 @@ def conn(db_path):
             "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
             (key, value, _NOW.isoformat()),
         )
-    insert_subscriber(connection, email="viewer@example.com")
     connection.commit()
     return connection
 
@@ -293,6 +291,8 @@ def test_with_a_saved_trial_run_mode_a_week_with_only_real_evictions_still_sends
         detail="for:X",
         created_at=(_NOW - timedelta(days=1)).isoformat(),
     )
+    insert_admin_user(conn, username="amy")
+    conn.execute("UPDATE admin_users SET email = 'viewer@example.com' WHERE username = 'amy'")
     _mode(conn, "trial")
 
     (mail,) = _send(conn)
@@ -300,9 +300,10 @@ def test_with_a_saved_trial_run_mode_a_week_with_only_real_evictions_still_sends
     assert "Evicted this week" in mail["html"]
 
 
-def test_every_subscriber_gets_links_minted_for_their_own_address(conn):
+def test_every_recipient_gets_links_minted_for_their_own_address(conn):
     _seed_week(conn)
-    insert_subscriber(conn, email="bob@example.com")
+    insert_admin_user(conn, username="bob", role="viewer")
+    conn.execute("UPDATE admin_users SET email = 'bob@example.com' WHERE username = 'bob'")
     conn.commit()
 
     mails = _send(conn)

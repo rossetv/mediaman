@@ -34,7 +34,6 @@ class TestInitDb:
         assert "media_items" in tables
         assert "scheduled_actions" in tables
         assert "settings" in tables
-        assert "subscribers" in tables
 
     def test_idempotent_init(self, db_path):
         conn1 = init_db(str(db_path))

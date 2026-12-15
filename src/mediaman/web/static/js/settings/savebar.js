@@ -145,12 +145,12 @@
   }
 
   // The send-newsletter panel holds ephemeral recipient checkboxes, and the
-  // account forms (add user, password, email), the add-subscriber row and the
-  // TVs have their own buttons. None of them are saved settings, so changes inside
+  // account forms (add user, password, email) and the TVs have their own
+  // buttons. None of them are saved settings, so changes inside
   // them must not mark dirty.
   function isSettingsInput(el) {
     return el.closest('.setg-pg') &&
-      !el.closest('#newsletter-send-panel, .inline-form, .sub-add, .tv-list');
+      !el.closest('#newsletter-send-panel, .inline-form, .tv-list');
   }
 
   // The values Discard goes back to: those on the page at load, then those of the last save.

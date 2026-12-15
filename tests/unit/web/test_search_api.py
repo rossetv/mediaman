@@ -18,7 +18,7 @@ from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
 from mediaman.services.infra import SafeHTTPError, disk_cache
 from mediaman.services.watch_catalog import gate
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from tests.helpers.factories import insert_subscriber
+from tests.helpers.factories import insert_admin_user
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
 # fixtures rather than adopting the shared ``app_factory`` / ``authed_client``
@@ -1390,7 +1390,7 @@ class TestSearchQueryCap:
 
 
 class TestDownloadNotifiesRequestingAdmin:
-    """Download notification must go to the requesting admin, not first subscriber."""
+    """Download notification must go to the requesting admin, not another reader."""
 
     @pytest.fixture(autouse=True)
     def _clear_limiters(self):
@@ -1409,7 +1409,7 @@ class TestDownloadNotifiesRequestingAdmin:
     def test_movie_download_notifies_requesting_admin(
         self, mock_record, mock_build_radarr, authed_client, app
     ):
-        """The notification email must be the admin who made the request, not a subscriber."""
+        """The notification email must be the admin who made the request, not another reader."""
         from mediaman.web.auth.password_hash import set_user_email
 
         radarr = MagicMock()
@@ -1420,8 +1420,9 @@ class TestDownloadNotifiesRequestingAdmin:
         conn = app.state.db
         # Set a real email on the admin so the notification row is recorded.
         set_user_email(conn, "admin", "admin@example.com")
-        # Insert a subscriber with a different email to prove it's ignored.
-        insert_subscriber(conn, email="other@example.com")
+        # Another user who gets the newsletter, to prove their address is ignored.
+        insert_admin_user(conn, username="other", role="viewer")
+        set_user_email(conn, "other", "other@example.com")
 
         authed_client.post(
             "/api/search/download",
@@ -1433,7 +1434,7 @@ class TestDownloadNotifiesRequestingAdmin:
         )
 
         assert mock_record.called
-        # The email must be the admin's real address, not the subscriber's.
+        # The email must be the admin's real address, not the other user's.
         call_email = mock_record.call_args[1]["email"]
         assert call_email == "admin@example.com"
 

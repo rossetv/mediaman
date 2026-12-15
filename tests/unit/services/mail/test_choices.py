@@ -21,29 +21,10 @@ def _user(conn, username, email=None, role="viewer"):
     conn.commit()
 
 
-def _subscriber(conn, email, active=1):
-    conn.execute(
-        "INSERT INTO subscribers (email, active, created_at) VALUES (?, ?, '2026')",
-        (email, active),
-    )
-    conn.commit()
-
-
 class TestUserChoices:
     def test_a_new_user_gets_every_email(self, conn):
         _user(conn, "amy", "amy@example.com")
         assert user_choices(conn, "amy") == {"weekly": True, "ready": True, "updates": True}
-
-    def test_an_address_that_unsubscribed_before_has_the_weekly_email_off(self, conn):
-        _user(conn, "amy", "Amy@Example.com")
-        _subscriber(conn, "amy@example.com", active=0)
-        assert user_choices(conn, "amy")["weekly"] is False
-
-    def test_a_choice_made_wins_over_an_old_unsubscribe(self, conn):
-        _user(conn, "amy", "amy@example.com")
-        _subscriber(conn, "amy@example.com", active=0)
-        set_choices(conn, "amy", weekly=True)
-        assert user_choices(conn, "amy")["weekly"] is True
 
     def test_setting_one_choice_leaves_the_others(self, conn):
         _user(conn, "amy", "amy@example.com")
@@ -57,64 +38,36 @@ class TestUserChoices:
 
 
 class TestWeeklyRecipients:
-    def test_users_with_it_on_then_guests_whose_address_is_no_users(self, conn):
+    def test_users_with_an_address_and_it_on_in_the_order_they_were_made(self, conn):
         _user(conn, "amy", "amy@example.com", role="admin")
         _user(conn, "bob", "bob@example.com")
         _user(conn, "cat")
-        _subscriber(conn, "guest@example.com")
-        _subscriber(conn, "BOB@example.com")
-        _subscriber(conn, "gone@example.com", active=0)
+        _user(conn, "dan", "")
 
         assert weekly_recipients(conn) == [
             Recipient("amy@example.com", "amy", True),
             Recipient("bob@example.com", "bob", False),
-            Recipient("guest@example.com", None, False),
         ]
 
-    def test_a_user_who_turned_it_off_is_not_sent_it_through_a_guest_row(self, conn):
+    def test_a_user_who_turned_it_off_is_not_sent_it(self, conn):
         _user(conn, "bob", "bob@example.com")
         set_choices(conn, "bob", weekly=False)
-        _subscriber(conn, "Bob@example.com")
-
-        assert weekly_recipients(conn) == []
-
-    def test_a_user_whose_address_unsubscribed_before_is_not_sent_it(self, conn):
-        _user(conn, "bob", "bob@example.com")
-        _subscriber(conn, "BOB@example.com", active=0)
 
         assert weekly_recipients(conn) == []
 
     def test_one_address_held_twice_is_sent_once(self, conn):
         _user(conn, "amy", "amy@example.com")
         _user(conn, "amy2", "AMY@example.com")
-        _subscriber(conn, "Amy@Example.com")
 
         assert weekly_recipients(conn) == [Recipient("amy@example.com", "amy", False)]
 
     def test_turning_it_off_leaves_another_user_with_the_same_address_their_own(self, conn):
         _user(conn, "amy", "amy@example.com")
         _user(conn, "amy2", "AMY@example.com")
-        _subscriber(conn, "Amy@Example.com")
 
         set_choices(conn, "amy", weekly=False)
 
         assert weekly_recipients(conn) == [Recipient("AMY@example.com", "amy2", False)]
-
-    def test_a_guest_at_an_address_a_user_turned_it_off_for_gets_it_once_no_user_has_it(self, conn):
-        _user(conn, "bob", "bob@example.com")
-        _subscriber(conn, "Bob@example.com")
-        set_choices(conn, "bob", weekly=False)
-        assert weekly_recipients(conn) == []
-
-        conn.execute("DELETE FROM admin_users WHERE username = 'bob'")
-
-        assert weekly_recipients(conn) == [Recipient("Bob@example.com", None, False)]
-
-    def test_an_address_held_by_a_user_and_a_guest_is_sent_once_to_the_user(self, conn):
-        _subscriber(conn, "Dee@example.com")
-        _user(conn, "dee", "dee@example.com")
-
-        assert weekly_recipients(conn) == [Recipient("dee@example.com", "dee", False)]
 
 
 def test_the_email_prompt_is_marked_done_for_its_session_alone(conn):

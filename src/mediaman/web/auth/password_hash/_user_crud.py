@@ -342,8 +342,6 @@ def set_user_email(
         EmailRequiredError: no address is given and *username* has one.
         EmailTakenError: another user has the address. An address kept as it is always
             passes.
-
-    A guest subscriber's address may be used too; the guest's subscription is left as it is.
     """
     from mediaman.core.email_validation import validate_email_address
 

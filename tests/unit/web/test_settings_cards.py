@@ -190,11 +190,13 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         assert uses == [f"#logo-{MARKS.get(service, service)}"], service
     # A tile holds its mark and no letters.
     assert not re.search(r'class="glyph[^"]*"[^>]*>\s*\w', _integrations())
-    # The AI card draws each provider's glyph on its choice.
+    # The AI and Email cards draw each provider's glyph on its choice.
     assert {f"logo-{s}" for s in SERVICES} | {
         "logo-mailgun",
         "logo-openai",
         "logo-claude",
+        "logo-ses",
+        "logo-smtp",
     } == _logos()
 
 
@@ -245,8 +247,10 @@ def test_the_email_card_shows_the_fields_and_mark_of_its_provider(saved, shown, 
     )
     assert {p for p, hidden in rows if not hidden} == {shown}
     assert {p for p, _ in rows} == {"mailgun", "ses", "smtp"}
-    assert re.search(rf'<option value="{shown}" selected>', html)
+    assert re.search(rf'<input type="hidden" id="mail_provider" value="{shown}"', html)
     card = html[html.index('id="intg-email"') :]
+    cards = card[: card.index('id="intg-ai"')]
+    assert re.findall(r'data-prov="(\w+)"[^>]*\s+aria-checked="true"', cards) == [shown]
     assert card.index(f'href="#logo-{mark}"') < card.index("intg-card-bd")
     overview = env.get_template("settings/_sec_overview.html").render(settings=saved)
     tile = overview[overview.index('data-ov-service="email"') :]

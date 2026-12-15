@@ -3,7 +3,7 @@
 These primitives are imported by every other module in
 `mediaman.web.models`; nothing in this file is itself a Pydantic
 model.  Keeping them isolated lets the per-domain submodules
-(`auth`, `settings`, `subscribers`) stay focused on the
+(`auth`, `settings`, `users`) stay focused on the
 shapes they declare.
 """
 
@@ -38,12 +38,6 @@ _MAX_USERNAME_LEN = 256
 
 #: RFC 5321 maximum length for an email address (64 + 1 + 255).
 _MAX_EMAIL_LEN = 320
-
-#: Permissive subset of RFC 5322 — same regex used by the subscribers
-#: route helper (kept in sync) so adding a subscriber via the model
-#: layer mirrors the route's hand-rolled validator without pulling in
-#: ``email-validator`` as a hard dependency.
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 
 #: URL fields cap at 2048 — matches ``_validate_url``'s explicit
 #: length check; kept as a Field-level bound so the rejection

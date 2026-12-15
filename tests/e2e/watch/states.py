@@ -1016,8 +1016,8 @@ def _ai_anthropic(conn: sqlite3.Connection, secret_key: str) -> None:
 
 
 def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
-    """Mail set up or not, nobody with an address or choices, no guest subscribers, and the
-    add-your-email prompt unanswered; the state adds what it shows."""
+    """Mail set up or not, nobody with an address or choices, and the add-your-email prompt
+    unanswered; the state adds what it shows."""
     conn.execute(
         "DELETE FROM settings WHERE key IN"
         " ('mail_provider', 'mailgun_domain', 'mailgun_api_key', 'mailgun_from_address')"
@@ -1027,7 +1027,6 @@ def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
         _set(conn, "mailgun_domain", "mg.example.test")
         _set(conn, "mailgun_from_address", "mediaman@mg.example.test")
         _set_secret(conn, "mailgun_api_key", "key-e2e", secret_key)
-    conn.execute("DELETE FROM subscribers")
     conn.execute(
         "UPDATE admin_users SET email = NULL, notify_weekly = NULL, notify_ready = 1,"
         " notify_updates = 1"
@@ -1046,11 +1045,6 @@ def _mail(conn: sqlite3.Connection, world: World) -> None:
     _email(conn, "bob", "bob@example.test")
     set_choices(conn, "amy", weekly=True, ready=True, updates=False)
     set_choices(conn, "bob", weekly=False, ready=True, updates=True)
-    for address in ("guest.one@example.test", "guest.two@example.test"):
-        conn.execute(
-            "INSERT INTO subscribers (email, active, created_at) VALUES (?, 1, ?)",
-            (address, lib.NOW),
-        )
     conn.execute(
         "INSERT INTO download_notifications"
         " (email, title, media_type, tmdb_id, service, notified, created_at, username)"
