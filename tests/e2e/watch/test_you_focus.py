@@ -104,3 +104,27 @@ def test_a_settings_section_on_a_phone_takes_the_focus_to_its_title_and_back_to_
         assert page.evaluate(_FOCUSED) == "sec:cleanup"
     finally:
         capture.close(page)
+
+
+# The part of Settings a step on a phone sends away, read the moment the step has been taken.
+_LEAVING = """into => {
+  const stx = document.querySelector('.stx');
+  if (stx.classList.contains('is-in') !== into) return null;
+  return getComputedStyle(stx.querySelector(into ? '.stx__nav' : '.stx__body')).visibility;
+}"""
+
+
+def test_a_settings_step_on_a_phone_lets_what_it_sends_away_slide_out_before_it_hides(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390", "amy")
+    try:
+        _press(page, '.you-view[data-view="profile"] .yo-tile[data-you-go="settings"]')
+        _shown(page, "settings")
+        page.locator(".stx-link[data-sec=cleanup]").click()
+        assert page.wait_for_function(_LEAVING, arg=True).json_value() == "visible"
+        capture.settle(page)
+        page.click(".you__back")
+        assert page.wait_for_function(_LEAVING, arg=False).json_value() == "visible"
+    finally:
+        capture.close(page)

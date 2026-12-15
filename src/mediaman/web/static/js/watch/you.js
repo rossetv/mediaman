@@ -439,9 +439,13 @@
   function keepFocus(prev, to, dir) {
     // Under reduced motion every element takes a hair-thin transition (_base.css), so what is in the
     // view coming takes its visibility a frame late; nothing moves when it takes it now. WebKit starts
-    // a child's only once its parent's is done, so a level at a time, as deep as the view goes.
+    // a child's only once its parent's is done, so a level at a time, as deep as the view goes. A
+    // longer one is a hide held while its part slides out, and runs on.
+    function thin(t) {
+      return t.transitionProperty === 'visibility' && t.playState !== 'finished' && t.effect.getComputedTiming().endTime <= 1;
+    }
     for (var n = 0; to.getAnimations && n < 64; n++) {
-      var late = to.getAnimations({ subtree: true }).filter(function (t) { return t.transitionProperty === 'visibility' && t.playState !== 'finished'; });
+      var late = to.getAnimations({ subtree: true }).filter(thin);
       if (!late.length) break;
       late.forEach(function (t) { t.finish(); });
     }
