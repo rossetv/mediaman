@@ -161,11 +161,13 @@ const scenarios = {
   async overview(tones) {
     const p = load(['overview.js', 'integrations.js']);
     const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
+    // As the template marks them: what mediaman does more with, never needs.
+    const OPTIONAL = ['docker', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['p', { id: 'ov-services-sum' }, 'Checking services…'],
-      ['ul', {}, ...services.map((s) => ['li', Object.assign({ 'data-ov-service': s }, s === 'docker' ? { 'data-optional': '' } : {}),
+      ['ul', {}, ...services.map((s) => ['li', Object.assign({ 'data-ov-service': s }, OPTIONAL.includes(s) ? { 'data-optional': '' } : {}),
         ['a', { class: 'ov-svc', href: '#intg-' + s },
-          ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
+          ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s[0].toUpperCase() + s.slice(1)],
           ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])]]));
     const set = p.ctx.MM.settings.integrations.setConnStatus;
     Object.keys(tones).forEach((s) => set(s, tones[s], tones[s] === 'ok' ? 'Connected' : 'Something went wrong'));
@@ -177,6 +179,7 @@ const scenarios = {
       tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
         href: a.getAttribute('href'), word: word.hidden ? null : word.textContent,
         name: dot.getAttribute('aria-label'), bad: a.classList.contains('is-bad'),
+        dot: ['ok', 'warn', 'err', 'off'].filter((c) => dot.classList.contains(c)).join(' '),
       };
     });
     return { summary: p.doc.getElementById('ov-services-sum').textContent, tiles };

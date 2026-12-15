@@ -110,46 +110,16 @@ def _overview(settings: dict) -> str:
 
 def test_extras_list_only_what_is_not_set_up_yet() -> None:
     fresh = _overview({})
-    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', fresh) == [
-        "Add TMDB",
-        "Add OMDb",
-        "Add AI",
-        "Add Library folders",
-        "Add Docker",
-    ]
+    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', fresh) == ["Add Library folders"]
     some = _overview(
         {
-            "tmdb_read_token": "****",
             "disk_thresholds": {"1": {"path": "/media/films", "threshold": 90}},
             "eviction_mode": "off",
         }
     )
-    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', some) == [
-        "Add OMDb",
-        "Add AI",
-        "Turn on Cleanup",
-        "Add Docker",
-    ]
+    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', some) == ["Turn on Cleanup"]
 
 
 def test_extras_go_once_everything_in_them_is_set_up() -> None:
-    html = _overview(
-        {
-            "tmdb_read_token": "****",
-            "omdb_api_key": "****",
-            "openai_api_key": "****",
-            "disk_thresholds": {"1": {"path": "/media/films"}},
-            "docker_proxy_url": "http://docker-proxy:2375",
-        }
-    )
+    html = _overview({"disk_thresholds": {"1": {"path": "/media/films"}}})
     assert "ov-extras" not in html
-
-
-def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
-    def extras(settings: dict) -> list[str]:
-        return re.findall(r'aria-label="Add (AI)"', _overview(settings))
-
-    assert extras({"ai_provider": "anthropic", "openai_api_key": "****"}) == ["AI"]
-    assert extras({"ai_provider": "openai", "anthropic_api_key": "****"}) == ["AI"]
-    assert extras({"ai_provider": "anthropic", "anthropic_api_key": "****"}) == []
-    assert extras({"openai_api_key": "****"}) == []
