@@ -17,7 +17,16 @@ def watch_app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[WatchApp]:
     """The app, started once per worker; nothing it did may have left this machine."""
     with running(tmp_path_factory.mktemp("watch")) as app:
         yield app
-        assert app.escaped() == []
+        escaped = app.escaped()
+        assert escaped == [], "Left this machine:\n" + "\n".join(escaped)
+
+
+@pytest.fixture(autouse=True)
+def _named_to_the_app(request: pytest.FixtureRequest) -> None:
+    """Tell the app which test runs, so that what tries to leave the machine names it."""
+    if "watch_app" in request.fixturenames:
+        app: WatchApp = request.getfixturevalue("watch_app")
+        (app.data / "test").write_text(request.node.nodeid)
 
 
 @pytest.fixture
