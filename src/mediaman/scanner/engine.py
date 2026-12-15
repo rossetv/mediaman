@@ -60,6 +60,7 @@ from mediaman.scanner.phases.delete import remove_orphans
 from mediaman.scanner.phases.upsert import upsert_item as _phase_upsert_item
 from mediaman.scanner.repository.scheduled_actions import fetch_gone_library_ids
 from mediaman.services import watch_catalog
+from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.infra import get_bool_setting as _get_bool_setting
 from mediaman.services.mail.newsletter import NewsletterConfigError
@@ -546,6 +547,8 @@ class ScanEngine:
         if _get_bool_setting(self._conn, "suggestions_enabled", default=True):
             try:
                 _refresh_recommendations(self._conn, secret_key=self._secret_key)
+            except AIPaused as exc:
+                logger.warning("AI is paused until %s; no picks this scan", until_text(exc.until))
             except OpenAIUnavailable:
                 pass  # the client has said why in one line
             except Exception:  # rationale: what a model answers must never cost a scan

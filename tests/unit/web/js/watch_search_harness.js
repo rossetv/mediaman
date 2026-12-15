@@ -3446,6 +3446,13 @@ function withMotion(p) {
 
 // ── Ask AI ──
 
+// While the month's cap is spent, the hint says answers are paused, not that Return asks.
+scenarios.askPausedHint = async () => {
+  const p = await asking({ resumes: '1 January' });
+  p.type(Q);
+  return p.field().mode;
+};
+
 const ASSIST = { account: 'a1', available: true, tonight: true, history: true, records: true, recent: ['heist', 'tessera'], personal: true, phrases: ['a heist that goes wrong, gently', 'more by Ilse'], min_words: 2, left: 20, auto: true };
 const Q = 'a gentle heist films';
 const HELD = { ref: 'tmdb-movie-1', library_ref: 'movie-1', in_library: true, kind: 'movie', title: 'Nine Locks', year: 2021, minutes: 104, reason: 'The vault opens first time.', href: '/watch/movie/1', play_href: '/watch/play/1', poster_url: '/api/poster/1', download_state: null };
@@ -4699,6 +4706,7 @@ scenarios.similarErrors = async () => {
     keyAdmin: await end(true, refusedKey),
     keyViewer: await end(false, refusedKey),
     offAdmin: await end(true, (p) => p.fail('/ask', 'unavailable', { why: 'no_key' }, 409)),
+    paused: await end(false, (p) => p.fail('/ask', 'paused', { resumes: '1 January' }, 409)),
     late: await end(true, async (p) => {
       await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
       for (let i = 0; i < 5; i++) { p.wait(1200); await settle(); await p.fail('/runs/7', 'network', {}, 0); }

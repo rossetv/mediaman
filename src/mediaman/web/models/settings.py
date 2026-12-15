@@ -25,6 +25,7 @@ from pydantic import (
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
 from mediaman.scanner.runner import DAY_SETTING_RANGES
+from mediaman.services.ai.budget import HIGHEST as AI_BUDGET_HIGHEST
 from mediaman.services.ai.models import (
     ANTHROPIC,
     ANTHROPIC_MODELS,
@@ -217,6 +218,7 @@ class SettingsUpdate(BaseModel):
     anthropic_search_effort: Annotated[str | None, Field(max_length=8)] = None
     ai_questions_per_day: int | None = None
     ai_everyone_per_day: int | None = None
+    ai_monthly_budget: int | None = None
     ai_picks_per_person: int | None = None
     ai_people_per_scan: int | None = None
     ai_refresh_every_days: int | None = None
@@ -581,6 +583,23 @@ class SettingsUpdate(BaseModel):
         if not (0 <= v <= highest):
             raise ValueError(f"{info.field_name} must be between 0 and {highest}")
         return v
+
+    @field_validator("ai_monthly_budget", mode="before")
+    @classmethod
+    def validate_ai_monthly_budget(cls, v: object) -> object:
+        """Whole dollars from 0 (no cap) to the highest; anything else names the range."""
+        refusal = f"Monthly AI budget must be between 0 and {AI_BUDGET_HIGHEST} dollars"
+        if isinstance(v, bool) or (isinstance(v, str) and not v.strip()):
+            raise ValueError(refusal)
+        if v is None:
+            return v
+        try:
+            whole = int(str(v).strip()) if isinstance(v, str) else v
+        except ValueError:
+            raise ValueError(refusal) from None
+        if not isinstance(whole, int) or not 0 <= whole <= AI_BUDGET_HIGHEST:
+            raise ValueError(refusal)
+        return whole
 
     @field_validator(*AI_OPTIONS, mode="before")
     @classmethod

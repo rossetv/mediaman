@@ -1383,6 +1383,10 @@ Q = "a gentle heist films"
 WAITING = f"Ask AI: “{Q}” | Answers when you stop typing, or press ↵"
 
 
+def test_the_hint_says_ai_answers_are_paused_while_the_months_cap_is_spent() -> None:
+    assert _run("askPausedHint") == "AI answers are paused until 1 January"
+
+
 def test_a_wish_turns_the_field_the_ais_and_holds_the_place_of_its_answer() -> None:
     out = _run("askOffered")
     # Two plain words may be asked for: the pill shows, plain, and nothing else does.

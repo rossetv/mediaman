@@ -2089,3 +2089,18 @@ class TestConnectionTestsSayWhy:
         body = resp.text
         for secret in [*settings.values(), "secret-host"]:
             assert secret not in body
+
+
+class TestAiBudget:
+    @pytest.mark.parametrize("value", [-1, 100001, "", "lots", 1.5, True])
+    def test_a_budget_that_is_no_whole_dollar_amount_in_range_is_refused(
+        self, app_factory, authed_client, conn, value
+    ):
+        client = _client(app_factory, authed_client, conn)
+        assert client.put("/api/settings", json={"ai_monthly_budget": value}).status_code == 422
+
+    @pytest.mark.parametrize("value", [0, 50, "75", 100000])
+    def test_a_budget_in_range_is_saved_and_shown(self, app_factory, authed_client, conn, value):
+        client = _client(app_factory, authed_client, conn)
+        assert client.put("/api/settings", json={"ai_monthly_budget": value}).status_code == 200
+        assert client.get("/api/settings").json()["ai_monthly_budget"] == int(value)

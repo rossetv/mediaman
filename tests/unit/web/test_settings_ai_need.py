@@ -13,6 +13,7 @@ import pytest
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.core.time import now_utc
 from mediaman.services.openai import client as openai_client
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE
@@ -121,3 +122,29 @@ def test_a_refused_key_is_not_hidden_by_a_passing_test_kept_from_before(
 def test_the_line_names_claude_when_claude_is_the_provider(client, conn) -> None:
     insert_settings(conn, ai_provider="anthropic", openai_api_key="sk-test")
     assert _line(client) == (True, "Needs a Claude key.", ["#intg-ai"])
+
+
+NEAR = "This month’s AI spending is near its limit. See the AI card."
+OVER = "This month’s AI spending has reached its limit; new AI work is paused until"
+
+
+def test_the_budget_line_stays_while_the_switch_is_flipped_and_settings_are_saved() -> None:
+    out = _run("budget")
+    assert out["nearOff"]["open"] is True and out["nearSaved"]["open"] is True
+    assert out["nearSaved"]["text"] == NEAR
+    assert out["overOff"]["open"] is True and out["overSaved"]["open"] is True
+    assert out["overSaved"]["text"].startswith(OVER) and "1 January" in out["overSaved"]["text"]
+
+
+def test_a_month_over_the_cap_says_new_ai_work_is_paused_not_that_it_is_near(client, conn) -> None:
+    month = now_utc().strftime("%Y-%m")
+    insert_settings(conn, openai_api_key="sk-test", ai_monthly_budget="100")
+    conn.execute(
+        "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, 'openai', 1, 90)",
+        (month,),
+    )
+    conn.commit()
+    assert _line(client)[1] == NEAR
+    conn.execute("UPDATE ai_usage SET cost_usd = 100")
+    conn.commit()
+    assert _line(client)[1].startswith(OVER)
