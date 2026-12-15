@@ -242,7 +242,7 @@ async function openLibraries(answer, opts) {
   const save = h.add('button', { id: 'btn-save', textContent: 'Save Settings' }, bar);
   const p = { h, page, saveBtn: save, discardBtn: discard, rows, field, days, bar, status, sent: [], toasts: [], said: [], reply: () => Promise.resolve({ status: 'saved' }), stored: () => Promise.reject({}) };
   h.ctx.MM.api = {
-    get: (u) => (u === '/api/plex/libraries' ? answer() : u === '/api/settings' ? p.stored() : u.indexOf('/api/settings/disk-usage?path=') === 0 && opts.usage ? opts.usage(decodeURIComponent(u.split('=')[1])) : Promise.reject({})),
+    get: (u) => (u === '/api/plex/libraries' ? answer() : u === '/api/settings' ? p.stored() : u.indexOf('/api/settings/disk-usage?path=') === 0 && opts.usage ? opts.usage(new URLSearchParams(u.split('?')[1]).get('path'), new URLSearchParams(u.split('?')[1]).getAll('files')) : Promise.reject({})),
     put: (u, b) => { p.sent.push(JSON.parse(JSON.stringify(b))); return p.reply(b); },
     messageOf: (e, words) => words,
   };
@@ -2451,40 +2451,55 @@ const scenarios = {
   },
   // A folder Plex does not keep the library in, or one mediaman may not delete in, is warned of.
   async folderWarnings() {
-    const reading = (deletable) => Promise.resolve({ total_bytes: 1000, free_bytes: 500, used_bytes: 500, usage_pct: 50, deletable });
-    const usage = (path) => (path === '/gone' ? Promise.reject({ error: 'not_found' }) : reading(path.indexOf('/srv') === 0));
+    const asked = [];
+    // Under /srv mediaman may delete; /lnk is under a delete folder it refuses to use.
+    const state = (f) => (f.indexOf('/srv') === 0 ? 'yes' : f.indexOf('/lnk') === 0 ? 'unusable' : 'no');
+    const usage = (path, files) => {
+      asked.push([path].concat(files));
+      if (path === '/gone') return Promise.reject({ error: 'not_found' });
+      const deletable = {};
+      (files.length ? files : [path]).forEach((f) => { deletable[f] = state(f); });
+      return Promise.resolve({ total_bytes: 1000, free_bytes: 500, used_bytes: 500, usage_pct: 50, deletable });
+    };
+    let films = ['/srv/films', '/srv/more films'];
     const libs = () => Promise.resolve({ libraries: [
       { id: '1', title: 'Anime', folders: ['/srv/media/anime/'] },
-      { id: '2', title: 'Films', folders: ['/srv/films', '/srv/more films'] },
+      { id: '2', title: 'Films', folders: films },
       { id: '3', title: 'Music' },
+      { id: '4', title: 'Shows', folders: ['/srv/tv'] },
     ] });
     const p = await openLibraries(libs, {
-      selectedLibs: ['1', '2', '3'], usage,
-      diskThresholds: { 1: { path: '/srv/media/anime' }, 2: { path: '/srv' }, 3: { path: '/srv/music' } },
+      selectedLibs: ['1', '2', '3', '4'], usage,
+      diskThresholds: { 1: { path: '/srv/media/anime' }, 2: { path: '/srv' }, 3: { path: '/srv/music' }, 4: { path: '/' } },
     });
     await p.h.flush();
+    const line = (id, role) => p.card(id).querySelector('[data-role="' + role + '"]');
     const warn = (id) => {
-      const el = p.card(id).querySelector('[data-role="warn"]');
-      return { text: el.textContent, hidden: !!el.hidden, described: (p.input(id, 'path').getAttribute('aria-describedby') || '').split(' ').includes(el.id) };
+      const plex = line(id, 'warn'), del = line(id, 'warn-delete');
+      const described = (p.input(id, 'path').getAttribute('aria-describedby') || '').split(' ');
+      return { plex: plex.textContent, del: del.textContent, hidden: !!plex.hidden,
+        described: described.includes(plex.id) && described.includes(del.id), status: del.getAttribute('role') };
     };
-    const out = { matching: warn(1), parent: warn(2), plexSaysNothing: warn(3) };
+    const blur = async (id, path) => { p.type(id, path); p.input(id, 'path').fire('blur'); await p.h.flush(); };
+    const out = { matching: warn(1), parent: warn(2), plexSaysNothing: warn(3), aboveTheRoot: warn(4) };
+    out.askedAboveTheRoot = asked.filter((a) => a[0] === '/');
     p.type(1, '/media/anime');
-    out.typed = warn(1).text;
-    p.input(1, 'path').fire('blur');
-    await p.h.flush();
-    out.read = warn(1).text;
-    p.type(2, '/srv/film');
-    out.notAFolderOfIt = warn(2).text;
-    p.type(2, '/data');
-    p.input(2, 'path').fire('blur');
-    await p.h.flush();
-    out.twoFolders = warn(2).text;
-    p.type(1, '/gone');
-    p.input(1, 'path').fire('blur');
-    await p.h.flush();
-    out.missing = warn(1).text;
+    out.typed = warn(1);
+    await blur(1, '/media/anime');
+    out.read = warn(1);
+    p.type(1, '/srv/media/anime/old');
+    out.inside = warn(1).plex;
+    out.spelled = ['/srv/media/./anime//', '/srv/x/../media/anime', '/srv//media/anime'].map((f) => { p.type(1, f); return warn(1).plex; });
+    await blur(1, '/lnk/anime');
+    out.unusable = warn(1).del;
+    await blur(1, '/gone');
+    out.missing = warn(1);
     p.type(1, '');
     out.empty = warn(1);
+    films = ['/data/films'];
+    await p.h.ctx.MM.settings.diskThresholds.loadLibraries();
+    await p.h.flush();
+    out.reloaded = warn(2).plex;
     return out;
   },
 

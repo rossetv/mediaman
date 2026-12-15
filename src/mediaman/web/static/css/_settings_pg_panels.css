@@ -346,6 +346,8 @@
 }
 .setg-pg .dt-body .fld-sub.is-bad { color: var(--danger-text); }
 .setg-pg .dt-body .fld-sub.is-warn { color: var(--g-warning-text); overflow-wrap: anywhere; }
+/* An empty live region stays in the page to be heard, without the gap of a line. */
+.setg-pg .dt-body .fld-sub.is-warn:empty { margin-top: -6px; }
 .setg-pg .dt-head .dt-usage .bytes { font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .setg-pg .dt-body {
   display: grid; gap: 18px;

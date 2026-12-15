@@ -26,7 +26,7 @@ from typing import Annotated
 
 import requests as _requests
 from defusedxml.ElementTree import ParseError
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from plexapi.exceptions import PlexApiException
 from pydantic import Field
@@ -51,7 +51,7 @@ from mediaman.services.infra import (
     resolve_safe_readonly_path,
 )
 from mediaman.services.infra.settings_reader import get_setting
-from mediaman.services.infra.storage.disk_reads import settings_disk_reads
+from mediaman.services.infra.storage.disk_reads import DiskReads, settings_disk_reads
 from mediaman.services.openai import client as openai_client
 from mediaman.services.rate_limit import get_client_ip
 from mediaman.services.rate_limit.instances import (
@@ -734,16 +734,38 @@ def api_plex_libraries(
         )
 
 
+#: Whether mediaman may delete in each folder; its own reads, as a folder is no disk reading.
+_delete_checks: DiskReads[str] = DiskReads(4)
+
+#: The most folders one disk-usage call judges for deletion.
+_MAX_FILES_FOLDERS = 16
+
+
+def _delete_state(folder: str, roots: list[str]) -> str:
+    """``yes`` when a file in *folder* lies inside the delete roots as the deletion guard counts
+    it, ``unusable`` when the folder is under a root the guard refuses to use, else ``no``."""
+    if "\0" in folder:
+        return "no"
+    # The folder itself may be a root, which the guard does not count as inside one.
+    if path_within_delete_roots(os.path.join(folder, "_"), roots):
+        return "yes"
+    target = os.path.normpath(folder)
+    for root in roots:
+        for spelled in {os.path.normpath(root), os.path.realpath(root)}:
+            if target == spelled or target.startswith(os.path.join(spelled, "")):
+                return "unusable"
+    return "no"
+
+
 _MISSING: dict[str, float] = {}
 _NOT_ALLOWED: dict[str, float] = {}
 
 
-def _read_safe_disk_usage(path: str, delete_roots: list[str] | None = None) -> dict[str, float]:
+def _read_safe_disk_usage(path: str) -> dict[str, float]:
     """Return the usage of *path*'s disk, or ``_NOT_ALLOWED`` or ``_MISSING`` in its place.
 
     What is not allowed is the same whether or not it exists: only a path under an allowed
-    root may be told from a missing one. ``deletable`` says whether a file in the folder lies
-    inside *delete_roots*, as the deletion guard counts it.
+    root may be told from a missing one.
     """
     resolved = resolve_safe_readonly_path(path, disk_usage_allowed_roots())
     if resolved is None:
@@ -760,26 +782,34 @@ def _read_safe_disk_usage(path: str, delete_roots: list[str] | None = None) -> d
         "used_bytes": usage.used,
         "free_bytes": usage.free,
         "usage_pct": round(usage.used / usage.total * 100, 1) if usage.total > 0 else 0.0,
-        # The folder itself may be a root, which the guard does not count as inside one.
-        "deletable": path_within_delete_roots(os.path.join(path, "_"), delete_roots or []),
     }
 
 
 @router.get("/api/settings/disk-usage")
 def api_disk_usage(
-    request: Request, path: str = "", admin: str = Depends(get_current_admin)
+    request: Request,
+    path: str = "",
+    files: Annotated[list[str] | None, Query()] = None,
+    admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
+    """How full *path*'s disk is, and whether mediaman may delete in each folder of *files*,
+    the folders the library's files are in, or in *path* when none are given."""
     if not path:
         return respond_err("path_required", status=400, message="Give a folder to check.")
-    if len(path) > 4096:
+    files = [f for f in files or [] if f] or [path]
+    if len(files) > _MAX_FILES_FOLDERS:
+        return respond_err("too_many_folders", status=400)
+    if any(len(p) > 4096 for p in files) or len(path) > 4096:
         return respond_err("path_too_long", status=400)
 
-    roots = read_delete_allowed_roots_setting(get_db(), quiet=True)
-    usage = settings_disk_reads.read(path, lambda p: _read_safe_disk_usage(p, roots))
+    usage = settings_disk_reads.read(path, _read_safe_disk_usage)
     if usage is None:
         return respond_err("fetch_failed", message="Couldn’t read how full the disk is. Try again.")
     if usage is _NOT_ALLOWED:
         return respond_err("not_allowed", status=403, message="This page may not read this folder.")
     if usage is _MISSING:
         return respond_err("not_found", status=404, message="Folder not found.")
-    return JSONResponse(usage)
+    roots = read_delete_allowed_roots_setting(get_db(), quiet=True)
+    states = _delete_checks.read_all(files, lambda folder: _delete_state(folder, roots))
+    deletable = {folder: state for folder, state in states.items() if state is not None}
+    return JSONResponse({**usage, "deletable": deletable})

@@ -1285,23 +1285,32 @@ def test_a_folder_plex_does_not_keep_the_library_in_or_outside_the_delete_roots_
     None
 ):
     out = _run("folderWarnings")
+    quiet = {"plex": "", "del": "", "hidden": True, "described": True, "status": "status"}
     # Plex's own folder, or one holding it, inside the delete roots: no warning
-    assert out["matching"] == {"text": "", "hidden": True, "described": True}
-    assert out["parent"]["text"] == ""
+    assert out["matching"] == quiet
+    assert out["parent"] == quiet
     # a library Plex names no folder for is not guessed at
-    assert out["plexSaysNothing"]["text"] == ""
-    # what Plex keeps the library in is said as it is typed, before the folder is read
-    assert "Plex keeps this library in /srv/media/anime/." in out["typed"]
-    assert "allowed to delete" not in out["typed"]
-    # once read, a folder outside the delete roots is said to never be evicted
-    assert "Plex keeps this library in /srv/media/anime/." in out["read"]
-    assert "isn’t allowed to delete in this folder" in out["read"]
-    # a name that only starts like Plex's folder is not inside it
-    assert "Plex keeps this library in" in out["notAFolderOfIt"]
-    assert "/srv/films and /srv/more films" in out["twoFolders"]
+    assert out["plexSaysNothing"] == quiet
+    # a folder above the delete root is judged by where Plex keeps the files, not by itself
+    assert out["aboveTheRoot"] == quiet
+    assert out["askedAboveTheRoot"] == [["/", "/srv/tv"]]
+    # what Plex keeps the library in is said as it is typed; the delete check waits for the read
+    assert "Plex keeps this library in /srv/media/anime/." in out["typed"]["plex"]
+    assert out["typed"]["del"] == ""
+    assert "isn’t allowed to delete in this folder" in out["read"]["del"]
+    assert "Plex keeps this library in" in out["read"]["plex"]
+    # a folder inside Plex's is not called wrong: only what is in it can go
+    assert "only titles inside this folder can be evicted" in out["inside"]
+    assert "Use that folder" not in out["inside"]
+    # the same folder spelled another way is the same folder
+    assert out["spelled"] == ["", "", ""]
+    # under a delete folder mediaman refuses to use, adding it again is not the advice
+    assert "can’t be used" in out["unusable"] and "Add it to" not in out["unusable"]
     # a folder that cannot be read is not called outside the roots: its own note says why
-    assert "allowed to delete" not in out["missing"] and "Plex keeps" in out["missing"]
-    assert out["empty"]["text"] == "" and out["empty"]["hidden"] is True
+    assert out["missing"]["del"] == "" and "Plex keeps" in out["missing"]["plex"]
+    assert out["empty"] == quiet
+    # the folders a kept card is judged by are those of the latest list from Plex
+    assert "Plex keeps this library in /data/films." in out["reloaded"]
 
 
 def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:

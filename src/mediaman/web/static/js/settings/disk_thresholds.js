@@ -126,7 +126,12 @@
     var next = container.firstChild;
     selected.forEach(function (lib) {
       var id = String(lib.id);
-      if (kept[id]) { next = kept[id].nextSibling; return; }
+      if (kept[id]) {
+        kept[id].folders = foldersOf(lib);
+        kept[id].read();
+        next = kept[id].nextSibling;
+        return;
+      }
       container.insertBefore(buildLibPathCard(lib, DISK_THRESHOLDS[id] || {}), next);
     });
     paintCards();
@@ -198,9 +203,16 @@
     warn.id = 'dt-path-warn-' + lib.id;
     warn.dataset.role = 'warn';
     warn.hidden = true;
-    pathInput.setAttribute('aria-describedby', note.id + ' ' + warn.id);
+    // Told once a folder is checked, so a live region; kept in the page while empty, to be heard.
+    var warnDelete = document.createElement('div');
+    warnDelete.className = 'fld-sub is-warn';
+    warnDelete.id = 'dt-path-warn-delete-' + lib.id;
+    warnDelete.dataset.role = 'warn-delete';
+    warnDelete.setAttribute('role', 'status');
+    pathInput.setAttribute('aria-describedby', note.id + ' ' + warn.id + ' ' + warnDelete.id);
     pathFld.appendChild(note);
     pathFld.appendChild(warn);
+    pathFld.appendChild(warnDelete);
     body.appendChild(pathFld);
     card.appendChild(body);
 
@@ -208,21 +220,25 @@
     card.asked = null;
     card.reading = undefined;
     card.problem = null;
-    card.folders = Array.isArray(lib.folders) ? lib.folders.map(String) : [];
+    card.folders = foldersOf(lib);
     function read() {
       var path = pathOf(card);
-      if (card.asked === path) return;
-      var asked = card.asked = path;
+      var files = filesOf(card);
+      var asked = path + '\n' + files.join('\n');
+      if (card.asked === asked) return;
+      card.asked = asked;
       card.reading = path ? undefined : null;
       card.problem = null;
       paintCards();
       if (!path) return;
-      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path))
+      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path) +
+        files.map(function (f) { return '&files=' + encodeURIComponent(f); }).join(''))
         .then(function (data) { if (card.asked === asked) { card.reading = data; paintCards(); } },
           function (err) { if (card.asked === asked) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
     }
     pathInput.addEventListener('input', function () { markDirty(); paintNote(card); });
     pathInput.addEventListener('blur', read);
+    card.read = read;
     read();
 
     return card;
@@ -282,15 +298,26 @@
     return { text: 'On the same disk as ' + listed(mates) + ': they share one line of what is evicted next.' };
   }
 
-  // A folder without its trailing separators, unless it is the root.
-  function bare(path) {
-    var out = path.replace(/[\\/]+$/, '');
-    return out || path;
+  function foldersOf(lib) {
+    return Array.isArray(lib.folders) ? lib.folders.map(String) : [];
+  }
+
+  // A folder as the server's os.path.normpath writes it: no `.`, `..`, doubled or trailing `/`.
+  function norm(path) {
+    if (path.indexOf('/') === -1) return path.replace(/\\+$/, '') || path;
+    var abs = path.charAt(0) === '/';
+    var parts = [];
+    path.split('/').forEach(function (part) {
+      if (!part || part === '.') return;
+      if (part === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
+      else if (part !== '..' || !abs) parts.push(part);
+    });
+    return (abs ? '/' : '') + parts.join('/') || (abs ? '/' : '.');
   }
 
   // Whether *folder* is *path* or holds it: eviction finds a title by the folder its file is in.
-  function holds(path, folder) {
-    var p = bare(path), f = bare(folder);
+  function holds(folder, path) {
+    var f = norm(folder), p = norm(path);
     if (p === f) return true;
     if (p.indexOf(f) !== 0) return false;
     return /[\\/]$/.test(f) || /[\\/]/.test(p.charAt(f.length));
@@ -300,20 +327,38 @@
     return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
   }
 
-  // What is wrong with the folder for eviction, as far as is known; a guess is never made.
-  function warningsOf(card) {
+  // Plex's folders the typed one holds: where the files it evicts are.
+  function filesOf(card) {
     var path = pathOf(card);
-    if (!path) return '';
-    var out = [];
+    return (card.folders || []).filter(function (f) { return holds(path, f); });
+  }
+
+  // What Plex's folders say of the typed one; a guess is never made.
+  function plexWarningOf(card) {
+    var path = pathOf(card);
     var folders = card.folders || [];
-    if (folders.length && !folders.some(function (f) { return holds(f, path); })) {
-      out.push('Plex keeps this library in ' + listed(folders) + '. Use ' +
-        (folders.length > 1 ? 'one of those folders' : 'that folder') + ', or eviction can’t find its files.');
+    if (!path || !folders.length || filesOf(card).length) return '';
+    if (folders.some(function (f) { return holds(f, path); })) {
+      return 'Plex keeps this library in ' + listed(folders) + '; only titles inside this folder can be evicted.';
     }
-    if (card.asked === path && card.reading && card.reading.deletable === false) {
-      out.push('mediaman isn’t allowed to delete in this folder, so nothing here is ever evicted. Add it to MEDIAMAN_DELETE_ROOTS.');
+    return 'Plex keeps this library in ' + listed(folders) + '. Use ' +
+      (folders.length > 1 ? 'one of those folders' : 'that folder') + ', or eviction can’t find its files.';
+  }
+
+  // Where mediaman may not delete, once the folder as it stands has been checked.
+  function deleteWarningOf(card) {
+    var path = pathOf(card);
+    var files = filesOf(card);
+    if (!path || card.asked !== path + '\n' + files.join('\n') || !card.reading) return '';
+    var states = isObject(card.reading.deletable) ? card.reading.deletable : {};
+    var judged = files.length ? files : [path];
+    var bad = judged.filter(function (f) { return states[f] === 'no' || states[f] === 'unusable'; });
+    if (!bad.length) return '';
+    var here = files.length ? 'in ' + listed(bad) + ', so nothing there' : 'in this folder, so nothing here';
+    if (bad.some(function (f) { return states[f] === 'unusable'; })) {
+      return 'mediaman can’t delete ' + here + ' is ever evicted: a folder in MEDIAMAN_DELETE_ROOTS can’t be used. Each must be a full path to a real folder, not a link or a system folder.';
     }
-    return out.join(' ');
+    return 'mediaman isn’t allowed to delete ' + here + ' is ever evicted. Add it to MEDIAMAN_DELETE_ROOTS.';
   }
 
   function paintNote(card) {
@@ -322,8 +367,12 @@
     note.textContent = what.text;
     note.classList.toggle('is-bad', !!what.bad);
     var warn = card.querySelector('[data-role="warn"]');
-    warn.textContent = warningsOf(card);
+    warn.textContent = plexWarningOf(card);
     warn.hidden = !warn.textContent;
+    var warnDelete = card.querySelector('[data-role="warn-delete"]');
+    var said = deleteWarningOf(card);
+    // Set only when it changes, so a live region is not told the same thing at each keystroke.
+    if (warnDelete.textContent !== said) warnDelete.textContent = said;
   }
 
   function paintCards() {
