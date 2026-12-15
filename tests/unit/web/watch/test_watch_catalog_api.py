@@ -2361,14 +2361,23 @@ class TestTitleDownloadNotify:
 
 
 class TestDownloadForgetsHeldArrState:
-    @pytest.fixture(autouse=True)
-    def _arr_read_whole(self, monkeypatch):
-        # What the title says once the Arr is read is the point here, not how long a page waits:
-        # a busy machine must not turn a read the page outwaits into one it gives up on.
-        monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
+    @staticmethod
+    def _arr_built(conn, client) -> None:
+        """Wait until any Arr view being built is done, then until the current one is: what the
+        title says is then what the Arr holds, however long a busy machine takes to read it."""
+        with _arr._lock:
+            pending = [future for future, _ in _arr._building.values()] + list(_arr._background)
+        for future in pending:
+            future.exception()
+        catalog.arr_view(conn, client.app.state.config.secret_key)
 
-    def test_a_search_download_shows_queued_at_once(self, admin, tmdb, arr):
-        assert admin.get("/api/watch/title/tmdb-movie-12").json()["download"]["state"] is None
+    def _state(self, conn, client, ref):
+        self._arr_built(conn, client)
+        return client.get(f"/api/watch/title/{ref}").json()["download"]["state"]
+
+    def test_a_search_download_shows_queued_at_once(self, admin, library, tmdb, arr):
+        assert self._state(library, admin, "tmdb-movie-12") is None
+        self._arr_built(library, admin)
 
         resp = admin.post(
             "/api/search/download",
@@ -2376,22 +2385,24 @@ class TestDownloadForgetsHeldArrState:
         )
         assert resp.status_code == 200
 
-        assert admin.get("/api/watch/title/tmdb-movie-12").json()["download"]["state"] == "queued"
+        assert self._state(library, admin, "tmdb-movie-12") == "queued"
 
     def test_a_recommendation_download_shows_queued_at_once(self, admin, library, tmdb, arr):
         rec_id = insert_suggestion(library, title="Glass Onion", tmdb_id=12)
-        ref = f"/api/watch/title/rec-{rec_id}"
-        assert admin.get(ref).json()["download"]["state"] is None
+        ref = f"rec-{rec_id}"
+        assert self._state(library, admin, ref) is None
+        self._arr_built(library, admin)
 
         assert admin.post(f"/api/recommended/{rec_id}/download").json()["ok"] is True
 
-        assert admin.get(ref).json()["download"]["state"] == "queued"
+        assert self._state(library, admin, ref) == "queued"
 
-    def test_a_search_409_shows_what_the_arr_holds_at_once(self, admin, tmdb, arr):
+    def test_a_search_409_shows_what_the_arr_holds_at_once(self, admin, library, tmdb, arr):
         search_download._download_dedup.clear()
-        assert admin.get("/api/watch/title/tmdb-movie-12").json()["download"]["state"] is None
+        assert self._state(library, admin, "tmdb-movie-12") is None
         arr.movies = [{"tmdbId": 12, "hasFile": False, "monitored": True}]
         arr.get_movie_by_tmdb = lambda _id: {"id": 1, "monitored": True}
+        self._arr_built(library, admin)
 
         resp = admin.post(
             "/api/search/download",
@@ -2399,13 +2410,16 @@ class TestDownloadForgetsHeldArrState:
         )
         assert resp.status_code == 409
 
-        assert admin.get("/api/watch/title/tmdb-movie-12").json()["download"]["state"] == "queued"
+        assert self._state(library, admin, "tmdb-movie-12") == "queued"
 
-    def test_a_search_409_for_a_show_shows_what_sonarr_holds_at_once(self, admin, tmdb, arr):
+    def test_a_search_409_for_a_show_shows_what_sonarr_holds_at_once(
+        self, admin, library, tmdb, arr
+    ):
         search_download._download_dedup.clear()
-        assert admin.get("/api/watch/title/tmdb-tv-77").json()["download"]["state"] is None
+        assert self._state(library, admin, "tmdb-tv-77") is None
         arr.series = [{"tmdbId": 77, "tvdbId": 7700, "seasons": []}]
         arr.lookup_series_by_tmdb = lambda _id: {"tvdbId": 7700}
+        self._arr_built(library, admin)
 
         resp = admin.post(
             "/api/search/download",
@@ -2413,7 +2427,7 @@ class TestDownloadForgetsHeldArrState:
         )
         assert resp.status_code == 409
 
-        assert admin.get("/api/watch/title/tmdb-tv-77").json()["download"]["state"] == "queued"
+        assert self._state(library, admin, "tmdb-tv-77") == "queued"
 
 
 class TestEvictedTitleWithoutTmdb:
