@@ -7,9 +7,9 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.time import now_utc
@@ -143,6 +143,7 @@ def _freshen(
     arr: catalog.ArrView,
     *,
     visit: bool,
+    seen: bool,
 ) -> tuple[list[dict[str, object]], str | None]:
     """The latest picks' cards in the order of the day and the ref of the one at the top, or
     None. A *visit* puts another at the top; anything else reads the visit's. The top one
@@ -158,10 +159,12 @@ def _freshen(
         ]
         # Newer batches first, and in a batch the order the picks were made in.
         free.sort(key=lambda i: str(pairs[i][0].get("created_at") or "")[:10], reverse=True)
-        seen = visits.start_visit(conn, username, now_utc(), [keys[i] for i in free])
+        going = visits.start_visit(conn, username, now_utc(), [keys[i] for i in free])
+    elif seen:
+        going = visits.continue_visit(conn, username, now_utc())
     else:
-        seen = visits.continue_visit(conn, username, now_utc())
-    spotlight = seen.spotlight if seen.spotlight in keys else None
+        going = visits.read_visit(conn, username)
+    spotlight = going.spotlight if going.spotlight in keys else None
     today = date.today()
 
     def place(i: int) -> tuple[bool, bool, bool, bool, str]:
@@ -176,7 +179,7 @@ def _freshen(
         )
 
     for row, card in pairs:
-        if visits.is_new(row.get("created_at"), seen.since):
+        if visits.is_new(row.get("created_at"), going.since):
             card["new"] = True
     top = None
     if spotlight is not None:
@@ -235,6 +238,7 @@ def api_watch_recommended(
     start: str | None = None,
     visit: bool = False,
     username: str = Depends(get_current_user),
+    seen: Annotated[bool, Query(include_in_schema=False)] = True,
 ) -> JSONResponse:
     """The person's own picks and the shared ones of one batch (the latest of both unless
     *batch* names another), the list of batches, whether they may have their own made again, and for
@@ -246,7 +250,8 @@ def api_watch_recommended(
 
     The latest picks come in the order of the day, those made since their visit before
     marked ``new``; ``spotlight`` is the ref of the one shown large, first of them. *visit*:
-    the person has come to their picks, so another is put there."""
+    the person has come to their picks, so another is put there. *seen* False: a reader that
+    shows no New marks, so what it reads stays new for the next visit."""
     conn = get_db()
     is_admin = get_user_role(conn, username) == "admin"
     enabled = get_bool_setting(conn, "suggestions_enabled", default=True)
@@ -300,6 +305,6 @@ def api_watch_recommended(
     scored(conn, items)
     latest = next(p for p, b in enumerate(batches) if b["items"])
     if chosen == latest and (start is None or places[start] == chosen):
-        items, payload["spotlight"] = _freshen(conn, username, pairs, arr, visit=visit)
+        items, payload["spotlight"] = _freshen(conn, username, pairs, arr, visit=visit, seen=seen)
     payload["items"] = items
     return respond_ok(payload)

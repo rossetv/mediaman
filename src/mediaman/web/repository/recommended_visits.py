@@ -61,6 +61,14 @@ def choose_spotlight(
     return min(pool, key=lambda key: (shown.get(key, ""), candidates.index(key)))
 
 
+def read_visit(conn: sqlite3.Connection, username: str) -> Visit:
+    """The visit going on, as it stands, for a reader that marks nothing seen."""
+    row = conn.execute(
+        "SELECT previous_at, spotlight FROM recommended_visits WHERE username = ?", (username,)
+    ).fetchone()
+    return Visit(_when(row["previous_at"]), row["spotlight"]) if row else Visit(None, None)
+
+
 def continue_visit(conn: sqlite3.Connection, username: str, now: datetime) -> Visit:
     """The visit going on, read again at *now*: what it shows stays, and the picks it shows
     now are not new on the next visit. Whether the next load is the same sitting is still
@@ -135,6 +143,7 @@ __all__ = [
     "continue_visit",
     "day_place",
     "is_new",
+    "read_visit",
     "start_visit",
     "title_key",
 ]
