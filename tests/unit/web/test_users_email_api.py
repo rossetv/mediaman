@@ -66,6 +66,21 @@ class TestPatchOwnEmail:
         assert resp.json()["ok"] is True
         assert get_user_email(conn, "admin") == "ops@example.com"
 
+    def test_a_change_only_in_letter_case_is_stored_and_uses_none_of_the_limit(
+        self, app_factory, authed_client, conn
+    ):
+        client = _ticketed_client(app_factory, authed_client, conn)
+        set_user_email(conn, "admin", "ops@example.com")
+        for _ in range(_USER_MGMT_LIMITER._max_attempts + 3):
+            resp = client.patch("/api/users/me/email", json={"email": "OPS@example.com"})
+            assert resp.status_code == 200
+        assert get_user_email(conn, "admin") == "OPS@example.com"
+        # a real change still goes through afterwards
+        assert (
+            client.patch("/api/users/me/email", json={"email": "new@example.com"}).status_code
+            == 200
+        )
+
     def test_an_empty_email_is_refused_and_the_old_one_stays(
         self, app_factory, authed_client, conn
     ):
@@ -320,6 +335,15 @@ class TestAnAdminSetsSomeoneElses:
 
     def _set(self, client, user_id, email):
         return client.patch(f"/api/users/{user_id}/email", json={"email": email})
+
+    def test_a_change_only_in_letter_case_is_stored_and_uses_none_of_the_limit(
+        self, client, vic, conn
+    ):
+        set_user_email(conn, "vic", "vic@example.com")
+        for _ in range(_USER_MGMT_LIMITER._max_attempts + 3):
+            assert self._set(client, vic, "VIC@example.com").status_code == 200
+        assert get_user_email(conn, "vic") == "VIC@example.com"
+        assert self._set(client, vic, "new@example.com").status_code == 200
 
     def test_a_newsletter_readers_address_can_be_given_but_not_taken_back(self, client, vic, conn):
         assert self._set(client, vic, " reader@example.com ").status_code == 200

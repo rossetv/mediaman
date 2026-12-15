@@ -136,7 +136,9 @@ class TestRequest:
     def test_web_search_adds_the_search_tool_and_no_search_sends_none(self, conn, sdk):
         _reply(sdk, _answer([]))
         claude.ask_claude("research", "i", "p", conn, web_search=True)
-        assert _sent(sdk)["tools"] == [{"type": "web_search_20260318", "name": "web_search"}]
+        (tool,) = _sent(sdk)["tools"]
+        assert (tool["type"], tool["name"]) == ("web_search_20260318", "web_search")
+        assert 1 <= tool["max_uses"] <= 20
 
         claude.ask_claude("research", "i", "p", conn, web_search=False)
         assert "tools" not in _sent(sdk)
@@ -375,6 +377,28 @@ def test_the_web_searches_of_every_request_are_logged_and_priced(conn, sdk, capl
     line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
     assert "web_searches=3" in line
     assert "cost_usd=0.030000" in line
+
+
+def _searched(count, **kwargs):
+    message = _answer([], **kwargs)
+    message.usage.server_tool_use = SimpleNamespace(web_search_requests=count)
+    return message
+
+
+def test_the_search_cap_holds_for_the_whole_call_across_resumed_requests(conn, sdk):
+    cap = claude._WEB_SEARCH_TOOL["max_uses"]
+    _reply(
+        sdk,
+        _searched(4, stop="pause_turn"),
+        _searched(cap - 4, stop="pause_turn"),
+        _searched(0),
+    )
+    # with none left the call is not resumed: it ends as one whose search did not finish
+    with pytest.raises(OpenAIUnavailable):
+        claude.ask_claude("research", "i", "p", conn, web_search=True)
+
+    calls = sdk.beta.messages.stream.call_args_list
+    assert [c.kwargs["tools"][0]["max_uses"] for c in calls] == [cap, cap - 4]
 
 
 class TestStreaming:

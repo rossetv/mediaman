@@ -146,18 +146,29 @@
   }
 
   /* The address the page was loaded at, put as the pane has it: an old hash becomes its place,
-     and a viewer sent to Settings is left on Watch. */
+     an old page of the app (a bookmark, a reload) becomes the pane over Watch as a click on it
+     does, and a viewer sent to Settings is left on Watch. */
   (function settle() {
     var query = new URLSearchParams(window.location.search);
-    if (!query.has('you')) return;
-    var p = clean(query.get('you'));
-    var mapped = fromHash(p, window.location.hash.replace(/^#/, ''));
-    if (mapped) p = clean(mapped);
-    var h = query.get('h');
-    query.delete('you');
-    query.delete('h');
+    var p, h, mapped, base = window.location.pathname;
+    if (query.has('you')) {
+      p = clean(query.get('you'));
+      mapped = fromHash(p, window.location.hash.replace(/^#/, ''));
+      if (mapped) p = clean(mapped);
+      h = query.get('h');
+      query.delete('you');
+      query.delete('h');
+    } else {
+      var place = placeOf(window.location.href);
+      if (!place) return;
+      p = place.path;
+      h = place.h;
+      mapped = true;
+      base = '/';
+      query = new URLSearchParams();
+    }
     var rest = query.toString();
-    var to = window.location.pathname + (rest ? '?' + rest : '');
+    var to = base + (rest ? '?' + rest : '');
     if (allowed(p)) to += (rest ? '&' : '?') + 'you=' + p + (h ? '&h=' + encodeURIComponent(h) : '');
     if (!mapped) to += window.location.hash;
     window.history.replaceState(window.history.state, '', to);

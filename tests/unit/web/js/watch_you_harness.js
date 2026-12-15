@@ -349,6 +349,17 @@ const scenarios = {
     };
   },
 
+  // An old page of the app loaded directly (a bookmark, a reload) opens the pane as a click does.
+  oldPagesLoadedDirectly() {
+    const at = (u, opts) => { const p = open(u, opts); return [p.at(), p.tab.entries[p.tab.index].url]; };
+    return {
+      card: at('/settings#intg-ai'),
+      account: at('/account'),
+      history: at('/history?action=plays'),
+      viewer: at('/settings#setg-users', { viewer: true }),
+    };
+  },
+
   // The weekly email's old address lands on Users, and the bar says so.
   async oldWeekly() {
     const out = {};

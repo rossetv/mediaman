@@ -122,7 +122,7 @@ def test_at_most_two_toasts_on_a_phone_where_a_new_undo_takes_the_place_of_the_o
         "errorStays": ["Error", "2 Undo"],
         "undoErrorPlain": ["1 Undo", "Error"],
         "errorUndoUndo": ["Error", "2 Undo"],
-        "undoOverError": ["1 Undo", "Error"],
+        "undoOverError": ["1 Undo", "Other Error"],
         "errorLast": ["Error", "b"],
         "errorOverUndo": ["Error", "1 Undo"],
     }
@@ -159,6 +159,25 @@ def test_a_confirm_whose_yes_leaves_the_page_fades_slower_behind_it_and_only_on_
     rule = re.search(r"\.ui-confirm-overlay\[data-leave\]\.is-leaving\s*\{([^}]*)\}", css).group(1)
     assert "transition-duration: calc(var(--dur) * 1.1)" in rule
     assert "transition-delay: calc(var(--dur) * .4)" in rule
+
+
+def test_a_message_shown_again_while_it_is_up_restarts_that_toast_and_adds_no_copy() -> None:
+    assert _run("same") == {
+        "count": 1,
+        "reused": True,
+        "stillUp": 1,
+        "goneAtLast": 0,
+        "others": 3,
+    }
+
+
+def test_a_message_shown_again_takes_the_new_stay_and_time_and_an_error_is_said_again() -> None:
+    assert _run("sameAgain") == {
+        "stay": True,
+        "wait": 9000,
+        "emptied": "",
+        "said": "Nope",
+    }
 
 
 def test_a_toast_held_hidden_waits_and_gets_its_full_time_once_shown() -> None:

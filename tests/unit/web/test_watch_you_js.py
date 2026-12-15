@@ -92,6 +92,16 @@ def test_old_hashes_become_the_panes_places_and_unknown_places_are_profile() -> 
     }
 
 
+def test_an_old_page_loaded_directly_opens_the_pane_and_the_address_becomes_the_pane_s() -> None:
+    out = _run("oldPagesLoadedDirectly")
+    assert out == {
+        "card": ["/settings/integrations/ai", "/settings/integrations/ai"],
+        "account": ["/profile", "/profile"],
+        "history": ["/history?action=plays", "/history?action=plays"],
+        "viewer": ["/", "/"],
+    }
+
+
 def test_the_weekly_email_s_old_address_shows_users_in_the_bar_in_place_of_it() -> None:
     assert _run("oldWeekly") == {
         "/settings/newsletter": ["/settings/users", 2],

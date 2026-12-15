@@ -279,7 +279,7 @@ const onPhone = () => ({
   errorStays: stays(['1 Undo', 'Error', '2 Undo'], true),
   errorUndoUndo: stays(['Error', '1 Undo', '2 Undo'], true),
   undoErrorPlain: stays(['1 Undo', 'Error', 'a'], true),
-  undoOverError: stays(['a', 'Error', '1 Undo', 'Error'], true),
+  undoOverError: stays(['a', 'Error', '1 Undo', 'Other Error'], true),
   errorLast: stays(['Error', 'a', 'b'], true),
   errorOverUndo: stays(['Error', '1 Undo', 'a'], true),
 });
@@ -424,5 +424,59 @@ function leavingStill({ reduced } = {}) {
   tops.push(top());
   return { tops, second: second.textContent };
 }
-const scenarios = { slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* The same message shown while it is still up: one toast, its time started again; a different message or an
+   error beside it is its own. */
+function same() {
+  const doc = makeDocument();
+  const timers = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { timers.push(fn); }, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const live = () => Array.from(doc.getElementById('ui-toast-host').children).filter((c) => !c.classList.contains('is-leaving'));
+  const first = ui.toast('Email saved.');
+  const again = ui.toast('Email saved.');
+  const out = { count: live().length, reused: again === first };
+  timers.shift()(); // the first wait runs out, but the message was shown again since
+  out.stillUp = live().length;
+  timers.shift()();
+  out.goneAtLast = live().length;
+  ui.toast('Email saved.', { variant: 'error' });
+  ui.toast('Email saved.');
+  ui.toast('Moved');
+  out.others = live().length;
+  return out;
+}
+
+/* The same message shown again takes the new call's stay and time, and an error is said again to a screen reader. */
+function sameAgain() {
+  const doc = makeDocument();
+  const timers = [];
+  const frames = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { timers.push([fn, ms]); }, requestAnimationFrame(fn) { frames.push(fn); }, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const a = ui.toast('Saved');
+  ui.toast('Saved', { stay: true, duration: 9000 });
+  const out = { stay: a.classList.contains('ui-toast--stay'), wait: timers[timers.length - 1][1] };
+  const e = ui.error('Nope');
+  frames.length = 0;
+  ui.error('Nope');
+  out.emptied = e.textContent;
+  frames.forEach((fn) => fn());
+  out.said = e.textContent;
+  return out;
+}
+const scenarios = { same, sameAgain, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

@@ -314,8 +314,11 @@ def set_user_email(
     *,
     audit_actor: str | None = None,
     audit_ip: str = "",
-) -> None:
+) -> bool:
     """Set or change the notification email for *username*; once set it is never cleared.
+
+    Returns whether the address is a different one: a change only in letter case is stored
+    as given and returns ``False``, so a caller does not count it.
 
     Empty / whitespace-only strings mean no address: kept as ``NULL`` for a
     user who has none, refused for one who has one, so the column always
@@ -378,6 +381,7 @@ def set_user_email(
             security_event_or_raise(
                 conn, event="user.email_updated", actor=audit_actor, ip=audit_ip, detail=detail
             )
+    return previous is None or normalised is None or previous.lower() != normalised.lower()
 
 
 def _held_by_another_user(conn: sqlite3.Connection, username: str, email: str) -> bool:
