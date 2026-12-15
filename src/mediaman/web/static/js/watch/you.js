@@ -379,8 +379,8 @@
   }
 
   function seen(node) {
-    return !!node && node !== document.body && document.body.contains(node) &&
-      node.getClientRects().length > 0 && !node.closest('[inert]');
+    if (!node || node === document.body || !document.body.contains(node) || !node.getClientRects().length || node.closest('[inert]')) return false;
+    return node.checkVisibility ? node.checkVisibility({ visibilityProperty: true }) : window.getComputedStyle(node).visibility !== 'hidden';
   }
 
   function tell(type, g, view) {
@@ -433,13 +433,29 @@
   function navSheet() { document.documentElement.classList.toggle('has-nav-sheet', openNow && phone.matches); }
   if (phone.addEventListener) phone.addEventListener('change', navSheet);
 
-  /* A step leaves the focus on what was pressed if it is still there; else, on the way back, on
-     what led here; else on the title. */
-  function keepFocus(prev, to) {
+  /* Once the step has settled: the focus stays on what was pressed if it is still there; else, on
+     the way back, it goes to what led to the view left; else to the title. Back and the title, left
+     on by the step itself, are not what led anywhere. */
+  function keepFocus(prev, to, dir) {
+    // Under reduced motion every element takes a hair-thin transition (_base.css), so what is in the
+    // view coming takes its visibility a frame late; nothing moves when it takes it now. WebKit starts
+    // a child's only once its parent's is done, so a level at a time, as deep as the view goes. A
+    // longer one is a hide held while its part slides out, and runs on.
+    function thin(t) {
+      return t.transitionProperty === 'visibility' && t.playState !== 'finished' && t.effect.getComputedTiming().endTime <= 1;
+    }
+    for (var n = 0; to.getAnimations && n < 64; n++) {
+      var late = to.getAnimations({ subtree: true }).filter(thin);
+      if (!late.length) break;
+      late.forEach(function (t) { t.finish(); });
+    }
     var a = document.activeElement;
-    if (a && a !== panel && panel.contains(a) && seen(a)) return;
-    var back = prev ? to.querySelector('[data-you-go="' + prev + '"]') : null;
-    (seen(back) ? back : title).focus({ preventScroll: true });
+    if (seen(a) && a !== panel && a !== backBtn && panel.contains(a) && (dir >= 0 || a !== title)) return;
+    var back = null;
+    for (var q = dir < 0 ? prev : null; q && !back; q = q.split('/').slice(0, -1).join('/')) {
+      back = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"], a[href="/?you=' + q + '"]'), seen) || null;
+    }
+    (back || title).focus({ preventScroll: true });
   }
 
   /* 1 when *p* is deeper than *was*, or as deep and come to by a step forward; -1 on the way back. */
@@ -576,8 +592,9 @@
     // On opening, the view fades in over the skeleton it replaces; else the wait is over.
     endWait(!dir && !from && root.classList.contains('is-loading') && !root.hidden ? to : null);
     if (from !== to) resize(w0, dir > 0 ? from : to, dir);
-    if (how !== 'start' && was) keepFocus(was, to);
+    // After the view's own script has taken the step, as what it hides or makes inert then goes.
     tell('mm:you-shown', group(p), p);
+    if (how !== 'start' && was) keepFocus(was, to, dir);
     if (p === 'profile') idle(function () { prefetch('history'); prefetch('settings'); });
   }
 
