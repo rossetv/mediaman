@@ -1,5 +1,6 @@
 """The "Recommended for you" row of the Watch page as JSON: every batch of picks, each
-pick marked when the library holds it or Radarr/Sonarr is fetching it."""
+pick marked when the library holds it or Radarr/Sonarr is fetching it. The latest picks
+come in the person's order of the day, those new to them first, under one shown large."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations.throttle import refresh_cooldown_remaining
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.recommended import fetch_recommendations, group_into_batches
 from mediaman.web.repository.search import card_scores
@@ -116,6 +118,61 @@ def _card(
     }
 
 
+def _untouched(card: dict[str, object]) -> bool:
+    """Whether the person has done nothing with a pick yet: not rated, marked, held or fetched."""
+    return not (
+        card["in_library"] or card["download_state"] or card["level"] is not None or card["watched"]
+    )
+
+
+def _freshen(
+    conn: sqlite3.Connection,
+    username: str,
+    pairs: list[tuple[dict[str, object], dict[str, object]]],
+    *,
+    visit: bool,
+) -> tuple[list[dict[str, object]], str | None]:
+    """The latest picks' cards in the order of the day and the ref of the one at the top, or
+    None. A *visit* puts another at the top; anything else reads the visit's. The top one
+    comes first, then those made since the visit before, then the rest by the day's draw;
+    one rated down stays last, and the person's own stay before the shared."""
+    keys = [
+        visits.title_key(row.get("media_type"), row.get("tmdb_id"), str(card["pick_ref"]))
+        for row, card in pairs
+    ]
+    if visit:
+        free = [i for i, (_row, card) in enumerate(pairs) if _untouched(card)]
+        # Newer batches first, and in a batch the order the picks were made in.
+        free.sort(key=lambda i: str(pairs[i][0].get("created_at") or "")[:10], reverse=True)
+        seen = visits.start_visit(conn, username, now_utc(), [keys[i] for i in free])
+    else:
+        seen = visits.read_visit(conn, username)
+    spotlight = seen.spotlight if seen.spotlight in keys else None
+    today = date.today()
+
+    def place(i: int) -> tuple[bool, bool, bool, bool, str]:
+        row, card = pairs[i]
+        level = card["level"]
+        return (
+            keys[i] != spotlight,
+            isinstance(level, int) and level < 0,
+            not card.get("new"),
+            not card["own"],
+            visits.day_place(username, today, keys[i]),
+        )
+
+    for row, card in pairs:
+        if visits.is_new(row.get("created_at"), seen.since):
+            card["new"] = True
+    top = None
+    if spotlight is not None:
+        row, card = pairs[keys.index(spotlight)]
+        backdrop = catalog.tmdb_image_url(row.get("backdrop_url"), "w1280")
+        card.update(spotlight=True, backdrop_url=backdrop, trailer_key=row.get("trailer_key"))
+        top = str(card["pick_ref"])
+    return [pairs[i][1] for i in sorted(range(len(pairs)), key=place)], top
+
+
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
@@ -162,6 +219,7 @@ def api_watch_recommended(
     request: Request,
     batch: str | None = None,
     start: str | None = None,
+    visit: bool = False,
     username: str = Depends(get_current_user),
 ) -> JSONResponse:
     """The person's own picks and the shared ones of one batch (the latest of both unless
@@ -170,12 +228,17 @@ def api_watch_recommended(
     the batch the row began with, and what the batches from it to this one hold is left
     out. No title without a poster, or that they rated a strong no or marked watched, is among them, and one rated down
     comes last in its batch. ``next_batch`` is the older batch to go on with, or None when the picks are
-    finished. ``few_ratings`` says whether they have rated fewer than five titles."""
+    finished. ``few_ratings`` says whether they have rated fewer than five titles.
+
+    The latest picks come in the order of the day, those made since their visit before
+    marked ``new``; ``spotlight`` is the ref of the one shown large, first of them. *visit*:
+    the person has come to their picks, so another is put there."""
     conn = get_db()
     is_admin = get_user_role(conn, username) == "admin"
     enabled = get_bool_setting(conn, "suggestions_enabled", default=True)
     payload: dict[str, object] = {"enabled": enabled, "batch": None, "batches": [], "items": []}
     payload["next_batch"] = None
+    payload["spotlight"] = None
     if is_admin:
         payload["refresh"] = _refresh_block(conn)
     payload["my_refresh"] = my_refresh(conn, username, request.app.state.config.secret_key)
@@ -217,8 +280,12 @@ def api_watch_recommended(
     payload["batch"] = batches[chosen]["id"]
     held = held_fields(conn, username, libraries)
     marks = card_marks(own, client)
-    cards = (_card(row, index, arr, held, marks) for row in rows)
-    items = [card for card in cards if card["poster_url"]]
+    pairs = [(row, _card(row, index, arr, held, marks)) for row in rows]
+    pairs = [(row, card) for row, card in pairs if card["poster_url"]]
+    items = [card for _row, card in pairs]
     scored(conn, items)
+    latest = next(p for p, b in enumerate(batches) if b["items"])
+    if chosen == latest and (start is None or places[start] == chosen):
+        items, payload["spotlight"] = _freshen(conn, username, pairs, visit=visit)
     payload["items"] = items
     return respond_ok(payload)

@@ -1,0 +1,264 @@
+"""The latest picks feel fresh on each visit: one shown large at the top that changes from
+visit to visit, those made since the visit before marked new and first, and the rest in an
+order of the day that holds all that day."""
+
+from __future__ import annotations
+
+import itertools
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from mediaman.services import watch_catalog as catalog
+from mediaman.services.watch_catalog import _arr, _library
+from mediaman.web.repository.recommended_visits import choose_spotlight
+from mediaman.web.routes.watch import recommended_api
+from tests.unit.web.watch.test_watch_catalog_api import FakeArr
+from tests.unit.web.watch.test_watch_recommended_api import (
+    _client,
+    _get,
+    insert_suggestion,
+    insert_user_pick,
+)
+
+START = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+MADE = "2026-12-14T09:00:00+00:00"
+
+
+class _Clock:
+    def __init__(self, monkeypatch):
+        self.now = START
+        clock = self
+
+        class _Today(date):
+            @classmethod
+            def today(cls):
+                return clock.now.date()
+
+        monkeypatch.setattr(recommended_api, "now_utc", lambda: clock.now)
+        monkeypatch.setattr(recommended_api, "date", _Today)
+
+    def step(self, **by):
+        self.now += timedelta(**by)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return _Clock(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_memo(monkeypatch):
+    catalog.invalidate()
+    monkeypatch.setattr(_library, "_tvdb", {})
+    monkeypatch.setattr(_library, "_held", {})
+    monkeypatch.setattr(_library, "sync", True)
+    yield
+    catalog.invalidate()
+
+
+@pytest.fixture
+def arr(monkeypatch):
+    fake = FakeArr()
+    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a: fake)
+    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a: fake)
+    return fake
+
+
+@pytest.fixture
+def viewer(app_factory, conn, arr):
+    return _client(app_factory, conn, "viewer")
+
+
+def _picks(conn, count, batch="2026-12-14", made=MADE, first_id=100):
+    for i in range(count):
+        insert_user_pick(
+            conn,
+            "viewer",
+            title=f"Pick {i}",
+            tmdb_id=first_id + i,
+            batch_id=batch,
+            created_at=made,
+            backdrop_url="https://image.tmdb.org/t/p/original/wide.jpg",
+            trailer_key="dQw4w9WgXcQ",
+        )
+
+
+def _visit(client):
+    return _get(client, visit="true")
+
+
+def _titles(body):
+    return [i["title"] for i in body["items"]]
+
+
+def _user_id(conn):
+    return conn.execute("SELECT id FROM admin_users WHERE username = 'viewer'").fetchone()[0]
+
+
+class TestChooseSpotlight:
+    def test_the_last_one_is_never_chosen_again(self):
+        assert choose_spotlight(["a", "b"], "a", {}) == "b"
+
+    def test_one_never_shown_comes_before_one_shown(self):
+        assert choose_spotlight(["a", "b", "c"], None, {"a": "2026-12-01"}) == "b"
+
+    def test_of_those_shown_the_one_shown_longest_ago_comes_first(self):
+        shown = {"a": "2026-12-03", "b": "2026-12-01", "c": "2026-12-02"}
+        assert choose_spotlight(["a", "b", "c"], None, shown) == "b"
+
+    def test_with_only_the_last_one_left_none_is_shown(self):
+        assert choose_spotlight(["a"], "a", {}) is None
+        assert choose_spotlight([], None, {}) is None
+
+
+class TestSpotlight:
+    def test_each_visit_shows_another_pick_first_with_its_art(self, viewer, conn, clock):
+        _picks(conn, 3)
+
+        tops = []
+        for _ in range(4):
+            body = _visit(viewer)
+            first = body["items"][0]
+            assert body["spotlight"] == first["pick_ref"]
+            assert first["spotlight"] is True
+            assert first["backdrop_url"] == "/api/watch/img/tmdb/w1280/wide.jpg"
+            assert first["trailer_key"] == "dQw4w9WgXcQ"
+            tops.append(first["title"])
+            clock.step(hours=2)
+
+        assert all(a != b for a, b in itertools.pairwise(tops))
+        # Every pick has its turn before any comes round again.
+        assert len(set(tops[:3])) == 3
+
+    def test_a_pick_rated_or_sent_for_download_is_never_put_at_the_top(
+        self, viewer, conn, clock, arr
+    ):
+        insert_user_pick(conn, "viewer", title="Rated", tmdb_id=1, created_at=MADE)
+        insert_user_pick(conn, "viewer", title="Fetched", tmdb_id=2, created_at=MADE)
+        arr.movies.append({"tmdbId": 2, "title": "Fetched", "hasFile": False})
+        insert_user_pick(conn, "viewer", title="Free", tmdb_id=3, created_at=MADE)
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 1, 1, '2026')",
+            (_user_id(conn),),
+        )
+        conn.commit()
+
+        assert _visit(viewer)["items"][0]["title"] == "Free"
+        clock.step(hours=2)
+        # Free was the last one: none is left to show at the top.
+        second = _visit(viewer)
+        assert second["spotlight"] is None
+        assert not any(i.get("spotlight") for i in second["items"])
+
+    def test_reading_the_picks_again_in_a_visit_keeps_its_spotlight(self, viewer, conn, clock):
+        _picks(conn, 3)
+        top = _visit(viewer)["spotlight"]
+
+        clock.step(minutes=5)
+        assert _get(viewer)["spotlight"] == top
+        assert _get(viewer)["items"][0]["pick_ref"] == top
+
+    def test_reading_the_picks_before_any_visit_shows_none_at_the_top(self, viewer, conn, clock):
+        _picks(conn, 3)
+
+        assert _get(viewer)["spotlight"] is None
+
+
+class TestNewPicks:
+    def test_nothing_is_new_on_the_first_visit(self, viewer, conn, clock):
+        _picks(conn, 3)
+
+        assert not any(i.get("new") for i in _visit(viewer)["items"])
+
+    def test_a_pick_made_since_the_last_visit_is_new_first_and_stays_new_through_the_visit(
+        self, viewer, conn, clock
+    ):
+        _picks(conn, 10)
+        _visit(viewer)
+        clock.step(hours=3)
+        for i, name in enumerate(("Fresh A", "Fresh B")):
+            insert_user_pick(
+                conn,
+                "viewer",
+                title=name,
+                tmdb_id=900 + i,
+                batch_id="2026-12-14",
+                created_at=(clock.now - timedelta(hours=1)).isoformat(),
+            )
+        clock.step(hours=3)
+
+        body = _visit(viewer)
+        rest = [i["title"] for i in body["items"] if not i.get("spotlight")]
+        new = {i["title"] for i in body["items"] if i.get("new")}
+        assert new == {"Fresh A", "Fresh B"}
+        assert set(rest[: len(new - {body["items"][0]["title"]})]) <= new
+
+        # Read again, or come back within the sitting: still new.
+        clock.step(minutes=10)
+        assert {i["title"] for i in _get(viewer)["items"] if i.get("new")} == new
+        assert {i["title"] for i in _visit(viewer)["items"] if i.get("new")} == new
+
+        # A visit after the sitting has ended: seen before, so no longer new.
+        clock.step(hours=2)
+        assert not any(i.get("new") for i in _visit(viewer)["items"])
+
+
+class TestOrderOfTheDay:
+    def test_the_order_holds_all_day_and_changes_the_next(self, viewer, conn, clock):
+        _picks(conn, 10)
+
+        morning = _titles(_get(viewer))
+        clock.step(hours=5)
+        assert _titles(_get(viewer)) == morning
+        clock.step(days=1)
+        tomorrow = _titles(_get(viewer))
+
+        assert sorted(tomorrow) == sorted(morning)
+        assert tomorrow != morning
+        assert morning != [f"Pick {i}" for i in range(10)]
+
+    def test_the_rest_stay_in_place_when_one_is_rated_away(self, viewer, conn, clock):
+        _picks(conn, 8)
+        before = _titles(_get(viewer))
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 103, -2, '2026')",
+            (_user_id(conn),),
+        )
+        conn.commit()
+
+        assert _titles(_get(viewer)) == [t for t in before if t != "Pick 3"]
+
+    def test_own_picks_stay_before_shared_ones_and_one_rated_down_last(self, viewer, conn, clock):
+        _picks(conn, 4)
+        for i in range(3):
+            insert_suggestion(
+                conn, title=f"Shared {i}", tmdb_id=500 + i, batch_id="2026-12-14", created_at=MADE
+            )
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 101, -1, '2026')",
+            (_user_id(conn),),
+        )
+        conn.commit()
+
+        titles = _titles(_get(viewer))
+
+        assert titles[-1] == "Pick 1"
+        assert all(t.startswith("Pick") for t in titles[:3])
+        assert all(t.startswith("Shared") for t in titles[3:6])
+
+    def test_an_older_batch_keeps_its_order_with_nothing_new_or_on_top(self, viewer, conn, clock):
+        _picks(conn, 6, batch="2026-11-01", made="2026-11-01T09:00:00+00:00")
+        _picks(conn, 2, first_id=300)
+        _visit(viewer)
+        clock.step(hours=3)
+        _visit(viewer)
+
+        older = _get(viewer, batch="2026-11-01")
+
+        assert _titles(older) == [f"Pick {i}" for i in range(6)]
+        assert older["spotlight"] is None
+        assert not any(i.get("new") or i.get("spotlight") for i in older["items"])

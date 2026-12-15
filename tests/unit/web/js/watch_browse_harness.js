@@ -108,7 +108,11 @@ function load(opts = {}) {
     'GET /api/watch/discover': () => Promise.resolve(DISCOVER),
     'GET /api/watch/recommended': () => Promise.resolve(recommended(opts)),
   }, opts.routes || {});
+  const asked = [];
   const call = (method) => (url) => {
+    asked.push(method + ' ' + url);
+    // The page's first ask for the picks is the person's visit; it is answered as any other.
+    url = url.replace(/\?visit=1$/, '');
     calls.push(method + ' ' + url);
     const fn = routes[method + ' ' + url];
     return fn ? fn() : Promise.reject(apiError(404, {}));
@@ -149,9 +153,9 @@ function load(opts = {}) {
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), pageApi);
   ctx.MM.api.loginUrl = pageApi.MM.api.loginUrl;
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/browse.js', 'watch-rows.js']
+  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch-rows.js']
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
-  return { ctx, doc, toasts, timers, beats, calls, routes, replaced, pushed, scrolls };
+  return { ctx, doc, toasts, timers, beats, calls, asked, routes, replaced, pushed, scrolls };
 }
 
 /* Run the timers due now (the poll), in order, once each. */
@@ -1280,6 +1284,44 @@ const scenarios = {
       out[id] = made.fetchPage ? [(await made.fetchPage('k')).total, (await made.sort.choose('az')).next] : null;
     }
     return out;
+  },
+
+  // The latest picks with one in the spotlight and two new; the row has all three, and its grid
+  // the spotlight over the other two.
+  async spotlight() {
+    const pick = (ref, extra) => card(ref, { pick_ref: ref, ai_pick: true, own: true, tmdb_ref: 'tmdb-movie-' + ref.slice(5), tmdb_id: Number(ref.slice(5)), ...extra });
+    const items = [
+      pick('pick-1', { new: true, spotlight: true, reason: 'Quiet and strange, as you like them.', rt: 81, imdb: '7.2',
+        backdrop_url: '/api/watch/img/tmdb/w1280/w.jpg', trailer_key: 'dQw4w9WgXcQ' }),
+      pick('pick-2', { new: true }),
+      pick('pick-3'),
+    ];
+    const p = load({ grids: { recommended: 'Recommended for you' },
+      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1' }) } });
+    let opened = null;
+    await settle();
+    p.ctx.MMWatch.detail = { open: (ref, o) => { opened = [ref, o.trailer]; } };
+    const row = refsOf(scrollerOf(p, 'recommended'));
+    const fresh = scrollerOf(p, 'recommended').querySelectorAll('.watch-card').map((c) => text(c.querySelector('.rec-new') || { textContent: '' }));
+    let made = null;
+    p.ctx.MMWatch.grid.open = (o) => { made = o; };
+    p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recommended', 'data-row-open': 'recommended' }, 'Row']]));
+    click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
+    await settle();
+    const spot = made.lead.querySelector('.rec-spot');
+    click(p.doc, spot.querySelector('.rec-spot__trailer'));
+    return {
+      visits: p.asked.filter((c) => /recommended\?visit=1$/.test(c)).length,
+      row, fresh,
+      grid: made.cards.filter((c) => c.querySelector).map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),
+      title: text(spot.querySelector('.rec-spot__title')),
+      titleRef: spot.querySelector('.rec-spot__link').getAttribute('data-title-ref'),
+      kicker: text(spot.querySelector('.rec-spot__kicker')),
+      reason: text(spot.querySelector('.rec-spot__reason')),
+      buttons: spot.querySelector('.rec-spot__actions').children.map((b) => b.getAttribute('aria-label') || text(b)),
+      art: spot.querySelector('.rec-spot__bg').getAttribute('src'),
+      opened,
+    };
   },
 
   // Discover cards carry the mark of the library's title, else of TMDB's, whatever the server sends.

@@ -682,3 +682,26 @@ def test_new_picks_on_request_turned_off_is_told_and_offers_no_refresh() -> None
     assert out["own"]["text"] == "From your plays. New picks on request are turned off."
     assert out["none"]["text"] == "New picks on request are turned off."
     assert out["own"]["button"] in ("", None)
+
+
+def test_the_spotlight_stands_over_the_grid_with_its_reason_art_and_actions() -> None:
+    out = _run("spotlight")
+    # The page's first ask is the visit, and the row and the grid share it.
+    assert out["visits"] == 1
+    assert out["row"] == ["pick-1", "pick-2", "pick-3"]
+    assert out["grid"] == ["pick-2", "pick-3"]
+    assert (out["title"], out["titleRef"]) == ("Title pick-1", "pick-1")
+    assert out["kicker"] == "SpotlightNew"
+    assert out["reason"] == "Quiet and strange, as you like them."
+    assert out["art"] == "/api/watch/img/tmdb/w1280/w.jpg"
+    assert out["buttons"] == [
+        "Download",
+        "Trailer",
+        "Mark as watched",
+        "More info about Title pick-1",
+    ]
+    assert out["opened"] == ["pick-1", "dQw4w9WgXcQ"]
+
+
+def test_a_pick_made_since_the_last_visit_says_new_on_its_poster() -> None:
+    assert _run("spotlight")["fresh"] == ["New", "New", ""]

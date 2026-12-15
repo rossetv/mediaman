@@ -92,6 +92,8 @@
     poster.appendChild(core.posterTitle(item.title));
     var badge = core.stateBadge(item.download_state, item.download_pct, item.in_library);
     if (badge) poster.appendChild(badge);
+    // A pick made since the person's visit before.
+    if (item.new && item.ai_pick) poster.appendChild(el('span', 'watch-badge rec-new', 'New'));
     link.appendChild(poster);
     var kind = item.kind === 'movie' ? 'Movie' : 'TV';
     var sub = el('span', 'watch-card__sub', typeof item.year === 'number' ? kind + ' · ' + item.year : kind);
@@ -702,20 +704,62 @@
     function line(card) { return batchLine(card.getAttribute('data-batch'), rec.payload); }
     function dates() { return rec.payload.batches.map(function (b) { return b.id; }); }
     if (at.row && rec && rec.payload.batch) {
-      return { cards: lines(at.cards(), rec.payload), next: recLoader ? recLoader.next() : null,
-        fetchPage: pages(rec.payload), sort: jump(rec.payload), empty: empty, line: line, dates: dates };
+      var top = spotlit(rec.payload);
+      return { cards: lines(without(at.cards(), top), rec.payload), next: recLoader ? recLoader.next() : null,
+        fetchPage: pages(rec.payload), sort: jump(rec.payload), empty: empty, line: line, dates: dates,
+        lead: lead(top) };
     }
     var rest = null;
-    return { cards: [], next: 'first', empty: empty, line: line, dates: dates, fetchPage: function (batch) {
+    var room = lead(null);
+    return { cards: [], next: 'first', empty: empty, line: line, dates: dates, lead: room, fetchPage: function (batch) {
       if (batch !== 'first') return rest(batch);
-      return fetchRec(null).then(function (payload) {
+      return visit().then(function (payload) {
         if (!payload.batch) return { cards: [], next: null };
         rest = pages(payload);
         var sort = jump(payload);
         if (sort && address.value('grid') === at.id) watch.grid.setSort(sort);
-        return { cards: lines(pickCards(payload), payload), next: payload.next_batch };
+        var top = spotlit(payload);
+        fillLead(room, top);
+        return { cards: lines(without(pickCards(payload), top), payload), next: payload.next_batch };
+      }, function (err) {
+        fillLead(room, null);
+        throw err;
       });
     } };
+  }
+
+  /* ── The spotlight ── */
+
+  /* The pick shown large over the grid, or null. */
+  function spotlit(payload) {
+    var id = payload.spotlight;
+    return id ? (payload.items || []).filter(function (i) { return i.pick_ref === id; })[0] || null : null;
+  }
+
+  /* The grid's cards less the one in the spotlight. */
+  function without(cards, top) {
+    if (!top) return cards;
+    return cards.filter(function (c) {
+      var link = c.querySelector('[data-pick-ref]');
+      return !link || link.getAttribute('data-pick-ref') !== top.pick_ref;
+    });
+  }
+
+  /* Where the spotlight stands over the grid: drawn at once when it is known, else its room
+     is held until it is, and given back when there is none. */
+  function lead(top) {
+    var room = el('div', 'rec-spot-room');
+    if (!watch.spotlight) return room;
+    if (top) fillLead(room, top);
+    else room.classList.add('is-waiting', 'skel');
+    return room;
+  }
+
+  function fillLead(room, top) {
+    room.classList.remove('is-waiting', 'skel');
+    var spot = top && watch.spotlight ? watch.spotlight.node(top) : null;
+    if (spot) room.appendChild(spot);
+    else room.remove();
   }
 
   function batchLine(id, payload) {
@@ -927,8 +971,20 @@
       (start ? '&start=' + encodeURIComponent(start) : ''));
   }
 
+  var visiting = null;
+
+  /* The page's first ask for the picks is the person's visit, which puts another at the top;
+     the row and a grid opened as the page loads share it. */
+  function visit() {
+    if (!visiting) {
+      visiting = MM.api.get(RECOMMENDED_URL + '?visit=1');
+      visiting.catch(function () { visiting = null; });
+    }
+    return visiting;
+  }
+
   function loadRecommended() {
-    return fetchRec(null).then(recSection, recFailed);
+    return visit().then(recSection, recFailed);
   }
 
   /* Put a newer answer into the row that is there, without moving it. */
@@ -962,7 +1018,7 @@
     var old = button.closest('[data-discover-row]');
     button.setAttribute('aria-disabled', 'true');
     button.setAttribute('aria-busy', 'true');
-    fetchRec(null).then(function (payload) {
+    visit().then(function (payload) {
       var section = recSection(payload);
       if (!section) { old.remove(); return; }
       // Read before the swap: a row fading out is inert, so it loses the focus.

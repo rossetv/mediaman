@@ -620,6 +620,23 @@ CREATE TABLE IF NOT EXISTS user_picks (
 );
 CREATE INDEX IF NOT EXISTS idx_user_picks_user_batch ON user_picks(username, batch_id);
 
+-- Each person's visits to their picks: when this one began, what came before it (picks
+-- made since then are new to them), and the pick shown large at the top this time.
+CREATE TABLE IF NOT EXISTS recommended_visits (
+    username TEXT PRIMARY KEY REFERENCES admin_users(username) ON DELETE CASCADE,
+    visited_at TEXT NOT NULL,
+    previous_at TEXT,
+    spotlight TEXT
+);
+
+-- When each title was last shown large at the top of a person's picks.
+CREATE TABLE IF NOT EXISTS recommended_spotlights (
+    username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
+    title_key TEXT NOT NULL,
+    shown_at TEXT NOT NULL,
+    PRIMARY KEY (username, title_key)
+);
+
 -- Each try at making one person's picks, for their refresh wait and the daily cap.
 CREATE TABLE IF NOT EXISTS user_pick_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
