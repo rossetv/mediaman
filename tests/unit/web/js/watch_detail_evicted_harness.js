@@ -126,6 +126,25 @@ const scenarios = {
     return { facts: gone, ready: rows(), gets: p.gets.filter((g) => g.indexOf('/admin/') >= 0) };
   },
 
+  // On disk again, no scan has seen it: the rows its facts' placeholder holds while they are asked for, as the title
+  // says whether the date it came is kept.
+  async backOnDiskPlaceholder() {
+    const out = {};
+    for (const added of [false, true]) {
+      const reply = film('ready', null);
+      reply.download.state = 'in_library';
+      reply.facts_ahead = { kept: false, watched_by_you: false, added, evicted_for: true };
+      const p = load({ admin: true, adminApi: {}, clock: true, routes: {
+        '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
+        '/api/watch/admin/title/tmdb-movie-6001': () => new Promise(() => {}) } });
+      p.run();
+      p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+      await settle();
+      out[added] = p.ttl().querySelectorAll('.ttl-facts[aria-busy="true"] dt').map((n) => n.textContent);
+    }
+    return out;
+  },
+
   // A show of which every season was evicted, brought back with one press and followed until it is.
   async showWayBack() {
     const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 17503, title: 'Cobblestone Kings' } };

@@ -762,12 +762,17 @@
     return kind === 'movie' || kind === 'show' ? kind : '';
   }
 
-  /* Where focus goes from a title no card opened, or whose card has gone. */
-  function cardOf(ref) {
-    return toArray(document.querySelectorAll('[data-title-ref="' + ref + '"]')).filter(function (n) {
-      return n.getClientRects().length && !n.closest('.is-leaving');
+  /* Where focus goes from a title no card opened, or whose card has gone: the first of *selector* on the screen, as
+     one off it would send the next Tab far from where the person is. */
+  function onScreen(selector) {
+    return toArray(document.querySelectorAll(selector)).filter(function (n) {
+      var r = n.getBoundingClientRect();
+      return n.getClientRects().length && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth &&
+        !n.closest('.is-leaving');
     })[0];
   }
+
+  function cardOf(ref) { return onScreen('[data-title-ref="' + ref + '"]'); }
 
   /* What the title on show has asked or opened must not outlive it, over a page that
      would have the focus. */
@@ -805,7 +810,7 @@
     }
     root.classList.add(aside ? 'is-aside' : 'is-leaving');
     var to = aside ? null : origin && document.body.contains(origin) && !origin.closest('.is-leaving') ? origin
-      : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs));
+      : cur && (cur.fallback || cardOf(cur.ref) || cardOf(cur.openedAs) || onScreen('.watch-card__link') || core.byId('main-content'));
     // A card of the search sheet, shut now, takes no focus: the spare does, as for the sheet's own picks.
     var inSheet = to && to.closest && to.closest('.watch-sheet');
     if (inSheet && !inSheet.classList.contains('is-on')) to = core.spareFocus();
@@ -5350,12 +5355,20 @@
     };
   }
 
-  /* The same rows as the facts have, so that nothing below moves when they come. */
+  /* The same rows as the facts have, so that nothing below moves when they come: the title says ahead which of them
+     take a second line, and whether an evicted film's date it came is kept. */
   function factsToCome(card) {
     var gone = !!cur.data && evictedNow(cur.data);
+    var ahead = (cur.data && cur.data.facts_ahead) || { kept: false, watched_by_you: false, added: false, evicted_for: true };
+    var why = { 'Last watched': ahead.watched_by_you, Cleanup: !ahead.kept, Evicted: ahead.evicted_for };
     card.aside.setAttribute('aria-busy', 'true');
-    (gone ? ['Size when evicted', 'Last watched', 'Evicted'] : ['Size on disk', 'Added', 'Last watched', 'Cleanup', 'Keep']).forEach(function (label) {
-      card.row(label, '', 'is-pending').appendChild(skel('skel--line ttl-facts__skel'));
+    // An evicted film's facts have a date it came only while its old row is kept, on disk again or not.
+    var added = ahead.added || !(cur.data && cur.data.evicted) ? ['Added'] : [];
+    (gone ? ['Size when evicted'].concat(added, ['Last watched', 'Evicted'])
+      : ['Size on disk'].concat(added, ['Last watched', 'Cleanup', 'Keep'])).forEach(function (label) {
+      var dd = card.row(label, '', 'is-pending');
+      dd.appendChild(skel('skel--line ttl-facts__skel'));
+      if (why[label]) dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
     });
     card.aside.appendChild(card.dl);
     if (gone || !window.MMWatch.admin) return;
@@ -5379,6 +5392,9 @@
     var row = card.row;
     if (pending) factsToCome(card);
     if (f) {
+      // For the placeholder of facts asked again, as the title said them ahead.
+      if (cur.data) cur.data.facts_ahead = { kept: !!f.keep && f.keep.state !== 'none', watched_by_you: !!f.last_watched_by_you,
+        added: !!f.added, evicted_for: !!f.evicted && !!roomFor(f.evicted['for']) };
       // An evicted film is on disk again from Ready, though no scan has seen it yet.
       var gone = cur.factsGone = !!f.evicted && evictedNow(cur.data);
       row(gone ? 'Size when evicted' : 'Size on disk', f.size || '—');

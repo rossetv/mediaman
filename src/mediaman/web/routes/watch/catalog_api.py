@@ -1325,6 +1325,31 @@ def _held_title(
         return None
 
 
+def _with_facts_ahead(
+    conn: sqlite3.Connection, libraries: list[str], title: dict[str, Any] | None, admin: str
+) -> dict[str, Any] | None:
+    """*title*, given what of the facts *admin* will be shown takes room, for their
+    placeholder: whether a keep holds it (its Cleanup row then has no line of why), whether
+    they watched it last (Last watched has one), and of an evicted film whether a date it came
+    is kept and its Evicted row says what for."""
+    if title is None:
+        return None
+    try:
+        facts = _admin_facts(conn, libraries, title.get("library_ref") or title["ref"], admin)
+    except Exception:  # rationale: a hint for a placeholder must never cost the title itself.
+        logger.warning("watch: the facts could not be read ahead of a title", exc_info=True)
+        return title
+    if facts is not None:
+        keep, evicted = facts["keep"], facts["evicted"]
+        title["facts_ahead"] = {
+            "kept": bool(keep and keep["state"] != "none"),
+            "watched_by_you": bool(facts.get("last_watched_by_you")),
+            "added": facts["added"] is not None,
+            "evicted_for": bool(evicted and evicted["for"]),
+        }
+    return title
+
+
 def _look_up_refusal(username: str, ahead: bool) -> str | None:
     """Why TMDB may not be asked for a title: "day" when the day's title lookups are used up,
     "query" when an open is over the query limit; None when it may."""
@@ -1350,8 +1375,11 @@ def api_watch_title(
     is_admin = get_user_role(conn, username) == "admin"
     kind, _, rest = ref.partition("-")
 
+    def admins(title: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _with_facts_ahead(conn, libraries, title, username) if is_admin else title
+
     def held(library_ref: str) -> dict[str, Any] | None:
-        return _held_title(request, conn, username, is_admin, libraries, library_ref)
+        return admins(_held_title(request, conn, username, is_admin, libraries, library_ref))
 
     def without_tmdb(otherwise: JSONResponse) -> JSONResponse:
         """The library's own copy of the TMDB title asked for; *otherwise* when it has none."""
@@ -1361,7 +1389,9 @@ def api_watch_title(
         for copy in seen_titles.library_refs(conn, libraries, (media_type, int(tmdb_id))):
             if (title := held(copy)) is not None:
                 return respond_ok(title)
-        stood_in = _evicted_stand_in(request, conn, username, libraries, media_type, int(tmdb_id))
+        stood_in = admins(
+            _evicted_stand_in(request, conn, username, libraries, media_type, int(tmdb_id))
+        )
         return otherwise if stood_in is None else respond_ok(stood_in)
 
     if kind in ("movie", "show"):
@@ -1392,16 +1422,18 @@ def api_watch_title(
         # Any id can be asked for, so only a title TMDB must answer counts against the limits;
         # a cached one is free.
         return respond_ok(
-            _tmdb_title(
-                request,
-                conn,
-                username,
-                client,
-                ref,
-                media_type,
-                int(tmdb_id),
-                None,
-                may_look_up,
+            admins(
+                _tmdb_title(
+                    request,
+                    conn,
+                    username,
+                    client,
+                    ref,
+                    media_type,
+                    int(tmdb_id),
+                    None,
+                    may_look_up,
+                )
             )
         )
     except disk_cache.Refused:
@@ -1905,23 +1937,31 @@ def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> 
     if not REF_RE.fullmatch(ref):
         return not_found()
     conn = get_db()
-    libraries = lib.scanned_library_ids(conn)
+    facts = _admin_facts(conn, lib.scanned_library_ids(conn), ref, admin)
+    return not_found() if facts is None else respond_ok(facts)
+
+
+def _admin_facts(
+    conn: sqlite3.Connection, libraries: list[str], ref: str, admin: str
+) -> dict[str, Any] | None:
+    """The facts of the library or evicted title *ref* as *admin* is shown them; None for
+    a title that has none."""
     if ref.startswith("tmdb-movie-"):
         gone = _evicted_film(conn, libraries, int(ref.removeprefix("tmdb-movie-")))
-        return respond_ok(_evicted_facts(conn, gone, admin)) if gone else not_found()
+        return _evicted_facts(conn, gone, admin) if gone else None
     if not ref.startswith(("movie-", "show-")):
-        return not_found()
+        return None
     kind, _, key = ref.partition("-")
     if kind == "movie" and (
         gone := _evicted_film(conn, libraries, lib.film_tmdb_id(conn, key), key)
     ):
-        return respond_ok(_evicted_facts(conn, gone, admin))
+        return _evicted_facts(conn, gone, admin)
     now = now_utc()
     # Read before what the page shows, so a keep made between the two is never taken for the one shown.
     read = fetch_keep(conn, key) if kind == "movie" else None
     facts = lib.title_facts(conn, libraries, kind, key, now)
     if facts is None:
-        return not_found()
+        return None
     keep = _keep(facts)
     is_show = kind == "show"
     delete: dict[str, Any] | None
@@ -1931,39 +1971,35 @@ def api_watch_admin_title(ref: str, admin: str = Depends(get_current_admin)) -> 
         delete = {"kind": "seasons", "show_rk": key, "title": facts.title}
     else:
         delete = {"kind": "movie", "id": key, "title": facts.title}
-    return respond_ok(
-        {
-            "size": format_bytes(facts.size_bytes),
-            "size_bytes": facts.size_bytes,
-            "added": facts.added_at,
-            **(
-                _last_watched_by(
-                    conn, key, admin, facts.last_watched_at, lib.film_tmdb_id(conn, key)
-                )
-                if kind == "movie"
-                else {"last_watched": facts.last_watched_at}
-            ),
-            # Nothing is deleted on a date any more.
-            "deletion": None,
-            "deletions": [],
-            "keep": keep,
-            "cleanup": _cleanup(conn, kind, key, facts, keep["state"] != "none", now),
-            "evicted": None,
-            "actions": {
-                "keep_wrapper": {
-                    "id": facts.item_ids[0],
-                    "is_tv": is_show,
-                    "show_rk": key if is_show else "",
-                    "has_rk": is_show,
-                    "show_title": facts.title,
-                    "keep": asdict(read) if read else None,
-                    "seasons": len(facts.item_ids) if is_show else None,
-                    "has_keeps": facts.show_keep is not None or bool(facts.item_keeps),
-                },
-                "delete": delete,
+    return {
+        "size": format_bytes(facts.size_bytes),
+        "size_bytes": facts.size_bytes,
+        "added": facts.added_at,
+        **(
+            _last_watched_by(conn, key, admin, facts.last_watched_at, lib.film_tmdb_id(conn, key))
+            if kind == "movie"
+            else {"last_watched": facts.last_watched_at}
+        ),
+        # Nothing is deleted on a date any more.
+        "deletion": None,
+        "deletions": [],
+        "keep": keep,
+        "cleanup": _cleanup(conn, kind, key, facts, keep["state"] != "none", now),
+        "evicted": None,
+        "actions": {
+            "keep_wrapper": {
+                "id": facts.item_ids[0],
+                "is_tv": is_show,
+                "show_rk": key if is_show else "",
+                "has_rk": is_show,
+                "show_title": facts.title,
+                "keep": asdict(read) if read else None,
+                "seasons": len(facts.item_ids) if is_show else None,
+                "has_keeps": facts.show_keep is not None or bool(facts.item_keeps),
             },
-        }
-    )
+            "delete": delete,
+        },
+    }
 
 
 __all__ = ["REF_RE", "router"]
