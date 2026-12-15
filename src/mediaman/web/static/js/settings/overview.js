@@ -13,6 +13,7 @@
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
+ *   MM.settings.integrations.summary (settings/integrations.js) — the line above the services
  *   MM.settings.savebar.isEdited, MM.settings.savebar.markDirty
  *
  * Exposes:
@@ -331,46 +332,50 @@
     wireCleanup();
   }
 
-  /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red. */
+  /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.
+     An optional one left unset says so quietly beside a grey dot. */
   var DOT = { ok: 'ok', warn: 'warn', off: 'warn', err: 'err', refused: 'err' };
 
   function paintService(service, tone, word, optional) {
     var tile = document.querySelector('[data-ov-service="' + service + '"]');
     if (!tile) return;
-    var bad = tone !== 'ok' && tone !== 'untested';
+    var spare = tone === 'off' && !!optional;
+    var bad = tone !== 'ok' && tone !== 'untested' && !spare;
+    var says = bad || spare;
     tile.setAttribute('data-tone', tone);
-    tile.hidden = optional && tone === 'off';
     var link = tile.querySelector('.ov-svc');
     if (link) {
       link.classList.toggle('is-bad', bad);
-      // The word beside a problem already says it.
-      if (bad) link.removeAttribute('title'); else link.setAttribute('title', word);
+      link.classList.toggle('is-spare', spare);
+      // The word beside a tile already says it.
+      if (says) link.removeAttribute('title'); else link.setAttribute('title', word);
     }
     var said = tile.querySelector('[data-ov-word]');
     if (said) {
-      said.textContent = bad ? word : '';
-      said.hidden = !bad;
+      said.textContent = says ? word : '';
+      said.hidden = !says;
     }
     var dot = tile.querySelector('.conn-dot');
     if (dot) {
-      dot.classList.remove('ok', 'warn', 'err');
-      if (DOT[tone]) dot.classList.add(DOT[tone]);
-      dot.setAttribute('role', 'img');
-      dot.setAttribute('aria-label', word);
+      dot.classList.remove('ok', 'warn', 'err', 'off');
+      dot.classList.add(spare ? 'off' : DOT[tone] || 'off');
+      // Named only where no word beside it says the same.
+      if (says) {
+        dot.removeAttribute('role');
+        dot.removeAttribute('aria-label');
+        dot.setAttribute('aria-hidden', 'true');
+      } else {
+        dot.removeAttribute('aria-hidden');
+        dot.setAttribute('role', 'img');
+        dot.setAttribute('aria-label', word);
+      }
     }
-    paintSummary();
-  }
-
-  /* "All 5 services connected" once every shown tile has answered well, else how many are. */
-  function paintSummary() {
     var line = document.getElementById('ov-services-sum');
-    if (!line) return;
-    var shown = Array.prototype.filter.call(document.querySelectorAll('[data-ov-service]'), function (tile) { return !tile.hidden; });
-    var tones = shown.map(function (tile) { return tile.getAttribute('data-tone'); });
-    var ok = tones.filter(function (t) { return t === 'ok'; }).length;
-    line.textContent = tones.some(function (t) { return !t || t === 'untested'; }) ? 'Checking services…'
-      : ok === shown.length ? 'All ' + ok + ' services connected'
-      : ok + ' of ' + shown.length + ' connected';
+    if (line && MM.settings.integrations) {
+      var sum = MM.settings.integrations.summary();
+      line.textContent = sum.text;
+      line.classList.toggle('is-bad', sum.problems > 0);
+    }
   }
 
   MM.settings.overview = {

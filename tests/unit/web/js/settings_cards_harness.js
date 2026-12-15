@@ -142,7 +142,8 @@ const scenarios = {
       const dot = pill.querySelector('.conn-dot');
       const word = pill.querySelector('[data-conn-label]');
       return { shown: !pill.hidden, role: dot.getAttribute('role'), name: dot.getAttribute('aria-label'),
-        tip: pill.getAttribute('title'), word: word.hidden ? null : word.textContent };
+        tip: pill.getAttribute('title'), word: word.hidden ? null : word.textContent,
+        quiet: pill.classList.contains('is-spare') };
     };
     const set = p.ctx.MM.settings.integrations.setConnStatus;
     const out = {};
@@ -157,18 +158,28 @@ const scenarios = {
     return out;
   },
 
-  // The overview's services after each has answered as `tones` says: each tile, and the line above them.
-  async overview(tones) {
+  // The overview's services, and the section list's Integrations line, after each service has
+  // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
+  async overview(arg) {
     const p = load(['overview.js', 'integrations.js']);
     const services = ['plex', 'sonarr', 'radarr', 'nzbget', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
+      ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, the *arrs, mail, AI']],
       ['p', { id: 'ov-services-sum' }, 'Checking services…'],
-      ['ul', {}, ...services.map((s) => ['li', Object.assign({ 'data-ov-service': s }, s === 'docker' ? { 'data-optional': '' } : {}),
+      ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
         ['a', { class: 'ov-svc', href: '#intg-' + s },
           ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
-          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])]]));
-    const set = p.ctx.MM.settings.integrations.setConnStatus;
-    Object.keys(tones).forEach((s) => set(s, tones[s], tones[s] === 'ok' ? 'Connected' : 'Something went wrong'));
+          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])],
+      ...services.map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+    if (arg.settings) {
+      Object.keys(arg.settings).forEach((id) => { p.doc.body.appendChild(build(p.doc, ['input', { id }])).value = arg.settings[id]; });
+      p.ctx.MM.settings.integrations.init();
+      p.timers.splice(0).forEach((fn) => fn());
+      await settle();
+    } else {
+      const set = p.ctx.MM.settings.integrations.setConnStatus;
+      Object.keys(arg.tones).forEach((s) => set(s, arg.tones[s], arg.tones[s] === 'ok' ? 'Connected' : 'Something went wrong'));
+    }
     const tiles = {};
     grid.querySelectorAll('[data-ov-service]').forEach((li) => {
       const a = li.querySelector('a');
@@ -176,10 +187,16 @@ const scenarios = {
       const dot = li.querySelector('.conn-dot');
       tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
         href: a.getAttribute('href'), word: word.hidden ? null : word.textContent,
-        name: dot.getAttribute('aria-label'), bad: a.classList.contains('is-bad'),
+        name: dot.getAttribute('aria-hidden') === 'true' ? null : dot.getAttribute('aria-label'),
+        bad: a.classList.contains('is-bad'), tone: li.getAttribute('data-tone'),
+        dot: ['ok', 'warn', 'err', 'off'].filter((c) => dot.classList.contains(c)).join(' '),
       };
     });
-    return { summary: p.doc.getElementById('ov-services-sum').textContent, tiles };
+    return {
+      summary: p.doc.getElementById('ov-services-sum').textContent,
+      list: grid.querySelector('.stx-link__sub').textContent,
+      tiles,
+    };
   },
 
   // The open card's Save, as drawn for a card with edits and one without, and what pressing it does.
