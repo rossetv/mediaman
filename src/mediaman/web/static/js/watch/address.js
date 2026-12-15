@@ -874,10 +874,17 @@
     var at = pathOfLink(link);
     if (!at) return;
     var now = currentUrl();
-    if (at.to.split('#')[0] === now.split('#')[0] && at.to !== now) {
+    // The name at the top left leads home, to its top. Followed as it is from home, the page
+    // loads again where the person was.
+    var home = link.classList.contains('brand') && at.to === '/';
+    if (home && now === '/' && top() === null) {
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    } else if ((at.to.split('#')[0] === now.split('#')[0] && at.to !== now) || (home && now === '/')) {
       e.preventDefault();
       window.history.pushState(null, '', at.bar);
       onPop();
+      if (home) window.scrollTo({ top: 0, behavior: 'instant' });
     } else if (at.bar !== at.href) {
       e.preventDefault();
       window.location.assign(at.bar);
