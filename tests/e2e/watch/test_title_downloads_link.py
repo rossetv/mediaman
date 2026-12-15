@@ -14,11 +14,10 @@ pytestmark = pytest.mark.e2e
 
 
 def _open_windward(page: Any) -> None:
-    """Press Windward's card, far along its row, as a person reaches it. While the row fills, the
-    page puts back any scroll of it that is not the person's, so a press scrolled to by script
-    alone can land on another card: a key pressed on the card first makes the row the person's."""
+    """Press Windward's card, far along its row, as a person reaches it: the focus brought to it
+    (WebKit gives a link no focus on a click), then the press."""
     card = page.locator('a[data-title-ref]:has-text("Windward")').first
-    card.press("Shift")
+    card.focus()
     card.click()
 
 
