@@ -53,6 +53,7 @@ _NOWHERE = [
     "/movie/her-412/season-2",
     "/storage/bogus",
     "/profile/Audio",
+    "/profile/bogus",
     "/profile/a/b",
     "/profile/subtitles/Language",
     "/profile/audio/language",
@@ -112,6 +113,8 @@ def test_a_path_with_no_screen_is_not_found(signed_in, path):
     [
         "/settings/users",
         "/settings/integrations/plex",
+        "/settings/newsletter",
+        "/settings/integrations/openai",
         "/library",
         "/settings",
         "/storage",
@@ -127,7 +130,14 @@ def test_settings_and_the_library_serve_watch_to_an_admin(signed_in, path):
     assert _SHELL in resp.text
 
 
-@pytest.mark.parametrize("path", ["/settings/Users", "/settings/a/b/c", "/settings/users/Plex"])
+@pytest.mark.parametrize("path", [
+        "/settings/Users",
+        "/settings/a/b/c",
+        "/settings/users/Plex",
+        "/settings/bogus",
+        "/settings/integrations/bogus",
+        "/settings/users/plex",
+    ])
 def test_a_settings_path_of_no_shape_is_not_found(signed_in, path):
     assert signed_in("admin").get(path).status_code == 404
 
