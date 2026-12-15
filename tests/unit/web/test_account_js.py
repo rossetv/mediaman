@@ -387,6 +387,11 @@ def test_email_is_sent_once_trimmed_and_each_outcome_is_said() -> None:
     assert out["cancelled"] == ["me-msg", "", False]
 
 
+def test_a_saved_email_ends_in_the_field_when_the_press_left_the_focus_on_the_pane() -> None:
+    out = _run("emailPressedWithoutFocus")
+    assert out == {"before": True, "focused": "account-email"}
+
+
 def test_an_empty_email_from_someone_with_none_is_asked_for_one() -> None:
     out = _run("emailNeverSet")
     assert out["sent"] == []
