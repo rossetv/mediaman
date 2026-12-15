@@ -423,10 +423,10 @@ def test_presses_along_a_season_of_thousands_land_one_episode_each_without_a_han
 TRANSCODE = "/video/:/transcode/universal"
 FILM = "1000"  # the stand-in library's first film
 # Three seconds of H.264 and AAC in MPEG-TS, the film's one segment. Its audio and video start on
-# the same timestamp: a gap at the start makes hls.js seek over it, a seek Linux WebKit's
-# GStreamer media can leave unfinished, so the film never plays.
+# the same timestamp: a gap at the start made hls.js before 1.6.18 seek over it, a seek Linux
+# WebKit's GStreamer media can leave unfinished, so the film never plays.
 FILM_TS = Path(__file__).with_name("film.ts")
-HLS_WORKER = "/static/vendor/hls/hls-1.5.worker.js"
+HLS_WORKER = "/static/vendor/hls/hls.worker.js"
 
 
 def _serve(data_dir: Path, port: int) -> None:
@@ -686,7 +686,7 @@ def _plays_by_hls(browser, mediaman: _Mediaman, *, worker_found: bool) -> tuple[
         page.wait_for_function(
             "() => window.Hls && document.getElementById('v').currentTime > 1", timeout=20000
         )
-        assert page.evaluate("Hls.version") == "1.5.20"
+        assert page.evaluate("Hls.version") == "1.7.4"
         assert errors == []
         return [p for p in asked_for if "worker" in p], workers
     finally:

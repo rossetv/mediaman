@@ -203,7 +203,7 @@ def test_the_other_encodings_etag_does_not_give_a_304():
     assert _bundle_answer("br", squeezed).status_code == 304
 
 
-_PLAYER = "vendor/hls/hls-1.5.min.js"
+_PLAYER = "vendor/hls/hls.min.js"
 
 
 @pytest.mark.parametrize(

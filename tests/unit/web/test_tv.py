@@ -2666,13 +2666,18 @@ def test_the_tvs_poll_says_which_version_of_its_page_is_current(app, tv, home):
     assert tv.poll()["v"] == "abc123def456"
 
 
-def test_the_tv_loads_the_hls_js_its_playback_was_tested_on(app):
+def test_the_tv_loads_the_hls_js_and_worker_the_web_player_does(app):
+    # One copy of hls.js for both players: a TV left on an older one keeps its bugs, such as the
+    # gap 1.5 left at the start of a film, whose seek some TV browsers never finish.
     app.state.templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
     app.include_router(tv_page_routes.router)
     page = TestClient(app).get("/tv").text
-    assert 'data-hls="/static/vendor/hls/hls-1.5.min.js?v=' in page
-    hls = (_TEMPLATE_DIR.parent / "static/vendor/hls/hls-1.5.min.js").read_text()
-    assert '"1.5.20"' in hls
+    watch = (_TEMPLATE_DIR / "watch_player.html").read_text()
+    script = re.search(r'data-hls="(/static/[^"?]+)\?v=', page)
+    worker = re.search(r'data-hls-worker="(/static/[^"?]+)\?v=', page)
+    assert script is not None and worker is not None
+    assert f'<script src="{script[1]}?v=' in watch
+    assert f'data-hls-worker="{worker[1]}?v=' in watch
 
 
 def test_the_tvs_hls_worker_is_of_the_hls_js_it_loads(app):
@@ -2680,10 +2685,14 @@ def test_the_tvs_hls_worker_is_of_the_hls_js_it_loads(app):
     app.state.templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
     app.include_router(tv_page_routes.router)
     page = TestClient(app).get("/tv").text
+    script = re.search(r'data-hls="/(static/[^"?]+)\?v=', page)
     worker = re.search(r'data-hls-worker="/(static/[^"?]+)\?v=', page)
-    assert worker is not None
+    assert script is not None and worker is not None
     text = (_TEMPLATE_DIR.parent / worker[1]).read_text()
-    assert set(re.findall(r"hls\.js version (\d+\.\d+\.\d+)", text)) == {"1.5.20"}
+    [version] = set(re.findall(r"hls\.js version (\d+\.\d+\.\d+)", text))
+    assert f'"{version}"' in (_TEMPLATE_DIR.parent / script[1]).read_text()
+    # From 1.6.18 hls.js leaves the start of a stream where it is, with no gap to seek over.
+    assert tuple(map(int, version.split("."))) >= (1, 6, 18)
 
 
 # A TV page left open from an older mediaman names the poll's owner as who is starting a film.
