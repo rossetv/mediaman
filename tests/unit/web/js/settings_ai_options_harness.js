@@ -62,6 +62,12 @@ const scenarios = {
     click(p.doc, p.doc.querySelector('[data-aio-reset="ai_picks_per_person"]'));
     return { first, top, back: p.stepper('ai_picks_per_person'), edits: p.edits.length, focused: p.doc.activeElement.id };
   },
+  // The history's number sits in the fold of what the AI gets, apart from the others: its Reset follows it too.
+  history(spec) {
+    const p = load(spec);
+    p.press('ai_history_titles', 1);
+    return p.stepper('ai_history_titles');
+  },
   // A number typed past the most is held there at once; one under the least, or none, once it is left.
   typed(spec) {
     const p = load(spec);
@@ -96,7 +102,7 @@ const scenarios = {
   },
   // AI recommendations switched off shuts the picks, not search; on again opens them.
   off(spec) {
-    const p = load(spec, { picks: 1.2, search: 4.4 });
+    const p = load(spec, { picks: 1.2, search: 0.4, picksMost: 3, searchMost: 6 });
     const picks = p.$('aio-picks');
     const was = { shut: picks.classList.contains('is-shut'), cost: p.words('aio-cost') };
     const sw = p.doc.querySelector('[data-target="suggestions_enabled"]');

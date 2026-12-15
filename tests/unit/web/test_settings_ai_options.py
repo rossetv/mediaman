@@ -113,13 +113,15 @@ def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_co
     out = _run("off")
     assert out["was"] == {
         "shut": False,
-        "cost": "With these settings, about $1.20 a month for picks, and up to $4.40 for search.",
+        "cost": "With these settings, about $1.60 a month: $1.20 for picks and $0.40 for search."
+        " At most $9.00 if everyone uses every daily question and refresh.",
     }
     assert out["off"] == {
         "shut": True,
         "inert": True,
         "searchShut": False,
-        "cost": "With these settings, up to $4.40 a month for search.",
+        "cost": "With these settings, about $0.40 a month for search."
+        " At most $6.00 if everyone uses every daily question.",
     }
     assert out["on"] == {"shut": False, "inert": False}
 
@@ -141,3 +143,8 @@ def test_values_put_back_without_an_event_are_drawn_when_told() -> None:
     out = _run("sync")
     assert (out["changed"]["value"], out["changed"]["reset"]) == ("7", "Reset to 6")
     assert (out["back"]["value"], out["back"]["reset"]) == ("6", "")
+
+
+def test_the_history_in_the_fold_offers_its_default_back_once_changed() -> None:
+    out = _run("history")
+    assert (out["value"], out["reset"]) == ("51", "Reset to 50")

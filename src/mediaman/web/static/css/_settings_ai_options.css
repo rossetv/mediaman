@@ -21,6 +21,11 @@
   animation: fade-in var(--dur) var(--ease-out);
 }
 .setg-pg .aio-reset[hidden] { display: none; }
+/* Reset and Change keep their small look with a finger's 44px to land on. */
+.setg-pg .aio-reset, .setg-pg .aio-when a { position: relative; }
+.setg-pg .aio-reset::after, .setg-pg .aio-when a::after {
+  content: ""; position: absolute; z-index: 1; left: -8px; right: -8px; top: 50%; height: 44px; transform: translateY(-50%);
+}
 @media (hover: hover) { .setg-pg .aio-reset:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .setg-pg .aio-reset:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
@@ -61,8 +66,9 @@
 .setg-pg .aio-fold.is-gone { visibility: hidden; }
 .setg-pg .aio-fold > div { min-height: 0; overflow: hidden; }
 
-.setg-pg .aio-cost { padding: 14px 0 12px; border-top: 1px solid var(--hair); font-size: 12.5px; line-height: 1.45; color: var(--t3); font-variant-numeric: tabular-nums; }
+.setg-pg .aio-cost { padding: 14px 0 12px; border-top: 1px solid var(--hair); font-size: 12.5px; line-height: 1.45; color: var(--t2); font-variant-numeric: tabular-nums; }
 .setg-pg .aio-cost b { font-weight: 600; color: var(--t1); }
+.setg-pg .aio-cost-most { display: block; margin-top: 2px; font-size: 12px; color: var(--t3); }
 .setg-pg .aio-cost:has(#aio-cost:empty) { display: none; }
 
 /* Narrow, the stepper goes under its words; in the fold, whose words are held to a measure, only on a phone. */

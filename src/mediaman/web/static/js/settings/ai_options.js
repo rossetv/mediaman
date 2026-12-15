@@ -46,7 +46,7 @@
       var off = unit.getAttribute('data-off');
       unit.textContent = off && n === 0 ? off : unit.getAttribute(n === 1 ? 'data-one' : 'data-many');
     }
-    var reset = root.querySelector('[data-aio-reset="' + el.id + '"]');
+    var reset = document.querySelector('[data-aio-reset="' + el.id + '"]');
     if (reset) reset.hidden = n === parseInt(el.getAttribute('data-default'), 10);
   }
 
@@ -141,11 +141,17 @@
     line.textContent = '';
     if (!cost) return;
     var picks = ($('suggestions_enabled') || {}).value !== 'false';
+    var search = cost.search > 0;
     function fig(n) { var b = document.createElement('b'); b.textContent = money(n); return b; }
-    if (picks && cost.search > 0) line.append('With these settings, about ', fig(cost.picks), ' a month for picks, and up to ', fig(cost.search), ' for search.');
+    if (!picks && !search) { line.append('With these settings, nothing: picks and the AI in search are off.'); return; }
+    if (picks && search) line.append('With these settings, about ', fig(cost.picks + cost.search), ' a month: ', money(cost.picks), ' for picks and ', money(cost.search), ' for search.');
     else if (picks) line.append('With these settings, about ', fig(cost.picks), ' a month for picks. The AI in search is off.');
-    else if (cost.search > 0) line.append('With these settings, up to ', fig(cost.search), ' a month for search.');
-    else line.append('With these settings, nothing: picks and the AI in search are off.');
+    else line.append('With these settings, about ', fig(cost.search), ' a month for search.');
+    var most = (picks ? cost.picksMost : 0) + (search ? cost.searchMost : 0);
+    var more = document.createElement('span');
+    more.className = 'aio-cost-most';
+    more.textContent = ' At most ' + money(most) + ' if everyone uses every daily question' + (picks ? ' and refresh.' : '.');
+    line.append(more);
   }
 
   function drawAll() {

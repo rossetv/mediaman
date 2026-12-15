@@ -90,7 +90,7 @@ _DAY_SETTING_BOUNDS: dict[str, tuple[str, int, int]] = {
 #: How a refusal names each AI option, as the AI features card does.
 _AI_OPTION_LABELS = {
     "ai_picks_per_person": "Picks for each person",
-    "ai_people_per_scan": "People each week",
+    "ai_people_per_scan": "People each time",
     "ai_refresh_every_days": "Days between refreshes",
     "ai_refreshes_per_day": "Refreshes a day",
     "ai_history_titles": "Watch history sent",
