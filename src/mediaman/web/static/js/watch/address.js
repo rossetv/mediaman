@@ -594,6 +594,18 @@
     };
   }
 
+  /* *fn* once in the next frame, however often it is asked for in this one. A resize observer's
+     callback that reads the layout makes Safari lay out what its pass had not yet, and the sizes
+     that moved are then reported as a loop: the read waits for the frame after. */
+  function nextFrame(fn) {
+    var queued = false;
+    return function () {
+      if (queued) return;
+      queued = true;
+      window.requestAnimationFrame(function () { queued = false; fn(); });
+    };
+  }
+
   /* Put the page back to where *target* says, and hold it there until what fills it has settled. */
   function putBack(target) {
     var mine = placing;
@@ -641,7 +653,7 @@
     mine.stop.push(function () { window.removeEventListener('scroll', steps.moved); });
     // A page still filling is too short for it yet.
     if ('ResizeObserver' in window) {
-      var grows = new ResizeObserver(grown);
+      var grows = new ResizeObserver(nextFrame(grown));
       grows.observe(document.body);
       mine.stop.push(function () { grows.disconnect(); });
     }
@@ -766,7 +778,7 @@
     rowHolds[id] = done;
     scroller.addEventListener('scroll', steps.moved, { passive: true });
     if ('ResizeObserver' in window) {
-      watching.push(new ResizeObserver(grown));
+      watching.push(new ResizeObserver(nextFrame(grown)));
       watching[0].observe(scroller);
     }
     if ('MutationObserver' in window) {
