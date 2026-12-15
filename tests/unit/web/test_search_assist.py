@@ -481,6 +481,31 @@ class TestPhrases:
         amy.get(BASE)
         assert len(model.prompts) == 2
 
+    def test_a_person_gets_as_many_as_the_admin_set_and_fewer_at_once_when_lowered(
+        self, amy, model, conn
+    ):
+        insert_settings(conn, ai_phrases="4")
+        _search(amy, "heist")
+        _six(model)
+        amy.get(BASE)
+        assert "Write 6 short search phrases" in model.prompts[0]
+        assert len(amy.get(BASE).json()["phrases"]) == 4
+        conn.execute("UPDATE settings SET value = '3' WHERE key = 'ai_phrases'")
+        conn.commit()
+        assert len(amy.get(BASE).json()["phrases"]) == 3
+
+    def test_none_set_makes_no_call_and_shows_the_fixed_ones(self, amy, model, conn):
+        _search(amy, "heist")
+        _six(model)
+        amy.get(BASE)
+        insert_settings(conn, ai_phrases="0")
+        found = amy.get(BASE).json()
+        assert (found["phrases"], found["personal"]) == (list(phrases.FIXED_PHRASES), False)
+        conn.execute("DELETE FROM user_ai_runs")
+        conn.commit()
+        amy.get(BASE)
+        assert len(model.prompts) == 1
+
     def test_phrases_are_asked_for_as_their_own_job_held_to_their_schema(self, amy, model):
         _search(amy, "heist")
         _six(model)

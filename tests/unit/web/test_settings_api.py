@@ -1728,6 +1728,48 @@ class TestAiLimits:
         assert "ai_questions_per_day" in row["detail"]
 
 
+class TestAiOptions:
+    def test_the_page_shows_each_option_in_force_held_to_its_range(
+        self, app_factory, authed_client, conn, templates_stub
+    ):
+        insert_settings(conn, ai_picks_per_person="99", ai_people_per_scan="abc", ai_phrases="-3")
+        app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
+        found = authed_client(app, conn).get("/settings?pane=1").json()["settings"]
+        assert (found["ai_picks_per_person"], found["ai_people_per_scan"], found["ai_phrases"]) == (
+            20,
+            10,
+            0,
+        )
+        assert (found["ai_refresh_every_days"], found["ai_answer_titles"]) == (7, 24)
+
+    @pytest.mark.parametrize(
+        ("key", "low", "high"),
+        [
+            ("ai_picks_per_person", 6, 20),
+            ("ai_people_per_scan", 1, 25),
+            ("ai_refresh_every_days", 1, 30),
+            ("ai_refreshes_per_day", 0, 30),
+            ("ai_history_titles", 20, 100),
+            ("ai_answer_titles", 8, 30),
+            ("ai_phrases", 0, 10),
+        ],
+    )
+    def test_an_option_outside_its_range_or_no_whole_number_is_refused(
+        self, app_factory, authed_client, conn, key, low, high
+    ):
+        client = _client(app_factory, authed_client, conn)
+        for value in (low - 1, high + 1, "", "ten", 1.5):
+            assert client.put("/api/settings", json={key: value}).status_code == 422, value
+        assert client.put("/api/settings", json={key: str(low)}).status_code == 200
+        assert client.put("/api/settings", json={key: high}).status_code == 200
+        assert client.get("/api/settings").json()[key] == high
+
+    def test_a_refused_option_names_its_range_in_words(self, app_factory, authed_client, conn):
+        client = _client(app_factory, authed_client, conn)
+        detail = client.put("/api/settings", json={"ai_picks_per_person": 30}).json()["detail"]
+        assert "between 6 and 20" in json.dumps(detail)
+
+
 class TestCleanupSettings:
     """Cleanup's switch, reserve, daily limit and check: password-gated, and the check needs an *arr."""
 

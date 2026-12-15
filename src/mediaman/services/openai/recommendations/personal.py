@@ -15,6 +15,7 @@ from plexapi.exceptions import PlexApiException
 
 from mediaman.core.time import now_utc
 from mediaman.services.ai.call import key_state
+from mediaman.services.ai.options import option
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations._types import RecommendationItem
@@ -24,7 +25,6 @@ from mediaman.services.openai.recommendations.enrich import (
 )
 from mediaman.services.openai.recommendations.mix import choose_mix
 from mediaman.services.openai.recommendations.persist import (
-    BATCH_SIZE,
     held_titles,
     new_titles,
     recent_rows,
@@ -53,7 +53,8 @@ logger = logging.getLogger(__name__)
 
 #: Titles a person must have played before picks are made from them.
 MIN_TITLES = 5
-_PEOPLE_PER_SCAN = 10
+# Each person served may take this much of a scan, and a scan at least five minutes.
+_SECONDS_A_PERSON = 30.0
 _SCAN_SECONDS = 300.0
 # One person's picks: the model's answer and the look-ups after it, which get what is left.
 _PERSON_SECONDS = 180.0
@@ -107,15 +108,17 @@ def refresh_people(
     secret_key: str,
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """Make the picks of up to ten people one after another, none begun after five minutes;
-    returns for how many. One person's failure leaves their old picks and the others alone;
+    """Make the picks of as many people as the admin set, one after another, none begun after
+    five minutes, or half a minute a person where that is longer; returns for how many. One person's failure leaves their old picks and the others alone;
     no answer from OpenAI ends the scan's picks, since the next person would get none either."""
     if key_state(conn, secret_key) != "ok":
         return 0
+    people = option(conn, "ai_people_per_scan")
+    seconds = max(_SCAN_SECONDS, people * _SECONDS_A_PERSON)
     started = clock()
     made = 0
-    for username in eligible_people(conn, now_utc())[:_PEOPLE_PER_SCAN]:
-        if clock() - started >= _SCAN_SECONDS:
+    for username in eligible_people(conn, now_utc())[:people]:
+        if clock() - started >= seconds:
             break
         try:
             run = user_picks.start_run(conn, username, "scan", now_utc())
@@ -175,7 +178,8 @@ def _make(
         f" batch_id = (SELECT MAX(batch_id) FROM suggestions WHERE {SHARED_ONLY})"
     ).fetchall()
     previous = [r["title"] for r in own]
-    portrait = _portrait(plays, marked, ratings, read_taste(conn, username), previous)
+    history = option(conn, "ai_history_titles")
+    portrait = _portrait(plays, marked, ratings, read_taste(conn, username), previous, history)
     items = generate_personal(conn, portrait, secret_key=secret_key)
     suggested = len(items)
     # Read again: they may have rated or marked something while the model was thinking.
@@ -198,9 +202,9 @@ def _make(
         same_link = (linked and linked.linked_at) == (link and link.linked_at)
         return choose_mix(
             found,
-            BATCH_SIZE,
+            option(conn, "ai_picks_per_person"),
             conn,
-            portrait=_portrait(plays, marked, ratings, told, previous),
+            portrait=_portrait(plays, marked, ratings, told, previous, history),
             levels=told.levels,
             may_ask=same_link
             # Not once the person is gone, nor for someone made anew under their name.
@@ -243,6 +247,7 @@ def _portrait(
     stars: list[PlexRatedItem],
     taste: Taste,
     previous: list[str],
+    history_titles: int,
 ) -> Portrait:
     """What the model is told. Someone who keeps their history from the AI has the names of
     what they played or marked watched, their stars and earlier picks sent, and nothing more."""
@@ -258,7 +263,9 @@ def _portrait(
         for p in plays
     ]
     if not taste.may_send:
-        return make_portrait(history, stars, list(dict.fromkeys(previous)), marked=seen)
+        return make_portrait(
+            history, stars, list(dict.fromkeys(previous)), marked=seen, history=history_titles
+        )
     ratings: list[dict[str, object]] = [
         {"title": r.title, "type": r.media_type, "level": r.level} for r in taste.ratings if r.title
     ]
@@ -271,6 +278,7 @@ def _portrait(
         marked=seen,
         asked_for=taste.asked_for,
         searches=taste.searches,
+        history=history_titles,
     )
 
 

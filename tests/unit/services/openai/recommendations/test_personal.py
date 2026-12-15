@@ -907,3 +907,77 @@ class TestSharedPicks:
         assert refresh_recommendations(conn, secret_key=_KEY) == 1
         rows = conn.execute("SELECT title, downloaded_at FROM suggestions").fetchall()
         assert [tuple(r) for r in rows] == [("Had", _ago(hours=1))]
+
+
+class TestAdminSettings:
+    """The numbers an admin sets in Settings, read where the picks are made."""
+
+    @pytest.fixture
+    def crowd(self, conn):
+        for n in range(5):
+            _person(conn, f"u{n:02}")
+            _plays(conn, f"u{n:02}", "A", "B", "C", "D", "E")
+
+    def test_a_scan_serves_as_many_people_as_the_setting_says(self, conn, crowd, openai):
+        insert_settings(conn, ai_people_per_scan="3")
+        openai.items = [_pick("New")]
+        assert personal.refresh_people(conn, None, secret_key=_KEY, clock=lambda: 0.0) == 3
+
+    def test_a_person_keeps_as_many_picks_as_the_setting_says(self, conn, openai):
+        insert_settings(conn, ai_picks_per_person="6")
+        _plays(conn, "amy", "A", "B", "C", "D", "E")
+        openai.items = [_pick(f"New {n}") for n in range(9)]
+        assert _make(conn, "amy") == 6
+
+    def test_the_shared_batch_keeps_as_many_picks_as_the_setting_says(self, conn, openai):
+        insert_settings(conn, ai_picks_per_person="7")
+        openai.items = [_pick(f"New {n}") for n in range(16)]
+        assert refresh_recommendations(conn, secret_key=_KEY) == 7
+
+    @pytest.mark.parametrize(("kept", "asked"), [(None, 30), ("18", 36), ("20", 40)])
+    def test_the_model_is_asked_for_twice_the_picks_kept_from_thirty_to_forty(
+        self, conn, openai, kept, asked
+    ):
+        if kept:
+            insert_settings(conn, ai_picks_per_person=kept)
+        _plays(conn, "amy", "A", "B", "C", "D", "E")
+        _make(conn, "amy")
+        refresh_recommendations(conn, secret_key=_KEY)
+        own, shared = openai.prompts
+        assert f"Suggest {asked} movies" in own and f"Return {asked} items" in own
+        assert f"Return {asked} items" in shared
+
+    def test_the_history_sent_is_as_long_as_the_setting_says(self, conn, openai):
+        insert_settings(conn, ai_history_titles="20")
+        _plays(conn, "amy", *(f"Film {n:02}" for n in range(30)))
+        _make(conn, "amy")
+        [prompt] = openai.prompts
+        assert "H20:" in prompt and "H21:" not in prompt
+
+
+class TestRefreshSettings:
+    def _run(self, conn, username, status, when):
+        TestRefreshLimits._run(None, conn, username, status, when)
+
+    def test_the_wait_between_a_persons_refreshes_follows_the_setting(self, conn):
+        insert_settings(conn, ai_refresh_every_days="2")
+        self._run(conn, "amy", "done", _ago(days=1, hours=23))
+        assert user_picks.start_run(conn, "amy", "person", NOW) == RefreshState(
+            "wait", (NOW + timedelta(hours=1)).isoformat()
+        )
+        conn.execute("UPDATE user_pick_runs SET started_at = ?", (_ago(days=2, hours=1),))
+        conn.commit()
+        assert isinstance(user_picks.start_run(conn, "amy", "person", NOW), int)
+
+    def test_everyones_refreshes_a_day_follow_the_setting(self, conn):
+        insert_settings(conn, ai_refreshes_per_day="2")
+        for hours in (1, 2):
+            self._run(conn, "bob", "failed", _ago(hours=hours))
+        assert user_picks.start_run(conn, "amy", "person", NOW) == RefreshState(
+            "daily_limit", (NOW + timedelta(hours=22)).isoformat()
+        )
+
+    def test_no_refreshes_a_day_turns_asking_off_but_leaves_the_scan_alone(self, conn):
+        insert_settings(conn, ai_refreshes_per_day="0")
+        assert user_picks.start_run(conn, "amy", "person", NOW) == RefreshState("off")
+        assert isinstance(user_picks.start_run(conn, "amy", "scan", NOW), int)
