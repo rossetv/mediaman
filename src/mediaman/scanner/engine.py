@@ -75,6 +75,9 @@ from mediaman.services.openai.recommendations.persist import (
 from mediaman.services.openai.recommendations.personal import (
     refresh_people as _refresh_people,
 )
+from mediaman.services.openai.recommendations.taste_portrait import (
+    refresh_portraits as _refresh_portraits,
+)
 from mediaman.services.plex_link.sync import read_plays as _read_plays
 
 logger = logging.getLogger(__name__)
@@ -532,7 +535,8 @@ class ScanEngine:
         this week's picks rather than last week's stale batch — the
         cards are loaded from the ``suggestions`` and ``user_picks``
         tables that _refresh_recommendations and _refresh_people, which
-        needs the plays _read_plays brings, rewrite. A failure of any step
+        needs the plays _read_plays brings, rewrite; people's taste
+        portraits are brought up to date just before their picks. A failure of any step
         is logged and the next one still runs: none may abort a successful
         scan.
         """
@@ -553,6 +557,10 @@ class ScanEngine:
                 pass  # the client has said why in one line
             except Exception:  # rationale: what a model answers must never cost a scan
                 logger.exception("Recommendation generation failed — scan results unaffected")
+            try:
+                _refresh_portraits(self._conn, secret_key=self._secret_key)
+            except Exception:  # rationale: what a model answers must never cost a scan
+                logger.exception("Taste portraits failed — scan results unaffected")
             try:
                 _refresh_people(self._conn, self._plex, secret_key=self._secret_key)
             except Exception:  # rationale: what a model answers must never cost a scan

@@ -46,6 +46,7 @@ STATES = (
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
+    "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
 )
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
@@ -88,6 +89,9 @@ _TABLES = (
     "user_ai_phrases",
     "user_ai_answers",
     "user_ai_runs",
+    "taste_portraits",
+    "taste_portrait_runs",
+    "user_pick_opens",
 )
 
 
@@ -1061,6 +1065,80 @@ def _no_mail(conn: sqlite3.Connection, world: World) -> None:
     _email(conn, "amy", "amy@example.test")
 
 
+#: What the stand-in's model answers when a person's taste portrait is made again.
+NEW_PORTRAIT: dict[str, Any] = {
+    "lanes": [
+        {
+            "name": "Quiet seafaring stories",
+            "share": 60,
+            "anchors": ["The Long Coast"],
+            "loves": "Boats, weather and people who say little.",
+        },
+        {
+            "name": "Gentle period comedy",
+            "share": 40,
+            "anchors": ["Bramble & Finch"],
+            "loves": "Dry wit and warm ensembles.",
+        },
+    ],
+    "avoid": ["Horror of any kind"],
+    "stretch": {"appetite": "low", "note": "Something calm from a coast you have not seen."},
+    "summary": "You have gone off horror, and you love anything set at sea.",
+}
+
+
+def _taste(conn: sqlite3.Connection, world: World) -> None:
+    """amy's taste portrait, made two days ago from the two titles she played, with a note of
+    her own; bob has played a little and has none yet."""
+    portrait = {
+        "lanes": [
+            {
+                "name": "Slow-burn coastal drama",
+                "share": 45,
+                "anchors": ["The Long Coast", "Salt and Ember"],
+                "loves": "Weather-beaten places, long silences and families keeping secrets.",
+            },
+            {
+                "name": "Gentle period comedy",
+                "share": 30,
+                "anchors": ["Bramble & Finch", "Fourteen Summers"],
+                "loves": "Dry wit, warm ensembles and stakes that stay small.",
+            },
+            {
+                "name": "Clever heists",
+                "share": 25,
+                "anchors": ["Brass Sparrow"],
+                "loves": "Plans laid out with care, then watching them go wrong.",
+            },
+        ],
+        "avoid": ["Gore and jump scares", "Long fantasy sagas"],
+        "stretch": {
+            "appetite": "some",
+            "note": "Something slow from somewhere new would suit you, more than anything loud.",
+        },
+        "summary": (
+            "You love stories that take their time: weathered coastlines, close families and "
+            "quiet tension. When you want lighter, you reach for warm, dry comedy, and now and "
+            "then a heist done with care."
+        ),
+    }
+    made = (_at(lib.NOW) - timedelta(days=2)).isoformat()
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint,"
+        " with_history, note, note_at) SELECT id, ?, ?, ?, 'e2e', 1, ?, ? FROM admin_users"
+        " WHERE username = 'amy'",
+        (json.dumps(portrait), portrait["summary"], made, "Less horror, please.", made),
+    )
+    conn.executemany(
+        "INSERT INTO played_titles (username, media_type, title, played_at) VALUES (?, ?, ?, ?)",
+        [
+            ("amy", "tv", "The Long Coast", made),
+            ("amy", "movie", "Bramble & Finch", made),
+            ("bob", "movie", "Brass Sparrow", made),
+        ],
+    )
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1080,6 +1158,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "ai_anthropic": lambda conn, world: None,  # its keys need the secret key: see apply
     "mail": _mail,
     "no_mail": _no_mail,
+    "taste": _taste,
 }
 
 
@@ -1117,7 +1196,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
-    if name == "ai_anthropic":
+    if name in ("ai_anthropic", "taste"):
         _ai_anthropic(conn, secret_key)
     conn.commit()
 

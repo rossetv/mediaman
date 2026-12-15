@@ -5816,6 +5816,9 @@
   }
 
   function openCard(card) {
+    // A person's own pick opened is part of what their taste portrait is made from.
+    var pick = /^pick-(\d{1,12})$/.exec(card.getAttribute('data-pick-ref') || '');
+    if (pick && window.MM && MM.api) MM.api.post('/api/watch/picks/' + pick[1] + '/opened').catch(function () {});
     var season = /(?:[?&]season=|^\/show\/[^/?#]+\/season-)([0-9]{1,4})(?:[&?#]|$)/.exec(card.getAttribute('href') || '');
     open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
       why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });

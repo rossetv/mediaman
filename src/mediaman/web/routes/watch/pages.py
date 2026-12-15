@@ -1242,7 +1242,17 @@ def watch_shell(
 _TITLE_SEGMENT_RE = re.compile(r"(?:.*-)?(?:tmdb|rec|pick)?[0-9]{1,18}")
 _SEASON_SEGMENT_RE = re.compile(r"season-[0-9]{1,4}")
 _PROFILE_SECTIONS = frozenset(
-    {"picture", "email", "password", "plex", "devices", "notifications", "audio", "subtitles"}
+    {
+        "picture",
+        "email",
+        "password",
+        "plex",
+        "devices",
+        "notifications",
+        "audio",
+        "subtitles",
+        "taste",
+    }
 )
 _PROFILE_SUBS = frozenset({("subtitles", "language")})
 # The panes of Settings, with the older addresses of sections that moved.

@@ -62,7 +62,7 @@ _DEFAULT_MODEL = OPENAI_DEFAULT
 _DEFAULT_SEARCH_MODEL = OPENAI_SEARCH_DEFAULT
 
 # The jobs of the main model; the others, where a person waits, go to the search model.
-MAIN_JOBS = ("picks", "research")
+MAIN_JOBS = ("picks", "research", "portrait")
 
 # The digest of the key OpenAI last refused, in memory only: a changed key is not refused.
 _refused_key: str | None = None
