@@ -96,3 +96,33 @@ def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behi
         assert not page.evaluate("() => !!document.querySelector('.dl-pop[open]')")
     finally:
         context.close()
+
+
+def test_a_slow_step_back_through_the_history_still_opens_downloads_once_the_card_shuts(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    watch_state.download("Windward", "downloading", 40)
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=False
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
+        capture.settle(page)
+        # A busy browser can take most of a second to step back, so the card only starts to
+        # shut late; the press must still be made once it has shut.
+        page.evaluate(
+            """() => {
+              const go = history.go.bind(history);
+              history.go = by => setTimeout(() => go(by), 800);
+            }"""
+        )
+        page.click("#ttl [data-dl-open]")
+        page.wait_for_function("() => document.getElementById('ttl').hidden")
+        page.wait_for_selector(".dl-pop[open]")
+        assert page.evaluate("() => !!document.activeElement.closest('.dl-pop')")
+    finally:
+        context.close()
