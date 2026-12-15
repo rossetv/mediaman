@@ -453,7 +453,7 @@
     if (seen(a) && a !== panel && a !== backBtn && panel.contains(a) && (dir >= 0 || a !== title)) return;
     var back = null;
     for (var q = dir < 0 ? prev : null; q && !back; q = q.split('/').slice(0, -1).join('/')) {
-      back = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"], a[href="/?you=' + q + '"]'), seen) || null;
+      back = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"], [data-you-from="' + q + '"], a[href="/?you=' + q + '"]'), seen) || null;
     }
     (back || title).focus({ preventScroll: true });
   }

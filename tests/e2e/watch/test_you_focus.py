@@ -86,6 +86,27 @@ def test_stepping_back_from_a_profile_view_puts_the_focus_on_the_row_that_led_th
         capture.close(page)
 
 
+@pytest.mark.parametrize("way", ["button", "enter", "browser"])
+def test_stepping_back_from_the_picture_view_puts_the_focus_on_the_avatar_that_opened_it(
+    browser: Any, watch_state: WatchApp, way: str
+) -> None:
+    page = _open(browser, watch_state, "1280", "amy")
+    try:
+        _press(page, "#pic-open")
+        _shown(page, "profile/picture")
+        assert page.evaluate(_FOCUSED) == "#you-title"
+        if way == "button":
+            page.click(".you__back")
+        elif way == "enter":
+            _press(page, ".you__back")
+        else:
+            page.go_back()
+        _shown(page, "profile")
+        assert page.evaluate(_FOCUSED) == "#pic-open"
+    finally:
+        capture.close(page)
+
+
 @pytest.mark.parametrize("reduced", [False, True])
 def test_a_settings_section_on_a_phone_takes_the_focus_to_its_title_and_back_to_its_link(
     browser: Any, watch_state: WatchApp, reduced: bool
