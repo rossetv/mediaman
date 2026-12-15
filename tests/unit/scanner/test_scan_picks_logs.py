@@ -11,8 +11,8 @@ import pytest
 import requests
 
 from mediaman.db import init_db
-from mediaman.services.ai.budget import AIPaused
 from mediaman.scanner import engine as engine_mod
+from mediaman.services.ai.budget import AIPaused
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai import client as openai_client
 from tests.helpers.factories import insert_settings
