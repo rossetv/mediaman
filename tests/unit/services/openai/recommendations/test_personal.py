@@ -1056,13 +1056,21 @@ class TestAdminSettings:
         openai.items = [_pick(f"New {n}") for n in range(9)]
         assert _make(conn, "amy") == 6
 
+    def test_a_person_keeps_the_most_picks_the_setting_allows(self, conn, openai):
+        insert_settings(conn, ai_picks_per_person="40")
+        _plays(conn, "amy", "A", "B", "C", "D", "E")
+        openai.items = [_pick(f"New {n}") for n in range(60)]
+        assert _make(conn, "amy") == 40
+
     def test_the_shared_batch_keeps_as_many_picks_as_the_setting_says(self, conn, openai):
         insert_settings(conn, ai_picks_per_person="7")
         openai.items = [_pick(f"New {n}") for n in range(16)]
         assert refresh_recommendations(conn, secret_key=_KEY) == 7
 
-    @pytest.mark.parametrize(("kept", "asked"), [(None, 30), ("18", 36), ("20", 40)])
-    def test_the_model_is_asked_for_twice_the_picks_kept_from_thirty_to_forty(
+    @pytest.mark.parametrize(
+        ("kept", "asked"), [(None, 30), ("18", 36), ("20", 40), ("30", 60), ("40", 60)]
+    )
+    def test_the_model_is_asked_for_twice_the_picks_kept_from_thirty_to_sixty(
         self, conn, openai, kept, asked
     ):
         if kept:

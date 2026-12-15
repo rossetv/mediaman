@@ -45,7 +45,7 @@ _MAX_RETRIES = 2
 _DEADLINE_SECONDS = 600.0
 # The events that end an answer: one whole by the deadline is kept, however late they come.
 _ENDS = ("message_delta", "message_stop")
-# Thirty picks are about 3,000 tokens; the rest is for what the model thinks before them,
+# Sixty picks, the most asked for, are about 9,000 tokens; the rest is for what the model thinks before them,
 # which at the highest efforts runs to tens of thousands.
 _MAX_TOKENS = 64_000
 
