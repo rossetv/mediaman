@@ -1250,7 +1250,19 @@ _SETTINGS_SECTIONS = frozenset(
     {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}
 )
 _SETTINGS_CARDS = frozenset(
-    {"plex", "sonarr", "radarr", "nzbget", "docker", "email", "ai", "tmdb", "omdb", "openai", "anthropic"}
+    {
+        "plex",
+        "sonarr",
+        "radarr",
+        "nzbget",
+        "docker",
+        "email",
+        "ai",
+        "tmdb",
+        "omdb",
+        "openai",
+        "anthropic",
+    }
 )
 _STORAGE_TABS = frozenset({"reclaimable", "evicted", "activity"})
 _STORAGE_TABS_RENAMED = {"scheduled": "reclaimable", "deleted": "evicted"}
