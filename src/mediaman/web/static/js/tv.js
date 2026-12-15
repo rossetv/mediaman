@@ -772,6 +772,7 @@
   var refusedOf = null;      // the play whose stream mediaman refused, which asking again would not change
   var retries = 0, retryTimer = null, retryStopped = false;
   var retryOf = null;        // the play the last try was asked for: the play after it is that try
+  var retryHeard = 0;        // when that try's ask was answered, Infinity once a poll sent after it still found its play
   var lostChange = null;     // the play picked up without the change of tracks a restart lost, and its words, till said
   var UNCHANGED = {          // the words, and the picture before them
     subtitles: ['Subtitles weren’t changed. Try again.', 'subs'],
@@ -833,21 +834,27 @@
       tries += 1;
       ask('again', true);
     }
-    if (retrying() && !retryTimer && asked !== next.play_id) retryTimer = setTimeout(retryPlex, RETRY_S[retries] * 1000);
+    if (retryHeard && next.play_id === retryOf && polledAt > retryHeard) retryHeard = Infinity;
+    if (retrying() && retries < retryCap() && !retryTimer && asked !== next.play_id) retryTimer = setTimeout(retryPlex, RETRY_S[retries] * 1000);
     sayLoud();
   }
 
+  function retryCap() {
+    if (play.error === 'unreachable') return RETRY_S.length;
+    return play.error === 'not_coming' && refusedOf !== play.play_id ? START_RETRIES : 0;
+  }
   function retrying() {
     if (!play || play.state !== 'failed' || retryStopped) return false;
-    var clears = play.error === 'unreachable' ? retries < RETRY_S.length :
-      play.error === 'not_coming' && refusedOf !== play.play_id && retries < START_RETRIES;
-    return clears && (!askNote || askNote === WHY.unreachable || askNote === WHY.silent);
+    if (askNote && askNote !== WHY.unreachable && askNote !== WHY.silent) return false;
+    // The last try still tries till the play it brings has come, failed.
+    return retries < retryCap() || retryOf === play.play_id && retryHeard !== Infinity;
   }
   function retryPlex() {
     retryTimer = null;
-    if (!retrying()) return;
+    if (!retrying() || retries >= retryCap()) return;
     retries += 1;
     retryOf = play.play_id;
+    retryHeard = 0;
     ask('again', true);
   }
   function retriesOver(stopped) {
@@ -857,6 +864,7 @@
     retries = 0;
     retryStopped = false;
     retryOf = null;
+    retryHeard = 0;
   }
 
   /* Said once, over the film, while its sound stays unlevelled; none is known till it streams.
@@ -901,6 +909,7 @@
       // A mediaman rolled back to before a Stop said where it stopped refuses that: asked again without.
       if (status === 422 && wish.report) { delete wish.report; send('ask', token, wish, wait, answered); return; }
       var same = play && play.play_id === id;
+      if (retryOf === id && !retryHeard) retryHeard = now();
       // Gone on from credits counted down here, it waits for the next episode, not their card.
       if (asked === id && !(status === 200 && ranOut === id)) asked = null;
       if (what === 'auto') autoAt = now() + 5000;
