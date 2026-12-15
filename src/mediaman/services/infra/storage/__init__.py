@@ -57,6 +57,7 @@ from mediaman.services.infra.storage._delete_roots import (
 from mediaman.services.infra.storage.deletion import (
     TrackedFilesResult,
     delete_tracked_files,
+    path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
     still_on_disk,
@@ -85,6 +86,7 @@ __all__ = [
     "get_directory_size",
     "get_disk_usage_for_paths",
     "is_same_disk",
+    "path_on_delete_root_device",
     "path_within_delete_roots",
     "remove_empty_folders",
     "still_on_disk",

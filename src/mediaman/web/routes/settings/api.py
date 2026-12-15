@@ -47,6 +47,7 @@ from mediaman.services.infra import (
     SafeHTTPError,
     SSRFRefused,
     disk_usage_allowed_roots,
+    path_on_delete_root_device,
     path_within_delete_roots,
     resolve_safe_readonly_path,
 )
@@ -743,12 +744,13 @@ _MAX_FILES_FOLDERS = 16
 
 def _delete_state(folder: str, roots: list[str]) -> str:
     """``yes`` when a file in *folder* lies inside the delete roots as the deletion guard counts
-    it, ``unusable`` when the folder is under a root the guard refuses to use, else ``no``."""
+    it, ``other_disk`` when it is inside but on a different disk from its root (the guard refuses
+    those), ``unusable`` when the folder is under a root the guard refuses to use, else ``no``."""
     if "\0" in folder:
         return "no"
     # The folder itself may be a root, which the guard does not count as inside one.
     if path_within_delete_roots(os.path.join(folder, "_"), roots):
-        return "yes"
+        return "yes" if path_on_delete_root_device(folder, roots) else "other_disk"
     target = os.path.normpath(folder)
     for root in roots:
         for spelled in {os.path.normpath(root), os.path.realpath(root)}:
