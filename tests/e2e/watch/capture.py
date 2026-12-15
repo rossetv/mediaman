@@ -283,7 +283,12 @@ def new_context(
 
 def close(page: Any) -> None:
     """Close *page*'s context. A request a route of the page or the context is still answering is
-    let go first: its handler would otherwise fail on the closed context, in the next test."""
+    let go first: its handler would otherwise fail on the closed context, in the next test.
+
+    The context is taken off the network first: Playwright sends on to the server the request of
+    a handler let go that then fails, and any request the page makes once its routes are gone, so
+    a request a route stubbed would reach the real app."""
+    page.context.set_offline(True)
     page.unroute_all(behavior="ignoreErrors")
     page.context.unroute_all(behavior="ignoreErrors")
     page.context.close()
