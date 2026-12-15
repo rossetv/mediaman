@@ -13,6 +13,15 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 
+def _open_windward(page: Any) -> None:
+    """Press Windward's card, far along its row, as a person reaches it. While the row fills, the
+    page puts back any scroll of it that is not the person's, so a press scrolled to by script
+    alone can land on another card: a key pressed on the card first makes the row the person's."""
+    card = page.locator('a[data-title-ref]:has-text("Windward")').first
+    card.press("Shift")
+    card.click()
+
+
 @pytest.mark.parametrize("reduced", [False, True])
 @pytest.mark.parametrize("viewport", ["390", "1280", "1920"])
 def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_the_panel_usable(
@@ -26,7 +35,7 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         page = context.new_page()
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
-        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        _open_windward(page)
         page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
         capture.settle(page)
         page.click("#ttl [data-dl-open]")
@@ -68,7 +77,7 @@ def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behi
         page = context.new_page()
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
-        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        _open_windward(page)
         page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
         capture.settle(page)
         ref = page.locator('a[data-title-ref]:not(:has-text("Windward"))').first.get_attribute(
@@ -109,7 +118,7 @@ def test_a_slow_step_back_through_the_history_still_opens_downloads_once_the_car
         page = context.new_page()
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
-        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        _open_windward(page)
         page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
         capture.settle(page)
         # A busy browser can take most of a second to step back, so the card only starts to
@@ -139,7 +148,7 @@ def test_a_step_back_the_browser_never_makes_still_opens_downloads_once_the_card
         page = context.new_page()
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
-        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        _open_windward(page)
         page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
         capture.settle(page)
         # A history lost to the browser: the step is given up and the card shut without it.
