@@ -7,6 +7,7 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 import requests
@@ -25,7 +26,7 @@ from mediaman.services.openai.recommendations.persist import refresh_recommendat
 from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
 from mediaman.services.openai.recommendations.taste import Rating
 from mediaman.services.openai.recommendations.user_picks import RefreshState
-from mediaman.services.watch_catalog import TitleNotFound
+from mediaman.services.watch_catalog import TitleNotFound, TmdbUnavailable
 from mediaman.web.repository.watch_progress import save_progress
 from tests.helpers.factories import (
     insert_media_item,
@@ -36,6 +37,7 @@ from tests.helpers.factories import (
 
 _KEY = "0123456789abcdef" * 4
 NOW = datetime(2026, 5, 20, 12, 0, tzinfo=UTC)
+NEW_YORK = ZoneInfo("America/New_York")
 _PORTRAIT = {
     "summary": "Quiet dramas.",
     "lanes": [{"name": "Quiet dramas", "share": 100, "anchors": ["A"], "loves": "Long takes."}],
@@ -576,6 +578,7 @@ class TestTaste:
         client.details.return_value = None
         client.shape_card = TmdbClient.shape_card
         monkeypatch.setattr(TmdbClient, "from_db", lambda *_a: client)
+        monkeypatch.setattr(candidates, "tmdb_similar", lambda *_a, **_k: [])
         openai.items = [_pick(t) for t in ("Meh", "Hated", "Known", "Fine")]
         _make(conn, "amy")
         assert _titles(conn, "amy") == ["Fine", "Meh"]
@@ -745,19 +748,34 @@ class TestEligible:
             insert_user_pick(conn, name, batch_id="2026-05-13")
         assert personal.eligible_people(conn, NOW) == ["bob"]
 
-    @pytest.mark.parametrize("every", [1, 3])
-    def test_a_change_is_due_once_the_last_batch_is_as_old_as_the_admin_set(
-        self, conn, monkeypatch, every
+    def _at(self, local: str) -> str:
+        """*local*, a time in New York, as runs are dated."""
+        return datetime.fromisoformat(local).replace(tzinfo=NEW_YORK).astimezone(UTC).isoformat()
+
+    @pytest.mark.parametrize(
+        ("every", "done_at", "due"),
+        [
+            # Made by the 09:00 scan yesterday: due at 04:30 the next morning, not two days on.
+            (1, "2026-05-19T09:00", True),
+            # Yesterday in New York, though the same day in UTC.
+            (1, "2026-05-19T23:00", True),
+            (1, "2026-05-20T00:30", False),
+            (3, "2026-05-18T09:00", False),
+            (3, "2026-05-17T23:59", True),
+        ],
+    )
+    def test_a_change_is_due_once_the_last_batch_is_as_many_days_old_as_the_admin_set(
+        self, conn, monkeypatch, every, done_at, due
     ):
+        insert_settings(conn, scan_timezone="America/New_York")
         monkeypatch.setattr(
             personal.ai_options, "picks_every_days", lambda _c: every, raising=False
         )
-        for name in ("amy", "bob"):
-            _plays(conn, name, "A", "B", "C", "D", "E", when=_ago(hours=1))
-            insert_user_pick(conn, name, batch_id="2026-05-18")
-        self._done(conn, "amy", _ago(days=every, hours=-2))
-        self._done(conn, "bob", _ago(days=every))
-        assert personal.eligible_people(conn, NOW) == ["bob"]
+        now = datetime.fromisoformat(self._at("2026-05-20T04:30"))
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=(now - timedelta(minutes=5)).isoformat())
+        insert_user_pick(conn, "amy", batch_id="2026-05-17")
+        self._done(conn, "amy", self._at(done_at))
+        assert personal.eligible_people(conn, now) == (["amy"] if due else [])
 
     def test_a_rating_a_dismissal_a_mark_or_a_new_portrait_is_a_change(self, conn):
         _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=5))
@@ -811,15 +829,15 @@ class TestEligible:
         )
         assert personal.eligible_people(conn, NOW) == ["bob"]
 
-    def test_a_scan_leaves_out_a_person_whose_last_run_failed_under_a_day_ago(self, conn):
-        for name in ("amy", "bob"):
-            _plays(conn, name, "A", "B", "C", "D", "E")
-        self._done(conn, "amy", _ago(hours=23), "failed")
-        self._done(conn, "bob", _ago(hours=25), "failed")
-        assert personal.eligible_people(conn, NOW) == ["bob"]
-        self._done(conn, "amy", _ago(hours=22))
-        conn.execute("UPDATE watch_progress SET updated_at = ?", (_ago(hours=1),))
-        assert personal.eligible_people(conn, NOW) == ["bob", "amy"]
+    @pytest.mark.parametrize(
+        ("failed_at", "due"), [("2026-05-19T23:00", True), ("2026-05-20T00:10", False)]
+    )
+    def test_a_person_whose_run_failed_is_tried_again_the_next_day(self, conn, failed_at, due):
+        insert_settings(conn, scan_timezone="America/New_York")
+        now = datetime.fromisoformat(self._at("2026-05-20T04:30"))
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=(now - timedelta(hours=1)).isoformat())
+        self._done(conn, "amy", self._at(failed_at), "failed")
+        assert personal.eligible_people(conn, now) == (["amy"] if due else [])
 
     def test_the_one_longest_without_a_try_comes_first(self, conn):
         _plays(conn, "amy", "A", "B", "C", "D", "E")
@@ -859,8 +877,8 @@ class TestScan:
 
         def fail_for_amy(c, username):
             calls.append(username)
-            # The first reading decides who is due, the second makes the picks.
-            if username == "amy" and calls.count("amy") == 2:
+            # The first two readings decide who is due, the third makes the picks.
+            if username == "amy" and calls.count("amy") == 3:
                 raise RuntimeError("boom")
             return real(c, username)
 
@@ -871,6 +889,26 @@ class TestScan:
         assert (_titles(conn, "amy"), _titles(conn, "bob")) == ([], ["New"])
         statuses = conn.execute("SELECT username, status FROM user_pick_runs ORDER BY username")
         assert [tuple(r) for r in statuses] == [("amy", "failed"), ("bob", "done")]
+
+    def test_a_person_made_picks_for_since_the_list_was_drawn_is_not_run_again(
+        self, conn, openai, monkeypatch
+    ):
+        for name in ("amy", "bob"):
+            _plays(conn, name, "A", "B", "C", "D", "E")
+        openai.items = [_pick("New")]
+        drawn = personal.eligible_people(conn, NOW)
+
+        def drawn_before_amys_refresh(_conn, _now):
+            # Her own refresh ends after the list was drawn, before her turn comes.
+            run = user_picks.start_run(conn, "amy", "person", NOW)
+            insert_user_pick(conn, "amy", title="Hers", batch_id=NOW.strftime("%Y-%m-%d"))
+            user_picks.finish_run(conn, run, "done", NOW)
+            return drawn
+
+        monkeypatch.setattr(personal, "eligible_people", drawn_before_amys_refresh)
+        assert personal.refresh_people(conn, None, secret_key=_KEY) == 1
+        runs = conn.execute("SELECT username, requested_by FROM user_pick_runs ORDER BY id")
+        assert [tuple(r) for r in runs] == [("amy", "person"), ("bob", "scan")]
 
     def test_without_an_openai_key_no_run_is_recorded(self, conn, openai):
         conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
@@ -1147,6 +1185,17 @@ class TestGrounded:
         _, params = tmdb.client.discover.call_args.args
         assert "2025-08-01" < params["primary_release_date.gte"] < "2026-05-20"
 
+    def test_when_tmdb_does_not_answer_the_model_is_not_asked(
+        self, conn, openai, tmdb, monkeypatch
+    ):
+        self._loved(conn)
+        monkeypatch.setattr(candidates, "tmdb_similar", _tmdb_down)
+        monkeypatch.setattr(candidates, "tmdb_details", _tmdb_down)
+        tmdb.client.discover.side_effect = requests.ConnectionError
+        assert _make(conn, "amy") == 0
+        assert openai.prompts == []
+        assert conn.execute("SELECT status FROM user_pick_runs").fetchone()[0] == "failed"
+
     def test_the_taste_portrait_and_what_came_of_earlier_picks_are_sent(self, conn, openai):
         self._loved(conn)
         user_id = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
@@ -1174,6 +1223,10 @@ class TestGrounded:
         assert (stored, _titles(conn, "amy")) == (1, ["Kept"])
         intro = conn.execute("SELECT intro FROM user_pick_runs WHERE id = ?", (run,)).fetchone()
         assert intro[0] == "A quiet week."
+
+
+def _tmdb_down(*_a, **_k):
+    raise TmdbUnavailable("down")
 
 
 def test_seeds_take_each_taste_lane_in_turn_and_never_a_title_rated_down():

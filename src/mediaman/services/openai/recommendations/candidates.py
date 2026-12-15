@@ -146,16 +146,22 @@ def candidate_pool(
     """At most POOL_MOST titles TMDB recommends for *seeds*, taken from each seed in turn, and
     of releases of the last nine months in the seeds' commonest genres, each with its facts;
     none that *accept* refuses, nor TMDB marks adult. What TMDB does not answer, or answers
-    once *has_time* says no more, is left out."""
+    once *has_time* says no more, is left out. Raises TmdbUnavailable when there were seeds
+    and TMDB answered for none of them."""
     near: list[list[Candidate]] = []
+    answered = False
     for seed in seeds:
         if not has_time():
             break
         try:
             found = tmdb_similar(client, seed.media_type, seed.tmdb_id)
+        except TitleNotFound:
+            answered = True
+            continue
         except TmdbUnavailable:
             logger.info("recommendations: TMDB gave no titles like a seed", exc_info=True)
             continue
+        answered = True
         near.append(
             [c for item in found if (c := _listed(item, seed.media_type, seed.title)) is not None]
         )
@@ -165,6 +171,8 @@ def candidate_pool(
         POOL_MOST - _NEW_MOST,
     )
     new = _accepted(_new_releases(client, seeds, today, has_time), accept, _NEW_MOST)
+    if seeds and not answered and not new:
+        raise TmdbUnavailable("no titles like any seed")
     pool = near_kept + new
     return [full for c in pool if (full := _with_facts(client, c, has_time)) is not None]
 

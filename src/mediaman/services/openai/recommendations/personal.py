@@ -8,7 +8,8 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import time as dt_time
 from typing import TYPE_CHECKING
 
 import requests
@@ -19,6 +20,7 @@ from mediaman.services.ai import options as ai_options
 from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import key_state
 from mediaman.services.ai.options import option
+from mediaman.services.eviction.line import scan_zone
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations._types import RecommendationItem
@@ -59,6 +61,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
 )
 from mediaman.services.plex_link.plex_tv import OWNER_ACCOUNT_ID
 from mediaman.services.plex_link.repository import PlexLink, get_link
+from mediaman.services.watch_catalog import TmdbUnavailable
 
 if TYPE_CHECKING:
     from mediaman.services.media_meta.plex import PlexClient, PlexRatedItem
@@ -75,10 +78,8 @@ _SCAN_MOST_SECONDS = 1200.0
 # The second call to the model begins only with this much of it left.
 _MIX_SECONDS = 30.0
 _PRESENT_WITHIN = timedelta(days=30)
-# Picks this old are made again whether or not anything changed.
-_PICKS_STALE = timedelta(days=7)
-_EARLY = timedelta(hours=1)
-_FAILED_WAITS = timedelta(hours=24)
+# Picks this many days old are made again whether or not anything changed.
+_PICKS_STALE_DAYS = 7
 # The most of a person's time finding the real titles their picks are chosen from may take.
 _POOL_SECONDS = 45.0
 # A pick nothing was done with yet is told as left untouched only once it is this old.
@@ -116,11 +117,37 @@ def _changed_at(conn: sqlite3.Connection, username: str, plays: list[PlayedTitle
     return max(times)
 
 
+def _day_starts(now: datetime, zone: tzinfo, days_back: int) -> datetime:
+    """When the day *days_back* days before *now*'s day in *zone* began, in UTC."""
+    day = now.astimezone(zone).date() - timedelta(days=days_back)
+    return datetime.combine(day, dt_time(), zone).astimezone(UTC)
+
+
+def _is_due(
+    conn: sqlite3.Connection, username: str, now: datetime, every: int, zone: tzinfo
+) -> bool:
+    """Whether *username*, with enough plays, is due picks: they have none, or their last picks
+    were made 7 or more days ago, or *every* days ago with something new done since, counted in
+    days of *zone*. Not on the day their last run failed."""
+    if user_picks.failed_since(conn, username, _day_starts(now, zone, 0)):
+        return False
+    plays = person_plays(conn, username)
+    if len(plays) < MIN_TITLES:
+        return False
+    made = user_picks.last_started(conn, username, done_only=True)
+    return (
+        made < _day_starts(now, zone, _PICKS_STALE_DAYS - 1).isoformat()
+        or (
+            made < _day_starts(now, zone, every - 1).isoformat()
+            and _changed_at(conn, username, plays) > made
+        )
+        or not user_picks.fetch_picks(conn, username, latest_only=True)
+    )
+
+
 def eligible_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
     """Who picks are made for, the longest without a try first: people here in the last 30
-    days with enough plays and no picks, or whose last picks are a week old, or who did
-    something new since them that are as old as the admin's days between runs. One whose last
-    run failed waits a day."""
+    days who are due them (see _is_due)."""
     since = (now - _PRESENT_WITHIN).isoformat()
     # Playing here takes a session, which signing out deletes.
     present = conn.execute(
@@ -130,24 +157,12 @@ def eligible_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
         "  WHERE w.username = u.username AND w.updated_at >= ?)",
         (since, since),
     ).fetchall()
-    # A run a little short of its days old counts: the daily job does not start to the second.
-    every = (now + _EARLY - timedelta(days=_every_days(conn))).isoformat()
-    week_ago = (now + _EARLY - _PICKS_STALE).isoformat()
-    due: list[tuple[str, str]] = []
-    for row in present:
-        name = row["username"]
-        if user_picks.failed_since(conn, name, now - _FAILED_WAITS):
-            continue
-        plays = person_plays(conn, name)
-        if len(plays) < MIN_TITLES:
-            continue
-        made = user_picks.last_started(conn, name, done_only=True)
-        if (
-            made <= week_ago
-            or (made <= every and _changed_at(conn, name, plays) > made)
-            or not user_picks.fetch_picks(conn, name, latest_only=True)
-        ):
-            due.append((user_picks.last_started(conn, name, done_only=False), name))
+    every, zone = _every_days(conn), scan_zone(conn)
+    due = [
+        (user_picks.last_started(conn, row["username"], done_only=False), row["username"])
+        for row in present
+        if _is_due(conn, row["username"], now, every, zone)
+    ]
     return [name for _, name in sorted(due)]
 
 
@@ -176,6 +191,9 @@ def refresh_people(
                 len(due),
             )
             break
+        # A scan or the person may have made their picks since the list was drawn up.
+        if not _is_due(conn, username, now_utc(), _every_days(conn), scan_zone(conn)):
+            continue
         try:
             run = user_picks.start_run(conn, username, "scan", now_utc())
             if isinstance(run, int):
@@ -302,13 +320,18 @@ def _make(
     pool: list[Candidate] = []
     if client is not None:
         pool_ends = min(ends_at, clock() + _POOL_SECONDS)
-        pool = candidate_pool(
-            client,
-            seeds_of(plays, taste.ratings, beyond.anchors),
-            new_titles(_known(conn, username, plays, marked, ratings, taste, [*own, *shared])),
-            today=now.date(),
-            has_time=lambda: clock() < pool_ends,
-        )
+        try:
+            pool = candidate_pool(
+                client,
+                seeds_of(plays, taste.ratings, beyond.anchors),
+                new_titles(_known(conn, username, plays, marked, ratings, taste, [*own, *shared])),
+                today=now.date(),
+                has_time=lambda: clock() < pool_ends,
+            )
+        except TmdbUnavailable:
+            # Without TMDB no pick could be checked, so the model is not paid to make any.
+            logger.warning("No picks made: TMDB did not answer; they are tried again tomorrow")
+            return 0
     items = generate_personal(conn, portrait, pool, secret_key=secret_key)
     suggested = len(items)
     # Read again: they may have rated or marked something while the model was thinking.
