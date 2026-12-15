@@ -68,8 +68,17 @@ def test_an_error_page_for_nobody_signed_in_has_no_nav(app, cookie):
 
     assert resp.status_code == 404
     assert "nav-glass" not in resp.text
-    assert 'class="login-brand err-brand"' in resp.text
+    assert 'class="share-bar"' in resp.text
+    assert "Open mediaman" in resp.text.split('class="share-bar"')[1].split("</header>")[0]
     assert '<use href="#i-wordmark"/>' in resp.text
+
+
+def test_a_signed_in_person_s_error_page_has_the_app_nav_and_no_share_bar(app, conn):
+    resp = _client(app, conn, "admin").get("/no/such/page", headers=_HTML)
+
+    assert resp.status_code == 404
+    assert _NAV in resp.text
+    assert 'class="share-bar"' not in resp.text
 
 
 @pytest.mark.parametrize("read", ["resolve_cached_session", "get_user_role"])

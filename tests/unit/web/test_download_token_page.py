@@ -90,7 +90,7 @@ class TestDownloadPageGet:
         assert ctx["item"] is not None
         assert ctx["item"]["title"] == "Dune"
 
-    def test_invalid_token_renders_expired_state(self, app_factory, conn, templates_stub):
+    def test_invalid_token_renders_invalid_state(self, app_factory, conn, templates_stub):
         app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)
 
@@ -98,11 +98,11 @@ class TestDownloadPageGet:
 
         assert resp.status_code == 200
         ctx = resp.json()
-        assert ctx["state"] == "expired"
+        assert ctx["state"] == "invalid"
         assert ctx["item"] is None
 
-    def test_overlong_token_renders_expired_state(self, app_factory, conn, templates_stub):
-        """GET with a token over 4096 chars returns state=expired without decoding."""
+    def test_overlong_token_renders_invalid_state(self, app_factory, conn, templates_stub):
+        """GET with a token over 4096 chars returns state=invalid without decoding."""
         app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)
 
@@ -111,7 +111,7 @@ class TestDownloadPageGet:
 
         assert resp.status_code == 200
         ctx = resp.json()
-        assert ctx["state"] == "expired"
+        assert ctx["state"] == "invalid"
 
     def test_valid_token_for_movie_already_in_library(
         self, app_factory, conn, secret_key, templates_stub

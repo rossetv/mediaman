@@ -28,6 +28,7 @@ from .aes import (
 from .rotation import RotationError, RotationReport, reencrypt_settings
 from .tokens import (
     device_token_is_of,
+    download_token_expired,
     generate_device_token,
     generate_download_token,
     generate_keep_token,
@@ -77,6 +78,7 @@ __all__ = [
     "sign_tmdb_image_url",
     "site_tmdb_image_url",
     "validate_device_token",
+    "download_token_expired",
     "validate_download_token",
     "validate_keep_token",
     "validate_poll_token",

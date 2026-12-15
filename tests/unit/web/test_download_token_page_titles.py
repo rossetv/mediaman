@@ -63,6 +63,53 @@ def test_a_link_that_does_not_work_says_so_in_its_title(client, token) -> None:
     assert _title(resp.text) == "Link does not work · mediaman"
 
 
+_BROKEN = "It may have run out, or part of it may be missing."
+_EXPIRED = "Links in our emails work for 14 days."
+
+
+@pytest.mark.parametrize("token", ["abc.def", "this.is.not.a.valid.token", "x" * 4097])
+def test_a_link_that_is_not_a_genuine_one_is_told_as_broken_not_expired(client, token) -> None:
+    text = client.get(f"/download/{token}").text
+
+    assert _BROKEN in text
+    assert _EXPIRED not in text
+
+
+def test_a_genuine_link_past_its_days_is_told_as_expired(client, secret_key) -> None:
+    token = generate_download_token(
+        email="a@example.com",
+        action="download",
+        title="Dune",
+        media_type="movie",
+        tmdb_id=42,
+        recommendation_id=None,
+        secret_key=secret_key,
+        ttl_days=-1,
+    )
+
+    text = client.get(f"/download/{token}").text
+
+    assert _EXPIRED in text
+    assert _BROKEN not in text
+
+
+def test_a_link_signed_with_another_key_is_told_as_broken(client) -> None:
+    token = generate_download_token(
+        email="a@example.com",
+        action="download",
+        title="Dune",
+        media_type="movie",
+        tmdb_id=42,
+        recommendation_id=None,
+        secret_key="another-key-entirely-" * 3,
+        ttl_days=-1,
+    )
+
+    text = client.get(f"/download/{token}").text
+
+    assert _BROKEN in text
+
+
 def test_too_many_looks_answer_429_with_a_wait_and_their_own_title(client) -> None:
     cap = _download_confirm._DOWNLOAD_LIMITER_GET._max_attempts
     for _ in range(cap):
