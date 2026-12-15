@@ -3,6 +3,7 @@ title's detail and a season's episodes, for viewers and admins alike."""
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 import threading
 import time
@@ -34,6 +35,7 @@ from mediaman.web.routes.watch import catalog_api, pages, title_seasons
 from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
+    insert_kept_show,
     insert_media_item,
     insert_scheduled_action,
     insert_settings,
@@ -240,8 +242,10 @@ def plex(monkeypatch):
     return fake
 
 
-def _evict(conn, key, title, *, tmdb_id=None, tvdb_id=None, season=None) -> None:
-    audit_id = log_audit(conn, key, "evicted", "for:Quiet Engines", space_bytes=14 << 30)
+def _evict(
+    conn, key, title, *, tmdb_id=None, tvdb_id=None, season=None, detail="for:Quiet Engines"
+) -> None:
+    audit_id = log_audit(conn, key, "evicted", detail, space_bytes=14 << 30)
     record_deleted_media(
         conn,
         audit_id,
@@ -823,6 +827,73 @@ class TestLibraryTitle:
 
         assert not (ADMIN_KEYS | {"keep_allowed"}) & body.keys()
 
+    @pytest.mark.parametrize(
+        ("ref", "keep", "kept"),
+        [
+            ("movie-100", None, False),
+            ("movie-100", "forever", True),
+            ("movie-100", "snoozed", True),
+            ("movie-100", "snooze over", False),
+            ("show-500", None, False),
+            ("show-500", "show", True),
+            ("show-500", "one season", False),
+        ],
+    )
+    def test_an_admin_is_told_ahead_whether_a_keep_holds_the_title(
+        self, admin, library, tmdb, arr, plex, ref, keep, kept
+    ):
+        later = (now_utc() + timedelta(days=20)).isoformat()
+        earlier = (now_utc() - timedelta(days=1)).isoformat()
+        if keep == "forever":
+            insert_scheduled_action(library, media_item_id="100", action="protected_forever")
+        elif keep in ("snoozed", "snooze over"):
+            at = later if keep == "snoozed" else earlier
+            insert_scheduled_action(library, media_item_id="100", action="snoozed", execute_at=at)
+        elif keep == "show":
+            insert_kept_show(
+                library, show_rating_key="500", show_title="Glass Coast", action="protected_forever"
+            )
+        elif keep == "one season":
+            insert_scheduled_action(library, media_item_id="501", action="protected_forever")
+
+        assert admin.get(f"/api/watch/title/{ref}").json()["facts_ahead"]["kept"] is kept
+
+    def test_an_admin_who_watched_a_film_last_is_told_so_ahead(
+        self, admin, library, tmdb, arr, plex
+    ):
+        before = admin.get("/api/watch/title/movie-100").json()["facts_ahead"]
+        library.execute(
+            "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, updated_at) VALUES ('admin', '100', '100', 600, 6000, ?)",
+            (now_utc().isoformat(),),
+        )
+        library.commit()
+        after = admin.get("/api/watch/title/movie-100").json()["facts_ahead"]
+
+        assert (before["watched_by_you"], after["watched_by_you"]) == (False, True)
+
+    def test_a_viewer_is_told_nothing_ahead_of_facts_they_are_not_shown(
+        self, viewer, library, tmdb, arr, plex
+    ):
+        insert_scheduled_action(library, media_item_id="100", action="protected_forever")
+
+        assert "facts_ahead" not in viewer.get("/api/watch/title/movie-100").json()
+        assert "facts_ahead" not in viewer.get("/api/watch/title/show-500").json()
+
+    def test_facts_that_fail_to_be_read_ahead_leave_the_title_whole(
+        self, admin, library, tmdb, arr, plex, monkeypatch
+    ):
+        def broken(*args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(catalog_api, "_admin_facts", broken)
+
+        resp = admin.get("/api/watch/title/movie-100")
+
+        assert resp.status_code == 200
+        assert resp.json()["title"] == "The Glasshouse"
+        assert "facts_ahead" not in resp.json()
+
     def test_a_show_says_which_of_its_seasons_were_evicted_and_none_leaves(
         self, viewer, library, no_tmdb, arr, plex
     ):
@@ -1252,6 +1323,14 @@ class TestTmdbTitle:
             "url": "/api/media/redownload",
             "body": {"title": "Glass Onion", "tmdb_id": 12},
         }
+
+    def test_only_an_admin_is_told_ahead_of_an_evicted_film_s_facts_through_tmdb(
+        self, viewer, admin, library, tmdb, arr
+    ):
+        _evict(library, "120", "Glass Onion", tmdb_id=12)
+
+        assert "facts_ahead" in admin.get("/api/watch/title/tmdb-movie-12").json()
+        assert "facts_ahead" not in viewer.get("/api/watch/title/tmdb-movie-12").json()
 
     def test_an_evicted_film_asked_for_again_is_queued(self, viewer, library, tmdb, arr):
         _evict(library, "120", "Glass Onion", tmdb_id=12)
@@ -2362,6 +2441,23 @@ class TestEvictedTitleWithoutTmdb:
         assert (body["title"], body["kind"]) == ("Far Shore", "show")
         assert [s["season"] for s in body["evicted_seasons"]] == [3]
         assert [s["number"] for s in body["seasons"]] == [3]
+
+    def test_a_viewer_is_told_nothing_ahead_of_an_evicted_film_s_facts(
+        self, viewer, no_answer, arr, conn
+    ):
+        _evict(conn, "901", "Lantern", tmdb_id=4242)
+
+        assert "facts_ahead" not in viewer.get("/api/watch/title/tmdb-movie-4242").json()
+
+    @pytest.mark.parametrize(("detail", "said"), [("for:Quiet Engines", True), ("odd", False)])
+    def test_an_admin_is_told_ahead_whether_an_evicted_film_says_what_its_room_went_to(
+        self, admin, no_answer, arr, conn, detail, said
+    ):
+        _evict(conn, "901", "Lantern", tmdb_id=4242, detail=detail)
+
+        ahead = admin.get("/api/watch/title/tmdb-movie-4242").json()["facts_ahead"]
+
+        assert (ahead["evicted_for"], ahead["kept"]) == (said, False)
 
     def test_a_title_never_evicted_is_still_503_without_tmdb(self, viewer, no_tmdb, arr):
         assert viewer.get("/api/watch/title/tmdb-movie-4242").status_code == 503

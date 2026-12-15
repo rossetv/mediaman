@@ -2431,6 +2431,14 @@ def test_an_admin_sees_what_an_evicted_film_was_evicted_for() -> None:
     assert "/api/watch/admin/title/tmdb-movie-6001" in out["gets"]
 
 
+def test_a_film_on_disk_again_holds_a_row_for_the_date_it_came_only_when_its_facts_have_one() -> (
+    None
+):
+    rows = _evicted("backOnDiskPlaceholder")
+    assert rows["false"] == ["Size on disk", "Last watched", "Cleanup", "Keep"]
+    assert rows["true"] == ["Size on disk", "Added", "Last watched", "Cleanup", "Keep"]
+
+
 def test_from_ready_an_admin_sees_the_film_on_disk_staying_at_least_a_day() -> None:
     ready = _evicted("adminFacts")["ready"]
     assert ready[ready.index("Size on disk") + 1] == "14.2 GB"

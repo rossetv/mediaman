@@ -844,7 +844,8 @@ const scenarios = {
   },
 
   // Closed after the address alone opened it: which of the title's cards has the focus, where the
-  // first is on its way out and the next is not shown; and a TMDB title that the library holds.
+  // first is on its way out, the next is not shown and the one after is below the screen; and a TMDB
+  // title that the library holds.
   async directLinkFocus() {
     const p = load({ hash: '#title=show-300', routes: { '/api/watch/title/show-300': LIB_SHOW } });
     const rows = p.doc.querySelector('.watch-rows');
@@ -852,6 +853,8 @@ const scenarios = {
     first.closest('.watch-card').classList.add('is-leaving');
     const unseen = rows.appendChild(build(p.doc, ['a', { 'data-title-ref': 'show-300', id: 'unseen' }]));
     unseen.getClientRects = () => [];
+    const below = rows.appendChild(build(p.doc, ['a', { 'data-title-ref': 'show-300', id: 'below' }]));
+    below.getBoundingClientRect = () => ({ top: 2400, bottom: 2420, left: 0, right: 20, width: 20, height: 20 });
     rows.appendChild(build(p.doc, ['a', { 'data-title-ref': 'show-300', id: 'shown' }]));
     p.run();
     await settle();
@@ -3158,7 +3161,7 @@ const scenarios = {
       if (inLibrary) link.setAttribute('data-in-library', '');
       p.run();
       click(p.doc, link);
-      return [p.ttl().querySelectorAll('.ttl-facts__skel').length, p.q('.ttl__actions').children.length];
+      return [p.ttl().querySelectorAll('.ttl-facts dd.is-pending').length, p.q('.ttl__actions').children.length];
     };
     const run = (ref, admin, begun) => {
       const p = load({ admin, adminApi: {}, routes: { ['/api/watch/title/' + ref]: pending } });
@@ -3166,7 +3169,7 @@ const scenarios = {
       if (begun) card.appendChild(build(p.doc, ['progress', { class: 'watch-bar' }]));
       p.run();
       p.ctx.MMWatch.detail.open(ref, { title: 'X', origin: card });
-      return [p.ttl().querySelectorAll('.ttl-facts .ttl-facts__skel').length, p.q('.ttl__lead').querySelectorAll('.ttl__progress').length];
+      return [p.ttl().querySelectorAll('.ttl-facts dd.is-pending').length, p.q('.ttl__lead').querySelectorAll('.ttl__progress').length];
     };
     return { admin: run('movie-120', true, true), viewer: run('movie-120', false, false), elsewhere: run('tmdb-movie-77', true, true),
       trending: [onTrending(true, true), onTrending(true, false), onTrending(false, true)] };
