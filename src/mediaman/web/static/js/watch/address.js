@@ -774,13 +774,14 @@
     go();
   }
 
-  /* Whether the focus is in *scroller* where it would be wholly off the screen with the row at *left*. */
+  /* Whether the focus is in *scroller* where less than half of it would show with the row at *left*. */
   function focusedPast(scroller, left) {
     var f = document.activeElement;
     if (!f || f === scroller || !scroller.contains(f)) return false;
     var r = f.getBoundingClientRect();
     var x = r.left - scroller.getBoundingClientRect().left + scroller.scrollLeft;
-    return x + r.width <= left || x >= left + scroller.clientWidth;
+    var shown = Math.min(x + r.width, left + scroller.clientWidth) - Math.max(x, left);
+    return shown < r.width / 2;
   }
 
   function seen(node) {

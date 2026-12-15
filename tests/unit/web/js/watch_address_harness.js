@@ -146,6 +146,21 @@ function comeBack() {
   return open(tab, { unstarted: true });
 }
 
+// The row is held at 1148 and 100 px wide; a 50 px card stands at *at* along its content and is focused as the row is scrolled to 1200.
+function focusedAt(at) {
+  const p = comeBack();
+  const s = rowOf(p, 'movies', 2000);
+  const card = s.appendChild(build(p.doc, ['a', { 'data-title-ref': 'tmdb-movie-1' }]));
+  s.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 200, width: 100, height: 200 });
+  card.getBoundingClientRect = () => ({ left: at - s.scrollLeft, right: at + 50 - s.scrollLeft, top: 0, bottom: 200, width: 50, height: 200 });
+  p.address.start();
+  p.frame(4);
+  card.focus();
+  s.scrollTo({ left: 1200 });
+  p.frame(4);
+  return { left: s.scrollLeft };
+}
+
 const scenarios = {
   async theTabNamesWhatIsOpenAndRestoresItsOwnTitle() {
     const p = open(makeTab('/watch'));
@@ -371,19 +386,14 @@ const scenarios = {
     return { focused: run(true), alone: run(false) };
   },
 
-  // A focused card that only peeks into view at the held place does not make the row the person's.
-  async aRowScrolledWithAPeekingCardFocused() {
-    const p = comeBack();
-    const s = rowOf(p, 'movies', 2000);
-    const card = s.appendChild(build(p.doc, ['a', { 'data-title-ref': 'tmdb-movie-1' }]));
-    s.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 200, width: 100, height: 200 });
-    card.getBoundingClientRect = () => ({ left: 1228 - s.scrollLeft, right: 1278 - s.scrollLeft, top: 0, bottom: 200, width: 50, height: 200 });
-    p.address.start();
-    p.frame(4);
-    card.focus();
-    s.scrollTo({ left: 1200 });
-    p.frame(4);
-    return { left: s.scrollLeft };
+  // A focused card that is mostly shown at the held place does not make the row the person's;
+  // one that is mostly hidden there does, so the hold does not put the row back to where it barely peeks.
+  async aRowScrolledWithAFocusedCardMostlyShown() {
+    return focusedAt(1218);
+  },
+
+  async aRowScrolledWithAFocusedCardMostlyHidden() {
+    return focusedAt(1228);
   },
 
   // A row put back when it grows, with nothing being followed, still leaves a focused card off the screen where it is.
