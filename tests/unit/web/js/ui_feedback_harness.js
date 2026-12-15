@@ -493,5 +493,36 @@ function sameThrice() {
   const toasts = [ui.error('Nope'), ui.error('Nope'), ui.error('Nope')];
   return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length, same: toasts[0] === toasts[2] };
 }
-const scenarios = { same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* The same refusal asked twice a second apart differs only in its count, and is one toast. */
+function countdown() {
+  const doc = makeDocument();
+  const frames = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout() {}, requestAnimationFrame(fn) { frames.push(fn); }, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const first = ctx.UIFeedback.error('Too many changes. Try again in 48 seconds.');
+  ctx.UIFeedback.error('Too many changes. Try again in 47 seconds.');
+  frames.forEach((fn) => fn());
+  return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length, said: first.textContent.replace('Too many changes. ', '') };
+}
+function numbered() {
+  const doc = makeDocument();
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout() {}, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  ctx.UIFeedback.error('Couldn’t delete 1917.');
+  ctx.UIFeedback.error('Couldn’t delete 2012.');
+  return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length };
+}
+const scenarios = { numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

@@ -180,6 +180,14 @@ def test_a_message_shown_again_takes_the_new_stay_and_time_and_an_error_is_said_
     }
 
 
+def test_an_error_that_counts_down_shown_again_is_one_toast_with_the_new_count() -> None:
+    assert _run("countdown") == {"count": 1, "said": "Try again in 47 seconds."}
+
+
+def test_errors_that_differ_in_a_number_that_is_not_a_countdown_are_two_toasts() -> None:
+    assert _run("numbered") == {"count": 2}
+
+
 def test_an_error_shown_three_times_in_one_tick_is_one_toast() -> None:
     assert _run("sameThrice") == {"count": 1, "same": True}
 
