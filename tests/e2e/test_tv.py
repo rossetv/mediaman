@@ -685,5 +685,58 @@ def test_hls_js_plays_a_film_on_the_tv_without_a_worker_where_its_worker_cannot_
     assert asked_for == [HLS_WORKER]
 
 
+# The page's failed start, its buttons shown in the middle of a page of its own: a start that
+# never played. (Idle's buttons sit a level further in.)
+FAILED_START = "() => !!document.querySelector('.page > .mid #b0') && !document.getElementById('v').currentTime"
+
+
+def _start_failing(browser, mediaman: _Mediaman, status: int):
+    """A /tv page playing the film through hls.js, its playlist answered *status* until the page
+    gives the start up: the page, and how many times it asked for the playlist."""
+    context = browser.new_context(viewport=VIEWPORT)
+    page = context.new_page()
+    failing = {"on": True, "asked": 0}
+
+    def playlist(route) -> None:
+        failing["asked"] += 1
+        if failing["on"]:
+            route.fulfill(status=status, body="no")
+        else:
+            route.continue_()
+
+    page.route("**/index.m3u8*", playlist)
+    screen = _paired(context.request, mediaman)
+    page.add_init_script(f"localStorage.setItem('mm-tv', {json.dumps(screen.token)})")
+    page.add_init_script(NO_HLS_OF_ITS_OWN)
+    page.goto(f"{mediaman.url}/tv")
+    page.wait_for_selector(".tva.on .tvc.is-f")
+    asked = screen.post("play", {"rating_key": FILM, "position_s": 0, "confirm": False})
+    assert asked.status == 200, asked.text()
+    page.wait_for_function(FAILED_START, timeout=60000)
+    return page, failing
+
+
+def test_a_start_plex_failed_tries_again_by_itself_and_plays_once_plex_answers(browser, mediaman):
+    page, failing = _start_failing(browser, mediaman, 500)
+    try:
+        failing["on"] = False
+        # No key is pressed: the TV asks again by itself.
+        page.wait_for_function("() => document.getElementById('v').currentTime > 1", timeout=30000)
+    finally:
+        page.context.close()
+
+
+def test_a_start_mediaman_refused_waits_for_a_key_and_is_not_asked_again(browser, mediaman):
+    page, failing = _start_failing(browser, mediaman, 404)
+    try:
+        asked = failing["asked"]
+        # Past the first try by itself, which comes five seconds after a start that could clear.
+        page.wait_for_timeout(8000)
+        assert failing["asked"] == asked
+        assert page.evaluate(FAILED_START)
+    finally:
+        page.context.close()
+
+
 if __name__ == "__main__":
     _serve(Path(sys.argv[1]), int(sys.argv[2]))

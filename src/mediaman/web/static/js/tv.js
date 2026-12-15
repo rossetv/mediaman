@@ -766,7 +766,10 @@
   var triedPlay = null;
   // Plex out of reach is asked again by itself, further apart each time, for about three minutes,
   // until someone presses a key. Each try that fails is a new play: they are counted till one plays.
+  // A start whose stream never came is asked again the first few of those times, as each try waits on its stream.
   var RETRY_S = [5, 10, 20, 40, 40, 40];
+  var START_RETRIES = 3;
+  var refusedOf = null;      // the play whose stream mediaman refused, which asking again would not change
   var retries = 0, retryTimer = null, retryStopped = false;
   var retryOf = null;        // the play the last try was asked for: the play after it is that try
   var lostChange = null;     // the play picked up without the change of tracks a restart lost, and its words, till said
@@ -835,8 +838,10 @@
   }
 
   function retrying() {
-    return Boolean(play) && play.state === 'failed' && play.error === 'unreachable' && !retryStopped &&
-      retries < RETRY_S.length && (!askNote || askNote === WHY.unreachable || askNote === WHY.silent);
+    if (!play || play.state !== 'failed' || retryStopped) return false;
+    var clears = play.error === 'unreachable' ? retries < RETRY_S.length :
+      play.error === 'not_coming' && refusedOf !== play.play_id && retries < START_RETRIES;
+    return clears && (!askNote || askNote === WHY.unreachable || askNote === WHY.silent);
   }
   function retryPlex() {
     retryTimer = null;
@@ -1375,6 +1380,9 @@
     h.on(window.Hls.Events.ERROR, function (event, data) {
       if (h !== hls || !data.fatal) return;
       var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
+      // A 4xx, but for a timeout or too many asked at once, is mediaman's own no: asked again, it says no again.
+      var code = data.response && data.response.code;
+      refusedOf = !media && code >= 400 && code < 500 && code !== 408 && code !== 429 ? id : null;
       if (media && copyFailed()) return;
       broke(media);
     });
@@ -2105,7 +2113,10 @@
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
       'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
-  var RETRYING = 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.';
+  var RETRYING = {
+    unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.',
+    not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Trying again by itself.'
+  };
   var FOR_GOOD = { unplayable: 1, unplayable_dolby_vision_5: 1 };
 
   /* ── another copy of a file that cannot play, asked for here as on a phone ──
@@ -2605,7 +2616,7 @@
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
       var why = WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
-      return page(middle(title, retrying() ? RETRYING : askNote || why || WHY.tv, acts));
+      return page(middle(title, retrying() ? RETRYING[play.error] : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
