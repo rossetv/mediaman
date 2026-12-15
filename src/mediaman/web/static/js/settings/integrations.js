@@ -573,7 +573,7 @@
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
     var failed = f.down + f.refused;
     var said = summary();
-    line.textContent = failed ? failureWords(f) : said.checking ? line.getAttribute('data-idle') : said.text;
+    line.textContent = said.checking ? (failed ? failureWords(f) : line.getAttribute('data-idle')) : said.text;
     line.classList.toggle('is-bad', !!(failed || said.problems));
   }
 

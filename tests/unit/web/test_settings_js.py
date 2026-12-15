@@ -162,7 +162,10 @@ def test_the_list_says_how_many_services_are_not_answering_or_how_many_are_conne
     # Plex and Sonarr set up; Radarr, NZBGet and Email, which mediaman needs, are not; the rest,
     # which it can do without, are only not set up.
     out = _run("listLine")
-    assert out["down"] == {"text": "1 service is not answering", "bad": True}
+    assert out["down"]["text"].replace("\u00a0", " ") == (
+        "4 services need attention · 1 connected · 4 not set up"
+    )
+    assert out["down"]["bad"] is True
     assert out["up"]["text"].replace("\u00a0", " ") == (
         "3 services need attention · 2 connected · 4 not set up"
     )
@@ -177,8 +180,10 @@ def test_a_refused_key_reads_as_refused_and_is_counted_apart_from_not_answering(
         assert first[svc]["refused"] is True and first[svc]["err"] is True
         assert "refused" in first[svc]["label"].lower()
         assert "answering" not in first[svc]["label"].lower()
-    assert "1 not answering" in first["line"]
-    assert "2 keys refused" in first["line"]
+    # the list's line is the shared summary, which counts every service needing attention
+    assert first["line"].replace("\u00a0", " ") == (
+        "6 services need attention · 0 connected · 3 not set up"
+    )
     assert first["badge"] == "3"
     assert out["after"] == {"label": "Not answering", "refused": False, "err": True}
 

@@ -379,6 +379,8 @@ def test_ai_is_set_up_only_once_the_chosen_provider_has_a_key() -> None:
         dict.fromkeys(SERVICES, "ok"),
         {**dict.fromkeys(SERVICES, "ok"), "docker": "off", "omdb": "off"},
         {**dict.fromkeys(SERVICES, "ok"), "email": "off", "tmdb": "off"},
+        {**dict.fromkeys(SERVICES, "ok"), "radarr": "err"},
+        {**dict.fromkeys(SERVICES, "ok"), "plex": "err", "radarr": "warn", "sonarr": "off"},
     ],
 )
 def test_the_section_list_counts_the_services_as_the_overview_does(tones) -> None:
