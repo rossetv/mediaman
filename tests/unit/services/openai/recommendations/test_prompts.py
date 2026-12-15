@@ -7,7 +7,10 @@ import re
 from datetime import UTC, datetime
 
 import pytest
+import requests
 
+from mediaman.services.ai.call import AIUnavailable
+from mediaman.services.openai import client as client_mod
 from mediaman.services.openai.recommendations import prompts
 from mediaman.services.openai.recommendations.candidates import Candidate
 from mediaman.services.openai.recommendations.prompts import (
@@ -18,6 +21,7 @@ from mediaman.services.openai.recommendations.prompts import (
     strip_season_suffix,
 )
 from mediaman.services.openai.recommendations.reasons import checked_reason
+from tests.helpers.factories import insert_settings
 
 
 class TestStripSeasonSuffix:
@@ -247,7 +251,9 @@ def _answering(monkeypatch, items=()):
     """Answer every call with *items*; returns the calls, each as the arguments it was given."""
     calls: list[dict] = []
 
-    def fake(job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False):
+    def fake(
+        job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False, **_
+    ):
         calls.append(
             {
                 "job": job,
@@ -479,3 +485,23 @@ class TestOwnTitles:
         assert 10 < self._own_most(40) < self._own_most(50) < 30
         assert self._own_most(20) == 7
         assert self._own_most(80) == 40
+
+
+class TestFirstCallWait:
+    @pytest.mark.parametrize(("kept", "wait"), [(None, 300.0), ("20", 360.0), ("30", 480.0)])
+    def test_a_person_s_first_call_waits_longer_the_more_picks_it_asks_for(
+        self, conn, monkeypatch, kept, wait
+    ):
+        insert_settings(
+            conn, openai_api_key="sk-test", **({"ai_picks_per_person": kept} if kept else {})
+        )
+        sent = []
+
+        def time_out(path, **kwargs):
+            sent.append(kwargs["timeout"])
+            raise requests.Timeout("slow")
+
+        monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", time_out)
+        with pytest.raises(AIUnavailable):
+            prompts.generate_personal(conn, make_portrait([{"title": "A", "type": "movie"}]))
+        assert sent == [(5.0, wait)]

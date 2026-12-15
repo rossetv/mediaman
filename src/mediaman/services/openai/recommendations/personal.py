@@ -19,7 +19,7 @@ from mediaman.core.time import now_utc
 from mediaman.services.ai import options as ai_options
 from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import key_state
-from mediaman.services.ai.options import option, picks_asked
+from mediaman.services.ai.options import option, picks_asked, picks_seconds
 from mediaman.services.eviction.line import scan_zone
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
@@ -70,11 +70,6 @@ logger = logging.getLogger(__name__)
 
 #: Titles a person must have played before picks are made from them.
 MIN_TITLES = 5
-# One person's picks once their candidates are found: the model's answer, which grows with the
-# picks asked for (40 have taken over three minutes at medium effort), and the look-ups and the
-# mix call after it, which get what is left.
-_PERSON_SECONDS_BASE = 120.0
-_SECONDS_PER_PICK_ASKED = 6.0
 # A scan begins no one's picks once each person it may serve has had their time, nor after twenty
 # minutes, which bounds how late the weekly email goes out after it.
 _SCAN_MOST_SECONDS = 1200.0
@@ -90,8 +85,7 @@ _OUTCOME_AFTER = timedelta(days=3)
 
 
 def _person_seconds(conn: sqlite3.Connection) -> float:
-    asked = picks_asked(option(conn, "ai_picks_per_person"))
-    return _PERSON_SECONDS_BASE + _SECONDS_PER_PICK_ASKED * asked
+    return picks_seconds(picks_asked(option(conn, "ai_picks_per_person")))
 
 
 def has_enough_plays(conn: sqlite3.Connection, username: str) -> bool:

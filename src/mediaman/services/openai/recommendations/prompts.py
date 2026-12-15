@@ -18,7 +18,7 @@ from urllib.parse import quote as urlquote
 
 from mediaman.core.time import now_utc
 from mediaman.services.ai.call import ask
-from mediaman.services.ai.options import OPTIONS, option, picks_asked
+from mediaman.services.ai.options import OPTIONS, option, picks_asked, picks_seconds
 from mediaman.services.openai.client import holds_domain, is_web_search_enabled
 from mediaman.services.openai.recommendations._types import RecommendationItem
 from mediaman.services.openai.recommendations.candidates import Candidate
@@ -711,6 +711,7 @@ def generate_personal(
         conn,
         secret_key=secret_key,
         schema=_PERSONAL_SCHEMA,
+        read_seconds=picks_seconds(asked),
     )
     chosen: dict[tuple[str, str], Candidate] = {}
     for item in items:

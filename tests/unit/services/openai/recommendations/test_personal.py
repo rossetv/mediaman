@@ -76,7 +76,9 @@ def openai(monkeypatch):
     """Answers every call with ``items`` (or raises ``error``); ``prompts`` are what was sent."""
     fake = MagicMock(prompts=[], items=[], error=None)
 
-    def call(job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False):
+    def call(
+        job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False, **_
+    ):
         fake.prompts.append(f"{instructions}\n{prompt}")
         if fake.error:
             raise fake.error

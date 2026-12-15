@@ -34,6 +34,11 @@ def picks_every_days(conn: sqlite3.Connection | None) -> int:
 # The model is asked for more picks than are kept, so that checking them leaves a choice.
 _ASKED_LEAST = 30
 _ASKED_MOST = 60
+# One person's picks once their candidates are found: the model's answer, which grows with the
+# picks asked for (40 have taken over three minutes at medium effort), and the look-ups and the
+# mix call after it, which get what is left.
+_PERSON_SECONDS_BASE = 120.0
+_SECONDS_PER_PICK_ASKED = 6.0
 
 
 def option(conn: sqlite3.Connection | None, key: str) -> int:
@@ -47,3 +52,9 @@ def option(conn: sqlite3.Connection | None, key: str) -> int:
 def picks_asked(kept: int) -> int:
     """How many picks the model is asked for, to keep *kept* of them."""
     return min(_ASKED_MOST, max(_ASKED_LEAST, 2 * kept))
+
+
+def picks_seconds(asked: int) -> float:
+    """The time one person's picks may take with *asked* picks asked for, once their candidates
+    are found; also the longest the first call for them waits for its answer."""
+    return _PERSON_SECONDS_BASE + _SECONDS_PER_PICK_ASKED * asked

@@ -93,6 +93,7 @@ def ask(
     web_search: bool = False,
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
+    read_seconds: float | None = None,
 ) -> list[dict[str, object]]:
     """Ask the chosen provider's model for *job* and return the items of its JSON answer.
 
@@ -107,6 +108,9 @@ def ask(
     is on too, since web pages can carry instructions to the model. With *on_item* and no
     web search the answer is streamed: *on_item* is given each item as soon as it arrives,
     and *on_event* is called at every event of the stream, so it may raise to end the call.
+
+    *read_seconds* lets a call that is not streamed wait longer than usual for its answer; a
+    streamed one waits on its events, so it needs no more.
 
     The model thinks as hard as the job's effort setting says, brought to the nearest level
     the model takes.
@@ -144,4 +148,5 @@ def ask(
         on_event=on_event,
         instructions=instructions,
         schema=schema,
+        read_seconds=read_seconds,
     )
