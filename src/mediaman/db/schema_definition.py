@@ -1015,10 +1015,12 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 
 -- The month's AI budget mails, one row a level (warn at 80% of the cap, cap at all of it): the
 -- row is claimed before the mails go, so each is sent once a month whatever runs at once.
+-- tries counts the attempts of a mail no admin has taken yet; 0 once one has.
 CREATE TABLE IF NOT EXISTS ai_budget_mails (
     month TEXT NOT NULL,
     level TEXT NOT NULL,
     sent_at TEXT NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (month, level)
 );
 

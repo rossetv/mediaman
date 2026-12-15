@@ -13,10 +13,10 @@ from mediaman.services.ai.budget import (
     claim_mail,
     dollars,
     level,
+    mail_taken,
     month_of,
     monthly_budget,
     next_month,
-    release_mail,
     spent,
     until_text,
 )
@@ -66,23 +66,21 @@ def mail_budget_levels(
     if not admins or not claim_mail(conn, at, now):
         return 0
     sent = 0
-    try:
-        site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
-        if not site.lower().startswith(("http://", "https://")):
-            site = ""
-        html = mail_template("ai_budget.html").render(
-            level=at,
-            spent=dollars(spent(conn, now)),
-            cap=dollars(monthly_budget(conn)),
-            until=until_text(next_month(now)),
-            url=f"{site}{_AI_SETTINGS}" if site else "",
-            site=site,
-        )
-        for to in admins:
-            sent += send_logged(mailer, to, _SUBJECTS[at], html, f"ai_budget_{at}")
-    finally:
-        # Once any admin has it, the month's mail of this level is never sent again.
-        if not sent:
-            release_mail(conn, at, now)
+    site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
+    if not site.lower().startswith(("http://", "https://")):
+        site = ""
+    html = mail_template("ai_budget.html").render(
+        level=at,
+        spent=dollars(spent(conn, now)),
+        cap=dollars(monthly_budget(conn)),
+        until=until_text(next_month(now)),
+        url=f"{site}{_AI_SETTINGS}" if site else "",
+        site=site,
+    )
+    for to in admins:
+        sent += send_logged(mailer, to, _SUBJECTS[at], html, f"ai_budget_{at}")
+    # A mail no admin took stays claimed: the next try is an hour on, and the last is the third.
+    if sent:
+        mail_taken(conn, at, now)
     logger.info("mail.ai_budget level=%s admins=%d sent=%d", at, len(admins), sent)
     return sent

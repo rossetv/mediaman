@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from mediaman.db import write_transaction
@@ -136,26 +136,49 @@ def dismiss_notice(conn: sqlite3.Connection, username: str, at: Level, now: date
         )
 
 
+#: How many times a month's mail is tried while no admin's provider takes it, and how long
+#: apart: a send that fails after the provider took it must not repeat every few minutes.
+MAIL_TRIES = 3
+MAIL_RETRY_AFTER = timedelta(hours=1)
+
+
 def claim_mail(conn: sqlite3.Connection, at: Level, now: datetime) -> bool:
-    """Claim the month's mail of level *at*: True for the one caller that may send it."""
+    """Claim an attempt at the month's mail of level *at*: True for the one caller that may send
+    it. A mail no admin has taken is claimed again an hour after its last attempt, up to
+    MAIL_TRIES attempts."""
+    stamp = now.astimezone(UTC)
     with write_transaction(conn):
         claimed = conn.execute(
-            "INSERT OR IGNORE INTO ai_budget_mails (month, level, sent_at) VALUES (?, ?, ?)",
-            (month_of(now), at, now.astimezone(UTC).isoformat()),
+            "INSERT OR IGNORE INTO ai_budget_mails (month, level, sent_at, tries)"
+            " VALUES (?, ?, ?, 1)",
+            (month_of(now), at, stamp.isoformat()),
         ).rowcount
+        if not claimed:
+            claimed = conn.execute(
+                "UPDATE ai_budget_mails SET tries = tries + 1, sent_at = ?"
+                " WHERE month = ? AND level = ? AND tries BETWEEN 1 AND ? AND sent_at <= ?",
+                (
+                    stamp.isoformat(),
+                    month_of(now),
+                    at,
+                    MAIL_TRIES - 1,
+                    (stamp - MAIL_RETRY_AFTER).isoformat(),
+                ),
+            ).rowcount
+    return claimed == 1
+
+
+def mail_taken(conn: sqlite3.Connection, at: Level, now: datetime) -> None:
+    """Settle the month's mail of level *at*: some admin has it, so it is never sent again."""
+    stamp = now.astimezone(UTC).isoformat()
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE ai_budget_mails SET tries = 0 WHERE month = ? AND level = ?",
+            (month_of(now), at),
+        )
         # The cap's mail says all the warning would: a warning is never sent after it.
         if at == "cap":
             conn.execute(
                 "INSERT OR IGNORE INTO ai_budget_mails (month, level, sent_at) VALUES (?, 'warn', ?)",
-                (month_of(now), now.astimezone(UTC).isoformat()),
+                (month_of(now), stamp),
             )
-    return claimed == 1
-
-
-def release_mail(conn: sqlite3.Connection, at: Level, now: datetime) -> None:
-    """Give back the month's claim of level *at* when none of its mail went out, so a later
-    check sends it."""
-    with write_transaction(conn):
-        conn.execute(
-            "DELETE FROM ai_budget_mails WHERE month = ? AND level = ?", (month_of(now), at)
-        )

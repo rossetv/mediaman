@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -159,7 +159,10 @@ def test_the_mail_says_the_spend_the_cap_the_day_and_links_to_ai_settings(conn, 
     assert "sk-live" not in html and "secret" not in html
 
 
-def test_a_mail_that_fails_to_render_is_tried_again_on_the_next_check(conn, mailer, monkeypatch):
+HOUR = timedelta(hours=1)
+
+
+def test_a_mail_that_fails_to_render_is_tried_again_an_hour_later(conn, mailer, monkeypatch):
     _spend(conn, 170)
     real = ai_budget.mail_template
 
@@ -170,10 +173,12 @@ def test_a_mail_that_fails_to_render_is_tried_again_on_the_next_check(conn, mail
     with pytest.raises(RuntimeError):
         _send(conn)
     monkeypatch.setattr(ai_budget, "mail_template", real)
-    assert _send(conn) == 2
+    assert _send(conn, NOW + HOUR) == 2
 
 
-def test_a_month_whose_every_send_failed_is_tried_again_and_then_sent_once(conn, mailer):
+def test_a_month_whose_every_send_failed_is_tried_again_an_hour_later_and_then_sent_once(
+    conn, mailer
+):
     _spend(conn, 170)
     working = mailer.send
 
@@ -183,9 +188,37 @@ def test_a_month_whose_every_send_failed_is_tried_again_and_then_sent_once(conn,
     mailer.send = refuse
     assert _send(conn) == 0
     mailer.send = working
-    assert _send(conn) == 2
-    assert _send(conn) == 0
+    assert _send(conn, NOW + HOUR) == 2
+    assert _send(conn, NOW + 2 * HOUR) == 0
     assert len(mailer.sent) == 2
+
+
+def test_a_refused_mail_is_not_retried_within_the_hour_and_gives_up_after_three_tries(conn, mailer):
+    _spend(conn, 170)
+    attempts = []
+
+    def refuse(**kwargs):
+        attempts.append(kwargs["to"])
+        raise OSError("provider down")
+
+    mailer.send = refuse
+    for minutes in (0, 10, 59, 60, 70, 120, 180, 600):
+        _send(conn, NOW + timedelta(minutes=minutes))
+    assert len(attempts) == 3 * 2
+
+
+def test_the_cap_mail_failing_leaves_no_warning_row_so_a_raised_cap_still_mails(conn, mailer):
+    _spend(conn, 210)
+    working = mailer.send
+
+    def refuse(**kwargs):
+        raise OSError("provider down")
+
+    mailer.send = refuse
+    assert _send(conn) == 0
+    mailer.send = working
+    insert_settings(conn, ai_monthly_budget="250")
+    assert _send(conn, NOW + HOUR) == 2
 
 
 def test_a_month_where_one_send_went_through_is_not_sent_again(conn, mailer):
