@@ -11,8 +11,36 @@ permissions:
   contents: read
 
 jobs:
+  changed:
+    name: Has main changed
+    runs-on: ubuntu-latest
+    # A night with no new commit would run the same tests on the same code again. Run by hand,
+    # it always runs.
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.last.outputs.run }}
+
+    steps:
+      - name: Since the last Nightly that passed
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""')"
+          echo "main is at $GITHUB_SHA; the last Nightly that passed tested ${last:-nothing}"
+          if [ "$EVENT" = workflow_dispatch ] || [ "$last" != "$GITHUB_SHA" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   e2e:
     name: Browser tests
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
     uses: ./.github/workflows/browser-tests.yml
     with:
       frames: true

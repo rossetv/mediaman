@@ -162,46 +162,41 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    # A pull request runs the browser tests only when it touches what the browser uses: the web
-    # app and the factory that serves it, the browser tests, their dependencies or the way CI
-    # runs them. Every push runs them.
+    # The browser tests a change reaches (scripts/select_e2e.py): an area's own for a change to
+    # its page, every one for a change to what the pages share, none for the backend alone.
     outputs:
-      browser: ${{ steps.diff.outputs.browser }}
+      tests: ${{ steps.select.outputs.tests }}
+      shards: ${{ steps.select.outputs.shards }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: github.event_name == 'pull_request'
         with:
           persist-credentials: false
-          # A pull request's run checks out the merge commit: its first parent is the base.
+          # A pull request's run checks out the merge commit, whose first parent is the base; a
+          # push's first parent is what main was. Either way HEAD^1 to HEAD is the change.
           fetch-depth: 2
 
-      - name: Does the browser use any of it
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
+      - name: Which browser tests it reaches
+        id: select
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "browser=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed="$(git diff --name-only HEAD^1 HEAD)"
-          echo "$changed"
-          if grep -qE '^(src/mediaman/web/|src/mediaman/app_factory\.py$|tests/e2e/|tests/conftest\.py$|pyproject\.toml$|requirements\.lock$|\.github/workflows/(ci|browser-tests)\.yml$)' <<< "$changed"; then
-            echo "browser=true" >> "$GITHUB_OUTPUT"
+          if changed="$(git diff --name-only HEAD^1 HEAD)"; then
+            echo "$changed"
+            python3 scripts/select_e2e.py <<< "$changed" | tee -a "$GITHUB_OUTPUT"
           else
-            echo "browser=false" >> "$GITHUB_OUTPUT"
+            # No parent to compare with: run everything.
+            printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   e2e:
     name: Browser tests
     needs: changes
-    if: needs.changes.outputs.browser == 'true'
-    # A pull request runs them in every engine, as main does, so a WebKit failure shows before the
-    # merge. Neither runs the tests that judge motion frame by frame: Nightly runs everything.
+    if: needs.changes.outputs.tests != 'none'
+    # Every engine, as Nightly, so a WebKit failure shows before the merge; never the tests that
+    # judge motion frame by frame, which only Nightly runs.
     uses: ./.github/workflows/browser-tests.yml
     with:
-      shards: "[1, 2, 3, 4, 5, 6]"
+      shards: ${{ needs.changes.outputs.shards }}
+      tests: ${{ needs.changes.outputs.tests != 'all' && needs.changes.outputs.tests || '' }}
 
   lint:
     name: Lint (ruff)
@@ -380,11 +375,10 @@ jobs:
     # Gate the image build on every check-job, not just tests. A lint or
     # bandit regression is not an excuse to ship.
     needs: [tests, coverage, changes, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
-    # A pull request that leaves the browser alone skips e2e; that skip must not skip the build.
-    # Any check that failed or was cancelled still stops it, and a push builds only once e2e passed.
+    # A change the browser tests don't reach skips e2e; that skip must not skip the build. Any
+    # check that failed or was cancelled still stops it.
     if: >-
-      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-      && (github.event_name == 'pull_request' || needs.e2e.result == 'success') }}
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ${{ matrix.platform.runner }}
     strategy:
       fail-fast: false
