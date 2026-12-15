@@ -967,6 +967,7 @@
   var hushed = false;        // muted by the page itself, so that the browser let it start: sound comes at a key
   var counted = 0;           // seconds played
   var stalled = false;
+  var nudges = 0;            // steps on given a stream that froze with plenty in hand, since it was loaded
   var keptAt = 0;
   var movedAt = 0, lastTime = 0, lastTick = now();
   var loadedAt = 0, countedAtLoad = 0;   // when the stream was loaded, and what had played by then
@@ -1327,6 +1328,13 @@
     for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return true;
     return false;
   }
+  /* Whether WebKit has frozen what hls.js plays: a seek made as a film starts (hls.js makes one over
+     a gap at its start, and to where it starts) can leave the playhead still, though the video holds
+     plenty past it and says it can play, or is seeking there still (video-dev/hls.js#8177). */
+  function frozen(at) {
+    return !!hls && nudges < 2 && wanted && !video.paused && at - movedAt > STALL_MS &&
+      (video.seeking || video.readyState >= 3) && ahead();
+  }
   /* Whether the video holds nothing past where it stands: what froze it is what has not come. */
   function starved() {
     var held = video.buffered, at = video.currentTime;
@@ -1357,6 +1365,7 @@
     place = from || 0;
     puts = 0;
     mends = 0;
+    nudges = 0;
     begunThere = false;
     movedAt = loadedAt = now();
     countedAtLoad = counted;
@@ -1808,6 +1817,11 @@
         if (ready && wanted && !video.paused) counted += since / 1000;
         if (stalled) { stalled = false; tell(); show(); }
         if (!ready && moving && there) begun();
+      } else if (frozen(at)) {
+        // A step on, as hls.js steps on a stall of its own, sets it going again.
+        nudges += 1;
+        movedAt = at;
+        video.currentTime = time + hls.config.nudgeOffset;
       } else if (ready && at - movedAt > STALL_MS && !stalled) {
         stalled = true;
         falteredAt = at;
@@ -1839,7 +1853,7 @@
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
       // A minute played since the stream was last loaded anew forgives the breaks before it.
-      if (counted - countedAtLoad > 60) { breaks = mends = 0; starvedAgain = false; }
+      if (counted - countedAtLoad > 60) { breaks = mends = nudges = 0; starvedAgain = false; }
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }

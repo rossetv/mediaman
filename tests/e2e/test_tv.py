@@ -662,9 +662,35 @@ NO_HLS_OF_ITS_OWN = """(() => {
 })()"""
 
 
-def _plays_by_hls(browser, mediaman: _Mediaman, *, worker_found: bool) -> tuple[list, list]:
+# WebKit can freeze a film after a seek made as it starts, as hls.js makes one over a gap at its
+# start (video-dev/hls.js#8177): from its first "playing" on, the playhead reads still, though the
+# video holds plenty past it, until the page itself moves it; *seeking*: the seek never ends, as
+# Linux WebKit's GStreamer media can leave one.
+def _frozen_at_start(seeking: bool) -> str:
+    return """(() => {
+  const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+  const seek = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
+  let held = null, frozen = false;
+  Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+    configurable: true,
+    get() { return held === null ? own.get.call(this) : held; },
+    set(t) { held = null; own.set.call(this, t); },
+  });
+  if (SEEKING) Object.defineProperty(HTMLMediaElement.prototype, 'seeking', {
+    configurable: true,
+    get() { return held !== null || seek.get.call(this); },
+  });
+  addEventListener('playing', (e) => {
+    if (!frozen) { frozen = true; held = own.get.call(e.target); }
+  }, true);
+})()""".replace("SEEKING", "true" if seeking else "false")
+
+
+def _plays_by_hls(
+    browser, mediaman: _Mediaman, *, worker_found: bool = True, frozen: str | None = None
+) -> tuple[list, list]:
     """Plays the film on a /tv page in *browser* through hls.js: the paths of the workers the page
-    asked for and of those it started."""
+    asked for and of those it started. *frozen*: an init script that freezes it as it starts."""
     context = browser.new_context(viewport=VIEWPORT)
     try:
         page = context.new_page()
@@ -679,6 +705,8 @@ def _plays_by_hls(browser, mediaman: _Mediaman, *, worker_found: bool) -> tuple[
         screen = _paired(context.request, mediaman)
         page.add_init_script(f"localStorage.setItem('mm-tv', {json.dumps(screen.token)})")
         page.add_init_script(NO_HLS_OF_ITS_OWN)
+        if frozen:
+            page.add_init_script(frozen)
         page.goto(f"{mediaman.url}/tv")
         page.wait_for_selector(".tva.on .tvc.is-f")
         asked = screen.post("play", {"rating_key": FILM, "position_s": 0, "confirm": False})
@@ -702,6 +730,11 @@ def test_hls_js_plays_a_film_on_the_tv_without_a_worker_where_its_worker_cannot_
 ):
     asked_for, _ = _plays_by_hls(browser, mediaman, worker_found=False)
     assert asked_for == [HLS_WORKER]
+
+
+@pytest.mark.parametrize("seeking", [False, True], ids=["still", "seeking"])
+def test_a_film_frozen_as_it_starts_is_stepped_on_and_plays(browser, mediaman, seeking):
+    _plays_by_hls(browser, mediaman, frozen=_frozen_at_start(seeking))
 
 
 # The page's failed start, its buttons shown in the middle of a page of its own: a start that
