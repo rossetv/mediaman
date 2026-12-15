@@ -230,6 +230,6 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
   .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }
-  .tvt-rise, .tvt-art .tvt-rise img, .tvt-pic .tvt-rise img, .tvt-fill { -webkit-transition: none; transition: none; }
+  .tvt-fill { -webkit-transition: none; transition: none; }
   .tvt-kick.is-new, .tvt-note.is-new, .tvt-say.is-new { -webkit-animation: none; animation: none; }
 }
