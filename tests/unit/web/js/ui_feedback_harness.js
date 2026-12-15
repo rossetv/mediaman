@@ -452,5 +452,31 @@ function same() {
   out.others = live().length;
   return out;
 }
-const scenarios = { same, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+
+/* The same message shown again takes the new call's stay and time, and an error is said again to a screen reader. */
+function sameAgain() {
+  const doc = makeDocument();
+  const timers = [];
+  const frames = [];
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { timers.push([fn, ms]); }, requestAnimationFrame(fn) { frames.push(fn); }, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const a = ui.toast('Saved');
+  ui.toast('Saved', { stay: true, duration: 9000 });
+  const out = { stay: a.classList.contains('ui-toast--stay'), wait: timers[timers.length - 1][1] };
+  const e = ui.error('Nope');
+  frames.length = 0;
+  ui.error('Nope');
+  out.emptied = e.textContent;
+  frames.forEach((fn) => fn());
+  out.said = e.textContent;
+  return out;
+}
+const scenarios = { same, sameAgain, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

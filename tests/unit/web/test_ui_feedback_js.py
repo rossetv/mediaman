@@ -171,6 +171,15 @@ def test_a_message_shown_again_while_it_is_up_restarts_that_toast_and_adds_no_co
     }
 
 
+def test_a_message_shown_again_takes_the_new_stay_and_time_and_an_error_is_said_again() -> None:
+    assert _run("sameAgain") == {
+        "stay": True,
+        "wait": 9000,
+        "emptied": "",
+        "said": "Nope",
+    }
+
+
 def test_a_toast_held_hidden_waits_and_gets_its_full_time_once_shown() -> None:
     assert _run("waits") == {
         "held": [True, True],

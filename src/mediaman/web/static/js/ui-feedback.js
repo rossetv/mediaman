@@ -212,7 +212,13 @@
           c.classList.contains('ui-toast--' + variant) && c.textContent === message;
       })[0];
       if (twin && restarts.has(twin)) {
-        restarts.get(twin)();
+        twin.classList.toggle('ui-toast--stay', !!opts.stay);
+        restarts.get(twin)(opts.duration || 4000);
+        if (variant === 'error') {
+          // Emptied for a frame so a screen reader hears the same words again.
+          twin.textContent = '';
+          requestAnimationFrame(function () { twin.textContent = message; });
+        }
         return twin;
       }
     }
@@ -290,7 +296,7 @@
       var mine = ++runs;
       if (!held) setTimeout(function () { if (mine === runs) expire(); }, ms);
     }
-    restarts.set(node, function () { run(duration); });
+    restarts.set(node, function (ms) { if (ms) duration = ms; run(duration); });
     function expire() {
       // Never take the button away from someone about to press it, nor an
       // error from under the pointer of someone reading it. A touch screen's
