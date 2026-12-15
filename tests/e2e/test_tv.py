@@ -664,7 +664,8 @@ NO_HLS_OF_ITS_OWN = """(() => {
 
 # WebKit can freeze a film after a seek made as it starts, as hls.js makes one over a gap at its
 # start (video-dev/hls.js#8177): from its first "playing" on, the playhead reads still, though the
-# video holds plenty past it, until the page itself moves it; *seeking*: the seek never ends, as
+# video holds plenty past it, until the page itself moves it (hls.js's own seek, which may come
+# after that "playing", only moves where it stands still); *seeking*: the seek never ends, as
 # Linux WebKit's GStreamer media can leave one.
 def _frozen_at_start(seeking: bool) -> str:
     return """(() => {
@@ -674,7 +675,10 @@ def _frozen_at_start(seeking: bool) -> str:
   Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
     configurable: true,
     get() { return held === null ? own.get.call(this) : held; },
-    set(t) { held = null; own.set.call(this, t); },
+    set(t) {
+      own.set.call(this, t);
+      held = held !== null && new Error().stack.includes('/vendor/hls/') ? t : null;
+    },
   });
   if (SEEKING) Object.defineProperty(HTMLMediaElement.prototype, 'seeking', {
     configurable: true,

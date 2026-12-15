@@ -72,6 +72,12 @@ def test_a_watch_feature_runs_its_own_tests(changed, tests):
     assert select_e2e.select([changed]) == tests
 
 
+def test_the_player_runs_every_watch_test_and_its_own():
+    got = select_e2e.select([f"{W}static/js/player.js"])
+    assert f"{E2E}test_player.py" in got and f"{E2E}watch/test_search.py" in got
+    assert not set(got) & set(TV)
+
+
 def test_a_file_watch_features_share_runs_every_watch_test():
     got = select_e2e.select([f"{W}static/js/watch/core.js"])
     assert len(got) > 15
