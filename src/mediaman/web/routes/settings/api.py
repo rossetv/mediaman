@@ -17,6 +17,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import threading
@@ -35,6 +36,7 @@ from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_
 from mediaman.core.audit import security_event
 from mediaman.core.time import now_iso
 from mediaman.db import get_db
+from mediaman.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.services.ai import claude
 from mediaman.services.ai.call import PROVIDER_NAMES, get_provider
 from mediaman.services.ai.models import current_model
@@ -45,6 +47,7 @@ from mediaman.services.infra import (
     SafeHTTPError,
     SSRFRefused,
     disk_usage_allowed_roots,
+    path_within_delete_roots,
     resolve_safe_readonly_path,
 )
 from mediaman.services.infra.settings_reader import get_setting
@@ -735,11 +738,12 @@ _MISSING: dict[str, float] = {}
 _NOT_ALLOWED: dict[str, float] = {}
 
 
-def _read_safe_disk_usage(path: str) -> dict[str, float]:
+def _read_safe_disk_usage(path: str, delete_roots: list[str] | None = None) -> dict[str, float]:
     """Return the usage of *path*'s disk, or ``_NOT_ALLOWED`` or ``_MISSING`` in its place.
 
     What is not allowed is the same whether or not it exists: only a path under an allowed
-    root may be told from a missing one.
+    root may be told from a missing one. ``deletable`` says whether a file in the folder lies
+    inside *delete_roots*, as the deletion guard counts it.
     """
     resolved = resolve_safe_readonly_path(path, disk_usage_allowed_roots())
     if resolved is None:
@@ -756,6 +760,8 @@ def _read_safe_disk_usage(path: str) -> dict[str, float]:
         "used_bytes": usage.used,
         "free_bytes": usage.free,
         "usage_pct": round(usage.used / usage.total * 100, 1) if usage.total > 0 else 0.0,
+        # The folder itself may be a root, which the guard does not count as inside one.
+        "deletable": path_within_delete_roots(os.path.join(path, "_"), delete_roots or []),
     }
 
 
@@ -768,7 +774,8 @@ def api_disk_usage(
     if len(path) > 4096:
         return respond_err("path_too_long", status=400)
 
-    usage = settings_disk_reads.read(path, _read_safe_disk_usage)
+    roots = read_delete_allowed_roots_setting(get_db(), quiet=True)
+    usage = settings_disk_reads.read(path, lambda p: _read_safe_disk_usage(p, roots))
     if usage is None:
         return respond_err("fetch_failed", message="Couldn’t read how full the disk is. Try again.")
     if usage is _NOT_ALLOWED:

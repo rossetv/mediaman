@@ -1281,6 +1281,29 @@ def test_each_library_card_says_which_libraries_share_its_disk() -> None:
     assert "Alone on its disk" in out["afterGone"]
 
 
+def test_a_folder_plex_does_not_keep_the_library_in_or_outside_the_delete_roots_is_warned_of() -> (
+    None
+):
+    out = _run("folderWarnings")
+    # Plex's own folder, or one holding it, inside the delete roots: no warning
+    assert out["matching"] == {"text": "", "hidden": True, "described": True}
+    assert out["parent"]["text"] == ""
+    # a library Plex names no folder for is not guessed at
+    assert out["plexSaysNothing"]["text"] == ""
+    # what Plex keeps the library in is said as it is typed, before the folder is read
+    assert "Plex keeps this library in /srv/media/anime/." in out["typed"]
+    assert "allowed to delete" not in out["typed"]
+    # once read, a folder outside the delete roots is said to never be evicted
+    assert "Plex keeps this library in /srv/media/anime/." in out["read"]
+    assert "isn’t allowed to delete in this folder" in out["read"]
+    # a name that only starts like Plex's folder is not inside it
+    assert "Plex keeps this library in" in out["notAFolderOfIt"]
+    assert "/srv/films and /srv/more films" in out["twoFolders"]
+    # a folder that cannot be read is not called outside the roots: its own note says why
+    assert "allowed to delete" not in out["missing"] and "Plex keeps" in out["missing"]
+    assert out["empty"]["text"] == "" and out["empty"]["hidden"] is True
+
+
 def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:
     out = _run("listRetry")
     for name, endpoint, filled in (

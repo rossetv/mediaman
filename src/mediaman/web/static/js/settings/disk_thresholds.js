@@ -6,6 +6,7 @@
  *   - Maintain the selected-library set
  *   - Build each library's "dt-card": its folder and how full the disk behind it is
  *   - Say which libraries share a disk, and so one line of what is evicted next
+ *   - Warn of a folder Plex does not keep the library in, or one mediaman may not delete in
  *   - Keep each library's folder, as saved and as typed, through every redraw,
  *     whether or not the library is selected
  *   - Work out which libraries' folders a save has to send
@@ -192,26 +193,33 @@
     note.className = 'fld-sub';
     note.id = 'dt-path-help-' + lib.id;
     note.dataset.role = 'note';
-    pathInput.setAttribute('aria-describedby', note.id);
+    var warn = document.createElement('div');
+    warn.className = 'fld-sub is-warn';
+    warn.id = 'dt-path-warn-' + lib.id;
+    warn.dataset.role = 'warn';
+    warn.hidden = true;
+    pathInput.setAttribute('aria-describedby', note.id + ' ' + warn.id);
     pathFld.appendChild(note);
+    pathFld.appendChild(warn);
     body.appendChild(pathFld);
     card.appendChild(body);
 
-    var asked = null;
-    // What the disk behind the typed folder says: undefined while it is read, null when it cannot be.
+    // What the disk behind the folder last asked about says: undefined while it is read, null when it cannot be.
+    card.asked = null;
     card.reading = undefined;
     card.problem = null;
+    card.folders = Array.isArray(lib.folders) ? lib.folders.map(String) : [];
     function read() {
       var path = pathOf(card);
-      if (asked === path) return;
-      asked = path;
+      if (card.asked === path) return;
+      var asked = card.asked = path;
       card.reading = path ? undefined : null;
       card.problem = null;
       paintCards();
       if (!path) return;
       MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path))
-        .then(function (data) { if (asked === path) { card.reading = data; paintCards(); } },
-          function (err) { if (asked === path) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
+        .then(function (data) { if (card.asked === asked) { card.reading = data; paintCards(); } },
+          function (err) { if (card.asked === asked) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
     }
     pathInput.addEventListener('input', function () { markDirty(); paintNote(card); });
     pathInput.addEventListener('blur', read);
@@ -271,8 +279,41 @@
       return other !== card && other.reading && sameDisk(card.reading, other.reading);
     }).map(function (other) { return titleOf(other.dataset.libId); });
     if (!mates.length) return { text: 'Alone on its disk, with its own line of what is evicted next.' };
-    var names = mates.length > 1 ? mates.slice(0, -1).join(', ') + ' and ' + mates[mates.length - 1] : mates[0];
-    return { text: 'On the same disk as ' + names + ': they share one line of what is evicted next.' };
+    return { text: 'On the same disk as ' + listed(mates) + ': they share one line of what is evicted next.' };
+  }
+
+  // A folder without its trailing separators, unless it is the root.
+  function bare(path) {
+    var out = path.replace(/[\\/]+$/, '');
+    return out || path;
+  }
+
+  // Whether *folder* is *path* or holds it: eviction finds a title by the folder its file is in.
+  function holds(path, folder) {
+    var p = bare(path), f = bare(folder);
+    if (p === f) return true;
+    if (p.indexOf(f) !== 0) return false;
+    return /[\\/]$/.test(f) || /[\\/]/.test(p.charAt(f.length));
+  }
+
+  function listed(names) {
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+  }
+
+  // What is wrong with the folder for eviction, as far as is known; a guess is never made.
+  function warningsOf(card) {
+    var path = pathOf(card);
+    if (!path) return '';
+    var out = [];
+    var folders = card.folders || [];
+    if (folders.length && !folders.some(function (f) { return holds(f, path); })) {
+      out.push('Plex keeps this library in ' + listed(folders) + '. Use ' +
+        (folders.length > 1 ? 'one of those folders' : 'that folder') + ', or eviction can’t find its files.');
+    }
+    if (card.asked === path && card.reading && card.reading.deletable === false) {
+      out.push('mediaman isn’t allowed to delete in this folder, so nothing here is ever evicted. Add it to MEDIAMAN_DELETE_ROOTS.');
+    }
+    return out.join(' ');
   }
 
   function paintNote(card) {
@@ -280,6 +321,9 @@
     var what = noteOf(card);
     note.textContent = what.text;
     note.classList.toggle('is-bad', !!what.bad);
+    var warn = card.querySelector('[data-role="warn"]');
+    warn.textContent = warningsOf(card);
+    warn.hidden = !warn.textContent;
   }
 
   function paintCards() {

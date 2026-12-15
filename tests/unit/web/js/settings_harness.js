@@ -2449,6 +2449,44 @@ const scenarios = {
     out.afterGone = note(2);
     return out;
   },
+  // A folder Plex does not keep the library in, or one mediaman may not delete in, is warned of.
+  async folderWarnings() {
+    const reading = (deletable) => Promise.resolve({ total_bytes: 1000, free_bytes: 500, used_bytes: 500, usage_pct: 50, deletable });
+    const usage = (path) => (path === '/gone' ? Promise.reject({ error: 'not_found' }) : reading(path.indexOf('/srv') === 0));
+    const libs = () => Promise.resolve({ libraries: [
+      { id: '1', title: 'Anime', folders: ['/srv/media/anime/'] },
+      { id: '2', title: 'Films', folders: ['/srv/films', '/srv/more films'] },
+      { id: '3', title: 'Music' },
+    ] });
+    const p = await openLibraries(libs, {
+      selectedLibs: ['1', '2', '3'], usage,
+      diskThresholds: { 1: { path: '/srv/media/anime' }, 2: { path: '/srv' }, 3: { path: '/srv/music' } },
+    });
+    await p.h.flush();
+    const warn = (id) => {
+      const el = p.card(id).querySelector('[data-role="warn"]');
+      return { text: el.textContent, hidden: !!el.hidden, described: (p.input(id, 'path').getAttribute('aria-describedby') || '').split(' ').includes(el.id) };
+    };
+    const out = { matching: warn(1), parent: warn(2), plexSaysNothing: warn(3) };
+    p.type(1, '/media/anime');
+    out.typed = warn(1).text;
+    p.input(1, 'path').fire('blur');
+    await p.h.flush();
+    out.read = warn(1).text;
+    p.type(2, '/srv/film');
+    out.notAFolderOfIt = warn(2).text;
+    p.type(2, '/data');
+    p.input(2, 'path').fire('blur');
+    await p.h.flush();
+    out.twoFolders = warn(2).text;
+    p.type(1, '/gone');
+    p.input(1, 'path').fire('blur');
+    await p.h.flush();
+    out.missing = warn(1).text;
+    p.type(1, '');
+    out.empty = warn(1);
+    return out;
+  },
 
   // What is stored may be no object of libraries at all, and the page still edits and saves.
   async strayThresholds() {

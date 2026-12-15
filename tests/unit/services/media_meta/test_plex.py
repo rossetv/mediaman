@@ -74,6 +74,19 @@ class TestPlexClient:
             client.get_libraries()
 
     @patch("mediaman.services.media_meta.plex.PlexServer")
+    def test_each_library_comes_with_the_folders_plex_keeps_it_in(self, mock_cls, mock_server):
+        mock_cls.return_value = mock_server
+        mock_server.library = Library(mock_server, ET.fromstring("<MediaContainer/>"))
+        mock_server.query.return_value = ET.fromstring(
+            '<MediaContainer><Directory key="1" type="show" title="Anime">'
+            '<Location id="1" path="/srv/media/anime"/><Location id="2" path="/srv/more/anime"/>'
+            '</Directory><Directory key="2" type="movie" title="Films"/></MediaContainer>'
+        )
+        libs = PlexClient("http://plex:32400", "test-token").get_libraries()
+        assert libs[0]["folders"] == ["/srv/media/anime", "/srv/more/anime"]
+        assert "folders" not in libs[1]
+
+    @patch("mediaman.services.media_meta.plex.PlexServer")
     def test_get_movie_items(self, mock_cls, mock_server):
         movie = MagicMock()
         movie.ratingKey = 123

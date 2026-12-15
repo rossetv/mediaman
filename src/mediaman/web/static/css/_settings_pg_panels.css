@@ -345,6 +345,7 @@
   color: var(--t1); letter-spacing: -.02em; line-height: 1;
 }
 .setg-pg .dt-body .fld-sub.is-bad { color: var(--danger-text); }
+.setg-pg .dt-body .fld-sub.is-warn { color: var(--g-warning-text); overflow-wrap: anywhere; }
 .setg-pg .dt-head .dt-usage .bytes { font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .setg-pg .dt-body {
   display: grid; gap: 18px;
@@ -583,7 +584,8 @@
 /* Where the focus goes once a Try again has filled its list; the list, not a control, so no ring. */
 .setg-pg :is(#user-list, #newsletter-recipient-list, #plex-library-pills):focus { outline: none; }
 @media (forced-colors: active) {
-  .setg-pg .fld-sub.is-err { border-inline-start: 3px solid CanvasText; padding-inline-start: 8px; }
+  .setg-pg .fld-sub.is-err,
+  .setg-pg .dt-body .fld-sub.is-warn { border-inline-start: 3px solid CanvasText; padding-inline-start: 8px; }
 }
 /* On a phone the message takes its own line under the buttons instead of a narrow column beside them.
    The line stays reserved while the form is open, so a message appearing or clearing moves nothing. */

@@ -323,6 +323,23 @@ class TestDiskUsageAPI:
         assert resp.status_code == 403
         assert resp.json().get("error") == "not_allowed"
 
+    def test_says_whether_mediaman_may_delete_in_the_folder(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        """A folder outside every delete root reads fine but is told as one nothing is evicted from."""
+        inside, outside = tmp_path / "library", tmp_path / "elsewhere"
+        inside.mkdir()
+        outside.mkdir()
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(inside))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(outside))
+        client = _client(app_factory, authed_client, conn)
+
+        at_root = client.get(f"/api/settings/disk-usage?path={inside}")
+        elsewhere = client.get(f"/api/settings/disk-usage?path={outside}")
+
+        assert (at_root.status_code, at_root.json()["deletable"]) == (200, True)
+        assert (elsewhere.status_code, elsewhere.json()["deletable"]) == (200, False)
+
 
 class TestSettingsPutSsrfGuard:
     """PUT /api/settings must refuse URLs that point at cloud metadata
