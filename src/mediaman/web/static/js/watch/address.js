@@ -757,6 +757,8 @@
     }
     function go() {
       if (!watching || !scroller.clientWidth) return;
+      // A card given the focus with no key (a screen reader, voice control) is the person's, wherever this came from.
+      if (focusedPast(scroller, left)) { takeRow(id); return; }
       scroller.style.scrollSnapType = 'none';
       if (!there()) {
         scroller.scrollTo({ left: left, behavior: 'instant' });
@@ -768,12 +770,7 @@
       // Off the screen it loads nothing more, however long it takes to come there.
       else if (!scroller.parentNode.hasAttribute('data-row-more')) timer = setTimeout(done, GROW_MS);
     }
-    // Come to rest at a card given the focus with no key (a screen reader, voice control): the person's.
-    function rest() {
-      if (focusedPast(scroller, left)) takeRow(id);
-      else go();
-    }
-    var steps = follower(function () { return scroller.scrollLeft; }, rest, function () { takeRow(id); });
+    var steps = follower(function () { return scroller.scrollLeft; }, go, function () { takeRow(id); });
     function grown() { if (!steps.busy()) go(); }
     rowHolds[id] = done;
     scroller.addEventListener('scroll', steps.moved, { passive: true });
@@ -789,13 +786,14 @@
     go();
   }
 
-  /* Whether the focus is in *scroller* where it would be off the screen with the row at *left*. */
+  /* Whether the focus is in *scroller* where less than half of it would show with the row at *left*. */
   function focusedPast(scroller, left) {
     var f = document.activeElement;
     if (!f || f === scroller || !scroller.contains(f)) return false;
     var r = f.getBoundingClientRect();
     var x = r.left - scroller.getBoundingClientRect().left + scroller.scrollLeft;
-    return x < left || x + r.width > left + scroller.clientWidth;
+    var shown = Math.min(x + r.width, left + scroller.clientWidth) - Math.max(x, left);
+    return shown < r.width / 2;
   }
 
   function seen(node) {

@@ -19,7 +19,7 @@ from mediaman.core.time import now_utc
 from mediaman.services.ai import options as ai_options
 from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import key_state
-from mediaman.services.ai.options import option
+from mediaman.services.ai.options import option, picks_asked
 from mediaman.services.eviction.line import scan_zone
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
@@ -70,8 +70,11 @@ logger = logging.getLogger(__name__)
 
 #: Titles a person must have played before picks are made from them.
 MIN_TITLES = 5
-# One person's picks: the model's answer and the look-ups after it, which get what is left.
-_PERSON_SECONDS = 180.0
+# One person's picks once their candidates are found: the model's answer, which grows with the
+# picks asked for (40 have taken over three minutes at medium effort), and the look-ups and the
+# mix call after it, which get what is left.
+_PERSON_SECONDS_BASE = 120.0
+_SECONDS_PER_PICK_ASKED = 6.0
 # A scan begins no one's picks once each person it may serve has had their time, nor after twenty
 # minutes, which bounds how late the weekly email goes out after it.
 _SCAN_MOST_SECONDS = 1200.0
@@ -84,6 +87,11 @@ _PICKS_STALE_DAYS = 7
 _POOL_SECONDS = 45.0
 # A pick nothing was done with yet is told as left untouched only once it is this old.
 _OUTCOME_AFTER = timedelta(days=3)
+
+
+def _person_seconds(conn: sqlite3.Connection) -> float:
+    asked = picks_asked(option(conn, "ai_picks_per_person"))
+    return _PERSON_SECONDS_BASE + _SECONDS_PER_PICK_ASKED * asked
 
 
 def has_enough_plays(conn: sqlite3.Connection, username: str) -> bool:
@@ -179,7 +187,7 @@ def refresh_people(
     if key_state(conn, secret_key) != "ok":
         return 0
     people = option(conn, "ai_people_per_scan")
-    seconds = min(_SCAN_MOST_SECONDS, people * _PERSON_SECONDS)
+    seconds = min(_SCAN_MOST_SECONDS, people * (_POOL_SECONDS + _person_seconds(conn)))
     due = eligible_people(conn, now_utc())[:people]
     started = clock()
     made = 0
@@ -297,7 +305,6 @@ def _make(
 ) -> int:
     from mediaman.services.media_meta.tmdb import TmdbClient
 
-    ends_at = clock() + _PERSON_SECONDS
     now = now_utc()
     # Before the plays, so plays of a link made after it cannot pass for its.
     link = get_link(conn, username)
@@ -319,7 +326,7 @@ def _make(
     client = TmdbClient.from_db(conn, secret_key)
     pool: list[Candidate] = []
     if client is not None:
-        pool_ends = min(ends_at, clock() + _POOL_SECONDS)
+        pool_ends = clock() + _POOL_SECONDS
         try:
             pool = candidate_pool(
                 client,
@@ -332,6 +339,7 @@ def _make(
             # Without TMDB no pick could be checked, so the model is not paid to make any.
             logger.warning("No picks made: TMDB did not answer; they are tried again tomorrow")
             return 0
+    ends_at = clock() + _person_seconds(conn)
     items = generate_personal(conn, portrait, pool, secret_key=secret_key)
     suggested = len(items)
     # Read again: they may have rated or marked something while the model was thinking.
@@ -349,6 +357,9 @@ def _make(
         told = read_taste(conn, username)
         linked = get_link(conn, username)
         same_link = (linked and linked.linked_at) == (link and link.linked_at)
+        has_time = ends_at - clock() >= _MIX_SECONDS
+        if not has_time:
+            logger.info("No time left for the mix call; the first call's picks are kept as made")
         return choose_mix(
             found,
             option(conn, "ai_picks_per_person"),
@@ -358,7 +369,7 @@ def _make(
             may_ask=same_link
             # Not once the person is gone, nor for someone made anew under their name.
             and user_picks.is_unfinished(conn, username, run_id)
-            and ends_at - clock() >= _MIX_SECONDS,
+            and has_time,
             secret_key=secret_key,
             on_intro=intro.append,
         )

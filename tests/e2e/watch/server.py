@@ -472,8 +472,9 @@ def _install_fakes(log: Path) -> None:
                 # The parameter ``json`` hides the module here.
                 out.write(_json_line(sent))
             return base._answer(200, '{"id": "<e2e>"}', "application/json")
+        line = base._escape_line(f"{method} {url}", log)
         with base._escaped_lock, log.open("a") as out:
-            out.write(f"{method} {url}\n")
+            out.write(f"{line}\n")
         raise requests.ConnectionError(f"e2e: no fake answers {url}")
 
     class StreamSession:
@@ -724,6 +725,7 @@ def main() -> None:
         _fix_setup_window(first)
     app_factory.bootstrap_scheduling = lambda _app, _config: False  # type: ignore[attr-defined,assignment]
     app = app_factory.create_app()
+    app.add_middleware(base.ServingMarker)
     _routes(app, db_path, secret_key)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 

@@ -1374,7 +1374,7 @@
     var target = e.target && e.target.closest ? e.target : null;
     if (live && live.finger && !carried) {
       if (target && !live.n.contains(target) && !target.closest('.watch-keep-menu, .play-on, .modal-backdrop, .ui-confirm-overlay')) {
-        eat = true; // the tap that closes it opens nothing
+        eat = !target.closest('.brand'); // the tap that closes it opens nothing, but the name's leads home
         disarm();
         close(live);
       }

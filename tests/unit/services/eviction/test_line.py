@@ -617,3 +617,28 @@ def test_the_daily_limit_turns_over_at_utc_midnight_without_a_usable_scan_time_z
         insert_settings(conn, scan_timezone=zone)
 
     assert eviction_day(NEW_YORK_LATE, scan_zone(conn)) == "2026-06-02"
+
+
+def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
+    conn, root, monkeypatch
+):
+    _movie(conn, root, "same-disk")
+    _movie(conn, root, "mounted")
+    (root / "mounted").mkdir()
+    mounted = os.path.realpath(root / "mounted")
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        st = real(path, *a, **k)
+        if os.fspath(path) != mounted:
+            return st
+        fields = list(st)
+        fields[2] += 1
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+    status = _status(conn)
+
+    assert status["mounted"][0] == "outside_folders"
+    assert status["same-disk"][0] == "reclaimable"

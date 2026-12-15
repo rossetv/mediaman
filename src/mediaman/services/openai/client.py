@@ -51,6 +51,8 @@ _OPENAI_CLIENT = SafeHTTPClient(
 # Twenty reasoned picks, some after a web search, take a model longer than a plain answer.
 # A call that times out may be billed, so it is never sent again (POST does not retry).
 _CALL_TIMEOUT = (5.0, 120.0)
+# A person's picks, not streamed, can take a model over three minutes before its first byte.
+_MAIN_TIMEOUT = (5.0, 300.0)
 # Sixty picks, the most asked for, are about 9,000 tokens; the rest is for what a model thinks
 # before them.
 _MAX_OUTPUT_TOKENS = 32_000
@@ -506,7 +508,10 @@ def ask_openai(
             data = _streamed(body, headers, on_item, on_event)
         else:
             data = _OPENAI_CLIENT.post(
-                "/v1/responses", headers=headers, json=body, timeout=_CALL_TIMEOUT
+                "/v1/responses",
+                headers=headers,
+                json=body,
+                timeout=_MAIN_TIMEOUT if kind in MAIN_JOBS else _CALL_TIMEOUT,
             ).json()
         _refused_key = None
         usage = data.get("usage")
