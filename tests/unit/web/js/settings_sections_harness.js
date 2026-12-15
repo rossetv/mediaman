@@ -297,18 +297,18 @@ const scenarios = {
     const out = {};
     p.ctx.MM.settings.savebar = { isEdited: () => false };
     out.mailgun = note();
-    set('mail_provider', 'ses', 'change');
+    set('mail_provider', 'ses');
     out.sesEmpty = note();
     ['ses_region', 'ses_access_key_id', 'ses_secret_access_key'].forEach((id) => set(id, 'x'));
     out.sesNoFrom = note();
     set('ses_from_address', 'x');
     out.ses = note();
-    set('mail_provider', 'smtp', 'change');
+    set('mail_provider', 'smtp');
     out.smtpEmpty = note();
     set('smtp_host', 'x');
     set('smtp_from_address', 'x');
     out.smtp = note();
-    set('mail_provider', '', 'change');
+    set('mail_provider', '');
     out.unset = note();
     return out;
   },
@@ -320,7 +320,7 @@ const scenarios = {
     const edited = new Set();
     p.ctx.MM.settings.savebar = { isEdited: (f) => edited.has(f.id) };
     p.id('mail_provider').value = 'smtp';
-    p.fire(p.id('mail_provider'), 'change');
+    p.fire(p.id('mail_provider'), 'input');
     p.id('smtp_host').value = 'x'; p.id('smtp_from_address').value = 'x';
     p.fire(p.id('smtp_host'), 'input');
     const out = { none: note() };
@@ -489,7 +489,7 @@ async function newsletter(people, who = {}) {
         ['button', { id: 'btn-cancel-newsletter' }, 'Cancel'],
         ['button', { id: 'btn-confirm-newsletter' }, 'Send newsletter'],
         ['span', { id: 'newsletter-send-status' }]],
-      ['input', { id: 'base_url' }], ['select', { id: 'mail_provider' }], ['input', { id: 'mailgun_domain' }],
+      ['input', { id: 'base_url' }], ['input', { id: 'mail_provider', type: 'hidden' }], ['input', { id: 'mailgun_domain' }],
       ['input', { id: 'mailgun_api_key' }], ['input', { id: 'mailgun_from_address' }],
       ['input', { id: 'ses_region' }], ['input', { id: 'ses_access_key_id' }],
       ['input', { id: 'ses_secret_access_key' }], ['input', { id: 'ses_from_address' }],

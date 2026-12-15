@@ -214,6 +214,28 @@
 {%- endmacro %}
 
 
+{# Provider cards: one of ``choices`` chosen, as a radio group named by ``label_id`` or ``name``.
+   Each choice is a dict of value, label, logo (a symbol of settings/_logos.html), and maker and
+   tint (a class of the logo's tile), both optional. settings/providers.js draws each card's state
+   and moves the choice with the arrow keys. #}
+{% macro prov_cards(choices, chosen, label_id="", name="") -%}
+<div class="ai2-pick">
+  <div class="ai2-provs ai2-provs--{{ choices|length }}" role="radiogroup"
+       {%- if label_id %} aria-labelledby="{{ label_id }}"{% else %} aria-label="{{ name }}"{% endif %}>
+    {% for p in choices %}
+    <button type="button" class="ai2-prov" role="radio" data-prov="{{ p.value }}" data-name="{{ p.label }}{% if p.maker %}, by {{ p.maker }}{% endif %}"
+            aria-checked="{{ 'true' if p.value == chosen else 'false' }}"{% if p.value != chosen %} tabindex="-1"{% endif %}>
+      <span class="ai2-prov-logo{% if p.tint %} {{ p.tint }}{% endif %}" aria-hidden="true"><svg focusable="false"><use href="#logo-{{ p.logo }}"/></svg></span>
+      <span class="ai2-prov-name">{{ p.label }}{% if p.maker %}<small>{{ p.maker }}</small>{% endif %}</span>
+      <span class="ai2-prov-st"></span>
+      <span class="ai2-radio" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.4 5 8.8 9.6 3.4"/></svg></span>
+    </button>
+    {% endfor %}
+  </div>
+</div>
+{%- endmacro %}
+
+
 {# Field (stacked label + input + helper). Use via {% call %}. #}
 {% macro fld(label, sub="", optional=false) -%}
 <div class="fld">
@@ -280,20 +302,20 @@
 
    `fields` is a list-of-lists describing the body. Each inner list is one
    .fld-row; each item is a dict with:
-     kind:      "text" | "secret" | "select"  (required)
+     kind:      "text" | "secret" | "select" | "cards"  (required; "cards" is prov_cards over a hidden input)
      id:        input id / settings key (required)
      label:     visible label text (required)
      placeholder: input placeholder (text/secret only; optional)
      sub:       helper text under the input — supports inline HTML (optional)
      optional:  True to render the "optional" badge in the label (default False)
      narrow:    True to cap a text input at the width of a secret field (default False)
-     options:   list of {"value", "label"} dicts (select only; required for select)
-     default:   fallback value when settings dict has no entry (select only)
+     options:   list of {"value", "label"} dicts (select and cards; a card's also has prov_cards' logo, maker, tint)
+     default:   fallback value when settings dict has no entry (select and cards)
      inputmode: the keyboard a phone offers (text only; optional)
      name:      the input's accessible name, when "<title> <label>" would not read well
    A row with a single field is rendered .fld-row--full; two-field rows lay
    out side-by-side. A row may instead be {"fields": [...], "shown_by": id, "shown_for": value,
-   "shown": bool}: it is shown only while the select `id` holds `value`, as `shown` says it does
+   "shown": bool}: it is shown only while the choice `id` holds `value`, as `shown` says it does
    on load (settings/integrations.js keeps it so). Values are read from the `settings` dict in the caller's
    scope, which is passed in via the `settings` arg.
 
@@ -316,6 +338,10 @@
         {{ inp_secret(f.id, value=settings.get(f.id, "") if settings else "", placeholder=f.placeholder|default(""), aria_label=name) }}
       {% elif f.kind == "select" %}
         {{ inp_select(f.id, f.options, selected=(settings.get(f.id) if settings else "") or f.default|default(""), aria_label=name) }}
+      {% elif f.kind == "cards" %}
+        {% set chosen = (settings.get(f.id) if settings else "") or f.default|default("") %}
+        {{ prov_cards(f.options, chosen, name=name) }}
+        <input type="hidden" id="{{ f.id }}" value="{{ chosen }}" aria-label="{{ name }}">
       {% else %}
         <input class="inp{% if f.narrow %} inp--lg{% endif %}" id="{{ f.id }}" type="text"
                value="{{ settings.get(f.id, '') if settings else '' }}"

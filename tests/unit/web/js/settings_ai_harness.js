@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 const { makeDocument, build, click, fire } = require('./fake_dom');
 
-const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/ai.js');
+const DIR = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings');
 
 function load(spec) {
   const doc = makeDocument();
@@ -39,7 +39,7 @@ function load(spec) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx);
+  ['providers.js', 'ai.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), ctx));
   ctx.MM.settings.ai.init();
   const $ = (id) => doc.getElementById(id);
   const type = (id, value) => { $(id).value = value; fire(doc, $(id), 'input'); };
