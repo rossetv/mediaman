@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import smtplib
 from typing import Protocol
-
-import re
 
 import requests
 from urllib3.exceptions import NewConnectionError
