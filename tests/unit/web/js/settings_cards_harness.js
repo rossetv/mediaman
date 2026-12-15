@@ -169,7 +169,8 @@ const scenarios = {
       ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
         ['a', { class: 'ov-svc', href: '#intg-' + s },
           ['span', { class: 'glyph' }], ['span', { class: 'nm' }, s],
-          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])]]));
+          ['span', { 'data-ov-word': '' }], ['span', { class: 'conn-dot' }]]])],
+      ...services.map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
     if (arg.settings) {
       Object.keys(arg.settings).forEach((id) => { p.doc.body.appendChild(build(p.doc, ['input', { id }])).value = arg.settings[id]; });
       p.ctx.MM.settings.integrations.init();

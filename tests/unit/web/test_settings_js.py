@@ -185,6 +185,7 @@ def test_a_refused_key_reads_as_refused_and_is_counted_apart_from_not_answering(
         "6 services need attention · 0 connected · 3 not set up"
     )
     assert first["badge"] == "3"
+    assert first["aria"].startswith("Integrations, 6\u00a0services\u00a0need\u00a0attention")
     assert out["after"] == {"label": "Not answering", "refused": False, "err": True}
 
 

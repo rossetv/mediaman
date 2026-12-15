@@ -644,7 +644,8 @@
       badge.textContent = String(failed);
       // A label of its own hides the AI budget dot's words in the link: they are said in it too.
       var dot = item.querySelector('[data-ai-dot]');
-      item.setAttribute('aria-label', 'Integrations, ' + failureWords(f) + (dot ? dot.textContent : ''));
+      var sub = item.querySelector('.stx-link__sub');
+      item.setAttribute('aria-label', 'Integrations, ' + (sub ? sub.textContent : failureWords(f)) + (dot ? dot.textContent : ''));
     },
 
     /* Whether the card of a Test holds values not saved: its test sends them, and a Save stands beside it. */
