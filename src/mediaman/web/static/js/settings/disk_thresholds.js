@@ -47,6 +47,8 @@
   var asking = 0;
   // How alike two readings must be to be of one disk: as the server counts them.
   var SAME_FREE_CAP = 256 * 1024 * 1024;
+  // The most folders the disk-usage check judges for deletion in one call.
+  var MAX_FILES = 16;
 
   function markDirty() {
     if (MM.settings.savebar && MM.settings.savebar.markDirty) {
@@ -203,12 +205,12 @@
     warn.id = 'dt-path-warn-' + lib.id;
     warn.dataset.role = 'warn';
     warn.hidden = true;
-    // Told once a folder is checked, so a live region; kept in the page while empty, to be heard.
+    // Told once an edited folder is checked, so a live region from the first edit on: what the
+    // page opens with is not read out. Kept in the page while empty, to be heard.
     var warnDelete = document.createElement('div');
     warnDelete.className = 'fld-sub is-warn';
     warnDelete.id = 'dt-path-warn-delete-' + lib.id;
     warnDelete.dataset.role = 'warn-delete';
-    warnDelete.setAttribute('role', 'status');
     pathInput.setAttribute('aria-describedby', note.id + ' ' + warn.id + ' ' + warnDelete.id);
     pathFld.appendChild(note);
     pathFld.appendChild(warn);
@@ -236,7 +238,11 @@
         .then(function (data) { if (card.asked === asked) { card.reading = data; paintCards(); } },
           function (err) { if (card.asked === asked) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
     }
-    pathInput.addEventListener('input', function () { markDirty(); paintNote(card); });
+    pathInput.addEventListener('input', function () {
+      warnDelete.setAttribute('role', 'status');
+      markDirty();
+      paintNote(card);
+    });
     pathInput.addEventListener('blur', read);
     card.read = read;
     read();
@@ -327,10 +333,11 @@
     return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
   }
 
-  // Plex's folders the typed one holds: where the files it evicts are.
+  // Plex's folders the typed one holds: where the files it evicts are. No more than the server
+  // judges at once, or the folder's disk would not be read either.
   function filesOf(card) {
     var path = pathOf(card);
-    return (card.folders || []).filter(function (f) { return holds(path, f); });
+    return (card.folders || []).filter(function (f) { return holds(path, f); }).slice(0, MAX_FILES);
   }
 
   // What Plex's folders say of the typed one; a guess is never made.

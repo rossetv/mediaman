@@ -2457,6 +2457,7 @@ const scenarios = {
     const usage = (path, files) => {
       asked.push([path].concat(files));
       if (path === '/gone') return Promise.reject({ error: 'not_found' });
+      if (files.length > 16) return Promise.reject({ error: 'too_many_folders' });
       const deletable = {};
       (files.length ? files : [path]).forEach((f) => { deletable[f] = state(f); });
       return Promise.resolve({ total_bytes: 1000, free_bytes: 500, used_bytes: 500, usage_pct: 50, deletable });
@@ -2467,10 +2468,11 @@ const scenarios = {
       { id: '2', title: 'Films', folders: films },
       { id: '3', title: 'Music' },
       { id: '4', title: 'Shows', folders: ['/srv/tv'] },
+      { id: '5', title: 'Many', folders: Array.from({ length: 17 }, (_, i) => '/srv/many/' + i) },
     ] });
     const p = await openLibraries(libs, {
-      selectedLibs: ['1', '2', '3', '4'], usage,
-      diskThresholds: { 1: { path: '/srv/media/anime' }, 2: { path: '/srv' }, 3: { path: '/srv/music' }, 4: { path: '/' } },
+      selectedLibs: ['1', '2', '3', '4', '5'], usage,
+      diskThresholds: { 1: { path: '/srv/media/anime' }, 2: { path: '/srv' }, 3: { path: '/srv/music' }, 4: { path: '/' }, 5: { path: '/srv/many' } },
     });
     await p.h.flush();
     const line = (id, role) => p.card(id).querySelector('[data-role="' + role + '"]');
@@ -2483,6 +2485,10 @@ const scenarios = {
     const blur = async (id, path) => { p.type(id, path); p.input(id, 'path').fire('blur'); await p.h.flush(); };
     const out = { matching: warn(1), parent: warn(2), plexSaysNothing: warn(3), aboveTheRoot: warn(4) };
     out.askedAboveTheRoot = asked.filter((a) => a[0] === '/');
+    const many = p.card(5);
+    out.many = { sent: asked.filter((a) => a[0] === '/srv/many').map((a) => a.length - 1),
+      note: many.querySelector('[data-role="note"]').classList.contains('is-bad'),
+      pct: many.querySelector('[data-role="pct"]').textContent };
     p.type(1, '/media/anime');
     out.typed = warn(1);
     await blur(1, '/media/anime');

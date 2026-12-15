@@ -1285,7 +1285,8 @@ def test_a_folder_plex_does_not_keep_the_library_in_or_outside_the_delete_roots_
     None
 ):
     out = _run("folderWarnings")
-    quiet = {"plex": "", "del": "", "hidden": True, "described": True, "status": "status"}
+    # a warning already there when the page opens is not read out: the line is live once edited
+    quiet = {"plex": "", "del": "", "hidden": True, "described": True, "status": None}
     # Plex's own folder, or one holding it, inside the delete roots: no warning
     assert out["matching"] == quiet
     assert out["parent"] == quiet
@@ -1294,9 +1295,11 @@ def test_a_folder_plex_does_not_keep_the_library_in_or_outside_the_delete_roots_
     # a folder above the delete root is judged by where Plex keeps the files, not by itself
     assert out["aboveTheRoot"] == quiet
     assert out["askedAboveTheRoot"] == [["/", "/srv/tv"]]
+    # more of Plex's folders than the server judges at once: the rest are left, the disk still read
+    assert out["many"] == {"sent": [16], "note": False, "pct": "50% used"}
     # what Plex keeps the library in is said as it is typed; the delete check waits for the read
     assert "Plex keeps this library in /srv/media/anime/." in out["typed"]["plex"]
-    assert out["typed"]["del"] == ""
+    assert out["typed"]["del"] == "" and out["typed"]["status"] == "status"
     assert "isn’t allowed to delete in this folder" in out["read"]["del"]
     assert "Plex keeps this library in" in out["read"]["plex"]
     # a folder inside Plex's is not called wrong: only what is in it can go
@@ -1308,7 +1311,7 @@ def test_a_folder_plex_does_not_keep_the_library_in_or_outside_the_delete_roots_
     assert "can’t be used" in out["unusable"] and "Add it to" not in out["unusable"]
     # a folder that cannot be read is not called outside the roots: its own note says why
     assert out["missing"]["del"] == "" and "Plex keeps" in out["missing"]["plex"]
-    assert out["empty"] == quiet
+    assert out["empty"] == {**quiet, "status": "status"}
     # the folders a kept card is judged by are those of the latest list from Plex
     assert "Plex keeps this library in /data/films." in out["reloaded"]
 
