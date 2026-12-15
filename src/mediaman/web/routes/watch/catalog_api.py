@@ -1334,7 +1334,11 @@ def _with_facts_ahead(
     is kept and its Evicted row says what for."""
     if title is None:
         return None
-    facts = _admin_facts(conn, libraries, title.get("library_ref") or title["ref"], admin)
+    try:
+        facts = _admin_facts(conn, libraries, title.get("library_ref") or title["ref"], admin)
+    except Exception:  # rationale: a hint for a placeholder must never cost the title itself.
+        logger.warning("watch: the facts could not be read ahead of a title", exc_info=True)
+        return title
     if facts is not None:
         keep, evicted = facts["keep"], facts["evicted"]
         title["facts_ahead"] = {

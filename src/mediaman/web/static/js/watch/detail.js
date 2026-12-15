@@ -5362,8 +5362,10 @@
     var ahead = (cur.data && cur.data.facts_ahead) || { kept: false, watched_by_you: false, added: false, evicted_for: true };
     var why = { 'Last watched': ahead.watched_by_you, Cleanup: !ahead.kept, Evicted: ahead.evicted_for };
     card.aside.setAttribute('aria-busy', 'true');
-    (gone ? ['Size when evicted'].concat(ahead.added ? ['Added'] : [], ['Last watched', 'Evicted'])
-      : ['Size on disk', 'Added', 'Last watched', 'Cleanup', 'Keep']).forEach(function (label) {
+    // An evicted film's facts have a date it came only while its old row is kept, on disk again or not.
+    var added = ahead.added || !(cur.data && cur.data.evicted) ? ['Added'] : [];
+    (gone ? ['Size when evicted'].concat(added, ['Last watched', 'Evicted'])
+      : ['Size on disk'].concat(added, ['Last watched', 'Cleanup', 'Keep'])).forEach(function (label) {
       var dd = card.row(label, '', 'is-pending');
       dd.appendChild(skel('skel--line ttl-facts__skel'));
       if (why[label]) dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));

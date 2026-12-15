@@ -3,6 +3,7 @@ title's detail and a season's episodes, for viewers and admins alike."""
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 import threading
 import time
@@ -879,6 +880,20 @@ class TestLibraryTitle:
         assert "facts_ahead" not in viewer.get("/api/watch/title/movie-100").json()
         assert "facts_ahead" not in viewer.get("/api/watch/title/show-500").json()
 
+    def test_facts_that_fail_to_be_read_ahead_leave_the_title_whole(
+        self, admin, library, tmdb, arr, plex, monkeypatch
+    ):
+        def broken(*args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(catalog_api, "_admin_facts", broken)
+
+        resp = admin.get("/api/watch/title/movie-100")
+
+        assert resp.status_code == 200
+        assert resp.json()["title"] == "The Glasshouse"
+        assert "facts_ahead" not in resp.json()
+
     def test_a_show_says_which_of_its_seasons_were_evicted_and_none_leaves(
         self, viewer, library, no_tmdb, arr, plex
     ):
@@ -1308,6 +1323,14 @@ class TestTmdbTitle:
             "url": "/api/media/redownload",
             "body": {"title": "Glass Onion", "tmdb_id": 12},
         }
+
+    def test_only_an_admin_is_told_ahead_of_an_evicted_film_s_facts_through_tmdb(
+        self, viewer, admin, library, tmdb, arr
+    ):
+        _evict(library, "120", "Glass Onion", tmdb_id=12)
+
+        assert "facts_ahead" in admin.get("/api/watch/title/tmdb-movie-12").json()
+        assert "facts_ahead" not in viewer.get("/api/watch/title/tmdb-movie-12").json()
 
     def test_an_evicted_film_asked_for_again_is_queued(self, viewer, library, tmdb, arr):
         _evict(library, "120", "Glass Onion", tmdb_id=12)
@@ -2418,6 +2441,13 @@ class TestEvictedTitleWithoutTmdb:
         assert (body["title"], body["kind"]) == ("Far Shore", "show")
         assert [s["season"] for s in body["evicted_seasons"]] == [3]
         assert [s["number"] for s in body["seasons"]] == [3]
+
+    def test_a_viewer_is_told_nothing_ahead_of_an_evicted_film_s_facts(
+        self, viewer, no_answer, arr, conn
+    ):
+        _evict(conn, "901", "Lantern", tmdb_id=4242)
+
+        assert "facts_ahead" not in viewer.get("/api/watch/title/tmdb-movie-4242").json()
 
     @pytest.mark.parametrize(("detail", "said"), [("for:Quiet Engines", True), ("odd", False)])
     def test_an_admin_is_told_ahead_whether_an_evicted_film_says_what_its_room_went_to(
