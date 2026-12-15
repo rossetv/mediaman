@@ -16,6 +16,7 @@ Video is a context option (``new_context(..., video=dir)``). Frames are named
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from typing import Any
 
 import pytest
 from PIL import Image, ImageChops
+from playwright.sync_api import Error as PlaywrightError
 
 from tests.e2e.watch import library as lib
 
@@ -288,7 +290,8 @@ def close(page: Any) -> None:
     The context is taken off the network first: Playwright sends on to the server the request of
     a handler let go that then fails, and any request the page makes once its routes are gone, so
     a request a route stubbed would reach the real app."""
-    page.context.set_offline(True)
+    with contextlib.suppress(PlaywrightError):  # a context already closed has nothing to cut off
+        page.context.set_offline(True)
     page.unroute_all(behavior="ignoreErrors")
     page.context.unroute_all(behavior="ignoreErrors")
     page.context.close()

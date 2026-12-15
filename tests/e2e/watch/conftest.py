@@ -3,6 +3,7 @@ with one fixture parameter, and where frames go. The browsers are tests/e2e/conf
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -26,7 +27,10 @@ def _named_to_the_app(request: pytest.FixtureRequest) -> None:
     """Tell the app which test runs, so that what tries to leave the machine names it."""
     if "watch_app" in request.fixturenames:
         app: WatchApp = request.getfixturevalue("watch_app")
-        (app.data / "test").write_text(request.node.nodeid)
+        target = app.data / "test"
+        scratch = target.with_name("test.tmp")
+        scratch.write_text(request.node.nodeid)
+        os.replace(scratch, target)
 
 
 @pytest.fixture
