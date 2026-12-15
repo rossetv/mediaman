@@ -1418,6 +1418,7 @@ def test_each_mail_provider_card_says_what_is_known_of_it() -> None:
     assert out["down"] == ["Mailgun: Not answering", "Amazon SES: Not set up", "SMTP: Not in use"]
     # a check of typed fields is told on the card of the provider shown, not the one saved
     assert out["typed"] == ["Mailgun: In use", "Amazon SES: Not set up", "SMTP: Connected"]
+    assert out["switched"] == ["Mailgun: In use", "Amazon SES: Not set up", "SMTP: Connected"]
 
 
 def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_fields() -> None:

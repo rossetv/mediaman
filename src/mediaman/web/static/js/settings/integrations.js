@@ -58,6 +58,8 @@
   var shownMail = null;
   /* The last answer of a check of the Email card, and the provider it was of. */
   var mailAnswer = { provider: '', tone: '' };
+  /* The provider shown when the Email card's Test was last pressed: its answer is that one's. */
+  var mailTested = null;
   /* Whether that is not the provider saved. */
   var otherMail = false;
   /* Extra room under the list that keeps it from scrolling back, and what it was before. */
@@ -549,7 +551,7 @@
       // A check of what the card holds answers for the provider shown; any other, for the one saved.
       if (service === 'email' && tone !== 'untested') {
         var saved = savedMail(mailProvider(fieldValue));
-        mailAnswer = { provider: typed ? shownMail : saved, tone: tone };
+        mailAnswer = { provider: typed ? mailTested || shownMail : saved, tone: tone };
         if (shownMail !== null) drawMailCards(shownMail, saved);
       }
       // The provider took the saved key, which the server has forgotten refusing.
@@ -745,6 +747,7 @@
         var run = begin(service);
         // Values the card holds and the server has not are tested in place of the saved ones.
         var typed = !!btn && self.hasEdits(btn);
+        if (service === 'email') mailTested = shownMail;
         var card = btn && btn.closest('.intg-card');
         self.setConnStatus(service, 'untested', 'Testing…');
         if (btn) self.announce(service, '');

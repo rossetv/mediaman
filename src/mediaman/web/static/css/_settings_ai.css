@@ -23,7 +23,7 @@
 .ai2-pick { container-type: inline-size; }
 .ai2-provs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ai2-provs--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@container (max-width: 619.98px) { .ai2-provs--3 { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 659.98px) { .ai2-provs--3 { grid-template-columns: minmax(0, 1fr); } }
 .ai2-provs .ai2-prov {
   position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto;
   align-items: center; column-gap: 12px; row-gap: 1px; min-height: 68px; padding: 12px 14px; text-align: left;

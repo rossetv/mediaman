@@ -3716,6 +3716,15 @@ const scenarios = {
     integrations.setConnStatus('email', 'untested', 'Testing…');
     integrations.setConnStatus('email', 'ok', 'Connected', true);
     out.typed = said();
+    // the answer of a Test is of the provider shown when it was pressed, though another is chosen before it comes
+    let answer = null;
+    m.h.ctx.MM.api.post = () => new Promise((resolve) => { answer = resolve; });
+    m.type('smtp_host', 'other.example.com');
+    m.test.fire('click');
+    m.choose('ses');
+    answer({});
+    await m.h.flush();
+    out.switched = said();
     return out;
   },
 
