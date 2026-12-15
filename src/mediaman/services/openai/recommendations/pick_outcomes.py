@@ -57,7 +57,7 @@ class PickOutcome:
         if self.asked:
             done.append("asked to download it")
         if self.dismissed:
-            done.append("took it off Continue watching")
+            done.append("took it off Continue watching, perhaps only tidying up")
         if not done:
             return "opened it but never added it" if self.opened else "left it untouched"
         if self.opened and not self.asked and not self.played:

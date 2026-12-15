@@ -642,6 +642,19 @@ CREATE TABLE IF NOT EXISTS taste_portraits (
     asked_at TEXT
 );
 
+-- Each call to make one person's taste portrait, by "scan" or "person": one at a time for each,
+-- the daily caps of those a note asked for, and the wait after one that failed.
+CREATE TABLE IF NOT EXISTS taste_portrait_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_user ON taste_portrait_runs(user_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_started ON taste_portrait_runs(started_at);
+
 -- Each try at making one person's picks, for their refresh wait and the daily cap.
 CREATE TABLE IF NOT EXISTS user_pick_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

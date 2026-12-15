@@ -90,6 +90,7 @@ _TABLES = (
     "user_ai_answers",
     "user_ai_runs",
     "taste_portraits",
+    "taste_portrait_runs",
     "user_pick_opens",
 )
 
@@ -1064,9 +1065,31 @@ def _no_mail(conn: sqlite3.Connection, world: World) -> None:
     _email(conn, "amy", "amy@example.test")
 
 
+#: What the stand-in's model answers when a person's taste portrait is made again.
+NEW_PORTRAIT: dict[str, Any] = {
+    "lanes": [
+        {
+            "name": "Quiet seafaring stories",
+            "share": 60,
+            "anchors": ["The Long Coast"],
+            "loves": "Boats, weather and people who say little.",
+        },
+        {
+            "name": "Gentle period comedy",
+            "share": 40,
+            "anchors": ["Bramble & Finch"],
+            "loves": "Dry wit and warm ensembles.",
+        },
+    ],
+    "avoid": ["Horror of any kind"],
+    "stretch": {"appetite": "low", "note": "Something calm from a coast you have not seen."},
+    "summary": "You have gone off horror, and you love anything set at sea.",
+}
+
+
 def _taste(conn: sqlite3.Connection, world: World) -> None:
-    """amy's taste portrait, made two days ago, with a note of her own; bob has played a little
-    and has none yet."""
+    """amy's taste portrait, made two days ago from the two titles she played, with a note of
+    her own; bob has played a little and has none yet."""
     portrait = {
         "lanes": [
             {
@@ -1106,10 +1129,13 @@ def _taste(conn: sqlite3.Connection, world: World) -> None:
         " WHERE username = 'amy'",
         (json.dumps(portrait), portrait["summary"], made, "Less horror, please.", made),
     )
-    conn.execute(
-        "INSERT INTO played_titles (username, media_type, title, played_at)"
-        " VALUES ('bob', 'movie', 'Brass Sparrow', ?)",
-        (made,),
+    conn.executemany(
+        "INSERT INTO played_titles (username, media_type, title, played_at) VALUES (?, ?, ?, ?)",
+        [
+            ("amy", "tv", "The Long Coast", made),
+            ("amy", "movie", "Bramble & Finch", made),
+            ("bob", "movie", "Brass Sparrow", made),
+        ],
     )
 
 

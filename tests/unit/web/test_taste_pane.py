@@ -118,6 +118,19 @@ def test_saving_a_note_keeps_it_and_starts_an_update(app, authed_client, conn, m
     assert stored["note"] == "I have gone off horror"
 
 
+def test_saving_the_same_note_again_starts_no_update(app, authed_client, conn, monkeypatch):
+    asked: list[str] = []
+    monkeypatch.setattr(taste_route, "_run", lambda *_a: None)
+    monkeypatch.setattr(taste_route, "ask_update", lambda *_a: asked.append("ask") or True)
+    client = authed_client(app, conn, username="amy")
+    client.put("/api/account/taste/note", json={"note": "More comedy"})
+
+    resp = client.put("/api/account/taste/note", json={"note": "More comedy"})
+
+    assert resp.json()["updating"] is False
+    assert asked == ["ask"]
+
+
 def test_a_note_saved_when_no_update_may_start_waits_for_the_next(
     app, authed_client, conn, monkeypatch
 ):
@@ -151,7 +164,7 @@ def test_an_update_shows_as_on_its_way_while_it_is_made_and_no_longer(
     monkeypatch.setattr(taste_route, "ask_update", lambda *_a: True)
     seen: list[str] = []
 
-    def make(conn, username, now, *, secret_key):
+    def make(conn, username, now, *, secret_key, **_):
         seen.append(client.get("/api/account/taste").text)
         raise RuntimeError("no answer")
 

@@ -40,7 +40,8 @@ _BUCKETS = (
 )
 # Each section but the plays is held to its share of the bytes; the plays have what is left.
 _SECTION_BYTES = {
-    "note": 1_000,
+    # Room for a whole note in any script: a character is at most four bytes.
+    "note": NOTE_MAX_LEN * 4 + 1,
     "previous": 4_000,
     "ratings": 8_000,
     "outcomes": 4_000,
@@ -248,7 +249,7 @@ def build_digest(
     )
     sections.append(
         _section(
-            "Taken off Continue watching",
+            "Taken off Continue watching (often only tidying up)",
             [f"- {_clean(title)} ({kind})" for kind, _, title, _ in dismissed],
             _SECTION_BYTES["dismissed"],
         )

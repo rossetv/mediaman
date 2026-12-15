@@ -23,6 +23,7 @@
   var saved = input.value.trim();
   var polls = 0;
   var timer = null;
+  var saving = false;
 
   function portrait() { return pane.querySelector('#taste-portrait'); }
 
@@ -31,13 +32,16 @@
     result.textContent = text;
   }
 
+  /* Never `disabled` once the page is up: Save has the focus when it is saved, and a disabled
+     button would drop it to the page. */
   function follow() {
-    var changed = input.value.trim() !== saved;
-    save.disabled = !changed;
+    save.disabled = false;
+    if (input.value.trim() !== saved) save.removeAttribute('aria-disabled');
+    else save.setAttribute('aria-disabled', 'true');
   }
 
-  /* Not `disabled` while saving: that would drop the focus. */
   function busy(on) {
+    saving = on;
     if (on) {
       save.setAttribute('aria-disabled', 'true');
       save.textContent = '';
@@ -47,7 +51,6 @@
       save.appendChild(spinner);
       save.appendChild(document.createTextNode('Saving…'));
     } else {
-      save.removeAttribute('aria-disabled');
       save.textContent = 'Save';
     }
   }
@@ -81,14 +84,14 @@
   }
 
   input.addEventListener('input', function () {
-    if (save.getAttribute('aria-disabled') === 'true') return;
+    if (saving) return;
     say('');
     follow();
   });
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-    if (save.getAttribute('aria-disabled') === 'true' || input.value.trim() === saved) return;
+    if (saving || input.value.trim() === saved) return;
     busy(true);
     say('');
     MM.api.put(URL_ + '/note', { note: input.value }).then(function (data) {

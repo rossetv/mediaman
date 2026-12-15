@@ -80,7 +80,7 @@ def api_taste(request: Request, username: str = Depends(get_current_user)) -> Re
 def _run(db_path: str, secret_key: str, username: str) -> None:
     conn = open_thread_connection(db_path)
     try:
-        make_portrait(conn, username, now_utc(), secret_key=secret_key)
+        make_portrait(conn, username, now_utc(), secret_key=secret_key, requested_by="person")
     except OpenAIUnavailable:
         pass  # the client has said why in one line
     except Exception:  # rationale: background job; their last portrait stays
@@ -106,9 +106,9 @@ async def api_taste_note(
         return respond_err("invalid_note", status=400)
     conn = get_db()
     now = now_utc()
-    kept = save_note(conn, username, note, now)
+    kept, changed = save_note(conn, username, note, now)
     secret_key = request.app.state.config.secret_key
-    updating = ask_update(conn, username, now, secret_key)
+    updating = changed and ask_update(conn, username, now, secret_key)
     if updating:
         with _making_lock:
             _making.add(username)
