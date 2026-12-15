@@ -263,6 +263,16 @@ def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
 # How far the foot of a title's buttons sits below the kind line above its title.
 _BUTTONS_FOOT = """() => document.querySelector('.ttl__actions').getBoundingClientRect().bottom
   - document.querySelector('.ttl__kind').getBoundingClientRect().top"""
+# The same once every motion with an end has ended: what comes in rises 4px as it fades in, and a
+# slow machine may not have played a frame of that rise for a while.
+_BUTTONS_FOOT_AT_REST = f"""async () => {{
+  const moving = () => document.getAnimations().filter((a) =>
+    a.playState !== 'finished' && Number.isFinite(a.effect.getComputedTiming().endTime));
+  for (let now = moving(); now.length; now = moving()) {{
+    await Promise.all(now.map((a) => a.finished.catch(() => null)));
+  }}
+  return ({_BUTTONS_FOOT})();
+}}"""
 _BUTTONS_CAME = """() => document.querySelector('.ttl__actions .watch-btn--play')
   && !document.querySelector('.ttl__actions .skel')"""
 TRAILER = "aBcDeFgHiJk"
@@ -297,13 +307,12 @@ def test_a_deep_linked_film_s_button_placeholders_take_the_room_of_its_buttons(
         page.wait_for_selector(".ttl__title-skel", timeout=10_000)
         assert held, "the title was not asked for"
         page.wait_for_timeout(HELD_MS)
-        before = page.evaluate(_BUTTONS_FOOT)
+        before = page.evaluate(_BUTTONS_FOOT_AT_REST)
 
         real = held[0].fetch()
         held[0].fulfill(response=real, json={**real.json(), "trailer_key": trailer})
         page.wait_for_function(_BUTTONS_CAME, timeout=5_000)
-        page.wait_for_timeout(300)
-        after = page.evaluate(_BUTTONS_FOOT)
+        after = page.evaluate(_BUTTONS_FOOT_AT_REST)
 
         assert abs(after - before) <= 1, (before, after)
     finally:
@@ -339,8 +348,7 @@ def test_a_film_asked_for_ahead_keeps_room_for_a_trailer_only_if_it_has_one(
             "movie-1021",
         )
         page.wait_for_function(_BUTTONS_CAME, timeout=5_000)
-        page.wait_for_timeout(300)
-        after = page.evaluate(_BUTTONS_FOOT)
+        after = page.evaluate(_BUTTONS_FOOT_AT_REST)
 
         assert (page.locator(".ttl__actions .ttl__trailer").count() == 1) == bool(trailer)
         assert abs(after - before) <= 1, (before, after)
