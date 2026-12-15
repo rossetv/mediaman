@@ -56,8 +56,11 @@
 
   /* The provider whose fields the card shows now; null before the page is first drawn. */
   var shownMail = null;
-  /* The last answer of a check of the Email card, and the provider it was of. */
-  var mailAnswer = { provider: '', tone: '' };
+  /* By provider, the last answer of a check of its saved values and of its typed ones, each with the
+     values of its own fields it checked. */
+  var mailAnswers = {};
+  /* The provider whose typed values the header's answer is of; null when it is of the saved ones. */
+  var mailPillTyped = null;
   /* The provider shown when the Email card's Test was last pressed: its answer is that one's. */
   var mailTested = null;
   /* Whether that is not the provider saved. */
@@ -124,6 +127,26 @@
   }
   function mailCheckFields(valueOf) { return mailCheckOf(mailProvider(valueOf)); }
 
+  /* A field's saved value. Before the save bar has read the page, the page holds what is saved. */
+  function savedField(id) {
+    var sb = MM.settings.savebar;
+    var kept = sb && sb.savedValue ? sb.savedValue(id) : undefined;
+    return kept === undefined ? fieldValue(id) : kept;
+  }
+
+  function mailValues(p, valueOf) { return JSON.stringify(MAIL_OWN[p].map(valueOf)); }
+
+  /* How a provider's last check answered, while its fields still hold what it checked; '' else. */
+  function mailAnswerOf(p) {
+    var now = mailValues(p, fieldValue);
+    var held = ['typed', 'saved'].map(function (k) { return (mailAnswers[p] || {})[k]; })
+      .filter(function (a) { return a && a.values === now; })[0];
+    return held ? held.tone : '';
+  }
+
+  /* What an SMTP server refuses is a login; any other provider, a key. */
+  function refusedWord(tone, p) { return tone === 'refused' && p === 'smtp' ? 'Login refused' : SHORT[tone]; }
+
   /* The mail provider saved; until the save bar knows, `chosen`. */
   function savedMail(chosen) {
     var sb = MM.settings.savebar;
@@ -134,15 +157,10 @@
   /* A mail provider's card: how its last check answered, else whether it is the one in use or has
      what it needs to send saved. */
   function mailState(p, saved) {
-    var sb = MM.settings.savebar;
-    var tone = mailAnswer.provider === p ? mailAnswer.tone : '';
+    var tone = mailAnswerOf(p);
     if (tone === 'ok') return { text: 'Connected' };
-    if (tone === 'err' || tone === 'refused') return { text: SHORT[tone], cls: 'is-err' };
-    // Before the save bar has read the page, the page holds what is saved.
-    var setUp = mailCheckOf(p).every(function (id) {
-      var kept = sb && sb.savedValue ? sb.savedValue(id) : undefined;
-      return kept === undefined ? fieldValue(id) : kept;
-    });
+    if (tone === 'err' || tone === 'refused') return { text: refusedWord(tone, p), cls: 'is-err' };
+    var setUp = mailCheckOf(p).every(savedField);
     if (!setUp) return { text: 'Not set up', cls: 'is-off' };
     return p === saved ? { text: 'In use' } : { text: 'Not in use', cls: 'is-off' };
   }
@@ -525,7 +543,15 @@
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
        and an optional service left unset shows nothing. */
     setConnStatus: function (service, tone, label, typed) {
-      var word = SHORT[tone] || label;
+      // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.
+      var mailOf = null;
+      if (service === 'email' && tone !== 'untested') {
+        mailOf = typed ? mailTested || shownMail : savedMail(mailProvider(fieldValue));
+        mailAnswers[mailOf] = mailAnswers[mailOf] || {};
+        mailAnswers[mailOf][typed ? 'typed' : 'saved'] = { tone: tone, values: mailValues(mailOf, typed ? fieldValue : savedField) };
+        mailPillTyped = typed ? mailOf : null;
+      }
+      var word = (mailOf && refusedWord(tone, mailOf)) || SHORT[tone] || label;
       var optional = AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
@@ -548,12 +574,7 @@
       if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word, optional);
       MM.settings.integrations.paintListCount();
       if (service === 'ai' && MM.settings.ai) MM.settings.ai.conn(tone, label);
-      // A check of what the card holds answers for the provider shown; any other, for the one saved.
-      if (service === 'email' && tone !== 'untested') {
-        var saved = savedMail(mailProvider(fieldValue));
-        mailAnswer = { provider: typed ? mailTested || shownMail : saved, tone: tone };
-        if (shownMail !== null) drawMailCards(shownMail, saved);
-      }
+      if (mailOf && shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
       // The provider took the saved key, which the server has forgotten refusing.
       if (service === 'ai' && tone === 'ok' && aiRefused && !typed) {
         aiRefused = false;
@@ -659,7 +680,7 @@
       if (card) card.classList.toggle('is-other-provider', otherMail && setUp);
       if (moves) easeMailSwap(swap, was, scroller, anchor, from);
       shownMail = provider;
-      drawMailCards(provider, saved);
+      MM.settings.integrations.settleMailAnswer();
       document.querySelectorAll('[data-mark-of="email"]').forEach(function (tile) {
         var mark = (tile.closest('.intg-card') ? provider : saved) === 'mailgun' ? 'mailgun' : 'email';
         tile.className = tile.className.replace(/\bgy-[\w-]+/, 'gy-' + mark);
@@ -696,6 +717,15 @@
       var sb = MM.settings.savebar;
       MM.settings.integrations.showMailProvider();
       if (sb) sb.markDirty();
+    },
+
+    /* A mail field was edited or put back: an answer of other values than the fields hold is no longer
+       told, and the header's, of typed values gone, is asked of the saved settings again. */
+    settleMailAnswer: function () {
+      if (shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
+      if (!mailPillTyped || mailAnswers[mailPillTyped].typed.values === mailValues(mailPillTyped, fieldValue)) return;
+      mailPillTyped = null;
+      autoTest(AUTO_CHECKS.filter(function (c) { return c.service === 'email'; }), savedField);
     },
 
     /* The person chose a provider's card: as a field typed in, its choice is an edit. */
@@ -801,6 +831,10 @@
 
       var mailChoice = document.getElementById('mail_provider');
       if (mailChoice) mailChoice.addEventListener('input', self.changeMailProvider);
+      MAIL_KEYS.forEach(function (id) {
+        var el = id !== 'mail_provider' && document.getElementById(id);
+        if (el) el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', self.settleMailAnswer);
+      });
       var mailCards = document.querySelector('#intg-email .ai2-provs');
       if (mailCards) MM.settings.providers.bind(mailCards, self.chooseMailProvider);
       var mailSecurity = document.getElementById('smtp_security');

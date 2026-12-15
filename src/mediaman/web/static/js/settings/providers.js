@@ -44,7 +44,7 @@
         b.addEventListener('click', function () { choose(b.getAttribute('data-prov')); });
         b.addEventListener('keydown', function (e) {
           var step = STEP[e.key];
-          if (!step) return;
+          if (!step || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
           e.preventDefault();
           choose(all[(i + step + all.length) % all.length].getAttribute('data-prov'), true);
         });

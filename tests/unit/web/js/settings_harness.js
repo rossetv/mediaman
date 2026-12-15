@@ -3693,6 +3693,10 @@ const scenarios = {
     out.down = m.value('mail_provider');
     m.cards.ses.fire('keydown', { key: 'Tab' });
     out.tab = m.value('mail_provider');
+    out.held = ['altKey', 'shiftKey', 'ctrlKey', 'metaKey'].map((k) => {
+      m.cards.ses.fire('keydown', { key: 'ArrowRight', [k]: true });
+      return m.value('mail_provider');
+    });
     m.choose('smtp');
     out.clicked = m.value('mail_provider');
     await m.discard();
@@ -3725,6 +3729,43 @@ const scenarios = {
     answer({});
     await m.h.flush();
     out.switched = said();
+    return out;
+  },
+
+  // An answer is of the values it tested: an edit of them, or a Discard of the typed ones, takes it off the card and the header.
+  async mailStale() {
+    const m = await mailPage({ mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com' });
+    const said = () => m.look().map((c) => c[3]);
+    const pill = () => ['ok', 'err', 'untested'].filter((c) => m.pill.classList.contains(c)).join();
+    const integrations = m.h.ctx.MM.settings.integrations;
+    let fail = false;
+    m.h.ctx.MM.api.post = (u) => { m.posts.push(u); return u.indexOf('auto=1') !== -1 ? new Promise(() => {}) : fail ? Promise.reject({ status: 200, error: 'connection_refused' }) : Promise.resolve({}); };
+    const test = async () => { m.test.fire('click'); await m.h.flush(); m.h.drain(); await m.h.flush(); };
+    integrations.setConnStatus('email', 'ok', 'Connected');
+    const out = { saved: said() };
+    m.type('smtp_from_address', 'b@example.com');
+    out.edited = said();
+    m.type('smtp_from_address', 'a@example.com');
+    out.unedited = said();
+    m.type('smtp_host', 'other.test');
+    fail = true;
+    await test();
+    out.typedDown = [said(), pill()];
+    const auto = () => m.posts.filter((u) => u.indexOf('auto=1') !== -1).length;
+    const asked = auto();
+    await m.discard();
+    m.h.drain();
+    out.discarded = [said(), pill(), auto() - asked];
+    // a typed Test of Amazon SES leaves SMTP's answer alone, and is gone with the typing
+    fail = false;
+    m.choose('ses');
+    m.type('ses_region', 'eu-west-1');
+    await test();
+    out.sesTyped = said();
+    await m.discard();
+    out.sesDiscarded = said();
+    integrations.setConnStatus('email', 'refused', 'The server refused the login.');
+    out.refused = [said()[2], m.pill.getAttribute('title')];
     return out;
   },
 
