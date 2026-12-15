@@ -3,7 +3,7 @@
    primitives, the save bar (with error state), the reauth modal sheet that gates sensitive
    settings, the ghost test-button on card headers, and the inline disk-usage badge.
    Page-specific panel components (overview hero, integration cards, library path cards,
-   subscribers, recipients, users, inline forms) live in _settings_pg_panels.css. */
+   recipients, users, inline forms) live in _settings_pg_panels.css. */
 
 /* The scheme turns the browser's own parts (clock icon, time picker, spinners, list scrollbars) light on dark. */
 .setg-pg { color-scheme: dark; }

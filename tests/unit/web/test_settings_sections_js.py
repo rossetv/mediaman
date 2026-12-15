@@ -85,40 +85,18 @@ def test_the_overview_shows_the_saved_weekly_email_day_and_its_next_date() -> No
     assert out["rescheduled"]["support"] is True
 
 
-def test_open_recipients_follow_the_subscribers_and_keep_what_was_chosen() -> None:
+def test_the_open_recipients_are_every_user_who_gets_it_ticked() -> None:
     out = _run("recipients")
-
-    def person(n: int, ticked: bool = True) -> list[object]:
-        return [f"p{n}@example.com", ticked]
-
-    assert out["opened"] == [person(1), person(2)]
-    assert out["added"] == [person(1), person(2), person(3)]
-    # once someone is left out, nobody new is put in unasked
-    assert out["addedAfterAChoice"] == [person(1), person(2, False), person(3), person(4, False)]
-    assert out["focusKept"] is True
-    assert out["removed"] == [person(2, False), person(3), person(4, False)]
-    assert out["optedOut"] == 3
+    assert out["opened"] == [["p1@example.com", True], ["p2@example.com", True]]
     assert "Nobody gets the weekly email" in out["none"]
-    assert out["again"] == [[person(6)], False]
 
 
-def test_recipients_that_cannot_be_read_again_stay_as_they_were_and_say_so() -> None:
-    out = _run("staleRecipients")
-    kept = [["p1@example.com", True], ["p2@example.com", False]]
-    assert out["failed"]["ticks"] == kept
-    assert "out of date" in out["failed"]["note"]
-    assert out["failed"]["subscribers"] == ["p1@example.com", "p2@example.com"]
-    assert len(out["failed"]["errors"]) == 1
-    # the next answer that comes brings the list up to date, and leaves out who was left out
-    assert out["recovered"]["ticks"] == [
-        *kept,
-        ["p3@example.com", False],
-        ["p4@example.com", False],
-    ]
-    assert out["recovered"]["note"] == ""
-    assert len(out["recovered"]["subscribers"]) == 4
-    assert out["failedAgain"]["ticks"] == 4 and out["failedAgain"]["note"]
-    assert out["reopened"] == {"ticks": 3, "note": ""}
+def test_recipients_that_cannot_be_read_say_so_and_are_read_from_try_again() -> None:
+    out = _run("unreadRecipients")
+    assert out["failed"]["ticks"] == []
+    assert "Couldn’t load recipients" in out["failed"]["said"]
+    assert out["failed"]["retry"] == "Try again"
+    assert out["retried"] == [["p1@example.com", True], ["p2@example.com", True]]
 
 
 def test_the_send_panel_asks_for_the_base_url_while_it_is_empty_and_escape_shuts_it() -> None:
@@ -201,26 +179,8 @@ def test_a_refused_send_says_the_missing_setting_once_where_the_note_stood() -> 
     }
 
 
-def test_removing_someone_who_unsubscribed_says_that_it_is_forgotten() -> None:
-    active, opted_out = _run("removalWords")
-    assert "add them again" in active and "unsubscribed" not in active
-    assert "have unsubscribed" in opted_out and "forgets that" in opted_out
-
-
-def test_the_focus_of_a_recipient_taken_off_the_list_goes_to_the_one_beside_it() -> None:
-    out = _run("recipientFocus")
-    assert out["to"] == [
-        "recipient-g-p3_example_com",
-        "recipient-g-p1_example_com",
-        "btn-send-newsletter",
-        "btn-send-newsletter",
-    ]
-    # and the page stays where it is
-    assert out["still"] == [True, True, True]
-
-
-def test_the_weekly_email_summary_says_no_guests_in_place_of_a_count_of_none() -> None:
-    assert _run("weeklyNoGuests") == "1 person gets the weekly email: 1 with an account, no guests."
+def test_the_weekly_email_summary_counts_one_person_in_the_singular() -> None:
+    assert _run("weeklyOne") == "1 person gets the weekly email."
 
 
 def test_the_page_says_the_libraries_are_loading_until_plex_answers() -> None:
@@ -230,10 +190,9 @@ def test_the_page_says_the_libraries_are_loading_until_plex_answers() -> None:
     assert "Save Plex URL" not in html
 
 
-def test_the_weekly_email_lists_users_who_get_it_users_who_turned_it_off_and_guests() -> None:
+def test_the_weekly_email_lists_users_who_get_it_and_users_who_turned_it_off() -> None:
     out = _run("weeklyPeople")
-    assert out["summary"] == "3 people get the weekly email: 2 with an account, 1 guest."
-    assert out["heads"] == ["Users", "Guests"]
+    assert out["summary"] == "3 people get the weekly email."
     assert out["items"] == [
         ["amy@example.com", True, False, False],
         ["bob@example.com", True, False, False],
@@ -243,8 +202,3 @@ def test_the_weekly_email_lists_users_who_get_it_users_who_turned_it_off_and_gue
     # Select none and Select all never touch a user who turned it off
     assert out["none"] == [False, False, False, False]
     assert out["all"] == [True, True, False, True]
-
-
-def test_adding_a_guest_who_is_a_user_points_to_the_users_list() -> None:
-    said = _run("guestIsUser")
-    assert "belongs to a user in the list above" in said

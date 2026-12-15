@@ -188,47 +188,23 @@ const scenarios = {
 
   async recipients() {
     const p = await newsletter();
-    const { doc, boxes, ticks, add, remove, list, person } = p;
-    const out = {};
-    out.opened = ticks();
-    await add(person(3));
-    out.added = ticks();
-    boxes()[1].checked = false;
-    const held = boxes()[1];
-    await add(person(4), () => held.focus());
-    out.addedAfterAChoice = ticks();
-    out.focusKept = doc.activeElement === held && doc.documentElement.contains(held);
-    await remove(1);
-    out.removed = ticks();
-    await add(person(5, false));
-    out.optedOut = ticks().length;
-    await remove(2); await remove(3); await remove(4);
-    out.none = list().textContent;
-    await add(person(6));
-    out.again = [ticks(), list().textContent.includes('No active')];
-    return out;
+    const q = await newsletter([]);
+    return { opened: p.ticks(), none: q.list().textContent };
   },
 
-  // A list that cannot be read again after an add or a removal.
-  async staleRecipients() {
+  // A list that cannot be read says so, and Try again reads it.
+  async unreadRecipients() {
     const p = await newsletter();
-    const { boxes, ticks, add, remove, note, person, subscribers } = p;
-    boxes()[1].checked = false;
-    const out = {};
-    p.fail(Infinity);
-    await add(person(3));
-    out.failed = { ticks: ticks(), note: note(), subscribers: subscribers(), errors: p.errors.slice() };
-    p.fail(0);
-    await add(person(4));
-    out.recovered = { ticks: ticks(), note: note(), subscribers: subscribers() };
-    p.fail(Infinity);
-    await remove(4);
-    out.failedAgain = { ticks: ticks().length, note: note() };
-    p.fail(0);
-    p.click(p.id('btn-send-newsletter'));
+    p.click(p.id('btn-cancel-newsletter'));
+    await settle();
+    p.fail(1);
     p.click(p.id('btn-send-newsletter'));
     await settle();
-    out.reopened = { ticks: ticks().length, note: note() };
+    const retry = p.list().querySelector('.setg-retry');
+    const out = { failed: { ticks: p.ticks(), said: p.list().textContent, retry: retry && retry.textContent } };
+    p.click(retry);
+    await settle();
+    out.retried = p.ticks();
     return out;
   },
 
@@ -410,25 +386,14 @@ const scenarios = {
     return out;
   },
 
-  // What the dialog says of removing someone who gets the newsletter, and of one who opted out.
-  async removalWords() {
-    const p = await newsletter([1]);
-    await p.add(p.person(2, false));
-    const said = [];
-    p.ctx.UIFeedback.confirm = (o) => { said.push(o.body); return Promise.resolve(false); };
-    await p.remove(1);
-    await p.remove(2);
-    return said;
-  },
-
-  // Users who get it, users who turned it off (shown, never picked) and guests, with a summary.
+  // Users who get it and users who turned it off (shown, never picked), with a summary.
   async weeklyPeople() {
     const p = await newsletter([1], { users: [['amy', 'amy@example.com'], ['bob', 'bob@example.com']], off: [['cy', 'cy@example.com']] });
     const items = () => p.list().querySelectorAll('.recipient-item').map((i) => {
       const cb = i.querySelector('input');
       return [cb.value, cb.checked, cb.disabled, i.textContent.includes('Turned off')];
     });
-    const out = { summary: p.id('newsletter-summary').textContent, heads: p.list().querySelectorAll('.recipient-group').map((h) => h.textContent), items: items() };
+    const out = { summary: p.id('newsletter-summary').textContent, items: items() };
     p.click(p.list().querySelectorAll('button')[1]);
     out.none = items().map((i) => i[1]);
     p.click(p.list().querySelectorAll('button')[0]);
@@ -436,55 +401,21 @@ const scenarios = {
     return out;
   },
 
-  // A count of nobody is said in words.
-  async weeklyNoGuests() {
+  // One person is counted in the singular.
+  async weeklyOne() {
     const p = await newsletter([], { users: [['amy', 'amy@example.com']] });
     return p.id('newsletter-summary').textContent;
-  },
-
-  // A guest that is really a user's address is refused with a sentence pointing to the users above.
-  async guestIsUser() {
-    const p = await newsletter([1]);
-    p.ctx.MM.api.postForm = () => Promise.reject({ error: 'is_user', status: 409, message: 'server words' });
-    p.id('new-subscriber-email').value = 'amy@example.com';
-    p.click(p.id('btn-add-subscriber'));
-    await settle();
-    return p.doc.querySelector('#new-subscriber-note').textContent;
-  },
-
-  // Where the focus goes when the recipient that has it is taken off the list.
-  async recipientFocus() {
-    const p = await newsletter([1, 2, 3]);
-    const still = [];
-    const focused = async (n) => {
-      p.id('recipient-g-p' + n + '_example_com').focus();
-      const ways = [];
-      const focus = Node.prototype.focus;
-      Node.prototype.focus = function (how) { ways.push(!!(how && how.preventScroll)); return focus.call(this, how); };
-      await p.remove(n, true);
-      Node.prototype.focus = focus;
-      still.push(ways[ways.length - 1]);
-      const active = p.doc.activeElement;
-      return p.doc.documentElement.contains(active) ? active.id : 'nowhere';
-    };
-    const out = [await focused(2), await focused(3), await focused(1)];
-    const q = await newsletter([1]);
-    q.list().querySelector('button').focus();
-    await q.remove(1, true);
-    out.push(q.doc.documentElement.contains(q.doc.activeElement) ? q.doc.activeElement.id : 'nowhere');
-    return { to: out, still };
   },
 
 };
 
 // The newsletter section with its recipients open.
+// *people* are users p1, p2… at p1@example.com, p2@example.com…; *who* adds more by name.
 async function newsletter(people, who = {}) {
     const p = page([
-      ['div', { id: 'subscriber-list' }],
-      ['input', { id: 'new-subscriber-email' }], ['button', { id: 'btn-add-subscriber' }, 'Add'],
-      ['button', { id: 'btn-send-newsletter' }, 'Send now'], ['p', { id: 'newsletter-summary' }],
+      ['button', { id: 'btn-send-newsletter' }, 'Send now'], ['div', { id: 'newsletter-summary' }],
       ['div', { id: 'newsletter-send-panel', class: 'setg-fold' },
-        ['div', { id: 'newsletter-recipient-list' }], ['div', { id: 'newsletter-recipient-note' }],
+        ['div', { id: 'newsletter-recipient-list' }],
         ['div', { id: 'newsletter-base-note' }],
         ['button', { id: 'btn-cancel-newsletter' }, 'Cancel'],
         ['button', { id: 'btn-confirm-newsletter' }, 'Send newsletter'],
@@ -501,16 +432,13 @@ async function newsletter(people, who = {}) {
     ['mail_provider', 'ses_region', 'ses_access_key_id', 'ses_secret_access_key', 'ses_from_address',
       'smtp_host', 'smtp_from_address'].forEach((id) => { p.id(id).value = ''; });
     let failing = 0;
-    let subs = (people || [1, 2]).map((n) => ({ id: n, email: 'p' + n + '@example.com', active: true }));
+    const users = (who.users || []).concat((people || [1, 2]).map((n) => ['p' + n, 'p' + n + '@example.com']));
     const errors = [];
     p.ctx.UIFeedback.error = (text) => errors.push(text);
-    const person = (n, active) => ({ id: n, email: 'p' + n + '@example.com', active: active !== false });
     p.ctx.MM.api = {
-      get: () => (failing-- > 0 ? refused('http_500', 'x', 500) : Promise.resolve({ subscribers: subs.slice(), recipients: (who.users || []).map(([username, email]) => ({ email, username }))
-        .concat(subs.filter((x) => x.active).map((x) => ({ email: x.email, username: null }))),
+      get: () => (failing-- > 0 ? refused('http_500', 'x', 500) : Promise.resolve({
+        recipients: users.map(([username, email]) => ({ email, username })),
         turned_off: (who.off || []).map(([username, email]) => ({ username, email })) })),
-      postForm: () => Promise.resolve({}),
-      delete: (u) => { subs = subs.filter((s) => '/api/subscribers/' + s.id !== u); return Promise.resolve({}); },
       messageOf: (e, w) => w,
     };
     Node.prototype.scrollIntoView = () => {};
@@ -520,27 +448,11 @@ async function newsletter(people, who = {}) {
     await settle();
     const boxes = () => p.id('newsletter-recipient-list').querySelectorAll('input');
     const ticks = () => boxes().map((b) => [b.value, b.checked]);
-    const add = async (who, meanwhile) => {
-      subs = subs.concat(who);
-      p.id('new-subscriber-email').value = who.email;
-      p.click(p.id('btn-add-subscriber'));
-      if (meanwhile) meanwhile();
-      await settle();
-    };
-    // `keepFocus`: the person has moved on to the recipients by the time the removal is done.
-    const remove = async (n, keepFocus) => {
-      const active = p.doc.activeElement;
-      p.click(p.doc.querySelector('.sub-row[data-id="' + n + '"]').querySelector('.link-danger'));
-      if (keepFocus) active.focus();
-      await settle();
-    };
     p.click(p.id('btn-send-newsletter'));
     await settle();
     return Object.assign(p, {
-      boxes, ticks, add, remove, person, errors,
+      boxes, ticks, errors,
       list: () => p.id('newsletter-recipient-list'),
-      note: () => p.id('newsletter-recipient-note').textContent,
-      subscribers: () => p.doc.querySelectorAll('.sub-row').map((r) => r.querySelector('.em').textContent),
       fail: (n) => { failing = n; },
     });
 }

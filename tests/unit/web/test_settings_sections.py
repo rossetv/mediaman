@@ -330,7 +330,7 @@ def test_the_newsletter_send_panel_offers_cancel_before_send() -> None:
 def test_the_weekly_email_is_a_card_of_users_and_has_no_section_of_its_own() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     users = env.get_template("settings/_sec_users.html").render(settings={})
-    assert "Send now" in users and "Guest subscribers" in users
+    assert "Send now" in users and "Guest subscribers" not in users
     assert users.index('id="user-list"') < users.index('id="setg-newsletter"')
     pane = (Path(_TEMPLATE_DIR) / "panes" / "_settings.html").read_text()
     assert '("newsletter"' not in pane

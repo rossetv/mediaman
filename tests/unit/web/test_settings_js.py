@@ -107,27 +107,8 @@ def test_any_edit_after_a_failed_save_puts_the_bar_back_to_unsaved() -> None:
         }
 
 
-def test_subscriber_is_removed_only_after_confirming() -> None:
-    out = _run("remove")
-    assert out["declined"] == {
-        "deletes": 0,
-        "rows": ["1", "2"],
-        "label": "Remove",
-        "disabled": False,
-    }
-    assert out["working"] == {"label": "Removing…", "aria": "Removing…: a@x"}
-    assert out["deletes"] == ["/api/subscribers/1"]
-    assert out["rows"] == ["2"]
-    assert out["toasts"] == ["Removed a@x"]
-
-
-def test_a_subscriber_who_opted_out_is_called_unsubscribed() -> None:
-    assert _run("subscriberStates") == ["Active", "Unsubscribed"]
-
-
 def test_new_rows_land_where_the_server_lists_them() -> None:
     out = _run("insertOrder")
-    assert out["subs"] == ["1", "2", "3", "4"]
     assert out["userRows"] == ["1", "2", "3", "4", "5"]
     # the accessible name starts with the visible text
     assert out["roleName"] == {"text": "Viewer", "aria": "Viewer: role of bob"}
@@ -288,23 +269,7 @@ def test_panels_say_whether_they_are_open_and_give_the_focus_back() -> None:
 
 
 def test_the_newsletter_buttons_keep_the_focus_after_a_click_that_gave_them_none() -> None:
-    assert _run("newsletterWithoutFocus") == dict.fromkeys(("open", "close", "add", "next"), True)
-
-
-def test_a_newsletter_add_that_fails_says_so_under_the_field() -> None:
-    out = _run("newsletterAddRefused")
-    assert out["empty"] == {
-        "note": "Type an email address to add.",
-        "invalid": "true",
-        "described": True,
-    }
-    assert out["refused"] == {
-        "note": "That address is already on the list.",
-        "invalid": "true",
-        "described": True,
-    }
-    assert out["edited"] == {"note": None, "invalid": None, "described": False}
-    assert out["toasts"] == []
+    assert _run("newsletterWithoutFocus") == dict.fromkeys(("open", "close"), True)
 
 
 def test_the_bar_does_not_say_saving_while_the_password_is_asked_for() -> None:
@@ -1137,7 +1102,7 @@ def test_every_focus_handed_back_after_a_request_keeps_the_page_still() -> None:
         "rows.js": ["target.focus("],
         "savebar.js": ["saveBtn.focus("],
         "users.js": ["if (there) btn.focus("],
-        "newsletter.js": ["if (keepFocus) btn.focus(", "if (keepFocus) addSubBtn.focus("],
+        "newsletter.js": ["if (keepFocus) btnConfirmNL.focus("],
         "integrations.js": ["if (keepFocus) btn.focus(", "if (keepFocus) syncBtn.focus("],
     }
     for name, calls in after_a_request.items():
@@ -1318,15 +1283,15 @@ def test_each_library_card_says_which_libraries_share_its_disk() -> None:
 
 def test_a_list_that_could_not_load_says_so_as_an_error_and_loads_again_from_try_again() -> None:
     out = _run("listRetry")
-    for name, endpoint, row in (
-        ("users", "/api/users", "usr-row"),
-        ("subs", "/api/subscribers", "sub-row"),
+    for name, endpoint, filled in (
+        ("users", "/api/users", ["usr-row"]),
+        ("summary", "/api/subscribers", "1 person gets the weekly email."),
     ):
         # the error is a class, which forced colours mark too, not an inline colour
         assert out[name]["cls"] == "fld-sub is-err" and out[name]["color"] == ""
         assert out[name]["retry"] == "Try again"
         assert out[name]["asked"] == [endpoint]
-        assert out[name]["rows"] == [row]
+        assert out[name]["rows"] == filled
         # the focus the button had stays in the list it filled
         assert out[name]["focused"] is True
 

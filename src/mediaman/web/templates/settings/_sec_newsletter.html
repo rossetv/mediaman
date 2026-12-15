@@ -1,4 +1,4 @@
-{# The weekly email, inside Settings > Users: who gets it, Send now, and the guests without an account. #}
+{# The weekly email, inside Settings > Users: who gets it and Send now. #}
 {% import "_components.html" as c %}
 
 {% set send_actions %}
@@ -6,13 +6,12 @@
 {% endset %}
 <div class="nl-wrap" id="setg-newsletter">
 {% call c.setg_card(title="Weekly email",
-                       sub="Goes to everyone with an email who hasn’t turned it off, and to the guests below. It goes out on its day whenever there is something to tell; the day and time are in General.",
+                       sub="Goes to everyone with an email who hasn’t turned it off. It goes out on its day whenever there is something to tell; the day and time are in General.",
                        header_actions=send_actions, pad=True) %}
-  <p class="fld-sub nl-summary" id="newsletter-summary" role="status"></p>
+  <div class="fld-sub nl-summary" id="newsletter-summary" role="status"></div>
   <div id="newsletter-send-panel" class="setg-fold" hidden>
     <div class="setg-fold-inner">
       <div id="newsletter-recipient-list" class="recipient-list"></div>
-      <div id="newsletter-recipient-note" role="status"></div>
       <div id="newsletter-base-note" role="status"></div>
       <div class="inline-form-actions">
         {{ c.btn("Cancel", variant="ghost", size="sm", id="btn-cancel-newsletter") }}
@@ -20,18 +19,6 @@
         <span class="inline-form-msg" id="newsletter-send-status" role="status"></span>
       </div>
     </div>
-  </div>
-{% endcall %}
-
-{% call c.setg_card(title="Guest subscribers",
-                       sub="People without an account who also get the weekly email.",
-                       pad=True) %}
-  <div class="sub-list" id="subscriber-list">
-    <div class="fld-sub">Loading…</div>
-  </div>
-  <div class="sub-add">
-    <input class="inp" type="email" id="new-subscriber-email" aria-label="New guest email" placeholder="Add email address…">
-    {{ c.btn("Add", variant="primary", size="sm", id="btn-add-subscriber") }}
   </div>
 {% endcall %}
 </div>

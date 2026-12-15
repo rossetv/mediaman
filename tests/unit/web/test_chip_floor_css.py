@@ -172,7 +172,6 @@ FLOORS = {
     (".setg-pg .intg-card .intg-why", "_settings_pg_panels.css"): ["is-warn"],
     (".setg-pg .lib-pill.on", "_settings_pg_panels.css"): [],
     (".setg-pg .dt-head .dt-glyph", "_settings_pg_panels.css"): [],
-    (".setg-pg .sub-row .sub-stat.active", "_settings_pg_panels.css"): [],
     (".setg-pg .usr-row .you-pill", "_settings_pg_panels.css"): [],
     (".yo-role__pill", "_profile.css"): ["is-admin"],
     (".dev-here", "_profile.css"): [],
