@@ -6884,7 +6884,9 @@ const PLAYBACK = {
   // The last try asked by itself, as the server would: it answers the ask after 100 ms, Plex out of
   // reach with 502 and a start that never came with 200, the new play made as it answers; a poll
   // takes a second. What it says as the ask waits, once it is answered, and once its play has come.
-  async lastTry(error) {
+  // `how` 'none': the last ask is answered 502 with no new play made; 'silent': it is never answered.
+  // Then what it says 90 s after that ask, and how long after it the card gave up.
+  async lastTry(error, how) {
     const t = await playing();
     const last = error === 'unreachable' ? 6 : 3;
     let n = 1;
@@ -6892,11 +6894,21 @@ const PLAYBACK = {
     t.answers.poll = () => [200, ready({ play: t.now }), undefined, 1000];
     t.answers.ask = () => {
       n += 1;
+      if (how && n > last) return how === 'none' ? [502, { ok: false, error: 'unreachable' }, undefined, 100] : undefined;
       t.win.setTimeout(() => { t.now = failed(); }, 100);
       return [error === 'unreachable' ? 502 : 200, error === 'unreachable' ? { ok: false, error } : { ok: true }, undefined, 100];
     };
     t.now = film({ state: 'failed', error, url: null });
     while (t.paths('ask').length < last) await t.step(50);
+    if (how) {
+      const from = t.win.Date.now();
+      let at90 = '';
+      while (!/Try again in a moment/.test(t.says()) && t.win.Date.now() - from < 150000) {
+        await t.step(250);
+        if (!at90 && t.win.Date.now() - from >= 90000) at90 = t.says();
+      }
+      return { asks: t.paths('ask').length, at90, gaveUp: (t.win.Date.now() - from) / 1000, then: t.says() };
+    }
     await t.step(50);
     const asking = t.says();
     await t.step(200);
@@ -7055,7 +7067,7 @@ const PLAYBACK = {
     };
   },
 };
-scenarios.playback = (name, arg) => PLAYBACK[name](arg);
+scenarios.playback = (name, arg, more) => PLAYBACK[name](arg, more);
 
 Object.assign(PLAYER, {
   // Back held down in the player: one Back, its repeats ignored, whether the browser marks them

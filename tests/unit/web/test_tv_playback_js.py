@@ -59,6 +59,23 @@ def test_the_last_try_by_itself_says_it_is_trying_till_its_own_play_fails(error)
     assert out["asks"] == (6 if error == "unreachable" else 3)
 
 
+@pytest.mark.parametrize("error", ["unreachable", "not_coming"])
+def test_a_last_try_answered_with_no_new_play_gives_up_within_about_a_poll(error) -> None:
+    out = _run("lastTry", error, "none")
+    assert out["gaveUp"] <= 5, out
+    assert "by itself" not in out["then"]
+    assert out["asks"] == (6 if error == "unreachable" else 3)
+
+
+@pytest.mark.parametrize("error", ["unreachable", "not_coming"])
+def test_a_last_try_never_answered_gives_up_once_its_ask_times_out(error) -> None:
+    out = _run("lastTry", error, "silent")
+    assert "Starting" in out["at90"] or "Trying again by itself" in out["at90"]
+    assert 95 <= out["gaveUp"] <= 100, out
+    assert "by itself" not in out["then"]
+    assert out["asks"] == (6 if error == "unreachable" else 3)
+
+
 def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> None:
     out = _run("askUnanswered")
     assert out["asked"] == ["again"]
