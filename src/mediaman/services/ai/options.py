@@ -17,6 +17,18 @@ OPTIONS: dict[str, tuple[int, int, int]] = {
     "ai_phrases": (6, 0, 10),
 }
 
+#: How often, in days, a person whose watching changed gets new picks; the only values allowed.
+PICKS_EVERY_DAYS = (1, 3, 7)
+
+
+def picks_every_days(conn: sqlite3.Connection | None) -> int:
+    """Days between new picks for a person whose watching changed: 1, 3 or 7, else 1."""
+    if conn is None:
+        return PICKS_EVERY_DAYS[0]
+    days = get_int_setting(conn, "ai_picks_every_days", default=PICKS_EVERY_DAYS[0])
+    return days if days in PICKS_EVERY_DAYS else PICKS_EVERY_DAYS[0]
+
+
 # The model is asked for more picks than are kept, so that checking them leaves a choice.
 _ASKED_LEAST = 30
 _ASKED_MOST = 40
