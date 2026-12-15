@@ -304,8 +304,13 @@ def api_watch_recommended(
     pairs = [(row, card) for row, card in pairs if card["poster_url"]]
     latest = next(p for p, b in enumerate(batches) if b["items"])
     if chosen == latest:
-        # The person's pool of picks leaves out what the library has come to hold.
-        pairs = [(row, card) for row, card in pairs if not (card["own"] and card["in_library"])]
+        # The person's pool of picks leaves out what the library has come to hold, except a
+        # title still marked as fetched, so its badge says it is ready.
+        pairs = [
+            (row, card)
+            for row, card in pairs
+            if not (card["own"] and card["in_library"] and not card["download_state"])
+        ]
     items = [card for _row, card in pairs]
     scored(conn, items)
     if chosen == latest and (start is None or places[start] == chosen):

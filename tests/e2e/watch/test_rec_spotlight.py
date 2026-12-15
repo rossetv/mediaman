@@ -137,3 +137,32 @@ def test_the_spotlight_s_new_chip_reads_at_aa_whatever_picture_is_behind_it(
         assert (light + 0.05) / (dark + 0.05) >= 4.5, chip
     finally:
         capture.close(page)
+
+
+# The grid's cards by title, the spotlight's apart, and whether the page is wider than the window.
+_POOL = """() => ({
+  cards: [...document.querySelectorAll('.watch-grid a[data-title-ref] .watch-card__title')]
+    .map((t) => t.textContent),
+  spot: document.querySelector('.rec-spot') !== null,
+  wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+})"""
+
+
+@pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_the_pool_shows_the_newest_40_of_amy_s_own_picks_under_the_spotlight(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        capture.settle(page)
+        shown = page.evaluate(_POOL)
+
+        # 40 of her own, one of them in the spotlight, and the three shared.
+        assert shown["spot"] and len(shown["cards"]) == 39 + 3
+        # Her four oldest are past the pool's 40.
+        oldest = {"The Silver Winter", "The Late Winter", "The Broken Winter", "The Golden Winter"}
+        assert not oldest & set(shown["cards"])
+        assert not shown["wide"]
+    finally:
+        capture.close(page)
