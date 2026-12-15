@@ -35,6 +35,8 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `fresh_closed`, `fresh_spent` | The same, once its 30 minutes have run out; once ten wrong codes were typed |
 | `mail` | Mail set up, with the site address the stand-in's own (each mail sent goes to `mail.jsonl` in the data dir). amy (admin) and bob (viewer) have addresses and choices (amy: weekly and ready, not updates; bob: ready and updates, not weekly), and a request notification of bob's waiting |
 | `no_mail` | Mail set up, as in `mail`. amy has an address; bob has none, so the add-your-email prompt shows after he signs in |
+| `picks` | amy has 13 picks of 12 Dec, four made since her last visit (New), over an older shared batch: open `/?all=recommended` for the spotlight |
+| `taste` | Claude keyed, as in `ai_anthropic`. amy has a taste portrait, made two days before from the two titles she played, and a note of her own; bob has played one film and has none yet. A portrait asked of the model is answered after a second and a half, with `states.NEW_PORTRAIT` |
 
 In every other state mail is not set up and nobody has an address.
 

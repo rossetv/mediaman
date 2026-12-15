@@ -4,7 +4,7 @@
 {% macro row(view, icon, tone, label, id, value="") -%}
 <button type="button" class="yo-row" data-you-go="{{ view }}" id="{{ id }}"><span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span><span class="yo-row__label">{{ label }}</span><span class="yo-row__value" data-row-value>{{ value }}</span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
 {%- endmacro %}
-<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }}">
+<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }} /static/js/profile-taste.js?v={{ static_v }}">
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
       <button type="button" class="yo-pic" id="pic-open" data-you-from="profile/picture" aria-label="Change your picture">
@@ -58,6 +58,9 @@
     <section class="fade-in" id="account-ai" aria-labelledby="me-ai" hidden>
       <h2 class="yo-group__head" id="me-ai">AI suggestions</h2>
       <div class="yo-group">
+        {% if taste is defined %}
+        <button type="button" class="yo-row" data-you-go="profile/taste" id="account-row-taste"><span class="yo-row__ico yo-ico--purple">{{ c.icon("i-thumb-up") }}</span><span class="yo-row__label">What mediaman thinks you like<span class="yo-row__sub yo-row__sub--one">Only you can see this</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
+        {% endif %}
         <div class="yo-row">
           <span class="yo-row__ico yo-ico--purple">{{ c.icon("i-sparkles") }}</span>
           <div class="yo-row__label"><span id="account-history-lbl">Use my history</span><small id="account-history-sub">Also uses your searches and ratings.</small></div>
@@ -235,6 +238,21 @@
     </div>
     <span class="sr-only" id="account-password-live" role="status"></span>
   </div>
+
+  {% if taste is defined %}
+  <div class="you-view" data-view="profile/taste" data-title="What you like">
+    {% include "panes/_taste.html" %}
+    <form class="yo-form tp-note" id="taste-note-form" method="post" novalidate>
+      <div class="yo-field">
+        <label class="yo-field__label" for="taste-note">Anything to add or correct?</label>
+        <textarea class="inp tp-note__inp" id="taste-note" rows="3" maxlength="600" placeholder="For example: I’ve gone off horror, and I love anything set at sea." aria-describedby="taste-note-sub taste-note-result">{{ taste.note }}</textarea>
+        <span class="me-msg" id="taste-note-result" role="status"></span>
+      </div>
+      <p class="yo-note tp-note__sub" id="taste-note-sub">What you write here counts above everything else.</p>
+      <div class="yo-foot"><button class="btn btn--primary" type="submit" id="taste-note-save" disabled>Save</button></div>
+    </form>
+  </div>
+  {% endif %}
 
   <div class="you-view" data-view="profile/plex" data-title="Plex account">
     <section class="yo-plex" id="plex" aria-label="Plex account" tabindex="-1">

@@ -119,6 +119,7 @@ _WATCH_JS = (
     "js/watch/making.js",
     "js/watch/grid.js",
     "js/watch/expand.js",
+    "js/watch/spotlight.js",
     "js/watch/browse.js",
     "js/watch/library.js",
     "js/watch/downloading.js",

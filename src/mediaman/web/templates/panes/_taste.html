@@ -1,0 +1,34 @@
+{# What mediaman makes of a person's taste, shown to them alone: in Profile, and alone from GET /api/account/taste for profile-taste.js to put in its place once an update is made. #}
+{% import "_components.html" as c %}
+<div class="tp" id="taste-portrait" data-made="{{ taste.made_at or '' }}"{% if taste.updating %} data-updating{% endif %} aria-busy="{{ 'true' if taste.updating else 'false' }}">
+  {% if taste.portrait %}
+  <p class="tp-summary">{{ taste.portrait.summary }}</p>
+  <h2 class="yo-group__head" id="taste-lanes-head">What you watch most</h2>
+  <ul class="yo-group tp-lanes" role="list" aria-labelledby="taste-lanes-head">
+    {% for lane in taste.portrait.lanes %}
+    <li class="tp-lane">
+      <p class="tp-lane__top"><span class="tp-lane__name">{{ lane.name }}</span>{% if lane.share %}<span class="tp-lane__share">About {{ lane.share }}%</span>{% endif %}</p>
+      <p class="tp-lane__loves">{{ lane.loves }}</p>
+      {% if lane.anchors %}<p class="tp-lane__anchors">Like {{ lane.anchors | join(", ") }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if taste.portrait.avoid %}
+  <h2 class="yo-group__head" id="taste-avoid-head">Less your thing</h2>
+  <ul class="yo-group tp-avoid" role="list" aria-labelledby="taste-avoid-head">
+    {% for thing in taste.portrait.avoid %}<li>{{ thing }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if taste.portrait.stretch %}
+  <h2 class="yo-group__head">Something new</h2>
+  <p class="tp-stretch">{{ taste.portrait.stretch }}</p>
+  {% endif %}
+  <p class="yo-note tp-when">Updated <time datetime="{{ taste.made_at }}">{{ taste.made }}</time>. Only you can see this.</p>
+  {% else %}
+  <div class="tp-empty">
+    <span class="yo-row__ico yo-ico--purple tp-empty__ico">{{ c.icon("i-sparkles") }}</span>
+    <p class="tp-empty__head">{{ "Working it out" if taste.updating else "Nothing yet" }}</p>
+    <p class="yo-note">{% if taste.updating %}This takes a minute or so.{% elif taste.has_history %}It’s put together after the next library scan, from what you play and rate.{% else %}Play a few things, and it’ll work out what you like from them.{% endif %}</p>
+  </div>
+  {% endif %}
+</div>

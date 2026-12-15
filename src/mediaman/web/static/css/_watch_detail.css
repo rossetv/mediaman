@@ -500,13 +500,13 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 
 /* The title's mark: round, by Play on a TV, with the same glass; watched, a soft blue with a check
    that draws itself in where the eye was. */
-.ttl__actions > .btn.mk-title { border: 1px solid transparent; transition: var(--btn-moves), border-color var(--dur) var(--ease-out); }
+:is(.ttl__actions, .rec-spot__actions) > .btn.mk-title { border: 1px solid transparent; transition: var(--btn-moves), border-color var(--dur) var(--ease-out); }
 .mk-title__face { display: grid; place-items: center; width: 20px; height: 20px; }
 .mk-title__face > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
-.ttl__actions > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: 16px; }
+:is(.ttl__actions, .rec-spot__actions) > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: 16px; }
 .mk-title .mk-check { width: 20px; height: 20px; opacity: 0; transform: scale(.6); }
-.ttl__actions > .btn.mk-title[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
-@media (hover: hover) { .ttl__actions > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
+:is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
+@media (hover: hover) { :is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
 .mk-title[aria-pressed="true"] .mk-eye { opacity: 0; transform: scale(.6); }
 .mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
 .ttl__download[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }

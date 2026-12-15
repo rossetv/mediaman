@@ -47,6 +47,8 @@ STATES = (
     "mail",
     "no_mail",
     "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
+    "picks",  # amy's own picks, some made since her last visit, and an older shared batch
+    "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
 )
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
@@ -91,6 +93,13 @@ _TABLES = (
     "user_ai_phrases",
     "user_ai_answers",
     "user_ai_runs",
+    "recommended_spotlights",
+    "recommended_visits",
+    "taste_portraits",
+    "taste_portrait_runs",
+    "user_pick_opens",
+    "user_picks",
+    "suggestions",
 )
 
 
@@ -1019,6 +1028,77 @@ def _ai_anthropic(conn: sqlite3.Connection, secret_key: str) -> None:
     )
 
 
+#: amy's picks: the films and shows the library has let go, which it does not hold, with why.
+_PICK_REASONS = (
+    "A slow, sea-bound mystery with the same patient dread as the coastal stories you finish.",
+    "Quiet ensemble drama, and you rated the last two of these highly.",
+    "Its cast overlaps with three of the films you played this month.",
+    "A warm, low-stakes story for the evenings you pick something gentle.",
+    "Tense and tightly plotted, like the thrillers you watch in one go.",
+    "Handsome period piece; you keep coming back to these.",
+    "From the director of two films you loved.",
+    "A small-town story with the dry humour of your recent favourites.",
+    "Short, sharp and strange: you tend to finish these.",
+    "A sweeping family saga across three decades.",
+    "Light on its feet, and the reviews call it a crowd-pleaser.",
+    "Moody, rain-soaked crime, the kind you play late.",
+    "Big-hearted animation that grown-ups rate as highly as kids.",
+)
+
+
+def _picks(conn: sqlite3.Connection, world: World) -> None:
+    """amy has thirteen picks of 12 Dec, the first four made since her last visit, the evening
+    before; an older batch of shared picks is under them."""
+    titles: list[tuple[str, int, str]] = []
+    for e in lib.EVICTIONS:
+        tmdb, tvdb = evicted_ids(e)
+        if e.show is None and tmdb is not None and tmdb >= 6000:
+            titles.append(("movie", tmdb, e.title))
+        elif (
+            e.show is not None
+            and tvdb is not None
+            and tvdb >= 7500
+            and all(t[2] != e.show for t in titles)
+        ):
+            titles.append(("tv", show_tmdb(tvdb), e.show))
+    for n, ((kind, tmdb, title), reason) in enumerate(zip(titles, _PICK_REASONS, strict=True)):
+        made = "2026-12-12T06:00:00+00:00" if n < 4 else "2026-12-11T06:00:00+00:00"
+        conn.execute(
+            "INSERT INTO user_picks (username, title, year, media_type, tmdb_id, description,"
+            " reason, because_of, poster_url, backdrop_url, rating, rt_rating, imdb_rating,"
+            " trailer_key, batch_id, created_at) VALUES"
+            " ('amy', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-12-12', ?)",
+            (
+                title,
+                2019 if kind == "movie" else 2018,
+                kind,
+                tmdb,
+                f"{title}: a story worth your evening.",
+                reason,
+                json.dumps(["Brass Sparrow"]),
+                f"/poster-{kind}-{tmdb}.jpg",
+                f"https://image.tmdb.org/t/p/original/backdrop-{kind}-{tmdb}.jpg",
+                6.8 + (n % 5) / 5,
+                f"{80 + n}%",
+                f"{7.0 + (n % 4) / 5:.1f}",
+                "dQw4w9WgXcQ",
+                made,
+            ),
+        )
+    for n, title in enumerate(("Paper Moons", "The Glass Coast", "Hollow Bells")):
+        conn.execute(
+            "INSERT INTO suggestions (title, year, media_type, category, tmdb_id, reason,"
+            " poster_url, rating, batch_id, created_at) VALUES"
+            " (?, 2017, 'movie', 'trending', ?, 'Popular this week.', ?, 7.1, '2026-12-05',"
+            " '2026-12-05T06:00:00+00:00')",
+            (title, 9500 + n, f"/poster-movie-{9500 + n}.jpg"),
+        )
+    conn.execute(
+        "INSERT INTO recommended_visits (username, visited_at, previous_at) VALUES"
+        " ('amy', '2026-12-11T20:00:00+00:00', '2026-12-10T20:00:00+00:00')"
+    )
+
+
 def _mail_setup(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """Mail set up or not, nobody with an address or choices, and the add-your-email prompt
     unanswered; the state adds what it shows. With mail the site's address is the stand-in's own,
@@ -1071,6 +1151,80 @@ def _ai_budget_near(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+#: What the stand-in's model answers when a person's taste portrait is made again.
+NEW_PORTRAIT: dict[str, Any] = {
+    "lanes": [
+        {
+            "name": "Quiet seafaring stories",
+            "share": 60,
+            "anchors": ["The Long Coast"],
+            "loves": "Boats, weather and people who say little.",
+        },
+        {
+            "name": "Gentle period comedy",
+            "share": 40,
+            "anchors": ["Bramble & Finch"],
+            "loves": "Dry wit and warm ensembles.",
+        },
+    ],
+    "avoid": ["Horror of any kind"],
+    "stretch": {"appetite": "low", "note": "Something calm from a coast you have not seen."},
+    "summary": "You have gone off horror, and you love anything set at sea.",
+}
+
+
+def _taste(conn: sqlite3.Connection, world: World) -> None:
+    """amy's taste portrait, made two days ago from the two titles she played, with a note of
+    her own; bob has played a little and has none yet."""
+    portrait = {
+        "lanes": [
+            {
+                "name": "Slow-burn coastal drama",
+                "share": 45,
+                "anchors": ["The Long Coast", "Salt and Ember"],
+                "loves": "Weather-beaten places, long silences and families keeping secrets.",
+            },
+            {
+                "name": "Gentle period comedy",
+                "share": 30,
+                "anchors": ["Bramble & Finch", "Fourteen Summers"],
+                "loves": "Dry wit, warm ensembles and stakes that stay small.",
+            },
+            {
+                "name": "Clever heists",
+                "share": 25,
+                "anchors": ["Brass Sparrow"],
+                "loves": "Plans laid out with care, then watching them go wrong.",
+            },
+        ],
+        "avoid": ["Gore and jump scares", "Long fantasy sagas"],
+        "stretch": {
+            "appetite": "some",
+            "note": "Something slow from somewhere new would suit you, more than anything loud.",
+        },
+        "summary": (
+            "You love stories that take their time: weathered coastlines, close families and "
+            "quiet tension. When you want lighter, you reach for warm, dry comedy, and now and "
+            "then a heist done with care."
+        ),
+    }
+    made = (_at(lib.NOW) - timedelta(days=2)).isoformat()
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint,"
+        " with_history, note, note_at) SELECT id, ?, ?, ?, 'e2e', 1, ?, ? FROM admin_users"
+        " WHERE username = 'amy'",
+        (json.dumps(portrait), portrait["summary"], made, "Less horror, please.", made),
+    )
+    conn.executemany(
+        "INSERT INTO played_titles (username, media_type, title, played_at) VALUES (?, ?, ?, ?)",
+        [
+            ("amy", "tv", "The Long Coast", made),
+            ("amy", "movie", "Bramble & Finch", made),
+            ("bob", "movie", "Brass Sparrow", made),
+        ],
+    )
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1091,6 +1245,8 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "mail": _mail,
     "no_mail": _no_mail,
     "ai_budget_near": _ai_budget_near,
+    "picks": _picks,
+    "taste": _taste,
 }
 
 
@@ -1128,7 +1284,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
-    if name == "ai_anthropic":
+    if name in ("ai_anthropic", "taste"):
         _ai_anthropic(conn, secret_key)
     conn.commit()
 

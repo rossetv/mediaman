@@ -1423,6 +1423,12 @@
     if (now) now.list.stop();
     now = null;
     dom.sortMenu.close(false);
+    clearBody();
+  }
+
+  /* Empty the grid's body; a spotlight over it stops following the page first. */
+  function clearBody() {
+    if (watch.spotlight) watch.spotlight.stop(dom.body);
     dom.body.replaceChildren();
   }
 
@@ -1457,7 +1463,7 @@
   function fill(opts) {
     if (now) {
       now.list.stop();
-      dom.body.replaceChildren();
+      clearBody();
     }
     var cards = opts.cards;
     var drawn = dom.body.querySelector('.watch-grid');
@@ -1466,7 +1472,9 @@
       cards = row ? toArray(row.querySelectorAll('.watch-row__scroll .watch-card')).map(copy) : [];
     }
     // The server draws the first page of a shared link; anything later replaces it.
-    if (cards) dom.body.replaceChildren();
+    if (cards) clearBody();
+    // What stands over the cards (Recommended's spotlight), first in the reading order too.
+    if (opts.lead) dom.body.insertBefore(opts.lead, dom.body.firstChild);
     now = { opts: opts, value: opts.sort ? opts.sort.value : null, filter: opts.filter ? opts.filter.value : null, list: null, asked: null, shown: null, jumped: false, fills: 0, late: null };
     now.list = list(dom.body, {
       title: opts.title, cards: cards, next: opts.next, fetchPage: opts.fetchPage,

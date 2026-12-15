@@ -114,6 +114,8 @@ async function load(opts = {}) {
   doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' }, JSON.stringify({ is_admin: !!opts.admin, tmdb_configured: true, grids: opts.grids || GRIDS, grid: opts.grid || null })]));
   doc.createRange = () => ({ selectNodeContents() {}, getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, width: 0, height: 0 }) });
   const get = (url) => {
+    // The page's first ask for the picks is the person's visit; it is answered as any other.
+    url = url.replace(/\?visit=1$/, '');
     calls.push(url);
     const found = routes[url];
     return found ? Promise.resolve().then(found) : Promise.reject(Object.assign(new Error('404 ' + url), { status: 404 }));
@@ -145,7 +147,7 @@ async function load(opts = {}) {
   ctx.window = ctx;
   ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/browse.js', 'watch/library.js']
+  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/library.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f }));
   // Stands in for watch-rows.js.
   if (opts.rows) ctx.MMWatch.rows = opts.rows;

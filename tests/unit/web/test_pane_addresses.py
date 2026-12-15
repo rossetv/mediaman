@@ -298,6 +298,7 @@ def test_a_fragment_opened_as_a_page_serves_watch(admin, path):
                 "profile/picture",
                 "profile/notifications",
                 "profile/password",
+                "profile/taste",
                 "profile/plex",
                 "profile/devices",
             ],

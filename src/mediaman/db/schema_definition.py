@@ -620,6 +620,61 @@ CREATE TABLE IF NOT EXISTS user_picks (
 );
 CREATE INDEX IF NOT EXISTS idx_user_picks_user_batch ON user_picks(username, batch_id);
 
+-- Each person's visits to their picks: when the last page load began (a load within 30
+-- minutes of it is the same sitting), when the picks were last read (picks made after that
+-- are new on the next visit), the cut-off this visit uses, and the pick shown large at the
+-- top this time.
+CREATE TABLE IF NOT EXISTS recommended_visits (
+    username TEXT PRIMARY KEY REFERENCES admin_users(username) ON DELETE CASCADE,
+    visited_at TEXT NOT NULL,
+    seen_at TEXT,
+    previous_at TEXT,
+    spotlight TEXT
+);
+
+-- When each title was last shown large at the top of a person's picks.
+CREATE TABLE IF NOT EXISTS recommended_spotlights (
+    username TEXT NOT NULL REFERENCES admin_users(username) ON DELETE CASCADE,
+    title_key TEXT NOT NULL,
+    shown_at TEXT NOT NULL,
+    PRIMARY KEY (username, title_key)
+);
+
+-- When a person first opened the card of one of their own picks from Recommended.
+CREATE TABLE IF NOT EXISTS user_pick_opens (
+    pick_id INTEGER PRIMARY KEY REFERENCES user_picks(id) ON DELETE CASCADE,
+    opened_at TEXT NOT NULL
+);
+
+-- What the AI makes of one person's taste, shown to them alone. portrait: the model's answer
+-- (JSON); summary: its words to them; fingerprint: of what it was made from; with_history: 1
+-- when their ratings, searches and how their plays went were among that. note: what the person
+-- added or corrected, which counts above the rest. asked_at: the last update a note asked for.
+CREATE TABLE IF NOT EXISTS taste_portraits (
+    user_id INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
+    portrait TEXT,
+    summary TEXT,
+    made_at TEXT,
+    fingerprint TEXT,
+    with_history INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    note_at TEXT,
+    asked_at TEXT
+);
+
+-- Each call to make one person's taste portrait, by "scan" or "person": one at a time for each,
+-- the daily caps of those a note asked for, and the wait after one that failed.
+CREATE TABLE IF NOT EXISTS taste_portrait_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_user ON taste_portrait_runs(user_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_started ON taste_portrait_runs(started_at);
+
 -- Each try at making one person's picks, for their refresh wait and the daily cap.
 CREATE TABLE IF NOT EXISTS user_pick_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

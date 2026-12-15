@@ -12,7 +12,8 @@ from mediaman.web.repository.ratings import suggestible
 _SUGGESTIONS_COLS = (
     "id, title, year, media_type, category, tmdb_id, description, reason, "
     "poster_url, trailer_url, rating, rt_rating, tagline, runtime, genres, cast_json, "
-    "director, trailer_key, imdb_rating, metascore, batch_id, downloaded_at, created_at"
+    "director, trailer_key, imdb_rating, metascore, batch_id, downloaded_at, created_at, "
+    "backdrop_url"
 )
 
 
