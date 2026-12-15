@@ -50,8 +50,13 @@ _ENDS = ("message_delta", "message_stop")
 _MAX_TOKENS = 64_000
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
-# One call looks up a handful of titles; the cap stops a runaway loop of paid searches.
-_WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 10}
+# One call looks up a handful of titles; the cap stops a runaway loop of paid searches. It is
+# for the whole call: each resumed request is given what the earlier ones left.
+_WEB_SEARCH_TOOL: dict[str, Any] = {
+    "type": "web_search_20260318",
+    "name": "web_search",
+    "max_uses": 10,
+}
 # A web search that runs long comes back paused; it is sent on this many more times at most.
 _MAX_CONTINUES = 3
 
@@ -331,6 +336,14 @@ def _answered(
             raise _TooSlow("Anthropic took too long to answer")
         messages = [*messages, {"role": "assistant", "content": message.content}]
         resumed = {**params, "messages": messages}
+        if "tools" in params:
+            left = _WEB_SEARCH_TOOL["max_uses"] - sum(
+                _searches_of(getattr(m, "usage", None)) for m in sent
+            )
+            if left > 0:
+                resumed["tools"] = [{**_WEB_SEARCH_TOOL, "max_uses": left}]
+            else:
+                del resumed["tools"]
         # The search runs in a code-execution container, which the paused turn goes on in.
         container = getattr(message, "container", None)
         if container is not None:

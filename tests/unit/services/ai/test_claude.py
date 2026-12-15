@@ -379,6 +379,28 @@ def test_the_web_searches_of_every_request_are_logged_and_priced(conn, sdk, capl
     assert "cost_usd=0.030000" in line
 
 
+def _searched(count, **kwargs):
+    message = _answer([], **kwargs)
+    message.usage.server_tool_use = SimpleNamespace(web_search_requests=count)
+    return message
+
+
+def test_the_search_cap_holds_for_the_whole_call_across_resumed_requests(conn, sdk):
+    cap = claude._WEB_SEARCH_TOOL["max_uses"]
+    _reply(
+        sdk,
+        _searched(4, stop="pause_turn"),
+        _searched(cap - 4, stop="pause_turn"),
+        _searched(0),
+    )
+    claude.ask_claude("research", "i", "p", conn, web_search=True)
+
+    calls = sdk.beta.messages.stream.call_args_list
+    assert [c.kwargs["tools"][0]["max_uses"] for c in calls[:2]] == [cap, cap - 4]
+    # with none left the resumed request carries no search tool
+    assert "tools" not in calls[2].kwargs
+
+
 class TestStreaming:
     def test_a_call_with_no_live_items_is_streamed_with_room_to_think_at_length(self, conn, sdk):
         _reply(sdk, _answer([{"title": "Dune"}]))
