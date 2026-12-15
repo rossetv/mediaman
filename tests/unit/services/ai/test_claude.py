@@ -136,7 +136,9 @@ class TestRequest:
     def test_web_search_adds_the_search_tool_and_no_search_sends_none(self, conn, sdk):
         _reply(sdk, _answer([]))
         claude.ask_claude("research", "i", "p", conn, web_search=True)
-        assert _sent(sdk)["tools"] == [{"type": "web_search_20260318", "name": "web_search"}]
+        (tool,) = _sent(sdk)["tools"]
+        assert (tool["type"], tool["name"]) == ("web_search_20260318", "web_search")
+        assert 1 <= tool["max_uses"] <= 20
 
         claude.ask_claude("research", "i", "p", conn, web_search=False)
         assert "tools" not in _sent(sdk)

@@ -50,7 +50,8 @@ _ENDS = ("message_delta", "message_stop")
 _MAX_TOKENS = 64_000
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
-_WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search"}
+# One call looks up a handful of titles; the cap stops a runaway loop of paid searches.
+_WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 10}
 # A web search that runs long comes back paused; it is sent on this many more times at most.
 _MAX_CONTINUES = 3
 
