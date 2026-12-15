@@ -527,6 +527,7 @@
       onPick: null,
       onThumbs: null,
       atEpisodes: !!opts.atEpisodes,
+      withTrailer: opts.trailer || '', // the YouTube key of the trailer that starts once the title is in
       opensOn: opts.season,
       recId: /^rec-/.test(ref) ? ref.slice(4) : null,
       picks: null,         // the seasons ticked, for what *picksFor* says
@@ -1170,6 +1171,8 @@
   }
 
   function arrive(c, data) {
+    // The pick's own trailer, where what is known of the title has none.
+    if (c.withTrailer && !data.draft && !trailerKey(data) && trailerKey({ trailer_key: c.withTrailer })) data.trailer_key = c.withTrailer;
     if (c.data === data) settleDrawn();
     else {
       var old = c.data && (c.data.draft || c.stale) ? leadParts() : null;
@@ -1189,6 +1192,14 @@
       afterPaint(function () { if (c.data === data) window.MMWatch.marks.paint(core.markOf(data), !!data.watched); });
     }
     if (c.atEpisodes) toEpisodes();
+    if (c.withTrailer && !data.draft) {
+      c.withTrailer = '';
+      if (c === cur && trailerKey(data) && !trailerOn()) {
+        address.push('trailer', address.url({}));
+        keepPick();
+        openTrailer();
+      }
+    }
     if (data.download && data.download.answered === false && !c.askedLate) askLate(c);
     if (hasFacts(c)) loadFacts(c);
     if (pollable()) schedulePoll(0);
@@ -5925,7 +5936,7 @@
     open: function (ref, opts) {
       opts = opts || {};
       open(ref, { origin: opts.origin, title: opts.title, kind: opts.kind, pick: opts.pick, why: opts.why,
-        season: opts.season, atEpisodes: opts.atEpisodes, grow: opts.grow, push: true });
+        season: opts.season, atEpisodes: opts.atEpisodes, grow: opts.grow, trailer: opts.trailer, push: true });
     },
     close: requestClose,
     ahead: askAhead,

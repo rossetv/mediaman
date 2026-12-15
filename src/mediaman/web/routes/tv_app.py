@@ -483,7 +483,10 @@ def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], 
         return (_body(answer).get("items", []) if answer.status_code == 200 else []), None
 
     def recommended() -> tuple[list[dict[str, Any]], None]:
-        answer = api_watch_recommended(request, batch=None, start=None, username=username)
+        # Home shows no New, so its reads leave the picks new for the next web visit.
+        answer = api_watch_recommended(
+            request, batch=None, start=None, username=username, seen=False
+        )
         return (_body(answer).get("items", []) if answer.status_code == 200 else []), None
 
     def paged(kind: str) -> Callable[[], tuple[list[dict[str, Any]], str | None]]:

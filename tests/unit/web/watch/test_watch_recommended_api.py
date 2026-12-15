@@ -165,8 +165,9 @@ class TestOlderBatches:
 
     def test_no_title_comes_twice_and_a_batch_of_repeats_is_passed_over(self, viewer, picks):
         # A title with no id is the one of its name (years at most one apart); two ids, or a
-        # film and a show, are two titles.
-        assert self._walk(viewer, "2099-01-05") == [["A", "B"], ["B", "C"], ["D", "B"]]
+        # film and a show, are two titles. The latest come in the order of the day.
+        latest, *older = self._walk(viewer, "2099-01-05")
+        assert [sorted(latest), *older] == [["A", "B"], ["B", "C"], ["D", "B"]]
 
     def test_the_walk_starts_at_the_batch_chosen_and_leaves_newer_ones_out_of_it(
         self, viewer, picks

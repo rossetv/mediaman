@@ -414,3 +414,108 @@
 
 /* A card far off the screen is not drawn until it comes near. */
 .watch-card[data-far] { content-visibility: auto; contain-intrinsic-height: calc(var(--watch-card-w) * 1.5); }
+
+/* New: a pick made since the person's visit before, on its poster and over the spotlight. Solid,
+   as it stands on a picture: white on the CTA blue keeps 4.5:1 whatever is behind it. */
+.rec-new {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent-cta);
+  color: var(--t1);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+/* On a poster, at its top left: the top right is for how its download stands. Once that shows,
+   New has done its work and gives way, so a narrow card never holds the two side by side. */
+.watch-badge.rec-new { left: 8px; padding: 3px 7px; }
+.watch-card__poster:has(> .watch-badge--state) > .rec-new { display: none; }
+@media (max-width: 599.98px) { .watch-badge.rec-new { left: 6px; } }
+
+/* Recommended's spotlight: one pick large over its grid, its picture darkened behind the words
+   from the left and the foot, the poster beside them. Its room is held while it is on its way. */
+.rec-spot-room { margin-bottom: 32px; }
+.rec-spot-room.is-waiting { min-height: clamp(300px, 28vw, 480px); border-radius: var(--r-lg); }
+.rec-spot {
+  --spot-pad: clamp(20px, 2.6vw, 48px);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  min-height: clamp(300px, 28vw, 480px);
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.rec-spot__art { position: absolute; z-index: -1; inset: 0; }
+.rec-spot__art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, color-mix(in srgb, var(--scrim) 82%, transparent), color-mix(in srgb, var(--scrim) 40%, transparent) 45%, transparent 75%),
+    linear-gradient(90deg, color-mix(in srgb, var(--scrim) 88%, transparent), color-mix(in srgb, var(--scrim) 62%, transparent) 40%, color-mix(in srgb, var(--scrim) 12%, transparent) 75%, transparent);
+}
+.rec-spot__bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 25%; }
+.rec-spot__bg--fill { filter: blur(40px) brightness(.7); transform: scale(1.2); object-position: center; }
+.rec-spot__inner { display: flex; align-items: flex-end; gap: clamp(20px, 2.2vw, 40px); width: 100%; padding: var(--spot-pad); }
+.rec-spot__poster {
+  flex: none;
+  width: clamp(132px, 12vw, 220px);
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--r-md);
+  background: var(--s2);
+  box-shadow: var(--shadow-card), 0 0 0 1px var(--hair);
+}
+.rec-spot__body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; max-width: clamp(520px, 44vw, 720px); }
+.rec-spot__head { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
+.rec-spot__kicker { display: flex; align-items: center; gap: 8px; margin: 0; }
+.rec-spot__kicker > .rec-new { padding: 3px 9px; font-size: 11px; }
+.rec-spot__title { margin: 0; font-size: clamp(30px, 3vw, 52px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; text-wrap: balance; overflow-wrap: anywhere; }
+.rec-spot__link { color: inherit; border-radius: var(--r-xs); }
+.rec-spot__link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; }
+@media (hover: hover) { .rec-spot__link:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .12em; } }
+.rec-spot__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; font-size: clamp(14px, 1vw, 16px); color: var(--t2); }
+.rec-spot__scores { display: inline-flex; gap: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t1); }
+.rec-spot__reason { max-width: 62ch; margin: 0; font-size: clamp(15px, 1.1vw, 18px); line-height: 1.5; color: var(--t1); text-wrap: pretty; }
+.rec-spot__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.rec-spot__actions > .btn.mk-title { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+.rec-spot__get { display: inline-grid; justify-items: center; }
+.rec-spot__face { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 7px; }
+.rec-spot__get::after { content: attr(data-widest); grid-area: 1 / 1; height: 0; overflow: hidden; visibility: hidden; padding-inline-start: 20px; }
+.rec-spot__get.is-waiting { opacity: .55; cursor: progress; }
+.rec-spot__get[aria-disabled="true"]:not(.is-waiting) { cursor: default; }
+.rec-spot__get[aria-busy="true"] { cursor: progress; }
+.rec-spot__rate { margin-top: 2px; }
+.rec-spot__rate .rate__set { --rate-bg: color-mix(in srgb, var(--s2) 82%, transparent); }
+
+/* Words a phone has no room for beside the other buttons: its button says them to a screen reader. */
+@media (max-width: 599.98px) {
+  .rec-spot__more { width: 44px; padding: 0; border-radius: 50%; }
+  .rec-spot__more > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* On a phone the picture is a band over the words, which stand on the panel's dark: the poster
+   beside the title, the rest under both. */
+@media (max-width: 599.98px) {
+  .rec-spot-room { margin-bottom: 24px; }
+  .rec-spot-room.is-waiting { min-height: 540px; }
+  .rec-spot { display: block; min-height: 0; }
+  .rec-spot__art { position: relative; z-index: auto; aspect-ratio: 16 / 9; }
+  .rec-spot__art::after { background: linear-gradient(0deg, var(--s1), color-mix(in srgb, var(--s1) 50%, transparent) 35%, transparent 70%); }
+  .rec-spot__inner { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: end; gap: 16px 14px; margin-top: -72px; padding: 0 16px 20px; }
+  .rec-spot__poster { width: 92px; }
+  .rec-spot__body { display: contents; }
+  .rec-spot__body > :not(.rec-spot__head) { grid-column: 1 / -1; }
+  .rec-spot__head > * + * { margin-top: 8px; }
+  .rec-spot__title { font-size: 24px; }
+  .rec-spot__actions { margin-top: 0; }
+  .rec-spot__actions > .rec-spot__get { flex: 1 1 auto; }
+}
+@media (max-width: 599.98px) {
+  .rec-spot__inner:not(:has(> .rec-spot__poster)) { grid-template-columns: minmax(0, 1fr); }
+}

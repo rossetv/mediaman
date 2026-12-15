@@ -101,7 +101,10 @@ def test_the_title_s_mark_is_round_as_play_on_a_tv_is() -> None:
 
 
 def test_watched_is_the_same_soft_blue_on_the_title_s_mark_and_an_episode_s() -> None:
-    title = style('.ttl__actions > .btn.mk-title[aria-pressed="true"]', "_watch_detail.css")
+    title = style(
+        ':is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"]',
+        "_watch_detail.css",
+    )
     ring = style('.mk-ep[aria-pressed="true"] .mk-ep__ring', "_watch_detail.css")
     for paint in ("background", "border-color", "color"):
         assert title[paint] == ring[paint] and "accent" in title[paint], paint
