@@ -270,7 +270,8 @@ def change_password(
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
-                "UPDATE admin_users SET password_hash=?, must_change_password=0"
+                "UPDATE admin_users SET password_hash=?, must_change_password=0,"
+                " pending_email=NULL, pending_email_at=NULL, pending_email_nonce=NULL"
                 " WHERE username=? AND password_hash=?",
                 (new_hash, username, verified_hash),
             )
@@ -341,7 +342,8 @@ def reset_password(
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
-                "UPDATE admin_users SET password_hash=?, must_change_password=1 WHERE username=?",
+                "UPDATE admin_users SET password_hash=?, must_change_password=1,"
+                " pending_email=NULL, pending_email_at=NULL, pending_email_nonce=NULL WHERE username=?",
                 (new_hash, username),
             )
             if cursor.rowcount == 0:
