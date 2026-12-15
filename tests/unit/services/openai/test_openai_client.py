@@ -155,8 +155,21 @@ class TestAskOpenAiAnswers:
         insert_settings(conn, openai_api_key="sk-test")
         monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", time_out)
         with pytest.raises(OpenAIUnavailable):
-            ask_openai("p", conn)
+            ask_openai("p", conn, kind="answer")
         assert sent == [((5.0, 120.0), False)]
+
+    def test_a_persons_picks_wait_five_minutes_and_are_sent_once(self, conn, monkeypatch):
+        sent = []
+
+        def time_out(path, **kwargs):
+            sent.append((kwargs["timeout"], kwargs.get("retry", False)))
+            raise requests.Timeout("slow")
+
+        insert_settings(conn, openai_api_key="sk-test")
+        monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", time_out)
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, kind="picks")
+        assert sent == [((5.0, 300.0), False)]
 
     @pytest.mark.parametrize(
         "payload", [{"output": None}, [], {"output": [None]}, "text", {"output": "[" * 5}]

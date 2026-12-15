@@ -716,13 +716,13 @@ class TestRunsItBelongsTo:
         monkeypatch.setattr(
             personal, "enrich_recommendations", lambda *_a, **k: given.append(k["seconds"])
         )
-        for took in (10.0, 125.0):
+        for took in (10.0, 270.0):
             times = iter([0.0, took])
             run = user_picks.start_run(conn, "amy", "scan", NOW)
             personal.make_picks(
                 conn, "amy", None, run, secret_key=_KEY, clock=lambda t=times: next(t)
             )
-        assert given == [60.0, 55.0]
+        assert given == [60.0, 30.0]
 
 
 class TestEligible:
@@ -1212,6 +1212,51 @@ class TestGrounded:
         for sent in openai.prompts:
             assert "<BEGIN_TASTE_PORTRAIT>" in sent and "Quiet dramas" in sent
             assert "Old Pick (movie): opened it but never added it" in sent
+
+    def _timed(self, conn, openai, tmdb, monkeypatch, *, answer_seconds: float) -> int:
+        """Make amy's picks with finding the candidates taking its whole 45 s and the first
+        answer *answer_seconds*; returns how many were stored."""
+        self._loved(conn)
+        tmdb.like = [{"id": 11, "title": "Night Ferry", "release_date": "2019-03-01"}]
+        tmdb.facts = {1: {"genre_refs": []}, 11: {"title": "Night Ferry", "year": 2019}}
+        now = [0.0]
+        real_pool, real_ask = personal.candidate_pool, prompts.ask
+
+        def slow_pool(*a, **k):
+            found = real_pool(*a, **k)
+            now[0] += 45.0
+            return found
+
+        def slow_ask(*a, **k):
+            now[0] += answer_seconds
+            return real_ask(*a, **k)
+
+        monkeypatch.setattr(personal, "candidate_pool", slow_pool)
+        monkeypatch.setattr(prompts, "ask", slow_ask)
+        openai.items = [{**_pick("Night Ferry"), "candidate": "K1"}]
+        run = user_picks.start_run(conn, "amy", "scan", NOW)
+        return personal.make_picks(conn, "amy", None, run, secret_key=_KEY, clock=lambda: now[0])
+
+    def test_a_slow_first_answer_after_the_candidates_still_leaves_time_for_the_mix_call(
+        self, conn, openai, tmdb, monkeypatch
+    ):
+        assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=200.0) == 1
+        assert len(openai.prompts) == 2
+
+    def test_more_picks_asked_for_give_the_first_answer_more_time(
+        self, conn, openai, tmdb, monkeypatch
+    ):
+        insert_settings(conn, ai_picks_per_person="20")
+        assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=300.0) == 1
+        assert len(openai.prompts) == 2
+
+    def test_with_no_time_for_the_mix_call_the_first_answers_picks_are_kept_and_it_is_logged(
+        self, conn, openai, tmdb, monkeypatch, caplog
+    ):
+        with caplog.at_level(logging.INFO):
+            assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=340.0) == 1
+        assert len(openai.prompts) == 1
+        assert "No time left for the mix call" in caplog.text
 
     def test_a_pick_with_no_reason_is_never_stored_and_the_intro_is_kept_with_its_run(self, conn):
         run = user_picks.start_run(conn, "amy", "scan", NOW)
