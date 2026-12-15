@@ -47,6 +47,12 @@ def _row(n: int) -> str:
     return f".ttl .watch-eprow[aria-posinset='{n}']"
 
 
+def _focus(page: Any, selector: str) -> None:
+    """Give the focus to *selector*, leaving the list where it stands: WebKit brings a focused
+    control into view a turn later, and that late move would undo a scroll made in between."""
+    page.locator(selector).evaluate("(n) => n.focus({ preventScroll: true })")
+
+
 def _open_show(
     browser: Any,
     app: WatchApp,
@@ -231,7 +237,7 @@ def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
     page = _open_show(browser, watch_state, 1000, long=True)
     capture.settle(page)
     _draw_rows(page, 500)
-    page.locator(_row(392)).locator(".watch-ep__more").focus()
+    _focus(page, f"{_row(392)} .watch-ep__more")
     page.evaluate(
         f"() => document.querySelector(\"{_row(392)}\").scrollIntoView({{ block: 'start' }})"
     )
@@ -338,7 +344,7 @@ def test_a_row_with_the_focus_far_above_is_let_go_and_has_it_again_once_back(
     )
     page = _open_show(browser, watch_state, 2400)
     capture.settle(page)
-    page.locator(_row(3)).locator(".watch-ep").focus()
+    _focus(page, f"{_row(3)} .watch-ep")
     _draw_rows(page, 400)
     away = page.evaluate(focus)
     page.evaluate("() => { document.querySelector('.ttl').scrollTop = 0; }")
@@ -428,7 +434,7 @@ def test_tab_from_a_list_whose_focused_row_was_let_go_stays_among_the_rows_on_sc
 ) -> None:
     page = _open_show(browser, watch_state, 2400)
     capture.settle(page)
-    page.locator(_row(3)).locator(".watch-ep").focus()
+    _focus(page, f"{_row(3)} .watch-ep")
     _draw_rows(page, 600)
     page.locator(".ttl .watch-eprow").last.scroll_into_view_if_needed()
     capture.settle(page)
@@ -540,7 +546,7 @@ def test_tab_from_a_list_on_a_phone_skips_the_row_behind_the_bar(
 ) -> None:
     page = _open_show(browser, watch_state, 2400, viewport="390")
     capture.settle(page)
-    page.locator(_row(3)).locator(".watch-ep").focus()
+    _focus(page, f"{_row(3)} .watch-ep")
     _draw_rows(page, 600)
     page.locator(".ttl .watch-eprow").last.scroll_into_view_if_needed()
     capture.settle(page)
