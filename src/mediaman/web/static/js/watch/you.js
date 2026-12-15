@@ -78,11 +78,12 @@
 
   function group(p) { return p.split('/')[0]; }
   // Old addresses of sections that moved: each AI provider had a card of its own and both are
-  // the AI card now; the weekly email's section is a card in Users.
+  // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification settings.
   var MOVED = {
     'settings/integrations/openai': 'settings/integrations/ai',
     'settings/integrations/anthropic': 'settings/integrations/ai',
-    'settings/newsletter': 'settings/users'
+    'settings/newsletter': 'settings/users',
+    'profile/email': 'profile/notifications'
   };
   function clean(p) {
     p = String(p || '').replace(/^\/+|\/+$/g, '');
@@ -363,8 +364,6 @@
   /* ── On show ── */
 
   function viewOf(p) {
-    // Email lives with the Notification settings now; an old address still lands there.
-    if (p === 'profile/email' && !views.querySelector('.you-view[data-view="profile/email"]')) p = 'profile/notifications';
     for (var q = p; q; q = q.split('/').slice(0, -1).join('/')) {
       var v = views.querySelector('.you-view[data-view="' + q + '"]');
       if (v) return v;

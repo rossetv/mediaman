@@ -162,6 +162,41 @@ def test_a_path_that_only_looks_allowed_is_refused(guarded_app, conn, viewer_cli
     assert reached == []
 
 
+@pytest.mark.parametrize(
+    "path", ["/profile/", "/profile/notifications/", "/profile/subtitles/language/"]
+)
+def test_a_viewer_reaches_a_profile_address_with_a_trailing_slash(
+    guarded_app, conn, viewer_client, path
+):
+    app, reached = guarded_app
+    client = viewer_client(app, conn)
+
+    assert client.get(path, follow_redirects=False).status_code == 204
+    assert [r[1] for r in reached] == [path]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/settings/"),
+        ("GET", "/settings/users/"),
+        ("GET", "/library/"),
+        ("GET", "/profile//"),
+        ("POST", "/profile/"),
+    ],
+)
+def test_a_trailing_slash_gives_a_viewer_nothing_more(
+    guarded_app, conn, viewer_client, method, path
+):
+    app, reached = guarded_app
+    client = viewer_client(app, conn)
+
+    resp = client.request(method, path, headers=_ORIGIN, follow_redirects=False)
+
+    assert resp.status_code in (303, 403)
+    assert reached == []
+
+
 def test_a_request_without_a_session_passes_untouched(guarded_app):
     app, reached = guarded_app
 
