@@ -336,6 +336,15 @@ class TestAnAdminSetsSomeoneElses:
     def _set(self, client, user_id, email):
         return client.patch(f"/api/users/{user_id}/email", json={"email": email})
 
+    def test_a_change_only_in_letter_case_is_stored_and_uses_none_of_the_limit(
+        self, client, vic, conn
+    ):
+        set_user_email(conn, "vic", "vic@example.com")
+        for _ in range(_USER_MGMT_LIMITER._max_attempts + 3):
+            assert self._set(client, vic, "VIC@example.com").status_code == 200
+        assert get_user_email(conn, "vic") == "VIC@example.com"
+        assert self._set(client, vic, "new@example.com").status_code == 200
+
     def test_a_newsletter_readers_address_can_be_given_but_not_taken_back(self, client, vic, conn):
         assert self._set(client, vic, " reader@example.com ").status_code == 200
         assert get_user_email(conn, "vic") == "reader@example.com"
