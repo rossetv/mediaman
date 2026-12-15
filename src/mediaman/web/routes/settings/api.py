@@ -22,6 +22,7 @@ import shutil
 import sqlite3
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated
 
 import requests as _requests
@@ -47,11 +48,11 @@ from mediaman.services.infra import (
     SafeHTTPError,
     SSRFRefused,
     disk_usage_allowed_roots,
-    path_on_delete_root_device,
     path_within_delete_roots,
     resolve_safe_readonly_path,
 )
 from mediaman.services.infra.settings_reader import get_setting
+from mediaman.services.infra.storage._delete_roots import DeletionRefused, _validate_delete_roots
 from mediaman.services.infra.storage.disk_reads import DiskReads, settings_disk_reads
 from mediaman.services.openai import client as openai_client
 from mediaman.services.rate_limit import get_client_ip
@@ -742,6 +743,27 @@ _delete_checks: DiskReads[str] = DiskReads(4)
 _MAX_FILES_FOLDERS = 16
 
 
+def _folder_on_root_device(folder: str, roots: list[str]) -> bool:
+    """Whether *folder*, fully resolved, is on the disk of the root the guard pins its files to.
+
+    The guard resolves each file's parent and pins the longest root above the file, which may
+    be the folder itself; both are done here for the folder.
+    """
+    try:
+        real = Path(folder).resolve()
+        pinned = max(
+            (
+                root
+                for root in _validate_delete_roots(roots)
+                if root == real or root in real.parents
+            ),
+            key=lambda root: len(root.parts),
+        )
+        return pinned == real or os.lstat(real).st_dev == os.stat(pinned).st_dev
+    except (DeletionRefused, OSError, ValueError):
+        return True
+
+
 def _delete_state(folder: str, roots: list[str]) -> str:
     """``yes`` when a file in *folder* lies inside the delete roots as the deletion guard counts
     it, ``other_disk`` when it is inside but on a different disk from its root (the guard refuses
@@ -750,7 +772,7 @@ def _delete_state(folder: str, roots: list[str]) -> str:
         return "no"
     # The folder itself may be a root, which the guard does not count as inside one.
     if path_within_delete_roots(os.path.join(folder, "_"), roots):
-        return "yes" if path_on_delete_root_device(folder, roots) else "other_disk"
+        return "yes" if _folder_on_root_device(folder, roots) else "other_disk"
     target = os.path.normpath(folder)
     for root in roots:
         for spelled in {os.path.normpath(root), os.path.realpath(root)}:
