@@ -196,14 +196,16 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
 _VIEWER_PREFIXES: tuple[str, ...] = ("/static/",)
 
 
-def _matched_template(request: Request) -> str | None:
+def _matched_template(request: Request, *, path: str | None = None) -> str | None:
     """Return the path template of the route that will serve *request*, if any.
 
     Only a full match (path and method) counts, as the router would pick
-    it; a path served under another method has no template here.
+    it; a path served under another method has no template here. *path*
+    matches that path in place of the request's own.
     """
+    scope = request.scope if path is None else {**request.scope, "path": path}
     for route in iter_route_contexts(request.app.routes):
-        match, _ = route.matches(request.scope)
+        match, _ = route.matches(scope)
         if match == Match.FULL:
             template: str | None = route.path_format
             return template
@@ -283,10 +285,15 @@ class ViewerGuardMiddleware(AnswerFirstMiddleware):
         request.state.username = username
         request.state.user_role = role
 
+        path = request.url.path
+        if template is None and request.method in ("GET", "HEAD") and path.endswith("/"):
+            # The router sends a slashed address to its slashless route; the allowlist
+            # judges that route, so the slash buys a viewer nothing more.
+            template = _matched_template(request, path=request.scope["path"][:-1])
+
         if role == "admin" or _viewer_may_reach(request.method, template):
             return None
 
-        path = request.url.path
         if request.method in ("GET", "HEAD") and not (path == "/api" or path.startswith("/api/")):
             return RedirectResponse(LANDING_PATH, status_code=303)
         return JSONResponse({"error": "forbidden"}, status_code=403)
