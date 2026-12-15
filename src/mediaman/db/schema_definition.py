@@ -620,8 +620,8 @@ CREATE TABLE IF NOT EXISTS user_picks (
 );
 CREATE INDEX IF NOT EXISTS idx_user_picks_user_batch ON user_picks(username, batch_id);
 
--- Each person's visits to their picks: when this one began, what came before it (picks
--- made since then are new to them), and the pick shown large at the top this time.
+-- Each person's visits to their picks: when this one was last seen, what came before it
+-- (picks made since then are new to them), and the pick shown large at the top this time.
 CREATE TABLE IF NOT EXISTS recommended_visits (
     username TEXT PRIMARY KEY REFERENCES admin_users(username) ON DELETE CASCADE,
     visited_at TEXT NOT NULL,
