@@ -2361,6 +2361,12 @@ class TestTitleDownloadNotify:
 
 
 class TestDownloadForgetsHeldArrState:
+    @pytest.fixture(autouse=True)
+    def _arr_read_whole(self, monkeypatch):
+        # What the title says once the Arr is read is the point here, not how long a page waits:
+        # a busy machine must not turn a read the page outwaits into one it gives up on.
+        monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
+
     def test_a_search_download_shows_queued_at_once(self, admin, tmdb, arr):
         assert admin.get("/api/watch/title/tmdb-movie-12").json()["download"]["state"] is None
 
