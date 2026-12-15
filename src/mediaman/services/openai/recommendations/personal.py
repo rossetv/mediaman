@@ -80,6 +80,9 @@ _PRESENT_WITHIN = timedelta(days=30)
 _PICKS_STALE_DAYS = 7
 # The most of a person's time finding the real titles their picks are chosen from may take.
 _POOL_SECONDS = 45.0
+# People in a row OpenAI gave no answer for that end a scan's picks: three is past one slow
+# answer's bad luck, and stops an outage before it spends the scan's time on everyone.
+_OUTAGE_PEOPLE = 3
 # A pick nothing was done with yet is told as left untouched only once it is this old.
 _OUTCOME_AFTER = timedelta(days=3)
 
@@ -182,14 +185,15 @@ def refresh_people(
 ) -> int:
     """Make the picks of up to as many people as the admin set, one after another, none begun
     once each has had the time one may take, nor after twenty minutes; returns for how many. One person's failure leaves their old picks and the others alone;
-    no answer from OpenAI ends the scan's picks, since the next person would get none either."""
+    a refused key, a paused month or no answer for a few people in a row ends the scan's picks,
+    since the next person would get none either."""
     if key_state(conn, secret_key) != "ok":
         return 0
     people = option(conn, "ai_people_per_scan")
     seconds = min(_SCAN_MOST_SECONDS, people * (_POOL_SECONDS + _person_seconds(conn)))
     due = eligible_people(conn, now_utc())[:people]
     started = clock()
-    made = 0
+    made = unanswered = 0
     for begun, username in enumerate(due):
         if clock() - started >= seconds:
             logger.info(
@@ -205,11 +209,16 @@ def refresh_people(
             run = user_picks.start_run(conn, username, "scan", now_utc())
             if isinstance(run, int):
                 made += make_picks(conn, username, plex_client, run, secret_key=secret_key) > 0
+            unanswered = 0
         except AIPaused as exc:
             logger.warning("AI is paused until %s; no picks this scan", until_text(exc.until))
             break
-        except OpenAIUnavailable:
-            break  # the client has said why in one line
+        except OpenAIUnavailable as exc:
+            # The client has said why in one line. A refused key fails everyone alike; a few
+            # people in a row with no answer is an outage, not their own bad luck.
+            unanswered += 1
+            if exc.refused or unanswered >= _OUTAGE_PEOPLE:
+                break
         except Exception:  # rationale: one bad run must not cost the others theirs
             logger.exception("Making a person's picks failed")
     return made

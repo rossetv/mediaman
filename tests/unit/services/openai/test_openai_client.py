@@ -9,7 +9,9 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from mediaman.core.time import now_utc
 from mediaman.db import init_db
+from mediaman.services.ai.usage import month_usage
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai import client as client_mod
 from mediaman.services.openai.client import (
@@ -551,6 +553,37 @@ class TestStreamedAnswer:
         self._serve(monkeypatch, _streamed(json.dumps({"items": ITEMS}))[:-1], [])
         with pytest.raises(OpenAIUnavailable):
             ask_openai("p", conn, on_item=lambda _item: None)
+
+    @pytest.mark.parametrize("cut", ["on_event", "no_end"])
+    def test_a_stream_cut_off_counts_an_estimate_toward_the_months_spending(
+        self, conn, monkeypatch, freezer, caplog, cut
+    ):
+        freezer.move_to("2026-05-20 12:00:00")
+        events = _streamed(json.dumps({"items": ITEMS}))[:-1]
+        self._serve(monkeypatch, events, [])
+        heard: list = []
+
+        def stop_late():
+            heard.append(1)
+            if cut == "on_event" and len(heard) == len(events):
+                raise RuntimeError("too late")
+
+        with caplog.at_level(logging.INFO), pytest.raises((OpenAIUnavailable, RuntimeError)):
+            ask_openai("p " * 400, conn, on_item=lambda _item: None, on_event=stop_late)
+
+        [line] = [r.getMessage() for r in caplog.records if "AI usage" in r.getMessage()]
+        tokens = dict(part.split("=") for part in line.split() if part.count("=") == 1)
+        assert int(tokens["input"]) > 0 and int(tokens["output"]) > 0
+        assert month_usage(conn, now_utc())["openai"]["cost_usd"] > 0
+
+    def test_a_stream_ended_incomplete_counts_the_usage_it_was_sent(
+        self, conn, monkeypatch, caplog
+    ):
+        self._serve(monkeypatch, _streamed('{"items": [', end="response.incomplete"), [])
+        with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, on_item=lambda _item: None)
+        [line] = [r.getMessage() for r in caplog.records if "AI usage" in r.getMessage()]
+        assert "input=1200" in line and "output=900" in line
 
     def test_with_web_search_on_nothing_is_given_before_the_whole_answer_is_checked(
         self, conn, monkeypatch, fake_http, fake_response
