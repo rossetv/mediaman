@@ -50,6 +50,15 @@ def test_a_title_started_from_a_phone_while_a_try_waits_gets_its_own_six_tries()
     assert out["asks"] == ["again"] * 7
 
 
+@pytest.mark.parametrize("error", ["unreachable", "not_coming"])
+def test_the_last_try_by_itself_says_it_is_trying_till_its_own_play_fails(error) -> None:
+    out = _run("lastTry", error)
+    assert "Try again in a moment" not in out["asking"]
+    assert "Trying again by itself" in out["answered"]
+    assert "Try again in a moment" in out["then"] and "by itself" not in out["then"]
+    assert out["asks"] == (6 if error == "unreachable" else 3)
+
+
 def test_an_ask_with_no_answer_is_given_up_before_a_proxy_would_cut_it_off() -> None:
     out = _run("askUnanswered")
     assert out["asked"] == ["again"]
