@@ -5368,7 +5368,14 @@
       : ['Size on disk'].concat(added, ['Last watched', 'Cleanup', 'Keep'])).forEach(function (label) {
       var dd = card.row(label, '', 'is-pending');
       dd.appendChild(skel('skel--line ttl-facts__skel'));
-      if (why[label]) dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
+      if (!why[label]) return;
+      // The words an evicted film's second line will say, as the title has them, laid out unseen so that they wrap as they will.
+      var words = label === 'Evicted' && cur.data && cur.data.evicted ? roomFor(cur.data.evicted['for']) : '';
+      if (words) {
+        var hold = el('span', 'ttl-facts__sub ttl-facts__sub--hold', words);
+        hold.setAttribute('aria-hidden', 'true');
+        dd.appendChild(hold);
+      } else dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
     });
     card.aside.appendChild(card.dl);
     if (gone || !window.MMWatch.admin) return;

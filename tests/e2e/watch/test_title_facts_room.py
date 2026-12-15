@@ -57,7 +57,7 @@ def _left_off(app: WatchApp, key: str) -> None:
     conn.close()
 
 
-@pytest.mark.parametrize("viewport", ["390", "768", "1280"])
+@pytest.mark.parametrize("viewport", ["390", "768", "1280", "1920"])
 @pytest.mark.parametrize(
     ("href", "watched"),
     [
@@ -70,6 +70,8 @@ def _left_off(app: WatchApp, key: str) -> None:
         ("/movie/salt-and-ember-2019-1003", "1003"),
         # Evicted, last watched by the admin, its room taken for another film.
         ("/movie/the-lantern-keepers-2019-tmdb6001", None),
+        # Evicted to keep a disk's room free, so its Evicted row says so on a second line.
+        ("/movie/tallow-hill-tmdb6006", None),
     ],
 )
 def test_nothing_below_an_admin_s_facts_moves_when_they_come(
