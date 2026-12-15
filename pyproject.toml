@@ -28,8 +28,8 @@ classifiers = [
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi~=0.165",
-    "uvicorn[standard]~=0.55",
+    "fastapi~=0.167",
+    "uvicorn[standard]~=0.56",
     "jinja2~=3.1",
     "plexapi~=4.18",
     "requests~=2.34",
@@ -52,7 +52,7 @@ dependencies = [
     "brotli~=1.2",
     # zoneinfo reads zones from here where the system has none, as in the slim image.
     # A floor, not a pin: zone rules change every year.
-    "tzdata>=2026.1",
+    "tzdata>=2026.6",
 ]
 
 [project.optional-dependencies]
@@ -64,9 +64,9 @@ dev = [
     "pytest-cov~=7.1",
     "pytest-mock~=3.17",
     "pytest-asyncio~=1.5",
-    "pytest-xdist~=3.8",
+    "pytest-xdist~=3.9",
     "httpx~=0.29",
-    "ruff~=0.17.6",
+    "ruff~=0.17.7",
     "mypy~=2.4",
     "coverage[toml]~=7.18",
     "types-requests~=2.33",
@@ -79,7 +79,7 @@ dev = [
 # Install with: pip install -e ".[dev,e2e]", then: playwright install chromium webkit
 # The browser tests of /tv (tests/e2e) drive the page with it. Test-only, like dev.
 e2e = [
-    "playwright~=1.65",
+    "playwright~=1.66",
 ]
 
 [project.urls]
