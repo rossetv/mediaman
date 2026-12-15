@@ -298,10 +298,12 @@
     }
 
     // Save is there to press only for a change; a press it takes away leaves the focus in the field.
+    // Safari does not focus a button on a press, so the focus may be on the panel the form sits in.
     function follow() {
       if (isBusy(submit)) return;
       var off = !changed();
-      if (off && document.activeElement === submit) input.focus({ preventScroll: true });
+      var at = document.activeElement;
+      if (off && at && (at === submit || at === form.closest('.you__panel'))) input.focus({ preventScroll: true });
       submit.disabled = off;
     }
 
