@@ -361,6 +361,8 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
      `lights` is what was asked with. */
   const held = { stop: null, answer: null, light: 'answered', lights: [] };
   const api = {
+    // As the real one does on a page that stays: the poll asks when it comes due.
+    poll: (ask) => () => ask(),
     post(url, body, opts) {
       const call = { url: url, body: body };
       calls.push(call);
