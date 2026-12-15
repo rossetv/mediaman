@@ -1345,6 +1345,72 @@ def test_another_mail_provider_keeps_what_was_typed_for_the_one_left_out_of_the_
     assert out["discardedHost"] == ""
 
 
+def test_the_mail_provider_is_chosen_from_its_cards_by_click_or_arrow_keys() -> None:
+    out = _run("mailCards")
+    assert out["start"]["look"] == [
+        ["mailgun", "true", 0],
+        ["ses", "false", -1],
+        ["smtp", "false", -1],
+    ]
+    # left of the first is the last: it is chosen, focused, alone in the tab order, and its fields shown
+    left = out["left"]
+    assert left["look"] == [["mailgun", "false", -1], ["ses", "false", -1], ["smtp", "true", 0]]
+    assert (left["value"], left["shown"], left["focus"], left["bar"]) == (
+        "smtp",
+        ["smtp"],
+        True,
+        True,
+    )
+    assert (out["right"], out["down"], out["tab"], out["clicked"]) == (
+        "mailgun",
+        "ses",
+        "ses",
+        "smtp",
+    )
+    # an arrow with a modifier held is the browser's or the system's, not a choice
+    assert out["held"] == ["ses", "ses", "ses", "ses"]
+    # Discard puts the saved provider back on the cards as well as in the fields
+    discarded = out["discarded"]
+    assert discarded["look"] == out["start"]["look"]
+    assert (discarded["value"], discarded["shown"], discarded["bar"]) == (
+        "mailgun",
+        ["mailgun"],
+        False,
+    )
+
+
+def test_each_mail_provider_card_says_what_is_known_of_it() -> None:
+    out = _run("mailStates")
+    assert out["start"] == ["Mailgun: In use", "Amazon SES: Not set up", "SMTP: Not in use"]
+    assert out["down"] == ["Mailgun: Not answering", "Amazon SES: Not set up", "SMTP: Not in use"]
+    # a check of typed fields is told on the card of the provider shown, and the saved one keeps its own
+    assert out["typed"] == ["Mailgun: Not answering", "Amazon SES: Not set up", "SMTP: Connected"]
+    assert out["switched"] == [
+        "Mailgun: Not answering",
+        "Amazon SES: Not set up",
+        "SMTP: Connected",
+    ]
+
+
+def test_a_mail_answer_is_shown_only_while_the_values_it_tested_are() -> None:
+    out = _run("mailStale")
+    assert out["saved"][2] == "SMTP: Connected"
+    # an edit of what was tested takes the answer off; putting it back brings it back
+    assert out["edited"][2] == "SMTP: In use"
+    assert out["unedited"][2] == "SMTP: Connected"
+    assert out["typedDown"] == [
+        ["Mailgun: Not set up", "Amazon SES: Not set up", "SMTP: Not answering"],
+        "err",
+    ]
+    # Discard: the card has the saved answer again, and the header asks the saved settings again
+    said, pill, auto = out["discarded"]
+    assert said[2] == "SMTP: Connected" and pill == "untested" and auto == 1
+    assert out["sesTyped"][1:] == ["Amazon SES: Connected", "SMTP: Connected"]
+    assert out["sesDiscarded"][1:] == ["Amazon SES: Not set up", "SMTP: Connected"]
+    # what an SMTP server refuses is a login, not a key
+    assert out["refused"] == ["SMTP: Login refused", "Login refused"]
+
+
 def test_a_card_with_nothing_set_up_keeps_saying_so_over_another_providers_fields() -> None:
     assert _run("mailFresh") == {"other": False}
 

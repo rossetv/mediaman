@@ -107,6 +107,7 @@ class El {
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
   dispatchEvent(e) {
+    if (!e.target) e.target = this;
     const top = this.doc.listeners[e.type] || [];
     top.filter((f) => this.doc.capturing.has(f)).forEach((f) => f(e));
     for (let n = this; n; n = n.parentNode) (n.listeners[e.type] || []).forEach((f) => f.call(n, e));
@@ -349,11 +350,20 @@ async function mailPage(served, scrolls) {
   const bd = h.add('div', { className: 'intg-card-bd' }, card);
   const why = h.add('p', { className: 'intg-why' }, bd);
   const mail = served.mail_provider || 'mailgun';
-  const select = h.add('select', { id: 'mail_provider', value: mail }, bd);
-  ['mailgun', 'ses', 'smtp'].forEach((v) => {
-    const o = h.add('option', { value: v }, select);
-    if (v === mail) o.setAttribute('selected', '');
+  // As _components.html prov_cards draws them, over the hidden input a save sends.
+  const group = h.add('div', { className: 'ai2-provs ai2-provs--3' }, h.add('div', { className: 'ai2-pick' }, bd));
+  group.setAttribute('role', 'radiogroup');
+  const cards = {};
+  [['mailgun', 'Mailgun'], ['ses', 'Amazon SES'], ['smtp', 'SMTP']].forEach(([v, name]) => {
+    const b = h.add('button', { className: 'ai2-prov' }, group);
+    b.setAttribute('role', 'radio');
+    b.setAttribute('data-prov', v);
+    b.setAttribute('data-name', name);
+    b.setAttribute('aria-checked', String(v === mail));
+    h.add('span', { className: 'ai2-prov-st' }, b);
+    cards[v] = b;
   });
+  const choice = h.add('input', { id: 'mail_provider', type: 'hidden', value: mail, defaultValue: mail }, bd);
   const secure = {};
   const row = (provider, ...fields) => {
     const r = h.add('div', { className: 'fld-row' }, bd);
@@ -386,7 +396,7 @@ async function mailPage(served, scrolls) {
   const sent = [];
   const posts = [];
   const toasts = [];
-  const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, fail: null };
+  const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, group, cards, fail: null };
   const never = () => new Promise(() => {});
   h.ctx.MM.api = {
     get: never, post: (u) => { posts.push(u); return never(); }, messageOf: () => 'x',
@@ -397,7 +407,7 @@ async function mailPage(served, scrolls) {
   h.ctx.UIFeedback.toast = (t) => toasts.push(t);
   h.doc.documentElement.style = { setProperty() {} };
   h.ctx.ResizeObserver = function () { this.observe = () => {}; this.disconnect = () => {}; };
-  ['core/dom.js', 'settings/rows.js', 'settings/integrations.js', 'settings/savebar.js', 'settings/general.js'].forEach((f) => h.load(f));
+  ['core/dom.js', 'settings/rows.js', 'settings/providers.js', 'settings/integrations.js', 'settings/savebar.js', 'settings/general.js'].forEach((f) => h.load(f));
   h.ctx.MM.settings.integrations.init();
   h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
   const el = (id) => h.doc.getElementById(id);
@@ -407,7 +417,9 @@ async function mailPage(served, scrolls) {
     barOn: () => bar.classList.contains('on'),
     // the provider whose fields are on show
     shown: () => h.doc.querySelectorAll('[data-shown-for]').filter((r) => !r.hidden && !(r.parentNode && r.parentNode.hidden)).map((r) => r.getAttribute('data-shown-for')).filter((v, i, all) => all.indexOf(v) === i),
-    choose: (v) => { select.value = v; select.fire('change'); },
+    choose: (v) => cards[v].fire('click'),
+    // each card: chosen or not, in the tab order or not, and its name with its state
+    look: () => Object.keys(cards).map((v) => [v, cards[v].getAttribute('aria-checked'), cards[v].tabIndex, cards[v].getAttribute('aria-label')]),
     type: (id, v) => { el(id).value = v; el(id).fire('input'); },
     save: async () => { save.fire('click'); await h.flush(); h.drain(); await h.flush(); },
     discard: async () => { el('btn-discard').fire('click'); await h.flush(); },
@@ -3518,7 +3530,7 @@ const scenarios = {
     Object.defineProperty(box, 'scrollTop', { get: () => Math.min(raw, room()), set: (v) => { raw = v; } });
     Object.defineProperty(box, 'scrollHeight', { get: () => room() + 500 });
     Object.defineProperty(box, 'clientHeight', { get: () => 500 });
-    m.el('mail_provider').getBoundingClientRect = () => ({ top: 800 - box.scrollTop, bottom: 830 - box.scrollTop });
+    m.group.getBoundingClientRect = () => ({ top: 800 - box.scrollTop, bottom: 830 - box.scrollTop });
     box.scrollTop = 1e6;
     m.choose('smtp');
     box.scrollTop = 1e6;
@@ -3561,6 +3573,95 @@ const scenarios = {
     m.type('ses_region', 'eu-west-1');
     await m.save();
     out.afterSave = look();
+    return out;
+  },
+
+  // The provider is chosen from its cards, by a click or the arrow keys, round at the ends; Discard puts the saved one back.
+  async mailCards() {
+    const m = await mailPage({ mail_provider: 'mailgun' });
+    const now = () => ({ look: m.look().map((c) => c.slice(0, 3)), value: m.value('mail_provider'), shown: m.shown(), bar: m.barOn() });
+    const out = { start: now() };
+    m.cards.mailgun.fire('keydown', { key: 'ArrowLeft' });
+    out.left = Object.assign(now(), { focus: m.h.doc.activeElement === m.cards.smtp });
+    m.cards.smtp.fire('keydown', { key: 'ArrowRight' });
+    out.right = m.value('mail_provider');
+    m.cards.mailgun.fire('keydown', { key: 'ArrowDown' });
+    out.down = m.value('mail_provider');
+    m.cards.ses.fire('keydown', { key: 'Tab' });
+    out.tab = m.value('mail_provider');
+    out.held = ['altKey', 'shiftKey', 'ctrlKey', 'metaKey'].map((k) => {
+      m.cards.ses.fire('keydown', { key: 'ArrowRight', [k]: true });
+      return m.value('mail_provider');
+    });
+    m.choose('smtp');
+    out.clicked = m.value('mail_provider');
+    await m.discard();
+    out.discarded = now();
+    return out;
+  },
+
+  // Each card says what is known of its provider: the answer of its last check, else whether it is in use or set up.
+  async mailStates() {
+    const m = await mailPage({
+      mail_provider: 'mailgun', mailgun_domain: 'mg.example.com', mailgun_api_key: '****',
+      smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com',
+    });
+    const said = () => m.look().map((c) => c[3]);
+    const integrations = m.h.ctx.MM.settings.integrations;
+    const out = { start: said() };
+    integrations.setConnStatus('email', 'err', 'Mailgun did not answer.');
+    out.down = said();
+    // a Test of SMTP's fields, typed over the saved Mailgun's, answers for SMTP
+    m.choose('smtp');
+    integrations.setConnStatus('email', 'untested', 'Testing…');
+    integrations.setConnStatus('email', 'ok', 'Connected', true);
+    out.typed = said();
+    // the answer of a Test is of the provider shown when it was pressed, though another is chosen before it comes
+    let answer = null;
+    m.h.ctx.MM.api.post = () => new Promise((resolve) => { answer = resolve; });
+    m.type('smtp_host', 'other.example.com');
+    m.test.fire('click');
+    m.choose('ses');
+    answer({});
+    await m.h.flush();
+    out.switched = said();
+    return out;
+  },
+
+  // An answer is of the values it tested: an edit of them, or a Discard of the typed ones, takes it off the card and the header.
+  async mailStale() {
+    const m = await mailPage({ mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com' });
+    const said = () => m.look().map((c) => c[3]);
+    const pill = () => ['ok', 'err', 'untested'].filter((c) => m.pill.classList.contains(c)).join();
+    const integrations = m.h.ctx.MM.settings.integrations;
+    let fail = false;
+    m.h.ctx.MM.api.post = (u) => { m.posts.push(u); return u.indexOf('auto=1') !== -1 ? new Promise(() => {}) : fail ? Promise.reject({ status: 200, error: 'connection_refused' }) : Promise.resolve({}); };
+    const test = async () => { m.test.fire('click'); await m.h.flush(); m.h.drain(); await m.h.flush(); };
+    integrations.setConnStatus('email', 'ok', 'Connected');
+    const out = { saved: said() };
+    m.type('smtp_from_address', 'b@example.com');
+    out.edited = said();
+    m.type('smtp_from_address', 'a@example.com');
+    out.unedited = said();
+    m.type('smtp_host', 'other.test');
+    fail = true;
+    await test();
+    out.typedDown = [said(), pill()];
+    const auto = () => m.posts.filter((u) => u.indexOf('auto=1') !== -1).length;
+    const asked = auto();
+    await m.discard();
+    m.h.drain();
+    out.discarded = [said(), pill(), auto() - asked];
+    // a typed Test of Amazon SES leaves SMTP's answer alone, and is gone with the typing
+    fail = false;
+    m.choose('ses');
+    m.type('ses_region', 'eu-west-1');
+    await test();
+    out.sesTyped = said();
+    await m.discard();
+    out.sesDiscarded = said();
+    integrations.setConnStatus('email', 'refused', 'The server refused the login.');
+    out.refused = [said()[2], m.pill.getAttribute('title')];
     return out;
   },
 

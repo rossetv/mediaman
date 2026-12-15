@@ -22,7 +22,7 @@ async function load({ saved, shown, answer = 'ok' }) {
       ['div', { class: 'intg-acts' }, ['button', { class: 'btn-test', 'data-test-service': service }, 'Test']]]));
   card('plex', 'Plex', ['plex_url', 'plex_token']);
   card('email', 'Email', ['mailgun_domain', 'mailgun_api_key', 'mailgun_from_address', 'smtp_host', 'smtp_port', 'smtp_from_address', 'smtp_password']);
-  const select = doc.body.querySelector('#intg-email .intg-card-bd').appendChild(build(doc, ['select', { id: 'mail_provider' }]));
+  const select = doc.body.querySelector('#intg-email .intg-card-bd').appendChild(build(doc, ['input', { id: 'mail_provider', type: 'hidden' }]));
   doc.querySelectorAll('input, select').forEach((el) => { el.value = ''; });
   Object.keys(shown).forEach((id) => { doc.getElementById(id).value = shown[id]; });
   if (!('mail_provider' in shown)) select.value = saved.mail_provider || 'mailgun';
