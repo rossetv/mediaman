@@ -23,7 +23,8 @@
  *   MM.settings.ai.saved(keys) — integrations.js: the settings a save has just stored
  *   MM.settings.ai.sync(all) — savebar.js: the values were put back; `all` for a Discard
  *   MM.settings.ai.showField(field) — savebar.js: a field a save refused is brought into view
- *   MM.settings.ai.monthly(model, job, effort) — the estimate of a month's cost
+ *   MM.settings.ai.monthly(model, job, effort, most) — the estimate of a month's cost, or its most
+ *   MM.settings.ai.estimate() — ai_options.js: a month's cost of each job, as the card now stands
  */
 (function () {
   'use strict';
@@ -55,12 +56,24 @@
     xhigh: { label: 'Extra high', seg: 'Extra', hint: 'It thinks much longer: slower, and it costs more.', mult: 2.4 },
     max: { label: 'Max', seg: 'Max', hint: 'It thinks as long as it can: the slowest and the most costly.', mult: 3.5 },
   };
-  /* A month of this server's use, from measured runs: about 10 runs of picks of 800 tokens in, and
-     for search about 20 phrase calls and 150 answers of 440 tokens in and 1,300 out, at the job's
-     default effort. A model's picks write as much as it thinks: its picks_output, thinking and all. */
+  /* One run of each job as measured on this server, at the job's default effort: picks of 800 tokens in,
+     half of them 50 titles of history, writing a model's picks_output with 30 asked for, thinking and all;
+     an answer in search of 440 tokens in and 1,300 out with 24 titles. A phrase writes about 40. */
   var MONTH = {
-    picks: { runs: 10, tokensIn: 800, tokensOut: 2350, base: 'medium' },
-    search: { runs: 170, tokensIn: 440, tokensOut: 1300, base: 'low' },
+    picks: { tokensIn: 800, tokensOut: 2350, base: 'medium' },
+    search: { tokensIn: 440, tokensOut: 1300, base: 'low' },
+  };
+  var PHRASE_OUT = 40;
+  var WEEKS_A_MONTH = 52 / 12;
+  /* A month of a person's use, as is usual: about 75 questions in search, the day's phrases, and new
+     picks asked for every other time they may. At most, a person asks three times a day. */
+  var QUESTIONS_A_MONTH = 75;
+  var ASKS_EVERY_OTHER = 2;
+  var TRIES_A_DAY = 3;
+  // What the estimate takes for a setting the page does not hold.
+  var USE = {
+    ai_picks_per_person: 14, ai_people_per_scan: 10, ai_history_titles: 50, ai_answer_titles: 24, ai_phrases: 6,
+    ai_questions_per_day: 20, ai_everyone_per_day: 100, ai_refreshes_per_day: 10, ai_refresh_every_days: 7,
   };
   var CHECK = '<span class="ai2-radio" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.4 5 8.8 9.6 3.4"/></svg></span>';
 
@@ -106,12 +119,47 @@
     });
   }
 
-  /* An estimate in US dollars of a month of *job* on *m* at *effort*. */
-  function monthly(m, job, effort) {
+  function use(id) {
+    var n = parseInt(($(id) || {}).value, 10);
+    return isNaN(n) || n < 0 ? USE[id] : n;
+  }
+  function people() {
+    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-people'), 10);
+    return n > 0 ? n : 1;
+  }
+  function scansAMonth() {
+    var day = $('scan_day');
+    var days = day ? String(day.value).split(',').filter(function (d) { return d.trim(); }).length : 1;
+    return days * WEEKS_A_MONTH;
+  }
+
+  /* An estimate in US dollars of a month of *job* on *m* at *effort*, with the settings on the page:
+     as people usually use it, or with *most*, if everyone used every daily question and refresh.
+     Picks: after each weekly email's scan, the new and popular ones and those of each person served,
+     and those people ask for. Search: each person's questions and the day's phrases. */
+  function monthly(m, job, effort, most) {
     var j = MONTH[job];
-    var out = (job === 'picks' ? m.picks_output || j.tokensOut : j.tokensOut) *
-      (EFFORT[effort] || EFFORT[j.base]).mult / EFFORT[j.base].mult;
-    return j.runs * (j.tokensIn * m.input + out * m.output) / 1e6;
+    var think = (EFFORT[effort] || EFFORT[j.base]).mult / EFFORT[j.base].mult;
+    function cost(runs, tokensIn, tokensOut) { return runs * (tokensIn * m.input + tokensOut * think * m.output) / 1e6; }
+    var month = 30;
+    if (job === 'picks') {
+      var asked = Math.min(40, Math.max(30, 2 * use('ai_picks_per_person')));
+      var out = (m.picks_output || j.tokensOut) * asked / 30;
+      var served = Math.min(people(), use('ai_people_per_scan'));
+      var own = j.tokensIn * (0.5 + 0.5 * use('ai_history_titles') / USE.ai_history_titles);
+      var asksMost = Math.min(use('ai_refreshes_per_day'), people() * TRIES_A_DAY) * month;
+      var asks = most ? asksMost
+        : Math.min(asksMost, people() * month / (ASKS_EVERY_OTHER * Math.max(1, use('ai_refresh_every_days'))));
+      return cost(scansAMonth(), j.tokensIn / 2, out) + cost(scansAMonth() * served + asks, own, out);
+    }
+    var everyone = use('ai_everyone_per_day');
+    if (!use('ai_questions_per_day') || !everyone) return 0;
+    var phrasesADay = use('ai_phrases') ? Math.min(people(), everyone) : 0;
+    var phrases = phrasesADay * month;
+    var answersMost = Math.min(people() * use('ai_questions_per_day'), everyone - phrasesADay) * month;
+    var answers = most ? answersMost : Math.min(answersMost, people() * QUESTIONS_A_MONTH);
+    return cost(answers, j.tokensIn, j.tokensOut * use('ai_answer_titles') / USE.ai_answer_titles) +
+      cost(phrases, j.tokensIn, PHRASE_OUT * (use('ai_phrases') + 2));
   }
   function money(n) {
     if (n < 0.005) return 'under 1¢';
@@ -119,6 +167,12 @@
     return '$' + Math.round(n);
   }
   function aMonth(n) { return (n < 0.005 ? '' : 'about ') + money(n) + ' a month'; }
+  /* A job's month as its row says it; search, which people may use far more, with its most. */
+  function perMonth(job, m, effort) {
+    var n = monthly(m, job, effort);
+    if (job !== 'search') return aMonth(n);
+    return n ? aMonth(n) + ', at most ' + money(monthly(m, job, effort, true)) : 'off';
+  }
   function per(n) { return '$' + (n % 1 ? n.toFixed(2) : String(n)); }
 
   function link(p) {
@@ -274,7 +328,7 @@
       var mo = r.querySelector('[data-m]');
       var level = EFFORT[j.effort] || EFFORT[MONTH[job].base];
       var name = j.model ? j.model.label : '';
-      var cost = j.model ? aMonth(monthly(j.model, job, j.effort)) : '';
+      var cost = j.model ? perMonth(job, j.model, j.effort) : '';
       var was = v.textContent;
       v.textContent = '';
       v.appendChild(bold(name));
@@ -585,6 +639,13 @@
       var n = $(id);
       if (n) n.addEventListener('input', drawMore);
     });
+    // The estimate follows the numbers of the AI features card and the weekly email's days.
+    ['input', 'change'].forEach(function (type) {
+      document.addEventListener(type, function (e) {
+        var id = e.target && e.target.id;
+        if (id && (id in USE || id === 'scan_day')) drawRows(false);
+      });
+    });
     var web = $('ai-web');
     // After toggles.js, which flips the switch on its own element first.
     if (web) ['click', 'keydown'].forEach(function (type) { web.addEventListener(type, drawMore); });
@@ -596,6 +657,19 @@
     inUse: inUse,
     name: function (p) { return NAMES[p] || ''; },
     monthly: monthly,
+
+    estimate: function () {
+      if (!root) return null;
+      var picks = jobOf(shown, 'picks');
+      var search = jobOf(shown, 'search');
+      if (!picks.model || !search.model) return null;
+      return {
+        picks: monthly(picks.model, 'picks', picks.effort),
+        search: monthly(search.model, 'search', search.effort),
+        picksMost: monthly(picks.model, 'picks', picks.effort, true),
+        searchMost: monthly(search.model, 'search', search.effort, true),
+      };
+    },
 
     conn: function (tone, label) {
       conn = tone;

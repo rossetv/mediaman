@@ -65,6 +65,33 @@ function load(spec) {
 }
 
 const scenarios = {
+  // The estimate with the numbers of the AI features card and the weekly email's days beside the card,
+  // as typed one after another.
+  estimate(spec) {
+    const before = load(spec).rows();
+    const extra = [
+      ['div', { id: 'aio', 'data-people': '3' }],
+      ['input', { id: 'scan_day', value: 'mon,thu' }],
+      ['input', { id: 'ai_picks_per_person', value: '14' }],
+      ['input', { id: 'ai_history_titles', value: '50' }],
+      ['input', { id: 'ai_answer_titles', value: '24' }],
+      ['input', { id: 'ai_phrases', value: '6' }],
+      ['input', { id: 'ai_questions_per_day', value: '20' }],
+      ['input', { id: 'ai_refreshes_per_day', value: '10' }],
+      ['input', { id: 'ai_refresh_every_days', value: '7' }],
+    ];
+    const p = load(['div', {}, spec, ...extra]);
+    p.type('ai_picks_per_person', '20');
+    p.type('ai_history_titles', '100');
+    p.type('ai_questions_per_day', '0');
+    const more = p.rows();
+    p.type('ai_refreshes_per_day', '0');
+    const noAsking = p.rows().picks[1];
+    p.type('ai_questions_per_day', '20');
+    p.type('ai_phrases', '0');
+    p.type('ai_answer_titles', '30');
+    return { before, more, noAsking, search: p.rows().search[1], estimate: p.ai.estimate() };
+  },
   // OpenAI answers with its saved key; Claude is chosen with none, then given one, then not.
   switching(spec) {
     const p = load(spec);

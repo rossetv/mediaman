@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 
 from mediaman.core.time import now_utc
+from mediaman.services.ai.options import option
 from mediaman.services.downloads.download_format._parsing import normalise_for_match
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations._types import RecommendationItem
@@ -27,9 +28,6 @@ from mediaman.services.plex_link.repository import get_link
 from mediaman.services.watch_catalog import SeenTitles
 
 logger = logging.getLogger(__name__)
-
-#: Picks kept of a batch, of the larger number asked for.
-BATCH_SIZE = 14
 
 
 def recent_rows(
@@ -262,7 +260,9 @@ def refresh_recommendations(
         conn,
         secret_key,
         accept=new_titles([*held_titles(conn), *row_titles(earlier)]),
-        choose=lambda found: choose_mix(found, BATCH_SIZE, conn, secret_key=secret_key),
+        choose=lambda found: choose_mix(
+            found, option(conn, "ai_picks_per_person"), conn, secret_key=secret_key
+        ),
     )
     if not trending:
         return 0

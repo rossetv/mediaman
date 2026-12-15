@@ -1,0 +1,139 @@
+// Runs settings/ai_options.js over the General section as the server renders it (given on stdin as
+// [tag, attrs, ...children] arrays) against the fake DOM, and prints one scenario's outcome as JSON.
+// Usage: node settings_ai_options_harness.js <scenario> < section.json
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { Node, makeDocument, build, click, fire } = require('./fake_dom');
+
+const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/ai_options.js');
+
+function load(spec, estimate) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, spec));
+  doc.body.querySelectorAll('[hidden]').forEach((el) => { el.hidden = true; });
+  doc.body.querySelectorAll('[disabled]').forEach((el) => { el.disabled = true; });
+  doc.body.querySelectorAll('input').forEach((el) => { el.value = el.getAttribute('value') || ''; });
+  doc.body.querySelectorAll('select').forEach((el) => {
+    const chosen = el.querySelector('option[selected]') || el.querySelector('option');
+    el.value = chosen ? chosen.getAttribute('value') : '';
+  });
+  const edits = [];
+  doc.addEventListener('input', (e) => edits.push(e.target.id));
+  Node.prototype.dispatchEvent = function (e) { fire(doc, this, e.type); };
+  const ctx = {
+    document: doc, console, JSON,
+    setTimeout: () => 0, clearTimeout: () => {},
+    matchMedia: () => ({ matches: true }),
+    Event: class { constructor(type) { this.type = type; } },
+    MM: { settings: { ai: { estimate: () => estimate || null } } },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx);
+  ctx.MM.settings.aiOptions.init();
+  const $ = (id) => doc.getElementById(id);
+  const stepper = (id) => {
+    const box = $(id).closest('.aio-step');
+    const reset = doc.querySelector('[data-aio-reset="' + id + '"]');
+    return {
+      value: $(id).value,
+      unit: $(id + '-unit').textContent,
+      less: !!box.querySelector('[data-aio-by="-1"]').disabled,
+      more: !!box.querySelector('[data-aio-by="1"]').disabled,
+      reset: reset.hidden ? '' : reset.textContent,
+    };
+  };
+  const press = (id, by) => click(doc, $(id).closest('.aio-step').querySelector('[data-aio-by="' + by + '"]'));
+  const type = (id, value) => { $(id).value = value; fire(doc, $(id), 'input'); };
+  const key = (id, k) => fire(doc, $(id), 'keydown', { key: k });
+  const words = (id) => $(id).textContent.replace(/\s+/g, ' ').trim();
+  return { doc, $, stepper, press, type, key, words, edits, ctx };
+}
+
+const scenarios = {
+  // The buttons step to the end of the range and stop there, and Reset brings the default back.
+  steps(spec) {
+    const p = load(spec);
+    const first = p.stepper('ai_picks_per_person');
+    for (let i = 0; i < 8; i++) p.press('ai_picks_per_person', 1);
+    const top = p.stepper('ai_picks_per_person');
+    click(p.doc, p.doc.querySelector('[data-aio-reset="ai_picks_per_person"]'));
+    return { first, top, back: p.stepper('ai_picks_per_person'), edits: p.edits.length, focused: p.doc.activeElement.id };
+  },
+  // The history's number sits in the fold of what the AI gets, apart from the others: its Reset follows it too.
+  history(spec) {
+    const p = load(spec);
+    p.press('ai_history_titles', 1);
+    return p.stepper('ai_history_titles');
+  },
+  // A number typed past the most is held there at once; one under the least, or none, once it is left.
+  typed(spec) {
+    const p = load(spec);
+    p.type('ai_answer_titles', '99');
+    const high = p.stepper('ai_answer_titles');
+    p.type('ai_answer_titles', '3');
+    const typing = p.stepper('ai_answer_titles');
+    fire(p.doc, p.$('ai_answer_titles'), 'change');
+    const low = p.stepper('ai_answer_titles');
+    p.type('ai_answer_titles', '');
+    p.key('ai_answer_titles', 'Enter');
+    return { high, typing, low, none: p.stepper('ai_answer_titles') };
+  },
+  keys(spec) {
+    const p = load(spec);
+    const out = {};
+    [['Home'], ['PageUp'], ['ArrowUp'], ['End'], ['ArrowDown'], ['PageDown']].forEach(([k]) => {
+      p.key('ai_people_per_scan', k);
+      out[k] = p.$('ai_people_per_scan').value;
+    });
+    return out;
+  },
+  // The unit follows the number: one, many, and off at none.
+  units(spec) {
+    const p = load(spec);
+    p.type('ai_people_per_scan', '1');
+    p.type('ai_refreshes_per_day', '1');
+    const one = [p.stepper('ai_people_per_scan').unit, p.stepper('ai_refreshes_per_day').unit];
+    p.type('ai_refreshes_per_day', '0');
+    p.type('ai_phrases', '0');
+    return { one, off: [p.stepper('ai_refreshes_per_day').unit, p.stepper('ai_phrases').unit] };
+  },
+  // AI recommendations switched off shuts the picks, not search; on again opens them.
+  off(spec) {
+    const p = load(spec, { picks: 1.2, search: 0.4, picksMost: 3, searchMost: 6 });
+    const picks = p.$('aio-picks');
+    const was = { shut: picks.classList.contains('is-shut'), cost: p.words('aio-cost') };
+    const sw = p.doc.querySelector('[data-target="suggestions_enabled"]');
+    p.$('suggestions_enabled').value = 'false';
+    click(p.doc, sw);
+    const off = { shut: picks.classList.contains('is-shut'), inert: picks.inert, searchShut: p.$('ai_answer_titles').closest('.aio-fold') !== null, cost: p.words('aio-cost') };
+    p.$('suggestions_enabled').value = 'true';
+    click(p.doc, sw);
+    return { was, off, on: { shut: picks.classList.contains('is-shut'), inert: picks.inert } };
+  },
+  // The line of when picks are made follows the weekly email's day and time as they are changed.
+  when(spec) {
+    const p = load(spec);
+    const first = p.words('aio-when');
+    p.$('scan_day').value = 'sat,wed';
+    p.type('scan_time', '07:30');
+    const changed = p.words('aio-when');
+    p.$('scan_day').value = '';
+    fire(p.doc, p.$('scan_day'), 'change');
+    return { first, changed, none: p.words('aio-when') };
+  },
+  // Discard puts a value back without an event: the card is drawn again when told.
+  sync(spec) {
+    const p = load(spec);
+    p.press('ai_phrases', 1);
+    const changed = p.stepper('ai_phrases');
+    p.$('ai_phrases').value = '6';
+    p.ctx.MM.settings.aiOptions.sync();
+    return { changed, back: p.stepper('ai_phrases') };
+  },
+};
+
+const spec = JSON.parse(fs.readFileSync(0, 'utf8'));
+console.log(JSON.stringify(scenarios[process.argv[2]](spec)));

@@ -18,8 +18,8 @@
  *   window.UIFeedback (confirm dialog, toast)
  *   MM.reauth         (core/reauth.js — centred reauth modal)
  *   MM.api            (core/api.js — told when edits are unsaved)
- *   MM.settings.diskThresholds / MM.settings.toggles (Discard puts their
- *                     state back; a save takes in what the server stored)
+ *   MM.settings.diskThresholds / MM.settings.toggles / MM.settings.aiOptions
+ *                     (Discard puts their state back; a save takes in what the server stored)
  *   MM.settings.integrations.paintTests (told of every edit, save and discard)
  *   MM.settings.integrations.recheck (told what a save has stored)
  *
@@ -428,6 +428,7 @@
     if (MM.settings.toggles && MM.settings.toggles.sync) MM.settings.toggles.sync();
     if (MM.settings.integrations && MM.settings.integrations.showMailProvider) MM.settings.integrations.showMailProvider();
     if (MM.settings.ai) MM.settings.ai.sync(!!all);
+    if (MM.settings.aiOptions) MM.settings.aiOptions.sync();
   }
 
   function restoreSaved() {

@@ -1091,6 +1091,15 @@ const scenarios = {
     };
   },
 
+  // An admin turned new picks on request off: the line says so, with own picks and without.
+  async ownOff() {
+    const off = { available: false, reason: 'off', next_available_at: null, running: false };
+    const own = load({ items: OWN_ITEMS, mine: off });
+    const none = load({ items: [], mine: off });
+    await settle();
+    return { own: lineOf(own), none: lineOf(none) };
+  },
+
   // The day's limit passes while the page is open: the clock of the button takes its line away too.
   async ownLimitPasses() {
     const p = load({ items: OWN_ITEMS, mine: { ...MINE.wait, reason: 'daily_limit', next_available_at: new Date(Date.now() + 60000).toISOString() } });

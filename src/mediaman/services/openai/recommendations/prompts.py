@@ -18,12 +18,13 @@ from urllib.parse import quote as urlquote
 
 from mediaman.core.time import now_utc
 from mediaman.services.ai.call import ask
+from mediaman.services.ai.options import OPTIONS, option, picks_asked
 from mediaman.services.openai.client import holds_domain, is_web_search_enabled
 from mediaman.services.openai.recommendations._types import RecommendationItem
 from mediaman.services.openai.recommendations.reasons import checked_reason
 
-# Picks asked for; more than are kept, so that checking them leaves a choice.
-_ASK_FOR = 30
+# Picks asked for at the default number kept.
+_ASK_FOR = picks_asked(OPTIONS["ai_picks_per_person"][0])
 
 # Maximum length (characters) for a single Plex-derived value in the prompt.
 _PLEX_STRING_MAX_LEN = 120
@@ -254,6 +255,7 @@ def parse_recommendations(
     titles_by_id: Mapping[str, str] | None = None,
     originals: Mapping[str, str] | None = None,
     loved: Iterable[str] | None = None,
+    asked: int = _ASK_FOR,
 ) -> list[RecommendationItem]:
     """Normalise and validate raw GPT recommendations to block prompt injection and
     control-character leakage: a title is at most 200 characters, and neither it nor the
@@ -263,13 +265,13 @@ def parse_recommendations(
     *sent_titles* are the titles the prompt named, *titles_by_id* those it gave an id and
     *originals* how those were spelled before sanitising. A reason may name none of them but
     those that led to its pick, nor another pick of the answer, and may say they loved only
-    those of *loved*, where it is given.
+    those of *loved*, where it is given. Past the *asked* first, items are left out.
     """
     sent = list(sent_titles)
     # The other picks were never played, so no reason may name one either.
-    picked = [str(item.get("title") or "").strip() for item in items[:_ASK_FOR]]
+    picked = [str(item.get("title") or "").strip() for item in items[:asked]]
     results: list[RecommendationItem] = []
-    for item in items[:_ASK_FOR]:
+    for item in items[:asked]:
         raw_title = str(item.get("title") or "")
         title = _validate_llm_string(raw_title, _LLM_TITLE_MAX_LEN, "title")
         if not title:
@@ -357,13 +359,13 @@ _TRENDING_OFFLINE = (
 )
 
 
-def trending_instructions(web_search: bool) -> str:
+def trending_instructions(web_search: bool, asked: int = _ASK_FOR) -> str:
     """What every call for the shared picks is told, with the web searched or not."""
     return (
         f"{ROLE}\n\n{_TRENDING_WEB if web_search else _TRENDING_OFFLINE}\n"
         "You know nothing about the reader. Do not suggest any knowledge of their viewing.\n"
         "Mix movies and TV, with at least four clearly different genres.\n"
-        f"Return {_ASK_FOR} items.\n\n{_CHOOSING}\n{SHARED_WORDING}\n\n{_ANSWER}"
+        f"Return {asked} items.\n\n{_CHOOSING}\n{SHARED_WORDING}\n\n{_ANSWER}"
     )
 
 
@@ -396,9 +398,10 @@ def generate_trending(
         previous, "\nDo NOT recommend any titles in the following list."
     )
 
+    asked = picks_asked(option(conn, "ai_picks_per_person"))
     items = ask(
         "research",
-        trending_instructions(web_search),
+        trending_instructions(web_search, asked),
         prompt,
         conn,
         secret_key=secret_key,
@@ -406,7 +409,7 @@ def generate_trending(
         web_search=True,
     )
     return parse_recommendations(
-        items, "trending", sent_titles=[*previous, *(previous_titles or [])[:100]]
+        items, "trending", sent_titles=[*previous, *(previous_titles or [])[:100]], asked=asked
     )
 
 
@@ -445,11 +448,12 @@ def make_portrait(
     marked: Sequence[tuple[str, str]] = (),
     asked_for: Sequence[tuple[str, str]] = (),
     searches: Sequence[str] = (),
+    history: int = OPTIONS["ai_history_titles"][0],
 ) -> Portrait:
     """One person's plays, newest first, with a "note" of each where known and
     whether it was "disliked", the "stars" or
     "level" they gave, the (type, title) they *marked* watched without playing, the titles and
-    the words they asked for. No other data about them.
+    the words they asked for. No other data about them. Only the *history* newest plays are sent.
 
     Every value passes through sanitise_plex_string, which leaves no angle bracket to close the
     delimiters with. The block is held to its byte budget by leaving out whole lines, so no
@@ -470,7 +474,7 @@ def make_portrait(
             data += f"{heading}:\n" + "\n".join(taken) + "\n\n"
         return len(taken)
 
-    titles = [sanitise_plex_string(str(h["title"])).strip() for h in watch_history[:50]]
+    titles = [sanitise_plex_string(str(h["title"])).strip() for h in watch_history[:history]]
     count = add(
         "History",
         (
@@ -568,30 +572,31 @@ PORTRAIT_RULES = (
 )
 
 
-#: What every call for one person's picks is told; the person comes after it.
-PERSONAL_INSTRUCTIONS = (
-    f"{ROLE}\n\n"
-    f"Suggest {_ASK_FOR} movies and TV shows for one person, based only on what is known of "
-    "that person below.\n\n"
-    f"{PORTRAIT_RULES}\n"
-    'Do not suggest any title in History, "Marked as watched, not played", Ratings or '
-    "Previously recommended.\n"
-    "First work out which genres, tones and kinds of story this person plays and likes most, "
-    "and let the picks follow in about that proportion. Someone who plays mostly comedy gets "
-    "mostly comedy. Do not add a genre only for balance.\n"
-    "Within those tastes, vary the age, country, maker and fame of the picks. Include four "
-    "less obvious choices and at most two that stretch a little beyond the usual taste. Do "
-    "not build more than three picks on any one title. Mix movies and TV in roughly the "
-    "proportion the person plays them.\n"
-    "Do not guess the person's age, sex, family, beliefs or health.\n\n"
-    'Each item also has "because_of": an array of one or two History ids that most directly '
-    "led to the pick, of titles the person did not dislike. The link must be concrete and "
-    "close: shared maker, setting, form, tone or the same particular subject. A genre, a job "
-    "or an idea in common is too little. Use only ids in the list. If no link is honest, or "
-    "it needs explaining, leave the title out.\n"
-    'Example: "because_of":["H3","H11"]\n\n'
-    f"Return {_ASK_FOR} items.\n\n{_CHOOSING}\n{PERSONAL_WORDING}\n\n{_ANSWER}"
-)
+def personal_instructions(asked: int = _ASK_FOR) -> str:
+    """What every call for one person's picks is told; the person comes after it."""
+    return (
+        f"{ROLE}\n\n"
+        f"Suggest {asked} movies and TV shows for one person, based only on what is known of "
+        "that person below.\n\n"
+        f"{PORTRAIT_RULES}\n"
+        'Do not suggest any title in History, "Marked as watched, not played", Ratings or '
+        "Previously recommended.\n"
+        "First work out which genres, tones and kinds of story this person plays and likes most, "
+        "and let the picks follow in about that proportion. Someone who plays mostly comedy gets "
+        "mostly comedy. Do not add a genre only for balance.\n"
+        "Within those tastes, vary the age, country, maker and fame of the picks. Include four "
+        "less obvious choices and at most two that stretch a little beyond the usual taste. Do "
+        "not build more than three picks on any one title. Mix movies and TV in roughly the "
+        "proportion the person plays them.\n"
+        "Do not guess the person's age, sex, family, beliefs or health.\n\n"
+        'Each item also has "because_of": an array of one or two History ids that most directly '
+        "led to the pick, of titles the person did not dislike. The link must be concrete and "
+        "close: shared maker, setting, form, tone or the same particular subject. A genre, a job "
+        "or an idea in common is too little. Use only ids in the list. If no link is honest, or "
+        "it needs explaining, leave the title out.\n"
+        'Example: "because_of":["H3","H11"]\n\n'
+        f"Return {asked} items.\n\n{_CHOOSING}\n{PERSONAL_WORDING}\n\n{_ANSWER}"
+    )
 
 
 def generate_personal(
@@ -600,9 +605,10 @@ def generate_personal(
     """Generate one person's recommendations from *portrait* alone; the web is not searched,
     so nothing of a person ever goes with a web search. Raises AIUnavailable when the model
     gave no answer."""
+    asked = picks_asked(option(conn, "ai_picks_per_person"))
     items = ask(
         "picks",
-        PERSONAL_INSTRUCTIONS,
+        personal_instructions(asked),
         portrait.block,
         conn,
         secret_key=secret_key,
@@ -615,4 +621,5 @@ def generate_personal(
         titles_by_id=portrait.titles_by_id,
         originals=portrait.originals,
         loved=portrait.loved,
+        asked=asked,
     )

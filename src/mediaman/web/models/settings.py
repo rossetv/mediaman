@@ -33,6 +33,7 @@ from mediaman.services.ai.models import (
     OPENAI_MODELS,
     current_model,
 )
+from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.services.infra.url_safety import AWS_REGION_PATTERN
 from mediaman.services.mail.ses import ACCESS_KEY_ID_RE
 from mediaman.services.mail.smtp import SMTP_HOST_RE
@@ -86,9 +87,25 @@ _DAY_SETTING_BOUNDS: dict[str, tuple[str, int, int]] = {
     key: (label, *DAY_SETTING_RANGES[key]) for key, label in _DAY_SETTING_LABELS.items()
 }
 
+#: How a refusal names each AI option, as the AI features card does.
+_AI_OPTION_LABELS = {
+    "ai_picks_per_person": "Picks for each person",
+    "ai_people_per_scan": "People each time",
+    "ai_refresh_every_days": "Days between refreshes",
+    "ai_refreshes_per_day": "Refreshes a day",
+    "ai_history_titles": "Watch history sent",
+    "ai_answer_titles": "Titles in an answer",
+    "ai_phrases": "Suggested phrases",
+}
+
 
 # Keys once saved here and still sent by an older page; they are dropped, not refused.
 _RETIRED_KEYS = frozenset({"server_memory_gb", "server_cores"})
+
+
+def _ai_option_range(key: str) -> str:
+    _, low, high = AI_OPTIONS[key]
+    return f"{_AI_OPTION_LABELS[key]} must be between {low} and {high}"
 
 
 class DiskThresholds(BaseModel):
@@ -200,6 +217,13 @@ class SettingsUpdate(BaseModel):
     anthropic_search_effort: Annotated[str | None, Field(max_length=8)] = None
     ai_questions_per_day: int | None = None
     ai_everyone_per_day: int | None = None
+    ai_picks_per_person: int | None = None
+    ai_people_per_scan: int | None = None
+    ai_refresh_every_days: int | None = None
+    ai_refreshes_per_day: int | None = None
+    ai_history_titles: int | None = None
+    ai_answer_titles: int | None = None
+    ai_phrases: int | None = None
 
     omdb_api_key: Annotated[str | None, Field(max_length=_SECRET_MAX)] = None
 
@@ -556,6 +580,24 @@ class SettingsUpdate(BaseModel):
         _, highest = DAILY_LIMITS[info.field_name or ""]
         if not (0 <= v <= highest):
             raise ValueError(f"{info.field_name} must be between 0 and {highest}")
+        return v
+
+    @field_validator(*AI_OPTIONS, mode="before")
+    @classmethod
+    def emptied_ai_option_names_its_range(cls, v: object, info: ValidationInfo) -> object:
+        """An emptied field is refused with the range it takes, not as a number that cannot be read."""
+        if isinstance(v, str) and not v.strip():
+            raise ValueError(_ai_option_range(info.field_name or ""))
+        return v
+
+    @field_validator(*AI_OPTIONS, mode="after")
+    @classmethod
+    def validate_ai_options(cls, v: int | None, info: ValidationInfo) -> int | None:
+        if v is None:
+            return v
+        _, low, high = AI_OPTIONS[info.field_name or ""]
+        if not (low <= v <= high):
+            raise ValueError(_ai_option_range(info.field_name or ""))
         return v
 
     @field_validator("disk_thresholds", mode="before")

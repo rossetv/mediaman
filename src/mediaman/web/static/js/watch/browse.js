@@ -760,6 +760,7 @@
     if (mine.reason === 'not_enough_plays') return ((payload.items || []).length && !ownOf(payload) ? 'For everyone. ' : '') + 'Play five titles and these become yours.';
     if (mine.reason === 'not_configured' && isAdmin) return tmdbOff ? NO_TMDB : mine.provider === 'Claude' ? NO_CLAUDE_KEY : NO_KEY;
     if (mine.reason === 'unavailable') return OFF;
+    if (mine.reason === 'off') return (ownOf(payload) ? 'From your plays. ' : '') + 'New picks on request are turned off.';
     if (ownFailed) return ownOff ? OFF : 'Couldn’t make new ones.' + (state === 'ready' ? ' Try again.' : '');
     var items = payload.items || [];
     if (ownOf(payload)) {

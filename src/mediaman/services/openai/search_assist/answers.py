@@ -18,6 +18,7 @@ from typing import TypedDict
 import requests
 
 from mediaman.services.ai.call import ask
+from mediaman.services.ai.options import option
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.media_meta.tmdb import TmdbClient, year_of
 from mediaman.services.openai.client import _title_hostile
@@ -43,7 +44,6 @@ from .taste import Taste, checked_line, clean_list, clean_text, data_block, word
 
 logger = logging.getLogger(__name__)
 
-_ASK_FOR = 24
 #: TMDB checks of one answer at once, each a search and the details of what it found. At 1
 #: they run one after another in the run's own thread.
 CHECKERS = 6
@@ -134,10 +134,12 @@ class AssistAnswer(TypedDict):
     heading: str | None
 
 
-#: What every call for an answer is told; the question and the person come after it.
-INSTRUCTIONS = f"""{ROLE}
+def instructions(titles: int) -> str:
+    """What every call for an answer of up to *titles* titles is told; the question and the
+    person come after it."""
+    return f"""{ROLE}
 
-Answer with up to {_ASK_FOR} titles, the best fit first.
+Answer with up to {titles} titles, the best fit first.
 - Only real, released movies and TV shows that you are sure exist. Never invent one to fill a gap.
 - Every title must fit all of what is asked. Fewer titles, or none, is better than a poor fit.
 - No adult titles. At most two of one franchise. Nothing under "disliked" and little like it.
@@ -148,6 +150,7 @@ Answer with up to {_ASK_FOR} titles, the best fit first.
 Return one JSON object and nothing else:
 {{"items":[{{"kind":"heading","text":"..."}},{{"kind":"title","title":"official English title","year":2017,"media_type":"movie","reason":"..."}},{{"kind":"chip","text":"..."}},{{"kind":"instead","text":"..."}}]}}
 "media_type" is "movie" or "tv". "year" is the first release year."""
+
 
 SCHEMA = items_schema(
     {
@@ -254,8 +257,10 @@ class _Checks:
         clock: Callable[[], float],
         stopped: Callable[[], bool],
         found_so_far: Callable[[list[AnswerTitle]], None],
+        titles: int,
     ) -> None:
         self._client, self._question, self._taste = client, question, taste
+        self._titles = titles
         # *stopped* may read the run's own database connection: it is called in its thread only.
         self._clock, self._stopped, self._found_so_far = clock, stopped, found_so_far
         self._pool = (
@@ -278,7 +283,11 @@ class _Checks:
         if item.get("kind", "title") != "title":
             return
         named = json.dumps(item, sort_keys=True, default=str)
-        if named in self._taken or len(self._taken) >= _ASK_FOR or self.failures >= _FAILURES_MAX:
+        if (
+            named in self._taken
+            or len(self._taken) >= self._titles
+            or self.failures >= _FAILURES_MAX
+        ):
             return
         if self._pool is None and self._clock() >= self.ends_at:
             return
@@ -375,7 +384,8 @@ def make_answer(
     if stopped():
         return None
     stage("choosing")
-    checks = _Checks(client, question, known, clock, stopped, found_so_far)
+    most = option(conn, "ai_answer_titles")
+    checks = _Checks(client, question, known, clock, stopped, found_so_far, most)
 
     def listening() -> None:
         if stopped():
@@ -392,7 +402,7 @@ def make_answer(
         try:
             items = ask(
                 "answer",
-                INSTRUCTIONS,
+                instructions(most),
                 prompt,
                 conn,
                 secret_key=secret_key,

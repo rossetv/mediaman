@@ -12,6 +12,7 @@ import time
 import pytest
 
 from mediaman.services.openai.search_assist import Question, Taste, answers, is_personal
+from tests.helpers.factories import insert_settings
 
 NAMES = [f"Film {n}" for n in range(12)]
 
@@ -320,6 +321,18 @@ def test_twenty_four_titles_are_asked_for_with_short_reasons_and_no_more_kept(mo
     )
     assert [t["title"] for t in _answer()["titles"]] == names[5:24]
     assert checked == names[5:24]
+
+
+def test_the_titles_asked_for_and_kept_follow_the_admins_setting(model, monkeypatch, conn):
+    monkeypatch.setattr(answers, "CHECKERS", 1)
+    insert_settings(conn, ai_answer_titles="10")
+    model["items"] = [_item(n) for n in NAMES]
+    monkeypatch.setattr(
+        answers, "_checked", lambda c, item, q: _found(item, NAMES.index(item["title"]) + 1)
+    )
+    found = answers.make_answer(conn, None, PLAIN, Taste, secret_key="k", stopped=lambda: False)
+    assert [t["title"] for t in found["titles"]] == NAMES[:10]
+    assert "up to 10 titles" in model["prompts"][0]
 
 
 def test_with_no_taste_sent_no_because_you_liked_is_kept(model, monkeypatch):

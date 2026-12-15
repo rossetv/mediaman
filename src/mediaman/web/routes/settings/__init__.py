@@ -23,6 +23,8 @@ from mediaman.core.time import now_utc
 from mediaman.services.ai import claude
 from mediaman.services.ai.call import get_provider, key_state, provider_name
 from mediaman.services.ai.models import current_model
+from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
+from mediaman.services.ai.options import option
 from mediaman.services.ai.usage import month_usage
 from mediaman.services.infra import ConfigDecryptError
 from mediaman.services.openai import client as openai_client
@@ -101,6 +103,8 @@ def settings_page(request: Request) -> Response:
     settings = mask_encrypted_keys(plain, enc_keys)
     for limit_key in DAILY_LIMITS:
         settings[limit_key] = daily_limit(conn, limit_key)
+    for option_key in AI_OPTIONS:
+        settings[option_key] = option(conn, option_key)
 
     try:
         ai_key_refused = {
@@ -136,6 +140,8 @@ def settings_page(request: Request) -> Response:
             "ai_key_state": ai_key_state,
             "ai_provider_name": provider_name(conn),
             "ai_usage": month_usage(conn, now_utc()),
+            # Who the estimate of a month's AI use counts: everyone who can sign in.
+            "ai_people": conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0],
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

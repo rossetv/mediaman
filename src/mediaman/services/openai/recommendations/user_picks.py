@@ -13,14 +13,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from mediaman.core.time import parse_iso_strict_utc
+from mediaman.services.ai.options import option
 from mediaman.services.openai.recommendations.repository import SuggestionDetail
 
 #: How long a person's picks are new enough to come first, and to be emailed.
 PICKS_LAST = timedelta(days=28)
-#: Days a person waits between refreshes of their own picks.
-REFRESH_COOLDOWN_DAYS = 7
-#: Refreshes people may start in 24 hours, all together and each, failed ones included.
-REFRESHES_PER_DAY = 10
+#: Refreshes one person may start in 24 hours, failed ones included; everyone's together are
+#: an admin's setting, as are the days a person waits after one that made picks.
 TRIES_PER_DAY = 3
 # A run left unfinished this long ago died with its process.
 _RUN_STALE = timedelta(minutes=30)
@@ -90,7 +89,8 @@ def clear_downloaded(conn: sqlite3.Connection, username: str, ids: Sequence[obje
 @dataclass(frozen=True, slots=True)
 class RefreshState:
     """Whether a person may have their picks made now. *reason* says why not: "running",
-    "wait" (their own cooldown), "daily_limit" (theirs or everyone's for the day)."""
+    "wait" (their own cooldown), "daily_limit" (theirs or everyone's for the day) or "off" (an
+    admin allows no refreshes)."""
 
     reason: str | None
     next_available_at: str | None = None
@@ -99,6 +99,9 @@ class RefreshState:
 def refresh_state(conn: sqlite3.Connection, username: str, now: datetime) -> RefreshState:
     if _is_running(conn, username, now):
         return RefreshState("running")
+    everyones = option(conn, "ai_refreshes_per_day")
+    if everyones == 0:
+        return RefreshState("off")
     last = conn.execute(
         "SELECT MAX(started_at) FROM user_pick_runs"
         " WHERE username = ? AND requested_by = 'person' AND status = 'done'",
@@ -106,11 +109,11 @@ def refresh_state(conn: sqlite3.Connection, username: str, now: datetime) -> Ref
     ).fetchone()[0]
     last_at = parse_iso_strict_utc(last) if last else None
     if last_at is not None:
-        free_at = last_at + timedelta(days=REFRESH_COOLDOWN_DAYS)
+        free_at = last_at + timedelta(days=option(conn, "ai_refresh_every_days"))
         if now < free_at:
             return RefreshState("wait", free_at.isoformat())
     day_ago = (now - timedelta(days=1)).isoformat()
-    for everyone, limit in ((True, REFRESHES_PER_DAY), (False, TRIES_PER_DAY)):
+    for everyone, limit in ((True, everyones), (False, TRIES_PER_DAY)):
         # The run that must leave the window before there is room again.
         blocking = conn.execute(
             "SELECT started_at FROM user_pick_runs WHERE requested_by = 'person'"

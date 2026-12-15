@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from mediaman.services.ai.options import option
 from mediaman.services.infra import get_int_setting
 from mediaman.services.openai.recommendations.taste import (
     recent_searches_at as recent_searches_at,
@@ -163,16 +164,23 @@ def taste_of(
 
 
 def stored_phrases(conn: sqlite3.Connection, user_id: int) -> list[str]:
+    """The person's phrases, as many as are now wanted: an admin may have set fewer since."""
+    wanted = option(conn, "ai_phrases")
+    if not wanted:
+        return []
     row = conn.execute(
         "SELECT p.phrases FROM user_ai_phrases p JOIN admin_users u ON u.id = p.user_id"
         " WHERE p.user_id = ? AND u.ai_history = 1",
         (user_id,),
     ).fetchone()
-    return list(json.loads(row["phrases"])) if row else []
+    return list(json.loads(row["phrases"]))[:wanted] if row else []
 
 
 def phrases_due(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
-    """Whether the phrases may be made now: once a day, a failed try counted."""
+    """Whether the phrases may be made now: once a day, a failed try counted, and only while an
+    admin wants some."""
+    if not option(conn, "ai_phrases"):
+        return False
     row = conn.execute(
         "SELECT 1 FROM user_ai_runs WHERE user_id = ? AND kind = ? AND started_at > ?",
         (user_id, PHRASES, (now - PHRASES_LAST).isoformat()),
