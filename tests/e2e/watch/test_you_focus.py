@@ -1,0 +1,100 @@
+"""Where the keyboard focus lands as the You pane steps between its views, in real browsers: on the
+title of the view stepped into, and, stepping back, on the row that led to the view left; never on
+the page's body or on something hidden."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = pytest.mark.e2e
+
+_FOCUSED = """() => {
+  const a = document.activeElement;
+  if (!a || a === document.body) return 'BODY';
+  if (a.dataset.youGo) return 'go:' + a.dataset.youGo;
+  if (a.id) return '#' + a.id;
+  if (a.dataset.sec) return 'sec:' + a.dataset.sec;
+  return a.tagName + '.' + a.className;
+}"""
+
+
+def _open(browser: Any, watch_state: WatchApp, viewport: str, user: str) -> Any:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token(user)
+    )
+    page = context.new_page()
+    page.goto(f"{watch_state.url}/")
+    capture.settle(page)
+    page.click(".profile-btn")
+    page.locator('.you-view[data-view="profile"].is-on').wait_for(state="visible")
+    capture.settle(page)
+    return page
+
+
+def _press(page: Any, selector: str) -> None:
+    page.focus(selector)
+    page.keyboard.press("Enter")
+
+
+def _shown(page: Any, view: str) -> None:
+    page.wait_for_function(
+        "v => { const el = document.querySelector('.you-view[data-view=\"' + v + '\"]');"
+        " return el && el.classList.contains('is-on') && !el.inert; }",
+        arg=view,
+    )
+    capture.settle(page)
+
+
+@pytest.mark.parametrize(
+    ("viewport", "user", "way"),
+    [
+        ("1280", "amy", "button"),
+        ("1280", "amy", "browser"),
+        ("390", "amy", "button"),
+        ("390", "amy", "enter"),
+        ("390", "bob", "browser"),
+    ],
+)
+def test_stepping_back_from_a_profile_view_puts_the_focus_on_the_row_that_led_there(
+    browser: Any, watch_state: WatchApp, viewport: str, user: str, way: str
+) -> None:
+    page = _open(browser, watch_state, viewport, user)
+    try:
+        row = '.you-view[data-view="profile"] [data-you-go="profile/notifications"]'
+        _press(page, row)
+        _shown(page, "profile/notifications")
+        assert page.evaluate(_FOCUSED) == "#you-title"
+        if way == "button":
+            page.click(".you__back")
+        elif way == "enter":
+            _press(page, ".you__back")
+        else:
+            page.go_back()
+        _shown(page, "profile")
+        assert page.evaluate(_FOCUSED) == "go:profile/notifications"
+    finally:
+        capture.close(page)
+
+
+def test_a_settings_section_on_a_phone_takes_the_focus_to_its_title_and_back_to_its_link(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390", "amy")
+    try:
+        _press(page, '.you-view[data-view="profile"] .yo-tile[data-you-go="settings"]')
+        _shown(page, "settings")
+        page.locator(".stx-link[data-sec=cleanup]").click()
+        page.wait_for_function("() => document.querySelector('.stx__nav').inert")
+        capture.settle(page)
+        assert page.evaluate(_FOCUSED) == "#you-title"
+        page.click(".you__back")
+        page.wait_for_function("() => !document.querySelector('.stx__nav').inert")
+        capture.settle(page)
+        assert page.evaluate(_FOCUSED) == "sec:cleanup"
+    finally:
+        capture.close(page)

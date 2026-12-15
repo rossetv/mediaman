@@ -500,3 +500,15 @@ def test_a_tap_on_the_closing_pane_is_swallowed_and_one_on_the_profile_button_op
     assert out["away"] == [True, 0]
     assert out["onPanel"] is True
     assert out["button"] == [True, 1]
+
+
+def test_stepping_back_by_back_or_the_browser_puts_the_focus_on_the_row_that_led_there() -> None:
+    out = _run("backToRow")
+    assert out["stepped"] == "title"
+    assert out["byButton"] == ["/profile", "to-email"]
+    assert out["byBrowser"] == ["/profile", "to-email"]
+
+
+def test_a_section_that_covers_its_link_on_a_phone_takes_the_focus_to_the_title() -> None:
+    out = _run("sectionOnPhone")
+    assert out == {"at": "/settings/integrations", "focus": "title"}

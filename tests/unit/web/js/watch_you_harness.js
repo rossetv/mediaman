@@ -903,6 +903,44 @@ scenarios.navSheet = async () => {
   return out;
 };
 
+// Stepped into a view by its row and back out by Back or by the browser's Back: the focus goes to the
+// title, then back to the row, whatever was left focused by the step.
+scenarios.backToRow = async () => {
+  const into = async (p) => {
+    p.you.go('profile');
+    await p.settle();
+    p.$('to-email').focus();
+    await p.click('to-email');
+    return p.focused();
+  };
+  const p = open('/');
+  const stepped = await into(p);
+  p.$('up').focus();
+  await p.click('up');
+  const byButton = [p.at(), p.focused()];
+  const q = open('/');
+  await into(q);
+  await q.step(-1);
+  return { stepped, byButton, byBrowser: [q.at(), q.focused()] };
+};
+
+// On a phone, a section of Settings covers the list whose link led to it, as the view's own script makes
+// the list inert on the step: the focus goes to the title, not to the link it hid.
+scenarios.sectionOnPhone = async () => {
+  const p = open('/', { phone: true });
+  p.doc.addEventListener('mm:you-shown', (e) => {
+    const nav = p.$('stx-nav');
+    if (nav) nav.inert = e.detail.view !== 'settings';
+  });
+  p.you.go('settings');
+  await p.settle();
+  const settings = p.doc.querySelector('.you-view[data-view="settings"]');
+  settings.appendChild(build(p.doc, ['div', { id: 'stx-nav' }, ['a', { id: 'to-sec', href: '/?you=settings/integrations' }]]));
+  p.$('to-sec').focus();
+  await p.click('to-sec');
+  return { at: p.at(), focus: p.focused() };
+};
+
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
 Promise.resolve(scenarios[name]()).then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });
