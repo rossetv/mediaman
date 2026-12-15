@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.ai.budget import AIPaused, resumes, until_text
 from mediaman.services.ai.call import key_state, provider_name
 from mediaman.services.infra import disk_cache, get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -99,6 +100,8 @@ class _Asked:
     at: datetime
     answer: dict[str, Any] | None = None
     key_refused: bool = False
+    #: When AI answers start again, once the month's spending cap stopped this run.
+    resumes: str = ""
     stage: str = ""
     #: The titles checked so far, while it runs.
     partial: list[Any] | None = None
@@ -260,6 +263,12 @@ def _why_off(request: Request, conn: sqlite3.Connection, username: str) -> str |
 def _unavailable(request: Request, conn: sqlite3.Connection, username: str) -> JSONResponse:
     why = _why_off(request, conn, username)
     return respond_err("unavailable", status=409, **({"why": why} if why else {}))
+
+
+def _paused(conn: sqlite3.Connection) -> JSONResponse | None:
+    """The refusal of new AI work once the month's spending cap is reached, else None."""
+    resumes_on = resumes(conn, now_utc())
+    return None if resumes_on is None else respond_err("paused", status=409, resumes=resumes_on)
 
 
 def _refused(refused: repo.Refused) -> JSONResponse:
@@ -489,6 +498,8 @@ def api_ask(
     client = _client(request, conn)
     if client is None:
         return _unavailable(request, conn, username)
+    if (paused := _paused(conn)) is not None:
+        return paused
     if ai.words(text) < (MIN_WORDS if body.auto else 1):
         return respond_err("too_short", status=400)
     if body.auto and not repo.asks_on_its_own(conn, user_id):
@@ -546,6 +557,8 @@ def api_like(
     client = _client(request, conn)
     if client is None:
         return _unavailable(request, conn, username)
+    if (paused := _paused(conn)) is not None:
+        return paused
     try:
         # Only a title TMDB is asked for counts against the limit; a cached one is free.
         question = _like_question(conn, client, body.ref, lambda: _ASK_LIMITER.check(username))
@@ -702,6 +715,8 @@ def _answer(
             )
         except OpenAIUnavailable as exc:
             asked.key_refused = exc.refused
+            if isinstance(exc, AIPaused):
+                asked.resumes = until_text(exc.until)
             return
         if made is None:
             return
@@ -740,6 +755,16 @@ def api_run(
         status = repo.run_status(conn, user_id, run_id, now_utc())
     if status is None or (status == "done" and asked is None):
         return not_found()
+    if status == "failed" and asked is not None and asked.resumes:
+        return respond_ok(
+            {
+                "status": status,
+                "run_id": run_id,
+                "error": "paused",
+                "resumes": asked.resumes,
+                **_left(conn, user_id),
+            }
+        )
     if status == "failed" and asked is not None and asked.key_refused:
         return respond_ok(
             {

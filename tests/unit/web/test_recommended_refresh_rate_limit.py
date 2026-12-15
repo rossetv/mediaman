@@ -820,3 +820,24 @@ class TestRefreshWords:
         result = _rec_refresh._get_refresh_result()
         assert result is not None
         assert str(result["message"]).startswith("Claude needs a working API key")
+
+
+def test_a_refresh_paused_by_the_budget_says_until_when(tmp_path):
+    import threading
+    from datetime import date
+
+    from mediaman.db import start_refresh_run
+    from mediaman.services.ai.budget import AIPaused
+
+    db_path = str(tmp_path / "picks.db")
+    conn = init_db(db_path)
+    run_id = start_refresh_run(conn)
+    with patch(
+        "mediaman.web.routes.recommended.refresh.refresh_recommendations",
+        side_effect=AIPaused(date(2027, 1, 1)),
+    ):
+        _rec_refresh._run_refresh(db_path, "0123456789abcdef" * 4, run_id, threading.Event())
+
+    result = _rec_refresh._get_refresh_result()
+    assert result is not None and result["ok"] is False
+    assert result["message"] == "New picks are paused until 1 January."

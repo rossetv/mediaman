@@ -208,6 +208,7 @@ def test_the_month_s_calls_and_each_job_s_estimate_are_shown_and_follow_the_effo
         assert _text(page, "#ai2-usage") == (
             "This month · 14 calls · about $1.08 (Claude $0.96, OpenAI $0.12)"
         )
+        assert _text(page, "#ai2-budget p") == "$1.08 of $200 this month"
         # Opus writes more for its picks than the others, as measured: a run after each weekly
         # email for everyone and for each of the two people, and those they ask for. Search as
         # people usually use it, and at its daily limits.

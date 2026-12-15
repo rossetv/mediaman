@@ -121,6 +121,12 @@
                      value="{{ settings.ai_everyone_per_day }}" min="0" max="500" step="1" inputmode="numeric">
             </div>
             <div class="ai2-opt">
+              <label class="ai2-opt-t" for="ai_monthly_budget">Monthly AI budget, in dollars</label>
+              <div class="ai2-opt-s">New AI work pauses for the rest of the month once the estimate reaches this. 0 means no limit.</div>
+              <input class="inp inp--num" type="number" id="ai_monthly_budget" aria-label="Monthly AI budget in dollars"
+                     value="{{ settings.ai_monthly_budget }}" min="0" max="100000" step="1" inputmode="numeric">
+            </div>
+            <div class="ai2-opt">
               <div class="ai2-opt-t">Shared picks</div>
               <div class="ai2-opt-s">New and popular titles on Watch, for everyone until their own picks are made. Once in 24 hours.</div>
               <button type="button" class="btn-test" id="btn-refresh-picks" aria-label="Refresh shared picks for everyone">Refresh</button>
@@ -138,6 +144,17 @@
           {%- if used | length == 1 %}, all on {{ names.get(used | first, used | first) }}
           {%- else %} ({% for p, u in used.items() | sort(attribute="1.cost_usd", reverse=true) %}{{ ", " if not loop.first }}{{ names.get(p, p) }} {{ money(u.cost_usd) }}{% endfor %})
           {%- endif %}</p>
+      {% endif %}
+      {% set cap = settings.ai_monthly_budget or 0 %}
+      {% if cap %}
+        {% set used_share = (ai_spent or 0) / cap %}
+        <div class="ai2-budget{% if used_share >= 1 %} is-over{% elif ai_budget_warns %} is-near{% endif %}" id="ai2-budget">
+          <p>{{ money(ai_spent or 0) }} of {{ money(cap) }} this month
+            {%- if used_share >= 1 %}. New AI work is paused until {{ ai_resumes }}.
+            {%- elif ai_budget_warns %}. Close to the limit: new AI work pauses at 100%.{% endif %}</p>
+          <div class="ai2-budget-bar" role="progressbar" aria-label="Spent of the monthly AI budget" aria-valuemin="0" aria-valuemax="100"
+               aria-valuenow="{{ [100, (used_share * 100) | round | int] | min }}"><i style="width: {{ [100, used_share * 100] | min }}%"></i></div>
+        </div>
       {% endif %}
       <script type="application/json" id="ai2-data">{{ {"models": ai_models, "refused": ai_key_refused or {}} | tojson }}</script>
     </div>

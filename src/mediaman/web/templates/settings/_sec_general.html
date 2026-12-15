@@ -116,10 +116,11 @@
               aria-checked="{{ 'true' if sugg_on else 'false' }}"></span>
         <input type="hidden" id="suggestions_enabled" value="{{ 'true' if sugg_on else 'false' }}">
       </div>
-      {% set ai_need = 'refused' if ai_key_state == 'refused' else ('key' if sugg_on and ai_key_state == 'no_key' else '') %}
+      {% set ai_need = 'refused' if ai_key_state == 'refused' else ('key' if sugg_on and ai_key_state == 'no_key' else ('budget' if ai_budget_warns else '')) %}
       <div class="setg-row-sub ai-need{% if ai_need %} is-open{% endif %}" id="setg-ai-need" data-need="{{ ai_need }}">
         <div><p role="status">
           {%- if ai_need == 'refused' %}{{ ai_name }} refused the key. Check it in the <a href="#intg-ai">AI card</a>.
+          {%- elif ai_need == 'budget' %}This month’s AI spending is near its limit. See the <a href="#intg-ai">AI card</a>.
           {%- elif ai_need %}Needs {{ 'an' if ai_name == 'OpenAI' else 'a' }} <a href="#intg-ai">{{ ai_name }} key</a>.{% endif -%}
         </p></div>
       </div>

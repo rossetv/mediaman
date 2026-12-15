@@ -20,6 +20,7 @@ from mediaman.db import (
     open_thread_connection,
     start_refresh_run,
 )
+from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import provider_name
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations.persist import refresh_recommendations
@@ -119,11 +120,12 @@ def _run_refresh(db_path: str, secret_key: str, run_id: int, stop_event: threadi
             no_recs = f"{name} returned no recommendations this time. Try again later."
         except OpenAIUnavailable as exc:
             count = 0
-            no_recs = (
-                f"{name} needs a working API key. Check the key, then try again."
-                if exc.refused
-                else f"{name} didn’t answer. Try again in a few minutes."
-            )
+            if isinstance(exc, AIPaused):
+                no_recs = f"New picks are paused until {until_text(exc.until)}."
+            elif exc.refused:
+                no_recs = f"{name} needs a working API key. Check the key, then try again."
+            else:
+                no_recs = f"{name} didn’t answer. Try again in a few minutes."
         if count > 0:
             result = {"ok": True, "count": count}
             # Cooldown only counts on success — a failure must not

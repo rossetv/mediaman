@@ -4699,6 +4699,7 @@ scenarios.similarErrors = async () => {
     keyAdmin: await end(true, refusedKey),
     keyViewer: await end(false, refusedKey),
     offAdmin: await end(true, (p) => p.fail('/ask', 'unavailable', { why: 'no_key' }, 409)),
+    paused: await end(false, (p) => p.fail('/ask', 'paused', { resumes: '1 January' }, 409)),
     late: await end(true, async (p) => {
       await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
       for (let i = 0; i < 5; i++) { p.wait(1200); await settle(); await p.fail('/runs/7', 'network', {}, 0); }

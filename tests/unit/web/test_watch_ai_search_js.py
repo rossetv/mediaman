@@ -118,6 +118,7 @@ def test_each_way_an_answer_fails_has_a_way_on() -> None:
     assert out["keyViewer"]["head"].startswith("AI isn’t available right now")
     assert not any("settings" in w for w in out["keyViewer"]["ways"])
     assert out["offAdmin"]["head"].startswith("AI could answer this")
+    assert out["paused"]["head"].startswith("AI answers are paused until 1 January")
     assert out["late"]["head"].startswith("AI couldn’t answer just now")
     assert out["nothing"]["ways"][0] == "a reality dating show"
     for way in out.values():
