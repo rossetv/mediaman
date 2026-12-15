@@ -102,6 +102,7 @@
         // Answers left today: a number, or none known. Asking on its own is on unless switched off.
         left: typeof data.left === 'number' ? data.left : null,
         auto: data.auto !== false,
+        resumes: data.resumes || null, // when new AI answers start again, while they are paused
         why: data.why || null, // why there is no AI, where there is none
         provider: data.provider || 'OpenAI'
       };
@@ -156,6 +157,7 @@
 
   /* Whether a wish is asked once the person pauses: they have not switched it off, and it leaves
      them a few answers of the day to ask for themselves. */
+  function pausedUntil() { return available() && state.resumes ? state.resumes : ''; }
   function autoOk() { return available() && state.auto && !(state.left !== null && state.left <= LOW); }
 
   /* Whether *text* would be a wish, were the AI on. */
@@ -1189,6 +1191,7 @@
     fits: fits,
     canAsk: canAsk,
     autoOk: autoOk,
+    pausedUntil: pausedUntil,
     shaped: shaped,
     record: record,
     forget: forget,

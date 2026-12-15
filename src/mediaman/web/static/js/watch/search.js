@@ -1486,7 +1486,7 @@
       aiMark.setAttribute('aria-label', to === 'thinking' ? 'AI is thinking' : 'Ask AI');
       if (to === 'wish') input.setAttribute('aria-describedby', 'watch-search-ai-hint');
       else input.removeAttribute('aria-describedby');
-      if (aiMode) aiMode.textContent = to === 'wish' || to === 'thinking' ? (ai.autoOk() ? 'AI search: AI answers once you pause, or press Return' : 'AI search: Return asks AI for titles that fit') : '';
+      if (aiMode) aiMode.textContent = to === 'wish' || to === 'thinking' ? (ai.pausedUntil() ? 'AI answers are paused until ' + ai.pausedUntil() : ai.autoOk() ? 'AI search: AI answers once you pause, or press Return' : 'AI search: Return asks AI for titles that fit') : '';
     }
 
     /* Return, the pill or the row that asks. *any*: whatever is typed, wish or not. */

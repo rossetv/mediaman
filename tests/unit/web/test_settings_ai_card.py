@@ -168,6 +168,16 @@ def test_the_month_s_use_is_one_line_naming_each_provider_dearest_first() -> Non
     assert _usage(_card({})) == ""
 
 
+def test_with_a_cap_the_month_s_spend_is_said_once_by_the_budget_line() -> None:
+    cap = {"ai_monthly_budget": 200}
+    one = {"openai": {"calls": 14, "cost_usd": 12.3}}
+    html = _card(cap, ai_usage=one, ai_spent=12.3)
+    assert _usage(html) == "This month · 14 calls, all on OpenAI"
+    assert "$12 of $200 this month" in html
+    both = {"openai": {"calls": 5, "cost_usd": 0.12}, "anthropic": {"calls": 9, "cost_usd": 0.96}}
+    assert "$1.08" not in _usage(_card(cap, ai_usage=both, ai_spent=1.08))
+
+
 def _budget(html: str) -> str:
     line = re.search(r'<div class="(ai2-budget[^"]*)" id="ai2-budget">(.*?)</p>', html, re.S)
     if not line:

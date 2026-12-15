@@ -1521,6 +1521,19 @@ class TestPausedByTheBudget:
         assert "$" not in json.dumps(found)
         assert model.prompts == []
 
+    def test_a_question_answered_before_the_cap_is_still_given_free(self, amy, model, conn):
+        model.items = [_title("Alibi")]
+        assert _ask(amy)["status"] == "done"
+        asked = len(model.prompts)
+        self._spent(conn, 200)
+        assert _ask(amy)["status"] == "done"
+        assert len(model.prompts) == asked
+
+    def test_the_page_is_told_when_answers_resume_only_while_paused(self, amy, conn):
+        assert amy.get(BASE).json()["resumes"] is None
+        self._spent(conn, 200)
+        assert amy.get(BASE).json()["resumes"].split()[0] == "1"
+
     def test_a_question_under_the_cap_is_answered(self, amy, model, conn):
         self._spent(conn, 199)
         model.items = [_title("Alibi")]

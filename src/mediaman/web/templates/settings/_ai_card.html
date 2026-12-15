@@ -137,15 +137,17 @@
 
       {# This month's calls and their estimated cost, of each provider called in it. #}
       {% set used = ai_usage or {} %}
+      {% set cap = settings.ai_monthly_budget or 0 %}
       {% if used %}
         {% set calls = used.values() | sum(attribute="calls") %}
         {% set cost = used.values() | sum(attribute="cost_usd") %}
-        <p class="ai2-usage" id="ai2-usage"><b>This month</b> · {{ calls | int }} {{ "call" if calls == 1 else "calls" }} · {{ "" if cost < 0.005 else "about " }}{{ money(cost) }}
+        <p class="ai2-usage" id="ai2-usage"><b>This month</b> · {{ calls | int }} {{ "call" if calls == 1 else "calls" }}
+          {%- if not cap %} · {{ "" if cost < 0.005 else "about " }}{{ money(cost) }}{% endif %}
           {%- if used | length == 1 %}, all on {{ names.get(used | first, used | first) }}
           {%- else %} ({% for p, u in used.items() | sort(attribute="1.cost_usd", reverse=true) %}{{ ", " if not loop.first }}{{ names.get(p, p) }} {{ money(u.cost_usd) }}{% endfor %})
           {%- endif %}</p>
       {% endif %}
-      {% set cap = settings.ai_monthly_budget or 0 %}
+      {# With a cap, the budget line below says the month's spend; it is not said twice. #}
       {% if cap %}
         {% set used_share = (ai_spent or 0) / cap %}
         <div class="ai2-budget{% if used_share >= 1 %} is-over{% elif ai_budget_warns %} is-near{% endif %}" id="ai2-budget">

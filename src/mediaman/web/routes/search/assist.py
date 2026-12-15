@@ -306,6 +306,8 @@ def api_assist(request: Request, username: str = Depends(get_current_user)) -> J
             # Tonight needs TMDB alone: the model has no part in it.
             "tonight": _tmdb(request, conn) is not None,
             "why": None if available else _why_off(request, conn, username),
+            # When the month's cap is spent: the day new answers start again.
+            "resumes": resumes(conn, now_utc()),
             # The AI the answers and reasons are of, as people know it.
             "provider": provider_name(conn),
             "history": repo.uses_history(conn, user_id),
@@ -498,8 +500,6 @@ def api_ask(
     client = _client(request, conn)
     if client is None:
         return _unavailable(request, conn, username)
-    if (paused := _paused(conn)) is not None:
-        return paused
     if ai.words(text) < (MIN_WORDS if body.auto else 1):
         return respond_err("too_short", status=400)
     if body.auto and not repo.asks_on_its_own(conn, user_id):
@@ -557,8 +557,6 @@ def api_like(
     client = _client(request, conn)
     if client is None:
         return _unavailable(request, conn, username)
-    if (paused := _paused(conn)) is not None:
-        return paused
     try:
         # Only a title TMDB is asked for counts against the limit; a cached one is free.
         question = _like_question(conn, client, body.ref, lambda: _ASK_LIMITER.check(username))
@@ -672,6 +670,9 @@ def _answer(
     stored = _fetch(conn, user_id, kind, key)
     if stored is not None and not fresh:
         return _done(request, conn, client, user_id, username, stored, base or stored)
+    # After the kept answers, which cost nothing: only a new ask is refused.
+    if (paused := _paused(conn)) is not None:
+        return paused
     if stored is not None:
         before = stored["titles"]
         question = replace(

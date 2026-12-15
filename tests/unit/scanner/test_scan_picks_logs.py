@@ -4,12 +4,14 @@ missing key, a refused one or a network failure; a bug in the code keeps its tra
 from __future__ import annotations
 
 import logging
+from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
 import requests
 
 from mediaman.db import init_db
+from mediaman.services.ai.budget import AIPaused
 from mediaman.scanner import engine as engine_mod
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai import client as openai_client
@@ -74,3 +76,12 @@ def test_a_bug_in_the_picks_keeps_its_traceback(scan, monkeypatch):
     [record] = scan(None)
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
+
+
+def test_a_scan_stopped_by_the_monthly_cap_says_so_in_one_line(scan, monkeypatch):
+    def paused(*_a, **_k):
+        raise AIPaused(date(2027, 1, 1))
+
+    monkeypatch.setattr(engine_mod, "_refresh_recommendations", paused)
+    warnings = scan(None)
+    assert len(warnings) == 1 and "1 January" in warnings[0].getMessage()
