@@ -1241,8 +1241,29 @@ def watch_shell(
 # A title's last segment: any name, then the number that decides which title it is.
 _TITLE_SEGMENT_RE = re.compile(r"(?:.*-)?(?:tmdb|rec|pick)?[0-9]{1,18}")
 _SEASON_SEGMENT_RE = re.compile(r"season-[0-9]{1,4}")
-_SECTION_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+_PROFILE_SECTIONS = frozenset(
+    {"picture", "email", "password", "plex", "devices", "notifications", "audio", "subtitles"}
+)
 _PROFILE_SUBS = frozenset({("subtitles", "language")})
+# The panes of Settings, with the older addresses of sections that moved.
+_SETTINGS_SECTIONS = frozenset(
+    {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}
+)
+_SETTINGS_CARDS = frozenset(
+    {
+        "plex",
+        "sonarr",
+        "radarr",
+        "nzbget",
+        "docker",
+        "email",
+        "ai",
+        "tmdb",
+        "omdb",
+        "openai",
+        "anthropic",
+    }
+)
 _STORAGE_TABS = frozenset({"reclaimable", "evicted", "activity"})
 _STORAGE_TABS_RENAMED = {"scheduled": "reclaimable", "deleted": "evicted"}
 _GENRE_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
@@ -1281,7 +1302,7 @@ def pane_at(request: Request) -> Response:
 
 @router.api_route("/profile/{section}", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def profile_section_at(request: Request, section: str) -> Response:
-    return _shell_at(request, _SECTION_RE.fullmatch(section) is not None)
+    return _shell_at(request, section in _PROFILE_SECTIONS)
 
 
 @router.api_route("/profile/{section}/{sub}", methods=["GET", "HEAD"], response_class=HTMLResponse)
@@ -1314,10 +1335,10 @@ def row_at(request: Request, row: str) -> Response:
 
 
 def settings_section_valid(section: str, sub: str | None = None) -> bool:
-    """Whether /settings/<section>[/<sub>] has the shape of a settings address."""
-    return _SECTION_RE.fullmatch(section) is not None and (
-        sub is None or _SECTION_RE.fullmatch(sub) is not None
-    )
+    """Whether /settings/<section>[/<sub>] is an address of Settings."""
+    if section not in _SETTINGS_SECTIONS:
+        return False
+    return sub is None or (section == "integrations" and sub in _SETTINGS_CARDS)
 
 
 def _as_of(age_s: float) -> str:

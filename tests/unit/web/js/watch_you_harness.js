@@ -354,6 +354,7 @@ const scenarios = {
     const at = (u, opts) => { const p = open(u, opts); return [p.at(), p.tab.entries[p.tab.index].url]; };
     return {
       card: at('/settings#intg-ai'),
+      docker: at('/settings#intg-docker'),
       account: at('/account'),
       history: at('/history?action=plays'),
       viewer: at('/settings#setg-users', { viewer: true }),

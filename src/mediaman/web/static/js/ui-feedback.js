@@ -209,7 +209,7 @@
     if (!(action && action.label)) {
       var twin = Array.prototype.filter.call(host.children, function (c) {
         return !c.classList.contains('is-leaving') && !c.classList.contains('ui-toast--action') &&
-          c.classList.contains('ui-toast--' + variant) && c.textContent === message;
+          c.classList.contains('ui-toast--' + variant) && said.get(c) === message;
       })[0];
       if (twin && restarts.has(twin)) {
         twin.classList.toggle('ui-toast--stay', !!opts.stay);
@@ -225,6 +225,7 @@
     var node = el('div', 'ui-toast ui-toast--' + variant, null, { role: variant === 'error' ? 'alert' : 'status' });
     // One that stays is never dropped to make room: it says what is still true.
     if (opts.stay) node.classList.add('ui-toast--stay');
+    said.set(node, message);
     if (action && action.label && typeof action.onClick === 'function') {
       node.classList.add('ui-toast--action');
       var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
@@ -313,6 +314,7 @@
   }
 
   var held = false;
+  var said = new WeakMap(); // each toast's message, kept where its text is emptied for a frame
   var restarts = new WeakMap(); // each toast's timer, started again with its full time
 
   function hold(on) {
