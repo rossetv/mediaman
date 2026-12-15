@@ -737,17 +737,29 @@ const scenarios = {
     return out;
   },
   // someone with no email who sends the field empty is asked for one, not told it cannot be removed
-  // Safari leaves the focus on the pane around the form when Save is pressed: it ends in the field
+  // Safari leaves the focus on the panel round the form when Save is pressed: it ends in the field.
+  // Nowhere, or on another element round the form, stays where it is.
   async emailPressedWithoutFocus() {
-    const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve({ ok: true }) });
-    const pane = p.$('account-email-form').parentNode;
-    pane.setAttribute('tabindex', '-1');
-    pane.focus();
-    const before = p.active() === pane;
-    p.$('account-email').value = 'new@example.com';
-    p.fire('account-email-form', 'submit');
-    await settle();
-    return { before, focused: p.focused() };
+    const out = {};
+    for (const where of ['panel', 'body', 'main', 'other']) {
+      const p = page({ get: () => Promise.resolve({ sessions: [] }), patch: () => Promise.resolve({ ok: true }) });
+      const main = p.$('main-content');
+      const panel = main.parentNode.insertBefore(main.ownerDocument.createElement('section'), main);
+      panel.className = 'you__panel';
+      panel.setAttribute('tabindex', '-1');
+      panel.appendChild(main);
+      const other = p.$('account-sessions');
+      other.setAttribute('tabindex', '-1');
+      ({ panel, body: null, main, other })[where]?.focus();
+      p.$('account-email').value = 'new@example.com';
+      p.fire('account-email-form', 'submit');
+      await settle();
+      const kept = p.focused();
+      p.$('account-email').value = 'was@example.com';
+      p.fire('account-email-form', 'input');
+      out[where] = [kept, p.focused()];
+    }
+    return out;
   },
   async emailNeverSet() {
     const sent = [];
