@@ -823,6 +823,20 @@ class TestLibraryTitle:
 
         assert not (ADMIN_KEYS | {"keep_allowed"}) & body.keys()
 
+    def test_an_admin_is_told_whether_a_keep_holds_the_title(self, admin, library, tmdb, arr, plex):
+        before = admin.get("/api/watch/title/movie-100").json()["kept"]
+        insert_scheduled_action(library, media_item_id="100", action="protected_forever")
+
+        assert (before, admin.get("/api/watch/title/movie-100").json()["kept"]) == (False, True)
+        assert admin.get("/api/watch/title/show-500").json()["kept"] is False
+
+    def test_a_viewer_is_not_told_whether_a_keep_holds_the_title(
+        self, viewer, library, tmdb, arr, plex
+    ):
+        insert_scheduled_action(library, media_item_id="100", action="protected_forever")
+
+        assert "kept" not in viewer.get("/api/watch/title/movie-100").json()
+
     def test_a_show_says_which_of_its_seasons_were_evicted_and_none_leaves(
         self, viewer, library, no_tmdb, arr, plex
     ):

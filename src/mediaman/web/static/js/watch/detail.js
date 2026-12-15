@@ -5354,14 +5354,15 @@
   }
 
   /* The same rows as the facts have, so that nothing below moves when they come. Cleanup and Evicted have a line
-     of why under their value; only a kept title's Cleanup has none, and whether it is kept comes with the facts. */
+     of why under their value, but a kept title's Cleanup, which the title says before its facts come. */
   function factsToCome(card) {
     var gone = !!cur.data && evictedNow(cur.data);
+    var why = { Evicted: true, Cleanup: !(cur.data && cur.data.kept) };
     card.aside.setAttribute('aria-busy', 'true');
     (gone ? ['Size when evicted', 'Last watched', 'Evicted'] : ['Size on disk', 'Added', 'Last watched', 'Cleanup', 'Keep']).forEach(function (label) {
       var dd = card.row(label, '', 'is-pending');
       dd.appendChild(skel('skel--line ttl-facts__skel'));
-      if (label === 'Cleanup' || label === 'Evicted') dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
+      if (why[label]) dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
     });
     card.aside.appendChild(card.dl);
     if (gone || !window.MMWatch.admin) return;
@@ -5396,6 +5397,7 @@
         var cleanup = f.evicted ? { label: 'Stays at least a day', sub: 'downloaded again today' } : f.cleanup;
         if (cleanup) row('Cleanup', cleanup.label, '', cleanup.sub);
         var keep = f.keep || { state: 'none', label: 'Not kept' };
+        if (cur.data) cur.data.kept = keep.state !== 'none'; // for the placeholder of facts asked again
         row('Keep', keep.label, keep.state !== 'none' ? 'is-success' : '');
       }
       aside.appendChild(dl);

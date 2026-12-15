@@ -1,6 +1,6 @@
 """An admin's facts on a library title's page, in Chromium and WebKit at a phone's, a tablet's and
-a laptop's width: they come in where their placeholder kept room for them, so what stands below
-them, the seasons and the cast, does not move."""
+a laptop's width, kept or not: they come in where their placeholder kept room for them, so what
+stands below them, the seasons and the cast, does not move."""
 
 from __future__ import annotations
 
@@ -28,7 +28,16 @@ _PLACES = """() => {
 
 
 @pytest.mark.parametrize("viewport", ["390", "768", "1280"])
-@pytest.mark.parametrize("href", ["/show/brightwater-3014", "/movie/copper-lane-2021-1021"])
+@pytest.mark.parametrize(
+    "href",
+    [
+        "/show/brightwater-3014",
+        "/movie/copper-lane-2021-1021",
+        # Kept, so its Cleanup row has no line of why under it.
+        "/show/little-hours-3015",
+        "/movie/glasswater-2019-1024",
+    ],
+)
 def test_nothing_below_an_admin_s_facts_moves_when_they_come(
     browser: Any, watch_app: WatchApp, viewport: str, href: str
 ) -> None:

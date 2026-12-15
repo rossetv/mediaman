@@ -1313,16 +1313,22 @@ def _held_title(
     libraries: list[str],
     ref: str,
 ) -> dict[str, Any] | None:
-    """The library title *ref*; None when it is not in the scanned libraries."""
+    """The library title *ref*; None when it is not in the scanned libraries. For an admin,
+    ``kept`` says whether a keep holds it, which the facts they are shown say only later."""
     listed = _library_title(conn, libraries, ref)
     if listed is None:
         return None
     try:
         if isinstance(listed, lib.LibraryMovie):
-            return _movie_title(request, conn, username, is_admin, libraries, listed)
-        return _show_title(request, conn, username, is_admin, libraries, listed)
+            kind, out = "movie", _movie_title(request, conn, username, is_admin, libraries, listed)
+        else:
+            kind, out = "show", _show_title(request, conn, username, is_admin, libraries, listed)
     except _OutsideLibraries:
         return None
+    if is_admin:
+        facts = lib.title_facts(conn, libraries, kind, listed.key, now_utc())
+        out["kept"] = facts is not None and _keep(facts)["state"] != "none"
+    return out
 
 
 def _look_up_refusal(username: str, ahead: bool) -> str | None:
