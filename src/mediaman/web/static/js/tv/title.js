@@ -2,9 +2,9 @@
  * The TV app's title screen: a film or a show, its seasons and episodes, Play, Request and Download
  * again, and its cast, a face opening the person (person.js).
  *
- * A film or a season evicted to make room keeps its screen: its picture drained of colour, and
- * Download again, which anyone may press. The screen then follows it back, read again every few
- * seconds, as Queued, Downloading N% and Ready, its colour rising as it downloads, until it plays.
+ * A film or a season evicted to make room keeps its screen as any title not on disk has it, with one
+ * line of when and why, and a button anyone may press. The screen then follows it back, read again
+ * every few seconds, as Queued, Downloading N% and Ready, until it plays.
  *
  * TV.screen.push('title', {ref, title}): `title` is shown while the title is asked for.
  * TV.detail holds what person.js draws with too: a page that scrolls to the focused row, rows of
@@ -27,10 +27,6 @@
   var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
   var RETRY_MS = 800;         // a Try again shows it is asking at least this long
   var AGAIN_MS = 5000;        // a title on its way back is read again this often while on screen
-  // How far the colour of an evicted backdrop rises: from low in the part of the screen its shade
-  // leaves showing, so the first of a download shows at once; and an episode's, its height.
-  var ART_RISE = 840;
-  var PIC_RISE = 236;
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
@@ -66,33 +62,6 @@
     img.src = src;
     holder.appendChild(img);
     return img;
-  }
-
-  /* `holder`'s picture drained of colour, with a copy in colour over it that rises from its foot as
-     `back` goes from 0 to 1: a layer slides up while the copy in it slides down as far, so the
-     picture never moves, only the edge. `rise`: how far it rises, in px. */
-  function drain(holder, src, rise, back) {
-    var layer = holder.mmRise, made = !layer;
-    if (made) {
-      layer = holder.mmRise = holder.appendChild(node('span', 'tvt-rise'));
-      layer.setAttribute('aria-hidden', 'true');
-      var copy = layer.mmCopy = layer.appendChild(document.createElement('img'));
-      copy.setAttribute('alt', '');
-      copy.src = src;
-      holder.mmRiseBy = rise;
-    }
-    holder.classList[back >= 1 ? 'remove' : 'add']('is-gone');
-    var by = (1 - Math.max(0, Math.min(1, back))) * holder.mmRiseBy;
-    move(layer, 'translate3d(0,' + by + 'px,0)');
-    move(layer.mmCopy, 'translate3d(0,' + -by + 'px,0)');
-    // At nought nothing of it shows, not even its soft edge.
-    layer.style.opacity = back > 0 ? '1' : '0';
-    if (!made) return;
-    // Drawn where it is at once: only what comes back after is seen to rise.
-    var looks = [layer.style, layer.mmCopy.style];
-    for (var i = 0; i < looks.length; i++) looks[i].webkitTransition = looks[i].transition = 'none';
-    void layer.offsetWidth;
-    for (var j = 0; j < looks.length; j++) looks[j].webkitTransition = looks[j].transition = '';
   }
 
   function button(row, label, small, go, className) {
@@ -148,7 +117,6 @@
     for (var i = Math.max(0, at - LIVE); i < cards.length && i <= at + LIVE; i++) {
       if (cards[i].mmSrc) {
         show(cards[i].mmPic, cards[i].mmSrc);
-        if (cards[i].mmDrain !== undefined) drain(cards[i].mmPic, cards[i].mmSrc, PIC_RISE, cards[i].mmDrain);
         cards[i].mmSrc = null;
       }
     }
@@ -536,14 +504,16 @@
       button(row, 'Try again', '', function () { retry(s, this); }, 'is-pri');
     }
     var film = filmBack(s, d), gone = seasonsBack(s, d), going = film || showGoing(gone);
+    var picks = pickable(s);
+    // Named as any title's button is: what was evicted reads as anything else not on disk.
+    var asks = d.in_library ? 'Download seasons' : 'Request';
     if (film && film.step === 'evicted') {
-      button(row, 'Download again', '', function () { againFilm(s); }, 'is-pri tvt-main').mmKey = 'again';
+      button(row, 'Request', '', function () { againFilm(s); }, 'is-pri tvt-main').mmKey = 'again';
     } else if (going) {
       stateIn(row, going, function () { onItsWaySaid(s); });
     } else if (againNumbers(s, d).length) {
-      button(row, 'Download again', '', function () { pickSeasons(s, true); }, s.go ? 'tvt-main' : 'is-pri tvt-main').mmKey = 'again';
+      button(row, picks.length ? 'Download again' : asks, '', function () { pickSeasons(s, true); }, s.go ? 'tvt-main' : 'is-pri tvt-main').mmKey = 'again';
     }
-    var picks = pickable(s);
     var flight = !film && !d.in_library && d.download && d.download.state;
     // A show whose seasons are all on their way has nothing to press: its state stands in the row,
     // so that the focus starts on the buttons and not on a face of the cast.
@@ -552,7 +522,7 @@
       // It takes the focus, so that a button it stands for leaves the focus on the row.
       row.appendChild(node('span', 'tvt-state', s.asked || (flight ? stateOf(d.download) : coming))).setAttribute('data-f', '');
     } else if (picks.length) {
-      button(row, d.in_library ? 'Download seasons' : 'Request', '', function () { pickSeasons(s, false); }, s.go || going ? '' : 'is-pri');
+      button(row, asks, '', function () { pickSeasons(s, false); }, s.go || going ? '' : 'is-pri');
     } else if (!film && !d.in_library && d.download && d.kind === 'movie') {
       button(row, 'Request', '', function () { askFilm(s); }, 'is-pri');
     }
@@ -628,7 +598,7 @@
   /* ── what was evicted, and its way back ── */
 
   // arriving: Radarr or Sonarr has the file and Plex is yet to list it.
-  var BACK_SAYS = { evicted: 'Evicted', queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '' };
+  var BACK_SAYS = { evicted: '', queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '' };
 
   /* How much of it is back, from 0 to 1. */
   function gotOf(back) {
@@ -698,22 +668,20 @@
   function isAre(numbers) { return numbers.length === 1 ? ' is' : ' are'; }
 
   /* The kicker and the line under the title while something was evicted or has just come back:
-     {kick, note, tone}; null where nothing was. */
+     {kick, note, tone}; null where nothing was. The kicker is any title's; while it waits to be
+     downloaded the line says, quietly, when it was evicted and why. */
   function backWords(s) {
-    var d = s.data, film = filmBack(s, d);
-    if (film && film.step === 'arriving') return { kick: 'Film · Evicted', note: 'Almost ready. It plays here in a moment.', tone: 'is-dl' };
-    if (film && film.step === 'evicted') return { kick: 'Film · Evicted', note: 'Evicted to make room. One press downloads it again.', tone: '' };
-    if (film) return { kick: 'Film · Evicted', note: (keptPlace(d) ? 'Your place is kept. ' : '') + 'It also shows in Downloads on Home.', tone: 'is-dl' };
+    var d = s.data, film = filmBack(s, d), kick = kickOf(d.kind) + (d.in_library ? '' : ' · Not in your library');
+    var evicted = { kick: kick, note: d.evicted_note || '', tone: 'is-quiet' };
+    if (film && film.step === 'arriving') return { kick: kick, note: 'Almost ready. It plays here in a moment.', tone: 'is-dl' };
+    if (film && film.step === 'evicted') return evicted;
+    if (film) return { kick: kick, note: (keptPlace(d) ? 'Your place is kept. ' : '') + 'It also shows in Downloads on Home.', tone: 'is-dl' };
     if (s.back && d.kind === 'movie') return { kick: 'Film', note: placeOf(s), tone: 'is-ok' };
     var gone = seasonsBack(s, d), out = numbersAt(gone, ['evicted']), going = numbersAt(gone, ['queued', 'downloading', 'arriving']);
-    var ready = numbersAt(gone, ['ready']), left = out.length + going.length;
-    if (!left && !ready.length) return null;
-    // The kicker keeps what is evicted until it is ready: the button carries the step.
-    var kick = left ? 'Show · ' + (d.download_again ? 'Evicted' : plural(left, 'season', 'seasons') + ' evicted') : 'Show';
+    var ready = numbersAt(gone, ['ready']);
     if (going.length) return { kick: kick, note: who(going) + (going.length === 1 ? ' also shows' : ' also show') + ' in Downloads on Home.', tone: 'is-dl' };
-    if (ready.length) return { kick: kick, note: who(ready) + isAre(ready) + ' ready.' + (out.length ? ' ' + who(out) + isAre(out) + ' still evicted.' : ''), tone: 'is-ok' };
-    return { kick: kick, note: who(out) + (out.length === 1 ? ' was evicted to make room. One press downloads it again.'
-      : ' were evicted to make room. One press downloads them again.'), tone: '' };
+    if (ready.length) return { kick: kick, note: who(ready) + isAre(ready) + ' ready.', tone: 'is-ok' };
+    return out.length ? evicted : null;
   }
 
   function keptPlace(d) { return d.evicted && typeof d.evicted.kept_place === 'number' && d.evicted.kept_place > 0; }
@@ -740,36 +708,23 @@
     el.className = className + ' is-new';
   }
 
-  /* The way back drawn on what is on screen: the kicker, the line, and the pictures' colour. */
+  /* The way back drawn on what is on screen: the kicker and the line. */
   function paint(s) {
-    var d = s.data, film = filmBack(s, d), words = backWords(s), plex = noteOf(s);
+    var d = s.data, words = backWords(s), plex = noteOf(s);
     var kick = kickOf(d.kind);
     say(s.kick, words ? words.kick : d.in_library ? kick : kick + ' · Not in your library', 'tvt-kick');
     var line = plex || (words ? words.note : s.quiet ? '' : untabbedComing(d, seasonsBack(s, d)));
     say(s.note, line, 'tvt-note' + (!plex && words && words.tone ? ' ' + words.tone : ''));
-    var art = s.art;
-    if (art && art.mmSrc && ((film && film.step !== 'ready') || art.mmRise)) drain(art, art.mmSrc, ART_RISE, film ? gotOf(film) : 1);
-    pictures(s);
-  }
-
-  /* The episodes of the season on screen, drained while it is evicted, their colour rising as it
-     comes back; or the words standing where a season with no episodes left would have them. */
-  function pictures(s) {
-    if (!s.eps || s.data.kind !== 'show') return;
-    var gone = seasonsBack(s, s.data)[s.season], cards = s.eps.track.children;
-    for (var i = 0; i < cards.length; i++) {
-      var c = cards[i];
-      if (c.mmGone) c.textContent = goneWords(s, s.season);
-      if (c.mmDrain === undefined) continue;
-      c.mmDrain = gone ? gotOf(gone) : 1;
-      if (c.mmPic.mmRise) drain(c.mmPic, null, PIC_RISE, c.mmDrain);
-    }
+    if (!s.eps || d.kind !== 'show') return;
+    // The words standing where a season with no episodes left would have them.
+    var cards = s.eps.track.children;
+    for (var i = 0; i < cards.length; i++) if (cards[i].mmGone) cards[i].textContent = goneWords(s, s.season);
   }
 
   /* What stands in a season's row where it was evicted and Plex has none of its episodes. */
   function goneWords(s, number) {
     var gone = seasonsBack(s, s.data)[number], step = gone ? gone.step : 'ready';
-    if (step === 'evicted') return 'Evicted to make room. Download again brings it back.';
+    if (step === 'evicted') return 'Not in your library. Its episodes show here once it is downloaded.';
     if (step === 'ready') return 'Ready. Its episodes show here once Plex has them.';
     return 'On its way back. Its episodes show here once it is ready.';
   }
@@ -1117,9 +1072,6 @@
       if (ep.key) play(s, String(ep.key), going ? (typeof ep.kept_place === 'number' ? ep.kept_place : null) : 0);
     });
     made.mmKey = 'episode ' + ep.key;
-    var gone = seasonsBack(s, s.data)[s.season];
-    // Of a season evicted that Plex still lists: drained until it is back.
-    if (gone) made.mmDrain = gotOf(gone);
     TV.rows.standIn(made.mmPic, s.data.title || s.args.title, true);
     if (ep.watched) made.mmPic.appendChild(node('span', 'tvt-tick'));
     if (going && ep.progress_pct) {
@@ -1213,14 +1165,14 @@
     var box = dim.appendChild(node('div', 'tvx-dlg tvt-pick'));
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
-    box.appendChild(node('h2', '', again ? 'Download again' : s.data.in_library ? 'Download seasons' : 'Request ' + s.data.title));
-    box.appendChild(node('p', '', again ? 'Choose the seasons to download again.' : 'Choose the seasons to ask for.'));
+    box.appendChild(node('h2', '', s.data.in_library ? 'Download seasons' : 'Request ' + s.data.title));
+    box.appendChild(node('p', '', again ? 'Choose the seasons to download.' : 'Choose the seasons to ask for.'));
     var chips = TV.focus.row(box.appendChild(node('div', 'tvt-chips')));
     var buttons = TV.focus.row(box.appendChild(node('div', 'tvx-btns')));
     var ask = null;
     var count = function () {
       var n = plural(chosen.length, 'season', 'seasons');
-      ask.textContent = !chosen.length ? 'Choose a season' : again ? 'Download ' + n + ' again' : 'Ask for ' + n;
+      ask.textContent = !chosen.length ? 'Choose a season' : again ? 'Download ' + n : 'Ask for ' + n;
       ask.classList[chosen.length ? 'remove' : 'add']('is-off');
       ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
     };
@@ -1234,7 +1186,6 @@
     for (var i = 0; i < list.length; i++) {
       var chip = button(chips, seasonName(list[i]), '', toggle, 'tvt-chip is-on');
       chip.mmNumber = list[i].number;
-      if (again) chip.appendChild(node('span', 'tvt-chip-k', ' · Evicted'));
       chosen.push(list[i].number);
     }
     ask = button(buttons, '', '', function () {

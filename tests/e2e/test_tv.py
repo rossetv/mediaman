@@ -274,13 +274,32 @@ def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in
     ref = next(r["ref"] for r in found["library"] if r["title"] == "The Long Coast")
     _home(tv)
     tv.page.evaluate(f"() => TV.screen.push('title', {{ ref: {ref!r}, title: 'The Long Coast' }})")
-    tv.page.wait_for_selector(".tvt-tab:text-is('Season 2 · Evicted')")
+    tv.page.wait_for_selector(".tvt-tab:text-is('Season 2')")
+    # It reads as any show with a season not on disk: the usual kicker and button, the picture in
+    # colour, and one quiet line of when and why.
+    look = tv.page.evaluate(
+        """() => ({
+          kick: document.querySelector('.tvt-kick').textContent,
+          note: document.querySelector('.tvt-note').textContent,
+          tone: document.querySelector('.tvt-note').className,
+          drained: document.querySelectorAll('.is-gone, .tvt-rise').length,
+          said: document.body.textContent.includes('Evicted'),
+        })"""
+    )
+    assert look["kick"] == "Show" and look["drained"] == 0 and not look["said"], look
+    assert re.fullmatch(r"Season 2 was evicted on \d+ \w+ to make room for .+\.", look["note"]), (
+        look
+    )
+    assert "is-quiet" in look["tone"], look
     tv.focus_shown()
-    while tv.focused() != "Download again":
+    for _ in range(8):
+        if tv.focused() == "Download seasons":
+            break
         tv.press("ArrowRight")
+    assert tv.focused() == "Download seasons"
     tv.press("Enter")
     tv.page.wait_for_selector(".tvt-pick")
-    assert tv.focused() == "Download 1 season again"
+    assert tv.focused() == "Download 1 season"
     tv.press("Enter")
     tv.page.wait_for_selector(".tvt-say:text-is('Queued')")
     watch_app.download("The Long Coast", "queued", seasons=[2])

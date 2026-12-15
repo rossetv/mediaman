@@ -68,9 +68,9 @@ def _left_off(app: WatchApp, key: str) -> None:
         ("/movie/glasswater-2019-1024", None),
         # Last watched by the admin, so its Last watched row says so on a second line.
         ("/movie/salt-and-ember-2019-1003", "1003"),
-        # Evicted, last watched by the admin, its room taken for another film.
+        # Evicted for another film, last watched by the admin.
         ("/movie/the-lantern-keepers-2019-tmdb6001", None),
-        # Evicted to keep a disk's room free, so its Evicted row says so on a second line.
+        # Evicted to keep a disk's room free.
         ("/movie/tallow-hill-tmdb6006", None),
     ],
 )
