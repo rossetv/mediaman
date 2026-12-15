@@ -140,6 +140,8 @@ def settings_page(request: Request) -> Response:
             "ai_key_state": ai_key_state,
             "ai_provider_name": provider_name(conn),
             "ai_usage": month_usage(conn, now_utc()),
+            # Who the estimate of a month's AI use counts: everyone who can sign in.
+            "ai_people": conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0],
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

@@ -91,12 +91,26 @@ def test_choosing_a_provider_with_no_key_keeps_the_one_saved_until_a_key_is_type
 def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
     out = _run("switching", OPENAI_IN_USE)
     assert out["first"]["rows"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $0.25 a month"],
-        "search": ["GPT-6.1 Terra · Low thinking", "about $1.18 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $0.21 a month"],
+        "search": ["GPT-6.1 Terra · Low thinking", "up to $4.23 a month"],
     }
     # The rows follow the provider chosen, with its own defaults.
     assert out["chosen"]["rows"]["picks"][0] == "Claude Sonnet 5.5 · Medium thinking"
     assert out["chosen"]["rows"]["search"][0] == "Claude Haiku 5.5 · Low thinking"
+
+
+def test_the_estimate_follows_the_ai_options_the_people_and_the_weekly_email_s_days() -> None:
+    out = _run("estimate", OPENAI_IN_USE)
+    # One person and one email a week, as the page holds none of them.
+    assert out["before"]["picks"][1] == "about $0.21 a month"
+    # Three people, two emails a week, 20 kept of 40 asked, 100 titles of history; search off.
+    assert out["more"] == {
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $1.16 a month"],
+        "search": ["GPT-6.1 Terra · Low thinking", "off"],
+    }
+    # Every question three people may ask a day, 30 titles each, and no phrases.
+    assert out["search"] == "up to $15 a month"
+    assert round(out["estimate"]["search"], 2) == 15.42
 
 
 def test_with_no_key_the_card_asks_for_one_and_names_no_provider_in_use() -> None:

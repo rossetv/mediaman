@@ -1,0 +1,85 @@
+/* SETTINGS — THE AI FEATURES CARD'S NUMBERS (settings/_sec_general.html, settings/ai_options.js): picks and
+   search in two groups, each number a stepper − value + with its unit in words, a quiet way back to its
+   default, and a line of what a month of these settings costs. */
+
+.setg-pg .aio { container-type: inline-size; }
+.setg-pg .aio-hd { padding: 18px 0 8px; border-top: 1px solid var(--hair); }
+.setg-pg .aio-lbl { font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--t2); }
+.setg-pg .aio-when { position: relative; margin-top: 6px; padding-left: 20px; font-size: 12.5px; line-height: 1.45; color: var(--t3); max-width: 60ch; }
+.setg-pg .aio-when .ico { position: absolute; top: 2px; left: 0; width: 13px; height: 13px; color: var(--t3); }
+.setg-pg .aio-when b { font-weight: 500; color: var(--t2); }
+.setg-pg .aio-when a, .setg-pg .aio-cost a { color: var(--accent-text); white-space: nowrap; }
+
+/* A row: its words, and the stepper with its unit in one column down the card, so the numbers line up. */
+.setg-pg .setg-row.aio-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
+.setg-pg .aio-hd + .setg-row.aio-row { border-top: 0; }
+.setg-pg .setg-row.aio-row > .setg-refused { grid-column: 1 / -1; }
+.setg-pg .aio-t { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.setg-pg .aio-reset {
+  font: inherit; font-size: 12px; color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer;
+  border-radius: var(--r-xxs); -webkit-tap-highlight-color: transparent;
+  animation: fade-in var(--dur) var(--ease-out);
+}
+.setg-pg .aio-reset[hidden] { display: none; }
+@media (hover: hover) { .setg-pg .aio-reset:hover { text-decoration: underline; text-underline-offset: 2px; } }
+.setg-pg .aio-reset:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+
+.setg-pg .aio-ctl { display: flex; align-items: center; gap: 10px; }
+.setg-pg .aio-step {
+  display: inline-flex; align-items: center; height: 38px; padding: 0 1px; border-radius: var(--r-pill);
+  background: var(--s3); box-shadow: inset 0 0 0 1px var(--hair-strong);
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+.setg-pg .aio-step:has(.aio-step-v:focus-visible) { box-shadow: inset 0 0 0 2px var(--g-focus); }
+.setg-pg .aio-step:has(.aio-step-v[aria-invalid="true"]) { box-shadow: inset 0 0 0 2px var(--danger-text); }
+.setg-pg .aio-step-b {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
+  color: var(--t1); background: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.setg-pg .aio-step-b svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+@media (hover: hover) { .setg-pg .aio-step-b:not(:disabled):hover { background: var(--s5); } }
+.setg-pg .aio-step-b:not(:disabled):active { background: var(--s5); transform: scale(.9); }
+.setg-pg .aio-step-b:disabled { color: var(--t4); cursor: default; }
+.setg-pg .aio-step-v {
+  width: 42px; height: 36px; padding: 0; border: 0; border-radius: 0; background: none; outline: none;
+  font: 600 15px/1 var(--font-text); color: var(--t1); text-align: center; font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield; appearance: textfield;
+}
+.setg-pg .aio-step-v::-webkit-inner-spin-button, .setg-pg .aio-step-v::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.setg-pg .aio-step-v.is-tick { animation: aio-tick var(--dur) var(--ease-out); }
+@keyframes aio-tick { from { transform: translateY(var(--aio-tick, 0)); opacity: .35; } }
+.setg-pg .aio-unit { min-width: 58px; font-size: 13px; color: var(--t3); white-space: nowrap; }
+
+/* Inside the fold of what the AI gets, the row keeps the fold's measure. */
+.setg-pg .aio--in-fold { margin-top: 12px; }
+.setg-pg .aio--in-fold .setg-row.aio-row { padding-bottom: 2px; }
+
+/* The picks shut while AI recommendations is off: the group's height goes, so the rows below slide up. */
+.setg-pg .aio-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out); }
+.setg-pg .aio-fold.is-shut { grid-template-rows: 0fr; opacity: 0; }
+.setg-pg .aio-fold.is-gone { visibility: hidden; }
+.setg-pg .aio-fold > div { min-height: 0; overflow: hidden; }
+
+.setg-pg .aio-cost { padding: 14px 0 12px; border-top: 1px solid var(--hair); font-size: 12.5px; line-height: 1.45; color: var(--t3); font-variant-numeric: tabular-nums; }
+.setg-pg .aio-cost b { font-weight: 600; color: var(--t1); }
+.setg-pg .aio-cost:has(#aio-cost:empty) { display: none; }
+
+/* Narrow, the stepper goes under its words; in the fold, whose words are held to a measure, only on a phone. */
+@container (max-width: 479.98px) {
+  .setg-pg .aio:not(.aio--in-fold) .setg-row.aio-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .setg-pg .aio:not(.aio--in-fold) .aio-ctl { justify-self: start; }
+}
+@container (max-width: 399.98px) {
+  .setg-pg .aio--in-fold .setg-row.aio-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .setg-pg .aio--in-fold .aio-ctl { justify-self: start; }
+}
+@media (pointer: coarse) {
+  .setg-pg .aio-step { height: 46px; }
+  .setg-pg .aio-step-b { width: 44px; height: 44px; }
+  .setg-pg .aio-step-v { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setg-pg .aio-fold, .setg-pg .aio-step-b { transition: none; }
+  .setg-pg .aio-step-v.is-tick, .setg-pg .aio-reset { animation: none; }
+}

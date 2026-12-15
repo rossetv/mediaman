@@ -21,6 +21,7 @@
     root.setAttribute('data-mounted', '');
     if (MM.settings.general)      MM.settings.general.init();
     if (MM.settings.integrations) MM.settings.integrations.init();
+    if (MM.settings.aiOptions)    MM.settings.aiOptions.init();
     if (MM.settings.users)        MM.settings.users.init();
     if (MM.settings.tvs)          MM.settings.tvs.init();
     if (MM.settings.newsletter)   MM.settings.newsletter.init();

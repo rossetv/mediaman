@@ -1,6 +1,31 @@
 {# General & Schedule — base URL, the weekly email's day and time, library sync, AI toggle. #}
 {% import "_components.html" as c %}
 
+{# One number of the AI features card: its words, and a stepper − value + with its unit in words,
+   held to the range the server takes; settings/ai_options.js steps it and offers its default back. #}
+{% macro ai_option(key, label, sub, one, many, off="") -%}
+  {% set default, low, high = ai_options[key] %}
+  {% set n = settings.get(key, default) | int %}
+  <div class="setg-row aio-row">
+    <div class="aio-words">
+      <div class="aio-t">
+        <label class="setg-row-lbl" for="{{ key }}">{{ label }}</label>
+        <button type="button" class="aio-reset" data-aio-reset="{{ key }}" aria-label="Reset {{ label | lower }} to {{ default }}"{% if n == default %} hidden{% endif %}>Reset to {{ default }}</button>
+      </div>
+      <p class="setg-row-sub" id="{{ key }}-sub">{{ sub }}</p>
+    </div>
+    <div class="aio-ctl">
+      <div class="aio-step">
+        <button type="button" class="aio-step-b" data-aio-by="-1" tabindex="-1" aria-label="Less: {{ label | lower }}" aria-controls="{{ key }}"{% if n <= low %} disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9"/></svg></button>
+        <input class="aio-step-v" type="number" id="{{ key }}" value="{{ n }}" min="{{ low }}" max="{{ high }}" step="1" inputmode="numeric"
+               data-default="{{ default }}" aria-label="{{ label }}" aria-describedby="{{ key }}-unit {{ key }}-sub">
+        <button type="button" class="aio-step-b" data-aio-by="1" tabindex="-1" aria-label="More: {{ label | lower }}" aria-controls="{{ key }}"{% if n >= high %} disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
+      </div>
+      <span class="aio-unit" id="{{ key }}-unit" data-one="{{ one }}" data-many="{{ many }}" data-off="{{ off }}">{{ off if (off and n == 0) else (one if n == 1 else many) }}</span>
+    </div>
+  </div>
+{%- endmacro %}
+
 {% call c.setg_block("setg-general", "General & Schedule", "Server URL, the weekly email, sync, and AI recommendations") %}
 
   {% call c.setg_card(title="Application", sub="Where mediaman is reachable from subscribers’ email clients.") %}
@@ -76,7 +101,7 @@
     {% endcall %}
   {% endcall %}
 
-  {% call c.setg_card(title="AI features", sub="AI recommendations in the weekly email and on Watch.") %}
+  {% call c.setg_card(title="AI features", sub="AI recommendations in the weekly email and on Watch, and answers in search.") %}
     {% set sugg_on = settings.get('suggestions_enabled', True) not in (False, 'false', 'False', 0, '0') %}
     {% set ai_name = ai_provider_name or 'OpenAI' %}
     {# Hand-made rather than setg_row: the fold comes after the switch, so on a phone the switch stays by its words. #}
@@ -121,8 +146,36 @@
           <ul class="fold-more-list">
             <li>An account name.</li>
           </ul>
+          <div class="aio aio--in-fold">
+            {{ ai_option("ai_history_titles", "Watch history sent", "Each person’s most recent titles, for their picks. More can sharpen them, and costs a little more.", "title", "titles") }}
+          </div>
         </div>
       </details>
+    </div>
+
+    {% set day_names = {'mon':'Mondays','tue':'Tuesdays','wed':'Wednesdays','thu':'Thursdays','fri':'Fridays','sat':'Saturdays','sun':'Sundays'} %}
+    {% set when_days = [] %}
+    {% for d in (settings.get('scan_day', 'mon')|string|lower|replace(' ', '')).split(',') if d %}{% set _ = when_days.append(day_names.get(d, d)) %}{% endfor %}
+    <div class="aio" id="aio" data-people="{{ ai_people or 1 }}">
+      <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
+        <div class="aio-hd">
+          <h4 class="aio-lbl">Picks</h4>
+          <p class="aio-when" id="aio-when">{{ c.icon("i-clock-rotate-left") }}<span>
+            {%- if when_days %}New picks are made just before each weekly email: <b>{{ when_days | join(' and ') }} at {{ settings.get('scan_time', '09:00') }}</b>.
+            {%- else %}No weekly email is set, so new picks are made only when someone asks.{% endif -%}
+          </span> <a href="#scan_day" data-aio-when>Change</a></p>
+        </div>
+        {{ ai_option("ai_picks_per_person", "Picks for each person", "On Watch and in the weekly email. New and popular picks get as many.", "pick", "picks") }}
+        {{ ai_option("ai_people_per_scan", "People each week", "Who gets fresh picks from their plays, longest waiting first. The rest wait a week.", "person", "people") }}
+        {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}
+        {{ ai_option("ai_refreshes_per_day", "Refreshes a day", "Asks for new picks, everyone together. 0 turns asking off.", "a day", "a day", "Off") }}
+      </div></div>
+      <div class="aio-grp">
+        <div class="aio-hd"><h4 class="aio-lbl">Search</h4></div>
+        {{ ai_option("ai_answer_titles", "Titles in an answer", "The most a question in search can bring back.", "title", "titles") }}
+        {{ ai_option("ai_phrases", "Suggested phrases", "Ideas to try, made once a day for each person with Use my history on. 0 turns them off.", "phrase", "phrases", "Off") }}
+      </div>
+      <p class="aio-cost"><span id="aio-cost" aria-live="polite"></span> <a href="#intg-ai">Models and limits</a></p>
     </div>
   {% endcall %}
 

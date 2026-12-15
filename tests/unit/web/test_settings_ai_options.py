@@ -1,0 +1,143 @@
+"""The numbers of the AI features card in Settings: what the server renders, and
+settings/ai_options.js run over it under node."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
+
+from mediaman.app_factory import _TEMPLATE_DIR
+from tests.helpers.templates import with_app_globals
+from tests.unit.web.test_settings_ai_card import _Spec
+
+HARNESS = Path(__file__).parent / "js" / "settings_ai_options_harness.js"
+_ENV = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+
+
+def _section(settings: dict) -> str:
+    return _ENV.get_template("settings/_sec_general.html").render(
+        settings=settings, timezones=[], ai_people=2
+    )
+
+
+def _run(scenario: str, settings: dict | None = None) -> dict:
+    parser = _Spec()
+    parser.feed(_section(settings or {}))
+    result = subprocess.run(
+        ["node", str(HARNESS), scenario],
+        input=json.dumps(parser.root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _tag(html: str, element_id: str) -> str:
+    found = re.search(rf'<[a-z]+ [^>]*id="{element_id}"[^>]*>', html)
+    assert found, element_id
+    return found.group(0)
+
+
+def test_each_number_is_served_with_its_range_its_unit_and_a_reset_only_off_its_default() -> None:
+    html = _section({"ai_picks_per_person": 18, "ai_refreshes_per_day": 0})
+    picks = _tag(html, "ai_picks_per_person")
+    assert 'value="18"' in picks and 'min="6"' in picks and 'max="20"' in picks
+    assert 'data-default="14"' in picks
+    assert re.search(r'id="ai_refreshes_per_day-unit"[^>]*>Off<', html)
+    resets = re.findall(r'data-aio-reset="(\w+)"[^>]*?( hidden)?>', html)
+    assert [key for key, hidden in resets if not hidden] == [
+        "ai_picks_per_person",
+        "ai_refreshes_per_day",
+    ]
+
+
+def test_with_ai_recommendations_off_the_picks_are_served_shut_and_search_open() -> None:
+    picks = _tag(_section({"suggestions_enabled": "false"}), "aio-picks")
+    assert "is-shut" in picks and "inert" in picks
+    assert "is-shut" not in _tag(_section({}), "aio-picks")
+
+
+def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_back() -> None:
+    out = _run("steps")
+    assert out["first"] == {
+        "value": "14",
+        "unit": "picks",
+        "less": False,
+        "more": False,
+        "reset": "",
+    }
+    assert out["top"] == {
+        "value": "20",
+        "unit": "picks",
+        "less": False,
+        "more": True,
+        "reset": "Reset to 14",
+    }
+    assert out["back"]["value"] == "14" and out["back"]["reset"] == ""
+    # Each step that changed the number, and the reset, is an edit the save bar hears.
+    assert out["edits"] == 7
+    assert out["focused"] == "ai_picks_per_person"
+
+
+def test_a_typed_number_is_held_to_its_range() -> None:
+    out = _run("typed")
+    assert (out["high"]["value"], out["high"]["more"]) == ("30", True)
+    # Under the least while typed, as it may be the start of a number.
+    assert out["typing"]["value"] == "3"
+    assert out["low"]["value"] == "8"
+    assert out["none"]["value"] == "24"
+
+
+def test_the_keys_step_by_one_by_five_and_to_either_end() -> None:
+    assert _run("keys") == {
+        "Home": "1",
+        "PageUp": "6",
+        "ArrowUp": "7",
+        "End": "25",
+        "ArrowDown": "24",
+        "PageDown": "19",
+    }
+
+
+def test_the_unit_is_said_for_one_and_off_for_none() -> None:
+    assert _run("units") == {"one": ["person", "a day"], "off": ["Off", "Off"]}
+
+
+def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_cost_alone() -> None:
+    out = _run("off")
+    assert out["was"] == {
+        "shut": False,
+        "cost": "With these settings, about $1.20 a month for picks, and up to $4.40 for search.",
+    }
+    assert out["off"] == {
+        "shut": True,
+        "inert": True,
+        "searchShut": False,
+        "cost": "With these settings, up to $4.40 a month for search.",
+    }
+    assert out["on"] == {"shut": False, "inert": False}
+
+
+def test_the_line_of_when_picks_are_made_follows_the_weekly_email() -> None:
+    out = _run("when", {"scan_day": "sun", "scan_time": "03:00"})
+    assert out["first"].startswith(
+        "New picks are made just before each weekly email: Sundays at 03:00."
+    )
+    assert out["changed"].startswith(
+        "New picks are made just before each weekly email: Saturdays and Wednesdays at 07:30."
+    )
+    assert out["none"].startswith(
+        "No weekly email is set, so new picks are made only when someone asks."
+    )
+
+
+def test_values_put_back_without_an_event_are_drawn_when_told() -> None:
+    out = _run("sync")
+    assert (out["changed"]["value"], out["changed"]["reset"]) == ("7", "Reset to 6")
+    assert (out["back"]["value"], out["back"]["reset"]) == ("6", "")
