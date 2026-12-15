@@ -172,18 +172,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          # A pull request's run checks out the merge commit, whose first parent is the base; a
-          # push's first parent is what main was. Either way HEAD^1 to HEAD is the change.
-          fetch-depth: 2
+          # A pull request's run checks out the merge commit, whose first parent is the base. A
+          # push may bring several commits, so it diffs from the commit main was at before.
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 2 }}
 
       - name: Which browser tests it reaches
         id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
         run: |
-          if changed="$(git diff --name-only HEAD^1 HEAD)"; then
+          set -o pipefail
+          base=
+          if [ "$EVENT" = pull_request ]; then
+            base=HEAD^1
+          # A new branch (all zeros), a forced push or a commit no longer held run everything.
+          elif [ "$FORCED" != true ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          fi
+          if [ -n "$base" ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base" HEAD)"; then
             echo "$changed"
             python3 scripts/select_e2e.py <<< "$changed" | tee -a "$GITHUB_OUTPUT"
           else
-            # No parent to compare with: run everything.
             printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\n' | tee -a "$GITHUB_OUTPUT"
           fi
 

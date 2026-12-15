@@ -4,17 +4,21 @@ Reads the changed paths, one a line, on stdin and prints two GitHub outputs:
 ``tests`` (``all``, ``none`` or the test files, space-separated) and ``shards`` (the slices to
 cut them in, as a JSON list).
 
-Each path takes the first row of AREAS it matches. A path in the front end (the web app or the
-browser tests) that no row matches runs everything, so a new page or helper is never skipped;
-any other path (the backend, the unit tests, the docs) runs none.
+A changed browser test runs itself. A file in a bundle every page loads (web/bundles.py) runs
+everything. Any other path takes the first row of AREAS it matches. A path in the front end (the
+web app or the browser tests) that no row matches runs everything, so a new page or helper is
+never skipped; any other path runs none: the backend's services and data are the unit tests' to
+cover.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 import sys
 from fnmatch import fnmatchcase
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +27,28 @@ MAX_SHARDS = 6
 
 W = "src/mediaman/web/"
 E2E = "tests/e2e/"
+TV_TESTS = (f"{E2E}test_tv*.py",)
+SETUP_TESTS = (f"{E2E}test_setup.py",)
+SETTINGS_TESTS = (
+    f"{E2E}watch/test_settings*.py",
+    f"{E2E}watch/test_storage_panel.py",
+    *SETUP_TESTS,
+)
+SIGN_IN_TESTS = (f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py", *SETUP_TESTS)
+TITLE_TESTS = (f"{E2E}watch/test_title_*.py", f"{E2E}watch/test_huge_season.py")
 WATCH_TESTS = (f"{E2E}watch/test_*.py",)
+
+# The bundles only one page loads; a file in any other bundle is in every page.
+PAGE_BUNDLES = {
+    "watch.css",
+    "watch-admin.css",
+    "watch.js",
+    "watch-admin.js",
+    "watch-start.js",
+    "email-prompt.js",
+    "tv.css",
+    "tv.js",
+}
 
 # (paths, the browser tests they reach); first match wins. ``*`` also crosses "/".
 AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
@@ -32,6 +57,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         (
             f"{W}templates/base.html",
             f"{W}static/js/settings/savebar.js",
+            f"{W}middleware/*",
             f"{E2E}watch/conftest.py",
             f"{E2E}conftest.py",
             "src/mediaman/app_factory.py",
@@ -45,26 +71,22 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         ),
         ALL,
     ),
+    # The TV's own credential; the rest of auth gates every signed-in page.
+    ((f"{W}auth/tv_viewer.py",), (*TV_TESTS, *SIGN_IN_TESTS)),
+    ((f"{W}auth/*",), ALL),
     (
         (
             f"{W}templates/tv.html",
             f"{W}static/js/tv.js",
             f"{W}static/js/tv/*",
             f"{W}static/css/tv*.css",
-            f"{E2E}test_tv*.py",
+            "src/mediaman/services/tv/*",
         ),
-        (f"{E2E}test_tv*.py",),
+        TV_TESTS,
     ),
     # /tv's pages and its pairing, which the remote card on Watch drives too.
-    ((f"{W}routes/tv*.py",), (f"{E2E}test_tv*.py", f"{E2E}watch/test_remote_card.py")),
-    (
-        (
-            f"{W}templates/_tv_remote.html",
-            f"{W}static/js/tv-remote.js",
-            f"{W}static/css/_tv_remote.css",
-        ),
-        (f"{E2E}watch/test_remote_card.py",),
-    ),
+    ((f"{W}routes/tv*.py",), (*TV_TESTS, f"{E2E}watch/test_remote_card.py")),
+    ((f"{W}templates/_tv_remote.html",), (f"{E2E}watch/test_remote_card.py",)),
     (
         (
             f"{W}templates/setup.html",
@@ -72,9 +94,9 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/js/setup.js",
             f"{W}static/css/_setup.css",
             f"{W}routes/setup*.py",
-            f"{E2E}test_setup.py",
+            "src/mediaman/services/setup/*",
         ),
-        (f"{E2E}test_setup.py",),
+        SETUP_TESTS,
     ),
     (
         (
@@ -83,67 +105,165 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}templates/_service_fields.html",
             f"{W}static/js/settings.js",
             f"{W}static/js/settings/*",
-            f"{W}static/css/_settings*.css",
-            f"{W}static/css/_setup_checklist.css",
             f"{W}routes/settings/*",
-            f"{E2E}watch/test_settings*.py",
-            f"{E2E}watch/test_storage_panel.py",
+            # Saving the settings checks them with these.
+            f"{W}models/*",
         ),
-        (
-            f"{E2E}watch/test_settings*.py",
-            f"{E2E}watch/test_storage_panel.py",
-            f"{E2E}test_setup.py",
-        ),
+        SETTINGS_TESTS,
     ),
     (
-        (
-            f"{W}templates/login.html",
-            f"{W}static/js/login.js",
-            f"{W}static/css/_login.css",
-            f"{W}routes/auth.py",
-            f"{W}auth/*",
-        ),
-        (f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py", f"{E2E}test_setup.py"),
+        (f"{W}templates/login.html", f"{W}static/js/login.js", f"{W}routes/auth.py"),
+        SIGN_IN_TESTS,
     ),
     (
-        (
-            f"{W}templates/_email_prompt.html",
-            f"{W}static/js/email-prompt.js",
-            f"{W}static/css/_email_prompt.css",
-        ),
+        (f"{W}templates/_email_prompt.html", f"{W}static/js/email-prompt.js"),
         (f"{E2E}watch/test_email_prompt.py",),
     ),
+    # Watch's parts that one feature, with its own tests, holds.
+    (
+        (
+            f"{W}static/js/watch/search.js",
+            f"{W}static/css/_watch_search.css",
+            f"{W}routes/search/*",
+        ),
+        (f"{E2E}watch/test_search.py",),
+    ),
+    (
+        (
+            f"{W}static/js/watch/ask*.js",
+            f"{W}static/css/_watch_ask*.css",
+            f"{W}routes/watch/asked_api.py",
+        ),
+        (f"{E2E}watch/test_asked_*.py",),
+    ),
+    (
+        (
+            f"{W}static/js/watch/carry.js",
+            f"{W}static/js/watch/preview.js",
+            f"{W}static/css/_watch_preview.css",
+            f"{W}routes/watch/preview_api.py",
+        ),
+        (f"{E2E}watch/test_carry_foot.py",),
+    ),
+    (
+        (
+            f"{W}templates/_watch_detail.html",
+            f"{W}static/js/watch/detail.js",
+            f"{W}static/js/watch/languages.js",
+            f"{W}static/css/_watch_detail.css",
+            f"{W}routes/watch/title_seasons.py",
+            f"{W}routes/watch/languages_api.py",
+        ),
+        TITLE_TESTS,
+    ),
+    (
+        (
+            f"{W}templates/_watch_space.html",
+            f"{W}static/js/watch/space.js",
+            f"{W}static/css/_watch_space.css",
+            f"{W}routes/dashboard/*",
+        ),
+        (f"{E2E}watch/test_storage_*.py", f"{E2E}watch/test_smoke.py"),
+    ),
+    (
+        (
+            f"{W}templates/_watch_all.html",
+            f"{W}routes/watch/all_titles.py",
+            f"{W}routes/library_api/*",
+        ),
+        (f"{E2E}watch/test_delete_prompts.py",),
+    ),
+    (
+        (
+            f"{W}templates/_you.html",
+            f"{W}templates/panes/_profile.html",
+            f"{W}templates/panes/_history.html",
+            f"{W}static/js/watch/you.js",
+            f"{W}static/js/profile-*.js",
+            f"{W}static/js/account.js",
+            f"{W}static/js/history.js",
+            f"{W}static/css/_you.css",
+        ),
+        (f"{E2E}watch/test_you_*.py", f"{E2E}watch/test_top_bar_panels.py"),
+    ),
+    (
+        (
+            f"{W}templates/_watch_bar.html",
+            f"{W}static/js/watch/activity.js",
+            f"{W}static/css/_watch_activity.css",
+            f"{W}routes/activity.py",
+        ),
+        (f"{E2E}watch/test_top_bar_panels.py",),
+    ),
+    # The rest of Watch, shared by its features.
     (
         (
             f"{W}templates/watch*.html",
             f"{W}templates/_watch_*.html",
-            f"{W}templates/_you.html",
             f"{W}templates/panes/*",
             f"{W}static/js/watch.js",
             f"{W}static/js/watch-rows.js",
             f"{W}static/js/watch/*",
+            f"{W}static/js/ratings.js",
+            f"{W}static/js/player.js",
             f"{W}static/css/_watch*.css",
-            f"{W}static/css/_you.css",
+            f"{W}static/css/_ratings.css",
             # Every other route: Watch is the page that calls the rest of the JSON API.
             f"{W}routes/*",
-            *WATCH_TESTS,
         ),
         WATCH_TESTS,
     ),
-    # The data behind the pages, which the unit tests cover; no page's markup or script.
-    ((f"{W}models/*", f"{W}repository/*", f"{E2E}watch/README.md"), ()),
+    # The data the routes read, which the unit tests cover.
+    ((f"{W}repository/*", f"{E2E}watch/README.md"), ()),
 )
 
 FRONT_END = (W, E2E)
+
+
+def shared_bundle_files(source: str) -> set[str]:
+    """The static files of every bundle not in PAGE_BUNDLES, read from bundles.py's *source*."""
+    named: dict[str, ast.expr] = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            named[node.targets[0].id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+            named[node.target.id] = node.value
+    bundles = named.get("BUNDLES")
+    if not isinstance(bundles, ast.Dict):
+        raise SystemExit("bundles.py holds no BUNDLES dict to read the shared files from")
+
+    def strings(node: ast.expr, seen: frozenset[str]) -> set[str]:
+        found = set()
+        for n in ast.walk(node):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                found.add(n.value)
+            elif isinstance(n, ast.Name) and n.id in named and n.id not in seen:
+                found |= strings(named[n.id], seen | {n.id})
+        return found
+
+    files: set[str] = set()
+    for key, value in zip(bundles.keys, bundles.values, strict=True):
+        if isinstance(key, ast.Constant) and key.value not in PAGE_BUNDLES:
+            files |= strings(value, frozenset())
+    return {f"{W}static/{f}" for f in files if "/" in f}
+
+
+@cache
+def _shared() -> set[str]:
+    return shared_bundle_files((ROOT / W / "bundles.py").read_text())
 
 
 def select(changed: list[str]) -> str | list[str]:
     """ALL, or the browser test files the changed paths reach."""
     picked: set[str] = set()
     for path in changed:
-        tests = next((t for paths, t in AREAS if any(fnmatchcase(path, p) for p in paths)), None)
-        if tests is None:
-            tests = ALL if path.startswith(FRONT_END) else ()
+        if fnmatchcase(path, f"{E2E}*test_*.py"):
+            tests: str | tuple[str, ...] = (path,)
+        elif path in _shared():
+            tests = ALL
+        else:
+            row = (t for paths, t in AREAS if any(fnmatchcase(path, p) for p in paths))
+            tests = next(row, ALL if path.startswith(FRONT_END) else ())
         if tests == ALL:
             return ALL
         picked.update(tests)
