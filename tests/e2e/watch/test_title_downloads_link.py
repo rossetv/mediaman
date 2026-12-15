@@ -55,3 +55,44 @@ def test_following_a_downloading_title_to_downloads_shuts_the_card_and_leaves_th
         assert page.evaluate("() => document.getElementById('ttl').hidden")
     finally:
         context.close()
+
+
+def test_opening_another_title_while_the_card_shuts_does_not_open_downloads_behind_it(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    watch_state.download("Windward", "downloading", 40)
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=False
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.locator('a[data-title-ref]:has-text("Windward")').first.click()
+        page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
+        capture.settle(page)
+        ref = page.locator('a[data-title-ref]:not(:has-text("Windward"))').first.get_attribute(
+            "data-title-ref"
+        )
+        page.click("#ttl [data-dl-open]")
+        # The page is clickable while the card shuts: open another title in that window.
+        page.evaluate(
+            """ref => {
+              const a = [...document.querySelectorAll('a[data-title-ref="' + ref + '"]')]
+                .find(n => n.getClientRects().length && !n.closest('#ttl'));
+              a.click();
+            }""",
+            ref,
+        )
+        page.wait_for_function("() => !document.getElementById('ttl').hidden")
+        page.wait_for_timeout(1200)
+        capture.settle(page)
+        assert not page.evaluate("() => document.getElementById('ttl').hidden")
+        assert not page.evaluate("() => !!document.querySelector('.dl-pop[open]')")
+
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => document.getElementById('ttl').hidden")
+        page.wait_for_timeout(600)
+        assert not page.evaluate("() => !!document.querySelector('.dl-pop[open]')")
+    finally:
+        context.close()

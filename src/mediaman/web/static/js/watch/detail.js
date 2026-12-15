@@ -473,6 +473,7 @@
     if (!REF_RE.test(ref)) return;
     if (isOpen && cur && cur.ref === ref) return;
     dropPicture();
+    afterClose = false; // another title takes the place: the press is no longer wanted
     if (leaving) leaving();
     letGo();
     var wasOpen = isOpen;
@@ -571,6 +572,7 @@
      opts.tmdbRef; opts.noWide: it has no wide picture). */
   function draw(ref, opts) {
     if (isOpen || drawn || !REF_RE.test(ref)) return false;
+    afterClose = false; // another title takes the place: the press is no longer wanted
     if (leaving) leaving();
     letGo();
     closeDialogs();
@@ -704,6 +706,7 @@
     dropPicture();
     var wasOpen = isOpen;
     isOpen = true;
+    afterClose = false;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();
     if (wasOpen) {
@@ -793,6 +796,8 @@
     e.stopPropagation();
     afterClose = true;
     requestClose();
+    // A close that never comes must not leave the press waiting for some later one.
+    setTimeout(function () { afterClose = false; }, 1000);
   });
 
   /* *aside*: another page takes the place of what is under the title, which
