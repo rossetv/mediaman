@@ -433,6 +433,18 @@ def test_an_evicted_film_s_card_says_its_year_as_any_film_s_does(titled, viewer,
     assert film["subtitle"] == "Movie · 1989"
 
 
+def test_an_evicted_film_s_card_keeps_its_year_once_a_scan_has_pruned_its_library_row(
+    titled, viewer, conn, monkeypatch
+):
+    _evict(conn, "70", "Windward", tmdb_id=44)
+    told = {44: {"year": 2019}}
+    monkeypatch.setattr(all_titles, "held_details", lambda _kind, tmdb_id: told.get(tmdb_id))
+
+    (film,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert film["subtitle"] == "Movie · 2019"
+
+
 def test_no_card_names_the_disk_an_eviction_kept_free(titled, read, conn):
     _evict(conn, "70", "Windward", tmdb_id=44)
 

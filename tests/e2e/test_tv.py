@@ -299,7 +299,7 @@ def test_a_season_downloaded_again_opens_ready_on_its_tab_with_the_place_left_in
     assert tv.focused() == "Download seasons"
     tv.press("Enter")
     tv.page.wait_for_selector(".tvt-pick")
-    assert tv.focused() == "Download 1 season"
+    assert tv.focused() == "Ask for 1 season"
     tv.press("Enter")
     tv.page.wait_for_selector(".tvt-say:text-is('Queued')")
     watch_app.download("The Long Coast", "queued", seasons=[2])

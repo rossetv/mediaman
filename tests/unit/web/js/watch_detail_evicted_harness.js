@@ -417,11 +417,29 @@ const scenarios = {
     click(p.doc, go());
     const pressed = { go: go().textContent, queued: go().classList.contains('is-queued') };
     await settle();
-    return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons),
+    return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons), note: p.text('.ttl__evicted'),
       toasts: p.toasts.map((t) => t.message), actions: p.toasts.map((t) => t.o && t.o.action && t.o.action.label) } };
   },
 
   async seasonsBackNoEmail() { return scenarios.seasonsBack('none'); },
+
+  // A show not in the library with Season 1 evicted and Season 2 never had: its Download is drawn,
+  // and the line under it says when and why.
+  async partlyEvicted() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
+    const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
+      status: 'not_asked', asked: false, askable: true, refusal: null });
+    const gone = { season: 1, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step: 'evicted', pct: null };
+    const show = base({ ref: 'tmdb-tv-90', kind: 'show', title: 'The Long Coast', download_again: false, sonarr_tracked: false, seasons_request: ask,
+      seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone],
+      evicted_note: 'Season 1 was evicted on 21 November to make room for Brightwater.',
+      download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 90, request: ask } });
+    const p = load({ routes: { '/api/watch/title/tmdb-tv-90': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-tv-90', { title: 'The Long Coast' });
+    await settle();
+    return { primary: primary(p) && primary(p).text, note: p.text('.ttl__evicted') };
+  },
 
   // A show whose TMDB lookup failed: the reply names the evicted season only in evicted_seasons.
   async seasonOnlyEvicted() {

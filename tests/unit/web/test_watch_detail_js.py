@@ -2360,8 +2360,7 @@ def test_an_evicted_film_reads_as_any_film_to_download_with_one_line_of_why() ->
 def test_download_again_promises_no_email_to_someone_without_one() -> None:
     out = _evicted("filmNoEmail")
     assert out["toasts"] == [
-        "The Lantern Keepers is queued to download again. "
-        "No email is set up, so you won’t be told by email."
+        "The Lantern Keepers is queued. No email is set up, so you won’t be told by email."
     ]
     assert out["link"] == "/?you=profile/notifications"
     assert "you’ll get an email" not in out["under"]
@@ -2369,7 +2368,7 @@ def test_download_again_promises_no_email_to_someone_without_one() -> None:
 
 def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
     out = _evicted("filmNoMailServer")
-    assert out["toasts"] == ["The Lantern Keepers is queued to download again."]
+    assert out["toasts"] == ["The Lantern Keepers is queued."]
     assert out.get("link") is None
     assert "email" not in out["under"]
 
@@ -2379,8 +2378,7 @@ def test_seasons_downloaded_again_by_someone_with_no_email_offer_the_notificatio
 ):
     toast = _evicted("seasonsBackNoEmail")["after"]
     assert toast["toasts"] == [
-        "The Long Coast is queued to download again. "
-        "No email is set up, so you won’t be told by email."
+        "The Long Coast is queued. No email is set up, so you won’t be told by email."
     ]
     assert toast["actions"] == ["Notification settings"]
 
@@ -2390,7 +2388,7 @@ def test_download_again_goes_queued_at_once_then_downloading_in_full_colour() ->
     queued, downloading = out["queued"], out["downloading"]
     assert (queued["primary"], queued["posted"]) == ("Queued", ["/api/media/redownload"])
     assert queued["toasts"] == [
-        "The Lantern Keepers is queued to download again. You’ll get an email when it’s ready."
+        "The Lantern Keepers is queued. You’ll get an email when it’s ready."
     ]
     assert (downloading["primary"], downloading["drained"], downloading["kind"]) == (
         "Downloading 40%",
@@ -2491,8 +2489,18 @@ def test_evicted_seasons_read_as_any_not_on_disk_and_are_brought_back_from_the_p
         [[2]],
     )
     assert out["after"]["toasts"] == [
-        "The Long Coast is queued to download again. You’ll get an email when it’s ready."
+        "The Long Coast is queued. You’ll get an email when it’s ready."
     ]
+    # The line follows the seasons read again: only Season 3 is still away.
+    assert out["after"]["note"] == (
+        "Season 3 was evicted on 21 November to make room for Brightwater."
+    )
+
+
+def test_a_show_partly_evicted_says_when_and_why_under_its_download() -> None:
+    out = _evicted("partlyEvicted")
+    assert out["primary"].startswith("Download")
+    assert out["note"] == "Season 1 was evicted on 21 November to make room for Brightwater."
 
 
 def test_an_evicted_season_the_reply_lists_only_as_evicted_is_a_chip_that_can_be_picked() -> None:

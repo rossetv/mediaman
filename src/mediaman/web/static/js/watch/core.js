@@ -134,7 +134,7 @@
 
   function toastQueuedAgain(name, mail) {
     var line = mailLine(mail);
-    toast(name + ' is queued to download again.' + (line ? ' ' + line : ''), queuedAgainOpts(mail));
+    toast(name + ' is queued.' + (line ? ' ' + line : ''), queuedAgainOpts(mail));
   }
 
   /* A line from the card's button knows nothing of the person's email: ask, and promise

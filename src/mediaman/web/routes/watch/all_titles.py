@@ -9,6 +9,7 @@ was evicted for room and is not back, each card as an ordinary title's.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -23,7 +24,7 @@ from mediaman.services.eviction.disks import library_disks
 from mediaman.services.eviction.line import line_for
 from mediaman.services.eviction.playing import playing_now
 from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.watch_catalog import ArrView
+from mediaman.services.watch_catalog import ArrView, held_details
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import (
@@ -36,6 +37,8 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.repository.watch_progress import later, set_aside_film_watches
 from mediaman.web.routes.watch.library_order import library_page
+
+logger = logging.getLogger(__name__)
 
 # (value, label, admins only)
 TYPES = (
@@ -116,10 +119,20 @@ def room_for(detail: str, keep_free_gb: int, *, admin: bool = False) -> str | No
     if not name:
         return None
     if kind == "for":
-        return f"To make room for {name}"
+        return f"To make room for {_download_said(name)}"
     if kind == "keep_free":
         return f"To keep {keep_free_gb} GB free on {name}" if admin else "To make room"
     return None
+
+
+def _download_said(name: str) -> str:
+    """A download as a sentence names it: "Show · Season 2" as "Season 2 of Show"."""
+    show, dot, part = name.rpartition(" \u00b7 ")
+    if dot and part == "Specials":
+        return f"the specials of {show}"
+    if dot and part.startswith("Season ") and part[len("Season ") :].isdigit():
+        return f"{part} of {show}"
+    return name
 
 
 def _seasons_said(numbers: Sequence[int]) -> str:
@@ -419,15 +432,32 @@ _BADGE_OF: dict[str, str] = {
 }
 
 
-def _years(conn: sqlite3.Connection, keys: Sequence[str]) -> dict[str, int]:
-    """The year of each evicted film, by the key it had, from its old library row."""
-    if not keys:
+def _years(
+    conn: sqlite3.Connection, films: Sequence[dict[str, Any]], arr: ArrView | None
+) -> dict[str, int]:
+    """The year of each evicted film, by the key it had: from its old library row, or once a
+    scan has pruned that, Radarr's or the one TMDB told before. Nobody is asked."""
+    if not films:
         return {}
     rows = conn.execute(
         "SELECT id, year FROM media_items WHERE id IN (SELECT value FROM json_each(?))",
-        (json.dumps(list(keys)),),
+        (json.dumps([g["media_key"] for g in films]),),
     )
-    return {r["id"]: r["year"] for r in rows if r["year"]}
+    years: dict[str, int] = {r["id"]: r["year"] for r in rows if r["year"]}
+    for g in films:
+        if g["media_key"] not in years and g["tmdb_id"] and (year := _told_year(g["tmdb_id"], arr)):
+            years[g["media_key"]] = year
+    return years
+
+
+def _told_year(tmdb_id: int, arr: ArrView | None) -> int | None:
+    year = (arr.caches.get("radarr_movies", {}).get(tmdb_id) or {}).get("year") if arr else None
+    if not year:
+        try:
+            year = (held_details("movie", tmdb_id) or {}).get("year")
+        except Exception:  # a failed ask of TMDB is kept for a while and raised again
+            logger.warning("Failed to read what is held of film %s", tmdb_id, exc_info=True)
+    return year if isinstance(year, int) and year > 0 else None
 
 
 def _evicted_cards(
@@ -443,7 +473,7 @@ def _evicted_cards(
     by_ids = {("tvdb", s.tvdb_id): s for s in shows if s.tvdb_id} | {
         ("tmdb", s.tmdb_id): s for s in shows if s.tmdb_id
     }
-    years = _years(conn, [g["media_key"] for g in groups if not g["seasons"]])
+    years = _years(conn, [g for g in groups if not g["seasons"]], arr)
     cards = []
     for g in groups:
         show = bool(g["seasons"])

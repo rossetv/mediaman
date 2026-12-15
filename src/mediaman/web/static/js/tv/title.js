@@ -504,15 +504,17 @@
       button(row, 'Try again', '', function () { retry(s, this); }, 'is-pri');
     }
     var film = filmBack(s, d), gone = seasonsBack(s, d), going = film || showGoing(gone);
-    var picks = pickable(s);
+    var picks = pickable(s), again = null;
     // Named as any title's button is: what was evicted reads as anything else not on disk.
     var asks = d.in_library ? 'Download seasons' : 'Request';
     if (film && film.step === 'evicted') {
-      button(row, 'Request', '', function () { againFilm(s); }, 'is-pri tvt-main').mmKey = 'again';
+      button(row, 'Request', '', function () { askFilm(s, true); }, 'is-pri tvt-main').mmKey = 'again';
     } else if (going) {
       stateIn(row, going, function () { onItsWaySaid(s); });
     } else if (againNumbers(s, d).length) {
-      button(row, picks.length ? 'Download again' : asks, '', function () { pickSeasons(s, true); }, s.go ? 'tvt-main' : 'is-pri tvt-main').mmKey = 'again';
+      // One button for the seasons evicted and those never had: its picker lists them all.
+      again = button(row, asks, '', function () { pickSeasons(s); }, s.go ? 'tvt-main' : 'is-pri tvt-main');
+      again.mmKey = 'again';
     }
     var flight = !film && !d.in_library && d.download && d.download.state;
     // A show whose seasons are all on their way has nothing to press: its state stands in the row,
@@ -521,8 +523,8 @@
     if (s.asked || flight || coming) {
       // It takes the focus, so that a button it stands for leaves the focus on the row.
       row.appendChild(node('span', 'tvt-state', s.asked || (flight ? stateOf(d.download) : coming))).setAttribute('data-f', '');
-    } else if (picks.length) {
-      button(row, asks, '', function () { pickSeasons(s, false); }, s.go || going ? '' : 'is-pri');
+    } else if (picks.length && !again) {
+      button(row, asks, '', function () { pickSeasons(s); }, s.go || going ? '' : 'is-pri');
     } else if (!film && !d.in_library && d.download && d.kind === 'movie') {
       button(row, 'Request', '', function () { askFilm(s); }, 'is-pri');
     }
@@ -834,7 +836,7 @@
       s.pressed = false;
       if (!(status === 409 && NO_VIEWER[got.error])) {
         var told = typeof got.message === 'string' && got.message.length < 200 ? got.message : '';
-        TV.toast(status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t download it again. Try again.'));
+        TV.toast(status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t download it. Try again.'));
       }
       if (!s.gone) { actions(s); paint(s); }
     });
@@ -1148,31 +1150,33 @@
     return body.tmdb_id ? body : null;
   }
 
-  function askFilm(s) {
+  /* Asked first, as any film is; one evicted comes back by Download again. */
+  function askFilm(s, evicted) {
     TV.dialog({
       title: 'Request ' + s.data.title + '?',
       text: 'mediaman looks for a copy. It shows in Downloads on Home.',
-      buttons: [{ label: 'Request', go: function () { request(s, null); } }, { label: 'Cancel' }],
+      buttons: [{ label: 'Request', go: function () { if (evicted) againFilm(s); else request(s, null); } }, { label: 'Cancel' }],
     });
   }
 
-  /* The season picker, every season in it ticked: those to ask for, or those evicted, to download
-     `again`. */
-  function pickSeasons(s, again) {
-    var list = again ? againable(s) : pickable(s), chosen = [];
+  /* The season picker, every season in it ticked: those never had and those evicted alike. Asked
+     for with one evicted among them, they are downloaded `again`, all in one request. */
+  function pickSeasons(s) {
+    var gone = againNumbers(s, s.data);
+    var list = pickable(s).concat(againable(s)).sort(function (a, b) { return a.number - b.number; }), chosen = [];
     if (!list.length) return;
     var dim = node('div', 'tvx-dim');
     var box = dim.appendChild(node('div', 'tvx-dlg tvt-pick'));
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.appendChild(node('h2', '', s.data.in_library ? 'Download seasons' : 'Request ' + s.data.title));
-    box.appendChild(node('p', '', again ? 'Choose the seasons to download.' : 'Choose the seasons to ask for.'));
+    box.appendChild(node('p', '', 'Choose the seasons to ask for.'));
     var chips = TV.focus.row(box.appendChild(node('div', 'tvt-chips')));
     var buttons = TV.focus.row(box.appendChild(node('div', 'tvx-btns')));
     var ask = null;
     var count = function () {
       var n = plural(chosen.length, 'season', 'seasons');
-      ask.textContent = !chosen.length ? 'Choose a season' : again ? 'Download ' + n : 'Ask for ' + n;
+      ask.textContent = !chosen.length ? 'Choose a season' : 'Ask for ' + n;
       ask.classList[chosen.length ? 'remove' : 'add']('is-off');
       ask.setAttribute('aria-disabled', chosen.length ? 'false' : 'true');
     };
@@ -1191,6 +1195,7 @@
     ask = button(buttons, '', '', function () {
       if (!chosen.length) return;
       var numbers = chosen.slice().sort(function (a, b) { return a - b; });
+      var again = numbers.some(function (n) { return gone.indexOf(n) >= 0; });
       TV.close(function () { if (again) askAgain(s, numbers); else request(s, numbers); });
     }, 'tvx-btn');
     button(buttons, 'Cancel', '', function () { TV.close(); }, 'tvx-btn');

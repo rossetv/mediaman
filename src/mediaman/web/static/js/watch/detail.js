@@ -2713,7 +2713,7 @@
     return line;
   }
 
-  function queuedAgain(title, d) { return (title + ' is queued to download again. ' + core.mailLine(d && d.download && d.download.mail)).trim(); }
+  function queuedAgain(title, d) { return (title + ' is queued. ' + core.mailLine(d && d.download && d.download.mail)).trim(); }
 
   /* Whether Ready is still to stand before Play takes its place. */
   function holdingReady(c) { return !!c.readyAt && Date.now() - c.readyAt < PLAY_MS; }
@@ -3068,7 +3068,7 @@
     dl.addEventListener('click', submitDownload);
     actions.appendChild(dl);
     if (!k.busy) labelDownload(dl, d);
-    var gone = back && !k.busy && !k.error && (tv ? wholeShowEvicted(d) : evictedNow(d)) ? evictedNote(d) : null;
+    var gone = !k.busy && !k.error ? evictedNote(d) : null;
     if (gone) under.appendChild(gone);
     if (d.draft && seasonPickable(d)) {
       // Which seasons are out is the page's to say.
@@ -3794,11 +3794,13 @@
     d.seasons_request = data.seasons_request;
     d.also_starts = data.also_starts;
     d.evicted_seasons = data.evicted_seasons;
+    var noted = d.evicted_note !== data.evicted_note;
+    d.evicted_note = data.evicted_note;
     noteSeasonsBack(c);
     if (!d.in_library && takeDownload(c.ref, downloadOf(data))) {
       redrawActions(c.ref);
       schedulePoll(POLL_MS);
-    }
+    } else if (noted) redrawActions(c.ref);
     noteTaken(c);
     drawSeasons();
     scheduleSeasons();

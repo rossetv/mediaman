@@ -195,7 +195,7 @@ def test_download_again_goes_queued_downloading_ready_play_and_the_row_leaves():
         "Play Windward",
     ]
     assert out["asked"] == [["/api/media/redownload", {"title": "Windward", "tmdb_id": 6014}]]
-    assert out["toast"].startswith("Windward is queued to download again.")
+    assert out["toast"].startswith("Windward is queued.")
     assert out["during"] == ["Windward", "Sundial"]
     assert out["after"] == ["Sundial"]
     assert out["followed"] == ["/api/watch/again?movie=6014"]
@@ -212,7 +212,7 @@ def test_a_title_that_does_not_come_back_is_asked_after_at_the_usual_pace_in_tim
 def test_a_title_an_admin_deleted_since_the_press_leaves_the_list_unannounced():
     out = _run("againGone")
     assert out["rows"] == ["Sundial"]
-    assert out["toast"].startswith("Windward is queued to download again.")
+    assert out["toast"].startswith("Windward is queued.")
     assert out["askedAfter"] is False
 
 

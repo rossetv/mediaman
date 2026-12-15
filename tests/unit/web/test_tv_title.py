@@ -577,6 +577,19 @@ async function titled(ref, data, more) {
   t.tabs = () => top().querySelectorAll('.tvt-tab').map((b) => b.textContent);
   t.hit = (text, sel = '[data-f]') => doc.querySelectorAll(sel).filter((n) => n.textContent.indexOf(text) >= 0)[0].click();
   t.bodies = (p) => t.paths(p).map((c) => c.body);
+  t.dialog = () => {
+    const dim = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
+    const dlg = dim && dim.querySelector('.tvx-dlg');
+    return dlg && { title: dlg.children[0].textContent, text: dlg.children[1].textContent, focused: t.look().focused };
+  };
+  // Request pressed, then Request again in the dialog that asks first.
+  t.request = async () => {
+    t.key(OK);
+    await t.step(400);
+    t.asked = t.dialog();
+    t.key(OK);
+    await t.step(50);
+  };
   return t;
 }
 
@@ -587,6 +600,11 @@ const scenarios = {
     const out = { evicted: t.look() };
     t.answers['app/redownload'] = { ok: true };
     t.key(OK);
+    await t.step(400);
+    out.dialog = t.dialog();
+    out.early = t.paths('app/redownload').length;
+    t.key(OK);
+    await t.step(50);
     out.pressed = t.look();
     await t.step(50);
     out.sent = { again: t.bodies('app/redownload'), request: t.paths('app/request').length, toast: t.look().toast };
@@ -609,7 +627,7 @@ const scenarios = {
   async refused(how) {
     const t = await titled('tmdb-movie-77', film('evicted', null));
     t.answers['app/redownload'] = how === 'offline' ? [502, null] : [403, { ok: false, error: 'admins_only', message: 'Only an admin can bring this back.' }];
-    t.key(OK);
+    await t.request();
     await t.step(50);
     const out = t.look();
     await t.step(AGAIN_MS * 2);
@@ -631,7 +649,7 @@ const scenarios = {
     const t = await titled('tmdb-movie-77', kept('evicted', null));
     const out = { evicted: t.look() };
     t.answers['app/redownload'] = { ok: true };
-    t.key(OK);
+    await t.request();
     out.pressed = t.look();
     await t.step(50);
     t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
@@ -649,7 +667,7 @@ const scenarios = {
     const kept = (step, pct) => film(step, pct, { evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
     const t = await titled('tmdb-movie-77', kept('evicted', null));
     t.answers['app/redownload'] = { ok: true };
-    t.key(OK);
+    await t.request();
     await t.step(50);
     t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
     await t.step(AGAIN_MS + 50);
@@ -674,7 +692,7 @@ const scenarios = {
     const plain = { play: { label: 'Play', href: '/watch/play/201' } };
     const t = await titled('tmdb-movie-77', kept('evicted', null));
     t.answers['app/redownload'] = { ok: true };
-    t.key(OK);
+    await t.request();
     await t.step(50);
     t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
     t.answers['app/title/movie-201'] = { ...back, ...plain, library_ref: '', download: { state: 'in_library' } };
@@ -746,7 +764,7 @@ const scenarios = {
     t.hit('Download seasons');
     await t.step(50);
     const dlg = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
-    out.picker = { title: dlg.querySelector('.tvt-pick').firstChild.textContent, chips: dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent), focused: t.look().focused };
+    out.picker = { title: dlg.querySelector('.tvt-pick').firstChild.textContent, text: dlg.querySelector('.tvt-pick').children[1].textContent, chips: dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent), focused: t.look().focused };
     t.hit('Season 3', '.tvt-chip');
     out.one = t.look().focused;
     t.answers['app/request'] = { ok: true, outcome: 'queued' };
@@ -759,6 +777,25 @@ const scenarios = {
     t.answers['app/title/show-5'] = show(['ready', 'evicted']);
     await t.step(AGAIN_MS + 50);
     out.ready = { ...t.look(), tabs: t.tabs() };
+    out.errors = t.errors;
+    return out;
+  },
+  // Season 2 evicted, season 3 never had: one button, one picker, one request for both.
+  async mixed() {
+    const data = show(['evicted', 'evicted']);
+    data.evicted_seasons = data.evicted_seasons.slice(0, 1);
+    data.evicted_note = 'Season 2 was evicted on 21 November to make room.';
+    const t = await titled('show-5', data);
+    const out = { buttons: t.look().buttons };
+    t.hit('Download seasons');
+    await t.step(50);
+    const dlg = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
+    out.chips = dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent);
+    out.focused = t.look().focused;
+    t.answers['app/request'] = { ok: true, outcome: 'queued' };
+    t.key(OK);
+    await t.step(400);
+    out.bodies = t.bodies('app/request');
     out.errors = t.errors;
     return out;
   },
@@ -863,7 +900,14 @@ def test_an_evicted_film_comes_back_by_one_press_queued_at_once_then_followed_to
     assert out["evicted"]["tone"] == "tvt-note is-quiet"
     assert out["evicted"]["buttons"] == ["Request"]
     assert out["evicted"]["focused"] == "Request"
-    # Queued before the server answers, where the button was, with the focus on it.
+    # Asked first, as any film is, and nothing sent till the dialog says so.
+    assert out["dialog"] == {
+        "title": "Request Lantern?",
+        "text": "mediaman looks for a copy. It shows in Downloads on Home.",
+        "focused": "Request",
+    }
+    assert out["early"] == 0
+    # Queued at once, where the button was, with the focus on it.
     assert out["pressed"]["buttons"] == ["Queued"] and out["pressed"]["focused"] == "Queued"
     # A film comes back by Re-download, which anyone may ask for, never by a new request.
     assert out["sent"]["again"] == [{"title": "Lantern", "tmdb_id": 77}]
@@ -917,10 +961,12 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
     assert before["buttons"] == ["Play S1 E1", "Download seasons"]
     assert before["note"] == "Seasons 2–3 were evicted on 21 November to make room."
     picker = out["picker"]
+    # Worded as the picker of any seasons to ask for.
     assert picker["title"] == "Download seasons"
+    assert picker["text"] == "Choose the seasons to ask for."
     assert picker["chips"] == ["Season 2", "Season 3"]
-    assert picker["focused"] == "Download 2 seasons"
-    assert out["one"] == "Download 1 season"
+    assert picker["focused"] == "Ask for 2 seasons"
+    assert out["one"] == "Ask for 1 season"
     asked = out["asked"]
     # Watched for again as well as searched for, as it was before it was evicted.
     assert asked["bodies"] == [
@@ -941,6 +987,25 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
     assert ready["buttons"] == ["Play S1 E1", "Download seasons"]
     assert ready["kick"] == "Show" and ready["toast"] == ""
     assert ready["note"] == "Season 2 is ready."
+    assert out["errors"] == []
+
+
+def test_a_show_with_a_season_evicted_and_one_never_had_asks_for_both_through_one_picker(
+    evicted,
+) -> None:
+    out = evicted("mixed")
+    assert out["buttons"] == ["Play S1 E1", "Download seasons"]
+    assert out["chips"] == ["Season 2", "Season 3"]
+    assert out["focused"] == "Ask for 2 seasons"
+    assert out["bodies"] == [
+        {
+            "media_type": "tv",
+            "tmdb_id": 55,
+            "title": "Long Coast",
+            "search_seasons": [2, 3],
+            "monitored_seasons": [2, 3],
+        }
+    ]
     assert out["errors"] == []
 
 
