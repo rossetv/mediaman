@@ -177,3 +177,13 @@ def test_without_the_dialog_each_read_says_how_to_go_on():
 
     assert out["all"] == ["rejected"] * 2
     assert len(out["toasts"]) == 2
+
+
+@pytest.mark.parametrize("stayed", ["pointerdown", "keydown", "pageshow", "time"])
+def test_a_read_asked_for_while_the_page_is_going_is_sent_once_it_has_stayed(stayed):
+    out = _run(leaving=stayed)
+
+    # Safari refuses a request started while the page goes, and logs it as an error.
+    assert out["whileGoing"] == {"sent": 0, "settled": "pending"}
+    assert out["sent"] == 1
+    assert out["settled"] == "resolved"

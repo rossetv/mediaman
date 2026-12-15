@@ -98,7 +98,9 @@
 
   /* Not MM.api: its 401 leads to the login page, which nobody here asked for. */
   function get(signal) {
-    return fetch(URL, { credentials: 'same-origin', signal: signal }).then(function (resp) {
+    return MM.api.whenStaying(function () {
+      return fetch(URL, { credentials: 'same-origin', signal: signal });
+    }).then(function (resp) {
       if (!resp.ok) throw Object.assign(new Error('http'), { status: resp.status });
       return resp.json();
     });

@@ -10,6 +10,7 @@ const status = Number(process.argv[3] || 422);
 const window = {
   location: { href: 'http://x/login', pathname: '/login', search: '', hash: '' },
   fetch: () => Promise.resolve({ status, ok: false, statusText: 'Unprocessable', json: () => Promise.resolve(body) }),
+  addEventListener() {},
 };
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
 window.MM.api.post('/api/x', {}).catch((err) => process.stdout.write(JSON.stringify(window.MM.api.messageOf(err, 'FALLBACK'))));
