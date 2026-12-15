@@ -231,6 +231,10 @@ def test_the_line_says_why_there_are_no_new_picks_to_be_had() -> None:
         "AI isn’t available right now.",
         None,
     )
+    assert (out["paused"]["text"], out["paused"]["button"]) == (
+        "New picks are paused until 1 January.",
+        None,
+    )
     assert {v["posts"] for k, v in out.items() if k != "off"} == {0}
     assert out["off"] is False
 

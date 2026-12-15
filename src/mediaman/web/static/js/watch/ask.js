@@ -102,6 +102,7 @@
         // Answers left today: a number, or none known. Asking on its own is on unless switched off.
         left: typeof data.left === 'number' ? data.left : null,
         auto: data.auto !== false,
+        resumes: data.resumes || null, // when new AI answers start again, while they are paused
         why: data.why || null, // why there is no AI, where there is none
         provider: data.provider || 'OpenAI'
       };
@@ -156,6 +157,7 @@
 
   /* Whether a wish is asked once the person pauses: they have not switched it off, and it leaves
      them a few answers of the day to ask for themselves. */
+  function pausedUntil() { return available() && state.resumes ? state.resumes : ''; }
   function autoOk() { return available() && state.auto && !(state.left !== null && state.left <= LOW); }
 
   /* Whether *text* would be a wish, were the AI on. */
@@ -444,11 +446,11 @@
           }
           poll(g, run, POLL_TRIES);
         }
-        else refuse(g, data.error === 'unavailable' ? { error: data.error, data: data } : null);
+        else refuse(g, data.error === 'unavailable' || data.error === 'paused' ? { error: data.error, data: data } : null);
       }, function (err) {
         if (g.left) return;
         var gone = err && err.status >= 400 && err.status < 500 && err.status !== 429;
-        if (gone || tries <= 1) refuse(g, err && err.error === 'unavailable' ? err : null);
+        if (gone || tries <= 1) refuse(g, err && (err.error === 'unavailable' || err.error === 'paused') ? err : null);
         else poll(g, run, tries - 1);
       });
     }, POLL_MS);
@@ -511,6 +513,7 @@
     if (code === 'unavailable' || ((code === 'limit' || code === 'limit_everyone') && limit === 0)) {
       return { off: true, why: code === 'unavailable' ? data.why || (state && state.why) : 'off', title: 'AI isn’t available right now', text: search };
     }
+    if (code === 'paused') return { title: 'AI answers are paused until ' + (data.resumes || 'next month'), text: search };
     if (code === 'limit') {
       return {
         title: limit === null ? 'That’s today’s AI answers' : 'That’s today’s ' + limit + (limit === 1 ? ' AI answer' : ' AI answers'),
@@ -546,7 +549,7 @@
     ended(g);
     // Asked on its own, and switched off on another device since, too few answers left, or another
     // tab's run going: it waits for Return, and says nothing of it.
-    if (g.auto && /^(auto_off|auto_low|running)$/.test(code || '')) {
+    if (g.auto && /^(auto_off|auto_low|running|paused)$/.test(code || '')) {
       if (code === 'auto_off' && state) state = Object.assign({}, state, { auto: false });
       if (code === 'auto_low' && state && !(state.left !== null && state.left <= LOW)) state = Object.assign({}, state, { left: LOW });
       item.halted = true;
@@ -1188,6 +1191,7 @@
     fits: fits,
     canAsk: canAsk,
     autoOk: autoOk,
+    pausedUntil: pausedUntil,
     shaped: shaped,
     record: record,
     forget: forget,

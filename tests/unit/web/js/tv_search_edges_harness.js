@@ -150,9 +150,9 @@ const scenarios = {
     return { seen: [...new Set(seen)], again: t.searches().slice(searched) };
   },
   // Each way asking fails says so in its own words.
-  async askFails(status, error) {
+  async askFails(status, error, resumes) {
     const t = await onSearch({ ai: true, 'app/search?q=space%20films&only=library': NONE, 'app/search?q=space%20films': NONE,
-      'app/ask': Number(status) ? [Number(status), { ok: false, error }] : [500, null] });
+      'app/ask': Number(status) ? [Number(status), { ok: false, error, resumes }] : [500, null] });
     await t.input('space films');
     await t.step(700);
     t.win.TV.focus.to(t.ask());
@@ -164,7 +164,7 @@ const scenarios = {
   async runFails(how) {
     const t = await onSearch({ ai: true, 'app/search?q=space%20films&only=library': NONE, 'app/search?q=space%20films': NONE,
       'app/ask': [202, { ok: true, status: 'running', run_id: 5 }],
-      'app/ask/5': how === 'failed' ? { ok: true, status: 'failed', run_id: 5 } : { ok: true, status: 'running', run_id: 5 } });
+      'app/ask/5': how === 'failed' ? { ok: true, status: 'failed', run_id: 5 } : how === 'paused' ? { ok: true, status: 'failed', run_id: 5, error: 'paused', resumes: '1 January' } : { ok: true, status: 'running', run_id: 5 } });
     await t.input('space films');
     await t.step(700);
     t.win.TV.focus.to(t.ask());

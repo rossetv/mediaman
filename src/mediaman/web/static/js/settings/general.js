@@ -93,6 +93,7 @@
       // As text: an emptied field is refused, where a 0 would switch the AI off.
       ai_questions_per_day:  v('ai_questions_per_day'),
       ai_everyone_per_day:   v('ai_everyone_per_day'),
+      ai_monthly_budget:     v('ai_monthly_budget'),
       ai_picks_per_person:   v('ai_picks_per_person'),
       ai_people_per_scan:    v('ai_people_per_scan'),
       ai_refresh_every_days: v('ai_refresh_every_days'),

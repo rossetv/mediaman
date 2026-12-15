@@ -478,6 +478,9 @@
 
   /* ── The line by the AI switch ── */
   var aiRefused = false;
+  /* How full the month's AI budget is as the page was drawn: 'near', 'over' or '' (it cannot change under the page). */
+  var aiBudget = '';
+  var aiResumes = '';
 
   function aiLine() { return document.getElementById('setg-ai-need'); }
 
@@ -487,9 +490,9 @@
     if (!line) return;
     var sw = document.querySelector('[data-target="suggestions_enabled"]');
     var on = !sw || sw.getAttribute('aria-checked') === 'true';
-    var need = aiRefused ? 'refused' : on && !picks.hasKey ? 'key' : '';
+    var need = aiRefused ? 'refused' : on && !picks.hasKey ? 'key' : aiBudget ? 'budget' : '';
     var name = aiName(picks.provider);
-    var said = need + ':' + name;
+    var said = need + ':' + name + ':' + aiBudget;
     if (line.getAttribute('data-said') === said || (!need && !line.getAttribute('data-need'))) return;
     line.setAttribute('data-need', need);
     line.setAttribute('data-said', said);
@@ -498,8 +501,14 @@
     var text = line.querySelector('p');
     var link = document.createElement('a');
     link.href = '#intg-ai';
-    link.textContent = need === 'refused' ? 'AI card' : name + ' key';
+    link.textContent = need === 'key' ? name + ' key' : 'AI card';
     text.textContent = '';
+    if (need === 'budget') {
+      text.append(aiBudget === 'over'
+        ? 'This month’s AI spending has reached its limit; new AI work is paused until ' + aiResumes + '. See the '
+        : 'This month’s AI spending is near its limit. See the ', link, '.');
+      return;
+    }
     text.append(need === 'refused' ? name + ' refused the key. Check it in the ' : 'Needs ' + (picks.provider === 'openai' ? 'an ' : 'a '), link, '.');
   }
 
@@ -507,6 +516,8 @@
     var line = aiLine();
     if (!line) return;
     aiRefused = line.getAttribute('data-need') === 'refused';
+    aiBudget = line.getAttribute('data-budget') || '';
+    aiResumes = line.getAttribute('data-resumes') || 'next month';
     readPicksSettings(fieldValue);
     // On the document, so the switch has flipped by the time the line is drawn.
     ['click', 'keydown'].forEach(function (type) {

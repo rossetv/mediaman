@@ -275,6 +275,7 @@
     var why = got && got.error;
     if (!status) return 'Can’t reach mediaman. Try again.';
     if (why === 'unavailable') return 'Ask isn’t available right now.';
+    if (why === 'paused') return 'AI answers are paused until ' + ((got && got.resumes) || 'next month') + '. Search still works.';
     if (why === 'limit') return 'You’ve used all of today’s questions.';
     if (why === 'limit_everyone') return 'Everyone’s questions for today are used up.';
     if (why === 'busy') return 'Ask is busy right now. Try again in a moment.';
@@ -313,7 +314,7 @@
       if (status !== 200 || got.status === 'failed' || !cards.length) {
         s.asked = null;
         if (status === 200 && got.status !== 'failed') TV.toast('No ideas for that. Try other words.');
-        else TV.toast(status === 200 && got.error !== 'unavailable' ? 'Ask couldn’t answer that. Try again.' : askFailed(status, got));
+        else TV.toast(status === 200 && got.error !== 'unavailable' && got.error !== 'paused' ? 'Ask couldn’t answer that. Try again.' : askFailed(status, got));
         return;
       }
       say(s, '');

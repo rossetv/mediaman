@@ -1501,3 +1501,56 @@ class TestTonight:
         _own(conn, 1)
         tmdb.failing = True
         assert self._get(amy, 120)["items"] == []
+
+
+class TestPausedByTheBudget:
+    def _spent(self, conn, dollars):
+        conn.execute(
+            "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, 'openai', 1, ?)",
+            (now_utc().strftime("%Y-%m"), dollars),
+        )
+        conn.commit()
+
+    def test_a_question_over_the_cap_is_told_when_answers_resume_and_asks_nothing(
+        self, amy, model, conn
+    ):
+        self._spent(conn, 200)
+        found = _ask(amy)
+        assert found["error"] == "paused"
+        assert found["resumes"].split()[0] == "1"
+        assert "$" not in json.dumps(found)
+        assert model.prompts == []
+
+    def test_a_question_answered_before_the_cap_is_still_given_free(self, amy, model, conn):
+        model.items = [_title("Alibi")]
+        assert _ask(amy)["status"] == "done"
+        asked = len(model.prompts)
+        self._spent(conn, 200)
+        assert _ask(amy)["status"] == "done"
+        assert len(model.prompts) == asked
+
+    def test_the_page_is_told_when_answers_resume_only_while_paused(self, amy, conn):
+        assert amy.get(BASE).json()["resumes"] is None
+        self._spent(conn, 200)
+        assert amy.get(BASE).json()["resumes"].split()[0] == "1"
+
+    def test_a_question_under_the_cap_is_answered(self, amy, model, conn):
+        self._spent(conn, 199)
+        model.items = [_title("Alibi")]
+        assert _ask(amy)["status"] == "done"
+
+    def test_a_cap_reached_during_the_run_ends_it_paused(self, amy, monkeypatch):
+        from datetime import date
+
+        from mediaman.services.ai.budget import AIPaused
+
+        def stopped(*_a, **_k):
+            raise AIPaused(date(2027, 1, 1))
+
+        monkeypatch.setattr(answers, "ask", stopped)
+        found = _ask(amy)
+        assert (found["status"], found["error"], found["resumes"]) == (
+            "failed",
+            "paused",
+            "1 January",
+        )

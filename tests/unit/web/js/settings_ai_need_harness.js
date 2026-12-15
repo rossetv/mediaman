@@ -12,7 +12,7 @@ const NEEDS = ['p', {}, 'Needs an ', ['a', { href: '#intg-ai' }, 'OpenAI key'], 
 const REFUSED = ['p', {}, 'OpenAI refused the key. Check it in the ', ['a', { href: '#intg-ai' }, 'AI card'], '.'];
 
 // The page as served: *need* is what the server found the switch lacks ('', 'key' or 'refused').
-async function load({ key = '', on = true, need = 'key' } = {}) {
+async function load({ key = '', on = true, need = 'key', budget = '' } = {}) {
   const doc = makeDocument();
   const add = (spec) => doc.body.appendChild(build(doc, spec));
   add(['input', { id: 'openai_api_key' }]).value = key;
@@ -25,8 +25,8 @@ async function load({ key = '', on = true, need = 'key' } = {}) {
     sw.setAttribute('aria-checked', String(now));
     input.value = String(now);
   });
-  add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need },
-    ['div', {}, need === 'refused' ? REFUSED : NEEDS]]);
+  add(['div', { id: 'setg-ai-need', class: 'setg-row-sub ai-need' + (need ? ' is-open' : ''), 'data-need': need, 'data-budget': budget, 'data-resumes': '1 January' },
+    ['div', {}, need === 'refused' ? REFUSED : need === 'budget' ? ['p', {}, 'This month’s AI spending is near its limit.'] : NEEDS]]);
   const card = add(['div', { id: 'intg-ai', class: 'intg-card is-collapsed' },
     ['div', { class: 'intg-card-hd', 'data-intg-toggle': '' }, ['h3', {}, ['button', { id: 'ai-fold', class: 'intg-fold' }, 'AI']]]]);
   const p = { doc, sw, input, card };
@@ -56,6 +56,17 @@ async function load({ key = '', on = true, need = 'key' } = {}) {
 }
 
 const scenarios = {
+  async budget() {
+    const out = {};
+    for (const budget of ['near', 'over']) {
+      const p = await load({ key: '****', need: 'budget', budget });
+      click(p.doc, p.sw);
+      out[budget + 'Off'] = p.look();
+      p.recheck(['scan_day'], { openai_api_key: '****', suggestions_enabled: 'false' });
+      out[budget + 'Saved'] = p.look();
+    }
+    return out;
+  },
   async flip() {
     const p = await load();
     click(p.doc, p.sw);

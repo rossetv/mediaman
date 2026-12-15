@@ -166,3 +166,36 @@ def test_the_month_s_use_is_one_line_naming_each_provider_dearest_first() -> Non
         "This month · 14 calls · about $1.08 (Claude $0.96, OpenAI $0.12)"
     )
     assert _usage(_card({})) == ""
+
+
+def test_with_a_cap_the_month_s_spend_is_said_once_by_the_budget_line() -> None:
+    cap = {"ai_monthly_budget": 200}
+    one = {"openai": {"calls": 14, "cost_usd": 12.3}}
+    html = _card(cap, ai_usage=one, ai_spent=12.3)
+    assert _usage(html) == "This month · 14 calls, all on OpenAI"
+    assert "$12 of $200 this month" in html
+    both = {"openai": {"calls": 5, "cost_usd": 0.12}, "anthropic": {"calls": 9, "cost_usd": 0.96}}
+    assert "$1.08" not in _usage(_card(cap, ai_usage=both, ai_spent=1.08))
+
+
+def _budget(html: str) -> str:
+    line = re.search(r'<div class="(ai2-budget[^"]*)" id="ai2-budget">(.*?)</p>', html, re.S)
+    if not line:
+        return ""
+    return line.group(1) + "|" + re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", line.group(2))).strip()
+
+
+def test_the_month_s_spend_shows_against_the_budget_and_warns_from_80_percent() -> None:
+    cap = {"ai_monthly_budget": 200}
+    assert _budget(_card(cap, ai_spent=12.3, ai_budget_warns=False)) == (
+        "ai2-budget|$12 of $200 this month"
+    )
+    near = _budget(_card(cap, ai_spent=170, ai_budget_warns=True, ai_resumes="1 January"))
+    assert near.startswith("ai2-budget is-near|$170 of $200 this month. Close to the limit")
+    over = _budget(_card(cap, ai_spent=210, ai_budget_warns=True, ai_resumes="1 January"))
+    assert over.startswith("ai2-budget is-over|$210 of $200 this month.")
+    assert over.endswith("New AI work is paused until 1 January.")
+
+
+def test_no_budget_shows_no_bar() -> None:
+    assert _budget(_card({"ai_monthly_budget": 0}, ai_spent=900)) == ""

@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from mediaman.core.time import now_utc
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services import watch_catalog as catalog
+from mediaman.services.ai.budget import AIPaused, resumes, until_text
 from mediaman.services.ai.call import key_state, provider_name
 from mediaman.services.infra import disk_cache, get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -99,6 +100,8 @@ class _Asked:
     at: datetime
     answer: dict[str, Any] | None = None
     key_refused: bool = False
+    #: When AI answers start again, once the month's spending cap stopped this run.
+    resumes: str = ""
     stage: str = ""
     #: The titles checked so far, while it runs.
     partial: list[Any] | None = None
@@ -262,6 +265,12 @@ def _unavailable(request: Request, conn: sqlite3.Connection, username: str) -> J
     return respond_err("unavailable", status=409, **({"why": why} if why else {}))
 
 
+def _paused(conn: sqlite3.Connection) -> JSONResponse | None:
+    """The refusal of new AI work once the month's spending cap is reached, else None."""
+    resumes_on = resumes(conn, now_utc())
+    return None if resumes_on is None else respond_err("paused", status=409, resumes=resumes_on)
+
+
 def _refused(refused: repo.Refused) -> JSONResponse:
     if refused.reason in ("running", "stopping"):
         return respond_err(refused.reason, status=409, run_id=refused.run_id)
@@ -297,6 +306,8 @@ def api_assist(request: Request, username: str = Depends(get_current_user)) -> J
             # Tonight needs TMDB alone: the model has no part in it.
             "tonight": _tmdb(request, conn) is not None,
             "why": None if available else _why_off(request, conn, username),
+            # When the month's cap is spent: the day new answers start again.
+            "resumes": resumes(conn, now_utc()),
             # The AI the answers and reasons are of, as people know it.
             "provider": provider_name(conn),
             "history": repo.uses_history(conn, user_id),
@@ -659,6 +670,9 @@ def _answer(
     stored = _fetch(conn, user_id, kind, key)
     if stored is not None and not fresh:
         return _done(request, conn, client, user_id, username, stored, base or stored)
+    # After the kept answers, which cost nothing: only a new ask is refused.
+    if (paused := _paused(conn)) is not None:
+        return paused
     if stored is not None:
         before = stored["titles"]
         question = replace(
@@ -702,6 +716,8 @@ def _answer(
             )
         except OpenAIUnavailable as exc:
             asked.key_refused = exc.refused
+            if isinstance(exc, AIPaused):
+                asked.resumes = until_text(exc.until)
             return
         if made is None:
             return
@@ -740,6 +756,16 @@ def api_run(
         status = repo.run_status(conn, user_id, run_id, now_utc())
     if status is None or (status == "done" and asked is None):
         return not_found()
+    if status == "failed" and asked is not None and asked.resumes:
+        return respond_ok(
+            {
+                "status": status,
+                "run_id": run_id,
+                "error": "paused",
+                "resumes": asked.resumes,
+                **_left(conn, user_id),
+            }
+        )
     if status == "failed" and asked is not None and asked.key_refused:
         return respond_ok(
             {

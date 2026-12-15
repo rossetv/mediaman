@@ -824,6 +824,7 @@ const scenarios = {
       noTmdbAdmin: await at(MINE.noKey, { admin: true, tmdb: false }),
       noTmdbViewer: await at(MINE.noKey, { tmdb: false }),
       refused: await at({ ...MINE.noKey, reason: 'unavailable' }),
+      paused: await at({ ...MINE.noKey, reason: 'paused', resumes: '1 January' }),
       off: !!rec(off.doc).querySelector('.rec-line'),
     };
   },
