@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import smtplib
 from typing import Protocol
 
@@ -74,6 +75,16 @@ def fold_subject(subject: str) -> str:
     that holds one still goes out. CR and LF are left for ``validate_header_value`` to refuse.
     """
     return subject.translate(_SUBJECT_SEPARATORS)
+
+
+_CONTROL_RUN = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+def one_line(text: str) -> str:
+    """*text* with each run of control characters, line breaks included, turned into a space
+    and the spaces tidied, so a title can sit in a subject without making it unsendable.
+    """
+    return " ".join(_CONTROL_RUN.sub(" ", text).split())
 
 
 def request_never_left(exc: Exception) -> bool:

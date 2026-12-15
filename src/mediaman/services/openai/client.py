@@ -326,18 +326,56 @@ class _StreamEnded(ValueError):
     """The stream ended without a completed answer."""
 
 
+# Characters to a token, low so that an estimate of a call cut off errs high on what it cost.
+_CHARS_PER_TOKEN = 3
+# Tokens a second a model may write, high so that the thinking of a call cut off, billed but
+# never streamed, is not counted low.
+_TOKENS_PER_SECOND = 200
+
+
+class _Heard:
+    """What a streamed call heard, for its usage when it ended without a completed answer."""
+
+    def __init__(self) -> None:
+        self.began = False
+        self.chars = 0
+        self.ended: object = None
+
+    def usage(self, body: dict[str, object], seconds: float) -> Usage | None:
+        """The usage the response that ended the stream gave, else one estimated from the
+        request and the text received, or, where the model may have thought, from what it could
+        have written in the *seconds* the call took, whichever is more, up to all it may write;
+        None when nothing was heard, so nothing was billed."""
+        if not self.began:
+            return None
+        if isinstance(self.ended, dict) and (
+            given := _usage_of(self.ended.get("usage"), self.ended.get("output"))
+        ):
+            return given
+        sent = len(str(body.get("instructions") or "")) + len(str(body.get("input") or ""))
+        output = -(-self.chars // _CHARS_PER_TOKEN)
+        reasoning = body.get("reasoning")
+        if not (isinstance(reasoning, dict) and reasoning.get("effort") == "none"):
+            written = int(max(0.0, seconds) * _TOKENS_PER_SECOND)
+            output = max(output, min(written, _MAX_OUTPUT_TOKENS))
+        return Usage(input=-(-sent // _CHARS_PER_TOKEN), output=output)
+
+
 def _streamed(
     body: dict[str, object],
     headers: dict[str, str],
     on_item: Callable[[dict[str, object]], None],
     on_event: Callable[[], None] | None,
+    so_far: _Heard,
 ) -> Any:
     """The completed response of a streamed call; *on_item* is given each item of the answer's
-    list as soon as it has arrived, and *on_event* told of every event, whatever it holds."""
+    list as soon as it has arrived, and *on_event* told of every event, whatever it holds.
+    *so_far* is kept up with what was heard."""
     reader = _ItemReader()
     completed: list[Any] = []
 
     def heard(data: str) -> None:
+        so_far.began = True
         if on_event is not None:
             on_event()
         # What is not an event, such as a closing "[DONE]" line, says nothing of the answer.
@@ -349,11 +387,14 @@ def _streamed(
             return
         kind = event.get("type")
         if kind == "response.output_text.delta":
-            for item in reader.feed(str(event.get("delta", ""))):
+            delta = str(event.get("delta", ""))
+            so_far.chars += len(delta)
+            for item in reader.feed(delta):
                 on_item(item)
         elif kind == "response.completed":
             completed.append(event.get("response"))
         elif kind in ("response.failed", "response.incomplete", "error"):
+            so_far.ended = event.get("response")
             raise _StreamEnded(f"OpenAI ended the answer with {kind}")
 
     _OPENAI_CLIENT.post(
@@ -510,6 +551,8 @@ def ask_openai(
     started = monotonic()
     usage: object = None
     output: object = None
+    so_far = _Heard()
+    body: dict[str, object] = {}
     try:
         body, headers = _build_request(
             prompt,
@@ -522,7 +565,7 @@ def ask_openai(
             schema=schema,
         )
         if on_item is not None and not web_search_active:
-            data = _streamed(body, headers, on_item, on_event)
+            data = _streamed(body, headers, on_item, on_event, so_far)
         else:
             data = _OPENAI_CLIENT.post(
                 "/v1/responses",
@@ -551,7 +594,9 @@ def ask_openai(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        log_usage(kind, "openai", model, monotonic() - started, _usage_of(usage, output), conn)
+        elapsed = monotonic() - started
+        used = _usage_of(usage, output) or so_far.usage(body, elapsed)
+        log_usage(kind, "openai", model, elapsed, used, conn)
     if items is None:
         raise OpenAIUnavailable
 

@@ -19,6 +19,7 @@ from mediaman.web.auth.password_hash import (
     create_user,
     delete_user,
     list_users,
+    reset_password,
     set_must_change_password,
     user_must_change_password,
     verify_password,
@@ -694,3 +695,50 @@ class TestDeleteUserReauthCleanupCatchNarrowed:
         # The delete transaction already committed before the best-effort
         # cleanup ran — the propagating bug does not undo it.
         assert [u["username"] for u in list_users(conn)] == ["alice"]
+
+
+class TestPasswordChangeEndsWaitingEmailChange:
+    @staticmethod
+    def _wait_for_change(conn):
+        from mediaman.web.auth.email_change import start_email_change
+
+        create_user(conn, "alice", "old-pass", enforce_policy=False)
+        return start_email_change(conn, "alice", "new@example.com")
+
+    @staticmethod
+    def _pending(conn):
+        return tuple(
+            conn.execute(
+                "SELECT pending_email, pending_email_at, pending_email_nonce"
+                " FROM admin_users WHERE username='alice'"
+            ).fetchone()
+        )
+
+    @staticmethod
+    def _link_applies(conn, change):
+        from mediaman.crypto import generate_email_change_token, validate_email_change_token
+        from mediaman.web.auth.email_change import link_waiting
+
+        token = generate_email_change_token(
+            user_id=change.user_id,
+            new_email=change.email,
+            current_email=change.current,
+            nonce=change.nonce,
+            secret_key="k" * 64,
+        )
+        payload = validate_email_change_token(token, "k" * 64)
+        assert payload is not None
+        return link_waiting(conn, payload, "k" * 64)
+
+    def test_own_change_drops_it(self, conn):
+        change = self._wait_for_change(conn)
+        assert self._link_applies(conn, change)
+        assert change_password(conn, "alice", "old-pass", "new-pass", enforce_policy=False)
+        assert self._pending(conn) == (None, None, None)
+        assert not self._link_applies(conn, change)
+
+    def test_forced_reset_drops_it(self, conn):
+        change = self._wait_for_change(conn)
+        assert reset_password(conn, "alice", "reset-pass", audit_actor="admin")
+        assert self._pending(conn) == (None, None, None)
+        assert not self._link_applies(conn, change)
