@@ -23,9 +23,11 @@ _FOCUSED = """() => {
 }"""
 
 
-def _open(browser: Any, watch_state: WatchApp, viewport: str, user: str) -> Any:
+def _open(
+    browser: Any, watch_state: WatchApp, viewport: str, user: str, reduced: bool = False
+) -> Any:
     context = capture.new_context(
-        browser, watch_state.url, viewport=viewport, token=watch_state.token(user)
+        browser, watch_state.url, viewport=viewport, token=watch_state.token(user), reduced=reduced
     )
     page = context.new_page()
     page.goto(f"{watch_state.url}/")
@@ -51,19 +53,22 @@ def _shown(page: Any, view: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("viewport", "user", "way"),
+    ("viewport", "user", "way", "reduced"),
     [
-        ("1280", "amy", "button"),
-        ("1280", "amy", "browser"),
-        ("390", "amy", "button"),
-        ("390", "amy", "enter"),
-        ("390", "bob", "browser"),
+        ("1280", "amy", "button", False),
+        ("1280", "amy", "browser", False),
+        ("390", "amy", "button", False),
+        ("390", "amy", "enter", False),
+        ("390", "bob", "browser", False),
+        ("1280", "amy", "button", True),
+        ("1280", "amy", "browser", True),
+        ("390", "amy", "button", True),
     ],
 )
 def test_stepping_back_from_a_profile_view_puts_the_focus_on_the_row_that_led_there(
-    browser: Any, watch_state: WatchApp, viewport: str, user: str, way: str
+    browser: Any, watch_state: WatchApp, viewport: str, user: str, way: str, reduced: bool
 ) -> None:
-    page = _open(browser, watch_state, viewport, user)
+    page = _open(browser, watch_state, viewport, user, reduced)
     try:
         row = '.you-view[data-view="profile"] [data-you-go="profile/notifications"]'
         _press(page, row)
@@ -81,10 +86,11 @@ def test_stepping_back_from_a_profile_view_puts_the_focus_on_the_row_that_led_th
         capture.close(page)
 
 
+@pytest.mark.parametrize("reduced", [False, True])
 def test_a_settings_section_on_a_phone_takes_the_focus_to_its_title_and_back_to_its_link(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, reduced: bool
 ) -> None:
-    page = _open(browser, watch_state, "390", "amy")
+    page = _open(browser, watch_state, "390", "amy", reduced)
     try:
         _press(page, '.you-view[data-view="profile"] .yo-tile[data-you-go="settings"]')
         _shown(page, "settings")

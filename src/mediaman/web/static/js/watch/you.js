@@ -379,8 +379,8 @@
   }
 
   function seen(node) {
-    return !!node && node !== document.body && document.body.contains(node) &&
-      node.getClientRects().length > 0 && !node.closest('[inert]');
+    if (!node || node === document.body || !document.body.contains(node) || !node.getClientRects().length || node.closest('[inert]')) return false;
+    return node.checkVisibility ? node.checkVisibility({ visibilityProperty: true }) : window.getComputedStyle(node).visibility !== 'hidden';
   }
 
   function tell(type, g, view) {
@@ -437,11 +437,19 @@
      the way back, it goes to what led to the view left; else to the title. Back and the title, left
      on by the step itself, are not what led anywhere. */
   function keepFocus(prev, to, dir) {
+    // Under reduced motion every element takes a hair-thin transition (_base.css), so what is in the
+    // view coming takes its visibility a frame late; nothing moves when it takes it now. WebKit starts
+    // a child's only once its parent's is done, so a level at a time, as deep as the view goes.
+    for (var n = 0; to.getAnimations && n < 64; n++) {
+      var late = to.getAnimations({ subtree: true }).filter(function (t) { return t.transitionProperty === 'visibility' && t.playState !== 'finished'; });
+      if (!late.length) break;
+      late.forEach(function (t) { t.finish(); });
+    }
     var a = document.activeElement;
     if (seen(a) && a !== panel && a !== backBtn && panel.contains(a) && (dir >= 0 || a !== title)) return;
     var back = null;
     for (var q = dir < 0 ? prev : null; q && !back; q = q.split('/').slice(0, -1).join('/')) {
-      back = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"]'), seen) || null;
+      back = Array.prototype.find.call(to.querySelectorAll('[data-you-go="' + q + '"], a[href="/?you=' + q + '"]'), seen) || null;
     }
     (back || title).focus({ preventScroll: true });
   }
