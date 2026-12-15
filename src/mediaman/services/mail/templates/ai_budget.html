@@ -1,0 +1,24 @@
+{%- import "_mail_base.html" as m -%}
+{%- set title = "AI spending reached its limit" if level == "cap" else "AI spending is near its limit" -%}
+{{ m.head(title) }}
+<body class="bg" style="margin:0;padding:0;background:#f2f2f4">
+{{ m.pre(spent ~ " of this month’s " ~ cap ~ " AI budget is spent.") }}
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
+{{ m.brand("",site) }}
+<tr><td class="card" bgcolor="#ffffff" style="background:#ffffff;border-radius:18px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed">
+<tr><td class="pad" style="padding:32px 32px 36px;{{ m.ff }};{{ m.wrap }}">
+<div class="t1 h1" style="font-size:32px;font-weight:700;letter-spacing:-.7px;line-height:1.12;color:#1d1d1f">{{ title }}</div>
+<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50;{{ m.wrap }}">mediaman has spent <b class="t1" style="color:#1d1d1f">{{ spent }}</b> of this month’s <b class="t1" style="color:#1d1d1f">{{ cap }}</b> AI budget.
+{%- if level == "cap" %} New AI work, such as picks and answers in search, is paused until <b class="t1" style="color:#1d1d1f">{{ until }}</b>.
+{%- else %} New AI work, such as picks and answers in search, pauses once it reaches {{ cap }}, and starts again on <b class="t1" style="color:#1d1d1f">{{ until }}</b>.{% endif %}</div>
+{%- if url %}
+<div style="margin-top:28px">{{ m.btn(url,"Open AI settings",140) }}</div>
+{%- endif %}
+<div class="t2" style="margin-top:24px;font-size:14px;line-height:1.5;color:#5f5f66">You can raise the limit in Settings, under Integrations, AI.</div>
+</td></tr></table>
+</td></tr>
+{{ m.foot("You get this because you are an admin of this mediaman.") }}
+</table></td></tr></table>
+</body></html>

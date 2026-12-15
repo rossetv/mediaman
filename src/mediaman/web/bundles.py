@@ -55,6 +55,7 @@ _BASE_JS = (
     "js/downloading.js",
     "js/dl-panel.js",
     "js/nav.js",
+    "js/ai-budget.js",
     "js/broken-poster.js",
 )
 #: The panes over Watch and the downloads the nav's pill shows, which no signed-out page draws.
@@ -73,6 +74,7 @@ _SIGNED_IN_ONLY = {
     "css/_profile_picture.css",
     "js/downloading.js",
     "js/dl-panel.js",
+    "js/ai-budget.js",
 }
 
 

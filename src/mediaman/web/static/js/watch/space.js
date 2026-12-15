@@ -2881,7 +2881,7 @@
     small.__said = small.textContent;
     small.setAttribute('data-evicted-head', '');
     var more = el('a', 'space-more', 'Full history');
-    more.href = '/history';
+    more.href = '/history?action=evictions';
     more.append(MM.dom.icon('i-chevron-right'));
     pane.append(add(head, add(words, t, small), more));
     if (stats.mode === 'off' && !evicted.groups.length) {
@@ -2930,7 +2930,7 @@
     var fill = el('i', 'space-go__fill');
     fill.setAttribute('aria-hidden', 'true');
     var sayIt = el('span', 'space-go__say');
-    add(sayIt, MM.dom.icon('i-download'), el('span', '', 'Download again'));
+    add(sayIt, MM.dom.icon('i-download'), el('span', '', 'Download'));
     sayIt.__said = sayIt.textContent;
     add(b, fill, sayIt);
     li.append(b);

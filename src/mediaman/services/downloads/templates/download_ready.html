@@ -21,11 +21,21 @@
 {%- set length = "" if mins <= 0 else mins ~ " min" if mins < 60 else (mins // 60) ~ " h" ~ (" " ~ mins % 60 ~ " min" if mins % 60 else "") %}
 <div class="t2" style="margin-top:8px;font-size:15px;line-height:22px;color:#5f5f66;{{ m.wrap }}">{% for p in (meta.year, meta.media_label, length) if p %}{% if not loop.first %} &middot; {% endif %}{{ p }}{% endfor %}</div>
 {%- macro chip() -%}<span class="chip" style="display:inline-block;margin:0 6px 6px 0;padding:5px 11px;border-radius:14px;background:#ececf0;color:#3a3a40;font-size:13px;font-weight:600;line-height:18px;white-space:nowrap">{{ caller() }}</span> {% endmacro -%}
-{%- if ratings.rating or ratings.imdb_rating or ratings.rt_rating %}
+{#- As the app's cards show them: the star for IMDb's score (TMDB's when IMDb has none) and Rotten
+Tomatoes' tomato, a splat when rotten. Pictures need the site's address; without it, words. -#}
+{%- set star_by = "IMDb" if ratings.imdb_rating else "TMDB" if ratings.rating else "" %}
+{%- set rt = ratings.rt_rating|replace("%","")|trim|int(-1) %}
+{%- macro mark(file,said) -%}<img src="{{ site }}/static/mail/{{ file }}" alt="{{ said }}" width="16" height="16" style="display:inline-block;border:0;margin:0 5px 0 -2px;vertical-align:-3px">{%- endmacro -%}
+{%- if star_by or ratings.rt_rating %}
 <div style="margin-top:14px;font-size:0;line-height:0">
+{%- if site %}
+{%- if star_by %}{% call chip() %}{{ mark("rating-star.png", star_by) }}{{ ratings.imdb_rating or ratings.rating }}{% endcall %}{% endif %}
+{%- if rt >= 0 %}{% call chip() %}{{ mark("rating-tomato.png" if rt >= 60 else "rating-splat.png", "Rotten Tomatoes") }}{{ rt }}%{% endcall %}{% endif %}
+{%- else %}
 {%- if ratings.rating %}{% call chip() %}&#9733; {{ ratings.rating }}{% endcall %}{% endif %}
 {%- if ratings.imdb_rating %}{% call chip() %}IMDb {{ ratings.imdb_rating }}{% endcall %}{% endif %}
-{%- if ratings.rt_rating %}{% call chip() %}Rotten Tomatoes {{ ratings.rt_rating }}{% endcall %}{% endif -%}
+{%- endif %}
+{%- if ratings.rt_rating and not (site and rt >= 0) %}{% call chip() %}Rotten Tomatoes {{ ratings.rt_rating }}{% endcall %}{% endif -%}
 </div>
 {%- endif %}
 {%- if description %}

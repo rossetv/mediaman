@@ -262,6 +262,7 @@ def _register_maintenance_jobs(
     from mediaman.services.arr.search_trigger import trigger_pending_searches
     from mediaman.services.arr.self_care import look_after_arrs
     from mediaman.services.arr.swap import look_again
+    from mediaman.services.mail.ai_budget import mail_budget_levels
     from mediaman.services.plex_link.sync import read_plays
     from mediaman.services.watch_catalog import fill_title_meta
 
@@ -348,6 +349,17 @@ def _register_maintenance_jobs(
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
         # Soon after a start too: a server restarted more often than daily would never reap.
+        next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
+    )
+    # Admins are mailed as the month's AI spending nears its cap, and again at it.
+    scheduler.add_job(
+        lambda: mail_budget_levels(_open_db_for_job(), secret_key),
+        IntervalTrigger(minutes=10),
+        id="ai_budget_mail",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
         next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
     )
     # Swaps that found no copy, or could not finish, are carried on daily under the press given.

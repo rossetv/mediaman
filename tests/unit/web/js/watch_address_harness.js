@@ -623,6 +623,61 @@ const scenarios = {
     return { before, at: p.at(), log: p.took() };
   },
 
+  // What a close's *done* hears, and when: the title's value at each call.
+  async closeSaysWhenDone() {
+    const out = {};
+    const watch = (p) => { const said = []; return [said, () => said.push(p.address.value('title'))]; };
+    // A step that is made: once the title is shut.
+    let p = open(makeTab('/watch'));
+    title(p, 'movie-1');
+    let [said, done] = watch(p);
+    p.address.close('title', done);
+    out.madeAtOnce = said.slice();
+    await settle();
+    out.made = said;
+    // A step that never comes: once it is given up and the title shut without it.
+    p = open(makeTab('/watch'));
+    title(p, 'movie-1');
+    p.tab.lost = true;
+    [said, done] = watch(p);
+    p.address.close('title', done);
+    p.late();
+    out.lost = said;
+    // Waiting behind another step: once its own close is made, not the step before it.
+    p = open(makeTab('/watch'));
+    title(p, 'movie-1'); trailer(p);
+    [said, done] = watch(p);
+    p.address.back('trailer');
+    p.address.close('title', done);
+    await settle();
+    out.waited = said;
+    // Waiting behind a step that never comes: once that is given up, the title still open.
+    p = open(makeTab('/watch'));
+    title(p, 'movie-1'); trailer(p);
+    p.tab.lost = true;
+    [said, done] = watch(p);
+    p.address.back('trailer');
+    p.address.close('title', done);
+    p.late();
+    out.waitedLost = said;
+    // Waiting, and put aside by a later ask: at once, the title still open.
+    p = open(makeTab('/watch'));
+    title(p, 'movie-1'); trailer(p);
+    [said, done] = watch(p);
+    p.address.back('trailer');
+    p.address.close('title', done);
+    p.address.back('trailer');
+    out.putAside = said.slice();
+    await settle();
+    out.putAsideAfter = said;
+    // Nothing to close: at once.
+    p = open(makeTab('/watch'));
+    [said, done] = watch(p);
+    p.address.close('title', done);
+    out.nothing = said;
+    return out;
+  },
+
   async twoClosesInARow() {
     const p = open(makeTab('/watch'));
     title(p, 'movie-1'); trailer(p);

@@ -46,6 +46,7 @@ STATES = (
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
+    "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
 )
@@ -80,6 +81,8 @@ _TABLES = (
     "user_download_requests",
     "media_items",
     "ai_usage",
+    "ai_budget_seen",
+    "ai_budget_mails",
     # What the app learned of each person as the last state was used: left, it is the taste
     # the AI makes search phrases from, so a state with a provider keyed would ask it.
     "plex_plays",
@@ -1141,6 +1144,13 @@ def _no_mail(conn: sqlite3.Connection, world: World) -> None:
     _email(conn, "amy", "amy@example.test")
 
 
+def _ai_budget_near(conn: sqlite3.Connection, world: World) -> None:
+    conn.execute(
+        "INSERT INTO ai_usage (month, provider, calls, cost_usd) VALUES (?, 'openai', 40, 170)",
+        (lib.NOW[:7],),
+    )
+
+
 #: What the stand-in's model answers when a person's taste portrait is made again.
 NEW_PORTRAIT: dict[str, Any] = {
     "lanes": [
@@ -1234,6 +1244,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "ai_anthropic": lambda conn, world: None,  # its keys need the secret key: see apply
     "mail": _mail,
     "no_mail": _no_mail,
+    "ai_budget_near": _ai_budget_near,
     "picks": _picks,
     "taste": _taste,
 }

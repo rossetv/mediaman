@@ -790,15 +790,19 @@
      first, and its own close puts the focus, the scroll and the address right; the press is
      then made again, on a link of the page, once the title has shut. */
   var afterClose = false;
+  var presses = 0;
   root.addEventListener('click', function (e) {
     var link = e.target.closest && e.target.closest('[data-dl-open]');
     if (!link || !isOpen || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     e.stopPropagation();
     afterClose = true;
-    requestClose();
-    // A close that never comes must not leave the press waiting for some later one.
-    setTimeout(function () { afterClose = false; }, 1000);
+    var press = ++presses;
+    // A close that never comes must not leave the press waiting for some later one: once the
+    // address is done with it, a title still open is staying; one that has begun to shut keeps
+    // the press however long its close takes.
+    // A press waiting behind another step drops the earlier one's close: only the latest may clear.
+    address.close('title', function () { if (isOpen && press === presses) afterClose = false; });
   });
 
   /* *aside*: another page takes the place of what is under the title, which

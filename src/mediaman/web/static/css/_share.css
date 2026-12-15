@@ -25,6 +25,9 @@
   .share-bar::before { background: linear-gradient(180deg, color-mix(in srgb, var(--scrim) 86%, transparent), color-mix(in srgb, var(--scrim) 66%, transparent) 55%, transparent); }
 }
 .share-bar .brand { min-height: 44px; }
+/* The bar's blue; set as --accent, as the name drawn from the sprite takes no rule that reaches
+   into it, only what it inherits. */
+.share-bar .wordmark { --accent: var(--wordmark-blue); }
 /* An island of the bar's glass over the picture; under a pointer it lightens over its tint. */
 .share-bar .btn {
   position: relative;

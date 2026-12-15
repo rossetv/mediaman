@@ -400,3 +400,15 @@ def test_the_player_is_sent_back_to_the_path_without_a_panel_over_it() -> None:
         "/watch/play/7?from=%2Fshow%2Fseverance-9",
         "/watch/play/7?from=%2Fall%2Fmovies",
     ]
+
+
+def test_a_close_says_once_when_it_has_run_its_course_whether_made_or_given_up() -> None:
+    out = _run("closeSaysWhenDone")
+    # Not before the step is made, then once, the title shut.
+    assert (out["madeAtOnce"], out["made"]) == ([], [None])
+    assert out["lost"] == [None]
+    assert out["waited"] == [None]
+    # A close that waited on a step lost, or was put aside, never came: the title is still open.
+    assert out["waitedLost"] == ["movie-1"]
+    assert out["putAside"] == ["movie-1"] and out["putAsideAfter"] == ["movie-1"]
+    assert out["nothing"] == [None]

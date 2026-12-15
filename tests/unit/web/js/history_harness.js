@@ -86,7 +86,7 @@ function open(opts) {
     ['div', { class: 'hx-list', tabindex: '-1' }], ['div', { class: 'hx-more' }], ['span', { 'data-hist-said': '' }]]));
   view.appendChild(build(doc, ['script', { id: 'history-data' }, JSON.stringify({
     admin: opts.admin, me: 'ana', people: opts.people || PEOPLE,
-    actions: [['kept', 'Kept'], ['plays', 'Plays']], filters: opts.filters, filterLabel: '',
+    actions: opts.actions || [['kept', 'Kept'], ['plays', 'Plays']], filters: opts.filters, filterLabel: '',
     items: opts.items, cursor: opts.cursor, total: opts.total, page: opts.page || 1, openId: null,
   })]));
   group.appendChild(build(doc, ['div', { class: 'hx-veil' }]));
@@ -979,6 +979,11 @@ const scenarios = {
   },
   kindPickedReduced: () => scenarios.kindPicked({ reduced: true }),
   kindPickedTouch: () => scenarios.kindPicked({ arrows: false }),
+  evictionsInAddress: () => {
+    const h = open({ actions: [['kept', 'Kept'], ['evictions', 'Evictions']], search: '?action=evictions', filters: { action: 'evictions' } });
+    const pressed = h.root.querySelectorAll('[data-group]').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-group'));
+    return { pressed };
+  },
   kindPickedOnShow: () => scenarios.kindPicked({ search: '?action=plays' }),
   handTyped: () => ['?since=20261110', '?since=2026-11-12%2010:00', '?since=2026-02-30', '?until=2026-02-30T10:00', '?since=2026-11-01T24:00', '?since=2026-11-01'].map((search) => {
     const h = open({ search });
