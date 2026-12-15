@@ -1858,7 +1858,7 @@ class TestAiOptions:
         app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
         found = authed_client(app, conn).get("/settings?pane=1").json()["settings"]
         assert (found["ai_picks_per_person"], found["ai_people_per_scan"], found["ai_phrases"]) == (
-            20,
+            40,
             10,
             0,
         )
@@ -1867,13 +1867,13 @@ class TestAiOptions:
     @pytest.mark.parametrize(
         ("key", "low", "high"),
         [
-            ("ai_picks_per_person", 6, 20),
-            ("ai_people_per_scan", 1, 25),
+            ("ai_picks_per_person", 6, 40),
+            ("ai_people_per_scan", 1, 50),
             ("ai_refresh_every_days", 1, 30),
-            ("ai_refreshes_per_day", 0, 30),
+            ("ai_refreshes_per_day", 0, 50),
             ("ai_history_titles", 20, 100),
-            ("ai_answer_titles", 8, 30),
-            ("ai_phrases", 0, 10),
+            ("ai_answer_titles", 8, 60),
+            ("ai_phrases", 0, 12),
         ],
     )
     def test_an_option_outside_its_range_or_no_whole_number_is_refused(
@@ -1899,8 +1899,8 @@ class TestAiOptions:
 
     def test_a_refused_option_names_its_range_in_words(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
-        detail = client.put("/api/settings", json={"ai_picks_per_person": 30}).json()["detail"]
-        assert "between 6 and 20" in json.dumps(detail)
+        detail = client.put("/api/settings", json={"ai_picks_per_person": 41}).json()["detail"]
+        assert "between 6 and 40" in json.dumps(detail)
 
 
 class TestCleanupSettings:

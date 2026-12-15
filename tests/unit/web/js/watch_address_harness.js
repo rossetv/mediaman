@@ -186,6 +186,7 @@ const scenarios = {
     recent.width = 2000; // its next pages are in
     hidden.away = false;
     p.observers.forEach((o) => { if (!o.off) o.fn(); });
+    p.frame();
     const then = [movies, recent, hidden].map((s) => s.scrollLeft);
     movies.scrollTo({ left: 700 }); // Safari's own doing
     p.frame(4);
@@ -193,6 +194,7 @@ const scenarios = {
     p.late(1000);
     movies.scrollTo({ left: 10 });
     p.observers.forEach((o) => { if (!o.off) o.fn(); });
+    p.frame();
     const other = open(makeTab('/watch'), { unstarted: true });
     const fresh = rowOf(other, 'movies', 2000);
     other.address.start();
@@ -210,6 +212,7 @@ const scenarios = {
     p.frame(4);
     movies.width = recent.width = 2000;
     p.observers.forEach((o) => { if (!o.off) o.fn(); });
+    p.frame();
     return { movies: movies.scrollLeft, recent: recent.scrollLeft };
   },
 
@@ -245,6 +248,7 @@ const scenarios = {
     p.late(5000);
     p.win.tallest = 9000;
     if (!p.observers[0].off) p.observers[0].fn();
+    p.frame();
     return { left, y, waits, stopped: p.win.scrollY };
   },
 
@@ -459,7 +463,10 @@ const scenarios = {
     p.frame(4);
     movies.width = 2000;
     p.observers.forEach((o) => { if (!o.off) o.fn(); });
-    return { left: movies.scrollLeft };
+    // Told of the new size, it reads the layout only in the frame after, not in the observer's own pass.
+    const told = movies.scrollLeft;
+    p.frame();
+    return { told, left: movies.scrollLeft };
   },
 
   // A title opened from a card under one ref, its address moved to another; the page is loaded again over it.
@@ -663,6 +670,7 @@ const scenarios = {
       p.frame(4);
       p.win.tallest = 5000;
       p.observers.filter((o) => !o.off).forEach((o) => o.fn());
+      p.frame();
       const at = p.win.scrollY;
       await p.step(1);
       return [short, at];

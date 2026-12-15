@@ -17,6 +17,7 @@ const answer = Object.assign({ status: 200, redirected: false, url: origin + '/a
 // Window listeners run as a browser runs them at the window: capture first, each in the order added.
 const listeners = [];
 const timers = [];
+let sent = 0; // requests that reached fetch
 function dispatch(type, init) {
   const e = Object.assign({ type, defaultPrevented: false, returnValue: undefined }, init);
   let stopped = false;
@@ -44,20 +45,24 @@ const window = {
     { error: (t) => toasts.push(t) },
     'confirm' in c ? { confirm: (o) => { asked.push(o); return Promise.resolve(c.confirm); } } : {},
   ),
-  fetch: () => Promise.resolve({
+  fetch: () => (sent += 1, Promise.resolve({
     status: answer.status,
     ok: answer.status >= 200 && answer.status < 300,
     redirected: answer.redirected,
     url: answer.url,
     statusText: '',
     json: () => (answer.body === null ? Promise.reject(new SyntaxError('html')) : Promise.resolve(answer.body)),
-  }),
+  })),
 };
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
 if (c.unsaved) window.MM.api.hasUnsavedChanges = () => true;
 // The page's own guard, as Watch's pane adds one while edits are held.
 window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
 const out = { settled: 'pending', toasts, asked, all: [] };
+// A poll the page set up, then the page asked to go before the read: c.leaving says how it stays.
+let polled = 0;
+const pollAsk = c.leaving ? window.MM.api.poll(() => { polled += 1; }) : null;
+if (c.leaving) dispatch('beforeunload');
 const call = (method) => (method === 'post' ? window.MM.api.post('/api/x', {}, c.options) : window.MM.api.get('/api/x', c.options));
 for (let i = 0; i < (c.reads || 1); i++) {
   out.all.push('pending');
@@ -76,6 +81,14 @@ for (let i = 0; i < (c.reads || 1); i++) {
 const tick = () => new Promise((r) => setImmediate(() => setImmediate(r)));
 (async () => {
   await tick();
+  if (c.leaving) {
+    pollAsk(); // its timer comes due
+    out.whileGoing = { polled, sent, settled: out.settled };
+    if (c.leaving === 'time') timers.splice(0).forEach((fn) => fn && fn());
+    else dispatch(c.leaving);
+    await tick();
+    out.polled = polled;
+  }
   out.href = location.href === start ? null : location.href;
   out.guardAsks = dispatch('beforeunload').defaultPrevented;
   // The browser did not go: the time a page that leaves would have gone passes.

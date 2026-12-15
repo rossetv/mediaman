@@ -16,6 +16,9 @@ from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, pool
 
 from ._types import NewsletterRecItem
 
+#: The most own picks one email shows: a longer run of cards is clipped by mail clients.
+MAIL_PICKS_MOST = 20
+
 
 def _load_recommendations(
     conn: sqlite3.Connection,
@@ -70,7 +73,7 @@ def load_own_picks(
 
     They come from the person's pool, as Recommended shows it, less any title the library
     holds: none they rated or marked watched. As many as the admin's "Picks for each person"
-    are drawn, those not yet in a mail to that address (*mailed*, by lowercase address) first,
+    are drawn, never more than MAIL_PICKS_MOST, those not yet in a mail to that address (*mailed*, by lowercase address) first,
     each group newest first. A reason that names a title they rated down is left out, since it would give
     that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
@@ -78,7 +81,7 @@ def load_own_picks(
     """
     found: dict[str, list[NewsletterRecItem]] = {}
     oldest = (now - PICKS_LAST).strftime("%Y-%m-%d")
-    shown = option(conn, "ai_picks_per_person")
+    shown = min(option(conn, "ai_picks_per_person"), MAIL_PICKS_MOST)
     for email in emails:
         people = conn.execute(
             "SELECT id, username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)

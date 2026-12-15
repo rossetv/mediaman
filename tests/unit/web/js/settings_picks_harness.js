@@ -24,7 +24,7 @@ async function load(opts = {}) {
     setTimeout: (fn, ms) => { p.timers.push({ fn, ms }); return fn; },
     clearTimeout: (fn) => { p.timers = p.timers.filter((t) => t.fn !== fn); },
     UIFeedback: { toast: say('toast'), success: say('success'), error: say('error') },
-    MM: { api: {
+    MM: { api: { poll: (fn) => fn,
       get: (u) => { p.calls.push('GET ' + u); return p.status instanceof Error ? Promise.reject(p.status) : Promise.resolve(p.status); },
       post: (u) => { if (/recommended/.test(u)) { p.calls.push('POST ' + u); return p.post(); } return Promise.resolve({}); },
       messageOf: (e, words) => words,
@@ -33,7 +33,7 @@ async function load(opts = {}) {
   ctx.window = ctx;
   vm.createContext(ctx);
   if (opts.fetch) {
-    Object.assign(ctx, { location: Object.assign({ origin: 'http://testserver', pathname: '/settings', search: '', hash: '', href: '/settings' }, opts.where), fetch: opts.fetch,
+    Object.assign(ctx, { addEventListener() {}, location: Object.assign({ origin: 'http://testserver', pathname: '/settings', search: '', hash: '', href: '/settings' }, opts.where), fetch: opts.fetch,
       // The page's href is kept as a path here; the browser's is whole.
       URL: class extends URL { constructor(u, base) { super(u, String(base).replace(/^\//, 'http://testserver/')); } } });
     vm.runInContext(fs.readFileSync(path.resolve(path.dirname(FILE), '../core/api.js'), 'utf8'), ctx);

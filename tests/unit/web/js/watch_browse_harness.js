@@ -141,14 +141,14 @@ function load(opts = {}) {
     scrollY: opts.scrollY || 0,
     scrollBy(o) { scrolls.push(o); },
     UIFeedback: { toast: (message, o) => toasts.push({ message, opts: o }) },
-    MM: { api: { get: call('GET'), post: call('POST'), messageOf: (e, f) => (e && e.data && e.data.message) || f } },
+    MM: { api: { poll: (fn) => fn, get: call('GET'), post: call('POST'), messageOf: (e, f) => (e && e.data && e.data.message) || f } },
     addEventListener() {},
     removeEventListener() {},
   };
   ctx.window = ctx;
   ctx.MM.downloading = { importing, label, left };
   // The sign-in address as the real api.js builds it from the page's place.
-  const pageApi = { location: ctx.location, URL };
+  const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), pageApi);
   ctx.MM.api.loginUrl = pageApi.MM.api.loginUrl;

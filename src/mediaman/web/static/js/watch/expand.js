@@ -156,7 +156,8 @@
     if (scroller && !started.has(scroller)) {
       started.add(scroller);
       var again = function () { if (section.contains(scroller)) fit(section); };
-      if ('ResizeObserver' in window) new ResizeObserver(again).observe(scroller);
+      // In the next frame: read inside the observer's pass, the layout can move what it measured.
+      if ('ResizeObserver' in window) new ResizeObserver(function () { window.requestAnimationFrame(again); }).observe(scroller);
       else window.addEventListener('resize', again);
       if ('MutationObserver' in window) {
         new MutationObserver(again).observe(scroller, { childList: true });

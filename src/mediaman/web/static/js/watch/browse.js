@@ -1040,7 +1040,7 @@
      lost(message) that nobody can tell. */
   function follow(url, take, lost) {
     var failures = 0;
-    function later(ms) { setTimeout(tick, ms); }
+    function later(ms) { setTimeout(MM.api.poll(tick), ms); }
     function tick() {
       if (document.hidden) { later(POLL_MS); return; }
       MM.api.get(url).then(function (st) {

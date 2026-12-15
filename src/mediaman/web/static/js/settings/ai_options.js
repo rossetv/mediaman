@@ -5,6 +5,8 @@
  *   - Each stepper (− value +): its buttons, its keys (arrows, Page Up / Down, Home / End), a typed
  *     number held to its min and max once it is left, its unit in words and its Reset to the default
  *   - How often new picks are made: daily, every 3 days or weekly, a choice of three held in #ai_picks_every_days
+ *   - More settings, the fold every number sits in: it opens and shuts smoothly, and a save refused
+ *     for a number in it opens it
  *   - The picks shut while AI recommendations is off; search stays, as it works without them
  *   - The line of when new picks are made, from that choice
  *   - The line of what a month of these settings costs, from MM.settings.ai.estimate()
@@ -13,10 +15,12 @@
  *
  * Cross-module dependencies:
  *   MM.settings.ai.estimate() (settings/ai.js) — a month's cost of picks and of search
+ *   MM.dom.fold (core/dom.js) — opens and shuts More settings
  *
  * Exposes:
  *   MM.settings.aiOptions.init()
  *   MM.settings.aiOptions.sync() — savebar.js: the values were put back
+ *   MM.settings.aiOptions.showField(field) — settings/ai.js: a field a save refused is brought into view
  */
 (function () {
   'use strict';
@@ -26,7 +30,7 @@
 
   var PAGE = 5;
   var root = null;
-  var foldTimer = null;
+  var foldTimers = [];
 
   function $(id) { return document.getElementById(id); }
   function reduced() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
@@ -86,24 +90,25 @@
     if (e.key === 'Enter') settle(el);
   }
 
-  /* ── The picks, shut while AI recommendations is off ── */
+  /* ── The picks, above More settings and in it, shut while AI recommendations is off ── */
   function drawPicks() {
-    var group = $('aio-picks');
     var input = $('suggestions_enabled');
-    if (!group || !input) return;
+    if (!input) return;
     var on = input.value !== 'false';
-    if (group.classList.contains('is-shut') !== on) return;
-    group.inert = !on;
-    clearTimeout(foldTimer);
-    if (on) {
-      group.classList.remove('is-gone');
-      void group.offsetHeight;
-      group.classList.remove('is-shut');
-      return;
-    }
-    group.classList.add('is-shut');
-    if (reduced()) { group.classList.add('is-gone'); return; }
-    foldTimer = setTimeout(function () { group.classList.add('is-gone'); }, 260);
+    [$('aio-picks'), $('aio-picks-more')].forEach(function (group, i) {
+      if (!group || group.classList.contains('is-shut') !== on) return;
+      group.inert = !on;
+      clearTimeout(foldTimers[i]);
+      if (on) {
+        group.classList.remove('is-gone');
+        void group.offsetHeight;
+        group.classList.remove('is-shut');
+        return;
+      }
+      group.classList.add('is-shut');
+      if (reduced()) { group.classList.add('is-gone'); return; }
+      foldTimers[i] = setTimeout(function () { group.classList.add('is-gone'); }, 260);
+    });
   }
 
   /* ── How often new picks are made: the choice and the line that says it ── */
@@ -218,6 +223,8 @@
       });
     });
     bindEvery();
+    var more = $('aio-more');
+    if (more && MM.dom && MM.dom.fold) MM.dom.fold(more, $('aio-more-toggle'));
     // On the document, so the switch has flipped and the AI card drawn its rows by the time these are drawn.
     ['input', 'change'].forEach(function (type) {
       document.addEventListener(type, function (e) {
@@ -238,5 +245,9 @@
   MM.settings.aiOptions = {
     init: init,
     sync: function () { if (root) drawAll(); },
+    showField: function (field) {
+      var more = field && field.closest && field.closest('#aio-more');
+      if (more) more.open = true;
+    },
   };
 })();

@@ -295,7 +295,7 @@
   function later() {
     clearTimeout(timer);
     var moving = items.some(function (item) { return item.state === 'downloading' || item.state === 'arriving'; });
-    if (moving) timer = setTimeout(function () { if (document.hidden) later(); else refresh(); }, POLL_MS);
+    if (moving) timer = setTimeout(MM.api.poll(function () { if (document.hidden) later(); else refresh(); }), POLL_MS);
   }
 
   function settled() {

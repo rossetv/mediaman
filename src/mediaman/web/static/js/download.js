@@ -134,7 +134,7 @@
   function _startPolling() {
     if (!_pollToken) return;
     if (_pollInterval !== null) { clearInterval(_pollInterval); }
-    _pollInterval = setInterval(pollStatus, 4000);
+    _pollInterval = setInterval(MM.api.poll(pollStatus), 4000);
   }
 
   function _stopPolling() {

@@ -51,7 +51,7 @@ function load(answer, opts = {}) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: () => ({ matches: !!opts.reduced }),
     addEventListener: (t, fn) => { win[t] = fn; },
-    MM: { api: { get: () => {
+    MM: { api: { poll: (fn) => fn, get: () => {
       api.gets += 1;
       if (api.answer instanceof Error) return Promise.reject(api.answer);
       if (api.held) return new Promise((r) => api.held.push(r));

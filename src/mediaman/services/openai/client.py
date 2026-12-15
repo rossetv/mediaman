@@ -53,8 +53,9 @@ _OPENAI_CLIENT = SafeHTTPClient(
 _CALL_TIMEOUT = (5.0, 120.0)
 # A person's picks, not streamed, can take a model over three minutes before its first byte.
 _MAIN_TIMEOUT = (5.0, 300.0)
-# Twenty picks are about 3,000 tokens; the rest is for what a model thinks before them.
-_MAX_OUTPUT_TOKENS = 16_000
+# Sixty picks, the most asked for, are about 9,000 tokens; the rest is for what a model thinks
+# before them.
+_MAX_OUTPUT_TOKENS = 32_000
 
 logger = logging.getLogger(__name__)
 
@@ -443,6 +444,19 @@ def _log_error(exc: Exception) -> None:
         logger.exception("Failed to parse OpenAI response: %s", exc)
 
 
+def read_timeout(
+    kind: str, read_seconds: float | None, seconds: float | None
+) -> tuple[float, float]:
+    """How long a call not streamed waits: a main job's never less than usual, however little
+    *read_seconds* asks for; and none longer than *seconds*, where it is given."""
+    connect, read = (
+        (_MAIN_TIMEOUT[0], max(_MAIN_TIMEOUT[1], read_seconds or 0.0))
+        if kind in MAIN_JOBS
+        else _CALL_TIMEOUT
+    )
+    return (connect, read if seconds is None else min(read, seconds))
+
+
 def ask_openai(
     prompt: str,
     conn: sqlite3.Connection | None,
@@ -455,13 +469,17 @@ def ask_openai(
     on_event: Callable[[], None] | None = None,
     instructions: str | None = None,
     schema: dict[str, object] | None = None,
+    read_seconds: float | None = None,
+    seconds: float | None = None,
 ) -> list[dict[str, object]]:
     """Send a prompt to the Responses API and parse the JSON array response.
 
     *kind* names the call in the log lines each call leaves; a call for picks or research goes
     to the main model and any other to the search model. *effort*, when given, is brought to
     the nearest level the model takes. *instructions* and *schema* are as ``_build_request``
-    takes them. *effort* is the model's reasoning
+    takes them. *read_seconds* lets a main job wait longer than usual for an answer not
+    streamed, and *seconds* holds any call not streamed to that wait at most. *effort* is the
+    model's reasoning
     effort, its default when None. With *on_item* the answer is streamed, and *on_item* is
     given each item as soon as it has arrived, before the whole answer is read, and *on_event* is called at every event of the stream,
     so it may raise to end the call early; with web
@@ -510,7 +528,7 @@ def ask_openai(
                 "/v1/responses",
                 headers=headers,
                 json=body,
-                timeout=_MAIN_TIMEOUT if kind in MAIN_JOBS else _CALL_TIMEOUT,
+                timeout=read_timeout(kind, read_seconds, seconds),
             ).json()
         _refused_key = None
         usage = data.get("usage")

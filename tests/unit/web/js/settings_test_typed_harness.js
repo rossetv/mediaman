@@ -39,7 +39,7 @@ async function load({ saved, shown, answer = 'ok' }) {
     matchMedia: () => ({ matches: false }),
     UIFeedback: { toast: (m) => toasts.push(m), success() {}, error() {} },
     MM: {
-      api: {
+      api: { poll: (fn) => fn,
         get: () => new Promise(() => {}),
         post: (url, body) => {
           posts.push(body === undefined ? [url] : [url, body]);

@@ -42,10 +42,10 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = anthropic.Timeout(120.0, connect=5.0)
 _MAX_RETRIES = 2
 # A whole call, paused web searches included, ends after this long, however it streams.
-_DEADLINE_SECONDS = 600.0
+DEADLINE_SECONDS = 600.0
 # The events that end an answer: one whole by the deadline is kept, however late they come.
 _ENDS = ("message_delta", "message_stop")
-# Thirty picks are about 3,000 tokens; the rest is for what the model thinks before them,
+# Sixty picks, the most asked for, are about 9,000 tokens; the rest is for what the model thinks before them,
 # which at the highest efforts runs to tens of thousands.
 _MAX_TOKENS = 64_000
 
@@ -363,6 +363,7 @@ def ask_claude(
     web_search: bool = False,
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
+    seconds: float | None = None,
 ) -> list[dict[str, object]]:
     """Ask Claude for *job* and parse the JSON list of its answer.
 
@@ -370,6 +371,7 @@ def ask_claude(
     *web_search* is whether the web-search tool is on, already gated by the caller. Every
     call is streamed; with *on_item* and no web search each item is given as soon as it has
     arrived. *on_event* is called at every event, so it may raise to end the call early.
+    *seconds*, where it is given, is the most the call may take, if under its usual limit.
 
     Raises OpenAIUnavailable when no answer came: no key is set or Anthropic refused it
     (*refused* then), Anthropic could not be reached, declined, was cut off, or answered in a
@@ -397,7 +399,7 @@ def ask_claude(
     sent: list[Any] = []
     try:
         client = _client_for(api_key)
-        deadline = started + _DEADLINE_SECONDS
+        deadline = started + min(DEADLINE_SECONDS, seconds or DEADLINE_SECONDS)
         message = _answered(
             client, params, sent, deadline, on_item if live_items else None, on_event
         )

@@ -506,7 +506,7 @@ class TestRefresh:
 
         sent: list[str] = []
 
-        def call(job, instructions, prompt, conn, *, secret_key=None, schema=None):
+        def call(job, instructions, prompt, conn, *, secret_key=None, schema=None, **_):
             sent.append(f"{instructions}\n{prompt}")
             # A pick's reason names the played title that led to it, or the pick is not kept.
             led = re.search(r"^H1: (.+) \(movie\)", prompt, re.MULTILINE)

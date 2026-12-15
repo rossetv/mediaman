@@ -37,7 +37,7 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   win.MM = {
     dom: { icon: () => doc.createElement('svg') },
     downloading: { importing, label, left, last: () => strip, subscribe: (fn) => { heard.push(fn); } },
-    api: {
+    api: { poll: (fn) => fn,
       // An answer may be worked out at the time it is asked for, or held back as a promise.
       get: (url) => {
         asked.push(url);

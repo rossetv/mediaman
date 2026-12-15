@@ -151,7 +151,7 @@
     function cost(runs, tokensIn, tokensOut) { return runs * (tokensIn * m.input + tokensOut * think * m.output) / 1e6; }
     var month = 30;
     if (job === 'picks') {
-      var asked = Math.min(40, Math.max(30, 2 * use('ai_picks_per_person')));
+      var asked = Math.min(60, Math.max(30, 2 * use('ai_picks_per_person')));
       var out = (m.picks_output || j.tokensOut) * (asked / 30 + MIX_OUT);
       var every = [1, 3, 7].indexOf(use('ai_picks_every_days')) === -1 ? USE.ai_picks_every_days : use('ai_picks_every_days');
       var made = Math.min(people() * month / every, use('ai_people_per_scan') * month);
@@ -724,6 +724,7 @@
     },
 
     showField: function (field) {
+      if (MM.settings.aiOptions) MM.settings.aiOptions.showField(field);
       if (!root || !field || !root.contains(field)) return;
       if (field.closest('#ai2-more')) fold(true);
       var box = field.closest('[data-key-of]');

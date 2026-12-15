@@ -257,7 +257,7 @@ function load(opts = {}) {
     navigator: { clipboard: opts.clipboard === false ? undefined : { writeText: () => (opts.clipboardFails ? Promise.reject(new Error('denied')) : Promise.resolve()) } },
     prompt: () => { throw new Error('window.prompt must not be used'); },
     UIFeedback: { toast: (message, o) => toasts.push({ message, o }) },
-    MM: { downloading: { label, last: () => null, subscribe() {} }, api: {
+    MM: { downloading: { label, last: () => null, subscribe() {} }, api: { poll: (fn) => fn,
       APIError,
       get: (url, o) => {
         // Asked ahead or not, a title is the same title.

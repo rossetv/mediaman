@@ -26,6 +26,9 @@ POOL = 40
 TRIES_PER_DAY = 3
 # A run left unfinished this long ago died with its process.
 _RUN_STALE = timedelta(minutes=30)
+#: The longest a run may go on, well inside the stale mark, so a stalled read or a slow write at
+#: its end still finishes before another run may start on top of it.
+RUN_MOST = _RUN_STALE - timedelta(minutes=5)
 
 _COLS = (
     "id, title, year, media_type, 'personal' AS category, tmdb_id, description, reason, "

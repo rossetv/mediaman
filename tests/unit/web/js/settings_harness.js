@@ -241,7 +241,7 @@ async function openLibraries(answer, opts) {
   const discard = h.add('button', { id: 'btn-discard' }, bar);
   const save = h.add('button', { id: 'btn-save', textContent: 'Save Settings' }, bar);
   const p = { h, page, saveBtn: save, discardBtn: discard, rows, field, days, bar, status, sent: [], toasts: [], said: [], reply: () => Promise.resolve({ status: 'saved' }), stored: () => Promise.reject({}) };
-  h.ctx.MM.api = {
+  h.ctx.MM.api = { poll: (fn) => fn,
     get: (u) => (u === '/api/plex/libraries' ? answer() : u === '/api/settings' ? p.stored() : u.indexOf('/api/settings/disk-usage?path=') === 0 && opts.usage ? opts.usage(new URLSearchParams(u.split('?')[1]).get('path'), new URLSearchParams(u.split('?')[1]).getAll('files')) : Promise.reject({})),
     put: (u, b) => { p.sent.push(JSON.parse(JSON.stringify(b))); return p.reply(b); },
     messageOf: (e, words) => words,
@@ -311,7 +311,7 @@ function plexPage(refusal) {
     choose(p.rows()[1], 'unlink');
     await h.flush();
   };
-  h.ctx.MM.api = {
+  h.ctx.MM.api = { poll: (fn) => fn,
     get: () => Promise.resolve({ current: 'ann', users: [
       { id: 1, username: 'ann', role: 'admin', plex_linked_at: '2026-10-01T12:00:00+00:00' },
       { id: 2, username: 'bob', role: 'viewer', plex_linked_at: '2026-11-12T12:00:00+00:00' },
@@ -398,7 +398,7 @@ async function mailPage(served, scrolls) {
   const toasts = [];
   const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, group, cards, fail: null };
   const never = () => new Promise(() => {});
-  h.ctx.MM.api = {
+  h.ctx.MM.api = { poll: (fn) => fn,
     get: never, post: (u) => { posts.push(u); return never(); }, messageOf: () => 'x',
     put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return m.fail ? Promise.reject({ status: 422, data: { detail: m.fail } }) : Promise.resolve({ status: 'saved' }); },
   };
@@ -473,7 +473,7 @@ const scenarios = {
     const discard = h.add('button', { id: 'btn-discard' }, bar);
     const input = h.add('input', { id: 'plex_url', value: 'http://a', type: 'text' }, page);
     const box = h.add('input', { id: 'flag', type: 'checkbox', checked: true }, page);
-    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     let confirmed = true;
     const askedFromDiscard = [];
@@ -508,7 +508,7 @@ const scenarios = {
     const page = h.add('div', { className: 'setg-pg' });
     const bar = h.add('div', { id: 'setg-savebar' });
     const input = h.add('input', { id: 'plex_url', value: 'http://a', type: 'text' }, page);
-    h.ctx.MM.api = {};
+    h.ctx.MM.api = { poll: (fn) => fn };
     const told = [];
     h.doc.documentElement.style = { setProperty: (k, v) => told.push({ [k]: v }) };
     const resized = [];
@@ -531,7 +531,7 @@ const scenarios = {
       const page = h.add('div', { className: 'setg-pg' });
       const bar = h.add('div', { id: 'setg-savebar' });
       const input = h.add('input', { id: 'plex_url', value: 'http://a', type: 'text' }, page);
-      h.ctx.MM.api = {};
+      h.ctx.MM.api = { poll: (fn) => fn };
       h.doc.documentElement.style = { setProperty() {} };
       const changed = [];
       h.ctx.MutationObserver = function (fn) { this.observe = () => changed.push(fn); };
@@ -562,7 +562,7 @@ const scenarios = {
     h.add('div', { id: 'setg-savebar' });
     let elsewhere = false;
     let asked = 0;
-    h.ctx.MM.api = { hasUnsavedChanges: () => { asked += 1; return elsewhere; } };
+    h.ctx.MM.api = { poll: (fn) => fn, hasUnsavedChanges: () => { asked += 1; return elsewhere; } };
     const start = () => { h.load('settings/savebar.js'); h.ctx.MM.settings.savebar.init({}); };
     const check = () => h.ctx.MM.api.hasUnsavedChanges();
     start();
@@ -589,7 +589,7 @@ const scenarios = {
     let page = h.add('div', { className: 'setg-pg' });
     let input = h.add('input', { id: 'plex_url', value: 'http://a', type: 'text' }, page);
     let bar = h.add('div', { id: 'setg-savebar' });
-    h.ctx.MM.api = { hasUnsavedChanges: () => false };
+    h.ctx.MM.api = { poll: (fn) => fn, hasUnsavedChanges: () => false };
     const start = () => { h.load('settings/savebar.js'); h.ctx.MM.settings.savebar.init({}); };
     start();
     input.value = 'http://b';
@@ -615,7 +615,7 @@ const scenarios = {
     const row = h.add('div', { className: 'setg-row' }, page);
     const input = h.add('input', { id: 'base_url', value: '', type: 'text' }, row);
     const detail = [{ loc: ['body', 'base_url'], msg: 'Value error, URL must include a host' }];
-    h.ctx.MM.api = { put: () => Promise.reject({ status: 422, data: { detail } }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.reject({ status: 422, data: { detail } }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
     // An 844px screen: the row sits clear of the 80px bar, which grows to 175px for the error and settles at 193px a frame on.
@@ -654,7 +654,7 @@ const scenarios = {
     const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
     const look = () => ({ text: save.textContent, disabled: save.disabled, status: status.textContent });
     const asked = [];
-    h.ctx.MM.api = { put: () => Promise.reject({ status: 403, data: { reauth_required: true } }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.reject({ status: 403, data: { reauth_required: true } }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f, words) => f().catch((err) => { asked.push([look(), words]); throw { error: 'reauth_cancelled', err }; }) };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
@@ -676,7 +676,7 @@ const scenarios = {
     const input = h.add('input', { id: 'min_age_days', value: '5', type: 'number' }, row);
     input.setAttribute('min', '1'); input.setAttribute('max', '365');
     let fail = { status: 500, data: {} };
-    h.ctx.MM.api = { put: () => Promise.reject(fail), messageOf: () => 'Could not reach the server.' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.reject(fail), messageOf: () => 'Could not reach the server.' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
@@ -700,7 +700,7 @@ const scenarios = {
     h.add('span', { id: 'save-status' }, bar);
     const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
-    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
@@ -732,7 +732,7 @@ const scenarios = {
     h.add('button', { id: 'btn-discard' }, bar);
     h.add('span', { id: 'save-status' }, bar);
     const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
-    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.resolve({ status: 'saved' }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
@@ -765,7 +765,7 @@ const scenarios = {
     const status = h.add('span', { id: 'save-status' }, bar);
     const input = h.add('input', { id: 'plex_url', value: 'old', type: 'text' }, page);
     let reply;
-    h.ctx.MM.api = { put: () => new Promise((done) => { reply = () => done({ status: 'saved' }); }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => new Promise((done) => { reply = () => done({ status: 'saved' }); }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
     h.load('settings/savebar.js');
@@ -816,7 +816,7 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save', className: 'btn btn--primary' }, bar);
     const status = h.add('span', { id: 'save-status' }, bar);
     const input = h.add('input', { id: 'plex_url', value: 'a', type: 'text' }, page);
-    h.ctx.MM.api = { put: () => Promise.reject({ status: 429, data: {} }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.reject({ status: 429, data: {} }), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({});
@@ -842,7 +842,7 @@ const scenarios = {
     const bar = h.add('div', { id: 'setg-savebar' });
     const save = h.add('button', { id: 'btn-save' }, bar);
     let reply = () => Promise.resolve({ status: 'saved' });
-    h.ctx.MM.api = { get: () => Promise.resolve({ libraries: [{ id: 1, title: 'L1' }, { id: 2, title: 'L2' }] }), put: () => reply(), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ libraries: [{ id: 1, title: 'L1' }, { id: 2, title: 'L2' }] }), put: () => reply(), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     ['rows', 'disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
     const m = h.ctx.MM.settings;
@@ -897,7 +897,7 @@ const scenarios = {
     toggle.setAttribute('data-toggle', ''); toggle.setAttribute('data-target', 'auto_abandon_enabled');
     const hidden = input('auto_abandon_enabled', 'true', { type: 'hidden' });
     const sent = [];
-    h.ctx.MM.api = { put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     ['savebar', 'general', 'toggles'].forEach((f) => h.load('settings/' + f + '.js'));
     h.ctx.innerHeight = 800; h.ctx.scrollY = 0;
@@ -932,7 +932,7 @@ const scenarios = {
     time.setAttribute('aria-label', 'Scan time');
     const url = h.add('input', { id: 'base_url', value: 'http://a', type: 'text' }, page);
     const sent = [];
-    h.ctx.MM.api = { put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     ['savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
     h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
@@ -954,7 +954,7 @@ const scenarios = {
     const lists = { users: h.add('div', { id: 'user-list' }), summary: h.add('div', { id: 'newsletter-summary' }) };
     let down = true;
     const asked = [];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: (u) => {
         asked.push(u);
         if (down) return Promise.reject({ status: 500 });
@@ -1016,7 +1016,7 @@ const scenarios = {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'x', users: [
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'x', users: [
       { id: 1, username: 'x', role: 'admin', avatar_url: '/static/avatars/avatar-03.svg' },
       { id: 2, username: 'bob', role: 'viewer', avatar_url: '/api/avatars/2?v=ab' },
     ] }) };
@@ -1066,7 +1066,7 @@ const scenarios = {
     const userList = h.add('div', { id: 'user-list' });
     const adding = userForm(h);
     let users = [[1, 'ann'], [3, 'cat'], [5, 'eve']];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: (u) => Promise.resolve(u === '/api/users'
         ? { current: 'ann', users: users.map(([id, username]) => ({ id, username, role: 'viewer' })) }
         : people([])),
@@ -1098,7 +1098,7 @@ const scenarios = {
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     h.add('div', { id: 'user-list' });
     const adding = userForm(h);
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'me', users: [] }), post: () => new Promise(() => {}), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'me', users: [] }), post: () => new Promise(() => {}), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.ctx.MM.settings.users.init();
     await h.flush();
@@ -1120,7 +1120,7 @@ const scenarios = {
     const adding = userForm(h);
     const btnAdd = adding.add;
     let users = [[1, 'ann']];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: users.map(([id, username]) => ({ id, username, role: 'viewer' })) }),
       post: () => Promise.resolve({}),
       messageOf: () => 'x',
@@ -1163,7 +1163,7 @@ const scenarios = {
     const confirm = h.add('button', { id: 'btn-confirm-newsletter' }, panel);
     const status = h.add('span', { id: 'newsletter-send-status' }, panel);
     const btnSend = h.add('button', { id: 'btn-send-newsletter' });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: (u) => Promise.resolve(u === '/api/users'
         ? { current: 'ann', users: [] }
         : people(['a@x'])),
@@ -1199,7 +1199,7 @@ const scenarios = {
     h.add('span', {}, h.add('div', { id: 'account-password-sub' }, root));
     const $ = (id) => h.doc.getElementById(id);
     const submit = $('account-submit-password');
-    h.ctx.MM.api = { post: () => new Promise(() => {}), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, post: () => new Promise(() => {}), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.ctx.MM.you = { shown: (group) => group === 'profile', guard: () => {} };
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('password-form.js'); h.load('account.js');
@@ -1229,7 +1229,7 @@ const scenarios = {
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     toggle.textContent = 'Send now';
     let finish;
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve(people(['a@x'])),
       post: () => new Promise((r) => { finish = r; }),
       messageOf: () => 'x',
@@ -1262,7 +1262,7 @@ const scenarios = {
     h.add('span', { id: 'newsletter-send-status' }, panel);
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     toggle.textContent = 'Send now';
-    h.ctx.MM.api = { get: () => Promise.resolve(people(['a@x'])), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve(people(['a@x'])), messageOf: () => 'x' };
     h.ctx.MM.settings.newsletter.init();
     await h.flush();
     const said = () => [toggle.textContent, toggle.getAttribute('aria-expanded')];
@@ -1286,7 +1286,7 @@ const scenarios = {
     const titles = [];
     const sent = [];
     let answer;
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve(people(['a@x', 'b@x', 'c@x'])),
       post: (u, b) => { sent.push(b.recipients); return Promise.resolve({ sent_to: b.recipients.length }); },
       messageOf: () => 'x',
@@ -1326,7 +1326,7 @@ const scenarios = {
       const status = h.add('span', { id: 'newsletter-send-status' }, panel);
       const said = { ok: [], err: [] };
       const reads = [];
-      h.ctx.MM.api = {
+      h.ctx.MM.api = { poll: (fn) => fn,
         get: (u) => {
           if (u === '/api/subscribers') return Promise.resolve(people(['a@x']));
           reads.push(u);
@@ -1385,7 +1385,7 @@ const scenarios = {
     h.add('span', { id: 'newsletter-send-status' }, panel);
     const { add } = userForm(h);
     let finish;
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [], ...people(['a@x']) }),
       post: () => new Promise((r) => { finish = r; }),
       messageOf: () => 'x',
@@ -1430,7 +1430,7 @@ const scenarios = {
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
     h.add('div', { id: 'newsletter-recipient-list' }, panel);
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve(people(['a@x', 'b@x'])), messageOf: () => 'x',
     };
     h.ctx.MM.settings.newsletter.init();
@@ -1449,7 +1449,7 @@ const scenarios = {
     const url = h.add('input', { id: 'base_url', type: 'text' });
     url.setAttribute('aria-label', 'Base URL');
     h.add('input', { id: 'min_age_days', type: 'number' }).setAttribute('aria-label', 'Minimum age in days');
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       put: () => Promise.reject({ status: 422, data: { detail: [
         { loc: ['body', 'base_url'], msg: "Value error, URL scheme must be http or https, got ''" },
         { loc: ['body', 'grace_days'], msg: 'Value error, Grace period must be between 1 and 365 days' },
@@ -1482,7 +1482,7 @@ const scenarios = {
     age.setAttribute('aria-label', 'Minimum age in days');
     h.add('span', { className: 'unit', textContent: 'days' }, box);
     const sent = [];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       put: (u, b) => { sent.push(b); return Promise.reject({ status: 422, data: { detail: [
         { loc: ['body', 'base_url'], msg: 'Value error, URL must include a host' },
         { loc: ['body', 'min_age_days'], msg: 'Value error, Minimum age must be between 1 and 365 days' },
@@ -1534,7 +1534,7 @@ const scenarios = {
     grace.setAttribute('aria-label', 'Grace period in days');
     grace.setAttribute('min', '1'); grace.setAttribute('max', '90');
     const sent = [];
-    h.ctx.MM.api = { put: (u, b) => { sent.push(b); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(b); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.load('settings/savebar.js');
     h.ctx.MM.settings.savebar.init({ getPayload: () => ({ grace_days: Number(grace.value) }) });
@@ -1571,7 +1571,7 @@ const scenarios = {
       const save = h.add('button', { id: 'btn-save' }, bar);
       const status = h.add('span', { id: 'save-status' }, bar);
       const field = h.add('input', { id: 'base_url', type: 'text' }, page);
-      h.ctx.MM.api = { put: () => Promise.reject({ status: 403, data }), messageOf: () => 'x' };
+      h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.reject({ status: 403, data }), messageOf: () => 'x' };
       h.ctx.MM.reauth = { run: (f) => f() };
       h.load('settings/savebar.js');
       h.ctx.MM.settings.savebar.init({});
@@ -1594,7 +1594,7 @@ const scenarios = {
     const reauthWords = [];
     let confirmed = true;
     let answer = () => Promise.resolve({ ok: true, password: 'Abcd-Efgh-2345-Jkmn' });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [
         { id: 1, username: 'ann', role: 'admin' },
         { id: 2, username: 'bob', role: 'viewer' },
@@ -1652,7 +1652,7 @@ const scenarios = {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
       patch: () => Promise.resolve({}),
       messageOf: () => 'x',
@@ -1682,7 +1682,7 @@ const scenarios = {
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
     const sent = [];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
       patch: (u, b) => { sent.push(b.role); return Promise.resolve({}); },
       messageOf: () => 'x',
@@ -1709,7 +1709,7 @@ const scenarios = {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) };
     h.ctx.MM.settings.users.init();
     await h.flush();
     const row = userList.querySelector('.usr-row');
@@ -1752,7 +1752,7 @@ const scenarios = {
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
     const mail = (w, r, u) => ({ notify_weekly: w, notify_ready: r, notify_updates: u });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [
         { id: 1, username: 'ann', role: 'admin', email: 'a@x.example', ...mail(true, true, false) },
         { id: 2, username: 'bob', role: 'viewer', email: 'b@x.example', ...mail(false, false, true) },
@@ -1778,7 +1778,7 @@ const scenarios = {
     const sent = [];
     const errors = [];
     let answer = () => Promise.resolve({ email: 'new@x.example' });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [
         { id: 1, username: 'ann', role: 'admin', email: 'ann@x.example' },
         { id: 2, username: 'bob', role: 'viewer', email: 'old@x.example', created_at: '2026-01-02T12:00:00' },
@@ -1852,7 +1852,7 @@ const scenarios = {
     const dialog = h.add('input', { id: 'dialog' });
     const adding = userForm(h);
     const { add, submit } = adding;
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer', email: '' }] }),
       patch: () => Promise.resolve({ email: 'new@x.example' }),
       post: () => Promise.resolve({}),
@@ -1898,7 +1898,7 @@ const scenarios = {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }), messageOf: () => 'x' };
     let cancel;
     let runs = 0;
     h.ctx.MM.reauth = { run: () => { runs += 1; return new Promise((_, no) => { cancel = () => no({ error: 'reauth_cancelled' }); }); } };
@@ -1944,7 +1944,7 @@ const scenarios = {
     const userList = h.add('div', { id: 'user-list' });
     let answer;
     const errors = [];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }),
       patch: () => answer(),
       messageOf: () => 'Too many changes.',
@@ -1975,7 +1975,7 @@ const scenarios = {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js');
     const userList = h.add('div', { id: 'user-list' });
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) };
     let words = null;
     h.ctx.MM.reauth = { run: (f, w) => { words = w || null; return new Promise(() => {}); } };
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
@@ -1993,7 +1993,7 @@ const scenarios = {
     const userList = h.add('div', { id: 'user-list' });
     const main = h.add('main', { id: 'main' });
     const { add, cancel: addCancel } = userForm(h);
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer', email: '' }] }) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer', email: '' }] }) };
     h.ctx.MM.settings.users.init();
     await h.flush();
     const row = names(userList, 'usr-row')[0];
@@ -2028,7 +2028,7 @@ const scenarios = {
     h.add('div', { id: 'user-list' });
     h.add('main', { id: 'main' });
     userForm(h);
-    h.ctx.MM.api = { get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer', email: '' }] }) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer', email: '' }] }) };
     h.ctx.MM.settings.users.init();
     await h.flush();
     const row = names(h.doc.getElementById('user-list'), 'usr-row')[0];
@@ -2053,7 +2053,7 @@ const scenarios = {
       h.add('div', { id: 'plex-library-pills' });
       h.add('div', { id: 'disk-threshold-rows' });
       const el = h.add('span', { id: 'lib-pill-count' });
-      h.ctx.MM.api = { get: answer };
+      h.ctx.MM.api = { poll: (fn) => fn, get: answer };
       h.ctx.MM.settings.diskThresholds.init({ selectedLibs: ['1', '2', '9'] });
       await h.flush();
       return el.textContent;
@@ -2079,7 +2079,7 @@ const scenarios = {
     });
     const [plex, sonarr] = cards;
     const toasts = [];
-    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), post: () => Promise.resolve({}), messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.resolve({ status: 'saved' }), post: () => Promise.resolve({}), messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.ctx.MM.dom = { focusStillIn: () => false };
     h.ctx.UIFeedback = { toast: (m) => toasts.push(m), confirm: () => Promise.resolve(true) };
@@ -2126,7 +2126,7 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save' }, bar);
     const discard = h.add('button', { id: 'btn-discard' }, bar);
     const sent = [];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       get: () => Promise.resolve({ libraries: [1, 2, 3].map((id) => ({ id, title: 'L' + id })) }),
       put: (u, b) => { sent.push(Array.from(b.plex_libraries)); bases.push(Array.from(b.plex_libraries_base || [])); return sent.length === 1 ? Promise.reject({ status: 403 }) : Promise.resolve({ status: 'saved' }); },
       messageOf: () => 'x',
@@ -2168,7 +2168,7 @@ const scenarios = {
       h.add('span', { id: 'lib-pill-count' });
       const sent = [];
       let reply = () => Promise.resolve({ status: 'saved' });
-      h.ctx.MM.api = {
+      h.ctx.MM.api = { poll: (fn) => fn,
         get: (u) => (u === '/api/plex/libraries' ? answer() : Promise.reject({})),
         put: (u, b) => { sent.push(b.disk_thresholds === undefined ? null : JSON.parse(JSON.stringify(b.disk_thresholds))); return reply(); },
         messageOf: () => 'x',
@@ -2270,7 +2270,7 @@ const scenarios = {
     const limitTog = tog('daily_limit_on', true, { 'data-enables': 'daily_limit_gb' });
     const shut = tog('evict_only_recoverable', false, { 'aria-disabled': 'true' });
     const sent = [];
-    h.ctx.MM.api = { put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, put: (u, b) => { sent.push(JSON.parse(JSON.stringify(b))); return Promise.resolve({ status: 'saved' }); }, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     ['savebar', 'general', 'toggles'].forEach((f) => h.load('settings/' + f + '.js'));
     h.ctx.innerHeight = 800; h.ctx.scrollY = 0;
@@ -2303,7 +2303,7 @@ const scenarios = {
     const item = h.add('a', { className: 'stx-link' });
     item.setAttribute('data-sec', 'cleanup');
     const line = h.add('span', { className: 'stx-link__sub' }, item);
-    h.ctx.MM.api = { get: () => Promise.reject({}) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
     h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
     h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
     h.ctx.MM.settings.overview.init({ boot: {} });
@@ -2334,7 +2334,7 @@ const scenarios = {
       above_keep_free_bytes: 25 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
       reclaimable_bytes: 300 * G, available_bytes: 325 * G, stays_bytes: 655 * G,
     };
-    h.ctx.MM.api = { get: () => Promise.resolve({ mode: 'on', storage }) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ mode: 'on', storage }) };
     h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
     h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
     h.ctx.MM.settings.overview.init({ boot: {} });
@@ -2373,7 +2373,7 @@ const scenarios = {
       above_keep_free_bytes: 60 * G, short_of_keep_free_bytes: 0, keep_free_bytes: 40 * G, disks,
       reclaimable_bytes: 300 * G, available_bytes: 60 * G, stays_bytes: 640 * G,
     };
-    h.ctx.MM.api = { get: () => Promise.resolve({ mode: 'off', storage }) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.resolve({ mode: 'off', storage }) };
     h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
     h.load('core/dom.js'); h.load('settings/overview.js'); h.load('settings/toggles.js');
     h.ctx.MM.settings.overview.init({ boot: {} });
@@ -2410,7 +2410,7 @@ const scenarios = {
     const [togSub, tog] = row('check', 'span', { className: 'tog on' });
     tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'evict_only_recoverable');
     let dirty = 0;
-    h.ctx.MM.api = { get: () => Promise.reject({}) };
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
     h.ctx.MM.settings = { savebar: { markDirty: () => { dirty += 1; } } };
     h.load('core/dom.js'); h.load('settings/overview.js');
     h.ctx.MM.settings.overview.init({ boot: {} });
@@ -3069,7 +3069,7 @@ const scenarios = {
     const save = h.add('button', { id: 'btn-save' }, bar);
     h.add('button', { id: 'btn-discard' }, bar);
     const field = h.add('input', { id: 'base_url', value: 'v', type: 'text' }, page);
-    h.ctx.MM.api = { put: () => Promise.resolve({ status: 'saved' }), post: () => Promise.resolve({}), get: () => Promise.resolve({}), messageOf: (e, words) => words };
+    h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.resolve({ status: 'saved' }), post: () => Promise.resolve({}), get: () => Promise.resolve({}), messageOf: (e, words) => words };
     h.ctx.MM.reauth = { run: (fn) => fn() };
     h.ctx.MM.dom = { focusStillIn: () => false };
     h.ctx.UIFeedback = { toast() {}, confirm: () => Promise.resolve(true) };
@@ -3105,7 +3105,7 @@ const scenarios = {
     let checks = [];
     let check = () => Promise.resolve({});
     let put = () => Promise.resolve({ status: 'saved' });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       post: (u) => { checks.push(u.split('/').pop()); return check(); },
       put: () => put(),
       get: () => Promise.resolve({}),
@@ -3213,7 +3213,7 @@ const scenarios = {
       const panel = add('div', 'newsletter-send-panel', null, { hidden: true });
       add('div', 'newsletter-recipient-list', panel); add('button', 'btn-confirm-newsletter', panel); add('span', 'newsletter-send-status', panel);
       const p = { h, page, answer: () => Promise.reject({ message: 'no', status: 400 }), subscribers: () => Promise.resolve(people(['a@x'])) };
-      h.ctx.MM.api = {
+      h.ctx.MM.api = { poll: (fn) => fn,
         get: (u) => (u === '/api/users' ? Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) : p.subscribers()),
         patch: () => p.answer(), post: () => p.answer(), messageOf: (e) => e.message,
       };
@@ -3302,7 +3302,7 @@ const scenarios = {
     item.setAttribute('data-sec', 'integrations');
     const pill = (svc) => { const p = h.add('span', { className: 'conn' }); p.setAttribute('data-conn', svc); return p; };
     pill('plex'); pill('sonarr');
-    h.ctx.MM.api = { post: (u) => Promise.reject(u.includes('/plex') ? { status: 429 } : { status: 502, error: 'x' }), messageOf: () => 'Connection failed' };
+    h.ctx.MM.api = { poll: (fn) => fn, post: (u) => Promise.reject(u.includes('/plex') ? { status: 429 } : { status: 502, error: 'x' }), messageOf: () => 'Connection failed' };
     ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
     h.ctx.MM.settings.integrations.init();
     h.timers.forEach((t) => t.fn());
@@ -3321,7 +3321,7 @@ const scenarios = {
       item.setAttribute('data-sec', 'integrations');
       const line = h.add('span', { className: 'stx-link__sub', textContent: 'Plex, the *arrs, mail, AI' }, item);
       ['plex', 'sonarr', 'omdb', 'docker'].forEach((svc) => h.add('span', { className: 'conn untested' }).setAttribute('data-conn', svc));
-      h.ctx.MM.api = { post: (u) => (plex === 'down' && u.includes('/plex') ? Promise.reject({ status: 502 }) : Promise.resolve({})), messageOf: () => 'x' };
+      h.ctx.MM.api = { poll: (fn) => fn, post: (u) => (plex === 'down' && u.includes('/plex') ? Promise.reject({ status: 502 }) : Promise.resolve({})), messageOf: () => 'x' };
       ['plex_url', 'plex_token', 'sonarr_url', 'sonarr_api_key'].forEach((id) => h.add('input', { id, value: 'v' }));
       h.add('input', { id: 'omdb_api_key', value: '' });
       h.add('input', { id: 'docker_proxy_url', value: '' });
@@ -3349,7 +3349,7 @@ const scenarios = {
       pills[svc] = pill;
     });
     const fail = (code) => Promise.reject({ status: 200, error: code });
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       post: (u) => (u.includes('/plex') ? fail('connection_refused')
         : u.includes('/sonarr') ? fail('auth_failed')
         : fail('auth_failed: API key contains invalid characters')),
@@ -3379,7 +3379,7 @@ const scenarios = {
     lbl.setAttribute('data-conn-label', '');
     const btn = h.add('button', {});
     btn.setAttribute('data-test-service', 'plex');
-    h.ctx.MM.api = { post: () => Promise.reject({ status: 429 }), messageOf: () => 'Connection failed' };
+    h.ctx.MM.api = { poll: (fn) => fn, post: () => Promise.reject({ status: 429 }), messageOf: () => 'Connection failed' };
     h.ctx.MM.dom = { focusStillIn: () => false };
     h.ctx.MM.settings.integrations.init();
     btn.fire('click');
@@ -3427,7 +3427,7 @@ const scenarios = {
     const btn = h.add('button', {}, card);
     btn.setAttribute('data-test-service', 'plex');
     let answer = { status: 502 };
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       post: () => Promise.reject(answer),
       put: () => Promise.resolve({}),
       get: () => Promise.resolve({}),
@@ -3505,7 +3505,7 @@ const scenarios = {
       h.add('div', { id: 'set-now' });
       h.add('div', { id: 'ov-storage-key' });
       ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].forEach((id) => h.add('span', { id, textContent: '—' }));
-      h.ctx.MM.api = { get: (u) => { asked.push(u); return data ? Promise.resolve(data) : Promise.reject({}); } };
+      h.ctx.MM.api = { poll: (fn) => fn, get: (u) => { asked.push(u); return data ? Promise.resolve(data) : Promise.reject({}); } };
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
       h.ctx.MM.settings.overview.init({ boot: {} });
       await h.flush();
@@ -3814,7 +3814,7 @@ const scenarios = {
     h.add('span', { id: 'save-status' }, bar);
     const keys = { smtp_port: 'SMTP port', ses_region: 'Amazon SES region', smtp_host: 'SMTP server', smtp_from_address: 'SMTP from address' };
     Object.entries(keys).forEach(([id, label]) => h.add('input', { id, value: '', type: 'text' }, page).setAttribute('aria-label', label));
-    h.ctx.MM.api = { messageOf: () => 'x' };
+    h.ctx.MM.api = { poll: (fn) => fn, messageOf: () => 'x' };
     h.ctx.MM.reauth = { run: (f) => f() };
     h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
     h.doc.documentElement.style = { setProperty() {} };
@@ -3828,7 +3828,7 @@ const scenarios = {
     ].map(([id, msg]) => ({ loc: ['body', id], msg }));
     const out = {};
     for (const d of detail) {
-      h.ctx.MM.api = { put: () => Promise.reject({ status: 422, data: { detail: [d] } }), messageOf: () => 'x' };
+      h.ctx.MM.api = { poll: (fn) => fn, put: () => Promise.reject({ status: 422, data: { detail: [d] } }), messageOf: () => 'x' };
       const field = h.doc.getElementById(d.loc[1]);
       field.value = 'x'; field.fire('input');
       save.fire('click');
@@ -3853,7 +3853,7 @@ const scenarios = {
     const name = h.add('input', { id: 'site_name', value: 'old', type: 'text' }, nameRow);
     const REASON = 'Plex URL can’t be used: its server can’t be found, or mediaman may not connect to it.';
     const sent = [];
-    h.ctx.MM.api = {
+    h.ctx.MM.api = { poll: (fn) => fn,
       put: (u, b) => {
         sent.push(Object.assign({}, b));
         if (b.plex_url === 'http://plex.bad') {

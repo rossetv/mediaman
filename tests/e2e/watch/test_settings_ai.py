@@ -262,6 +262,23 @@ def test_switching_choosing_and_folding_move_only_without_reduced_motion(
                 page.wait_for_selector(DIALOG, state="detached")
                 capture.settle(page)
         assert page.get_attribute("#ai2-more-btn", "aria-expanded") == "true"
+        # More settings, in the AI features card, opens as the folds here do.
+        page.goto(f"{watch_state.url}/?you=settings/general")
+        page.wait_for_selector("#aio-cost:not(:empty)")
+        capture.settle(page)
+        taken = capture.step_frames(
+            page,
+            lambda: page.click("#aio-more-toggle"),
+            frames,
+            name="ai-options-more",
+            state="ai_anthropic",
+            viewport="1280",
+            reduced=reduced,
+            frames=2,
+        )
+        capture.settle(page)
+        assert bool(taken.properties & moving) is not reduced, taken.properties
+        assert page.eval_on_selector("#aio-more", "d => d.open")
         assert page.errors == []
     finally:
         page.context.close()
@@ -333,15 +350,22 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         assert page.text_content(picks_row) == "about $24 a month"
         page.goto(f"{watch_state.url}/?you=settings/general")
         page.wait_for_selector("#aio-cost:not(:empty)")
+        # Every number waits in More settings, shut while each is its default; the keys open it.
+        assert not page.eval_on_selector("#aio-more", "d => d.open")
+        assert not page.is_visible("#ai_picks_per_person")
+        page.focus("#aio-more-toggle")
+        page.keyboard.press("Enter")
+        capture.settle(page)
+        assert page.eval_on_selector("#aio-more", "d => d.open")
+        page.focus("#ai_picks_per_person")
+        page.keyboard.press("End")
         more = "#ai_picks_per_person ~ [data-aio-by='1']"
-        for _ in range(6):
-            page.click(more)
-        assert page.input_value("#ai_picks_per_person") == "20"
+        assert page.input_value("#ai_picks_per_person") == "40"
         assert page.is_disabled(more)
         assert _text(page, "[data-aio-reset=ai_picks_per_person]") == "Reset to 14"
-        # Twenty kept of forty asked: the picks cost more, on this card and on the AI card.
-        assert page.text_content(picks_row) == "about $28 a month"
-        assert "$28 for picks" in _text(page, "#aio-cost")
+        # Forty kept of sixty asked: the picks cost more, on this card and on the AI card.
+        assert page.text_content(picks_row) == "about $37 a month"
+        assert "$37 for picks" in _text(page, "#aio-cost")
         page.fill("#ai_phrases", "0")
         page.press("#ai_phrases", "Tab")
         assert _text(page, "#ai_phrases-unit") == "Off"
@@ -349,11 +373,33 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         page.click("[data-aio-every='3']")
         assert page.get_attribute("[data-aio-every='3']", "aria-checked") == "true"
         assert _text(page, "#aio-when").startswith("New picks are made every 3 days")
-        assert page.text_content(picks_row) == "about $12 a month"
+        assert page.text_content(picks_row) == "about $15 a month"
         _save(page, watch_state)
         saved = watch_state.get_json("/api/settings", who="amy")
-        assert (saved["ai_picks_per_person"], saved["ai_phrases"]) == (20, 0)
+        assert (saved["ai_picks_per_person"], saved["ai_phrases"]) == (40, 0)
         assert saved["ai_picks_every_days"] == 3
+        # Served again with numbers off their defaults, More settings is open.
+        page.reload()
+        page.wait_for_selector("#aio-cost:not(:empty)")
+        assert page.eval_on_selector("#aio-more", "d => d.open")
+        # Shut again, a save refused for a number in it opens it and puts the focus there.
+        page.fill("#ai_answer_titles", "40")
+        page.click("#aio-more-toggle")
+        capture.settle(page)
+        assert not page.eval_on_selector("#aio-more", "d => d.open")
+        refusal = {"detail": [{"loc": ["body", "ai_answer_titles"], "msg": "too many"}]}
+        page.route(
+            "**/api/settings",
+            lambda route: (
+                route.fulfill(status=422, content_type="application/json", body=json.dumps(refusal))
+                if route.request.method == "PUT"
+                else route.continue_()
+            ),
+        )
+        page.click("#btn-save")
+        page.wait_for_selector("#ai_answer_titles[aria-invalid=true]")
+        assert page.eval_on_selector("#aio-more", "d => d.open")
+        assert page.evaluate("document.activeElement.id") == "ai_answer_titles"
         assert page.errors == []
     finally:
         page.context.close()

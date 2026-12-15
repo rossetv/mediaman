@@ -28,6 +28,8 @@ function page({ gets, post = 'ok' }) {
   ['core/dom.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const fail = (status, error) => Object.assign(new Error(error), { status, error });
   ctx.MM.api = {
+    // As the real one does on a page that stays: the poll asks when it comes due.
+    poll: (ask) => () => ask(),
     get() {
       const one = gets[Math.min(calls.get++, gets.length - 1)];
       return one === 'down' ? Promise.reject(fail(0, 'network_error')) : Promise.resolve(one);

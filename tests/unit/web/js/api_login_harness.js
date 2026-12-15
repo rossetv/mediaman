@@ -9,6 +9,7 @@ const location = JSON.parse(process.argv[2]);
 const window = {
   location,
   fetch: () => Promise.resolve({ status: 401, ok: false, json: () => Promise.resolve({}) }),
+  addEventListener() {},
 };
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), Object.assign(window, { window, console }));
 window.MM.api.get('/api/x').catch(() => {});

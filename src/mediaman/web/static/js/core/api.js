@@ -58,6 +58,15 @@
  * its values. A page still there a few seconds after a yes is taken as a no.
  * A write answered 401 while edits are held never leaves: it shows the error
  * and rejects, as the edits it was sending would be lost.
+ *
+ * A poll's timer runs ``MM.api.poll(ask)`` in place of ``ask``: an ask that
+ * comes due once the page has been asked to go (beforeunload) waits, and is
+ * made only if the page stays after all (the person acts on it, it is shown
+ * again from the browser's cache, or it is still there a few seconds on).
+ * Safari refuses a request started while the page is going and logs that as
+ * an error.
+ * A request a person starts is never held.
+ *
  * A redirected read rejects with status 401 (to /login) or 403 (to
  * /force-password-change) and ``.data.redirect`` naming the page.
  *
@@ -128,6 +137,47 @@
     var keep = here !== '/' && /^\/(?![\/\\])/.test(here);
     return '/login?out=expired' + (keep ? '&next=' + encodeURIComponent(here) : '') +
       (window.location.hash || '');
+  }
+
+  /* ── Holding a poll while the page is going ── */
+
+  /* A page still here this long after being sent away was kept, and its reads must not wait on. */
+  var LEAVE_WAIT_MS = 5000;
+
+  var STAY_SIGNS = ['pointerdown', 'keydown'];
+  var going = null; // settles once the page has stayed
+
+  function stays() {
+    var release;
+    var timer = null;
+    function stayed() {
+      clearTimeout(timer);
+      STAY_SIGNS.forEach(function (t) { window.removeEventListener(t, stayed, true); });
+      window.removeEventListener('pageshow', stayed);
+      going = null;
+      release();
+    }
+    going = new Promise(function (resolve) { release = resolve; });
+    STAY_SIGNS.forEach(function (t) { window.addEventListener(t, stayed, true); });
+    window.addEventListener('pageshow', stayed);
+    timer = setTimeout(stayed, LEAVE_WAIT_MS);
+  }
+
+  // Only a page that polls listens, from its first poll on.
+  var listening = false;
+  function listen() {
+    if (listening) return;
+    listening = true;
+    window.addEventListener('beforeunload', function () { if (!going) stays(); }, true);
+  }
+
+  /* *ask* as a poll's next ask: one that comes due while the page is going waits until it has stayed. */
+  function poll(ask) {
+    listen();
+    return function () {
+      if (going) going.then(ask);
+      else ask();
+    };
   }
 
   var NETWORK_MESSAGE = 'Couldn’t reach mediaman. Check your connection and try again.';
@@ -217,9 +267,6 @@
     return asked[away];
   }
 
-  /* A page still here this long after being sent away was kept, and its reads must not wait on. */
-  var LEAVE_WAIT_MS = 5000;
-
   /* Goes to ``url`` and settles only if the page stays: false then. The person has agreed to
    * lose the edits, so the page's own "leave site?" guards are kept from asking again. */
   function leave(url) {
@@ -281,6 +328,8 @@
     hasUnsavedChanges: function () { return false; },
 
     loginUrl: loginUrl,
+
+    poll: poll,
 
     /* The app's own message for a failure, or ``fallback``. Only a JSON body
      * that set ``message`` counts: otherwise the error holds a status line

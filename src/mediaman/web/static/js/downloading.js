@@ -61,7 +61,7 @@
     clearTimeout(timer);
     timer = null;
     if (fed || ended || document.hidden) return;
-    timer = setTimeout(ask, ms);
+    timer = setTimeout(MM.api.poll(ask), ms);
   }
 
   function take(data) {

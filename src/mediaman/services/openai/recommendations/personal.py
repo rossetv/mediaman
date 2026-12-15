@@ -18,8 +18,8 @@ from plexapi.exceptions import PlexApiException
 from mediaman.core.time import now_utc
 from mediaman.services.ai import options as ai_options
 from mediaman.services.ai.budget import AIPaused, until_text
-from mediaman.services.ai.call import key_state
-from mediaman.services.ai.options import option, picks_asked
+from mediaman.services.ai.call import key_state, longest_wait
+from mediaman.services.ai.options import first_picks_wait, option, picks_asked
 from mediaman.services.eviction.line import scan_zone
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
@@ -70,11 +70,6 @@ logger = logging.getLogger(__name__)
 
 #: Titles a person must have played before picks are made from them.
 MIN_TITLES = 5
-# One person's picks once their candidates are found: the model's answer, which grows with the
-# picks asked for (40 have taken over three minutes at medium effort), and the look-ups and the
-# mix call after it, which get what is left.
-_PERSON_SECONDS_BASE = 120.0
-_SECONDS_PER_PICK_ASKED = 6.0
 # A scan begins no one's picks once each person it may serve has had their time, nor after twenty
 # minutes, which bounds how late the weekly email goes out after it.
 _SCAN_MOST_SECONDS = 1200.0
@@ -90,8 +85,12 @@ _OUTCOME_AFTER = timedelta(days=3)
 
 
 def _person_seconds(conn: sqlite3.Connection) -> float:
+    """One person's time once their candidates are found: as long as the first answer may take,
+    then the look-ups and still time to begin the mix call, so a slow answer is not paid for
+    and then lost for want of its TMDB ids."""
     asked = picks_asked(option(conn, "ai_picks_per_person"))
-    return _PERSON_SECONDS_BASE + _SECONDS_PER_PICK_ASKED * asked
+    first = longest_wait(conn, "picks", first_picks_wait(asked))
+    return first + ENRICH_SECONDS + _MIX_SECONDS
 
 
 def has_enough_plays(conn: sqlite3.Connection, username: str) -> bool:
@@ -305,6 +304,11 @@ def _make(
 ) -> int:
     from mediaman.services.media_meta.tmdb import TmdbClient
 
+    run_ends = clock() + user_picks.RUN_MOST.total_seconds()
+
+    def time_left() -> float:
+        return run_ends - clock()
+
     now = now_utc()
     # Before the plays, so plays of a link made after it cannot pass for its.
     link = get_link(conn, username)
@@ -340,7 +344,7 @@ def _make(
             logger.warning("No picks made: TMDB did not answer; they are tried again tomorrow")
             return 0
     ends_at = clock() + _person_seconds(conn)
-    items = generate_personal(conn, portrait, pool, secret_key=secret_key)
+    items = generate_personal(conn, portrait, pool, secret_key=secret_key, time_left=time_left)
     suggested = len(items)
     # Read again: they may have rated or marked something while the model was thinking.
     is_new = new_titles(
@@ -372,6 +376,7 @@ def _make(
             and has_time,
             secret_key=secret_key,
             on_intro=intro.append,
+            time_left=time_left,
         )
 
     enrich_recommendations(

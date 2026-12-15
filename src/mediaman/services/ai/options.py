@@ -6,15 +6,17 @@ import sqlite3
 
 from mediaman.services.infra import get_int_setting
 
-#: Each setting's default, lowest and highest. Where the lowest is 0, 0 turns it off.
+#: Each setting's default, lowest and highest. Where the lowest is 0, 0 turns it off. Picks stop
+#: at the 40 Watch shows a person at once (user_picks.POOL), and the history at what fits in the
+#: 8 KB of a person the model is sent.
 OPTIONS: dict[str, tuple[int, int, int]] = {
-    "ai_picks_per_person": (14, 6, 20),
-    "ai_people_per_scan": (10, 1, 25),
+    "ai_picks_per_person": (14, 6, 40),
+    "ai_people_per_scan": (10, 1, 50),
     "ai_refresh_every_days": (7, 1, 30),
-    "ai_refreshes_per_day": (10, 0, 30),
+    "ai_refreshes_per_day": (10, 0, 50),
     "ai_history_titles": (50, 20, 100),
-    "ai_answer_titles": (24, 8, 30),
-    "ai_phrases": (6, 0, 10),
+    "ai_answer_titles": (24, 8, 60),
+    "ai_phrases": (6, 0, 12),
 }
 
 #: How often, in days, a person whose watching changed gets new picks; the only values allowed.
@@ -31,7 +33,11 @@ def picks_every_days(conn: sqlite3.Connection | None) -> int:
 
 # The model is asked for more picks than are kept, so that checking them leaves a choice.
 _ASKED_LEAST = 30
-_ASKED_MOST = 40
+_ASKED_MOST = 60
+# The model's first answer for one person grows with the picks asked for: 40 have taken over
+# three minutes at medium effort.
+_FIRST_WAIT_BASE = 120.0
+_FIRST_WAIT_PER_PICK = 6.0
 
 
 def option(conn: sqlite3.Connection | None, key: str) -> int:
@@ -45,3 +51,9 @@ def option(conn: sqlite3.Connection | None, key: str) -> int:
 def picks_asked(kept: int) -> int:
     """How many picks the model is asked for, to keep *kept* of them."""
     return min(_ASKED_MOST, max(_ASKED_LEAST, 2 * kept))
+
+
+def first_picks_wait(asked: int) -> float:
+    """How long the first call for one person's picks may wait for its answer, with *asked*
+    picks asked for."""
+    return _FIRST_WAIT_BASE + _FIRST_WAIT_PER_PICK * asked

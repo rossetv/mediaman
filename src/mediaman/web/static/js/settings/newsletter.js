@@ -317,15 +317,15 @@
           function tick() {
             MM.api.get(url).then(function (st) {
               failures = 0;
-              if (st.status === 'running') { setTimeout(tick, POLL_MS); return; }
+              if (st.status === 'running') { setTimeout(MM.api.poll(tick), POLL_MS); return; }
               resolve(st.status === 'done' && st.result ? st.result : { ok: false, message: LOST });
             }, function (err) {
               failures += 1;
-              if (failures < MAX_FAILURES) { setTimeout(tick, POLL_MS * failures); return; }
+              if (failures < MAX_FAILURES) { setTimeout(MM.api.poll(tick), POLL_MS * failures); return; }
               resolve({ ok: false, message: MM.api.messageOf(err, LOST) });
             });
           }
-          setTimeout(tick, POLL_MS);
+          setTimeout(MM.api.poll(tick), POLL_MS);
         });
       }
 

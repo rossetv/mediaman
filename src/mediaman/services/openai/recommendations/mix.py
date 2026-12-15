@@ -36,6 +36,7 @@ def choose_mix(
     may_ask: bool = True,
     secret_key: str | None = None,
     on_intro: Callable[[str], None] | None = None,
+    time_left: Callable[[], float] | None = None,
 ) -> list[RecommendationItem]:
     """The best *limit* of *items*, checked picks, as a mix: one person's with a *portrait*, the
     shared ones without. The model is asked once, for one person's picks always, for the shared
@@ -46,6 +47,7 @@ def choose_mix(
     A person's pick whose reason still may not be shown is asked about once more, in the same
     step, and left out if its reason still fails: none is kept without one. *on_intro* is given
     the line the model wrote to open the person's weekly email, where it may be shown.
+    Each call takes no longer than *time_left* says, as ``ask`` takes it.
     """
     chosen: list[RecommendationItem] = []
     dropped: list[RecommendationItem] = []
@@ -54,7 +56,7 @@ def choose_mix(
         repeated_shapes(item["reason"] for item in items[:limit])
     )
     if items and may_ask and (len(items) > limit or rewrite or portrait is not None):
-        chosen, dropped, intro = _ask(items, limit, conn, portrait, picked, secret_key)
+        chosen, dropped, intro = _ask(items, limit, conn, portrait, picked, secret_key, time_left)
         if intro and on_intro is not None:
             on_intro(intro)
     taken = {id(item) for item in (*chosen, *dropped)}
@@ -127,6 +129,7 @@ def _ask(
     portrait: prompts.Portrait | None,
     picked: Sequence[str],
     secret_key: str | None,
+    time_left: Callable[[], float] | None = None,
 ) -> tuple[list[RecommendationItem], list[RecommendationItem], str]:
     """The items the model chose, in its order, with the reasons it wrote where those may be
     shown and are not one too many of a shape; the items it dropped; and, for one person, the
@@ -138,6 +141,7 @@ def _ask(
         conn,
         portrait,
         secret_key,
+        time_left,
     )
     chosen: list[RecommendationItem] = []
     dropped: list[RecommendationItem] = []
@@ -175,7 +179,7 @@ def _ask(
             if id(item) in chosen_ids and not _holds(item, portrait, picked)
         }
         if weak:
-            _rewrite(weak, conn, portrait, picked, secret_key)
+            _rewrite(weak, conn, portrait, picked, secret_key, time_left)
     return chosen, dropped, intro
 
 
@@ -185,6 +189,7 @@ def _answer(
     conn: sqlite3.Connection | None,
     portrait: prompts.Portrait | None,
     secret_key: str | None,
+    time_left: Callable[[], float] | None = None,
 ) -> list[dict[str, object]]:
     try:
         return ask(
@@ -194,6 +199,7 @@ def _answer(
             conn,
             secret_key=secret_key,
             schema=SHARED_SCHEMA if portrait is None else PERSONAL_SCHEMA,
+            time_left=time_left,
         )
     except AIUnavailable:
         return []
@@ -234,6 +240,7 @@ def _rewrite(
     portrait: prompts.Portrait,
     picked: Sequence[str],
     secret_key: str | None,
+    time_left: Callable[[], float] | None = None,
 ) -> None:
     """Ask once more for the reasons of *weak*, chosen picks of one person whose reasons may not
     be shown, and keep each new one that may."""
@@ -242,7 +249,7 @@ def _rewrite(
         "Each of these was chosen, but its draft reason breaks the rules above. Keep every one "
         "and write a new reason for each."
     )
-    for answer in _answer(PERSONAL_INSTRUCTIONS, prompt, conn, portrait, secret_key):
+    for answer in _answer(PERSONAL_INSTRUCTIONS, prompt, conn, portrait, secret_key, time_left):
         key = answer.get("id")
         if not isinstance(key, str) or key not in weak or answer.get("drop") is True:
             continue

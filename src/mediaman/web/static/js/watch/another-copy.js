@@ -166,7 +166,7 @@
     function schedule() {
       // Nothing is under way while the offer shows: the press is what starts it.
       if (closed || ended || timer || polling || document.hidden || showing === 'offer') return;
-      timer = setTimeout(poll, showing === 'run-downloading' ? DOWNLOAD_POLL_MS : POLL_MS);
+      timer = setTimeout(MM.api.poll(poll), showing === 'run-downloading' ? DOWNLOAD_POLL_MS : POLL_MS);
     }
 
     function onVisible() {

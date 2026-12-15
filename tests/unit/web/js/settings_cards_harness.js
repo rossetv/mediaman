@@ -29,7 +29,7 @@ function load(files, extra) {
     innerHeight: 800, scrollY: 0,
     UIFeedback: { toast: say('toast'), success: say('success'), error: say('error') },
     MM: {
-      api: { post: (u) => (p.post ? p.post(u) : Promise.resolve({})), get: () => Promise.resolve({}), messageOf: (e, w) => w },
+      api: { poll: (fn) => fn, post: (u) => (p.post ? p.post(u) : Promise.resolve({})), get: () => Promise.resolve({}), messageOf: (e, w) => w },
       dom: { focusStillIn: () => false },
       settings: {
         rows: { open: (b) => p.folds.push(['open', b.id]), close: (b) => p.folds.push(['close', b.id]) },

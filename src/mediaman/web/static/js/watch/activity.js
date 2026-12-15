@@ -1491,7 +1491,7 @@
       paintFoot();
       if (!data) failure();
     }).then(again, again);
-    function again() { if (mine === gen && on) timer = setTimeout(tick, EVERY); }
+    function again() { if (mine === gen && on) timer = setTimeout(MM.api.poll(tick), EVERY); }
   }
 
   function loadHistory(p) {

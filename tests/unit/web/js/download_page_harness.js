@@ -81,7 +81,7 @@ function page() {
       return rect.call(this);
     };
   };
-  ctx.MM.api = {
+  ctx.MM.api = { poll: (fn) => fn,
     get: (url) => { p.asked.push(url); return p.get ? p.get() : Promise.resolve(p.payload); },
     post: (url) => { p.posted += 1; p.postedTo = url; return p.answer(); },
     APIError,

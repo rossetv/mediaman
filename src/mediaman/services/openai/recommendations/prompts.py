@@ -11,14 +11,14 @@ import logging
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from urllib.parse import quote as urlquote
 
 from mediaman.core.time import now_utc
 from mediaman.services.ai.call import ask
-from mediaman.services.ai.options import OPTIONS, option, picks_asked
+from mediaman.services.ai.options import OPTIONS, first_picks_wait, option, picks_asked
 from mediaman.services.openai.client import holds_domain, is_web_search_enabled
 from mediaman.services.openai.recommendations._types import RecommendationItem
 from mediaman.services.openai.recommendations.candidates import Candidate
@@ -608,6 +608,14 @@ _CANDIDATE_RULES = (
 )
 
 
+def _own_titles_most(asked: int) -> int:
+    """How many of *asked* picks may be the model's own titles, not candidates: a third of 30,
+    rising evenly to half of 60. Its own link and fit better than the candidates, and a person
+    with few plays has too few good candidates to fill a large ask."""
+    share = min(1 / 2, max(1 / 3, 1 / 3 + (asked - 30) / 180))
+    return round(asked * share)
+
+
 def personal_instructions(asked: int = _ASK_FOR) -> str:
     """What every call for one person's picks is told; the person comes after it."""
     return (
@@ -618,9 +626,9 @@ def personal_instructions(asked: int = _ASK_FOR) -> str:
         'Do not suggest any title in History, "Marked as watched, not played", Ratings, '
         '"What they did with earlier picks" or Previously recommended.\n'
         'Where candidates are given, take most picks from them, answering the id in "candidate". '
-        "You may add "
-        "titles of your own where no candidate fits as well, at most a third of them, "
-        'with "candidate": "". Never pass off a title of your own as a candidate.\n'
+        "You may add titles of your own where no candidate fits as well, at most "
+        f'{_own_titles_most(asked)} of them, with "candidate": "". Never pass off a title of '
+        "your own as a candidate.\n"
         "With a taste portrait, spread the picks over its lanes in about their shares, so that "
         "every lane has some, and add one or two deliberate stretches just beyond them: one when "
         "the appetite for stretch picks is low. Without one, first work out which genres, tones "
@@ -689,11 +697,12 @@ def generate_personal(
     pool: Sequence[Candidate] = (),
     *,
     secret_key: str | None = None,
+    time_left: Callable[[], float] | None = None,
 ) -> list[RecommendationItem]:
     """Generate one person's recommendations from *portrait*, most of them from the real titles
     of *pool*; the web is not searched, so nothing of a person ever goes with a web search. A
-    pick of the pool comes with its TMDB id and facts. Raises AIUnavailable when the model gave
-    no answer."""
+    pick of the pool comes with its TMDB id and facts. *time_left* is as ``ask`` takes it.
+    Raises AIUnavailable when the model gave no answer."""
     asked = picks_asked(option(conn, "ai_picks_per_person"))
     block, by_id = candidates_block(pool, portrait)
     items = ask(
@@ -703,6 +712,8 @@ def generate_personal(
         conn,
         secret_key=secret_key,
         schema=_PERSONAL_SCHEMA,
+        read_seconds=first_picks_wait(asked),
+        time_left=time_left,
     )
     chosen: dict[tuple[str, str], Candidate] = {}
     for item in items:

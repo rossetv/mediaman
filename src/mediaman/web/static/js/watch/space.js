@@ -393,10 +393,10 @@
     var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
     var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
       coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
-    pollTimer = setTimeout(function () {
+    pollTimer = setTimeout(MM.api.poll(function () {
       if (coming.length) followDownloads();
       refreshQuietly();
-    }, busy ? LIVE_MS : IDLE_MS);
+    }), busy ? LIVE_MS : IDLE_MS);
   }
 
   /* The heaviest titles of each kind that has any. The old list stands until the new one comes. */
@@ -3234,7 +3234,7 @@
   document.addEventListener('mm:watch-admin', function (e) {
     if (!e.detail || e.detail.phase !== 'done') return;
     clearTimeout(doneTimer);
-    doneTimer = setTimeout(refreshQuietly, DONE_MS);
+    doneTimer = setTimeout(MM.api.poll(refreshQuietly), DONE_MS);
   });
 
   // A panel opened by the address before the page loaded has asked already.

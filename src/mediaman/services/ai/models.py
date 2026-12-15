@@ -36,8 +36,8 @@ class Model:
     cache_read: float | None
     # The levels of thinking effort it takes, least first.
     efforts: tuple[str, ...]
-    # The tokens a run of picks writes at medium effort with 30 asked for, thinking and all, for the
-    # cost estimate: Claude Opus 5.5's as measured, the others' in proportion to it.
+    # The tokens the first call of a run of picks writes at medium effort with 30 asked for, thinking
+    # and all, for the cost estimate: Claude Opus 5.5's as measured, the others' in proportion to it.
     picks_output: int
     # Anthropic re-runs a declined request on another model only for these.
     fallbacks: bool = False

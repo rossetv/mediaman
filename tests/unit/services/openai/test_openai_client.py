@@ -171,6 +171,19 @@ class TestAskOpenAiAnswers:
             ask_openai("p", conn, kind="picks")
         assert sent == [((5.0, 300.0), False)]
 
+    def test_a_main_call_waits_no_longer_than_the_seconds_it_has(self, conn, monkeypatch):
+        sent = []
+
+        def time_out(path, **kwargs):
+            sent.append(kwargs["timeout"])
+            raise requests.Timeout("slow")
+
+        insert_settings(conn, openai_api_key="sk-test")
+        monkeypatch.setattr(client_mod._OPENAI_CLIENT, "post", time_out)
+        with pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, kind="picks", read_seconds=480.0, seconds=100.0)
+        assert sent == [(5.0, 100.0)]
+
     @pytest.mark.parametrize(
         "payload", [{"output": None}, [], {"output": [None]}, "text", {"output": "[" * 5}]
     )
