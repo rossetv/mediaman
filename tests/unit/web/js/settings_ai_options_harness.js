@@ -57,12 +57,12 @@ const scenarios = {
   steps(spec) {
     const p = load(spec);
     const first = p.stepper('ai_picks_per_person');
-    for (let i = 0; i < 8; i++) p.press('ai_picks_per_person', 1);
+    for (let i = 0; i < 28; i++) p.press('ai_picks_per_person', 1);
     const top = p.stepper('ai_picks_per_person');
     click(p.doc, p.doc.querySelector('[data-aio-reset="ai_picks_per_person"]'));
     return { first, top, back: p.stepper('ai_picks_per_person'), edits: p.edits.length, focused: p.doc.activeElement.id };
   },
-  // The history's number sits in the fold of what the AI gets, apart from the others: its Reset follows it too.
+  // The history's Reset follows it too.
   history(spec) {
     const p = load(spec);
     p.press('ai_history_titles', 1);
@@ -131,6 +131,16 @@ const scenarios = {
     p.$('ai_picks_every_days').value = '1';
     p.ctx.MM.settings.aiOptions.sync();
     return { first, clicked, keyed, back: state(), edits: p.edits };
+  },
+  // A save refused for a number in More settings opens it; one refused for a field outside it does not.
+  refused(spec) {
+    const p = load(spec);
+    const more = p.$('aio-more');
+    const before = !!more.open;
+    p.ctx.MM.settings.aiOptions.showField(p.$('ai_picks_every_days'));
+    const picks = !!more.open;
+    p.ctx.MM.settings.aiOptions.showField(p.$('ai_phrases'));
+    return { before, picks, number: !!more.open };
   },
   // Discard puts a value back without an event: the card is drawn again when told.
   sync(spec) {

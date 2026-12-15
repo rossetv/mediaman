@@ -119,6 +119,18 @@ def test_the_estimate_follows_the_ai_options_the_people_and_the_weekly_email_s_d
     assert round(out["estimate"]["searchMost"], 2) == 15.42
 
 
+def test_at_the_most_of_each_number_the_estimate_grows_with_what_is_asked() -> None:
+    out = _run("most", OPENAI_IN_USE)
+    before, picks, most = out["before"], out["picks"], out["most"]
+    # Forty kept is sixty picks asked for, where twenty kept is forty: each run writes more.
+    assert picks["picks"] > before["picks"] * 1.1
+    assert picks["search"] == before["search"]
+    # Twice the people a day and more refreshes; twice the titles in an answer, more phrases.
+    assert most["picks"] > picks["picks"] and most["picksMost"] > picks["picksMost"]
+    assert most["search"] > before["search"] * 1.5
+    assert most["searchMost"] > before["searchMost"] * 1.5
+
+
 def test_with_no_key_the_card_asks_for_one_and_names_no_provider_in_use() -> None:
     out = _run("none", {})
     assert out["provider"] == "openai" and out["chip"] == ""

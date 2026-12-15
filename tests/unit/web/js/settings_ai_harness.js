@@ -95,6 +95,23 @@ const scenarios = {
     p.type('ai_answer_titles', '30');
     return { before, more, noAsking, weekly, search: p.rows().search[1], estimate: p.ai.estimate() };
   },
+  // The estimate of a month at the most of each number, for many people, beside the same at the old most.
+  most(spec) {
+    const p = load(['div', {}, spec,
+      ['div', { id: 'aio', 'data-people': '60' }],
+      ['input', { id: 'ai_picks_per_person', value: '20' }],
+      ['input', { id: 'ai_people_per_scan', value: '25' }],
+      ['input', { id: 'ai_refreshes_per_day', value: '30' }],
+      ['input', { id: 'ai_answer_titles', value: '30' }],
+      ['input', { id: 'ai_phrases', value: '10' }],
+    ]);
+    const before = p.ai.estimate();
+    p.type('ai_picks_per_person', '40');
+    const picks = p.ai.estimate();
+    [['ai_people_per_scan', '50'], ['ai_refreshes_per_day', '50'], ['ai_answer_titles', '60'],
+      ['ai_phrases', '12']].forEach(([id, n]) => p.type(id, n));
+    return { before, picks, most: p.ai.estimate() };
+  },
   // OpenAI answers with its saved key; Claude is chosen with none, then given one, then not.
   switching(spec) {
     const p = load(spec);

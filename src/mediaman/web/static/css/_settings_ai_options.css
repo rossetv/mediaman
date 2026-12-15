@@ -74,9 +74,10 @@
 .setg-pg .aio-seg-b:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .setg-pg .aio-unit { min-width: 58px; font-size: 13px; color: var(--t3); white-space: nowrap; }
 
-/* Inside the fold of what the AI gets, the row keeps the fold's measure. */
-.setg-pg .aio--in-fold { margin-top: 12px; }
-.setg-pg .aio--in-fold .setg-row.aio-row { padding-bottom: 2px; }
+/* More settings: every number, in a fold under the picks, shut until one is changed. */
+.setg-pg .aio-more { margin-top: 0; padding: 4px 0; border-top: 1px solid var(--hair); }
+/* A fold's ring clears the words it starts with, this one's and that of what the AI gets. */
+.setg-pg .fold-more > summary:focus-visible { outline-offset: 4px; }
 
 /* The picks shut while AI recommendations is off: the group's height goes, so the rows below slide up. */
 .setg-pg .aio-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out); }
@@ -89,14 +90,10 @@
 .setg-pg .aio-cost-most { display: block; margin-top: 2px; font-size: 12px; color: var(--t3); }
 .setg-pg .aio-cost:has(#aio-cost:empty) { display: none; }
 
-/* Narrow, the stepper goes under its words; in the fold, whose words are held to a measure, only on a phone. */
+/* Narrow, the stepper goes under its words. */
 @container (max-width: 479.98px) {
-  .setg-pg .aio:not(.aio--in-fold) .setg-row.aio-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
-  .setg-pg .aio:not(.aio--in-fold) .aio-ctl { justify-self: start; }
-}
-@container (max-width: 399.98px) {
-  .setg-pg .aio--in-fold .setg-row.aio-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
-  .setg-pg .aio--in-fold .aio-ctl { justify-self: start; }
+  .setg-pg .aio .setg-row.aio-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .setg-pg .aio .aio-ctl { justify-self: start; }
 }
 @media (pointer: coarse) {
   .setg-pg .aio-step, .setg-pg .aio-seg { height: 46px; }

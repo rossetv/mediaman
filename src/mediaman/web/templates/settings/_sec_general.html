@@ -150,9 +150,6 @@
           <ul class="fold-more-list">
             <li>An account name.</li>
           </ul>
-          <div class="aio aio--in-fold">
-            {{ ai_option("ai_history_titles", "Watch history sent", "Each person’s most recent titles, for their picks. More can sharpen them, and costs a little more.", "title", "titles") }}
-          </div>
         </div>
       </details>
     </div>
@@ -184,16 +181,30 @@
             <input type="hidden" id="ai_picks_every_days" value="{{ every }}" data-default="1">
           </div>
         </div>
-        {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time; Watch keeps about the newest 40. New and popular picks get as many.", "pick", "picks") }}
-        {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. The rest get theirs the next day.", "person", "people") }}
-        {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}
-        {{ ai_option("ai_refreshes_per_day", "Refreshes a day", "Asks for new picks, everyone together. 0 turns asking off.", "a day", "a day", "Off") }}
       </div></div>
-      <div class="aio-grp">
-        <div class="aio-hd"><h4 class="aio-lbl">Search</h4></div>
-        {{ ai_option("ai_answer_titles", "Titles in an answer", "The most a question in search can bring back.", "title", "titles") }}
-        {{ ai_option("ai_phrases", "Suggested phrases", "Ideas to try, made once a day for each person with Use my history on. 0 turns them off.", "phrase", "phrases", "Off") }}
-      </div>
+      {# Every number in one fold, shut until one is changed from its default. #}
+      {% set ns = namespace(changed=false) %}
+      {% for key, (default, low, high) in ai_options.items() %}
+        {% if (settings.get(key, default) | int) != default %}{% set ns.changed = true %}{% endif %}
+      {% endfor %}
+      <details class="fold-more aio-more" id="aio-more"{% if ns.changed %} open{% endif %}>
+        <summary id="aio-more-toggle">More settings {{ c.icon("i-chevron-down") }}</summary>
+        <div>
+          <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks-more"{% if not sugg_on %} inert{% endif %}><div>
+            <div class="aio-hd"><h4 class="aio-lbl">Picks</h4></div>
+            {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time; Watch keeps about the newest 40. New and popular picks get as many.", "pick", "picks") }}
+            {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. The rest get theirs the next day.", "person", "people") }}
+            {{ ai_option("ai_history_titles", "Watch history sent", "Each person’s most recent titles, for their picks. More can sharpen them, and costs a little more.", "title", "titles") }}
+            {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}
+            {{ ai_option("ai_refreshes_per_day", "Refreshes a day", "Asks for new picks, everyone together. 0 turns asking off.", "a day", "a day", "Off") }}
+          </div></div>
+          <div class="aio-grp">
+            <div class="aio-hd"><h4 class="aio-lbl">Search</h4></div>
+            {{ ai_option("ai_answer_titles", "Titles in an answer", "The most a question in search can bring back.", "title", "titles") }}
+            {{ ai_option("ai_phrases", "Suggested phrases", "Ideas to try, made once a day for each person with Use my history on. 0 turns them off.", "phrase", "phrases", "Off") }}
+          </div>
+        </div>
+      </details>
       <p class="aio-cost"><span id="aio-cost" aria-live="polite"></span> <a href="#intg-ai">Models and limits</a></p>
     </div>
   {% endcall %}

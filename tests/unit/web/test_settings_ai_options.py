@@ -47,7 +47,7 @@ def _tag(html: str, element_id: str) -> str:
 def test_each_number_is_served_with_its_range_its_unit_and_a_reset_only_off_its_default() -> None:
     html = _section({"ai_picks_per_person": 18, "ai_refreshes_per_day": 0})
     picks = _tag(html, "ai_picks_per_person")
-    assert 'value="18"' in picks and 'min="6"' in picks and 'max="20"' in picks
+    assert 'value="18"' in picks and 'min="6"' in picks and 'max="40"' in picks
     assert 'data-default="14"' in picks
     assert re.search(r'id="ai_refreshes_per_day-unit"[^>]*>Off<', html)
     resets = re.findall(r'data-aio-reset="(\w+)"[^>]*?( hidden)?>', html)
@@ -73,7 +73,7 @@ def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_b
         "reset": "",
     }
     assert out["top"] == {
-        "value": "20",
+        "value": "40",
         "unit": "picks",
         "less": False,
         "more": True,
@@ -81,13 +81,13 @@ def test_the_buttons_step_to_the_end_of_the_range_and_reset_brings_the_default_b
     }
     assert out["back"]["value"] == "14" and out["back"]["reset"] == ""
     # Each step that changed the number, and the reset, is an edit the save bar hears.
-    assert out["edits"] == 7
+    assert out["edits"] == 27
     assert out["focused"] == "ai_picks_per_person"
 
 
 def test_a_typed_number_is_held_to_its_range() -> None:
     out = _run("typed")
-    assert (out["high"]["value"], out["high"]["more"]) == ("30", True)
+    assert (out["high"]["value"], out["high"]["more"]) == ("60", True)
     # Under the least while typed, as it may be the start of a number.
     assert out["typing"]["value"] == "3"
     assert out["low"]["value"] == "8"
@@ -99,9 +99,9 @@ def test_the_keys_step_by_one_by_five_and_to_either_end() -> None:
         "Home": "1",
         "PageUp": "6",
         "ArrowUp": "7",
-        "End": "25",
-        "ArrowDown": "24",
-        "PageDown": "19",
+        "End": "50",
+        "ArrowDown": "49",
+        "PageDown": "44",
     }
 
 
@@ -155,6 +155,51 @@ def test_values_put_back_without_an_event_are_drawn_when_told() -> None:
     assert (out["back"]["value"], out["back"]["reset"]) == ("6", "")
 
 
-def test_the_history_in_the_fold_offers_its_default_back_once_changed() -> None:
+def test_the_history_offers_its_default_back_once_changed() -> None:
     out = _run("history")
     assert (out["value"], out["reset"]) == ("51", "Reset to 50")
+
+
+_NUMBERS = (
+    "ai_picks_per_person",
+    "ai_people_per_scan",
+    "ai_history_titles",
+    "ai_refresh_every_days",
+    "ai_refreshes_per_day",
+    "ai_answer_titles",
+    "ai_phrases",
+)
+
+
+def _more(html: str) -> str:
+    start = html.index('<details class="fold-more aio-more" id="aio-more"')
+    return html[start : html.index("</details>", start)]
+
+
+def test_every_number_is_in_more_settings_and_the_rest_stays_in_view() -> None:
+    html = _section({})
+    more = _more(html)
+    assert [key for key in _NUMBERS if f'id="{key}"' in more] == list(_NUMBERS)
+    for kept in (
+        'data-target="suggestions_enabled"',
+        'id="aio-when"',
+        "data-aio-every",
+        'id="aio-cost"',
+    ):
+        assert kept in html and kept not in more, kept
+
+
+def test_more_settings_is_shut_while_every_number_is_its_default() -> None:
+    assert " open" not in _tag(_section({}), "aio-more")
+    # A default stored as text is still the default.
+    assert " open" not in _tag(_section({"ai_phrases": "6", "ai_picks_per_person": 14}), "aio-more")
+
+
+def test_more_settings_is_served_open_when_any_number_is_off_its_default() -> None:
+    for key in _NUMBERS:
+        settings = {key: 3 if key == "ai_refresh_every_days" else 30}
+        assert " open" in _tag(_section(settings), "aio-more"), key
+
+
+def test_a_number_refused_by_a_save_opens_more_settings() -> None:
+    assert _run("refused") == {"before": False, "picks": False, "number": True}
