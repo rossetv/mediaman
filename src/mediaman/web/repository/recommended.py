@@ -6,11 +6,13 @@ from collections.abc import Container, Mapping
 from datetime import date, datetime
 
 from mediaman.services.openai.recommendations.repository import SHARED_ONLY
-from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, fetch_picks
+from mediaman.services.openai.recommendations.user_picks import (
+    PICKS_LAST,
+    POOL,
+    fetch_picks,
+    pool_of,
+)
 from mediaman.web.repository.ratings import suggestible
-
-#: The most picks for the person the latest batch holds: the newest still fresh, of any batch.
-POOL = 40
 
 _SUGGESTIONS_COLS = (
     "id, title, year, media_type, category, tmdb_id, description, reason, "
@@ -80,21 +82,8 @@ def _pool(
 ) -> list[dict[str, object]]:
     """The newest picks for the person, newest batch first, of the first batch and those since
     *oldest*: none rated or marked watched, each title once, at most POOL."""
-    pool: list[dict[str, object]] = []
-    titles: set[tuple[object, object]] = set()
-    for place, (bid, group) in enumerate(groups.items()):
-        if place and bid < oldest:
-            break
-        for row in group["personal"]:
-            key = (row.get("media_type"), row.get("tmdb_id"))
-            title = (row.get("media_type"), str(row.get("title") or "").casefold())
-            if key in seen or key in levels or title in titles:
-                continue
-            titles.add(title)
-            pool.append(row)
-            if len(pool) == POOL:
-                return pool
-    return pool
+    rows = [row for group in groups.values() for row in group["personal"]]
+    return pool_of(rows, next(iter(groups), ""), oldest, levels, seen)
 
 
 def _relative_label(batch_date: date | None, index: int, today: date) -> str:
@@ -183,4 +172,4 @@ def group_into_batches(
     return batches
 
 
-__all__ = ["fetch_recommendations", "fetch_recommendations_page", "group_into_batches"]
+__all__ = ["POOL", "fetch_recommendations", "fetch_recommendations_page", "group_into_batches"]

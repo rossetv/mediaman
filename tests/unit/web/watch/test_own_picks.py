@@ -4,6 +4,7 @@ with no exception for an admin, and the old household picks shown to no one."""
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from time import monotonic
 
@@ -507,7 +508,17 @@ class TestRefresh:
 
         def call(job, instructions, prompt, conn, *, secret_key=None, schema=None):
             sent.append(f"{instructions}\n{prompt}")
-            return [{"title": "Glass Onion", "media_type": "movie", "reason": "A heist."}]
+            # A pick's reason names the played title that led to it, or the pick is not kept.
+            led = re.search(r"^H1: (.+) \(movie\)", prompt, re.MULTILINE)
+            reason = f"You watched {led[1]}; this is a heist told as sharply." if led else ""
+            return [
+                {
+                    "title": "Glass Onion",
+                    "media_type": "movie",
+                    "because_of": ["H1"],
+                    "reason": reason,
+                }
+            ]
 
         # The refusal is process-wide; one left by an earlier test would stop every refresh here.
         monkeypatch.setattr(openai_client, "_refused_key", None)

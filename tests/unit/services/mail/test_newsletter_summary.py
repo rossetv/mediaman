@@ -138,3 +138,25 @@ def test_the_intro_is_escaped_in_the_mail(db_path):
     assert "<script>x</script>" not in html
     assert "&lt;script&gt;x&lt;/script&gt; Hi" in html
     assert "<b>why</b>" not in html
+
+
+def test_the_mail_leaves_out_picks_rated_marked_watched_or_in_the_library(db_path):
+    from mediaman.services.mail.newsletter.summary import load_own_picks
+    from tests.helpers.factories import insert_media_item
+
+    conn = init_db(str(db_path))
+    _amy(conn)
+    _batches(conn, [(0, ["Rated", "Marked", "Held", "Fresh"])])
+    insert_media_item(conn, id="h", title="Held", plex_rating_key="h")
+    with conn:
+        conn.execute("UPDATE media_items SET tmdb_id = 3 WHERE id = 'h'")
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, title, updated_at)"
+            " SELECT id, 'movie', 1, 2, 'Rated', '2026' FROM admin_users WHERE username = 'amy'"
+        )
+        conn.execute(
+            "INSERT INTO user_seen_titles (user_id, media_type, tmdb_id, seen_at)"
+            " SELECT id, 'movie', 2, '2026' FROM admin_users WHERE username = 'amy'"
+        )
+    picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
+    assert [p["title"] for p in picks] == ["Fresh"]

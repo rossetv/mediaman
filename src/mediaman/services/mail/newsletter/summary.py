@@ -11,12 +11,9 @@ from mediaman.crypto import mail_tmdb_image_url
 from mediaman.services.openai.recommendations.reasons import names_any
 from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.taste import disliked_titles
-from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, fetch_picks
+from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, pool_picks
 
 from ._types import NewsletterRecItem
-
-#: How many of a person's newest fresh picks the mail chooses from.
-POOL = 40
 
 
 def _load_recommendations(
@@ -70,12 +67,11 @@ def load_own_picks(
     """The best own picks with a TMDB id, not over 28 days old, of each address that is
     exactly one person's, by address.
 
-    They come from the newest ``POOL`` picks across batches, as many as the latest batch
-    holds, those not yet in a mail to that address (*mailed*, by lowercase address) first,
-    each group newest first.
-
-    A title they rated a strong no is left out, and one they rated down comes last. A reason
-    that names a title they rated down is left out, since it would give that as why.
+    They come from the person's pool, as Recommended shows it, less any title the library
+    holds: none they rated or marked watched. As many as the latest batch holds are drawn,
+    those not yet in a mail to that address (*mailed*, by lowercase address) first, each group
+    newest first. A reason that names a title they rated down is left out, since it would give
+    that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
     pick's id nor the titles that led to it: the email and its links can be passed on.
     """
@@ -86,30 +82,14 @@ def load_own_picks(
             "SELECT id, username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
         ).fetchall()
         if len(people) == 1:
-            picks = fetch_picks(conn, people[0]["username"])
-            levels = {
-                (r["media_type"], r["tmdb_id"]): r["level"]
-                for r in conn.execute(
-                    "SELECT media_type, tmdb_id, level FROM user_ratings"
-                    " WHERE user_id = ? AND level < 0",
-                    (people[0]["id"],),
-                )
-            }
             pool = [
                 p
-                for p in picks
-                if p["tmdb_id"]
-                and str(p["batch_id"]) >= oldest
-                and levels.get((p["media_type"], p["tmdb_id"])) != -2
-            ][:POOL]
+                for p in pool_picks(conn, people[0]["username"], oldest)
+                if p["tmdb_id"] and str(p["batch_id"]) >= oldest
+            ]
             shown = sum(1 for p in pool if p["batch_id"] == pool[0]["batch_id"]) if pool else 0
             had = set((mailed or {}).get(email.lower(), ()))
-            pool.sort(
-                key=lambda p: (
-                    (p["media_type"], p["tmdb_id"]) in levels,
-                    (p["media_type"], p["tmdb_id"]) in had,
-                )
-            )
+            pool.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in had)
             disliked = disliked_titles(conn, people[0]["username"])
             found[email] = [_rec_item(p, None, base_url, secret_key) for p in pool[:shown]]
             for item in found[email]:

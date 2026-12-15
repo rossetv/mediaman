@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -18,6 +18,8 @@ from mediaman.services.openai.recommendations.repository import SuggestionDetail
 
 #: How long a person's picks are new enough to come first, and to be emailed.
 PICKS_LAST = timedelta(days=28)
+#: The most picks of a person shown at once: the newest still fresh, of any batch.
+POOL = 40
 #: Refreshes one person may start in 24 hours, failed ones included; everyone's together are
 #: an admin's setting, as are the days a person waits after one that made picks.
 TRIES_PER_DAY = 3
@@ -48,6 +50,55 @@ def fetch_picks(
         {"username": username},
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def pool_of(
+    picks: Iterable[Mapping[str, object]],
+    newest: str,
+    oldest: str,
+    levels: Container[tuple[str, int]],
+    seen: Container[tuple[str, int]],
+) -> list[dict[str, object]]:
+    """A person's pool of *picks*, newest batch first: those of batch *newest* and of any since
+    *oldest*, none they rated (*levels*) or marked watched (*seen*), each title once, at most
+    POOL."""
+    pool: list[dict[str, object]] = []
+    titles: set[tuple[object, str]] = set()
+    for row in picks:
+        batch = str(row.get("batch_id") or "")
+        if batch != newest and batch < oldest:
+            continue
+        key = (row.get("media_type"), row.get("tmdb_id"))
+        title = (row.get("media_type"), str(row.get("title") or "").casefold())
+        if key in seen or key in levels or title in titles:
+            continue
+        titles.add(title)
+        pool.append(dict(row))
+        if len(pool) == POOL:
+            break
+    return pool
+
+
+def pool_picks(conn: sqlite3.Connection, username: str, oldest: str) -> list[dict[str, object]]:
+    """*username*'s pool of picks, as Recommended shows it (see pool_of), and none of a title
+    the library holds."""
+    picks = fetch_picks(conn, username)
+    marks = conn.execute(
+        "SELECT r.media_type, r.tmdb_id FROM user_ratings r JOIN admin_users u"
+        " ON u.id = r.user_id WHERE u.username = :u"
+        " UNION SELECT s.media_type, s.tmdb_id FROM user_seen_titles s JOIN admin_users u"
+        " ON u.id = s.user_id WHERE u.username = :u",
+        {"u": username},
+    )
+    known = {(r["media_type"], r["tmdb_id"]) for r in marks}
+    held = {
+        ("movie" if r["media_type"] == "movie" else "tv", r["tmdb_id"])
+        for r in conn.execute(
+            "SELECT media_type, tmdb_id FROM media_items WHERE tmdb_id IS NOT NULL"
+        )
+    }
+    newest = str(picks[0]["batch_id"]) if picks else ""
+    return pool_of(picks, newest, oldest, known, known | held)
 
 
 def fetch_pick(conn: sqlite3.Connection, username: str, pick_id: int) -> SuggestionDetail | None:
