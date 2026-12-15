@@ -220,10 +220,11 @@
     var counts = spare ? ok + ' connected · ' + spare + ' not set up' : ok + ' of ' + total + ' connected';
     var problem = problems.length === 1 ? problems[0].name + ' ' + problems[0].word.toLowerCase()
       : problems.length ? problems.length + ' services need attention' : '';
-    // A narrow line breaks only between its parts, never inside "3 not set up".
+    // A narrow line breaks only between its parts, never inside "3 not set up", and a dot stays
+    // with the part after it, never left at the end of a line.
     var text = (problem ? [problem, counts].join(' · ') : counts).split(' · ').map(function (part) {
       return part.replace(/ /g, '\u00a0');
-    }).join(' · ');
+    }).join(' \u00b7\u00a0');
     return { text: text, problems: problems.length };
   }
 
