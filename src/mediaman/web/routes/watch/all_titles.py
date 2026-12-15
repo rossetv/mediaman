@@ -456,7 +456,7 @@ def _told_year(tmdb_id: int, arr: ArrView | None) -> int | None:
         try:
             year = (held_details("movie", tmdb_id) or {}).get("year")
         except Exception:  # a failed ask of TMDB is kept for a while and raised again
-            logger.warning("Failed to read what is held of film %s", tmdb_id, exc_info=True)
+            logger.debug("No held year for film %s", tmdb_id)
     return year if isinstance(year, int) and year > 0 else None
 
 
