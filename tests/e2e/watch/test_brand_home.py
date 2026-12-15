@@ -25,6 +25,19 @@ def _page(browser: Any, app: WatchApp, reduced: bool = False) -> tuple[Any, Any]
     return context, context.new_page()
 
 
+def _hold_on_first_poster(page: Any) -> None:
+    """Holds a finger still on the first poster until its preview opens."""
+    poster = page.locator("#watch-all .watch-grid a[data-title-ref] .watch-card__poster").first
+    box = poster.bounding_box()
+    assert box
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    poster.dispatch_event(
+        "pointerdown",
+        {"pointerType": "touch", "isPrimary": True, "pointerId": 7, "clientX": x, "clientY": y},
+    )
+    page.wait_for_selector(".pv--finger")
+
+
 def _far_down(page: Any) -> float:
     page.evaluate("() => scrollTo(0, document.documentElement.scrollHeight)")
     page.wait_for_function("() => scrollY > innerHeight")
@@ -66,5 +79,25 @@ def test_the_name_from_a_grid_far_down_goes_home_and_back_returns_to_the_grid(
         page.go_back()
         page.wait_for_function("(at) => location.pathname + location.search === at", arg=grid_at)
         page.wait_for_selector("#watch-all .watch-grid a[data-title-ref]")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_one_tap_on_the_name_closes_a_held_preview_and_goes_home_on_a_phone(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="390", token=watch_state.token("amy"), clock=False
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/?all=library")
+        page.wait_for_selector("#watch-all .watch-grid a[data-title-ref]")
+        capture.settle(page)
+        _hold_on_first_poster(page)
+        page.tap(".brand")
+        page.wait_for_function(_HOME)
+        page.wait_for_selector(".pv--finger", state="detached")
     finally:
         context.close()
