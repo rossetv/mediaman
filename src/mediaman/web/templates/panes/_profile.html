@@ -7,7 +7,7 @@
 <div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }}">
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
-      <button type="button" class="yo-pic" id="pic-open" aria-label="Change your picture">
+      <button type="button" class="yo-pic" id="pic-open" data-you-from="profile/picture" aria-label="Change your picture">
         <span class="avatar avatar--pic" aria-hidden="true"><img src="{{ picture.url }}" alt="" decoding="async"></span>
         <span class="yo-pic__badge">{{ c.icon("i-camera") }}</span>
       </button>
