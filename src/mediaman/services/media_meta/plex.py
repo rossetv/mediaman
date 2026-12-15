@@ -233,6 +233,9 @@ class PlexClient:
                 "type": section.type,
                 "title": section.title,
             }
+            folders = [str(f) for f in getattr(section, "locations", None) or () if f]
+            if folders:
+                library["folders"] = folders
             if counts:
                 try:
                     library["count"] = int(section.totalSize)

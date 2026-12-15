@@ -6,6 +6,7 @@
  *   - Maintain the selected-library set
  *   - Build each library's "dt-card": its folder and how full the disk behind it is
  *   - Say which libraries share a disk, and so one line of what is evicted next
+ *   - Warn of a folder Plex does not keep the library in, or one mediaman may not delete in
  *   - Keep each library's folder, as saved and as typed, through every redraw,
  *     whether or not the library is selected
  *   - Work out which libraries' folders a save has to send
@@ -46,6 +47,8 @@
   var asking = 0;
   // How alike two readings must be to be of one disk: as the server counts them.
   var SAME_FREE_CAP = 256 * 1024 * 1024;
+  // The most folders the disk-usage check judges for deletion in one call.
+  var MAX_FILES = 16;
 
   function markDirty() {
     if (MM.settings.savebar && MM.settings.savebar.markDirty) {
@@ -125,7 +128,12 @@
     var next = container.firstChild;
     selected.forEach(function (lib) {
       var id = String(lib.id);
-      if (kept[id]) { next = kept[id].nextSibling; return; }
+      if (kept[id]) {
+        kept[id].folders = foldersOf(lib);
+        kept[id].read();
+        next = kept[id].nextSibling;
+        return;
+      }
       container.insertBefore(buildLibPathCard(lib, DISK_THRESHOLDS[id] || {}), next);
     });
     paintCards();
@@ -192,29 +200,51 @@
     note.className = 'fld-sub';
     note.id = 'dt-path-help-' + lib.id;
     note.dataset.role = 'note';
-    pathInput.setAttribute('aria-describedby', note.id);
+    var warn = document.createElement('div');
+    warn.className = 'fld-sub is-warn';
+    warn.id = 'dt-path-warn-' + lib.id;
+    warn.dataset.role = 'warn';
+    warn.hidden = true;
+    // Told once an edited folder is checked, so a live region from the first edit on: what the
+    // page opens with is not read out. Kept in the page while empty, to be heard.
+    var warnDelete = document.createElement('div');
+    warnDelete.className = 'fld-sub is-warn';
+    warnDelete.id = 'dt-path-warn-delete-' + lib.id;
+    warnDelete.dataset.role = 'warn-delete';
+    pathInput.setAttribute('aria-describedby', note.id + ' ' + warn.id + ' ' + warnDelete.id);
     pathFld.appendChild(note);
+    pathFld.appendChild(warn);
+    pathFld.appendChild(warnDelete);
     body.appendChild(pathFld);
     card.appendChild(body);
 
-    var asked = null;
-    // What the disk behind the typed folder says: undefined while it is read, null when it cannot be.
+    // What the disk behind the folder last asked about says: undefined while it is read, null when it cannot be.
+    card.asked = null;
     card.reading = undefined;
     card.problem = null;
+    card.folders = foldersOf(lib);
     function read() {
       var path = pathOf(card);
-      if (asked === path) return;
-      asked = path;
+      var files = filesOf(card);
+      var asked = path + '\n' + files.join('\n');
+      if (card.asked === asked) return;
+      card.asked = asked;
       card.reading = path ? undefined : null;
       card.problem = null;
       paintCards();
       if (!path) return;
-      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path))
-        .then(function (data) { if (asked === path) { card.reading = data; paintCards(); } },
-          function (err) { if (asked === path) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
+      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path) +
+        files.map(function (f) { return '&files=' + encodeURIComponent(f); }).join(''))
+        .then(function (data) { if (card.asked === asked) { card.reading = data; paintCards(); } },
+          function (err) { if (card.asked === asked) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
     }
-    pathInput.addEventListener('input', function () { markDirty(); paintNote(card); });
+    pathInput.addEventListener('input', function () {
+      warnDelete.setAttribute('role', 'status');
+      markDirty();
+      paintNote(card);
+    });
     pathInput.addEventListener('blur', read);
+    card.read = read;
     read();
 
     return card;
@@ -271,8 +301,71 @@
       return other !== card && other.reading && sameDisk(card.reading, other.reading);
     }).map(function (other) { return titleOf(other.dataset.libId); });
     if (!mates.length) return { text: 'Alone on its disk, with its own line of what is evicted next.' };
-    var names = mates.length > 1 ? mates.slice(0, -1).join(', ') + ' and ' + mates[mates.length - 1] : mates[0];
-    return { text: 'On the same disk as ' + names + ': they share one line of what is evicted next.' };
+    return { text: 'On the same disk as ' + listed(mates) + ': they share one line of what is evicted next.' };
+  }
+
+  function foldersOf(lib) {
+    return Array.isArray(lib.folders) ? lib.folders.map(String) : [];
+  }
+
+  // A folder as the server's os.path.normpath writes it: no `.`, `..`, doubled or trailing `/`.
+  function norm(path) {
+    if (path.indexOf('/') === -1) return path.replace(/\\+$/, '') || path;
+    var abs = path.charAt(0) === '/';
+    var parts = [];
+    path.split('/').forEach(function (part) {
+      if (!part || part === '.') return;
+      if (part === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
+      else if (part !== '..' || !abs) parts.push(part);
+    });
+    return (abs ? '/' : '') + parts.join('/') || (abs ? '/' : '.');
+  }
+
+  // Whether *folder* is *path* or holds it: eviction finds a title by the folder its file is in.
+  function holds(folder, path) {
+    var f = norm(folder), p = norm(path);
+    if (p === f) return true;
+    if (p.indexOf(f) !== 0) return false;
+    return /[\\/]$/.test(f) || /[\\/]/.test(p.charAt(f.length));
+  }
+
+  function listed(names) {
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+  }
+
+  // Plex's folders the typed one holds: where the files it evicts are. No more than the server
+  // judges at once, or the folder's disk would not be read either.
+  function filesOf(card) {
+    var path = pathOf(card);
+    return (card.folders || []).filter(function (f) { return holds(path, f); }).slice(0, MAX_FILES);
+  }
+
+  // What Plex's folders say of the typed one; a guess is never made.
+  function plexWarningOf(card) {
+    var path = pathOf(card);
+    var folders = card.folders || [];
+    if (!path || !folders.length || filesOf(card).length) return '';
+    if (folders.some(function (f) { return holds(f, path); })) {
+      return 'Plex keeps this library in ' + listed(folders) + '; only titles inside this folder can be evicted.';
+    }
+    return 'Plex keeps this library in ' + listed(folders) + '. Use ' +
+      (folders.length > 1 ? 'one of those folders' : 'that folder') + ', or eviction can’t find its files.';
+  }
+
+  // Where mediaman may not delete, once the folder as it stands has been checked.
+  function deleteWarningOf(card) {
+    var path = pathOf(card);
+    var files = filesOf(card);
+    if (!path || card.asked !== path + '\n' + files.join('\n') || !card.reading) return '';
+    var states = isObject(card.reading.deletable) ? card.reading.deletable : {};
+    var judged = files.length ? files : [path];
+    var bad = judged.filter(function (f) { return states[f] === 'no' || states[f] === 'unusable'; });
+    if (!bad.length) return '';
+    var here = files.length ? 'in ' + listed(bad) + ', so nothing there' : 'in this folder, so nothing here';
+    if (bad.some(function (f) { return states[f] === 'unusable'; })) {
+      return 'mediaman can’t delete ' + here + ' is ever evicted: a folder in MEDIAMAN_DELETE_ROOTS can’t be used. Each must be a full path to a real folder, not a link or a system folder.';
+    }
+    return 'mediaman isn’t allowed to delete ' + here + ' is ever evicted. Add it to MEDIAMAN_DELETE_ROOTS.';
   }
 
   function paintNote(card) {
@@ -280,6 +373,13 @@
     var what = noteOf(card);
     note.textContent = what.text;
     note.classList.toggle('is-bad', !!what.bad);
+    var warn = card.querySelector('[data-role="warn"]');
+    warn.textContent = plexWarningOf(card);
+    warn.hidden = !warn.textContent;
+    var warnDelete = card.querySelector('[data-role="warn-delete"]');
+    var said = deleteWarningOf(card);
+    // Set only when it changes, so a live region is not told the same thing at each keystroke.
+    if (warnDelete.textContent !== said) warnDelete.textContent = said;
   }
 
   function paintCards() {

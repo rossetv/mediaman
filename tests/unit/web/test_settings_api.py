@@ -323,6 +323,55 @@ class TestDiskUsageAPI:
         assert resp.status_code == 403
         assert resp.json().get("error") == "not_allowed"
 
+    def test_says_whether_mediaman_may_delete_where_the_files_are(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        """Each folder the files are in is judged against the delete roots, the folder read
+        when none is given; a root itself counts as inside."""
+        root, outside = tmp_path / "library", tmp_path / "elsewhere"
+        root.mkdir()
+        outside.mkdir()
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        client = _client(app_factory, authed_client, conn)
+
+        at_root = client.get("/api/settings/disk-usage", params={"path": str(root)})
+        above = client.get(
+            "/api/settings/disk-usage",
+            params={"path": str(tmp_path), "files": [f"{root}/anime", f"{outside}/anime"]},
+        )
+
+        assert at_root.json()["deletable"] == {str(root): "yes"}
+        assert above.json()["deletable"] == {f"{root}/anime": "yes", f"{outside}/anime": "no"}
+
+    def test_a_folder_under_a_delete_root_that_cannot_be_used_is_told_apart(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        real = tmp_path / "real"
+        real.mkdir()
+        (tmp_path / "link").symlink_to(real)
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "link"))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        client = _client(app_factory, authed_client, conn)
+
+        resp = client.get(
+            "/api/settings/disk-usage",
+            params={"path": str(tmp_path), "files": [f"{tmp_path}/link/anime", "/elsewhere"]},
+        )
+
+        assert resp.json()["deletable"] == {
+            f"{tmp_path}/link/anime": "unusable",
+            "/elsewhere": "no",
+        }
+
+    def test_refuses_too_many_folders_to_judge(self, app_factory, authed_client, conn):
+        client = _client(app_factory, authed_client, conn)
+        resp = client.get(
+            "/api/settings/disk-usage",
+            params={"path": "/media/movies", "files": [f"/media/{i}" for i in range(17)]},
+        )
+        assert resp.status_code == 400
+
 
 class TestSettingsPutSsrfGuard:
     """PUT /api/settings must refuse URLs that point at cloud metadata

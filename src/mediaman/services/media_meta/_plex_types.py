@@ -22,6 +22,8 @@ class PlexLibrarySection(TypedDict):
     title: str
     #: How many titles it holds, only when they were asked for.
     count: NotRequired[int]
+    #: The folders Plex keeps it in, as Plex sees them; left out when Plex names none.
+    folders: NotRequired[list[str]]
 
 
 class PlexTrackedFile(TypedDict):
