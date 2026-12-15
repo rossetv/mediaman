@@ -204,10 +204,21 @@
     opts = opts || {};
     var variant = opts.variant || 'info';
     var host = ensureToastHost();
+    var action = opts.action;
+    // The same plain message already up is shown again from its full time, not stacked twice.
+    if (!(action && action.label)) {
+      var twin = Array.prototype.filter.call(host.children, function (c) {
+        return !c.classList.contains('is-leaving') && !c.classList.contains('ui-toast--action') &&
+          c.classList.contains('ui-toast--' + variant) && c.textContent === message;
+      })[0];
+      if (twin && restarts.has(twin)) {
+        restarts.get(twin)();
+        return twin;
+      }
+    }
     var node = el('div', 'ui-toast ui-toast--' + variant, null, { role: variant === 'error' ? 'alert' : 'status' });
     // One that stays is never dropped to make room: it says what is still true.
     if (opts.stay) node.classList.add('ui-toast--stay');
-    var action = opts.action;
     if (action && action.label && typeof action.onClick === 'function') {
       node.classList.add('ui-toast--action');
       var btn = el('button', 'ui-toast__action', action.label, { type: 'button' });
