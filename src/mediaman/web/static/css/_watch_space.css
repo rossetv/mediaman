@@ -723,8 +723,9 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-art.is-settling { transition: --got var(--dur-draw) var(--ease-out); }
 
 /* Download again: one button that tells the whole way back, in the colours of the app's own
-   download steps. Every step keeps its size, room for its widest words ("Downloading 100%"). */
-.space-go { position: relative; isolation: isolate; overflow: hidden; box-sizing: border-box; height: 34px; min-height: 34px; min-width: 150px; justify-content: center; padding-inline: 12px; font-variant-numeric: tabular-nums; transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out); }
+   download steps. At rest it sizes to its word; once pressed, every step keeps room for the widest
+   words ("Downloading 100%", its digits of one width), so the title beside it never moves. */
+.space-go { position: relative; isolation: isolate; overflow: hidden; box-sizing: border-box; height: 34px; min-height: 34px; justify-content: center; padding-inline: 12px; font-variant-numeric: tabular-nums; transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out); }
 .space-go[aria-disabled="true"] { opacity: 1; cursor: default; }
 .space-go > .space-go__fill { position: absolute; inset: 0; z-index: -1; background: var(--rgba-accent-bg-hover); transform: scaleX(var(--got, 0)); transform-origin: 0 50%; opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 .space-go.is-downloading > .space-go__fill { opacity: 1; }
@@ -734,9 +735,10 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
 .space-go:is(.is-queued, .is-downloading, .is-ready, .is-play)::before { opacity: 0; }
 .space-go .ico { flex: none; font-size: 11px; }
 .space-go__say { display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1; white-space: nowrap; }
+.space-go:is(.is-queued, .is-downloading, .is-ready, .is-play) > .space-go__say { min-width: 10em; }
 /* On a phone it goes under the words, so a title keeps the row's width, and is as tall as a finger. */
 @media (max-width: 479.98px) {
-  .space-go { min-width: 146px; height: 44px; min-height: 44px; padding-inline: 14px; font-size: 13px; }
+  .space-go { height: 44px; min-height: 44px; padding-inline: 14px; font-size: 13px; }
   .space-item--evicted { grid-template-columns: 44px minmax(0, 1fr); row-gap: 8px; align-items: start; }
   .space-item--evicted > .space-go { grid-column: 2; justify-self: start; }
 }

@@ -20,7 +20,9 @@
  *
  * push and replace move the address for a layer and do not call it back; every
  * other layer is brought into line. open and close may return true: the layer
- * places the page's scroll itself. watch.js calls start() last.
+ * places the page's scroll itself. close(name, done) calls *done* once the
+ * close has run its course: made, or given up with the layer still open.
+ * watch.js calls start() last.
  *
  * Needs watch/core.js.
  */
@@ -46,7 +48,7 @@
   var layers = []; // lowest first
   var values = {}; // what each open layer is open at, by name
   var started = false;
-  var leaving = null; // the step asked of the browser and not yet made: { close, timer, then, land }
+  var leaving = null; // the step asked of the browser and not yet made: { close, timer, then, land, done }
   var undoing = false; // a step through the history being taken back while a layer is asked
   var letThrough = false; // the next step through the history was let go by its layer
   var places = {}; // each entry's scroll, by id
@@ -414,13 +416,24 @@
   /* Step *by* entries. *close*: a layer that must be shut at the end of it. A
      step the browser never makes (its history was lost) is done without it.
      *land* is called once the page stands where the step leads. */
-  function step(by, close, land) {
-    leaving = { close: close, then: null, land: land, timer: setTimeout(function () {
+  function step(by, close, land, done) {
+    leaving = { close: close, then: null, land: land, done: done, timer: setTimeout(function () {
       if (!leaving) return;
+      var asked = leaving;
       leaving = null;
       if (close) shut(close);
+      if (asked.done) asked.done();
+      // What waited on the step is dropped with it.
+      if (asked.then) asked.then.dropped();
     }, LATE_MS) };
     window.history.go(by);
+  }
+
+  /* Run *fn* once the step under way is made, in place of what waited on it before. */
+  function wait(fn, dropped) {
+    if (leaving.then) leaving.then.dropped();
+    leaving.then = fn;
+    fn.dropped = dropped || function () {};
   }
 
   /* The address without the layer's own part. */
@@ -436,23 +449,26 @@
     refocus();
   }
 
-  function close(name) {
+  function close(name, done) {
+    done = done || function () {};
     var l = named(name);
-    if (!l) return;
-    if (leaving) { leaving.then = function () { close(name); }; return; }
-    if (value(name) === null) return;
+    if (!l) return done();
+    if (leaving) { wait(function () { close(name, done); }, done); return; }
+    if (value(name) === null) return done();
     var m = mark();
     var stack = m ? m.stack : [];
     var own = stack.filter(function (s) { return s.name === name; })[0];
     var from = own ? own.at : stack.reduce(function (least, s) {
       return named(s.name).depth > l.depth ? Math.min(least, s.at) : least;
     }, Infinity);
-    if (from === Infinity) shut(name);
-    else step(from - 1 - m.at, name);
+    if (from === Infinity) {
+      shut(name);
+      done();
+    } else step(from - 1 - m.at, name, null, done);
   }
 
   function back(name, land) {
-    if (leaving) { leaving.then = function () { back(name, land); }; return; }
+    if (leaving) { wait(function () { back(name, land); }); return; }
     if (value(name) === null) return;
     var m = mark();
     if (m && m.entry === name) step(-1, null, land);
@@ -511,6 +527,7 @@
     refocus();
     if (asked && asked.land) asked.land();
     letGo();
+    if (asked && asked.done) asked.done();
     if (asked && asked.then) asked.then();
   }
 

@@ -114,6 +114,18 @@
   }
 }
 
+/* A toast with its own dismiss: the words and the cross on top, the action on a line of its own
+   under the words. Flex that wraps, as the utility .is-visible makes every toast flex. */
+.ui-toast--closable { flex-wrap: wrap; align-items: flex-start; column-gap: 10px; row-gap: 4px; }
+.ui-toast--closable .ui-toast__msg { flex: 1 1 0; }
+.ui-toast--closable .ui-toast__close { order: 1; margin: -6px -8px 0 0; }
+.ui-toast--closable::after { content: ""; order: 2; flex-basis: 100%; }
+.ui-toast--closable .ui-toast__action { order: 3; margin: -4px 0 -4px -8px; }
+@media (pointer: coarse), (max-width: 600px) {
+  .ui-toast--closable .ui-toast__action { margin: -12px 0 -12px -12px; }
+  .ui-toast--closable .ui-toast__close { margin: -12px -14px 0 0; }
+}
+
 /* Variant accents — coloured left-border + a tinted wash at its start, over the glass. */
 .ui-toast--success {
   border-left-color: var(--success);

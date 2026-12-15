@@ -36,6 +36,15 @@
    The `icon` parameter uses |safe intentionally; callers must pass only
    trusted literal strings (icon() output, inline SVG from server constants).
 #}
+{# The AI budget's red dot: the month's AI spending is near its cap, or at it (*at* "cap"). Its words
+   are for a screen reader; *say* False where the control's own label says it. #}
+{% macro ai_budget_words(at) -%}
+AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
+{%- endmacro %}
+{% macro ai_dot(at, say=true) -%}
+<span class="ai-dot" data-ai-dot>{% if say %}<span class="sr-only">, {{ ai_budget_words(at) }}</span>{% endif %}</span>
+{%- endmacro %}
+
 {% macro btn(label, variant="secondary", size="", tag="button", href="", extra_class="", data_attrs=none, icon="", id="", aria_label="", title="", disabled=false, target="", rel="") -%}
   {%- set classes = ["btn", "btn--" ~ variant] -%}
   {%- if size %}{% set _ = classes.append("btn--" ~ size) %}{% endif -%}

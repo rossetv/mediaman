@@ -4,13 +4,18 @@ when the site address is known, and stay as they are when it is not; no other ho
 from __future__ import annotations
 
 import re
+import struct
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 
+from mediaman.app_factory import _STATIC_DIR, create_app
 from mediaman.crypto import validate_tmdb_image_token
+from mediaman.db import set_connection
 from mediaman.services.downloads._notification_claims import ClaimedNotificationRow
 from mediaman.services.downloads._notification_email import (
     SuggestionsMeta,
@@ -33,7 +38,12 @@ DAY = 86400
 
 
 def _ready_mail(
-    secret_key: str, base_url: str, poster: str = POSTER, wide: str = WIDE, movie=None
+    secret_key: str,
+    base_url: str,
+    poster: str = POSTER,
+    wide: str = WIDE,
+    movie=None,
+    ratings: tuple[str, str, str] = ("", "", ""),
 ) -> str:
     row = ClaimedNotificationRow(
         id=1,
@@ -51,9 +61,9 @@ def _ready_mail(
         runtime="",
         director="",
         description="",
-        rating="",
-        imdb_rating="",
-        rt_rating="",
+        rating=ratings[0],
+        imdb_rating=ratings[1],
+        rt_rating=ratings[2],
         poster_url=poster,
         backdrop_url=wide,
     )
@@ -242,3 +252,68 @@ def test_a_pick_s_poster_on_another_host_is_not_put_in_the_newsletter(conn, secr
     for site in (SITE, ""):
         (pick,) = _load_recommendations(conn, base_url=site, secret_key=secret_key)
         assert pick["poster_url"] == ""
+
+
+def _rating_chips(html: str) -> list[tuple[str, str, str]]:
+    """Each rating chip's picture (its address and the words it stands for) and its number."""
+    return re.findall(
+        r'<span class="chip"[^>]*><img src="([^"]*)" alt="([^"]*)"[^>]*>([^<]*)<', html
+    )
+
+
+@pytest.mark.parametrize(
+    ("ratings", "chips"),
+    [
+        (
+            ("6.4", "6.6", "91%"),
+            [("rating-star", "IMDb", "6.6"), ("rating-tomato", "Rotten Tomatoes", "91%")],
+        ),
+        (
+            ("6.4", "", "38%"),
+            [("rating-star", "TMDB", "6.4"), ("rating-splat", "Rotten Tomatoes", "38%")],
+        ),
+    ],
+)
+def test_the_ready_mail_s_ratings_are_icons_from_this_site_that_read_right_with_images_off(
+    secret_key, ratings, chips
+):
+    html = _ready_mail(secret_key, SITE, ratings=ratings)
+
+    assert [(src, alt, number) for src, alt, number in _rating_chips(html)] == [
+        (f"{SITE}/static/mail/{name}.png", alt, number) for name, alt, number in chips
+    ]
+    for tag in re.findall(r'<img src="[^"]*/static/mail/rating-[^>]*>', html):
+        assert 'width="16"' in tag and 'height="16"' in tag
+    assert "IMDb 6.6" not in html and "Rotten Tomatoes 91%" not in html
+
+
+def test_each_rating_icon_is_a_png_at_twice_the_size_it_is_shown(secret_key):
+    html = _ready_mail(secret_key, SITE, ratings=("6.4", "6.6", "91%"))
+    html += _ready_mail(secret_key, SITE, ratings=("6.4", "6.6", "38%"))
+    shown = {src.rpartition("/static/")[2] for src, _alt, _n in _rating_chips(html)}
+
+    assert len(shown) == 3
+    for name in shown:
+        png = (_STATIC_DIR / name).read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", png[16:24]) == (32, 32)
+
+
+def test_with_no_site_address_the_ready_mail_names_its_ratings_in_words(secret_key):
+    html = _ready_mail(secret_key, "", ratings=("6.4", "6.6", "91%"))
+
+    assert "/static/mail/" not in html
+    assert "IMDb 6.6" in html and "Rotten Tomatoes 91%" in html
+
+
+def test_the_rating_icons_are_served_to_a_mail_reader_with_no_session(conn, secret_key):
+    set_connection(conn)
+    app = create_app()
+    app.state.config = SimpleNamespace(secret_key=secret_key)
+    app.state.db = conn
+    client = TestClient(app)
+
+    for name in ("rating-star.png", "rating-tomato.png", "rating-splat.png"):
+        answer = client.get(f"/static/mail/{name}")
+        assert answer.status_code == 200, name
+        assert answer.headers["content-type"] == "image/png"

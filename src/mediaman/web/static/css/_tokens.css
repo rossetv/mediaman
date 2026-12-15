@@ -30,6 +30,10 @@
   --accent:     #2997ff;
   --accent-cta: #0071e3;
   --accent-hi:  #54aaff;
+  /* The wordmark's "man" where it heads a page (the bar, sign-in, a shared link): the brand's blue
+     lifted by a touch, as the brand's own is just under 3:1 on the bar's glass over a white page.
+     Set here, so a box that lifts --accent for its glass draws the same blue. */
+  --wordmark-blue: color-mix(in srgb, var(--accent) 60%, var(--accent-hi));
   --accent-cta-hover: #0066cc;   /* the CTA fill under the pointer: darker, so white text keeps 4.5:1 */
   --accent-text: #5eb0ff;        /* blue text on the blue tints: keeps 4.5:1 up to --s4 */
 

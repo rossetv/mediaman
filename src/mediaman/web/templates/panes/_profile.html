@@ -20,7 +20,7 @@
     {% if role == "admin" %}
     <div class="yo-tiles">
       <button type="button" class="yo-tile" data-you-go="history"><span class="yo-tile__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-tile__name">History</span><span class="yo-tile__sub" id="account-tile-history" data-me="{{ username }}">What was played, downloaded and kept</span></button>
-      <button type="button" class="yo-tile" data-you-go="settings"><span class="yo-tile__ico yo-ico--grey">{{ c.icon("i-gear") }}</span><span class="yo-tile__name">Settings</span><span class="yo-tile__sub" id="account-tile-settings">Libraries, services, clean-up and people</span></button>
+      <button type="button" class="yo-tile" data-you-go="settings"><span class="yo-tile__ico yo-ico--grey">{{ c.icon("i-gear") }}</span><span class="yo-tile__name">Settings{% if ai_budget_alert %}{{ c.ai_dot(ai_budget_alert.level) }}{% endif %}</span><span class="yo-tile__sub" id="account-tile-settings">Libraries, services, clean-up and people</span></button>
     </div>
     {% else %}
     {# Alone, a tile would stand as a block of its own; History is a row like the rest. #}

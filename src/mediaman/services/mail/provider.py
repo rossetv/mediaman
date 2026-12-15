@@ -97,9 +97,11 @@ def read_mail_settings(conn: sqlite3.Connection, secret_key: str) -> tuple[str, 
     return provider, {k: get_string_setting(conn, k, secret_key=secret_key) for k in keys}
 
 
-def load_mailer(conn: sqlite3.Connection, secret_key: str) -> MailSender | None:
+def load_mailer(
+    conn: sqlite3.Connection, secret_key: str, *, unusable_level: int = logging.WARNING
+) -> MailSender | None:
     """The client for the provider in use, or None when it is not set up or a saved value
-    cannot be used.
+    cannot be used, which is logged at *unusable_level*.
 
     An empty from-address counts as not set up, as most MTAs reject an empty From header.
     """
@@ -109,5 +111,5 @@ def load_mailer(conn: sqlite3.Connection, secret_key: str) -> MailSender | None:
     try:
         return build_mailer(provider, values)
     except ValueError as exc:
-        logger.warning("mail.settings_unusable provider=%s reason=%s", provider, exc)
+        logger.log(unusable_level, "mail.settings_unusable provider=%s reason=%s", provider, exc)
         return None
