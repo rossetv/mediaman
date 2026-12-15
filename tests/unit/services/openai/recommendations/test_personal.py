@@ -774,9 +774,9 @@ class TestScan:
         # No person costs more than two calls: the proposals and one second pass.
         assert len(openai.prompts) == 20
 
-    def test_none_is_begun_after_five_minutes(self, conn, crowd, openai):
+    def test_none_is_begun_after_twenty_minutes(self, conn, crowd, openai):
         openai.items = [_pick("New")]
-        times = iter([0.0, 0.0, 200.0, 301.0])
+        times = iter([0.0, 0.0, 200.0, 1201.0])
         made = personal.refresh_people(conn, None, secret_key=_KEY, clock=lambda: next(times))
         assert made == 2
 
@@ -922,6 +922,25 @@ class TestAdminSettings:
         insert_settings(conn, ai_people_per_scan="3")
         openai.items = [_pick("New")]
         assert personal.refresh_people(conn, None, secret_key=_KEY, clock=lambda: 0.0) == 3
+
+    def test_a_scan_has_time_for_every_person_the_setting_names(self, conn, crowd, openai):
+        insert_settings(conn, ai_people_per_scan="3")
+        openai.items = [_pick("New")]
+        # Each person takes nearly the three minutes one may.
+        times = iter([0.0, 0.0, 170.0, 340.0, 510.0])
+        made = personal.refresh_people(conn, None, secret_key=_KEY, clock=lambda: next(times))
+        assert made == 3
+
+    def test_a_scan_stops_at_twenty_minutes_and_says_how_many_it_served(
+        self, conn, crowd, openai, caplog
+    ):
+        insert_settings(conn, ai_people_per_scan="10")
+        openai.items = [_pick("New")]
+        times = iter([0.0, 0.0, 400.0, 800.0, 1200.0])
+        with caplog.at_level(logging.INFO):
+            made = personal.refresh_people(conn, None, secret_key=_KEY, clock=lambda: next(times))
+        assert made == 3
+        assert "3 of 5 people" in caplog.text
 
     def test_a_person_keeps_as_many_picks_as_the_setting_says(self, conn, openai):
         insert_settings(conn, ai_picks_per_person="6")

@@ -53,11 +53,11 @@ logger = logging.getLogger(__name__)
 
 #: Titles a person must have played before picks are made from them.
 MIN_TITLES = 5
-# Each person served may take this much of a scan, and a scan at least five minutes.
-_SECONDS_A_PERSON = 30.0
-_SCAN_SECONDS = 300.0
 # One person's picks: the model's answer and the look-ups after it, which get what is left.
 _PERSON_SECONDS = 180.0
+# A scan begins no one's picks once each person it may serve has had their time, nor after twenty
+# minutes, which bounds how late the weekly email goes out after it.
+_SCAN_MOST_SECONDS = 1200.0
 # The second call to the model begins only with this much of it left.
 _MIX_SECONDS = 30.0
 _PRESENT_WITHIN = timedelta(days=30)
@@ -108,17 +108,23 @@ def refresh_people(
     secret_key: str,
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """Make the picks of as many people as the admin set, one after another, none begun after
-    five minutes, or half a minute a person where that is longer; returns for how many. One person's failure leaves their old picks and the others alone;
+    """Make the picks of up to as many people as the admin set, one after another, none begun
+    once each has had the time one may take, nor after twenty minutes; returns for how many. One person's failure leaves their old picks and the others alone;
     no answer from OpenAI ends the scan's picks, since the next person would get none either."""
     if key_state(conn, secret_key) != "ok":
         return 0
     people = option(conn, "ai_people_per_scan")
-    seconds = max(_SCAN_SECONDS, people * _SECONDS_A_PERSON)
+    seconds = min(_SCAN_MOST_SECONDS, people * _PERSON_SECONDS)
+    due = eligible_people(conn, now_utc())[:people]
     started = clock()
     made = 0
-    for username in eligible_people(conn, now_utc())[:people]:
+    for begun, username in enumerate(due):
         if clock() - started >= seconds:
+            logger.info(
+                "Picks begun for %d of %d people this scan; the rest wait for the next",
+                begun,
+                len(due),
+            )
             break
         try:
             run = user_picks.start_run(conn, username, "scan", now_utc())
