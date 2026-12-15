@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from mediaman.core.time import parse_iso_strict_utc
 from mediaman.services.ai.options import option
 from mediaman.services.openai.recommendations.repository import SuggestionDetail
+from mediaman.services.openai.recommendations.taste import read_taste
 
 #: How long a person's picks are new enough to come first, and to be emailed.
 PICKS_LAST = timedelta(days=28)
@@ -83,14 +84,8 @@ def pool_picks(conn: sqlite3.Connection, username: str, oldest: str) -> list[dic
     """*username*'s pool of picks, as Recommended shows it (see pool_of), and none of a title
     the library holds."""
     picks = fetch_picks(conn, username)
-    marks = conn.execute(
-        "SELECT r.media_type, r.tmdb_id FROM user_ratings r JOIN admin_users u"
-        " ON u.id = r.user_id WHERE u.username = :u"
-        " UNION SELECT s.media_type, s.tmdb_id FROM user_seen_titles s JOIN admin_users u"
-        " ON u.id = s.user_id WHERE u.username = :u",
-        {"u": username},
-    )
-    known = {(r["media_type"], r["tmdb_id"]) for r in marks}
+    taste = read_taste(conn, username)
+    known = set(taste.levels) | {(s.media_type, s.tmdb_id) for s in taste.seen}
     held = {
         ("movie" if r["media_type"] == "movie" else "tv", r["tmdb_id"])
         for r in conn.execute(
