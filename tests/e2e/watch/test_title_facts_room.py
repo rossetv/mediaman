@@ -4,6 +4,7 @@ stands below them, the seasons and the cast, does not move."""
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 import pytest
@@ -27,19 +28,52 @@ _PLACES = """() => {
 }"""
 
 
+def _at_rest(page: Any, until: str) -> dict[str, Any]:
+    """The places once they meet *until* (of ``p``) and are the same in ten frames running,
+    as an animation may start a frame after what sets it off."""
+    page.evaluate("() => { window.__was = null; window.__same = 0; }")
+    page.wait_for_function(
+        f"""() => {{
+          const p = ({_PLACES})();
+          const now = p && ({until}) ? JSON.stringify(p) : null;
+          window.__same = now && now === window.__was ? window.__same + 1 : 0;
+          window.__was = now;
+          return window.__same >= 10;
+        }}""",
+        timeout=10_000,
+    )
+    return page.evaluate(_PLACES)
+
+
+def _left_off(app: WatchApp, key: str) -> None:
+    """amy's place in the film *key*, saved after any watch Plex knows of."""
+    conn = sqlite3.connect(app.data / "mediaman.db")
+    with conn:
+        conn.execute(
+            "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, updated_at) VALUES ('amy', ?, ?, 2460, 6000, ?)",
+            (key, key, "2026-12-12T10:00:00+00:00"),
+        )
+    conn.close()
+
+
 @pytest.mark.parametrize("viewport", ["390", "768", "1280"])
 @pytest.mark.parametrize(
-    "href",
+    ("href", "watched"),
     [
-        "/show/brightwater-3014",
-        "/movie/copper-lane-2021-1021",
+        ("/show/brightwater-3014", None),
+        ("/movie/copper-lane-2021-1021", None),
         # Kept, so its Cleanup row has no line of why under it.
-        "/show/little-hours-3015",
-        "/movie/glasswater-2019-1024",
+        ("/show/little-hours-3015", None),
+        ("/movie/glasswater-2019-1024", None),
+        # Last watched by the admin, so its Last watched row says so on a second line.
+        ("/movie/salt-and-ember-2019-1003", "1003"),
+        # Evicted, last watched by the admin, its room taken for another film.
+        ("/movie/the-lantern-keepers-2019-tmdb6001", None),
     ],
 )
 def test_nothing_below_an_admin_s_facts_moves_when_they_come(
-    browser: Any, watch_app: WatchApp, viewport: str, href: str
+    browser: Any, watch_app: WatchApp, viewport: str, href: str, watched: str | None
 ) -> None:
     context = capture.new_context(
         browser, watch_app.url, viewport=viewport, token=watch_app.token("amy"), clock=False
@@ -47,21 +81,16 @@ def test_nothing_below_an_admin_s_facts_moves_when_they_come(
     held: list[Any] = []
     context.route("**/api/watch/admin/title/*", lambda route: held.append(route))
     try:
+        if watched:
+            _left_off(watch_app, watched)
         page = context.new_page()
         page.goto(f"{watch_app.url}{href}")
-        page.wait_for_function(
-            f"() => {{ const p = ({_PLACES})(); return p && p.busy && p.cast !== null; }}",
-            timeout=10_000,
-        )
         page.wait_for_function("() => document.fonts.status === 'loaded'")
-        before = page.evaluate(_PLACES)
+        before = _at_rest(page, "p.busy && p.cast !== null")
         assert held, "the facts were not asked for"
 
         held[0].fulfill(response=held[0].fetch())
-        page.wait_for_function(
-            f"() => {{ const p = ({_PLACES})(); return p && !p.busy; }}", timeout=10_000
-        )
-        after = page.evaluate(_PLACES)
+        after = _at_rest(page, "!p.busy")
 
         for part in ("facts", "seasons", "cast"):
             if before[part] is not None:
