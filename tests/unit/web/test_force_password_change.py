@@ -120,7 +120,7 @@ def test_a_sign_in_field_draws_one_ring_over_its_border_as_the_password_form_doe
     )
 
 
-@pytest.mark.parametrize("page", ["login", "error", "force_password_change"])
+@pytest.mark.parametrize("page", ["login", "force_password_change"])
 def test_the_brand_is_the_drawn_name_that_keeps_to_its_width(page) -> None:
     html = (WEB / "templates" / f"{page}.html").read_text()
     brand = re.search(r'class="login-brand[^>]*>(.*?)</div>', html)
@@ -134,6 +134,19 @@ def test_the_brand_is_the_drawn_name_that_keeps_to_its_width(page) -> None:
     assert style(".login-brand a", _LOGIN)["min-width"] == "0"
     # A grid item is no narrower than its content unless told, so the card would not narrow.
     assert style(".login-card", _LOGIN)["min-width"] == "0"
+
+
+def test_the_error_page_draws_its_name_in_the_share_bar_that_keeps_its_width() -> None:
+    error = (WEB / "templates" / "error.html").read_text()
+    bar = re.search(
+        r"macro bar\(.*?endmacro", (WEB / "templates" / "_share.html").read_text(), re.S
+    )
+    assert "share.bar()" in error and "login-brand" not in error
+    brand = re.search(r'<a class="brand"[^>]*>(.*?)</a>', bar[0])
+    assert brand and 'aria-label="mediaman"' in bar[0] and "wordmark" in brand[1]
+    assert "<b>man</b>" not in brand[1]
+    # The bar's name is the top bar's, at its fixed proportions.
+    assert "max-width" not in style(".wordmark", "_base.css")
 
 
 def test_the_top_bar_s_name_keeps_its_width() -> None:

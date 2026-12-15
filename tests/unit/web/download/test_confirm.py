@@ -111,17 +111,17 @@ class TestDownloadPageConfirm:
         assert ctx["state"] == "confirm"
         assert ctx["item"]["title"] == "Dune"
 
-    def test_invalid_token_renders_expired_state(self, app_factory, conn, templates_stub):
+    def test_unverifiable_token_renders_invalid_state(self, app_factory, conn, templates_stub):
         app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)
 
         resp = client.get("/download/this-is-not-a-valid-token")
         assert resp.status_code == 200
         ctx = resp.json()
-        assert ctx["state"] == "expired"
+        assert ctx["state"] == "invalid"
         assert ctx["item"] is None
 
-    def test_overlong_token_renders_expired_state(self, app_factory, conn, templates_stub):
+    def test_overlong_token_renders_invalid_state(self, app_factory, conn, templates_stub):
         """Tokens over 4096 chars are rejected before signature validation."""
         app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)
@@ -129,7 +129,7 @@ class TestDownloadPageConfirm:
         resp = client.get(f"/download/{'x' * 4097}")
         assert resp.status_code == 200
         ctx = resp.json()
-        assert ctx["state"] == "expired"
+        assert ctx["state"] == "invalid"
 
     def test_genres_json_is_parsed_into_list(self, app_factory, conn, secret_key, templates_stub):
         """Genres stored as JSON string are expanded into genres_list."""
