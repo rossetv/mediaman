@@ -80,13 +80,13 @@
 
 {% set email = [
   [
-    {"kind": "select", "id": "mail_provider", "label": "Provider", "name": "Email provider",
+    {"kind": "cards", "id": "mail_provider", "label": "Provider", "name": "Email provider",
      "sub": "Mailgun and Amazon SES are reached over HTTPS, through a proxy if one is set. SMTP needs a direct connection to the mail server.",
      "default": "mailgun",
      "options": [
-       {"value": "mailgun", "label": "Mailgun"},
-       {"value": "ses", "label": "Amazon SES"},
-       {"value": "smtp", "label": "SMTP"},
+       {"value": "mailgun", "label": "Mailgun", "logo": "mailgun", "tint": "is-mailgun"},
+       {"value": "ses", "label": "Amazon SES", "logo": "ses"},
+       {"value": "smtp", "label": "SMTP", "logo": "smtp"},
      ]},
   ],
   {"shown_by": "mail_provider", "shown_for": "mailgun", "shown": mail == "mailgun", "fields": [
