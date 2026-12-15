@@ -608,6 +608,14 @@ _CANDIDATE_RULES = (
 )
 
 
+def _own_titles_most(asked: int) -> int:
+    """How many of *asked* picks may be the model's own titles, not candidates: a third of 30,
+    rising evenly to half of 60. Its own link and fit better than the candidates, and a person
+    with few plays has too few good candidates to fill a large ask."""
+    share = min(1 / 2, max(1 / 3, 1 / 3 + (asked - 30) / 180))
+    return round(asked * share)
+
+
 def personal_instructions(asked: int = _ASK_FOR) -> str:
     """What every call for one person's picks is told; the person comes after it."""
     return (
@@ -618,9 +626,9 @@ def personal_instructions(asked: int = _ASK_FOR) -> str:
         'Do not suggest any title in History, "Marked as watched, not played", Ratings, '
         '"What they did with earlier picks" or Previously recommended.\n'
         'Where candidates are given, take most picks from them, answering the id in "candidate". '
-        "You may add "
-        "titles of your own where no candidate fits as well, at most a third of them, "
-        'with "candidate": "". Never pass off a title of your own as a candidate.\n'
+        "You may add titles of your own where no candidate fits as well, at most "
+        f'{_own_titles_most(asked)} of them, with "candidate": "". Never pass off a title of '
+        "your own as a candidate.\n"
         "With a taste portrait, spread the picks over its lanes in about their shares, so that "
         "every lane has some, and add one or two deliberate stretches just beyond them: one when "
         "the appetite for stretch picks is low. Without one, first work out which genres, tones "

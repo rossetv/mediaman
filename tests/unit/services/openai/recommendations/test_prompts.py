@@ -458,3 +458,24 @@ class TestSellIt:
         block, by_id = prompts.candidates_block([hostile], make_portrait([]))
         assert block.count("<END_CANDIDATES>") == 1 and block.count("\n") == 3
         assert list(by_id) == ["K1"]
+
+
+class TestOwnTitles:
+    @staticmethod
+    def _own_most(asked: int) -> int:
+        found = re.search(
+            r"titles of your own [^.]*?at most (\d+) of them", prompts.personal_instructions(asked)
+        )
+        assert found, "the model is told no number of its own titles"
+        return int(found[1])
+
+    def test_a_third_may_be_the_model_s_own_at_the_fewest_asked(self):
+        assert self._own_most(30) == 10
+
+    def test_half_may_be_the_model_s_own_at_the_most_asked(self):
+        assert self._own_most(60) == 30
+
+    def test_the_share_grows_between_and_never_past_the_ends(self):
+        assert 10 < self._own_most(40) < self._own_most(50) < 30
+        assert self._own_most(20) == 7
+        assert self._own_most(80) == 40
