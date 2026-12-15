@@ -489,6 +489,17 @@ class TestStreaming:
 
         assert heard == [1]
 
+    def test_a_stream_ends_once_the_seconds_it_was_given_are_past(self, conn, sdk, monkeypatch):
+        # The call starts at 0 and its first event comes at 250, inside its usual 600 s but
+        # past the 200 it was given.
+        clock = iter(range(0, 10_000, 250))
+        monkeypatch.setattr(claude, "monotonic", lambda: next(clock))
+        events = [SimpleNamespace(type="text", text="") for _ in range(3)]
+        sdk.beta.messages.stream.side_effect = [_stream_of(_answer([]), events)]
+
+        with pytest.raises(OpenAIUnavailable):
+            claude.ask_claude("picks", "i", "p", conn, seconds=200.0)
+
     def test_a_paused_search_that_never_finishes_is_no_answer(self, conn, sdk):
         paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
         _reply(sdk, paused)

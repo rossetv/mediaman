@@ -20,7 +20,7 @@ def model(monkeypatch):
 
     Model.sent = []
 
-    def call(job, instructions, prompt, conn, *, secret_key=None, schema=None):
+    def call(job, instructions, prompt, conn, *, secret_key=None, schema=None, **_):
         Model.sent.append(prompt)
         return Model.answer
 

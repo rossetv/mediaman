@@ -11,7 +11,7 @@ import logging
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from urllib.parse import quote as urlquote
@@ -697,11 +697,12 @@ def generate_personal(
     pool: Sequence[Candidate] = (),
     *,
     secret_key: str | None = None,
+    time_left: Callable[[], float] | None = None,
 ) -> list[RecommendationItem]:
     """Generate one person's recommendations from *portrait*, most of them from the real titles
     of *pool*; the web is not searched, so nothing of a person ever goes with a web search. A
-    pick of the pool comes with its TMDB id and facts. Raises AIUnavailable when the model gave
-    no answer."""
+    pick of the pool comes with its TMDB id and facts. *time_left* is as ``ask`` takes it.
+    Raises AIUnavailable when the model gave no answer."""
     asked = picks_asked(option(conn, "ai_picks_per_person"))
     block, by_id = candidates_block(pool, portrait)
     items = ask(
@@ -712,6 +713,7 @@ def generate_personal(
         secret_key=secret_key,
         schema=_PERSONAL_SCHEMA,
         read_seconds=picks_seconds(asked),
+        time_left=time_left,
     )
     chosen: dict[tuple[str, str], Candidate] = {}
     for item in items:

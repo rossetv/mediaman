@@ -74,12 +74,13 @@ def conn(db_path, freezer):
 @pytest.fixture
 def openai(monkeypatch):
     """Answers every call with ``items`` (or raises ``error``); ``prompts`` are what was sent."""
-    fake = MagicMock(prompts=[], items=[], error=None)
+    fake = MagicMock(prompts=[], items=[], error=None, left=[])
 
     def call(
         job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False, **_
     ):
         fake.prompts.append(f"{instructions}\n{prompt}")
+        fake.left.append(_["time_left"]() if _.get("time_left") else None)
         if fake.error:
             raise fake.error
         # A pick is kept only with a reason naming a title that led to it: one is given to
@@ -719,10 +720,11 @@ class TestRunsItBelongsTo:
             personal, "enrich_recommendations", lambda *_a, **k: given.append(k["seconds"])
         )
         for took in (10.0, 270.0):
-            times = iter([0.0, took])
+            # The run and the person's time start at 0; the model has answered by any later reading.
+            times = iter([0.0, 0.0])
             run = user_picks.start_run(conn, "amy", "scan", NOW)
             personal.make_picks(
-                conn, "amy", None, run, secret_key=_KEY, clock=lambda t=times: next(t)
+                conn, "amy", None, run, secret_key=_KEY, clock=lambda t=times, e=took: next(t, e)
             )
         assert given == [60.0, 30.0]
 
@@ -1223,7 +1225,9 @@ class TestGrounded:
             assert "<BEGIN_TASTE_PORTRAIT>" in sent and "Quiet dramas" in sent
             assert "Old Pick (movie): opened it but never added it" in sent
 
-    def _timed(self, conn, openai, tmdb, monkeypatch, *, answer_seconds: float) -> int:
+    def _timed(
+        self, conn, openai, tmdb, monkeypatch, *, answer_seconds: float, pool_seconds=45.0
+    ) -> int:
         """Make amy's picks with finding the candidates taking its whole 45 s and the first
         answer *answer_seconds*; returns how many were stored."""
         self._loved(conn)
@@ -1234,7 +1238,7 @@ class TestGrounded:
 
         def slow_pool(*a, **k):
             found = real_pool(*a, **k)
-            now[0] += 45.0
+            now[0] += pool_seconds
             return found
 
         def slow_ask(*a, **k):
@@ -1259,6 +1263,15 @@ class TestGrounded:
         insert_settings(conn, ai_picks_per_person="20")
         assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=300.0) == 1
         assert len(openai.prompts) == 2
+
+    def test_every_call_to_the_model_gets_only_what_is_left_of_the_run_s_time(
+        self, conn, openai, tmdb, monkeypatch
+    ):
+        most = user_picks.RUN_MOST.total_seconds()
+        self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=100.0, pool_seconds=most - 200)
+        # The first answer and the mix call each see the 100 s the run has left, though the
+        # person's own time would give the mix call more.
+        assert openai.left == [100.0, 100.0]
 
     def test_with_no_time_for_the_mix_call_the_first_answers_picks_are_kept_and_it_is_logged(
         self, conn, openai, tmdb, monkeypatch, caplog

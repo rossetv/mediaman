@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Callable
 from typing import Literal
@@ -22,6 +23,11 @@ Job = Literal["picks", "research", "answer", "phrases", "portrait"]
 #: Whether the chosen provider's key can be sent: "ok", "no_key" when none is set, or
 #: "refused" when the provider refused the key now set.
 KeyState = Literal["ok", "no_key", "refused"]
+
+logger = logging.getLogger(__name__)
+
+# A call is not begun with less time than this left, as no answer could come in it.
+_LEAST_CALL_SECONDS = 30.0
 
 #: Raised when no answer came, whichever provider was asked; *refused* when the key was
 #: refused or none is set.
@@ -94,6 +100,7 @@ def ask(
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
     read_seconds: float | None = None,
+    time_left: Callable[[], float] | None = None,
 ) -> list[dict[str, object]]:
     """Ask the chosen provider's model for *job* and return the items of its JSON answer.
 
@@ -110,7 +117,9 @@ def ask(
     and *on_event* is called at every event of the stream, so it may raise to end the call.
 
     *read_seconds* lets a call that is not streamed wait longer than usual for its answer; a
-    streamed one waits on its events, so it needs no more.
+    streamed one waits on its events, so it needs no more. *time_left* says how many seconds
+    the work this call is part of has left: the call takes no longer, and is not sent with
+    under half a minute left.
 
     The model thinks as hard as the job's effort setting says, brought to the nearest level
     the model takes.
@@ -121,6 +130,10 @@ def ask(
     """
     if conn is not None and (until := paused_until(conn, now_utc())):
         raise AIPaused(until)
+    seconds = time_left() if time_left is not None else None
+    if seconds is not None and seconds < _LEAST_CALL_SECONDS:
+        logger.info("No call made for %s: %.0f s were left for it", job, max(seconds, 0.0))
+        raise AIUnavailable
     web_search_active = web_search and is_web_search_enabled(conn)
     provider = get_provider(conn)
     effort = get_effort(conn, job, provider)
@@ -136,6 +149,7 @@ def ask(
             web_search=web_search_active,
             on_item=on_item,
             on_event=on_event,
+            seconds=seconds,
         )
     return ask_openai(
         prompt,
@@ -149,4 +163,5 @@ def ask(
         instructions=instructions,
         schema=schema,
         read_seconds=read_seconds,
+        seconds=seconds,
     )

@@ -363,6 +363,7 @@ def ask_claude(
     web_search: bool = False,
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
+    seconds: float | None = None,
 ) -> list[dict[str, object]]:
     """Ask Claude for *job* and parse the JSON list of its answer.
 
@@ -370,6 +371,7 @@ def ask_claude(
     *web_search* is whether the web-search tool is on, already gated by the caller. Every
     call is streamed; with *on_item* and no web search each item is given as soon as it has
     arrived. *on_event* is called at every event, so it may raise to end the call early.
+    *seconds*, where it is given, is the most the call may take, if under its usual limit.
 
     Raises OpenAIUnavailable when no answer came: no key is set or Anthropic refused it
     (*refused* then), Anthropic could not be reached, declined, was cut off, or answered in a
@@ -397,7 +399,7 @@ def ask_claude(
     sent: list[Any] = []
     try:
         client = _client_for(api_key)
-        deadline = started + _DEADLINE_SECONDS
+        deadline = started + min(_DEADLINE_SECONDS, seconds or _DEADLINE_SECONDS)
         message = _answered(
             client, params, sent, deadline, on_item if live_items else None, on_event
         )

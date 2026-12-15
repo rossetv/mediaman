@@ -167,3 +167,18 @@ def test_the_settings_list_recommends_what_a_call_takes_when_nothing_is_saved(ui
             m["id"] for m in listed[provider]["models"] if ui_job in m["recommended_for"]
         ]
         assert recommended == [listed[provider]["defaults"][ui_job]["model"]]
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_a_call_with_too_little_of_its_time_left_is_not_sent(conn, adapters, provider):
+    insert_settings(conn, ai_provider=provider)
+    with pytest.raises(call.AIUnavailable):
+        call.ask("picks", "rules", "library", conn, time_left=lambda: 20.0)
+    assert adapters == {"openai": [], "anthropic": []}
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_a_call_may_take_no_longer_than_the_time_left(conn, adapters, provider):
+    insert_settings(conn, ai_provider=provider)
+    call.ask("picks", "rules", "library", conn, time_left=lambda: 100.0)
+    assert adapters[provider][0]["seconds"] == 100.0

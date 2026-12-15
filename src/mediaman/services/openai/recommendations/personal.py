@@ -299,6 +299,11 @@ def _make(
 ) -> int:
     from mediaman.services.media_meta.tmdb import TmdbClient
 
+    run_ends = clock() + user_picks.RUN_MOST.total_seconds()
+
+    def time_left() -> float:
+        return run_ends - clock()
+
     now = now_utc()
     # Before the plays, so plays of a link made after it cannot pass for its.
     link = get_link(conn, username)
@@ -334,7 +339,7 @@ def _make(
             logger.warning("No picks made: TMDB did not answer; they are tried again tomorrow")
             return 0
     ends_at = clock() + _person_seconds(conn)
-    items = generate_personal(conn, portrait, pool, secret_key=secret_key)
+    items = generate_personal(conn, portrait, pool, secret_key=secret_key, time_left=time_left)
     suggested = len(items)
     # Read again: they may have rated or marked something while the model was thinking.
     is_new = new_titles(
@@ -366,6 +371,7 @@ def _make(
             and has_time,
             secret_key=secret_key,
             on_intro=intro.append,
+            time_left=time_left,
         )
 
     enrich_recommendations(
