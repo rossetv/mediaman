@@ -61,6 +61,15 @@ def provider_name(conn: sqlite3.Connection | None) -> str:
     return PROVIDER_NAMES[get_provider(conn)]
 
 
+def longest_wait(conn: sqlite3.Connection | None, job: Job, read_seconds: float | None) -> float:
+    """The longest a call for *job*, asked with *read_seconds*, may go on with the provider the
+    settings choose: a Claude call streams until its deadline, an OpenAI one waits its read
+    timeout."""
+    if get_provider(conn) == "anthropic":
+        return claude.DEADLINE_SECONDS
+    return openai_client.read_timeout(job, read_seconds, None)[1]
+
+
 def key_state(conn: sqlite3.Connection | None, secret_key: str | None = None) -> KeyState:
     """Whether the chosen provider's key can be sent. A refusal is of the key it was given
     for, within the hour, so a new key saved is sent again."""

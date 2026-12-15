@@ -18,8 +18,8 @@ from plexapi.exceptions import PlexApiException
 from mediaman.core.time import now_utc
 from mediaman.services.ai import options as ai_options
 from mediaman.services.ai.budget import AIPaused, until_text
-from mediaman.services.ai.call import key_state
-from mediaman.services.ai.options import option, picks_asked, picks_seconds
+from mediaman.services.ai.call import key_state, longest_wait
+from mediaman.services.ai.options import first_picks_wait, option, picks_asked
 from mediaman.services.eviction.line import scan_zone
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
@@ -85,7 +85,12 @@ _OUTCOME_AFTER = timedelta(days=3)
 
 
 def _person_seconds(conn: sqlite3.Connection) -> float:
-    return picks_seconds(picks_asked(option(conn, "ai_picks_per_person")))
+    """One person's time once their candidates are found: as long as the first answer may take,
+    then the look-ups and still time to begin the mix call, so a slow answer is not paid for
+    and then lost for want of its TMDB ids."""
+    asked = picks_asked(option(conn, "ai_picks_per_person"))
+    first = longest_wait(conn, "picks", first_picks_wait(asked))
+    return first + ENRICH_SECONDS + _MIX_SECONDS
 
 
 def has_enough_plays(conn: sqlite3.Connection, username: str) -> bool:

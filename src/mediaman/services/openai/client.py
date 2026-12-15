@@ -444,7 +444,7 @@ def _log_error(exc: Exception) -> None:
         logger.exception("Failed to parse OpenAI response: %s", exc)
 
 
-def _read_timeout(
+def read_timeout(
     kind: str, read_seconds: float | None, seconds: float | None
 ) -> tuple[float, float]:
     """How long a call not streamed waits: a main job's never less than usual, however little
@@ -528,7 +528,7 @@ def ask_openai(
                 "/v1/responses",
                 headers=headers,
                 json=body,
-                timeout=_read_timeout(kind, read_seconds, seconds),
+                timeout=read_timeout(kind, read_seconds, seconds),
             ).json()
         _refused_key = None
         usage = data.get("usage")

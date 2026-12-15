@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = anthropic.Timeout(120.0, connect=5.0)
 _MAX_RETRIES = 2
 # A whole call, paused web searches included, ends after this long, however it streams.
-_DEADLINE_SECONDS = 600.0
+DEADLINE_SECONDS = 600.0
 # The events that end an answer: one whole by the deadline is kept, however late they come.
 _ENDS = ("message_delta", "message_stop")
 # Sixty picks, the most asked for, are about 9,000 tokens; the rest is for what the model thinks before them,
@@ -399,7 +399,7 @@ def ask_claude(
     sent: list[Any] = []
     try:
         client = _client_for(api_key)
-        deadline = started + min(_DEADLINE_SECONDS, seconds or _DEADLINE_SECONDS)
+        deadline = started + min(DEADLINE_SECONDS, seconds or DEADLINE_SECONDS)
         message = _answered(
             client, params, sent, deadline, on_item if live_items else None, on_event
         )

@@ -719,7 +719,7 @@ class TestRunsItBelongsTo:
         monkeypatch.setattr(
             personal, "enrich_recommendations", lambda *_a, **k: given.append(k["seconds"])
         )
-        for took in (10.0, 270.0):
+        for took in (10.0, 360.0):
             # The run and the person's time start at 0; the model has answered by any later reading.
             times = iter([0.0, 0.0])
             run = user_picks.start_run(conn, "amy", "scan", NOW)
@@ -1264,6 +1264,27 @@ class TestGrounded:
         assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=300.0) == 1
         assert len(openai.prompts) == 2
 
+    @pytest.mark.parametrize(
+        ("provider", "kept", "wait"), [("openai", "30", 480.0), ("anthropic", None, 600.0)]
+    )
+    def test_a_first_answer_just_inside_its_wait_still_gets_its_look_ups_and_the_mix_call(
+        self, conn, openai, tmdb, monkeypatch, provider, kept, wait
+    ):
+        insert_settings(
+            conn, ai_provider=provider, **({"ai_picks_per_person": kept} if kept else {})
+        )
+        given = []
+        real = personal.enrich_recommendations
+
+        def enrich(*a, **k):
+            given.append(k["seconds"])
+            return real(*a, **k)
+
+        monkeypatch.setattr(personal, "enrich_recommendations", enrich)
+        assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=wait - 1) == 1
+        assert given == [personal.ENRICH_SECONDS]
+        assert len(openai.prompts) == 2
+
     def test_every_call_to_the_model_gets_only_what_is_left_of_the_run_s_time(
         self, conn, openai, tmdb, monkeypatch
     ):
@@ -1277,7 +1298,7 @@ class TestGrounded:
         self, conn, openai, tmdb, monkeypatch, caplog
     ):
         with caplog.at_level(logging.INFO):
-            assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=340.0) == 1
+            assert self._timed(conn, openai, tmdb, monkeypatch, answer_seconds=380.0) == 1
         assert len(openai.prompts) == 1
         assert "No time left for the mix call" in caplog.text
 
