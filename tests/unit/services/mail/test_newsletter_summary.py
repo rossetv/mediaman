@@ -175,3 +175,15 @@ def test_the_mail_shows_as_many_picks_as_the_setting_from_the_whole_pool(db_path
     _batches(conn, [(14, ["A", "B", "C"]), (7, ["D", "E", "F"]), (0, ["G", "H"])])
     picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
     assert [p["title"] for p in picks] == ["G", "H", "D", "E", "F", "A"]
+
+
+def test_the_mail_shows_no_more_than_twenty_picks_however_many_the_setting_keeps(db_path):
+    from mediaman.services.mail.newsletter.summary import load_own_picks
+    from tests.helpers.factories import insert_settings
+
+    conn = init_db(str(db_path))
+    _amy(conn)
+    insert_settings(conn, ai_picks_per_person="40")
+    _batches(conn, [(0, [f"T{i}" for i in range(30)])])
+    picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
+    assert [p["title"] for p in picks] == [f"T{i}" for i in range(20)]
