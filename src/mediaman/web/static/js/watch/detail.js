@@ -5353,12 +5353,15 @@
     };
   }
 
-  /* The same rows as the facts have, so that nothing below moves when they come. */
+  /* The same rows as the facts have, so that nothing below moves when they come. Cleanup and Evicted have a line
+     of why under their value; only a kept title's Cleanup has none, and whether it is kept comes with the facts. */
   function factsToCome(card) {
     var gone = !!cur.data && evictedNow(cur.data);
     card.aside.setAttribute('aria-busy', 'true');
     (gone ? ['Size when evicted', 'Last watched', 'Evicted'] : ['Size on disk', 'Added', 'Last watched', 'Cleanup', 'Keep']).forEach(function (label) {
-      card.row(label, '', 'is-pending').appendChild(skel('skel--line ttl-facts__skel'));
+      var dd = card.row(label, '', 'is-pending');
+      dd.appendChild(skel('skel--line ttl-facts__skel'));
+      if (label === 'Cleanup' || label === 'Evicted') dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
     });
     card.aside.appendChild(card.dl);
     if (gone || !window.MMWatch.admin) return;

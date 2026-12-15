@@ -3161,7 +3161,7 @@ const scenarios = {
       if (inLibrary) link.setAttribute('data-in-library', '');
       p.run();
       click(p.doc, link);
-      return [p.ttl().querySelectorAll('.ttl-facts__skel').length, p.q('.ttl__actions').children.length];
+      return [p.ttl().querySelectorAll('.ttl-facts dd.is-pending').length, p.q('.ttl__actions').children.length];
     };
     const run = (ref, admin, begun) => {
       const p = load({ admin, adminApi: {}, routes: { ['/api/watch/title/' + ref]: pending } });
@@ -3169,7 +3169,7 @@ const scenarios = {
       if (begun) card.appendChild(build(p.doc, ['progress', { class: 'watch-bar' }]));
       p.run();
       p.ctx.MMWatch.detail.open(ref, { title: 'X', origin: card });
-      return [p.ttl().querySelectorAll('.ttl-facts .ttl-facts__skel').length, p.q('.ttl__lead').querySelectorAll('.ttl__progress').length];
+      return [p.ttl().querySelectorAll('.ttl-facts dd.is-pending').length, p.q('.ttl__lead').querySelectorAll('.ttl__progress').length];
     };
     return { admin: run('movie-120', true, true), viewer: run('movie-120', false, false), elsewhere: run('tmdb-movie-77', true, true),
       trending: [onTrending(true, true), onTrending(true, false), onTrending(false, true)] };
