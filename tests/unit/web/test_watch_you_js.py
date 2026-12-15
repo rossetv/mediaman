@@ -45,12 +45,12 @@ def test_back_while_dirty_asks_with_keep_editing_focused_and_stays_until_discard
 ):
     out = _run("backWhileDirty")
     assert out["asked"] == {
-        "at": "/profile/email",
-        "title": "Email",
+        "at": "/profile/password",
+        "title": "Password",
         "q": "Discard what you typed?",
         "focus": "Keep editing",
     }
-    assert out["kept"]["at"] == "/profile/email"
+    assert out["kept"]["at"] == "/profile/password"
     assert out["kept"]["discarded"] == 0
     assert out["discarded"] == {"at": "/profile", "title": "Profile", "discarded": 1}
 
@@ -58,7 +58,7 @@ def test_back_while_dirty_asks_with_keep_editing_focused_and_stays_until_discard
 def test_every_way_out_of_a_dirty_view_asks_first_and_moves_nothing() -> None:
     out = _run("everyWayOut")
     for way in ("close", "veil", "escape", "up", "step", "link", "pull", "back"):
-        assert out[way] == [True, "/profile/email"], way
+        assert out[way] == [True, "/profile/password"], way
     assert out["unload"] == [True, ""]
     assert out["clean"] is False
     assert out["assigned"] == []
@@ -107,6 +107,13 @@ def test_the_weekly_email_s_old_address_shows_users_in_the_bar_in_place_of_it() 
     assert _run("oldWeekly") == {
         "/settings/newsletter": ["/settings/users", 2],
         "/?you=settings/newsletter": ["/settings/users", 2],
+    }
+
+
+def test_the_old_email_address_is_rewritten_to_notification_settings_in_place() -> None:
+    assert _run("oldEmail") == {
+        "/profile/email": ["/profile/notifications", "Notification settings", 2],
+        "/?you=profile/email": ["/profile/notifications", "Notification settings", 2],
     }
 
 
@@ -333,7 +340,7 @@ def test_a_sheet_pulled_up_gives_less_the_further_it_is_pulled_never_past_36px_a
 def test_a_step_moves_the_old_title_out_and_the_new_in_and_with_reduced_motion_only_fades() -> None:
     out = _run("titleMoves")
     full = out["full"]["step"]
-    assert full["title"] == "Email"
+    assert full["title"] == "Password"
     assert full["ghost"] == ["Profile", "true"]
     assert full["out"] == [[[1, "none"], [0, "translateX(-12px)"]]]
     assert full["in"] == [[[0, "translateX(12px)"], [1, "none"]]]
@@ -345,7 +352,7 @@ def test_a_step_moves_the_old_title_out_and_the_new_in_and_with_reduced_motion_o
     assert gone == [[[1, "none"], [0, "translateX(12px)"]]]
     assert came == [[[0, "translateX(-12px)"], [1, "none"]]]
     calm = out["calm"]["step"]
-    assert calm["title"] == "Email"
+    assert calm["title"] == "Password"
     assert calm["out"] is None and calm["in"] == []
 
 

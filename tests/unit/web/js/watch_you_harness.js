@@ -54,9 +54,9 @@ function layout(doc, opts) {
 const view = (name, title, kids, wide) => ['div', Object.assign({ class: 'you-view', 'data-view': name, 'data-title': title }, wide ? { ['data-' + wide]: '' } : {}), ...kids];
 const FRAGMENTS = {
   '/account': ['div', { 'data-you-group': 'profile', 'data-styles': '/static/css/password.css?v=1', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/account.js?v=1' },
-    view('profile', 'Profile', [['button', { id: 'to-email', 'data-you-go': 'profile/email' }], ['a', { id: 'to-history', href: '/history?action=plays&bogus=1' }], ['button', { id: 'last' }],
+    view('profile', 'Profile', [['button', { id: 'to-email', 'data-you-go': 'profile/password' }], ['a', { id: 'to-history', href: '/history?action=plays&bogus=1' }], ['button', { id: 'last' }],
       ['div', { id: 'inner', class: 'scroller' }, ['p', { id: 'deep' }]]]),
-    view('profile/email', 'Email', [['input', { id: 'email' }], ['a', { id: 'out', href: '/downloads' }],
+    view('profile/password', 'Password', [['input', { id: 'email' }], ['a', { id: 'out', href: '/downloads' }],
       ['form', { id: 'loose', method: 'post' }], ['form', { id: 'logout', method: 'post', action: '/api/auth/logout' }], ['div', { class: 'yo-foot' }]]),
     view('profile/notifications', 'Notification settings', [['input', { id: 'weekly' }]]),
     view('profile/subtitles', 'Subtitles', [['button', { id: 'to-sublang', 'data-you-go': 'profile/subtitles/language' }]]),
@@ -235,7 +235,7 @@ async function dirtyEmail(opts) {
   const p = open('/', opts);
   const state = { dirty: true, discarded: 0 };
   p.you.guard('profile', {
-    dirty: (from, to) => state.dirty && from === 'profile/email' && to !== 'profile/email',
+    dirty: (from, to) => state.dirty && from === 'profile/password' && to !== 'profile/password',
     discard: () => { state.dirty = false; state.discarded++; },
     title: 'Discard what you typed?',
     body: 'Your email and password stay as they were.',
@@ -528,15 +528,26 @@ const scenarios = {
     return { at: p.at(), title: p.title(), upHidden: p.upHidden() };
   },
 
+  // The old Email address shows Notification settings, and the address says so.
+  async oldEmail() {
+    const out = {};
+    for (const u of ['/profile/email', '/?you=profile/email']) {
+      const p = open(u);
+      await p.settle();
+      out[u] = [p.at(), p.title(), p.tab.entries.length];
+    }
+    return out;
+  },
+
   async stillCloses() {
     const p = open('/');
     p.you.guard('profile', { dirty: () => false, discard() {} });
-    p.you.go('profile/email');
+    p.you.go('profile/password');
     await p.settle();
     const ups = [p.upHidden(), !!p.$('up').disabled];
     await p.click('up');
     const upped = [p.at(), p.title(), !!p.asked()];
-    p.you.go('profile/email');
+    p.you.go('profile/password');
     await p.settle();
     await p.click('x');
     return { ups, upped, closed: [p.at(), p.you.shown('profile'), !!p.asked(), !!p.$('x').disabled] };
@@ -852,7 +863,7 @@ scenarios.openMark = async () => {
 scenarios.formFootWait = async () => {
   const p = open('/', { hold: true, server: (page) => (page === '/history' ? { status: 500 } : null) });
   const marked = () => p.doc.documentElement.classList.contains('has-you-form');
-  p.you.go('profile/email');
+  p.you.go('profile/password');
   await p.settle();
   p.release();
   await p.settle();
