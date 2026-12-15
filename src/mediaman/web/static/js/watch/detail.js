@@ -5372,8 +5372,9 @@
       // The words an evicted film's second line will say, as the title has them, laid out unseen so that they wrap as they will.
       var words = label === 'Evicted' && cur.data && cur.data.evicted ? roomFor(cur.data.evicted['for']) : '';
       if (words) {
-        var hold = el('span', 'ttl-facts__sub ttl-facts__sub--hold', words);
+        var hold = el('span', 'ttl-facts__sub');
         hold.setAttribute('aria-hidden', 'true');
+        hold.appendChild(el('span', 'ttl-facts__hold', words));
         dd.appendChild(hold);
       } else dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
     });
