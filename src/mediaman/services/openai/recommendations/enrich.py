@@ -85,10 +85,9 @@ def enrich_recommendations(
     TmdbClient. *secret_key* decrypts the stored API credentials.
 
     A title TMDB answered it does not know, or whose details say it is an adult one, is
-    dropped, as is one *accept* refuses once its
-    TMDB id and year are known, and any past *limit*; TMDB not answering drops nothing.
+    dropped, as is one *accept* refuses once its TMDB id and year are known, and any past *limit*; TMDB not answering drops nothing.
     *choose* picks from those left, once each is known to be real, before their details are
-    looked up; its time is not counted.
+    looked up; its time is not counted. One that came with its TMDB id is not searched for.
     After *seconds*, or two calls TMDB did not answer, what is left stays as it is.
 
     Quirks kept from earlier versions: when TMDB finds a year, trailer_url is refreshed to
@@ -105,7 +104,8 @@ def enrich_recommendations(
     for s in recommendations:
         if limit is not None and len(kept) >= limit:
             break
-        if (client is None or _find_on_tmdb(client, s, budget)) and accept(s):
+        # One that came with its TMDB id was found there already.
+        if (client is None or s.get("tmdb_id") or _find_on_tmdb(client, s, budget)) and accept(s):
             kept.append(s)
     if choose is not None:
         began = clock()

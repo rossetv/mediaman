@@ -300,18 +300,20 @@ class TestOrderOfTheDay:
             insert_suggestion(
                 conn, title=f"Shared {i}", tmdb_id=500 + i, batch_id="2026-12-14", created_at=MADE
             )
-        conn.execute(
-            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
-            " VALUES (?, 'movie', 101, -1, '2026')",
-            (_user_id(conn),),
-        )
+        for tmdb_id in (101, 500):
+            conn.execute(
+                "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+                " VALUES (?, 'movie', ?, -1, '2026')",
+                (_user_id(conn), tmdb_id),
+            )
         conn.commit()
 
         titles = _titles(_get(viewer))
 
-        assert titles[-1] == "Pick 1"
+        # An own pick rated is out of the pool; a shared one rated down goes last.
+        assert "Pick 1" not in titles and titles[-1] == "Shared 0"
         assert all(t.startswith("Pick") for t in titles[:3])
-        assert all(t.startswith("Shared") for t in titles[3:6])
+        assert all(t.startswith("Shared") for t in titles[3:])
 
     def test_an_older_batch_keeps_its_order_with_nothing_new_or_on_top(self, viewer, conn, clock):
         _picks(conn, 6, batch="2026-11-01", made="2026-11-01T09:00:00+00:00")

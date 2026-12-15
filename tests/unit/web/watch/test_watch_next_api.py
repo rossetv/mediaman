@@ -305,10 +305,11 @@ class TestPoster:
         tmdb["/search/multi"] = [{**bare, "id": 4244}, *_titles(80_000, count=3)]
         insert_suggestion(conn, title="Shown", tmdb_id=90_001, batch_id="2099-01-02")
         insert_user_pick(conn, "viewer", title="Own", tmdb_id=90_002, batch_id="2099-01-02")
-        insert_user_pick(conn, "viewer", title="Bare pick", tmdb_id=4245, batch_id="2099-01-01")
+        # Too old for the Recommended row's pool, so Watch next may give them.
+        insert_user_pick(conn, "viewer", title="Bare pick", tmdb_id=4245, batch_id="2020-01-01")
         for n in range(10):
             insert_user_pick(
-                conn, "viewer", title=f"Pick {n}", tmdb_id=91_000 + n, batch_id="2099-01-01",
+                conn, "viewer", title=f"Pick {n}", tmdb_id=91_000 + n, batch_id="2020-01-01",
                 poster_url="/q.jpg",
             )  # fmt: skip
 
@@ -408,7 +409,8 @@ class TestPersonal:
                 "viewer",
                 title=f"Older {n}",
                 tmdb_id=91_000 + n,
-                batch_id="2099-01-01",
+                # Too old for the Recommended row's pool, so Watch next may give them.
+                batch_id="2020-01-01",
                 reason="Yes.",
                 poster_url="/p.jpg",
             )

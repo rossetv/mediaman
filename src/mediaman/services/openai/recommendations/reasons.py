@@ -19,7 +19,7 @@ _REASON_REFUSED = re.compile(
 )
 # Second-person wording, ids, and praise or talk of popularity that says nothing of the title.
 _EMPTY_WORDS = re.compile(
-    r"\b(?:[HC]\d+"
+    r"\b(?:[HCK]\d+"
     r"|must[- ](?:see|watch)|gripping|mind[- ]bending|edge[- ]of[- ](?:the|your)[- ]seat|buzz"
     r"|chatter|acclaimed|perfect for|everyone is talking|expected to|nostalgia[- ]driven"
     r"|hidden gem|thought[- ]provoking|heart[- ]?warming|feel[- ]good|unforgettable|masterpiece"
@@ -136,6 +136,25 @@ def checked_reason(
         return reason
     ends = [m.end() for m in _SENTENCE_END_RE.finditer(reason) if m.end() <= _REASON_MAX_LEN]
     return reason[: ends[-1]] if ends else ""
+
+
+_INTRO_MAX_LEN = 160
+
+
+def checked_intro(intro: str, titles: Iterable[str]) -> str:
+    """*intro*, the line that opens a person's weekly email, as it may be shown: its first
+    sentence where it is too long, and empty when it holds an address, an id, markdown or an
+    empty phrase, or names any of *titles*."""
+    intro = intro.strip()
+    if _REASON_REFUSED.search(intro) or _MARK in intro:
+        return ""
+    spellings = _spellings(intro)
+    if _EMPTY_WORDS.search(spellings[0]) or any(_names(spellings, title) for title in titles):
+        return ""
+    if len(intro) <= _INTRO_MAX_LEN:
+        return intro
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(intro) if m.end() <= _INTRO_MAX_LEN]
+    return intro[: ends[0]] if ends else ""
 
 
 #: What the card of a pick made for everyone says: nothing of it came from this person.

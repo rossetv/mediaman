@@ -57,6 +57,8 @@ _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
 _FIRST_SEARCHES_AFTER = timedelta(minutes=2)
 # How soon after a start the daily look at swaps first runs.
 _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
+# People's new picks are made daily at this hour and minute of the scan's time zone, when few watch.
+_DAILY_PICKS_AT = (4, 30)
 
 
 def _track_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
@@ -241,11 +243,42 @@ def reschedule_scan_jobs(
     return True
 
 
+def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
+    """New picks for each person the cadence says is due, between the weekly scans; returns for
+    how many. Nothing while a scan runs, which makes its own, nor while AI recommendations is off
+    or the month's AI spending has reached its cap."""
+    import requests
+
+    from mediaman.core.time import now_utc
+    from mediaman.db import is_scan_running
+    from mediaman.services.ai.budget import paused_until
+    from mediaman.services.arr.build import build_plex_from_db
+    from mediaman.services.infra import ConfigDecryptError, SSRFRefused, get_bool_setting
+    from mediaman.services.openai.client import OpenAIUnavailable
+    from mediaman.services.openai.recommendations.personal import refresh_people
+
+    if not get_bool_setting(conn, "suggestions_enabled", default=True) or is_scan_running(conn):
+        return 0
+    if paused_until(conn, now_utc()) is not None:
+        return 0
+    try:
+        plex = build_plex_from_db(conn, secret_key)
+    except (SSRFRefused, ConfigDecryptError, requests.RequestException, ValueError):
+        # The Plex stars are left out of the picks; they are made all the same.
+        logger.warning("Daily picks: Plex is unavailable", exc_info=True)
+        plex = None
+    try:
+        return refresh_people(conn, plex, secret_key=secret_key)
+    except OpenAIUnavailable:
+        return 0  # the client has said why in one line
+
+
 def _register_maintenance_jobs(
     scheduler: BackgroundScheduler,
     *,
     secret_key: str,
     ratings_fn: RatingsFn | None = None,
+    timezone: str = "UTC",
 ) -> None:
     """Register the fixed-cadence background maintenance jobs.
 
@@ -253,6 +286,7 @@ def _register_maintenance_jobs(
     held* — extracting it does not release the lock, so the
     all-jobs-or-no-jobs registration window is preserved.
     """
+    from apscheduler.triggers.cron import CronTrigger
     from apscheduler.triggers.interval import IntervalTrigger
 
     from mediaman.services.activity import sample_and_store
@@ -362,6 +396,17 @@ def _register_maintenance_jobs(
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
         next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
     )
+    # Each day, not only at the weekly scan, so someone whose watching changed has new picks soon.
+    hour, minute = _DAILY_PICKS_AT
+    scheduler.add_job(
+        lambda: make_daily_picks(_open_db_for_job(), secret_key),
+        CronTrigger(hour=hour, minute=minute, timezone=timezone),
+        id="daily_picks",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+    )
     # Swaps that found no copy, or could not finish, are carried on daily under the press given.
     scheduler.add_job(
         lambda: look_again(_open_db_for_job(), secret_key),
@@ -438,7 +483,9 @@ def start_scheduler(
             sync_fn=sync_fn,
             sync_interval_minutes=sync_interval_minutes,
         )
-        _register_maintenance_jobs(_scheduler, secret_key=secret_key, ratings_fn=ratings_fn)
+        _register_maintenance_jobs(
+            _scheduler, secret_key=secret_key, ratings_fn=ratings_fn, timezone=timezone
+        )
         if evict_fn is not None:
             _add_eviction_job(_scheduler, evict_fn)
         _scheduler.start()

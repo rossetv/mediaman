@@ -113,16 +113,24 @@ const scenarios = {
     click(p.doc, sw);
     return { was, off, on: { shut: picks.classList.contains('is-shut'), inert: picks.inert } };
   },
-  // The line of when picks are made follows the weekly email's day and time as they are changed.
-  when(spec) {
+  // How often new picks are made: a click or an arrow key chooses, the line says it, and Discard is drawn.
+  every(spec) {
     const p = load(spec);
-    const first = p.words('aio-when');
-    p.$('scan_day').value = 'sat,wed';
-    p.type('scan_time', '07:30');
-    const changed = p.words('aio-when');
-    p.$('scan_day').value = '';
-    fire(p.doc, p.$('scan_day'), 'change');
-    return { first, changed, none: p.words('aio-when') };
+    const seg = p.doc.querySelector('.aio-seg');
+    const state = () => ({
+      value: p.$('ai_picks_every_days').value,
+      checked: seg.querySelectorAll('[aria-checked="true"]').map((b) => b.textContent),
+      thumb: seg.style['--i'],
+      line: p.words('aio-when'),
+    });
+    const first = state();
+    click(p.doc, seg.querySelector('[data-aio-every="3"]'));
+    const clicked = state();
+    fire(p.doc, seg.querySelector('[data-aio-every="3"]'), 'keydown', { key: 'ArrowRight' });
+    const keyed = Object.assign(state(), { focused: p.doc.activeElement.getAttribute('data-aio-every') });
+    p.$('ai_picks_every_days').value = '1';
+    p.ctx.MM.settings.aiOptions.sync();
+    return { first, clicked, keyed, back: state(), edits: p.edits };
   },
   // Discard puts a value back without an event: the card is drawn again when told.
   sync(spec) {

@@ -157,20 +157,35 @@
       </details>
     </div>
 
-    {% set day_names = {'mon':'Mondays','tue':'Tuesdays','wed':'Wednesdays','thu':'Thursdays','fri':'Fridays','sat':'Saturdays','sun':'Sundays'} %}
-    {% set when_days = [] %}
-    {% for d in (settings.get('scan_day', 'mon')|string|lower|replace(' ', '')).split(',') if d %}{% set _ = when_days.append(day_names.get(d, d)) %}{% endfor %}
+    {% set every_days = [1, 3, 7] %}
+    {% set every = settings.get('ai_picks_every_days', 1) | int %}
+    {% if every not in every_days %}{% set every = 1 %}{% endif %}
     <div class="aio" id="aio" data-people="{{ ai_people or 1 }}">
       <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
         <div class="aio-hd">
           <h4 class="aio-lbl">Picks</h4>
           <p class="aio-when" id="aio-when">{{ c.icon("i-clock-rotate-left") }}<span>
-            {%- if when_days %}New picks are made just before each weekly email: <b>{{ when_days | join(' and ') }} at {{ settings.get('scan_time', '09:00') }}</b>.
-            {%- else %}No weekly email is set, so new picks are made only when someone asks.{% endif -%}
-          </span> <a href="#scan_day" data-aio-when>Change</a></p>
+            {%- if every == 7 %}New picks are made once a week for each person.
+            {%- else %}New picks are made {{ 'each day' if every == 1 else 'every 3 days' }} for anyone whose watching changed, and at least once a week.{% endif -%}
+          </span></p>
         </div>
-        {{ ai_option("ai_picks_per_person", "Picks for each person", "On Watch and in the weekly email. New and popular picks get as many.", "pick", "picks") }}
-        {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get fresh picks from their plays, longest waiting first. The rest get theirs before the next weekly email.", "person", "people") }}
+        <div class="setg-row aio-row">
+          <div class="aio-words">
+            <div class="aio-t"><span class="setg-row-lbl" id="ai_picks_every_days-lbl">New picks</span></div>
+            <p class="setg-row-sub" id="ai_picks_every_days-sub">For anyone whose watching changed since their last picks.</p>
+          </div>
+          <div class="aio-ctl">
+            <div class="aio-seg" role="radiogroup" aria-labelledby="ai_picks_every_days-lbl" aria-describedby="ai_picks_every_days-sub" style="--i: {{ every_days.index(every) }}">
+              <span class="aio-seg-thumb" aria-hidden="true"></span>
+              {%- for days, words in [(1, 'Daily'), (3, 'Every 3 days'), (7, 'Weekly')] %}
+              <button type="button" class="aio-seg-b" role="radio" data-aio-every="{{ days }}" aria-checked="{{ 'true' if days == every else 'false' }}" tabindex="{{ 0 if days == every else -1 }}">{{ words }}</button>
+              {%- endfor %}
+            </div>
+            <input type="hidden" id="ai_picks_every_days" value="{{ every }}" data-default="1">
+          </div>
+        </div>
+        {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time; Watch keeps about the newest 40. New and popular picks get as many.", "pick", "picks") }}
+        {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. The rest get theirs the next day.", "person", "people") }}
         {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}
         {{ ai_option("ai_refreshes_per_day", "Refreshes a day", "Asks for new picks, everyone together. 0 turns asking off.", "a day", "a day", "Off") }}
       </div></div>

@@ -4,8 +4,9 @@
  * Responsibilities:
  *   - Each stepper (− value +): its buttons, its keys (arrows, Page Up / Down, Home / End), a typed
  *     number held to its min and max once it is left, its unit in words and its Reset to the default
+ *   - How often new picks are made: daily, every 3 days or weekly, a choice of three held in #ai_picks_every_days
  *   - The picks shut while AI recommendations is off; search stays, as it works without them
- *   - The line of when new picks are made, from the weekly email's day and time on the page
+ *   - The line of when new picks are made, from that choice
  *   - The line of what a month of these settings costs, from MM.settings.ai.estimate()
  *
  * Every change of a number is an `input` event, as typing is, so the save bar and the AI card hear it.
@@ -23,7 +24,6 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  var DAYS = { mon: 'Mondays', tue: 'Tuesdays', wed: 'Wednesdays', thu: 'Thursdays', fri: 'Fridays', sat: 'Saturdays', sun: 'Sundays' };
   var PAGE = 5;
   var root = null;
   var foldTimer = null;
@@ -106,28 +106,57 @@
     foldTimer = setTimeout(function () { group.classList.add('is-gone'); }, 260);
   }
 
-  /* ── When new picks are made: just before each weekly email ── */
-  function drawWhen() {
-    var line = $('aio-when');
-    var day = $('scan_day');
-    var time = $('scan_time');
-    var words = line && line.querySelector('span');
-    if (!words || !day) return;
-    var days = String(day.value).split(',').map(function (d) { return d.trim().toLowerCase(); }).filter(Boolean)
-      .map(function (d) { return DAYS[d] || d; });
-    words.textContent = '';
-    if (!days.length) { words.textContent = 'No weekly email is set, so new picks are made only when someone asks.'; return; }
-    var b = document.createElement('b');
-    b.textContent = days.join(' and ') + ' at ' + ((time && time.value) || '09:00');
-    words.append('New picks are made just before each weekly email: ', b, '.');
+  /* ── How often new picks are made: the choice and the line that says it ── */
+  function everyDays() {
+    var n = parseInt(($('ai_picks_every_days') || {}).value, 10);
+    return n === 3 || n === 7 ? n : 1;
   }
 
-  function toWhen(e) {
-    var day = $('scan_day');
-    if (!day || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    day.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'center' });
-    day.focus({ preventScroll: true });
+  function drawEvery() {
+    var seg = root.querySelector('.aio-seg');
+    if (!seg) return;
+    var buttons = Array.prototype.slice.call(seg.querySelectorAll('[data-aio-every]'));
+    buttons.forEach(function (b, i) {
+      var on = parseInt(b.getAttribute('data-aio-every'), 10) === everyDays();
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on) seg.style.setProperty('--i', i);
+    });
+  }
+
+  function choose(days) {
+    var el = $('ai_picks_every_days');
+    if (!el || String(days) === el.value) return;
+    el.value = String(days);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function bindEvery() {
+    var seg = root.querySelector('.aio-seg');
+    if (!seg) return;
+    var all = Array.prototype.slice.call(seg.querySelectorAll('[data-aio-every]'));
+    all.forEach(function (b, i) {
+      b.addEventListener('click', function () { choose(b.getAttribute('data-aio-every')); });
+      b.addEventListener('keydown', function (e) {
+        var d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+        if (e.key === 'Home') d = -i; else if (e.key === 'End') d = all.length - 1 - i;
+        if (!d) return;
+        e.preventDefault();
+        var n = all[Math.max(0, Math.min(all.length - 1, i + d))];
+        choose(n.getAttribute('data-aio-every'));
+        n.focus();
+      });
+    });
+  }
+
+  function drawWhen() {
+    var line = $('aio-when');
+    var words = line && line.querySelector('span');
+    if (!words) return;
+    var every = everyDays();
+    words.textContent = every === 7 ? 'New picks are made once a week for each person.'
+      : 'New picks are made ' + (every === 1 ? 'each day' : 'every 3 days') +
+        ' for anyone whose watching changed, and at least once a week.';
   }
 
   /* ── A month of these settings ── */
@@ -157,6 +186,7 @@
   function drawAll() {
     fields().forEach(draw);
     drawPicks();
+    drawEvery();
     drawWhen();
     drawCost();
   }
@@ -187,13 +217,12 @@
         el.focus();
       });
     });
-    var when = root.querySelector('[data-aio-when]');
-    if (when) when.addEventListener('click', toWhen);
+    bindEvery();
     // On the document, so the switch has flipped and the AI card drawn its rows by the time these are drawn.
     ['input', 'change'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         var id = e.target && e.target.id;
-        if (id === 'scan_day' || id === 'scan_time') drawWhen();
+        if (id === 'ai_picks_every_days') { drawEvery(); drawWhen(); }
         drawCost();
       });
     });

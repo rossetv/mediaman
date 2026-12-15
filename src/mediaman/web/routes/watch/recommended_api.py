@@ -1,6 +1,7 @@
 """The "Recommended for you" row of the Watch page as JSON: every batch of picks, each
-pick marked when the library holds it or Radarr/Sonarr is fetching it. The latest picks
-come in the person's order of the day, those new to them first, under one shown large."""
+pick marked when the library holds it or Radarr/Sonarr is fetching it. The latest batch is the
+person's pool, the newest picks of theirs still fresh across batches; it comes in the person's
+order of the day, those new to them first, under one shown large."""
 
 from __future__ import annotations
 
@@ -301,9 +302,17 @@ def api_watch_recommended(
     marks = card_marks(own, client)
     pairs = [(row, _card(row, index, arr, held, marks)) for row in rows]
     pairs = [(row, card) for row, card in pairs if card["poster_url"]]
+    latest = next(p for p, b in enumerate(batches) if b["items"])
+    if chosen == latest:
+        # The person's pool of picks leaves out what the library has come to hold, except a
+        # title still marked as fetched, so its badge says it is ready.
+        pairs = [
+            (row, card)
+            for row, card in pairs
+            if not (card["own"] and card["in_library"] and not card["download_state"])
+        ]
     items = [card for _row, card in pairs]
     scored(conn, items)
-    latest = next(p for p, b in enumerate(batches) if b["items"])
     if chosen == latest and (start is None or places[start] == chosen):
         items, payload["spotlight"] = _freshen(conn, username, pairs, arr, visit=visit, seen=seen)
     payload["items"] = items

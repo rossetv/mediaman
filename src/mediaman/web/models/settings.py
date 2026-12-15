@@ -35,6 +35,7 @@ from mediaman.services.ai.models import (
     current_model,
 )
 from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
+from mediaman.services.ai.options import PICKS_EVERY_DAYS
 from mediaman.services.infra.url_safety import AWS_REGION_PATTERN
 from mediaman.services.mail.ses import ACCESS_KEY_ID_RE
 from mediaman.services.mail.smtp import SMTP_HOST_RE
@@ -98,6 +99,7 @@ _AI_OPTION_LABELS = {
     "ai_answer_titles": "Titles in an answer",
     "ai_phrases": "Suggested phrases",
 }
+_PICKS_EVERY_REFUSAL = "New picks must be made daily, every 3 days or weekly"
 
 
 # Keys once saved here and still sent by an older page; they are dropped, not refused.
@@ -223,6 +225,7 @@ class SettingsUpdate(BaseModel):
     ai_people_per_scan: int | None = None
     ai_refresh_every_days: int | None = None
     ai_refreshes_per_day: int | None = None
+    ai_picks_every_days: int | None = None
     ai_history_titles: int | None = None
     ai_answer_titles: int | None = None
     ai_phrases: int | None = None
@@ -617,6 +620,18 @@ class SettingsUpdate(BaseModel):
         _, low, high = AI_OPTIONS[info.field_name or ""]
         if not (low <= v <= high):
             raise ValueError(_ai_option_range(info.field_name or ""))
+        return v
+
+    @field_validator("ai_picks_every_days", mode="before")
+    @classmethod
+    def validate_ai_picks_every_days(cls, v: object) -> object:
+        """One of the choices the card offers, as a number or its digits; anything else is refused."""
+        if v is None:
+            return v
+        if isinstance(v, str) and v.strip().isdigit():
+            v = int(v.strip())
+        if isinstance(v, bool) or v not in PICKS_EVERY_DAYS:
+            raise ValueError(_PICKS_EVERY_REFUSAL)
         return v
 
     @field_validator("disk_thresholds", mode="before")

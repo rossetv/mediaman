@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 import requests
@@ -12,10 +15,18 @@ import requests
 from mediaman.db import init_db
 from mediaman.scanner.repository.media_items import delete_media_items
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations import mix, personal, prompts, user_picks
-from mediaman.services.openai.recommendations.persist import refresh_recommendations
-from mediaman.services.openai.recommendations.plays import person_plays
+from mediaman.services.openai.recommendations import (
+    candidates,
+    mix,
+    personal,
+    prompts,
+    user_picks,
+)
+from mediaman.services.openai.recommendations.persist import refresh_recommendations, store_batch
+from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
+from mediaman.services.openai.recommendations.taste import Rating
 from mediaman.services.openai.recommendations.user_picks import RefreshState
+from mediaman.services.watch_catalog import TitleNotFound, TmdbUnavailable
 from mediaman.web.repository.watch_progress import save_progress
 from tests.helpers.factories import (
     insert_media_item,
@@ -26,6 +37,13 @@ from tests.helpers.factories import (
 
 _KEY = "0123456789abcdef" * 4
 NOW = datetime(2026, 5, 20, 12, 0, tzinfo=UTC)
+NEW_YORK = ZoneInfo("America/New_York")
+_PORTRAIT = {
+    "summary": "Quiet dramas.",
+    "lanes": [{"name": "Quiet dramas", "share": 100, "anchors": ["A"], "loves": "Long takes."}],
+    "avoid": [],
+    "stretch": {"appetite": "some", "note": ""},
+}
 
 
 def _person(conn, username):
@@ -62,7 +80,13 @@ def openai(monkeypatch):
         fake.prompts.append(f"{instructions}\n{prompt}")
         if fake.error:
             raise fake.error
-        return fake.items
+        # A pick is kept only with a reason naming a title that led to it: one is given to
+        # each answer that has none of its own.
+        newest = re.search(r"^H1: (.+) \((?:movie|tv)\)", prompt, re.MULTILINE)
+        if newest is None:
+            return fake.items
+        tie = {"because_of": ["H1"], "reason": f"You watched {newest[1]}; this has its pull."}
+        return [item if "because_of" in item else {**item, **tie} for item in fake.items]
 
     monkeypatch.setattr(prompts, "ask", call)
     monkeypatch.setattr(mix, "ask", call)
@@ -247,7 +271,9 @@ class TestMaking:
     def test_picks_are_stored_as_the_persons_own_and_never_among_the_shared(self, conn, openai):
         _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
         _play(conn, "amy", "Alpha", _ago(hours=1))
-        openai.items = [_pick("New One", because_of=["H1"])]
+        openai.items = [
+            _pick("New One", because_of=["H1"], reason="You watched Alpha; this has its pull.")
+        ]
 
         assert _make(conn, "amy") == 1
 
@@ -260,8 +286,10 @@ class TestMaking:
         assert user_picks.fetch_pick(conn, "bob", row["id"]) is None
 
     def test_a_failed_second_pass_still_stores_the_first(self, conn, openai, monkeypatch):
-        _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta", "Epsilon")
-        answers = iter([[_pick(f"New {n}") for n in range(20)], []])
+        _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
+        _play(conn, "amy", "Alpha", _ago(hours=1))
+        tie = {"because_of": ["H1"], "reason": "You watched Alpha; this has its pull."}
+        answers = iter([[_pick(f"New {n}", **tie) for n in range(20)], []])
         monkeypatch.setattr(prompts, "ask", lambda *_a, **_k: next(answers))
         monkeypatch.setattr(mix, "ask", lambda *_a, **_k: next(answers))
         assert _make(conn, "amy") == 14
@@ -304,14 +332,15 @@ class TestMaking:
         _make(conn, "amy")
 
         today = [r["title"] for r in user_picks.fetch_picks(conn, "amy", latest_only=True)]
-        assert today == ["Fresh", "Shared Before", "Picked Long Ago"]
+        # Picked Long Ago is among the person's newest picks still, so it is not picked again.
+        assert today == ["Fresh", "Shared Before"]
 
     def test_fourteen_are_kept(self, conn, openai):
         _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta", "Epsilon")
         openai.items = [_pick(f"New {n}") for n in range(20)]
         assert _make(conn, "amy") == 14
 
-    def test_a_second_run_today_keeps_a_downloaded_pick_and_replaces_the_rest(self, conn, openai):
+    def test_a_second_run_today_adds_its_picks_and_repeats_none(self, conn, openai):
         _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta", "Epsilon")
         today = NOW.strftime("%Y-%m-%d")
         insert_user_pick(conn, "amy", title="Had", batch_id=today, downloaded_at=_ago(hours=1))
@@ -322,7 +351,7 @@ class TestMaking:
         _make(conn, "amy")
 
         marks = {r["title"]: r["downloaded_at"] for r in user_picks.fetch_picks(conn, "amy")}
-        assert marks == {"Had": _ago(hours=1), "New": None}
+        assert marks == {"Had": _ago(hours=1), "Unwanted": None, "New": None}
         assert _titles(conn, "bob") == ["Bobs"]
 
     def test_a_run_that_gives_nothing_keeps_the_earlier_batch_and_is_marked_failed(
@@ -549,6 +578,7 @@ class TestTaste:
         client.details.return_value = None
         client.shape_card = TmdbClient.shape_card
         monkeypatch.setattr(TmdbClient, "from_db", lambda *_a: client)
+        monkeypatch.setattr(candidates, "tmdb_similar", lambda *_a, **_k: [])
         openai.items = [_pick(t) for t in ("Meh", "Hated", "Known", "Fine")]
         _make(conn, "amy")
         assert _titles(conn, "amy") == ["Fine", "Meh"]
@@ -615,15 +645,14 @@ class TestTaste:
         _make(conn, "amy")
         assert _titles(conn, "amy") == ["Fine"]
 
-    def test_a_played_title_rated_down_leads_to_no_pick(self, conn, openai):
+    def test_a_pick_only_a_title_rated_down_led_to_is_not_kept(self, conn, openai):
         _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
         _play(conn, "amy", "Alpha", _ago(hours=1))
         conn.execute("UPDATE media_items SET tmdb_id = 5 WHERE title = 'Alpha'")
         self._rate(conn, "Another Name", -1, 5)
         openai.items = [_pick("New", because_of=["H1"])]
-        _make(conn, "amy")
-        [row] = user_picks.fetch_picks(conn, "amy")
-        assert user_picks.fetch_pick(conn, "amy", row["id"]).because_of == ()
+        assert _make(conn, "amy") == 0
+        assert user_picks.fetch_picks(conn, "amy") == []
 
     @pytest.mark.parametrize(
         ("row", "days", "note"),
@@ -710,14 +739,73 @@ class TestEligible:
         _plays(conn, "bob", "A", "B", "C", "D")
         assert personal.eligible_people(conn, NOW) == ["amy"]
 
-    def test_nothing_played_since_the_last_batch_waits_until_it_is_28_days_old(self, conn):
+    def test_nothing_done_since_the_last_batch_waits_until_it_is_a_week_old(self, conn):
         _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=29))
         _plays(conn, "bob", "A", "B", "C", "D", "E", when=_ago(days=29))
-        self._done(conn, "amy", _ago(days=27))
-        self._done(conn, "bob", _ago(days=28, hours=1))
+        self._done(conn, "amy", _ago(days=6))
+        self._done(conn, "bob", _ago(days=7))
         for name in ("amy", "bob"):
-            insert_user_pick(conn, name, batch_id="2026-04-22")
+            insert_user_pick(conn, name, batch_id="2026-05-13")
         assert personal.eligible_people(conn, NOW) == ["bob"]
+
+    def _at(self, local: str) -> str:
+        """*local*, a time in New York, as runs are dated."""
+        return datetime.fromisoformat(local).replace(tzinfo=NEW_YORK).astimezone(UTC).isoformat()
+
+    @pytest.mark.parametrize(
+        ("every", "done_at", "due"),
+        [
+            # Made by the 09:00 scan yesterday: due at 04:30 the next morning, not two days on.
+            (1, "2026-05-19T09:00", True),
+            # Yesterday in New York, though the same day in UTC.
+            (1, "2026-05-19T23:00", True),
+            (1, "2026-05-20T00:30", False),
+            (3, "2026-05-18T09:00", False),
+            (3, "2026-05-17T23:59", True),
+        ],
+    )
+    def test_a_change_is_due_once_the_last_batch_is_as_many_days_old_as_the_admin_set(
+        self, conn, monkeypatch, every, done_at, due
+    ):
+        insert_settings(conn, scan_timezone="America/New_York")
+        monkeypatch.setattr(
+            personal.ai_options, "picks_every_days", lambda _c: every, raising=False
+        )
+        now = datetime.fromisoformat(self._at("2026-05-20T04:30"))
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=(now - timedelta(minutes=5)).isoformat())
+        insert_user_pick(conn, "amy", batch_id="2026-05-17")
+        self._done(conn, "amy", self._at(done_at))
+        assert personal.eligible_people(conn, now) == (["amy"] if due else [])
+
+    def test_a_rating_a_dismissal_a_mark_or_a_new_portrait_is_a_change(self, conn):
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=5))
+        insert_user_pick(conn, "amy", batch_id="2026-05-18")
+        self._done(conn, "amy", _ago(days=2))
+        assert personal.eligible_people(conn, NOW) == []
+        user_id = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
+        changes = [
+            (
+                "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+                " VALUES (?, 'movie', 1, 2, ?)",
+                (user_id, _ago(days=1)),
+            ),
+            (
+                "INSERT INTO watch_dismissed (username, title_key, dismissed_at)"
+                " VALUES ('amy', 'x', ?)",
+                (_ago(days=1),),
+            ),
+            ("UPDATE watch_progress SET marked_at = ? WHERE rating_key = 'k0'", (_ago(days=1),)),
+            (
+                "INSERT INTO taste_portraits (user_id, portrait, made_at) VALUES (?, ?, ?)",
+                (user_id, json.dumps(_PORTRAIT), _ago(days=1)),
+            ),
+        ]
+        for sql, values in changes:
+            with conn:
+                conn.execute("SAVEPOINT change")
+                conn.execute(sql, values)
+                assert personal.eligible_people(conn, NOW) == ["amy"], sql
+                conn.execute("ROLLBACK TO change")
 
     def test_a_person_left_without_picks_is_due_at_once(self, conn):
         for name in ("amy", "bob"):
@@ -741,15 +829,15 @@ class TestEligible:
         )
         assert personal.eligible_people(conn, NOW) == ["bob"]
 
-    def test_a_scan_leaves_out_a_person_whose_last_run_failed_under_a_day_ago(self, conn):
-        for name in ("amy", "bob"):
-            _plays(conn, name, "A", "B", "C", "D", "E")
-        self._done(conn, "amy", _ago(hours=23), "failed")
-        self._done(conn, "bob", _ago(hours=25), "failed")
-        assert personal.eligible_people(conn, NOW) == ["bob"]
-        self._done(conn, "amy", _ago(hours=22))
-        conn.execute("UPDATE watch_progress SET updated_at = ?", (_ago(hours=1),))
-        assert personal.eligible_people(conn, NOW) == ["bob", "amy"]
+    @pytest.mark.parametrize(
+        ("failed_at", "due"), [("2026-05-19T23:00", True), ("2026-05-20T00:10", False)]
+    )
+    def test_a_person_whose_run_failed_is_tried_again_the_next_day(self, conn, failed_at, due):
+        insert_settings(conn, scan_timezone="America/New_York")
+        now = datetime.fromisoformat(self._at("2026-05-20T04:30"))
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=(now - timedelta(hours=1)).isoformat())
+        self._done(conn, "amy", self._at(failed_at), "failed")
+        assert personal.eligible_people(conn, now) == (["amy"] if due else [])
 
     def test_the_one_longest_without_a_try_comes_first(self, conn):
         _plays(conn, "amy", "A", "B", "C", "D", "E")
@@ -789,8 +877,8 @@ class TestScan:
 
         def fail_for_amy(c, username):
             calls.append(username)
-            # The first reading decides who is due, the second makes the picks.
-            if username == "amy" and calls.count("amy") == 2:
+            # The first two readings decide who is due, the third makes the picks.
+            if username == "amy" and calls.count("amy") == 3:
                 raise RuntimeError("boom")
             return real(c, username)
 
@@ -801,6 +889,26 @@ class TestScan:
         assert (_titles(conn, "amy"), _titles(conn, "bob")) == ([], ["New"])
         statuses = conn.execute("SELECT username, status FROM user_pick_runs ORDER BY username")
         assert [tuple(r) for r in statuses] == [("amy", "failed"), ("bob", "done")]
+
+    def test_a_person_made_picks_for_since_the_list_was_drawn_is_not_run_again(
+        self, conn, openai, monkeypatch
+    ):
+        for name in ("amy", "bob"):
+            _plays(conn, name, "A", "B", "C", "D", "E")
+        openai.items = [_pick("New")]
+        drawn = personal.eligible_people(conn, NOW)
+
+        def drawn_before_amys_refresh(_conn, _now):
+            # Her own refresh ends after the list was drawn, before her turn comes.
+            run = user_picks.start_run(conn, "amy", "person", NOW)
+            insert_user_pick(conn, "amy", title="Hers", batch_id=NOW.strftime("%Y-%m-%d"))
+            user_picks.finish_run(conn, run, "done", NOW)
+            return drawn
+
+        monkeypatch.setattr(personal, "eligible_people", drawn_before_amys_refresh)
+        assert personal.refresh_people(conn, None, secret_key=_KEY) == 1
+        runs = conn.execute("SELECT username, requested_by FROM user_pick_runs ORDER BY id")
+        assert [tuple(r) for r in runs] == [("amy", "person"), ("bob", "scan")]
 
     def test_without_an_openai_key_no_run_is_recorded(self, conn, openai):
         conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
@@ -1000,3 +1108,132 @@ class TestRefreshSettings:
         insert_settings(conn, ai_refreshes_per_day="0")
         assert user_picks.start_run(conn, "amy", "person", NOW) == RefreshState("off")
         assert isinstance(user_picks.start_run(conn, "amy", "scan", NOW), int)
+
+
+class TestGrounded:
+    """The real titles picks are chosen from, what else the model is told, and what is kept."""
+
+    @pytest.fixture
+    def tmdb(self, monkeypatch, openai):
+        """A TMDB that recommends ``like`` for every title, has ``recent`` as new releases and
+        knows the details of ``facts``; it does not answer a search for the model's own."""
+        client = MagicMock(spec=TmdbClient)
+        fake = MagicMock(like=[], recent=[], facts={}, client=client)
+        client.discover.side_effect = lambda *_a, **_k: {"results": fake.recent}
+        client.search_results_or_raise.side_effect = requests.ConnectionError
+        client.details.return_value = None
+        monkeypatch.setattr(
+            "mediaman.services.media_meta.tmdb.TmdbClient.from_db", lambda *_a: client
+        )
+        monkeypatch.setattr(candidates, "tmdb_similar", lambda *_a, **_k: fake.like)
+
+        def details(_client, kind, tmdb_id, **_k):
+            if tmdb_id not in fake.facts:
+                raise TitleNotFound("details")
+            return fake.facts[tmdb_id]
+
+        monkeypatch.setattr(candidates, "tmdb_details", details)
+        return fake
+
+    def _loved(self, conn):
+        _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
+        _play(conn, "amy", "Alpha", _ago(hours=1))
+        conn.execute("UPDATE media_items SET tmdb_id = 1 WHERE title = 'Alpha'")
+        conn.commit()
+
+    def test_a_pick_of_the_pool_is_the_title_tmdb_gave_and_an_unconfirmed_one_is_dropped(
+        self, conn, openai, tmdb
+    ):
+        self._loved(conn)
+        insert_media_item(conn, id="h", title="Held Film", tmdb_id=12, plex_rating_key="h")
+        tmdb.like = [
+            {"id": 11, "title": "Night Ferry", "release_date": "2019-03-01"},
+            {"id": 12, "title": "Held Film", "release_date": "2018-01-01"},
+        ]
+        tmdb.facts = {
+            1: {"genre_refs": []},
+            11: {
+                "title": "Night Ferry",
+                "year": 2019,
+                "genres": ["Thriller"],
+                "director": "Ada Lumen",
+                "cast": [{"name": "Rin Oda"}],
+                "runtime_min": 104,
+                "overview": "A ferry crosses at night.",
+            },
+        }
+        tie = {"because_of": ["H1"], "reason": "You watched Alpha; this has its pull."}
+        openai.items = [
+            {**_pick("night ferry!", year=1990), "candidate": "K1", **tie},
+            {**_pick("Made Up Film"), "candidate": "", **tie},
+        ]
+
+        assert _make(conn, "amy") == 1
+
+        [pick] = user_picks.fetch_picks(conn, "amy")
+        assert (pick["title"], pick["tmdb_id"], pick["year"]) == ("Night Ferry", 11, 2019)
+        sent = openai.prompts[0]
+        assert '"near": "H1"' in sent and "Ada Lumen" in sent and "Rin Oda" in sent
+        assert "Held Film" not in sent
+
+    def test_recent_releases_in_the_loved_titles_genres_are_candidates(self, conn, openai, tmdb):
+        self._loved(conn)
+        tmdb.facts = {1: {"genre_refs": [{"genre": "thriller"}]}, 21: {"title": "Fresh Thing"}}
+        tmdb.recent = [{"id": 21, "title": "Fresh Thing", "release_date": "2026-04-01"}]
+        _make(conn, "amy")
+        assert '"near": "new"' in openai.prompts[0]
+        _, params = tmdb.client.discover.call_args.args
+        assert "2025-08-01" < params["primary_release_date.gte"] < "2026-05-20"
+
+    def test_when_tmdb_does_not_answer_the_model_is_not_asked(
+        self, conn, openai, tmdb, monkeypatch
+    ):
+        self._loved(conn)
+        monkeypatch.setattr(candidates, "tmdb_similar", _tmdb_down)
+        monkeypatch.setattr(candidates, "tmdb_details", _tmdb_down)
+        tmdb.client.discover.side_effect = requests.ConnectionError
+        assert _make(conn, "amy") == 0
+        assert openai.prompts == []
+        assert conn.execute("SELECT status FROM user_pick_runs").fetchone()[0] == "failed"
+
+    def test_the_taste_portrait_and_what_came_of_earlier_picks_are_sent(self, conn, openai):
+        self._loved(conn)
+        user_id = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO taste_portraits (user_id, portrait, made_at) VALUES (?, ?, ?)",
+            (user_id, json.dumps(_PORTRAIT), _ago(days=1)),
+        )
+        pick = insert_user_pick(
+            conn, "amy", title="Old Pick", batch_id="2026-05-01", created_at=_ago(days=19)
+        )
+        conn.execute("INSERT INTO user_pick_opens VALUES (?, ?)", (pick, _ago(days=18)))
+        conn.commit()
+        _make(conn, "amy")
+        for sent in openai.prompts:
+            assert "<BEGIN_TASTE_PORTRAIT>" in sent and "Quiet dramas" in sent
+            assert "Old Pick (movie): opened it but never added it" in sent
+
+    def test_a_pick_with_no_reason_is_never_stored_and_the_intro_is_kept_with_its_run(self, conn):
+        run = user_picks.start_run(conn, "amy", "scan", NOW)
+        picks = [
+            {"title": "Kept", "media_type": "movie", "category": "personal", "reason": "Fine."},
+            {"title": "Bare", "media_type": "movie", "category": "personal", "reason": " "},
+        ]
+        stored = store_batch(conn, picks, NOW, username="amy", run_id=run, intro="A quiet week.")
+        assert (stored, _titles(conn, "amy")) == (1, ["Kept"])
+        intro = conn.execute("SELECT intro FROM user_pick_runs WHERE id = ?", (run,)).fetchone()
+        assert intro[0] == "A quiet week."
+
+
+def _tmdb_down(*_a, **_k):
+    raise TmdbUnavailable("down")
+
+
+def test_seeds_take_each_taste_lane_in_turn_and_never_a_title_rated_down():
+    def played(title, tmdb_id, note="finished"):
+        return PlayedTitle("movie", title, tmdb_id, "2026-05-01", False, note)
+
+    plays = [played("A1", 1), played("A2", 2), played("B1", 3), played("Down", 4)]
+    ratings = [Rating("movie", 4, -2, "Down", None), Rating("movie", 9, 2, "Rated", None)]
+    seeds = candidates.seeds_of(plays, ratings, [("A1", "A2"), ("B1",)])
+    assert [s.title for s in seeds] == ["A1", "B1", "A2", "Rated"]

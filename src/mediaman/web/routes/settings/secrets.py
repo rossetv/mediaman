@@ -76,6 +76,7 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "ai_people_per_scan",
         "ai_refresh_every_days",
         "ai_refreshes_per_day",
+        "ai_picks_every_days",
         "ai_history_titles",
         "ai_answer_titles",
         "ai_phrases",

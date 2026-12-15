@@ -30,25 +30,39 @@ from mediaman.services.watch_catalog import SeenTitles
 logger = logging.getLogger(__name__)
 
 
-def recent_rows(
-    conn: sqlite3.Connection, now: datetime, *, username: str | None = None
-) -> list[sqlite3.Row]:
-    """The shared picks of the last 30 days, or *username*'s own, newest first.
+def recent_rows(conn: sqlite3.Connection, now: datetime) -> list[sqlite3.Row]:
+    """The shared picks of the last 30 days, newest first.
 
     Those of today already downloaded are left out: a second run today may pick them again,
     which keeps them and their mark.
     """
-    table, owned = _table_of(username)
     today = now.strftime("%Y-%m-%d")
     cutoff_30d = (now - timedelta(days=30)).strftime("%Y-%m-%d")
     # batch_id is always a fixed-width "YYYY-MM-DD" string, so lexical >= equals
     # chronological >= here.
-    # rationale: only the fixed fragments of _table_of are interpolated; every value is bound
+    # rationale: SHARED_ONLY is a fixed string; every value is bound
     return conn.execute(  # nosec B608
-        f"SELECT title, year, media_type, tmdb_id FROM {table} WHERE {owned}"
+        f"SELECT title, year, media_type, tmdb_id FROM suggestions WHERE {SHARED_ONLY}"
         " AND batch_id >= :cutoff AND NOT (batch_id = :today AND downloaded_at IS NOT NULL)"
         " ORDER BY batch_id DESC, id",
-        {"username": username, "cutoff": cutoff_30d, "today": today},
+        {"cutoff": cutoff_30d, "today": today},
+    ).fetchall()
+
+
+#: The newest picks of a person that a new run never repeats, whatever their age.
+POOL_SIZE = 40
+
+
+def pool_rows(conn: sqlite3.Connection, now: datetime, username: str) -> list[sqlite3.Row]:
+    """*username*'s picks of the last 30 days, and their POOL_SIZE newest of any age, newest
+    first: none of these is picked for them again."""
+    cutoff_30d = (now - timedelta(days=30)).strftime("%Y-%m-%d")
+    return conn.execute(
+        "SELECT title, year, media_type, tmdb_id FROM user_picks WHERE username = :username"
+        " AND (batch_id >= :cutoff OR id IN (SELECT id FROM user_picks WHERE username = :username"
+        "  ORDER BY batch_id DESC, id DESC LIMIT :size))"
+        " ORDER BY batch_id DESC, id DESC",
+        {"username": username, "cutoff": cutoff_30d, "size": POOL_SIZE},
     ).fetchall()
 
 
@@ -148,10 +162,13 @@ def store_batch(
     run_id: int | None = None,
     uses_plex: bool = False,
     linked_at: str | None = None,
+    intro: str | None = None,
 ) -> int:
-    """Replace today's batch, *username*'s own or the shared one, with *items* in one
-    transaction; returns how many were stored. A pick of today already downloaded keeps its
-    mark. Rolls back on any exception, so the caller must not wrap it in another.
+    """Store *items* in one transaction; returns how many were stored. The shared ones replace
+    today's shared batch, where a pick of today already downloaded keeps its mark. A person's
+    are added to theirs, those without a reason left out, and *intro*, the line that opens
+    their weekly email, is kept with run *run_id*. Rolls back on any exception, so the caller
+    must not wrap it in another.
 
     A person's picks are stored only while *run_id*, which made them, is their unfinished run:
     not for someone made anew under the name of a person deleted since.
@@ -173,30 +190,13 @@ def store_batch(
             link = get_link(conn, username)
             if link is None or link.linked_at != linked_at:
                 return 0
-        # rationale: only the fixed fragments of _table_of are interpolated; every value is bound
-        downloaded = conn.execute(  # nosec B608
-            f"SELECT id, title, year, media_type, tmdb_id, downloaded_at FROM {table} "
-            f"WHERE {owned} AND batch_id = :today AND downloaded_at IS NOT NULL",
-            {"username": username, "today": today},
-        ).fetchall()
-        marks: list[str | None] = []
-        matched_ids: set[int] = set()
-        for s in items:
-            row = _match_downloaded(downloaded, s, matched_ids)
-            marks.append(row["downloaded_at"] if row else None)
-            if row:
-                matched_ids.add(row["id"])
-        # A downloaded suggestion absent from the new set stays in today's list.
-        kept_ids = {r["id"] for r in downloaded} - matched_ids
-        gone = conn.execute(  # nosec B608
-            f"SELECT id FROM {table} WHERE {owned} AND batch_id = :today",
-            {"username": username, "today": today},
-        ).fetchall()
-        conn.executemany(
-            f"DELETE FROM {table} WHERE id = ?",  # nosec B608
-            [(r["id"],) for r in gone if r["id"] not in kept_ids],
-        )
-
+        if username is not None:
+            # A pick is never shown without a reason.
+            items = [s for s in items if str(s.get("reason") or "").strip()]
+            marks: list[str | None] = [None] * len(items)
+            conn.execute("UPDATE user_pick_runs SET intro = ? WHERE id = ?", (intro, run_id))
+        else:
+            marks = _replace_today(conn, table, owned, items, today)
         for s, downloaded_at in zip(items, marks, strict=True):
             values: dict[str, object] = {c: s.get(c) for c in _STORED.split(", ")}
             values |= {
@@ -222,6 +222,36 @@ def store_batch(
             )
             inserted += cursor.rowcount
     return inserted
+
+
+def _replace_today(
+    conn: sqlite3.Connection, table: str, owned: str, items: list[RecommendationItem], today: str
+) -> list[str | None]:
+    """Delete today's shared batch but its downloaded picks the new *items* leave out; returns
+    the download mark each of *items* keeps."""
+    # rationale: only the fixed fragments of _table_of are interpolated; every value is bound
+    downloaded = conn.execute(  # nosec B608
+        f"SELECT id, title, year, media_type, tmdb_id, downloaded_at FROM {table} "
+        f"WHERE {owned} AND batch_id = :today AND downloaded_at IS NOT NULL",
+        {"today": today},
+    ).fetchall()
+    marks: list[str | None] = []
+    matched_ids: set[int] = set()
+    for s in items:
+        row = _match_downloaded(downloaded, s, matched_ids)
+        marks.append(row["downloaded_at"] if row else None)
+        if row:
+            matched_ids.add(row["id"])
+    # A downloaded suggestion absent from the new set stays in today's list.
+    kept_ids = {r["id"] for r in downloaded} - matched_ids
+    gone = conn.execute(  # nosec B608
+        f"SELECT id FROM {table} WHERE {owned} AND batch_id = :today", {"today": today}
+    ).fetchall()
+    conn.executemany(
+        f"DELETE FROM {table} WHERE id = ?",  # nosec B608
+        [(r["id"],) for r in gone if r["id"] not in kept_ids],
+    )
+    return marks
 
 
 def prune_old_picks(conn: sqlite3.Connection) -> None:

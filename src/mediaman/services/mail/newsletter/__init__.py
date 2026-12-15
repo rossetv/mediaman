@@ -38,8 +38,8 @@ from ._types import EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
 from .enrich import _annotate_rec_download_states
 from .recipients import _account_addresses, _load_recipients, _send_to_recipients
 from .render import _TEMPLATE_DIR, _build_subject, _get_jinja_env
-from .sent import WEEK, Sent, this_week, write_sent
-from .summary import _load_recommendations, load_own_picks
+from .sent import WEEK, Sent, read_mailed_picks, this_week, write_mailed_picks, write_sent
+from .summary import _load_recommendations, load_own_intros, load_own_picks
 from .weekly import (
     count_evictions,
     load_coming_up,
@@ -173,13 +173,20 @@ def send_newsletter(
 
     this_week_items: list[NewsletterRecItem] = []
     own_picks: dict[str, list[NewsletterRecItem]] = {}
+    own_intros: dict[str, str] = {}
     if get_bool_setting(conn, "suggestions_enabled", default=True):
         this_week_items = _load_recommendations(
             conn, check_enabled=False, base_url=base_url, secret_key=secret_key
         )
         own_picks = load_own_picks(
-            conn, recipient_emails, now, base_url=base_url, secret_key=secret_key
+            conn,
+            recipient_emails,
+            now,
+            base_url=base_url,
+            secret_key=secret_key,
+            mailed=read_mailed_picks(conn),
         )
+        own_intros = load_own_intros(conn, recipient_emails)
     new_items, more_new = load_new_titles(conn, secret_key, base_url, now, since)
     coming_items = load_coming_up(conn, secret_key, base_url, now)
     evicted_items = load_evicted_items(conn, secret_key, base_url, now, since)
@@ -200,6 +207,7 @@ def send_newsletter(
         evicted_items=evicted_items,
         this_week_items=this_week_items,
         own_picks=own_picks,
+        own_intros=own_intros,
         members=_account_addresses(conn),
         storage=load_storage_line(conn, count_evictions(conn, since)),
         subject=_build_subject(new_items, more_new),
@@ -215,6 +223,13 @@ def send_newsletter(
 
     if mark_notified and successfully_sent:
         write_sent(conn, Sent(since, week.at, week.to | set(successfully_sent)))
+        write_mailed_picks(
+            conn,
+            {
+                e: [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(e, []) if p["tmdb_id"]]
+                for e in successfully_sent
+            },
+        )
         # An admin's send is recorded by the route that asked for it.
         security_event(conn, event="newsletter.sent", detail={"sent_to": len(successfully_sent)})
 

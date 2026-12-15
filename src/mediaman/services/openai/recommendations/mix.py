@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from mediaman.services.ai.call import AIUnavailable, ask
 from mediaman.services.openai.recommendations import prompts
 from mediaman.services.openai.recommendations._types import RecommendationItem
 from mediaman.services.openai.recommendations.reasons import (
     SHAPE_MAX,
+    checked_intro,
     checked_reason,
     is_tied,
     repeated_shapes,
@@ -21,6 +22,8 @@ from mediaman.services.openai.recommendations.reasons import (
 #: Picks kept of one title that led to them, while there are others.
 _PER_TITLE = 3
 _ABOUT_MAX_LEN = 300
+# The id of the answer's line that opens the person's weekly email.
+_INTRO = "INTRO"
 
 
 def choose_mix(
@@ -32,12 +35,17 @@ def choose_mix(
     levels: Mapping[tuple[str, int], int] | None = None,
     may_ask: bool = True,
     secret_key: str | None = None,
+    on_intro: Callable[[str], None] | None = None,
 ) -> list[RecommendationItem]:
     """The best *limit* of *items*, checked picks, as a mix: one person's with a *portrait*, the
-    shared ones without. The model is asked once, when there is something to choose or a reason
-    to rewrite, as when too many are built alike; without its answer they stay in their order.
-    Those it drops, as for a strained link, are left out while half of *limit* remain. Those rated down come last. A
-    person's pick whose reason still names no title that led to it has none.
+    shared ones without. The model is asked once, for one person's picks always, for the shared
+    ones when there is something to choose or a reason to rewrite, as when too many are built
+    alike; without its answer they stay in their order. Those it drops, as for a strained link,
+    are left out while half of *limit* remain. Those rated down come last.
+
+    A person's pick whose reason still may not be shown is asked about once more, in the same
+    step, and left out if its reason still fails: none is kept without one. *on_intro* is given
+    the line the model wrote to open the person's weekly email, where it may be shown.
     """
     chosen: list[RecommendationItem] = []
     dropped: list[RecommendationItem] = []
@@ -45,13 +53,17 @@ def choose_mix(
     rewrite = any(not _holds(item, portrait, picked) for item in items) or bool(
         repeated_shapes(item["reason"] for item in items[:limit])
     )
-    if items and may_ask and (len(items) > limit or rewrite):
-        chosen, dropped = _ask(items, limit, conn, portrait, picked, secret_key)
+    if items and may_ask and (len(items) > limit or rewrite or portrait is not None):
+        chosen, dropped, intro = _ask(items, limit, conn, portrait, picked, secret_key)
+        if intro and on_intro is not None:
+            on_intro(intro)
     taken = {id(item) for item in (*chosen, *dropped)}
     ordered = chosen + [item for item in items if id(item) not in taken]
     ordered += dropped[: max(0, limit // 2 - len(ordered))]
     # Stable, so the mix keeps its order among the rest.
     ordered.sort(key=lambda item: _level(item, levels or {}) < 0)
+    if portrait is not None:
+        ordered = [item for item in ordered if _holds(item, portrait, picked)]
     for item in ordered:
         if not _holds(item, portrait, picked):
             item["reason"] = ""
@@ -115,27 +127,30 @@ def _ask(
     portrait: prompts.Portrait | None,
     picked: Sequence[str],
     secret_key: str | None,
-) -> tuple[list[RecommendationItem], list[RecommendationItem]]:
+) -> tuple[list[RecommendationItem], list[RecommendationItem], str]:
     """The items the model chose, in its order, with the reasons it wrote where those may be
-    shown and are not one too many of a shape; and the items it dropped."""
+    shown and are not one too many of a shape; the items it dropped; and, for one person, the
+    line it wrote to open their weekly email, else empty."""
     by_id = {f"C{n}": item for n, item in enumerate(items, start=1)}
-    try:
-        raw = ask(
-            "picks",
-            SHARED_INSTRUCTIONS if portrait is None else PERSONAL_INSTRUCTIONS,
-            _prompt(by_id, limit, portrait),
-            conn,
-            secret_key=secret_key,
-            schema=SHARED_SCHEMA if portrait is None else PERSONAL_SCHEMA,
-        )
-    except AIUnavailable:
-        raw = []
+    raw = _answer(
+        SHARED_INSTRUCTIONS if portrait is None else PERSONAL_INSTRUCTIONS,
+        _prompt(by_id, limit, portrait),
+        conn,
+        portrait,
+        secret_key,
+    )
     chosen: list[RecommendationItem] = []
     dropped: list[RecommendationItem] = []
     taken: set[str] = set()
     shapes: Counter[str | None] = Counter()
-    for answer in raw[: len(items)]:
+    intro = ""
+    for answer in raw[: len(items) + 1]:
         key = answer.get("id")
+        if key == _INTRO and portrait is not None and not intro:
+            intro = checked_intro(
+                prompts.read_reason(answer.get("reason")), [*portrait.sent_titles, *picked]
+            )
+            continue
         if not isinstance(key, str) or key not in by_id or key in taken:
             continue
         taken.add(key)
@@ -146,25 +161,94 @@ def _ask(
         if len(chosen) == limit:
             continue
         chosen.append(item)
-        revised = RecommendationItem(**item)
-        revised["reason"] = prompts.read_reason(answer.get("reason"))
-        if portrait is not None and (
-            led := prompts.because_of_titles(answer.get("because_of"), portrait.titles_by_id)
-        ):
-            revised["because_of"] = led
+        revised = _revised(item, answer, portrait)
         if _holds(revised, portrait, picked) and not _is_one_too_many(
             revised, item, shapes, portrait, picked
         ):
-            item["reason"] = checked_reason(
-                revised["reason"],
-                _sent(revised, portrait, picked),
-                own_titles=_own(revised, portrait) if portrait else (),
-                shared=portrait is None,
-                loved=portrait.loved if portrait else None,
-            )
-            item["because_of"] = revised.get("because_of") or []
+            _take_reason(item, revised, portrait, picked)
         shapes[shape_of(item["reason"])] += 1
-    return chosen, dropped
+    if portrait is not None:
+        chosen_ids = {id(item) for item in chosen}
+        weak = {
+            key: item
+            for key, item in by_id.items()
+            if id(item) in chosen_ids and not _holds(item, portrait, picked)
+        }
+        if weak:
+            _rewrite(weak, conn, portrait, picked, secret_key)
+    return chosen, dropped, intro
+
+
+def _answer(
+    instructions: str,
+    prompt: str,
+    conn: sqlite3.Connection | None,
+    portrait: prompts.Portrait | None,
+    secret_key: str | None,
+) -> list[dict[str, object]]:
+    try:
+        return ask(
+            "picks",
+            instructions,
+            prompt,
+            conn,
+            secret_key=secret_key,
+            schema=SHARED_SCHEMA if portrait is None else PERSONAL_SCHEMA,
+        )
+    except AIUnavailable:
+        return []
+
+
+def _revised(
+    item: RecommendationItem, answer: Mapping[str, object], portrait: prompts.Portrait | None
+) -> RecommendationItem:
+    """*item* with the reason, and the titles that led to it, of the model's *answer*."""
+    revised = RecommendationItem(**item)
+    revised["reason"] = prompts.read_reason(answer.get("reason"))
+    if portrait is not None and (
+        led := prompts.because_of_titles(answer.get("because_of"), portrait.titles_by_id)
+    ):
+        revised["because_of"] = led
+    return revised
+
+
+def _take_reason(
+    item: RecommendationItem,
+    revised: RecommendationItem,
+    portrait: prompts.Portrait | None,
+    picked: Sequence[str],
+) -> None:
+    item["reason"] = checked_reason(
+        revised["reason"],
+        _sent(revised, portrait, picked),
+        own_titles=_own(revised, portrait) if portrait else (),
+        shared=portrait is None,
+        loved=portrait.loved if portrait else None,
+    )
+    item["because_of"] = revised.get("because_of") or []
+
+
+def _rewrite(
+    weak: Mapping[str, RecommendationItem],
+    conn: sqlite3.Connection | None,
+    portrait: prompts.Portrait,
+    picked: Sequence[str],
+    secret_key: str | None,
+) -> None:
+    """Ask once more for the reasons of *weak*, chosen picks of one person whose reasons may not
+    be shown, and keep each new one that may."""
+    prompt = (
+        f"{_prompt(weak, len(weak), portrait)}\n"
+        "Each of these was chosen, but its draft reason breaks the rules above. Keep every one "
+        "and write a new reason for each."
+    )
+    for answer in _answer(PERSONAL_INSTRUCTIONS, prompt, conn, portrait, secret_key):
+        key = answer.get("id")
+        if not isinstance(key, str) or key not in weak or answer.get("drop") is True:
+            continue
+        revised = _revised(weak[key], answer, portrait)
+        if _holds(revised, portrait, picked):
+            _take_reason(weak[key], revised, portrait, picked)
 
 
 def _is_one_too_many(
@@ -221,10 +305,16 @@ SHARED_INSTRUCTIONS = _instructions(
 #: What every call that mixes one person's picks is told; the person comes after it.
 PERSONAL_INSTRUCTIONS = _instructions(
     f"These picks are for one person.\n{prompts.PORTRAIT_RULES}\n",
-    "Prefer those that fit what this person finished, watched again and rated up. Keep "
-    "their proportion of genres and of movies to TV, vary age, country, maker and fame, "
-    "keep at most two that stretch beyond the usual taste, and build at most three on any "
-    "one title.",
+    "Prefer those that fit what this person finished, watched again and rated up, and what "
+    "they did with earlier picks. With a taste portrait, spread the set over its lanes in about "
+    "their shares, every lane with some, and keep one or two deliberate stretches just beyond "
+    "them, one when the appetite for stretch picks is low; without one, keep their proportion of "
+    "genres. Keep their proportion of movies to TV, vary age, country, maker and fame, and build "
+    "at most three on any one title.\n"
+    f'Also answer, first, one item with "id": "{_INTRO}", "drop": false and "because_of": []. '
+    'Its "reason" is one short line, at most 120 characters, that opens this person\'s weekly '
+    "email by summing up the set, such as: This week leans toward slow-burn thrillers, with one "
+    "odd comedy. It names no title.",
     prompts.PERSONAL_WORDING,
     '{"items":[{"id":"C3","drop":false,"because_of":["H2"],"reason":"..."}]}',
 )

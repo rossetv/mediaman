@@ -1813,6 +1813,17 @@ class TestAiOptions:
         assert client.put("/api/settings", json={key: high}).status_code == 200
         assert client.get("/api/settings").json()[key] == high
 
+    def test_how_often_picks_are_made_takes_only_the_choices_offered(
+        self, app_factory, authed_client, conn
+    ):
+        client = _client(app_factory, authed_client, conn)
+        for value in (0, 2, 5, 30, "", "weekly", True):
+            assert client.put("/api/settings", json={"ai_picks_every_days": value}).status_code == (
+                422
+            ), value
+        assert client.put("/api/settings", json={"ai_picks_every_days": "3"}).status_code == 200
+        assert client.get("/api/settings").json()["ai_picks_every_days"] == 3
+
     def test_a_refused_option_names_its_range_in_words(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)
         detail = client.put("/api/settings", json={"ai_picks_per_person": 30}).json()["detail"]
