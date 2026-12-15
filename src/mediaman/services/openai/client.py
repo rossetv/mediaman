@@ -328,6 +328,9 @@ class _StreamEnded(ValueError):
 
 # Characters to a token, low so that an estimate of a call cut off errs high on what it cost.
 _CHARS_PER_TOKEN = 3
+# Tokens a second a model may write, high so that the thinking of a call cut off, billed but
+# never streamed, is not counted low.
+_TOKENS_PER_SECOND = 200
 
 
 class _Heard:
@@ -335,12 +338,14 @@ class _Heard:
 
     def __init__(self) -> None:
         self.began = False
-        self.text = ""
+        self.chars = 0
         self.ended: object = None
 
-    def usage(self, body: dict[str, object]) -> Usage | None:
+    def usage(self, body: dict[str, object], seconds: float) -> Usage | None:
         """The usage the response that ended the stream gave, else one estimated from the
-        request and the text received; None when nothing was heard, so nothing was billed."""
+        request and the text received, or, where the model may have thought, from what it could
+        have written in the *seconds* the call took, whichever is more, up to all it may write;
+        None when nothing was heard, so nothing was billed."""
         if not self.began:
             return None
         if isinstance(self.ended, dict) and (
@@ -348,9 +353,12 @@ class _Heard:
         ):
             return given
         sent = len(str(body.get("instructions") or "")) + len(str(body.get("input") or ""))
-        return Usage(
-            input=-(-sent // _CHARS_PER_TOKEN), output=-(-len(self.text) // _CHARS_PER_TOKEN)
-        )
+        output = -(-self.chars // _CHARS_PER_TOKEN)
+        reasoning = body.get("reasoning")
+        if not (isinstance(reasoning, dict) and reasoning.get("effort") == "none"):
+            written = int(max(0.0, seconds) * _TOKENS_PER_SECOND)
+            output = max(output, min(written, _MAX_OUTPUT_TOKENS))
+        return Usage(input=-(-sent // _CHARS_PER_TOKEN), output=output)
 
 
 def _streamed(
@@ -380,7 +388,7 @@ def _streamed(
         kind = event.get("type")
         if kind == "response.output_text.delta":
             delta = str(event.get("delta", ""))
-            so_far.text += delta
+            so_far.chars += len(delta)
             for item in reader.feed(delta):
                 on_item(item)
         elif kind == "response.completed":
@@ -586,8 +594,9 @@ def ask_openai(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        used = _usage_of(usage, output) or so_far.usage(body)
-        log_usage(kind, "openai", model, monotonic() - started, used, conn)
+        seconds = monotonic() - started
+        used = _usage_of(usage, output) or so_far.usage(body, seconds)
+        log_usage(kind, "openai", model, seconds, used, conn)
     if items is None:
         raise OpenAIUnavailable
 

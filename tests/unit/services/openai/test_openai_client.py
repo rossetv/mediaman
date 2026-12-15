@@ -585,6 +585,42 @@ class TestStreamedAnswer:
         [line] = [r.getMessage() for r in caplog.records if "AI usage" in r.getMessage()]
         assert "input=1200" in line and "output=900" in line
 
+    @staticmethod
+    def _clock(monkeypatch, seconds):
+        """The call's clock: it starts at noon and reads *seconds* later from then on."""
+        reads = iter([43_200.0])
+        monkeypatch.setattr(client_mod, "monotonic", lambda: next(reads, 43_200.0 + seconds))
+
+    @staticmethod
+    def _logged_output(caplog):
+        [line] = [r.getMessage() for r in caplog.records if "AI usage" in r.getMessage()]
+        return int(dict(p.split("=") for p in line.split() if p.count("=") == 1)["output"])
+
+    @pytest.mark.parametrize(("seconds", "low", "high"), [(60, 1, 32_000), (3_600, 32_000, 32_000)])
+    def test_a_stream_cut_off_while_the_model_still_thinks_counts_its_thinking(
+        self, conn, monkeypatch, caplog, seconds, low, high
+    ):
+        # Thinking is billed but never streamed as text: the cut comes before any.
+        events = [
+            {"type": "response.created", "response": {}},
+            {"type": "response.output_item.added", "item": {"type": "reasoning"}},
+        ]
+        self._serve(monkeypatch, events, [])
+        self._clock(monkeypatch, seconds)
+        with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, on_item=lambda _item: None)
+        assert low <= self._logged_output(caplog) <= high
+
+    def test_a_stream_cut_off_with_no_thinking_counts_only_the_text_it_sent(
+        self, conn, monkeypatch, caplog
+    ):
+        text = json.dumps({"items": ITEMS})
+        self._serve(monkeypatch, _streamed(text)[:-1], [])
+        self._clock(monkeypatch, 60)
+        with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
+            ask_openai("p", conn, kind="answer", effort="none", on_item=lambda _item: None)
+        assert self._logged_output(caplog) == -(-len(text) // 3)
+
     def test_with_web_search_on_nothing_is_given_before_the_whole_answer_is_checked(
         self, conn, monkeypatch, fake_http, fake_response
     ):
