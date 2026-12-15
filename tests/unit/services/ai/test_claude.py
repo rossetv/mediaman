@@ -393,12 +393,12 @@ def test_the_search_cap_holds_for_the_whole_call_across_resumed_requests(conn, s
         _searched(cap - 4, stop="pause_turn"),
         _searched(0),
     )
-    claude.ask_claude("research", "i", "p", conn, web_search=True)
+    # with none left the call is not resumed: it ends as one whose search did not finish
+    with pytest.raises(OpenAIUnavailable):
+        claude.ask_claude("research", "i", "p", conn, web_search=True)
 
     calls = sdk.beta.messages.stream.call_args_list
-    assert [c.kwargs["tools"][0]["max_uses"] for c in calls[:2]] == [cap, cap - 4]
-    # with none left the resumed request carries no search tool
-    assert "tools" not in calls[2].kwargs
+    assert [c.kwargs["tools"][0]["max_uses"] for c in calls] == [cap, cap - 4]
 
 
 class TestStreaming:

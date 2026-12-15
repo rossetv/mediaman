@@ -340,10 +340,9 @@ def _answered(
             left = _WEB_SEARCH_TOOL["max_uses"] - sum(
                 _searches_of(getattr(m, "usage", None)) for m in sent
             )
-            if left > 0:
-                resumed["tools"] = [{**_WEB_SEARCH_TOOL, "max_uses": left}]
-            else:
-                del resumed["tools"]
+            if left <= 0:
+                break
+            resumed["tools"] = [{**_WEB_SEARCH_TOOL, "max_uses": left}]
         # The search runs in a code-execution container, which the paused turn goes on in.
         container = getattr(message, "container", None)
         if container is not None:
