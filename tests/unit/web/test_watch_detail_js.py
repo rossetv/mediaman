@@ -2346,24 +2346,21 @@ def _evicted(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_an_evicted_film_says_so_drained_and_offers_download_again() -> None:
+def test_an_evicted_film_reads_as_any_film_to_download_with_one_line_of_why() -> None:
     opened = _evicted("filmWayBack")["opened"]
-    assert (opened["kind"], opened["primary"], opened["drained"]) == (
-        "Movie · Evicted",
-        "Download again",
-        True,
+    assert (opened["kind"], opened["primary"], opened["drained"], opened["got"]) == (
+        "Movie",
+        "Download",
+        False,
+        None,
     )
-    assert (
-        opened["under"]
-        == "Its space went to Quiet Engines yesterday. One press downloads it again."
-    )
+    assert opened["under"] == "Evicted yesterday to make room for Quiet Engines."
 
 
 def test_download_again_promises_no_email_to_someone_without_one() -> None:
     out = _evicted("filmNoEmail")
     assert out["toasts"] == [
-        "The Lantern Keepers is queued to download again. "
-        "No email is set up, so you won’t be told by email."
+        "The Lantern Keepers is queued. No email is set up, so you won’t be told by email."
     ]
     assert out["link"] == "/?you=profile/notifications"
     assert "you’ll get an email" not in out["under"]
@@ -2371,7 +2368,7 @@ def test_download_again_promises_no_email_to_someone_without_one() -> None:
 
 def test_download_again_says_nothing_of_email_where_the_server_sends_none() -> None:
     out = _evicted("filmNoMailServer")
-    assert out["toasts"] == ["The Lantern Keepers is queued to download again."]
+    assert out["toasts"] == ["The Lantern Keepers is queued."]
     assert out.get("link") is None
     assert "email" not in out["under"]
 
@@ -2381,23 +2378,22 @@ def test_seasons_downloaded_again_by_someone_with_no_email_offer_the_notificatio
 ):
     toast = _evicted("seasonsBackNoEmail")["after"]
     assert toast["toasts"] == [
-        "The Long Coast is queued to download again. "
-        "No email is set up, so you won’t be told by email."
+        "The Long Coast is queued. No email is set up, so you won’t be told by email."
     ]
     assert toast["actions"] == ["Notification settings"]
 
 
-def test_download_again_goes_queued_at_once_then_downloading_with_the_colour_rising() -> None:
+def test_download_again_goes_queued_at_once_then_downloading_in_full_colour() -> None:
     out = _evicted("filmWayBack")
     queued, downloading = out["queued"], out["downloading"]
     assert (queued["primary"], queued["posted"]) == ("Queued", ["/api/media/redownload"])
     assert queued["toasts"] == [
-        "The Lantern Keepers is queued to download again. You’ll get an email when it’s ready."
+        "The Lantern Keepers is queued. You’ll get an email when it’s ready."
     ]
-    assert (downloading["primary"], downloading["got"], downloading["kind"]) == (
+    assert (downloading["primary"], downloading["drained"], downloading["kind"]) == (
         "Downloading 40%",
-        "0.4",
-        "Movie · Evicted",
+        False,
+        "Movie",
     )
 
 
@@ -2412,20 +2408,18 @@ def test_a_library_film_evicted_since_opens_as_its_tmdb_title_never_as_in_the_li
     out = _evicted("evictedSince")
     assert out["events"].count("in_library") == 0
     assert (out["primary"], out["kind"], out["hash"]) == (
-        "Download again",
-        "Movie · Evicted",
+        "Download",
+        "Movie",
         "#title=tmdb-movie-6001",
     )
     assert out["admin"] is False
 
 
-def test_an_admin_sees_what_an_evicted_film_was_evicted_for() -> None:
+def test_an_admin_sees_an_evicted_film_s_size_then_and_the_line_alone_says_when_and_why() -> None:
     out = _evicted("adminFacts")
     facts = out["facts"]
     assert facts[facts.index("Size when evicted") + 1] == "14.2 GB"
-    assert facts[facts.index("Evicted") + 1].startswith("Yesterday")
-    assert "room for Quiet Engines" in facts
-    assert "Cleanup" not in facts
+    assert "Evicted" not in facts and "Cleanup" not in facts
     # How long ago, and where the admin left it, rather than a date.
     assert facts[facts.index("Last watched") + 1].endswith("ago" + "by you, 41 minutes in")
     assert "/api/watch/admin/title/tmdb-movie-6001" in out["gets"]
@@ -2448,14 +2442,16 @@ def test_from_ready_an_admin_sees_the_film_on_disk_staying_at_least_a_day() -> N
 
 def test_a_show_evicted_whole_keeps_its_way_back_through_downloading_to_ready() -> None:
     out = _evicted("showWayBack")
-    assert out["opened"]["primary"] == "Download again"
+    opened = out["opened"]
+    assert (opened["primary"], opened["kind"], opened["drained"]) == (
+        "Download 1 season",
+        "TV series",
+        False,
+    )
+    assert opened["under"] == "Season 2 was evicted on 21 November to make room for Brightwater."
     assert out["queued"]["primary"] == "Queued"
     downloading = out["downloading"]
-    assert (downloading["primary"], downloading["kind"], downloading["got"]) == (
-        "Downloading 55%",
-        "TV series · Evicted",
-        "0.55",
-    )
+    assert (downloading["primary"], downloading["kind"]) == ("Downloading 55%", "TV series")
     ready = out["ready"]
     assert (ready["primary"], ready["kind"]) == ("Ready", "TV series")
     assert ready["toasts"][-1] == "Cobblestone Kings is ready to watch."
@@ -2473,14 +2469,17 @@ def test_back_from_an_eviction_the_place_is_kept_and_it_plays_here_only() -> Non
     assert out["playOn"] is False
 
 
-def test_evicted_seasons_are_marked_and_brought_back_from_the_picker() -> None:
+def test_evicted_seasons_read_as_any_not_on_disk_and_are_brought_back_from_the_picker() -> None:
     out = _evicted("seasonsBack")
-    assert out["opened"]["kind"] == "TV series · 2 seasons evicted"
+    assert out["opened"]["kind"] == "TV series"
     assert out["opened"]["chips"] == [
         ["1", "In library", False],
-        ["2", "Evicted", True],
-        ["3", "Evicted", True],
+        ["2", "8 episodes", True],
+        ["3", "8 episodes", True],
     ]
+    assert out["opened"]["under"].endswith(
+        "Seasons 2–3 were evicted on 21 November to make room for Brightwater."
+    )
     assert out["picked"] == {"go": "Download 1 season", "white": True}
     # Queued at once on the press, on the button and then on the season's chip.
     assert out["pressed"] == {"go": "Queued", "queued": True}
@@ -2490,15 +2489,25 @@ def test_evicted_seasons_are_marked_and_brought_back_from_the_picker() -> None:
         [[2]],
     )
     assert out["after"]["toasts"] == [
-        "The Long Coast is queued to download again. You’ll get an email when it’s ready."
+        "The Long Coast is queued. You’ll get an email when it’s ready."
     ]
+    # The line follows the seasons read again: only Season 3 is still away.
+    assert out["after"]["note"] == (
+        "Season 3 was evicted on 21 November to make room for Brightwater."
+    )
+
+
+def test_a_show_partly_evicted_says_when_and_why_under_its_download() -> None:
+    out = _evicted("partlyEvicted")
+    assert out["primary"].startswith("Download")
+    assert out["note"] == "Season 1 was evicted on 21 November to make room for Brightwater."
 
 
 def test_an_evicted_season_the_reply_lists_only_as_evicted_is_a_chip_that_can_be_picked() -> None:
     out = _evicted("seasonOnlyEvicted")
     assert out["chips"] == [
         ["1", "In library", False],
-        ["2", "Evicted", True],
+        ["2", "", True],
         ["3", "In library", False],
     ]
     assert out["go"] == "Download 1 season"
@@ -2506,7 +2515,7 @@ def test_an_evicted_season_the_reply_lists_only_as_evicted_is_a_chip_that_can_be
 
 def test_a_show_with_every_season_evicted_does_not_say_none_are_picked() -> None:
     out = _evicted("allEvictedSummary")
-    assert out["chips"] == [["1", "Evicted", True], ["2", "Evicted", True]]
+    assert out["chips"] == [["1", "8 episodes", True], ["2", "8 episodes", True]]
     assert out["summary"] == ""
 
 
@@ -2528,9 +2537,7 @@ def test_the_line_under_the_button_is_not_drawn_again_over_its_own_fade() -> Non
     assert out["said"].startswith("Follow it in Downloads.")
 
 
-def test_the_picks_of_a_show_evicted_whole_say_what_one_press_does_and_what_stands_to_be_said() -> (
-    None
-):
+def test_the_picks_of_a_show_evicted_whole_follow_one_another_under_one_quiet_line() -> None:
     out = _evicted("evictedPicks")
     # Every season ticked: nothing left to select, and nothing under the chips to say.
     assert (out["every"]["all"], out["every"]["none"], out["every"]["foot"]) == (
@@ -2538,25 +2545,22 @@ def test_the_picks_of_a_show_evicted_whole_say_what_one_press_does_and_what_stan
         "false",
         True,
     )
-    assert (
-        out["every"]["note"]
-        == "One press downloads every season again, or pick the ones you want below."
-    )
-    assert (out["one"]["all"], out["one"]["note"]) == (
-        "false",
-        "One press downloads the season you picked.",
-    )
+    assert out["every"]["primary"] == "Download 2 seasons"
+    assert (out["one"]["all"], out["one"]["primary"]) == ("false", "Download 1 season")
     # Nothing ticked: the line says so, and Clear has nothing to do.
     assert out["nothing"]["summary"] == "No seasons picked"
     assert (out["nothing"]["none"], out["nothing"]["foot"]) == ("true", False)
-    assert out["nothing"]["note"] == "Pick the seasons you want below."
-    assert (out["again"]["all"], out["again"]["note"]) == ("true", out["every"]["note"])
+    assert out["nothing"]["primary"] == "Pick seasons"
+    assert out["again"]["all"] == "true"
+    # The line of when and why stands as the picks change.
+    line = "Seasons 1–2 were evicted on 21 November to make room for Brightwater."
+    assert {out[k]["note"] for k in ("every", "one", "nothing", "again")} == {line}
 
 
 def test_after_a_press_the_summary_says_the_season_asked_is_on_the_way() -> None:
     pressed = _evicted("evictedPicks")["pressed"]
     assert (pressed["primary"], pressed["summary"]) == ("Queued", "1 season on the way")
-    assert _evicted("evictedPicks")["chips"] == [["1", "Evicted", True], ["2", "Queued", False]]
+    assert _evicted("evictedPicks")["chips"] == [["1", "8 episodes", True], ["2", "Queued", False]]
 
 
 def test_once_the_seasons_are_back_the_grey_pick_seasons_stays_where_the_queue_stood() -> None:

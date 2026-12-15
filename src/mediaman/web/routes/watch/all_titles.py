@@ -3,16 +3,17 @@
 A viewer's is what Watch holds. An admin's is what the scans know, as one title each, so a title
 Watch cannot open is in it too; its cards carry what Keep and Delete need, and the filter Kept and
 the orders by size, last watched and eviction are an admin's alone. Evicted, for everyone, is what
-was evicted for room and is not back, each with what Download again needs.
+was evicted for room and is not back, each card as an ordinary title's.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any, Literal, cast, get_args
 
 from mediaman.core.format import format_bytes
@@ -23,7 +24,7 @@ from mediaman.services.eviction.disks import library_disks
 from mediaman.services.eviction.line import line_for
 from mediaman.services.eviction.playing import playing_now
 from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.watch_catalog import ArrView
+from mediaman.services.watch_catalog import ArrView, held_details
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import (
@@ -36,6 +37,8 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.repository.watch_progress import later, set_aside_film_watches
 from mediaman.web.routes.watch.library_order import library_page
+
+logger = logging.getLogger(__name__)
 
 # (value, label, admins only)
 TYPES = (
@@ -116,10 +119,77 @@ def room_for(detail: str, keep_free_gb: int, *, admin: bool = False) -> str | No
     if not name:
         return None
     if kind == "for":
-        return f"To make room for {name}"
+        return f"To make room for {_download_said(name)}"
     if kind == "keep_free":
         return f"To keep {keep_free_gb} GB free on {name}" if admin else "To make room"
     return None
+
+
+def _download_said(name: str) -> str:
+    """A download as a sentence names it: "Show · Season 2" as "Season 2 of Show"."""
+    show, dot, part = name.rpartition(" \u00b7 ")
+    if dot and part == "Specials":
+        return f"the specials of {show}"
+    if dot and part.startswith("Season ") and part[len("Season ") :].isdigit():
+        return f"{part} of {show}"
+    return name
+
+
+def _seasons_said(numbers: Sequence[int]) -> str:
+    """ "Season 3", "Seasons 1–2", "Seasons 1–2 and 4"."""
+    runs: list[list[int]] = []
+    for n in sorted(numbers):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    said = [str(a) if a == b else f"{a}–{b}" for a, b in runs]
+    words = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+    return ("Season " if len(numbers) == 1 else "Seasons ") + words
+
+
+def _evicted_when(at: str, now: datetime, zone: tzinfo) -> str:
+    """When an eviction was, on the admin's clock: "today", "yesterday", "on 12 December"."""
+    when = parse_iso_utc(at)
+    if when is None:
+        return ""
+    day, today = when.astimezone(zone).date(), now.astimezone(zone).date()
+    days = (today - day).days
+    if days <= 0:
+        return " today"
+    if days == 1:
+        return " yesterday"
+    return f" on {day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
+
+
+def evicted_note(
+    evicted: Sequence[lib.Evicted],
+    keep_free_gb: int,
+    *,
+    admin: bool,
+    kept: bool,
+    now: datetime,
+    zone: tzinfo,
+) -> str | None:
+    """The line a title's page says of what of it was evicted, when and what for: of a film
+    "Evicted today to make room for X.", of a show "Seasons 1–2 were evicted on 12 December to
+    make room."; a disk is named to an *admin* alone. *kept*: the person has a place in it."""
+    said: dict[tuple[str, str], list[int | None]] = {}
+    for e in evicted:
+        why = room_for(e.detail, keep_free_gb, admin=admin) or "To make room"
+        key = (_evicted_when(e.evicted_at, now, zone), why[0].lower() + why[1:])
+        said.setdefault(key, []).append(e.season_number)
+    lines = []
+    for (when, why), seasons in said.items():
+        numbers = [n for n in seasons if n is not None]
+        if not numbers:
+            lines.append(f"Evicted{when} {why}.")
+        else:
+            verb = "was" if len(numbers) == 1 else "were"
+            lines.append(f"{_seasons_said(numbers)} {verb} evicted{when} {why}.")
+    if not lines:
+        return None
+    return " ".join(lines + (["Your place is kept."] if kept else []))
 
 
 def _show_tmdb_id(e: lib.Evicted, arr: ArrView | None) -> int | None:
@@ -155,13 +225,13 @@ def _step_of(e: lib.Evicted, arr: ArrView | None) -> tuple[AgainStep, int | None
 def evicted_fields(
     e: lib.Evicted, arr: ArrView | None, keep_free_gb: int, *, admin: bool = False
 ) -> dict[str, Any]:
-    """One evicted film or season as a title's page says it: when and what for, its size then,
-    and its step on the way back."""
+    """One evicted film or season as a title's page says it: when and what for, its size then
+    (to an *admin* alone), and its step on the way back."""
     step, pct = _step_of(e, arr)
     return {
         "season": e.season_number,
         "at": e.evicted_at,
-        "size": format_bytes(e.size_bytes) if e.size_bytes else None,
+        "size": format_bytes(e.size_bytes) if admin and e.size_bytes else None,
         "for": room_for(e.detail, keep_free_gb, admin=admin),
         "step": step,
         "pct": pct,
@@ -191,9 +261,7 @@ def _show_of(e: lib.Evicted) -> object:
     return e.tvdb_id or (f"tmdb:{e.tmdb_id}" if e.tmdb_id else e.title.casefold())
 
 
-def evicted_groups(
-    evicted: Sequence[lib.Evicted], arr: ArrView | None, keep_free_gb: int, *, admin: bool = False
-) -> list[dict[str, Any]]:
+def evicted_groups(evicted: Sequence[lib.Evicted], arr: ArrView | None) -> list[dict[str, Any]]:
     """The evicted titles as cards show them, newest first: each film alone, a show's seasons
     together. ``step`` is the least far on of its seasons."""
     groups: dict[object, list[lib.Evicted]] = {}
@@ -203,25 +271,18 @@ def evicted_groups(
     out = []
     for members in groups.values():
         first = members[0]
-        fields = [evicted_fields(e, arr, keep_free_gb, admin=admin) for e in members]
-        slowest = min(fields, key=lambda f: _STEPS.index(f["step"]))
+        step, pct = min((_step_of(e, arr) for e in members), key=lambda s: _STEPS.index(s[0]))
         seasons = sorted(e.season_number for e in members if e.season_number is not None)
-        tmdb_id = next((t for e in members if (t := _show_tmdb_id(e, arr))), None)
-        sizes = [e.size_bytes for e in members if e.size_bytes]
         out.append(
             {
                 "kind": first.kind,
                 "title": first.title,
-                "tmdb_id": tmdb_id,
+                "tmdb_id": next((t for e in members if (t := _show_tmdb_id(e, arr))), None),
                 "tvdb_id": first.tvdb_id,
                 "media_key": first.media_key,
                 "seasons": seasons,
-                "at": first.evicted_at,
-                "size": format_bytes(sum(sizes)) if sizes else None,
-                "for": fields[0]["for"],
-                "step": slowest["step"],
-                "pct": slowest["pct"],
-                "request": again_request(first.title, tmdb_id, seasons, first.tvdb_id),
+                "step": step,
+                "pct": pct,
             }
         )
     return out
@@ -322,7 +383,7 @@ def load(
     if seen is None:
         seen = lib.seen_refs(conn, username, libraries)
     held = _held(movies, shows)
-    evicted = _evicted_cards(conn, libraries, shows, arr, admin=admin)
+    evicted = _evicted_cards(conn, libraries, shows, arr)
     if not admin:
         return Library(list(held.values()), seen, None, evicted)
     rows = {display_key(r): r for r in fetch_display_rows(conn)}
@@ -361,32 +422,42 @@ def _admin_titles(
     return titles
 
 
-def _ago(at: str, now: datetime) -> str:
-    """When an eviction was, as a card says it."""
-    when = parse_iso_utc(at)
-    if when is None:
-        return ""
-    days = (now.date() - when.date()).days
-    if days <= 0:
-        return "Today"
-    if days == 1:
-        return "Yesterday"
-    if days < 7:
-        return f"{days} days ago"
-    if days < 14:
-        return "Last week"
-    if days < 28:
-        return f"{days // 7} weeks ago"
-    if days < 60:
-        return "Last month"
-    return f"{when.day} {when:%B %Y}"
+# The download state an evicted title's card shows for its step on the way back, as an ordinary
+# title's says how its download stands; a file in that the library does not hold yet is still
+# downloading.
+_BADGE_OF: dict[str, str] = {
+    "queued": "queued",
+    "downloading": "downloading",
+    "arriving": "downloading",
+}
 
 
-def _season_span(numbers: Sequence[int]) -> str:
-    """Seasons as a card names them: "S2", "S1–2", "S1, S3"."""
-    if len(numbers) > 1 and numbers[-1] - numbers[0] == len(numbers) - 1:
-        return f"S{numbers[0]}–{numbers[-1]}"
-    return ", ".join(f"S{n}" for n in numbers)
+def _years(
+    conn: sqlite3.Connection, films: Sequence[dict[str, Any]], arr: ArrView | None
+) -> dict[str, int]:
+    """The year of each evicted film, by the key it had: from its old library row, or once a
+    scan has pruned that, Radarr's or the one TMDB told before. Nobody is asked."""
+    if not films:
+        return {}
+    rows = conn.execute(
+        "SELECT id, year FROM media_items WHERE id IN (SELECT value FROM json_each(?))",
+        (json.dumps([g["media_key"] for g in films]),),
+    )
+    years: dict[str, int] = {r["id"]: r["year"] for r in rows if r["year"]}
+    for g in films:
+        if g["media_key"] not in years and g["tmdb_id"] and (year := _told_year(g["tmdb_id"], arr)):
+            years[g["media_key"]] = year
+    return years
+
+
+def _told_year(tmdb_id: int, arr: ArrView | None) -> int | None:
+    year = (arr.caches.get("radarr_movies", {}).get(tmdb_id) or {}).get("year") if arr else None
+    if not year:
+        try:
+            year = (held_details("movie", tmdb_id) or {}).get("year")
+        except Exception:  # a failed ask of TMDB is kept for a while and raised again
+            logger.debug("No held year for film %s", tmdb_id)
+    return year if isinstance(year, int) and year > 0 else None
 
 
 def _evicted_cards(
@@ -394,41 +465,40 @@ def _evicted_cards(
     libraries: list[str],
     shows: Sequence[lib.LibraryShow],
     arr: ArrView | None,
-    *,
-    admin: bool,
 ) -> list[dict[str, Any]]:
-    """The cards of the Evicted filter, newest first; each opens its title's page, a show's own
-    where the library still holds some of it."""
-    groups = evicted_groups(
-        lib.evicted_titles(conn, libraries),
-        arr,
-        read_eviction_config(conn).keep_free_gb,
-        admin=admin,
-    )
+    """The cards of the Evicted filter, newest first, each as an ordinary title's: it opens its
+    title's page, a show's own where the library still holds some of it, and says how its
+    download stands while it comes back."""
+    groups = evicted_groups(lib.evicted_titles(conn, libraries), arr)
     by_ids = {("tvdb", s.tvdb_id): s for s in shows if s.tvdb_id} | {
         ("tmdb", s.tmdb_id): s for s in shows if s.tmdb_id
     }
-    now = now_utc()
+    years = _years(conn, [g for g in groups if not g["seasons"]], arr)
     cards = []
     for g in groups:
         show = bool(g["seasons"])
         held = by_ids.get(("tvdb", g["tvdb_id"])) or by_ids.get(("tmdb", g["tmdb_id"]))
-        if show and not g["tmdb_id"] and held is not None and held.tmdb_id:
-            g["tmdb_id"] = held.tmdb_id
-            g["request"] = again_request(g["title"], held.tmdb_id, g["seasons"], g["tvdb_id"])
+        tmdb_id = g["tmdb_id"] or (held.tmdb_id if show and held is not None else None)
         if show and held is not None:
             ref: str | None = f"show-{held.key}"
-        elif g["tmdb_id"]:
-            ref = f"tmdb-{'tv' if show else 'movie'}-{g['tmdb_id']}"
+        elif tmdb_id:
+            ref = f"tmdb-{'tv' if show else 'movie'}-{tmdb_id}"
         else:
             ref = None
-        when = _ago(g["at"], now)
+        kind = _KINDS.get(g["kind"], "TV" if show else "Movie")
+        if show:
+            count = held.season_count if held is not None else len(g["seasons"])
+            subtitle = f"{kind} · {count} season{'' if count == 1 else 's'}" if count else kind
+        else:
+            year = years.get(g["media_key"])
+            subtitle = f"{kind} · {year}" if year else kind
+        state = _BADGE_OF.get(g["step"])
         cards.append(
             {
                 "key": f"evicted:{g['media_key']}",
                 "kind": "show" if show else "movie",
                 "title": g["title"],
-                "subtitle": f"{_season_span(g['seasons'])} · {when}" if show else when,
+                "subtitle": subtitle,
                 "poster_url": f"/api/poster/{g['media_key']}",
                 "href": title_path(ref, g["title"]) if ref else None,
                 "ref": ref,
@@ -441,8 +511,9 @@ def _evicted_cards(
                 "together": None,
                 "tmdb_ref": ref if ref and ref.startswith("tmdb-") else None,
                 "level": None,
-                "evicted": {k: g[k] for k in ("seasons", "at", "size", "for", "step", "pct")}
-                | {"request": g["request"]},
+                "in_library": False,
+                "download_state": state,
+                "download_pct": g["pct"] if g["step"] == "downloading" else None,
             }
         )
     return cards
@@ -743,6 +814,7 @@ __all__ = [
     "bar",
     "evicted_fields",
     "evicted_groups",
+    "evicted_note",
     "in_one_read",
     "known_sort",
     "known_type",

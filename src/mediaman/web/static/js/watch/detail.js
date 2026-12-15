@@ -1603,14 +1603,7 @@
     return box;
   }
 
-  /* "Evicted" stays until it is back. */
-  function kindLabel(d) {
-    var name = d.kind === 'movie' ? 'Movie' : 'TV series';
-    if (d.kind === 'movie') return evictedNow(d) ? name + ' · Evicted' : name;
-    var n = cur.justAdded ? 0 : seasonsEvicted(d).length;
-    if (!n) return name;
-    return name + ' · ' + (wholeShowEvicted(d) ? 'Evicted' : plural(n, 'season', 'seasons') + ' evicted');
-  }
+  function kindLabel(d) { return d.kind === 'movie' ? 'Movie' : 'TV series'; }
 
   function metaParts(d) {
     var parts = [];
@@ -1778,10 +1771,6 @@
     pictures = '';
     trying = false;
     onSettled = null;
-    var copy = hero.querySelector('.ttl__again');
-    if (copy) copy.remove();
-    hero.classList.remove('is-evicted', 'is-back');
-    hero.style.removeProperty('--ttl-got');
     [art, fill, poster].forEach(function (img) {
       // One standing in that loads late settles nothing: the title's own pictures are waited for.
       img.onload = img.onerror = null;
@@ -1807,7 +1796,6 @@
   }
 
   function pictureSettled() {
-    if (cur && cur.data) paintBack();
     trying = false;
     var fn = onSettled;
     onSettled = null;
@@ -2022,7 +2010,6 @@
     }
     if (season && !drawn) askWords(cur);
     scheduleSeasons();
-    paintBack();
     restoreFocus(key);
     drawnFor = cur;
     if (view) settleView(view);
@@ -2413,6 +2400,9 @@
       }
       if (d.play.progress_pct) under.appendChild(progressLine(d.play));
       else if (d.kept_place) under.appendChild(placeLine(d.kept_place));
+      // Of a show some seasons of which were evicted, when and what for.
+      var evicted = d.kind !== 'movie' && evictedNote(d);
+      if (evicted) under.appendChild(evicted);
     } else if (!d.in_library || cur.justAdded) {
       downloadPart(actions, under);
     } else if (PLEX_SAYS[d.plex_error]) {
@@ -2684,12 +2674,6 @@
     return gone.length > 0 && out.length > 0 && out.every(function (s) { return gone.indexOf(s.number) >= 0; });
   }
 
-  /* Its picture is drained while it is evicted: a film, or a show with nothing on disk. */
-  function drained(d) {
-    if (cur.justAdded) return false;
-    return d.kind === 'movie' ? evictedNow(d) : comesBack(d) && wholeShowEvicted(d);
-  }
-
   /* What a reply says of the download, with an evicted title's own step where Radarr or Sonarr
      names none: of a film its own, of a whole show its seasons' together. */
   function downloadOf(d) {
@@ -2733,7 +2717,7 @@
     return line;
   }
 
-  function queuedAgain(title, d) { return (title + ' is queued to download again. ' + core.mailLine(d && d.download && d.download.mail)).trim(); }
+  function queuedAgain(title, d) { return (title + ' is queued. ' + core.mailLine(d && d.download && d.download.mail)).trim(); }
 
   /* Whether Ready is still to stand before Play takes its place. */
   function holdingReady(c) { return !!c.readyAt && Date.now() - c.readyAt < PLAY_MS; }
@@ -2782,31 +2766,12 @@
     return at ? 'by you, ' + plural(Math.max(1, Math.round(at / 60)), 'minute', 'minutes') + ' in' : 'by you';
   }
 
-  function whenEvicted(iso) {
-    var n = daysAgo(iso);
-    return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : day(iso);
-  }
-
-  /* "To make room for Quiet Engines" as the facts say it: "room for Quiet Engines". */
-  function roomFor(words) { return (words || '').replace(/^To make /, '').replace(/^To /, 'to '); }
-
-  /* What one press does of a show whose every season was evicted, as the picks stand. */
-  function wholeShowLine(d) {
-    var open = allSeasons(d).filter(function (s) { return canPick(d, s); }).length;
-    var n = pickedSeasons(d).length;
-    return n === open ? 'One press downloads every season again, or pick the ones you want below.'
-      : n ? 'One press downloads the ' + (n === 1 ? 'season' : 'seasons') + ' you picked.' : 'Pick the seasons you want below.';
-  }
-
-  /* Why an evicted film is not here, and that one press brings it back. */
-  function evictedLine(e) {
-    var n = daysAgo(e.at);
-    var at = new Date(e.at);
-    var when = n === null ? '' : n === 0 ? ' today' : n === 1 ? ' yesterday'
-      : ' on ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: at.getFullYear() === new Date(Date.now()).getFullYear() ? undefined : 'numeric' });
-    var room = /^To make room for (.+)$/.exec(e['for'] || '');
-    var why = room ? 'Its space went to ' + room[1] + when + '.' : 'Its space was needed' + when + '.';
-    return statusLine(why + ' One press downloads it again.', 'i-eject', 'ttl__evicted');
+  /* The one quiet line of when it was evicted and what for, as the server words it; null with none. */
+  function evictedNote(d) {
+    if (!d.evicted_note) return null;
+    var p = el('p', 'ttl__evicted ttl__status');
+    p.appendChild(el('span', '', d.evicted_note));
+    return p;
   }
 
   /* Where to follow the way back, and that it can be left to itself. */
@@ -2822,44 +2787,6 @@
     words.appendChild(document.createTextNode('. You can close this. '));
     var set = words.appendChild(el('a', '', mail === 'none' ? 'Add your email to hear when it’s ready.' : 'Turn on ready emails.'));
     set.setAttribute('href', core.settingsUrl);
-  }
-
-  /* Its picture drained of colour while it is evicted; the colour rises from the foot as it
-     downloads, a copy of the picture over it showing as much as has come. */
-  function paintBack() {
-    var d = cur && cur.data;
-    var was = hero.classList.contains('is-evicted');
-    var gone = !!d && drained(d);
-    if (!gone && !was) return;
-    var k = stateOf(cur.ref);
-    var got = !gone ? 1 : k.state === 'downloading' ? Math.max(1, k.pct || 0) / 100 : 0;
-    var from = [art, fill].filter(function (img) { return !img.hidden; })[0];
-    var copy = hero.querySelector('.ttl__again');
-    if (gone && from) {
-      if (!copy || copy.getAttribute('data-of') !== from.getAttribute('data-ttl-part')) {
-        if (copy) copy.remove();
-        copy = el('img', from.className.replace(/\bis-loaded\b/, '') + ' ttl__again is-loaded');
-        copy.setAttribute('alt', '');
-        copy.setAttribute('aria-hidden', 'true');
-        copy.setAttribute('data-of', from.getAttribute('data-ttl-part'));
-        copy.setAttribute('src', from.getAttribute('src'));
-        from.after(copy);
-      }
-    }
-    hero.classList.toggle('is-evicted', gone || got < 1);
-    hero.classList.toggle('is-back', !gone);
-    hero.style.setProperty('--ttl-got', String(got));
-    if (!gone) {
-      // Whole, the copy goes once the colour under it has come back too.
-      var left = copy;
-      setTimeout(function () {
-        if (left && left.isConnected && hero.classList.contains('is-back')) {
-          left.remove();
-          hero.classList.remove('is-evicted', 'is-back');
-          hero.style.removeProperty('--ttl-got');
-        }
-      }, core.reduceMotion() ? 0 : core.tokenMs('--dur-draw', 550));
-    }
   }
 
   /* ── Download ── */
@@ -3131,7 +3058,7 @@
       under.appendChild(wait);
       return;
     }
-    var dl = button(back ? 'btn btn--lg watch-btn--play ttl__download ttl__asking' : 'btn btn--lg btn--primary ttl__download', '', 'i-download');
+    var dl = button('btn btn--lg btn--primary ttl__download' + (back ? ' ttl__asking' : ''), '', 'i-download');
     dl.setAttribute('data-ttl-act', 'primary');
     dl.appendChild(el('span', 'ttl__download-label'));
     if (k.busy) {
@@ -3145,10 +3072,8 @@
     dl.addEventListener('click', submitDownload);
     actions.appendChild(dl);
     if (!k.busy) labelDownload(dl, d);
-    if (back && !k.busy && !k.error && d.kind === 'movie' && evictedNow(d)) under.appendChild(evictedLine(d.evicted));
-    if (back && !k.busy && !k.error && tv && wholeShowEvicted(d)) {
-      under.appendChild(statusLine(wholeShowLine(d), 'i-eject', 'ttl__evicted'));
-    }
+    var gone = !k.busy && !k.error ? evictedNote(d) : null;
+    if (gone) under.appendChild(gone);
     if (d.draft && seasonPickable(d)) {
       // Which seasons are out is the page's to say.
       dl.setAttribute('aria-disabled', 'true');
@@ -3183,12 +3108,11 @@
   function labelDownload(dl, d) {
     var label = dl.querySelector('.ttl__download-label');
     if (!seasonPickable(d)) {
-      label.textContent = comesBack(d) ? 'Download again' : 'Download';
+      label.textContent = 'Download';
       return;
     }
     var n = pickedSeasons(d).length;
-    var every = comesBack(d) && n === allSeasons(d).filter(function (s) { return canPick(d, s); }).length;
-    label.textContent = every ? 'Download again' : n ? 'Download ' + plural(n, 'season', 'seasons') : 'Pick seasons';
+    label.textContent = n ? 'Download ' + plural(n, 'season', 'seasons') : 'Pick seasons';
     if (n) dl.removeAttribute('aria-disabled'); else dl.setAttribute('aria-disabled', 'true');
   }
 
@@ -3248,7 +3172,6 @@
       }
       if (e.step === 'arriving') return { name: 'coming', icon: 'i-clock', text: 'Almost ready', pct: 100 };
       if (e.step === 'queued' || comes(s)) return { name: 'queued', icon: 'i-clock', text: 'Queued' };
-      return { name: 'none', icon: 'i-check', text: 'Evicted', evicted: true };
     }
     if (s.status === 'downloading') return { name: 'coming', icon: 'i-arrow-down', text: 'Downloading' };
     if (s.status === 'queued') return { name: 'queued', icon: 'i-clock', text: 'Queued' };
@@ -3387,11 +3310,7 @@
     if (!wrap || !under || !actions) return;
     var changed = false;
     // What a tick takes away or brings, in the line above and under the chips, slides what is below.
-    slideUnder(actions, under, function () {
-      changed = fillSeasons(wrap, d, false);
-      var line = under.querySelector('.ttl__evicted > span');
-      if (changed && line && d.kind !== 'movie' && wholeShowEvicted(d)) line.textContent = wholeShowLine(d);
-    }, true);
+    slideUnder(actions, under, function () { changed = fillSeasons(wrap, d, false); }, true);
     if (!changed) return;
     var dl = root.querySelector('.ttl__download');
     if (dl && offersDownload(d)) labelDownload(dl, d);
@@ -3453,16 +3372,13 @@
       if (trouble && fixOf(trouble)) chip.setAttribute('title', fixOf(trouble));
       else chip.removeAttribute('title');
       chip.querySelector('.season-chip__name').textContent = seasonName(s);
-      chip.classList.toggle('is-evicted', !!state.evicted);
       chip.classList.toggle('is-filling', !!state.pct);
       if (state.pct) chip.style.setProperty('--got', String(state.pct / 100));
       else chip.style.removeProperty('--got');
       var sub = chip.querySelector('.season-chip__sub');
       var said = trouble && trouble.fixing ? 'Fixing' : state.text;
-      if (sub.textContent !== said || !!sub.querySelector('.ico') !== !!state.evicted) {
-        sub.textContent = '';
-        if (state.evicted) sub.appendChild(icon('i-eject'));
-        sub.appendChild(document.createTextNode(said));
+      if (sub.textContent !== said) {
+        sub.textContent = said;
         // A percent that moves on is counted, not faded in again.
         if (!first && !(state.pct && /^Downloading/.test(sub.getAttribute('data-was') || ''))) core.fadeIn(sub);
       }
@@ -3882,11 +3798,13 @@
     d.seasons_request = data.seasons_request;
     d.also_starts = data.also_starts;
     d.evicted_seasons = data.evicted_seasons;
+    var noted = d.evicted_note !== data.evicted_note;
+    d.evicted_note = data.evicted_note;
     noteSeasonsBack(c);
     if (!d.in_library && takeDownload(c.ref, downloadOf(data))) {
       redrawActions(c.ref);
       schedulePoll(POLL_MS);
-    }
+    } else if (noted) redrawActions(c.ref);
     noteTaken(c);
     drawSeasons();
     scheduleSeasons();
@@ -4087,7 +4005,6 @@
     kindEl.textContent = kindLabel(cur.data);
     // From Ready the facts of an evicted film say it is on disk, as the kind line does.
     if (cur.facts && cur.facts.evicted && cur.factsGone !== evictedNow(cur.data)) renderFacts(false);
-    paintBack();
     // One state takes the place of another at once: a fade would leave the spot empty between them.
     var after = actions.querySelector('[data-ttl-act="primary"]');
     if (after && !before) core.fadeIn(after);
@@ -5400,24 +5317,16 @@
      take a second line, and whether an evicted film's date it came is kept. */
   function factsToCome(card) {
     var gone = !!cur.data && evictedNow(cur.data);
-    var ahead = (cur.data && cur.data.facts_ahead) || { kept: false, watched_by_you: false, added: false, evicted_for: true };
-    var why = { 'Last watched': ahead.watched_by_you, Cleanup: !ahead.kept, Evicted: ahead.evicted_for };
+    var ahead = (cur.data && cur.data.facts_ahead) || { kept: false, watched_by_you: false, added: false };
+    var why = { 'Last watched': ahead.watched_by_you, Cleanup: !ahead.kept };
     card.aside.setAttribute('aria-busy', 'true');
     // An evicted film's facts have a date it came only while its old row is kept, on disk again or not.
     var added = ahead.added || !(cur.data && cur.data.evicted) ? ['Added'] : [];
-    (gone ? ['Size when evicted'].concat(added, ['Last watched', 'Evicted'])
+    (gone ? ['Size when evicted'].concat(added, ['Last watched'])
       : ['Size on disk'].concat(added, ['Last watched', 'Cleanup', 'Keep'])).forEach(function (label) {
       var dd = card.row(label, '', 'is-pending');
       dd.appendChild(skel('skel--line ttl-facts__skel'));
-      if (!why[label]) return;
-      // The words an evicted film's second line will say, as the title has them, laid out unseen so that they wrap as they will.
-      var words = label === 'Evicted' && cur.data && cur.data.evicted ? roomFor(cur.data.evicted['for']) : '';
-      if (words) {
-        var hold = el('span', 'ttl-facts__sub');
-        hold.setAttribute('aria-hidden', 'true');
-        hold.appendChild(el('span', 'ttl-facts__hold', words));
-        dd.appendChild(hold);
-      } else dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
+      if (why[label]) dd.appendChild(el('span', 'ttl-facts__sub')).appendChild(skel('skel--line ttl-facts__skel', '120px'));
     });
     card.aside.appendChild(card.dl);
     if (gone || !window.MMWatch.admin) return;
@@ -5442,16 +5351,14 @@
     if (pending) factsToCome(card);
     if (f) {
       // For the placeholder of facts asked again, as the title said them ahead.
-      if (cur.data) cur.data.facts_ahead = { kept: !!f.keep && f.keep.state !== 'none', watched_by_you: !!f.last_watched_by_you,
-        added: !!f.added, evicted_for: !!f.evicted && !!roomFor(f.evicted['for']) };
+      if (cur.data) cur.data.facts_ahead = { kept: !!f.keep && f.keep.state !== 'none', watched_by_you: !!f.last_watched_by_you, added: !!f.added };
       // An evicted film is on disk again from Ready, though no scan has seen it yet.
       var gone = cur.factsGone = !!f.evicted && evictedNow(cur.data);
       row(gone ? 'Size when evicted' : 'Size on disk', f.size || '—');
       if (f.added || !f.evicted) row('Added', f.added ? day(f.added) : '—');
       if (f.last_watched) row('Last watched', ago(f.last_watched).replace(/^./, function (c) { return c.toUpperCase(); }), '', lastWatchSub(f));
       else row('Last watched', 'Never', 'is-warning');
-      if (gone) row('Evicted', whenEvicted(f.evicted.at), '', roomFor(f.evicted['for']));
-      else {
+      if (!gone) {
         var cleanup = f.evicted ? { label: 'Stays at least a day', sub: 'downloaded again today' } : f.cleanup;
         if (cleanup) row('Cleanup', cleanup.label, '', cleanup.sub);
         var keep = f.keep || { state: 'none', label: 'Not kept' };

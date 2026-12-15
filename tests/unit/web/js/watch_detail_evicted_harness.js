@@ -14,6 +14,10 @@ const { load, primary, base, chipsOf } = mod.exports;
 
 const AGAIN = { url: '/api/media/redownload', body: { title: 'The Lantern Keepers', tmdb_id: 6001 } };
 
+// The line the server words of when the film was evicted and why.
+const FILM_NOTE = 'Evicted yesterday to make room for Quiet Engines.';
+const SHOW_NOTE = 'Seasons 1–2 were evicted on 21 November to make room for Brightwater.';
+
 /* As the server says it, the page's clock standing at noon on 24 Nov 2026. */
 function evicted(step, pct) {
   return { season: null, at: '2026-11-23T03:10:00+00:00', size: '14.2 GB', for: 'To make room for Quiet Engines', step, pct, request: AGAIN };
@@ -22,6 +26,7 @@ function evicted(step, pct) {
 function film(step, pct) {
   return base({
     ref: 'tmdb-movie-6001', title: 'The Lantern Keepers', evicted: evicted(step, pct), download_again: true,
+    evicted_note: step === 'evicted' ? FILM_NOTE : null,
     download: { state: null, pct: null, answered: true, mail: 'on', service: 'radarr', tmdb_id: 6001, request: AGAIN },
   });
 }
@@ -107,7 +112,7 @@ const scenarios = {
   async adminFacts() {
     let reply = film('evicted', null);
     const facts = { size: '14.2 GB', size_bytes: 1, added: null, last_watched: '2026-11-03T20:00:00+00:00', last_watched_by_you: true, last_watched_place: 2460, deletion: null, deletions: [],
-      keep: null, cleanup: null, evicted: { at: '2026-11-23T03:10:00+00:00', for: 'To make room for Quiet Engines' },
+      keep: null, cleanup: null, evicted: { at: '2026-11-23T03:10:00+00:00' },
       actions: { keep_wrapper: null, delete: null } };
     const p = load({ admin: true, adminApi: {}, clock: true, routes: {
       '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
@@ -133,7 +138,7 @@ const scenarios = {
     for (const added of [false, true]) {
       const reply = film('ready', null);
       reply.download.state = 'in_library';
-      reply.facts_ahead = { kept: false, watched_by_you: false, added, evicted_for: true };
+      reply.facts_ahead = { kept: false, watched_by_you: false, added };
       const p = load({ admin: true, adminApi: {}, clock: true, routes: {
         '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(reply))),
         '/api/watch/admin/title/tmdb-movie-6001': () => new Promise(() => {}) } });
@@ -150,6 +155,7 @@ const scenarios = {
     const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 17503, title: 'Cobblestone Kings' } };
     const gone = (step, pct) => ({ season: 2, at: '2026-11-21T03:10:00+00:00', size: '29.3 GB', for: 'To make room for Brightwater', step, pct });
     const show = (again, step, pct, status, dl) => base({ ref: 'tmdb-tv-17503', kind: 'show', title: 'Cobblestone Kings', download_again: again,
+      evicted_note: step === 'evicted' ? 'Season 2 was evicted on 21 November to make room for Brightwater.' : null,
       sonarr_tracked: true, seasons_request: ask, seasons_pending: false, more_seasons: [], evicted_seasons: step === 'ready' ? [] : [gone(step, pct)],
       seasons: [{ number: 2, name: 'Season 2', episode_count: 8, in_library: status === 'held', selected: false, key: null, watched: false,
         status, asked: status !== 'not_asked', askable: status === 'not_asked', refusal: null }],
@@ -396,25 +402,44 @@ const scenarios = {
     const show = base({ ref: 'show-300', kind: 'show', in_library: true, library_ref: 'show-300', title: 'The Long Coast',
       play: { label: 'Play', href: '/watch/play/41', progress_pct: null, minutes_left: null }, seasons_request: ask, seasons_pending: false,
       seasons: [season(1, { in_library: true, selected: true, key: '301', status: 'held', askable: false })],
-      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [], download: { mail } });
+      more_seasons: [season(2), season(3)], evicted_seasons: [gone(2, 'evicted'), gone(3, 'evicted')], episodes: [], download: { mail },
+      evicted_note: 'Seasons 2–3 were evicted on 21 November to make room for Brightwater.' });
     const queued = Object.assign({}, show, { more_seasons: [season(2, { status: 'queued', asked: true, askable: false }), season(3)],
-      evicted_seasons: [gone(2, 'queued'), gone(3, 'evicted')] });
+      evicted_seasons: [gone(2, 'queued'), gone(3, 'evicted')], evicted_note: 'Season 3 was evicted on 21 November to make room for Brightwater.' });
     const p = load({ routes: { '/api/watch/title/show-300': () => Promise.resolve(JSON.parse(JSON.stringify(p.posts.length ? queued : show))) } });
     p.run();
     p.ctx.MMWatch.detail.open('show-300', { title: 'The Long Coast' });
     await settle();
     const go = () => p.q('.season-pick__go');
-    const opened = { kind: p.text('.ttl__kind'), chips: chipsOf(p), go: go().hidden };
+    const opened = { kind: p.text('.ttl__kind'), chips: chipsOf(p), go: go().hidden, under: p.text('[data-ttl-part="under"]') };
     click(p.doc, p.q('.season-chip[data-season="2"]'));
     const picked = { go: go().textContent, white: go().classList.contains('watch-btn--play') };
     click(p.doc, go());
     const pressed = { go: go().textContent, queued: go().classList.contains('is-queued') };
     await settle();
-    return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons),
+    return { opened, picked, pressed, after: { go: go().textContent, chip: chipsOf(p)[1], posted: p.posts.map((x) => x.body.search_seasons), note: p.text('.ttl__evicted'),
       toasts: p.toasts.map((t) => t.message), actions: p.toasts.map((t) => t.o && t.o.action && t.o.action.label) } };
   },
 
   async seasonsBackNoEmail() { return scenarios.seasonsBack('none'); },
+
+  // A show not in the library with Season 1 evicted and Season 2 never had: its Download is drawn,
+  // and the line under it says when and why.
+  async partlyEvicted() {
+    const ask = { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 90, title: 'The Long Coast' } };
+    const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
+      status: 'not_asked', asked: false, askable: true, refusal: null });
+    const gone = { season: 1, at: '2026-11-21T03:10:00+00:00', size: '9.0 GB', for: 'To make room for Brightwater', step: 'evicted', pct: null };
+    const show = base({ ref: 'tmdb-tv-90', kind: 'show', title: 'The Long Coast', download_again: false, sonarr_tracked: false, seasons_request: ask,
+      seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone],
+      evicted_note: 'Season 1 was evicted on 21 November to make room for Brightwater.',
+      download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 90, request: ask } });
+    const p = load({ routes: { '/api/watch/title/tmdb-tv-90': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-tv-90', { title: 'The Long Coast' });
+    await settle();
+    return { primary: primary(p) && primary(p).text, note: p.text('.ttl__evicted') };
+  },
 
   // A show whose TMDB lookup failed: the reply names the evicted season only in evicted_seasons.
   async seasonOnlyEvicted() {
@@ -440,7 +465,7 @@ const scenarios = {
     const season = (n) => ({ number: n, name: 'Season ' + n, episode_count: 8, in_library: false, selected: false, key: null, watched: false,
       status: 'not_asked', asked: false, askable: true, refusal: null });
     const show = base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: true, sonarr_tracked: true, seasons_request: ask,
-      seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone(1), gone(2)],
+      seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [], evicted_seasons: [gone(1), gone(2)], evicted_note: SHOW_NOTE,
       download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 17509, request: ask } });
     const p = load({ routes: { '/api/watch/title/tmdb-tv-17509': () => Promise.resolve(JSON.parse(JSON.stringify(show))) } });
     p.run();
@@ -458,6 +483,7 @@ const scenarios = {
     const show = (second) => base({ ref: 'tmdb-tv-17509', kind: 'show', title: 'Northern Line', download_again: second === 'evicted', sonarr_tracked: true,
       seasons_request: ask, seasons_pending: false, seasons: [season(1), season(2)], more_seasons: [],
       evicted_seasons: [gone(1, 'evicted'), gone(2, second)],
+      evicted_note: second === 'evicted' ? SHOW_NOTE : 'Season 1 was evicted on 21 November to make room for Brightwater.',
       download: { state: null, pct: null, answered: true, service: 'sonarr', tmdb_id: 17509, request: ask } });
     const p = load({ routes: { '/api/watch/title/tmdb-tv-17509': () => Promise.resolve(JSON.parse(JSON.stringify(show(p.posts.length ? 'queued' : 'evicted')))) } });
     p.run();

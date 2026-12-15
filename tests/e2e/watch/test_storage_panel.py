@@ -1004,7 +1004,7 @@ def test_storage_download_again_runs_the_way_back_and_the_row_leaves(
             "() => document.querySelector('#space-evicted .space-go').textContent.trim() === 'Queued'",
             timeout=1000,
         )
-        page.wait_for_selector("text=Windward is queued to download again.")
+        page.wait_for_selector("text=Windward is queued.")
         app.download("Windward", "downloading", 40)
         page.wait_for_function(
             "() => document.querySelector('#space-evicted .space-go').textContent"

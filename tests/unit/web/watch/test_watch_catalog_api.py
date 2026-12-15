@@ -316,28 +316,20 @@ class TestSearchTmdb:
             "people": [],
         }
 
-    def test_an_evicted_title_found_is_marked_with_what_brings_it_back(
+    def test_an_evicted_title_found_is_found_as_any_title_not_on_disk(
         self, viewer, library, tmdb, arr
     ):
+        tmdb.search_results.append({"id": 88, "media_type": "tv", "name": "Glass Coast"})
+        arr.series = [
+            {"id": 4, "title": "Glass Coast", "tmdbId": 88, "tvdbId": 8800, "seasons": []}
+        ]
         _evict(library, "120", "Glass Onion", tmdb_id=12)
+        _evict(library, "130", "Glass Coast", tvdb_id=8800, season=2)
 
-        (item,) = viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["items"]
+        items = viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["items"]
 
-        assert item["evicted"]["step"] == "evicted"
-        assert item["evicted"]["request"]["url"] == "/api/media/redownload"
-
-    def test_a_show_evicted_under_its_tvdb_id_alone_is_marked_with_its_way_back(
-        self, viewer, library, tmdb, arr
-    ):
-        tmdb.search_results = [{"id": 88, "media_type": "tv", "name": "Far Shore"}]
-        arr.series = [{"id": 4, "title": "Far Shore", "tmdbId": 88, "tvdbId": 8800, "seasons": []}]
-        _evict(library, "130", "Far Shore", tvdb_id=8800, season=2)
-
-        (item,) = viewer.get("/api/watch/search/tmdb", params={"q": "far"}).json()["items"]
-
-        assert item["evicted"]["seasons"] == [2]
-        assert item["evicted"]["request"]["body"]["tmdb_id"] == 88
-        assert item["evicted"]["request"]["body"]["search_seasons"] == [2]
+        assert [i["ref"] for i in items] == ["tmdb-movie-12", "tmdb-tv-88"]
+        assert not any("evicted" in i for i in items)
 
     def test_titles_the_library_holds_are_left_out(self, viewer, tmdb, arr):
         items = viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["items"]
@@ -1310,14 +1302,17 @@ class TestSeasonDescriptions:
 
 
 class TestTmdbTitle:
-    def test_an_evicted_film_reads_evicted_and_anyone_s_press_downloads_it_again(
-        self, viewer, library, tmdb, arr
+    def test_an_evicted_film_says_so_in_a_line_and_anyone_s_press_downloads_it_again(
+        self, viewer, admin, library, tmdb, arr
     ):
         _evict(library, "120", "Glass Onion", tmdb_id=12)
 
         body = viewer.get("/api/watch/title/tmdb-movie-12").json()
 
-        assert (body["evicted"]["step"], body["evicted"]["size"]) == ("evicted", "14 GB")
+        # Its size then is an admin's to know alone.
+        assert (body["evicted"]["step"], body["evicted"]["size"]) == ("evicted", None)
+        assert admin.get("/api/watch/title/tmdb-movie-12").json()["evicted"]["size"] == "14 GB"
+        assert body["evicted_note"].startswith("Evicted today to ")
         assert body["download_again"] is True
         assert body["download"]["request"] == {
             "url": "/api/media/redownload",
@@ -2469,15 +2464,14 @@ class TestEvictedTitleWithoutTmdb:
 
         assert "facts_ahead" not in viewer.get("/api/watch/title/tmdb-movie-4242").json()
 
-    @pytest.mark.parametrize(("detail", "said"), [("for:Quiet Engines", True), ("odd", False)])
-    def test_an_admin_is_told_ahead_whether_an_evicted_film_says_what_its_room_went_to(
-        self, admin, no_answer, arr, conn, detail, said
+    def test_an_admin_is_told_ahead_of_an_evicted_film_s_facts_that_nothing_keeps_it(
+        self, admin, no_answer, arr, conn
     ):
-        _evict(conn, "901", "Lantern", tmdb_id=4242, detail=detail)
+        _evict(conn, "901", "Lantern", tmdb_id=4242, detail="for:Quiet Engines")
 
         ahead = admin.get("/api/watch/title/tmdb-movie-4242").json()["facts_ahead"]
 
-        assert (ahead["evicted_for"], ahead["kept"]) == (said, False)
+        assert (ahead["kept"], ahead["watched_by_you"]) == (False, False)
 
     def test_a_title_never_evicted_is_still_503_without_tmdb(self, viewer, no_tmdb, arr):
         assert viewer.get("/api/watch/title/tmdb-movie-4242").status_code == 503

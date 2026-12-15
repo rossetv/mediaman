@@ -174,3 +174,71 @@ def test_under_reduced_motion_ready_changes_the_page_with_nothing_moving_or_fadi
     fading = [row for f in frames for row in f["facts"] if min(row[2], row[3]) < 0.999]
     assert any(f["ready"] for f in frames)
     assert moving == [] and fading == []
+
+
+# A card as drawn: its caption, its badges, and whether its poster is filtered, masked or faded.
+_CARD = """(card) => {
+  const poster = card.querySelector('.watch-card__poster');
+  const looks = [card, poster, ...poster.querySelectorAll('img')].map((n) => getComputedStyle(n))
+    .filter((s) => s.filter !== 'none' || s.maskImage !== 'none' || +s.opacity < 1);
+  return { cls: card.className, sub: card.querySelector('.watch-card__sub').textContent.trim(),
+    badges: [...card.querySelectorAll('.watch-badge')].map((b) => b.textContent.trim()),
+    greyed: looks.length,
+    text: card.textContent };
+}"""
+_PAGE = """() => {
+  const ttl = document.querySelector('.ttl');
+  const art = [...ttl.querySelectorAll('.ttl__art, .ttl__poster')].map((n) => getComputedStyle(n));
+  return { kind: ttl.querySelector('.ttl__kind').textContent.trim(),
+    primary: ttl.querySelector('[data-ttl-act="primary"]').textContent.trim(),
+    under: (ttl.querySelector('.ttl__evicted') || {}).textContent || null,
+    lineColor: ttl.querySelector('.ttl__evicted')
+      && getComputedStyle(ttl.querySelector('.ttl__evicted')).color,
+    greyed: art.filter((s) => s.filter !== 'none').length,
+    text: ttl.innerText };
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_an_evicted_film_s_card_and_page_look_as_any_film_s_to_download(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    page.goto(f"{watch_state.url}/?all=library&type=evicted")
+    card = page.locator(".watch-card:visible", has_text="The Lantern Keepers").first
+    card.wait_for()
+    capture.settle(page)
+    gone = card.evaluate(_CARD)
+    assert (gone["greyed"], gone["badges"]) == (0, [])
+    assert "evicted" not in gone["cls"] and "Evicted" not in gone["text"]
+    assert "Download" not in gone["text"]
+    assert gone["sub"].startswith("Movie")
+    card.locator(".watch-card__link").click()
+    page.wait_for_selector('.ttl [data-ttl-act="primary"]')
+    capture.settle(page)
+    shown = page.evaluate(_PAGE)
+    assert (shown["kind"], shown["primary"], shown["greyed"]) == ("Movie", "Download", 0)
+    assert shown["under"] == "Evicted yesterday to make room for Quiet Engines. Your place is kept."
+    # The line is in the page's quiet text colour, as the overview is, not a warning's.
+    quiet = page.evaluate("() => getComputedStyle(document.querySelector('.ttl__overview')).color")
+    assert shown["lineColor"] == quiet
+    context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["usual"], indirect=True)
+def test_a_viewer_is_told_when_a_title_was_evicted_but_no_disk_or_size(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(browser, watch_state.url, token=watch_state.token("bob"))
+    page = context.new_page()
+    page.goto(f"{watch_state.url}/watch#title=tmdb-movie-6006")
+    page.wait_for_selector('.ttl [data-ttl-act="primary"]')
+    capture.settle(page)
+    shown = page.evaluate(_PAGE)
+    assert shown["under"] == "Evicted on 8 December to make room."
+    assert "Films" not in shown["text"] and not re.search(r"\d+(\.\d+)? [GT]B", shown["text"])
+    context.close()

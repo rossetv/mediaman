@@ -20,23 +20,6 @@
 .tvt-art.is-none ~ .tvt-page .tvt-blank { display: block; }
 .tvt-art.is-calm { background: #000; background: radial-gradient(circle at 20% 10%, #1b2a44, #000 70%); }
 
-/* ── evicted: the picture drained of colour, which rises back from the foot as it downloads ──
-   A layer slides up while the copy in colour inside it slides down as far (title.js drain), so the
-   picture never moves, only its edge; a soft edge (a still mask on the moving layer) rides the
-   front. The backdrop's colour starts low in the part the shade leaves showing. */
-
-.tvt-art.is-gone > img, .tvt-pic.is-gone > img { -webkit-filter: grayscale(1) brightness(.6); filter: grayscale(1) brightness(.6); }
-.tvt-rise { position: absolute; left: 0; overflow: hidden; pointer-events: none; opacity: 0;
-  -webkit-transition: -webkit-transform .6s cubic-bezier(.2, .8, .2, 1), opacity .6s cubic-bezier(.2, .8, .2, 1);
-  transition: transform .6s cubic-bezier(.2, .8, .2, 1), opacity .6s cubic-bezier(.2, .8, .2, 1); }
-.tvt-art .tvt-rise img, .tvt-pic .tvt-rise img { -webkit-transition: -webkit-transform .6s cubic-bezier(.2, .8, .2, 1), opacity .4s; transition: transform .6s cubic-bezier(.2, .8, .2, 1), opacity .4s; }
-.tvt-art .tvt-rise { top: -220px; width: 1920px; height: 1300px;
-  -webkit-mask-image: linear-gradient(rgba(0, 0, 0, 0), #000 220px); mask-image: linear-gradient(rgba(0, 0, 0, 0), #000 220px); }
-.tvt-art .tvt-rise img { top: 220px; }
-.tvt-pic .tvt-rise { top: -30px; width: 100%; height: 266px;
-  -webkit-mask-image: linear-gradient(rgba(0, 0, 0, 0), #000 30px); mask-image: linear-gradient(rgba(0, 0, 0, 0), #000 30px); }
-.tvt-pic .tvt-rise img { top: 30px; height: 236px; }
-
 /* ── the page: the words, the buttons, then the rows ── */
 
 .tvt-page { position: absolute; left: 0; top: 0; width: 1920px; padding-bottom: 54px;
@@ -76,8 +59,9 @@
   max-height: 124px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .tvt-note { margin: 12px 0 0; min-height: 36px; font-size: 27px; font-weight: 600; color: #ffd27a; }
 .tvt-note:empty { min-height: 0; margin: 0; }
-/* Its colour says where a title evicted is on its way back: amber while evicted, the download's
+/* Its colour says where a title evicted is on its way back: quiet while it waits, the download's
    blue as it comes, green once it is ready. */
+.tvt-note.is-quiet { font-weight: 500; color: rgba(255, 255, 255, .72); }
 .tvt-note.is-dl { color: #a6d2ff; }
 .tvt-note.is-ok { color: #30d158; }
 /* Words that changed rise in, never faded: a frame with none would leave no line at all. */
@@ -193,7 +177,6 @@
 .tvx .tvt-chip:before { content: '\2713  '; visibility: hidden; }
 .tvx .tvt-chip.is-on:before { visibility: visible; }
 .tvx .tvt-chip.is-f { background: #fff; color: #000; }
-.tvt-chip-k { font-weight: 500; opacity: .78; }
 .tvt-pick .tvx-btns { margin-top: 26px; }
 .tvx .tvx-btn.is-off { opacity: .45; }
 
@@ -247,6 +230,6 @@ html.tv-ptr .tvt-strip.can-l .tvr-pg-l, html.tv-ptr .tvt-strip.can-r .tvr-pg-r {
   .tvt-head, .tvt-who, .tvt-page.is-rise .tvt-head.is-set { -webkit-animation: tvx-fade .15s backwards; animation: tvx-fade .15s backwards; }
   .tva .tvt-card.is-f, .tva .tvt-card.is-wide.is-f, .tva .tvt-card.is-face.is-f .tvt-pic { -webkit-transform: none; transform: none; }
   .tvt-bone { -webkit-animation: none; animation: none; }
-  .tvt-rise, .tvt-art .tvt-rise img, .tvt-pic .tvt-rise img, .tvt-fill { -webkit-transition: none; transition: none; }
+  .tvt-fill { -webkit-transition: none; transition: none; }
   .tvt-kick.is-new, .tvt-note.is-new, .tvt-say.is-new { -webkit-animation: none; animation: none; }
 }

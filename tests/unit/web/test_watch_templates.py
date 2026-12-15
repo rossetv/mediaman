@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import json
 import re
 import xml.etree.ElementTree as ET
 from html import unescape
@@ -153,15 +152,16 @@ def test_each_row_is_a_keyboard_reachable_region_named_after_its_title() -> None
     ]
 
 
-_REQUEST = {"url": "/api/media/redownload", "body": {"title": "Tallow Hill", "tmdb_id": 7}}
-
-
-def _evicted(step: str = "evicted", pct: int | None = None, request: object = _REQUEST) -> dict:
+def _evicted(state: str | None = None, pct: int | None = None) -> dict:
+    """A card of the Evicted filter, as All titles gives it."""
     return _card(
+        key="evicted:70",
         title="Tallow Hill",
-        subtitle="Yesterday",
+        subtitle="Movie · 2019",
         tmdb_ref="tmdb-movie-7",
-        evicted={"seasons": [], "step": step, "pct": pct, "request": request},
+        in_library=False,
+        download_state=state,
+        download_pct=pct,
     )
 
 
@@ -178,52 +178,29 @@ def _grid(*items: dict, is_admin: bool = False) -> str:
     return _watch(grid=grid, library_types=(), is_admin=is_admin)
 
 
-def test_an_evicted_card_is_drained_marked_evicted_and_offers_download_again_alone() -> None:
-    tree = _Tree(_grid(_evicted()))
-    [card] = [a for t, a, _ in tree.found if t == "article"]
-    assert "watch-card--evicted" in card["class"] and "has-tools" not in card["class"]
-    [art] = [a for _t, a, _ in tree.found if "watch-art" in a.get("class", "").split()]
-    assert "is-back" not in art["class"]
-    assert (
-        len([a for t, a, _ in tree.found if t == "img" and a.get("class") == "watch-art__fill"])
-        == 1
-    )
-    [button] = tree.having("data-watch-again")
-    assert json.loads(button["data-watch-again"]) == _REQUEST
-    assert button["aria-label"] == "Download Tallow Hill again" and "aria-disabled" not in button
+def test_an_evicted_card_is_drawn_as_any_title_s_and_opens_its_page() -> None:
     html = _grid(_evicted())
-    assert ">Evicted<" in html and "Download again" in html
-    # Nothing to mark or rate while it is not on disk, and no download state of its own.
-    assert not tree.having("data-mark-toggle") and not tree.having("data-card-rate")
-    assert "watch-badge--in" not in html
+    tree = _Tree(html)
+    [card] = [a for t, a, _ in tree.found if t == "article"]
+    assert card["class"].split() == ["watch-card", "has-tools"]
+    assert card["data-tmdb-ref"] == "tmdb-movie-7"
+    assert "evict" not in html.lower().replace('data-key="evicted:70"', "")
+    assert "data-watch-again" not in html and "watch-art" not in html
+    # The person's own tools, as on any title not on disk: their mark and rating.
+    assert tree.having("data-mark-toggle") and tree.having("data-card-rate")
+    assert "watch-badge--state" not in html
 
 
 @pytest.mark.parametrize(
-    ("step", "pct", "words"),
-    [
-        ("queued", None, "Queued"),
-        ("downloading", 42, "Downloading 42%"),
-        ("ready", None, "Ready"),
-    ],
+    ("state", "pct", "badge"),
+    [("queued", None, "watch-badge--queued"), ("downloading", 42, "watch-badge--downloading")],
 )
-def test_an_evicted_card_on_its_way_back_says_its_step_once_on_its_button(
-    step: str, pct: int | None, words: str
+def test_an_evicted_card_on_its_way_back_has_the_badge_of_any_download(
+    state: str, pct: int | None, badge: str
 ) -> None:
-    html = _grid(_evicted(step, pct))
-    tree = _Tree(html)
-    [button] = tree.having("data-watch-again")
-    assert f"is-{step}" in button["class"] and button["aria-disabled"] == "true"
-    assert button["aria-label"] == f"Tallow Hill: {words}"
-    [art] = [a for _t, a, _ in tree.found if "watch-art" in a.get("class", "").split()]
-    assert button.get("data-again-pct") == (str(pct) if pct else None)
-    # The badge says Evicted until Ready, then goes, and the picture is whole.
-    assert ("is-back" in art["class"]) is (step == "ready")
-    assert (">Evicted<" in html) is (step != "ready")
-
-
-def test_an_evicted_title_that_cannot_be_asked_for_has_no_button() -> None:
-    html = _grid(_evicted(request=None))
-    assert ">Evicted<" in html and "data-watch-again" not in html
+    html = _grid(_evicted(state, pct))
+    assert badge in html
+    assert ("42%" in html) is (pct == 42)
 
 
 def test_no_card_says_when_it_leaves_or_offers_a_keep_whatever_it_is_given() -> None:

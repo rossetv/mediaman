@@ -230,29 +230,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
   -webkit-mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2));
   mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2));
 }
-/* An evicted title's picture, drained of colour; as it downloads again a copy in colour over it
-   rises from the foot (--ttl-got), fading out at the foot as the picture under it does. */
-@property --ttl-got { syntax: "<number>"; inherits: true; initial-value: 0; }
-.ttl__hero.is-evicted > .ttl__art:not(.ttl__again) { filter: grayscale(1) brightness(.62); }
-.ttl__hero.is-evicted > .ttl__fill:not(.ttl__again) { filter: blur(40px) brightness(.7) grayscale(1) brightness(.62); }
-.ttl__hero.is-back > :is(.ttl__art, .ttl__fill):not(.ttl__again) { filter: none; }
-.ttl__hero.is-back > .ttl__fill:not(.ttl__again) { filter: blur(40px) brightness(.7); }
-.ttl__hero > .ttl__again.ttl__art {
-  -webkit-mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
-  mask-image: linear-gradient(0deg, transparent, #000 var(--ttl-foot)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
-}
-.ttl__hero > .ttl__again.ttl__fill {
-  -webkit-mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
-  mask-image: linear-gradient(0deg, transparent 8.33%, #000 calc(8.33% + var(--ttl-foot) / 1.2)), linear-gradient(to top, #000 calc(var(--ttl-got) * 124% - 24%), transparent calc(var(--ttl-got) * 124%));
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ttl__hero.is-evicted { transition: --ttl-got var(--dur-draw, .55s) var(--ease-out); }
-  .ttl__hero > :is(.ttl__art, .ttl__fill):not(.ttl__again) { transition: opacity var(--dur-slow) var(--ease-out), filter var(--dur-slow) var(--ease-out); }
-}
 .ttl__head {
   position: relative;
   z-index: 1;
@@ -780,13 +757,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .season-chip[data-state="coming"] .season-chip__box { color: var(--accent); }
 .season-chip[data-state="queued"] .season-chip__box { color: var(--warning); }
 .season-chip[data-icon="i-lock"] .season-chip__box { color: var(--t3); }
-/* A season mediaman evicted: drained (no fill, its name dimmed) and marked Evicted; while it comes
-   back its chip fills as it downloads. */
-.season-chip.is-evicted:not([aria-checked="true"]) { background: transparent; border-color: var(--hair-strong); }
-@media (hover: hover) { .season-chip.is-evicted:not([aria-checked="true"]):hover { background: var(--s3); } }
-.season-chip.is-evicted:not([aria-checked="true"]) .season-chip__name { color: var(--t2); }
-.season-chip.is-evicted .season-chip__sub { display: inline-flex; align-items: center; gap: 5px; }
-.season-chip.is-evicted .season-chip__sub > .ico { flex: none; font-size: 9px; }
 .season-chip[data-state="queued"] .season-chip__sub { color: var(--warning); }
 .season-chip.is-filling { background: linear-gradient(90deg, var(--rgba-accent-bg) calc(var(--got, 0) * 100%), transparent 0); }
 .season-chip.is-filling .season-chip__sub { color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -814,17 +784,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 }
 .ttl-facts__list dd { text-align: right; color: var(--t1); font-variant-numeric: tabular-nums; }
 .ttl-facts__sub { display: block; font-size: 12px; color: var(--t3); }
-/* Unseen words held as bars, each line's own as wide as its words, as the skeleton bars beside them are. */
-.ttl-facts__hold {
-  color: transparent; user-select: none; border-radius: var(--r-pill);
-  -webkit-box-decoration-break: clone; box-decoration-break: clone;
-  background: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--t1) 6%, transparent) 50%, transparent 75%) 100% 0 / 200% 100% no-repeat, var(--s4);
-  animation: hold-sweep 1.6s ease-in-out infinite;
-}
-@keyframes hold-sweep { to { background-position: 0 0, 0 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .ttl-facts__hold { background-image: none; animation: loading-pulse 1.6s ease-in-out infinite; }
-}
 .ttl-facts .is-danger { color: var(--danger-text); }
 .ttl-facts .is-success { color: var(--success); }
 .ttl-facts .is-warning { color: var(--warning); }

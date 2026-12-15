@@ -530,6 +530,7 @@ const film = (step, pct, more) => ({
   title: 'Lantern', runtime_min: 104, overview: 'Two strangers.', play: null, cast: [],
   backdrop_url: '/api/tv/device/img/1/tmdb-w1280/b.jpg?k=a', seasons: [], more_seasons: [],
   evicted: { season: null, step, pct, request: { url: '/api/media/redownload', body: { title: 'Lantern', tmdb_id: 77 } } },
+  evicted_note: step === 'evicted' ? 'Evicted yesterday to make room for Quiet Engines.' : null,
   download: { state: null, tmdb_id: 77, request: { url: '/api/media/redownload', body: { title: 'Lantern', tmdb_id: 77 } } },
   keep_allowed: false, ...more,
 });
@@ -545,6 +546,8 @@ const show = (steps) => ({
   more_seasons: [2, 3].map((n) => ({ number: n, name: 'Season ' + n, episode_count: 8, key: null, in_library: false, status: 'not_asked', askable: true })),
   episodes: [{ number: 1, title: 'Episode 1', minutes: 45, thumb_url: null, key: 'e1', state: 'none', watched: false }],
   evicted_seasons: [2, 3].map((n) => ({ season: n, step: steps[n - 2], pct: steps[n - 2] === 'downloading' ? 26 : null })),
+  evicted_note: ((out) => !out.length ? null : (out.length === 1 ? 'Season ' + out[0] + ' was' : 'Seasons 2–3 were')
+    + ' evicted on 21 November to make room.')([2, 3].filter((n) => steps[n - 2] === 'evicted')),
   seasons_request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 55, title: 'Long Coast' } },
   download_again: false,
 });
@@ -566,13 +569,27 @@ async function titled(ref, data, more) {
     note: top().querySelector('.tvt-note').textContent,
     buttons: top().querySelectorAll('.tvt-btns [data-f]').map((b) => b.textContent),
     focused: (t.win.TV.focus.current() || {}).textContent,
-    drained: /\bis-gone\b/.test(top().querySelector('.tvt-art').className),
+    drained: /\bis-gone\b/.test(top().querySelector('.tvt-art').className) || !!top().querySelector('.tvt-rise'),
+    tone: top().querySelector('.tvt-note').className,
     toast: doc.getElementById('tvx-toast').textContent,
   });
   t.fill = () => (top().querySelector('.tvt-fill') || { style: {} }).style.transform;
   t.tabs = () => top().querySelectorAll('.tvt-tab').map((b) => b.textContent);
   t.hit = (text, sel = '[data-f]') => doc.querySelectorAll(sel).filter((n) => n.textContent.indexOf(text) >= 0)[0].click();
   t.bodies = (p) => t.paths(p).map((c) => c.body);
+  t.dialog = () => {
+    const dim = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
+    const dlg = dim && dim.querySelector('.tvx-dlg');
+    return dlg && { title: dlg.children[0].textContent, text: dlg.children[1].textContent, focused: t.look().focused };
+  };
+  // Request pressed, then Request again in the dialog that asks first.
+  t.request = async () => {
+    t.key(OK);
+    await t.step(400);
+    t.asked = t.dialog();
+    t.key(OK);
+    await t.step(50);
+  };
   return t;
 }
 
@@ -583,6 +600,11 @@ const scenarios = {
     const out = { evicted: t.look() };
     t.answers['app/redownload'] = { ok: true };
     t.key(OK);
+    await t.step(400);
+    out.dialog = t.dialog();
+    out.early = t.paths('app/redownload').length;
+    t.key(OK);
+    await t.step(50);
     out.pressed = t.look();
     await t.step(50);
     out.sent = { again: t.bodies('app/redownload'), request: t.paths('app/request').length, toast: t.look().toast };
@@ -605,7 +627,7 @@ const scenarios = {
   async refused(how) {
     const t = await titled('tmdb-movie-77', film('evicted', null));
     t.answers['app/redownload'] = how === 'offline' ? [502, null] : [403, { ok: false, error: 'admins_only', message: 'Only an admin can bring this back.' }];
-    t.key(OK);
+    await t.request();
     await t.step(50);
     const out = t.look();
     await t.step(AGAIN_MS * 2);
@@ -627,7 +649,7 @@ const scenarios = {
     const t = await titled('tmdb-movie-77', kept('evicted', null));
     const out = { evicted: t.look() };
     t.answers['app/redownload'] = { ok: true };
-    t.key(OK);
+    await t.request();
     out.pressed = t.look();
     await t.step(50);
     t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
@@ -645,7 +667,7 @@ const scenarios = {
     const kept = (step, pct) => film(step, pct, { evicted: { ...film(step, pct).evicted, kept_place: 2460 } });
     const t = await titled('tmdb-movie-77', kept('evicted', null));
     t.answers['app/redownload'] = { ok: true };
-    t.key(OK);
+    await t.request();
     await t.step(50);
     t.answers['app/title/tmdb-movie-77'] = kept('downloading', 29);
     await t.step(AGAIN_MS + 50);
@@ -670,7 +692,7 @@ const scenarios = {
     const plain = { play: { label: 'Play', href: '/watch/play/201' } };
     const t = await titled('tmdb-movie-77', kept('evicted', null));
     t.answers['app/redownload'] = { ok: true };
-    t.key(OK);
+    await t.request();
     await t.step(50);
     t.answers['app/title/tmdb-movie-77'] = { ...kept('ready', null), library_ref: 'movie-201' };
     t.answers['app/title/movie-201'] = { ...back, ...plain, library_ref: '', download: { state: 'in_library' } };
@@ -739,10 +761,10 @@ const scenarios = {
   async show() {
     const t = await titled('show-5', show(['evicted', 'evicted']));
     const out = { before: { ...t.look(), tabs: t.tabs() } };
-    t.hit('Download again');
+    t.hit('Download seasons');
     await t.step(50);
     const dlg = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
-    out.picker = { title: dlg.querySelector('.tvt-pick').firstChild.textContent, chips: dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent), focused: t.look().focused };
+    out.picker = { title: dlg.querySelector('.tvt-pick').firstChild.textContent, text: dlg.querySelector('.tvt-pick').children[1].textContent, chips: dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent), focused: t.look().focused };
     t.hit('Season 3', '.tvt-chip');
     out.one = t.look().focused;
     t.answers['app/request'] = { ok: true, outcome: 'queued' };
@@ -755,6 +777,25 @@ const scenarios = {
     t.answers['app/title/show-5'] = show(['ready', 'evicted']);
     await t.step(AGAIN_MS + 50);
     out.ready = { ...t.look(), tabs: t.tabs() };
+    out.errors = t.errors;
+    return out;
+  },
+  // Season 2 evicted, season 3 never had: one button, one picker, one request for both.
+  async mixed() {
+    const data = show(['evicted', 'evicted']);
+    data.evicted_seasons = data.evicted_seasons.slice(0, 1);
+    data.evicted_note = 'Season 2 was evicted on 21 November to make room.';
+    const t = await titled('show-5', data);
+    const out = { buttons: t.look().buttons };
+    t.hit('Download seasons');
+    await t.step(50);
+    const dlg = t.appDoc.querySelector('.tvx-dim:not(.is-out)');
+    out.chips = dlg.querySelectorAll('.tvt-chip').map((c) => c.textContent);
+    out.focused = t.look().focused;
+    t.answers['app/request'] = { ok: true, outcome: 'queued' };
+    t.key(OK);
+    await t.step(400);
+    out.bodies = t.bodies('app/request');
     out.errors = t.errors;
     return out;
   },
@@ -852,10 +893,21 @@ def test_an_evicted_film_comes_back_by_one_press_queued_at_once_then_followed_to
     evicted,
 ) -> None:
     out = evicted("film")
-    assert out["evicted"]["kick"] == "Film · Evicted" and out["evicted"]["drained"]
-    assert out["evicted"]["buttons"] == ["Download again"]
-    assert out["evicted"]["focused"] == "Download again"
-    # Queued before the server answers, where the button was, with the focus on it.
+    # It reads as any film not on disk, in full colour, with one quiet line of when and why.
+    assert out["evicted"]["kick"] == "Film · Not in your library"
+    assert not out["evicted"]["drained"]
+    assert out["evicted"]["note"] == "Evicted yesterday to make room for Quiet Engines."
+    assert out["evicted"]["tone"] == "tvt-note is-quiet"
+    assert out["evicted"]["buttons"] == ["Request"]
+    assert out["evicted"]["focused"] == "Request"
+    # Asked first, as any film is, and nothing sent till the dialog says so.
+    assert out["dialog"] == {
+        "title": "Request Lantern?",
+        "text": "mediaman looks for a copy. It shows in Downloads on Home.",
+        "focused": "Request",
+    }
+    assert out["early"] == 0
+    # Queued at once, where the button was, with the focus on it.
     assert out["pressed"]["buttons"] == ["Queued"] and out["pressed"]["focused"] == "Queued"
     # A film comes back by Re-download, which anyone may ask for, never by a new request.
     assert out["sent"]["again"] == [{"title": "Lantern", "tmdb_id": 77}]
@@ -863,11 +915,11 @@ def test_an_evicted_film_comes_back_by_one_press_queued_at_once_then_followed_to
     assert out["sent"]["toast"] == ""
     down = out["downloading"]
     assert down["buttons"] == ["Downloading 40%"] and down["focused"] == "Downloading 40%"
-    assert "scaleX(0.4)" in down["fill"] and down["kick"] == "Film · Evicted"
+    assert "scaleX(0.4)" in down["fill"] and down["kick"] == "Film · Not in your library"
     # Radarr has the file but Plex does not list it yet: still on its way, never Ready or Play.
     assert (
         out["arriving"]["buttons"] == ["Almost ready"]
-        and out["arriving"]["kick"] == "Film · Evicted"
+        and out["arriving"]["kick"] == "Film · Not in your library"
     )
     assert "is ready to watch" not in out["arriving"]["toast"]
     # Plex has it: Resume and Start over, the place it was left said, the colour whole.
@@ -895,8 +947,8 @@ def test_a_download_again_refused_turns_back_into_its_button_and_says_why(
     evicted, how: str, said: str
 ) -> None:
     out = evicted("refused", how)
-    assert out["buttons"] == ["Download again"] and out["focused"] == "Download again"
-    assert said in out["toast"] and out["kick"] == "Film · Evicted"
+    assert out["buttons"] == ["Request"] and out["focused"] == "Request"
+    assert said in out["toast"] and out["kick"] == "Film · Not in your library"
     # Nothing is on its way, so nothing is read again.
     assert out["reads"] == 1 and out["errors"] == []
 
@@ -904,15 +956,17 @@ def test_a_download_again_refused_turns_back_into_its_button_and_says_why(
 def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicted) -> None:
     out = evicted("show")
     before = out["before"]
-    assert before["kick"] == "Show · 2 seasons evicted"
-    assert before["tabs"] == ["Season 1", "Season 2 · Evicted", "Season 3 · Evicted"]
-    assert before["buttons"] == ["Play S1 E1", "Download again"]
-    assert "Seasons 2 and 3 were evicted" in before["note"]
+    assert before["kick"] == "Show"
+    assert before["tabs"] == ["Season 1", "Season 2", "Season 3"]
+    assert before["buttons"] == ["Play S1 E1", "Download seasons"]
+    assert before["note"] == "Seasons 2–3 were evicted on 21 November to make room."
     picker = out["picker"]
-    assert picker["title"] == "Download again"
-    assert picker["chips"] == ["Season 2 · Evicted", "Season 3 · Evicted"]
-    assert picker["focused"] == "Download 2 seasons again"
-    assert out["one"] == "Download 1 season again"
+    # Worded as the picker of any seasons to ask for.
+    assert picker["title"] == "Download seasons"
+    assert picker["text"] == "Choose the seasons to ask for."
+    assert picker["chips"] == ["Season 2", "Season 3"]
+    assert picker["focused"] == "Ask for 2 seasons"
+    assert out["one"] == "Ask for 1 season"
     asked = out["asked"]
     # Watched for again as well as searched for, as it was before it was evicted.
     assert asked["bodies"] == [
@@ -925,14 +979,33 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
         }
     ]
     assert asked["buttons"] == ["Play S1 E1", "Queued"]
-    assert asked["tabs"][1:] == ["Season 2 · Queued", "Season 3 · Evicted"]
+    assert asked["tabs"][1:] == ["Season 2 · Queued", "Season 3"]
     assert out["downloading"]["buttons"] == ["Play S1 E1", "Downloading 26%"]
     assert out["downloading"]["tabs"][1] == "Season 2 · Downloading"
     ready = out["ready"]
-    assert ready["tabs"][1:] == ["Season 2", "Season 3 · Evicted"]
-    assert ready["buttons"] == ["Play S1 E1", "Download again"]
-    assert ready["kick"] == "Show · 1 season evicted" and ready["toast"] == ""
-    assert ready["note"] == "Season 2 is ready. Season 3 is still evicted."
+    assert ready["tabs"][1:] == ["Season 2", "Season 3"]
+    assert ready["buttons"] == ["Play S1 E1", "Download seasons"]
+    assert ready["kick"] == "Show" and ready["toast"] == ""
+    assert ready["note"] == "Season 2 is ready."
+    assert out["errors"] == []
+
+
+def test_a_show_with_a_season_evicted_and_one_never_had_asks_for_both_through_one_picker(
+    evicted,
+) -> None:
+    out = evicted("mixed")
+    assert out["buttons"] == ["Play S1 E1", "Download seasons"]
+    assert out["chips"] == ["Season 2", "Season 3"]
+    assert out["focused"] == "Ask for 2 seasons"
+    assert out["bodies"] == [
+        {
+            "media_type": "tv",
+            "tmdb_id": 55,
+            "title": "Long Coast",
+            "search_seasons": [2, 3],
+            "monitored_seasons": [2, 3],
+        }
+    ]
     assert out["errors"] == []
 
 
@@ -941,12 +1014,7 @@ def test_a_shows_evicted_seasons_come_back_by_the_picker_one_season_alone(evicte
     [
         ("one", "Season 2 is ready.", "Season 2", ["Season 1", "Season 2", "Season 3"]),
         ("two", "Seasons 2 and 3 are ready.", "Season 2", ["Season 1", "Season 2", "Season 3"]),
-        (
-            "oneOfTwo",
-            "Season 1 is ready. Season 2 is still evicted.",
-            "Season 1",
-            ["Season 1", "Season 2 · Evicted"],
-        ),
+        ("oneOfTwo", "Season 1 is ready.", "Season 1", ["Season 1", "Season 2"]),
     ],
 )
 def test_seasons_back_in_the_library_are_said_ready_and_open_on_the_first_with_its_place(
@@ -982,7 +1050,7 @@ def test_a_film_opened_on_its_way_back_is_followed_from_the_start(evicted) -> No
 
 def test_a_film_on_its_way_back_waits_on_its_cast_and_says_the_place_is_kept(evicted) -> None:
     out = evicted("cast")
-    assert out["evicted"]["focused"] == "Download again"
+    assert out["evicted"]["focused"] == "Request"
     assert "place is kept" not in out["evicted"]["note"]
     # Nothing to press while it comes back: the first face of the cast holds the focus.
     assert out["pressed"]["buttons"] == ["Queued"]

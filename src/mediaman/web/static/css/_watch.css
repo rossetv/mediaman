@@ -941,8 +941,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
   .watch-pill.on { background: Highlight; }
   .watch-keep::before { border: 1px solid ButtonText; }
   .ai-label { border: 1px solid CanvasText; }
-  .watch-badge--watched,
-  .watch-badge--evicted { background: Canvas; border-color: CanvasText; }
+  .watch-badge--watched { background: Canvas; border-color: CanvasText; }
   .mk-title[aria-pressed="true"],
   .mk-ep[aria-pressed="true"] .mk-ep__ring { forced-color-adjust: none; color: HighlightText; background: Highlight; }
   .mk-season[aria-pressed="true"] .mk-check { color: Highlight; }

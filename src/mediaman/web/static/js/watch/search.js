@@ -75,6 +75,10 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
+    // One on its way back from an eviction says how its download stands, as any download's card does.
+    if (item.download_state === 'queued' || item.download_state === 'downloading') {
+      poster.appendChild(core.stateBadge(item.download_state, item.download_pct, false));
+    }
     if (item.progress_pct) {
       var bar = el('progress', 'watch-bar');
       bar.max = 100;
@@ -90,8 +94,7 @@
     }
     link.appendChild(core.caption(el('span', 'watch-card__sub'), sub));
     card.appendChild(link);
-    if (item.evicted) core.evicted(card, item);
-    else core.addMarks(card, poster, item);
+    core.addMarks(card, poster, item);
     return card;
   }
 
@@ -134,13 +137,12 @@
     var scores = core.scores(item);
     if (scores) poster.appendChild(scores);
     poster.appendChild(core.posterTitle(item.title));
-    var badge = plain || item.evicted ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library);
+    var badge = plain ? null : core.stateBadge(item.download_state, item.download_pct, item.in_library);
     if (badge) poster.appendChild(badge);
     link.appendChild(poster);
     link.appendChild(el('span', 'watch-card__sub', kindLine(item)));
     card.appendChild(link);
-    if (item.evicted) core.evicted(card, item);
-    else core.addMarks(card, poster, item);
+    core.addMarks(card, poster, item);
     return card;
   }
 
@@ -151,9 +153,9 @@
     return (item.kind === 'show' ? 'TV' : 'Movie') + (item.year ? ' · ' + item.year : '');
   }
 
-  /* What a title is, under its name among the suggestions; an evicted one says so. */
+  /* What a title is, under its name among the suggestions. */
   function aboutLine(item) {
-    return (item.subtitle || kindLine(item)) + (item.evicted && item.evicted.step !== 'ready' ? ' · Evicted' : '');
+    return item.subtitle || kindLine(item);
   }
 
   /* ── Motion ── */
@@ -184,13 +186,13 @@
     ], { duration: 340, easing: spring() });
   }
 
-  var KNOWN_BY = ['id', 'data-title-ref', 'data-watch-again', 'data-mark', 'data-mark-toggle'];
+  var KNOWN_BY = ['id', 'data-title-ref', 'data-mark', 'data-mark-toggle'];
 
   /* *node*, off the page or a copy of its own, set over *around* at *rect* to fade: a
      picture of what was there, in which nothing can be found or used. Its masks keep their ids,
      which the picture draws with. */
   function ghost(node, rect, around) {
-    [node].concat(core.toArray(node.querySelectorAll('[id]:not(mask), [data-title-ref], [data-watch-again], [data-mark], [data-mark-toggle]')))
+    [node].concat(core.toArray(node.querySelectorAll('[id]:not(mask), [data-title-ref], [data-mark], [data-mark-toggle]')))
       .forEach(function (n) { KNOWN_BY.forEach(function (name) { n.removeAttribute(name); }); });
     (node.getAnimations ? node.getAnimations() : []).forEach(function (a) { a.cancel(); });
     node.inert = true;
