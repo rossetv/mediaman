@@ -60,6 +60,7 @@ from mediaman.services.infra.storage import (
     get_directory_size,
     get_disk_usage_for_paths,
     is_same_disk,
+    path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
 )
@@ -94,6 +95,7 @@ __all__ = [
     "is_same_disk",
     "no_answer",
     "parse_delete_roots_env",
+    "path_on_delete_root_device",
     "path_within_delete_roots",
     "remove_empty_folders",
     "resolve_safe_outbound_url",

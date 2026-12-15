@@ -278,6 +278,18 @@ def test_a_held_row_scrolled_to_a_card_given_the_focus_without_a_key_is_the_pers
     assert _run("aRowScrolledToAFocusedCard") == {"focused": 5000, "alone": 0}
 
 
+def test_a_card_mostly_shown_at_the_held_place_does_not_make_the_row_the_persons() -> None:
+    assert _run("aRowScrolledWithAFocusedCardMostlyShown") == {"left": 1148}
+
+
+def test_a_card_mostly_hidden_at_the_held_place_makes_the_row_the_persons() -> None:
+    assert _run("aRowScrolledWithAFocusedCardMostlyHidden") == {"left": 1200}
+
+
+def test_a_row_that_grows_leaves_a_focused_card_off_the_screen_where_it_is() -> None:
+    assert _run("aGrowingRowWithAFocusedCardOffTheScreen") == {"left": 500}
+
+
 def test_a_swap_leaves_the_page_where_the_person_had_it() -> None:
     assert _run("aSwap") == {"back": 2000, "withTheRow": 1940, "theirs": 1700, "fromTheTop": 90}
 

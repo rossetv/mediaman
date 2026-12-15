@@ -65,6 +65,23 @@ def path_within_delete_roots(path: str, allowed_roots: list[str]) -> bool:
     return any(root in resolved.parents for root in resolved_roots)
 
 
+def path_on_delete_root_device(path: str, allowed_roots: list[str]) -> bool:
+    """Return False iff *path* exists on a different device from the delete root it falls under.
+
+    The device rule ``delete_tracked_files`` enforces, for callers that judge deletability
+    without deleting. A path that is missing, outside the roots or on a malformed allowlist
+    gives True: containment is ``path_within_delete_roots``'s to judge, and a missing path
+    is skipped by the removal.
+    """
+    try:
+        roots = _validate_delete_roots(allowed_roots)
+        real = Path(path).parent.resolve() / Path(path).name
+        pinned = _pinned_root(real, roots)
+        return os.lstat(real).st_dev == os.stat(pinned).st_dev
+    except (DeletionRefused, OSError, ValueError):
+        return True
+
+
 def unavailable_folder(path: str, allowed_roots: list[str]) -> str | None:
     """Return the folder found missing or empty above *path*, or None if it has content.
 

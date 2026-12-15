@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import smtplib
 import ssl
@@ -25,6 +26,22 @@ from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
 from tests.helpers.plexapi_errors import raised_by_plexapi
+
+
+def _on_other_device(monkeypatch, folder):
+    """Make *folder* report a device different from everything else."""
+    real = os.lstat
+    target = os.path.realpath(folder)
+
+    def lstat(path, *a, **k):
+        st = real(path, *a, **k)
+        if os.fspath(path) != target:
+            return st
+        fields = list(st)
+        fields[2] += 1
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "lstat", lstat)
 
 
 @pytest.fixture(autouse=True)
@@ -363,6 +380,62 @@ class TestDiskUsageAPI:
             f"{tmp_path}/link/anime": "unusable",
             "/elsewhere": "no",
         }
+
+    def test_a_folder_on_another_disk_than_its_delete_root_is_told_apart(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "library"
+        (root / "movies").mkdir(parents=True)
+        (root / "tv").mkdir()
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        _on_other_device(monkeypatch, root / "movies")
+        client = _client(app_factory, authed_client, conn)
+
+        resp = client.get(
+            "/api/settings/disk-usage",
+            params={"path": str(tmp_path), "files": [f"{root}/movies", f"{root}/tv"]},
+        )
+
+        assert resp.json()["deletable"] == {
+            f"{root}/movies": "other_disk",
+            f"{root}/tv": "yes",
+        }
+
+    def test_a_folder_kept_as_its_own_root_beside_its_parent_is_judged_against_itself(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        media = tmp_path / "media"
+        (media / "movies").mkdir(parents=True)
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", f"{media},{media / 'movies'}")
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        _on_other_device(monkeypatch, media / "movies")
+        client = _client(app_factory, authed_client, conn)
+
+        resp = client.get(
+            "/api/settings/disk-usage",
+            params={"path": str(tmp_path), "files": [f"{media}/movies"]},
+        )
+
+        assert resp.json()["deletable"] == {f"{media}/movies": "yes"}
+
+    def test_a_folder_that_links_to_another_disk_is_told_apart(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "library"
+        (root / "movies").mkdir(parents=True)
+        (root / "link").symlink_to(root / "movies")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        _on_other_device(monkeypatch, root / "movies")
+        client = _client(app_factory, authed_client, conn)
+
+        resp = client.get(
+            "/api/settings/disk-usage",
+            params={"path": str(tmp_path), "files": [f"{root}/link"]},
+        )
+
+        assert resp.json()["deletable"] == {f"{root}/link": "other_disk"}
 
     def test_refuses_too_many_folders_to_judge(self, app_factory, authed_client, conn):
         client = _client(app_factory, authed_client, conn)

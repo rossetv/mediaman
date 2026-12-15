@@ -359,9 +359,12 @@
     if (!path || card.asked !== path + '\n' + files.join('\n') || !card.reading) return '';
     var states = isObject(card.reading.deletable) ? card.reading.deletable : {};
     var judged = files.length ? files : [path];
-    var bad = judged.filter(function (f) { return states[f] === 'no' || states[f] === 'unusable'; });
+    var bad = judged.filter(function (f) { return states[f] === 'no' || states[f] === 'unusable' || states[f] === 'other_disk'; });
     if (!bad.length) return '';
     var here = files.length ? 'in ' + listed(bad) + ', so nothing there' : 'in this folder, so nothing here';
+    if (bad.some(function (f) { return states[f] === 'other_disk'; })) {
+      return 'mediaman can’t delete ' + here + ' is ever evicted: it is on a different disk from the allowed folder. Add that disk’s own folder to MEDIAMAN_DELETE_ROOTS.';
+    }
     if (bad.some(function (f) { return states[f] === 'unusable'; })) {
       return 'mediaman can’t delete ' + here + ' is ever evicted: a folder in MEDIAMAN_DELETE_ROOTS can’t be used. Each must be a full path to a real folder, not a link or a system folder.';
     }

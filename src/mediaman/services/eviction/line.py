@@ -35,7 +35,10 @@ from mediaman.services.eviction.copies import hand_picked_ids, is_fresh, lacks_a
 from mediaman.services.eviction.disks import LibraryDisk, library_disks, linked_titles
 from mediaman.services.eviction.playing import PlayingNow
 from mediaman.services.infra import get_string_setting
-from mediaman.services.infra.storage.deletion import path_within_delete_roots
+from mediaman.services.infra.storage.deletion import (
+    path_on_delete_root_device,
+    path_within_delete_roots,
+)
 
 #: The unit of the keep-free amount and the daily limit, as format_bytes shows it.
 GB = 1 << 30
@@ -251,7 +254,10 @@ def _paths(row: sqlite3.Row) -> list[object] | None:
 def _within_roots(row: sqlite3.Row, roots: list[str]) -> bool:
     paths = _paths(row)
     return paths is not None and all(
-        isinstance(p, str) and path_within_delete_roots(p, roots) for p in paths
+        isinstance(p, str)
+        and path_within_delete_roots(p, roots)
+        and path_on_delete_root_device(p, roots)
+        for p in paths
     )
 
 
