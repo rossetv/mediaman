@@ -20,6 +20,7 @@ import contextlib
 import io
 import json
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -98,6 +99,18 @@ _AT_REST = """() => document.getAnimations().every(a => {
   return end === undefined || getComputedStyle(target, pseudoElement).getPropertyValue(prop) === end;
 })"""
 _TWO_FRAMES = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+# An animation reads finished in the first task after its end, but its finish event is sent only
+# with the next frame: what the page does then (a fold shut on `onfinish`) is not yet done. Two
+# frames on, it is; then whether the page is still at rest, as a finish handler may start more.
+# The frames are told by animations of no element, which a paused page clock and `hold` leave be.
+_ENDS_HEARD = f"""async () => {{
+  for (let i = 0; i < 2; i++) {{
+    const probe = new Animation(new KeyframeEffect(null, [], {{ duration: 1 }}), document.timeline);
+    probe.play();
+    await probe.finished;
+  }}
+  return ({_AT_REST})();
+}}"""
 # Once a click's handlers have run, every animation it started is held at its first moment, so the
 # frames a slow machine takes before the first reading cannot play the motion on unseen.
 HOLD_AT_CLICK = """() => addEventListener('click', () => {
@@ -299,9 +312,15 @@ def close(page: Any) -> None:
 
 def settle(page: Any, timeout_ms: int = 10000) -> None:
     """Wait until the page has loaded and every animation with an end has ended and been applied,
-    so the first frame of an action shows the page at rest and computed styles read its end."""
+    so the first frame of an action shows the page at rest and computed styles read its end, and
+    what the page does when an animation ends has been done."""
     page.wait_for_load_state("networkidle")
+    deadline = time.monotonic() + timeout_ms / 1000
     page.wait_for_function(_AT_REST, timeout=timeout_ms)
+    while not page.evaluate(_ENDS_HEARD):
+        left_ms = (deadline - time.monotonic()) * 1000
+        assert left_ms > 0, "the page kept starting animations as each one ended"
+        page.wait_for_function(_AT_REST, timeout=left_ms)
 
 
 def shows_through(page: Any, keep: str, box: dict[str, float]) -> float:
