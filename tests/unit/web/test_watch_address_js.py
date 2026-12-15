@@ -278,7 +278,9 @@ def test_a_held_row_scrolled_to_a_card_given_the_focus_without_a_key_is_the_pers
     assert _run("aRowScrolledToAFocusedCard") == {"focused": 5000, "alone": 0}
 
 
-def test_a_card_only_peeking_into_view_at_the_held_place_does_not_make_the_row_the_persons() -> None:
+def test_a_card_only_peeking_into_view_at_the_held_place_does_not_make_the_row_the_persons() -> (
+    None
+):
     assert _run("aRowScrolledWithAPeekingCardFocused") == {"left": 1148}
 
 
