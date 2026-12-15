@@ -594,9 +594,9 @@ def ask_openai(
             _refused_at = monotonic()
         raise OpenAIUnavailable(refused=refused) from exc
     finally:
-        seconds = monotonic() - started
-        used = _usage_of(usage, output) or so_far.usage(body, seconds)
-        log_usage(kind, "openai", model, seconds, used, conn)
+        elapsed = monotonic() - started
+        used = _usage_of(usage, output) or so_far.usage(body, elapsed)
+        log_usage(kind, "openai", model, elapsed, used, conn)
     if items is None:
         raise OpenAIUnavailable
 

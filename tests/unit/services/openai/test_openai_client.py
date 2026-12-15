@@ -596,9 +596,9 @@ class TestStreamedAnswer:
         [line] = [r.getMessage() for r in caplog.records if "AI usage" in r.getMessage()]
         return int(dict(p.split("=") for p in line.split() if p.count("=") == 1)["output"])
 
-    @pytest.mark.parametrize(("seconds", "low", "high"), [(60, 1, 32_000), (3_600, 32_000, 32_000)])
+    @pytest.mark.parametrize(("seconds", "expected"), [(60, 60 * 200), (3_600, 32_000)])
     def test_a_stream_cut_off_while_the_model_still_thinks_counts_its_thinking(
-        self, conn, monkeypatch, caplog, seconds, low, high
+        self, conn, monkeypatch, caplog, seconds, expected
     ):
         # Thinking is billed but never streamed as text: the cut comes before any.
         events = [
@@ -609,7 +609,7 @@ class TestStreamedAnswer:
         self._clock(monkeypatch, seconds)
         with caplog.at_level(logging.INFO), pytest.raises(OpenAIUnavailable):
             ask_openai("p", conn, on_item=lambda _item: None)
-        assert low <= self._logged_output(caplog) <= high
+        assert self._logged_output(caplog) == expected
 
     def test_a_stream_cut_off_with_no_thinking_counts_only_the_text_it_sent(
         self, conn, monkeypatch, caplog
