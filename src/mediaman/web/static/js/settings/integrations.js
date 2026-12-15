@@ -10,7 +10,7 @@
  *   - Refresh of the shared picks (#btn-refresh-picks), with how long until the next
  *   - The line by the AI switch (#setg-ai-need): a key to save, or the one the provider in use refused
  *   - The section list's badge counting the services whose check failed
- *   - The Email card's fields and mark, for the provider chosen in it
+ *   - The Email card's provider cards, and its fields and mark for the provider chosen in them
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
@@ -19,6 +19,7 @@
  *   MM.settings.savebar.isEdited (settings/savebar.js)
  *   MM.settings.overview.paintService (settings/overview.js)
  *   MM.settings.ai (settings/ai.js) — the AI card, told how its provider answers
+ *   MM.settings.providers (settings/providers.js) — the Email card's provider cards
  *   window.UIFeedback (toasts)
  *
  * Exposes:
@@ -31,6 +32,7 @@
  *   MM.settings.integrations.mailKeys — every setting of every mail provider
  *   MM.settings.integrations.mailOwn(valueOf) — every setting of the chosen mail provider, its choice too
  *   MM.settings.integrations.showMailProvider() — called by savebar.js after it puts values back
+ *   MM.settings.integrations.chooseMailProvider(provider, focus) — a provider's card was chosen
  */
 (function () {
   'use strict';
@@ -54,6 +56,13 @@
 
   /* The provider whose fields the card shows now; null before the page is first drawn. */
   var shownMail = null;
+  /* By provider, the last answer of a check of its saved values and of its typed ones, each with the
+     values of its own fields it checked. */
+  var mailAnswers = {};
+  /* The provider whose typed values the header's answer is of; null when it is of the saved ones. */
+  var mailPillTyped = null;
+  /* The provider shown when the Email card's Test was last pressed: its answer is that one's. */
+  var mailTested = null;
   /* Whether that is not the provider saved. */
   var otherMail = false;
   /* Extra room under the list that keeps it from scrolling back, and what it was before. */
@@ -63,7 +72,7 @@
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  /* Another provider changes what is above and below the select. Scrolled back to where it stood, it stays
+  /* Another provider changes what is above and below its cards. Scrolled back to where they stood, they stay
      under the pointer; at the end of the list that needs room, kept until the person scrolls up from it. */
   function keepSelect(scroller, to) {
     var slack = to - (scroller.scrollHeight - scroller.clientHeight);
@@ -75,7 +84,7 @@
       if (fresh) {
         var mine = held;
         // The page's own scroll to `at` and the settling of the swap's height are no leaving of it; the room
-        // goes only as far as the person scrolls up from it, so the select keeps pace with the wheel.
+        // goes only as far as the person scrolls up from it, so the cards keep pace with the wheel.
         scroller.addEventListener('scroll', function release() {
           if (held !== mine) { scroller.removeEventListener('scroll', release); return; }
           var up = mine.at - scroller.scrollTop;
@@ -93,10 +102,10 @@
     scroller.scrollTop = to;
   }
 
-  function easeMailSwap(swap, was, scroller, select, from) {
+  function easeMailSwap(swap, was, scroller, anchor, from) {
     var now = swap.offsetHeight;
     if (scroller) {
-      var off = select.getBoundingClientRect().top - from;
+      var off = anchor.getBoundingClientRect().top - from;
       if (off) keepSelect(scroller, scroller.scrollTop + off);
     }
     if (!was || was === now || !swap.animate || reducedMotion()) return;
@@ -117,6 +126,49 @@
     return provider === 'mailgun' ? ['mailgun_domain', 'mailgun_api_key'] : MAIL_FIELDS[provider];
   }
   function mailCheckFields(valueOf) { return mailCheckOf(mailProvider(valueOf)); }
+
+  /* A field's saved value. Before the save bar has read the page, the page holds what is saved. */
+  function savedField(id) {
+    var sb = MM.settings.savebar;
+    var kept = sb && sb.savedValue ? sb.savedValue(id) : undefined;
+    return kept === undefined ? fieldValue(id) : kept;
+  }
+
+  function mailValues(p, valueOf) { return JSON.stringify(MAIL_OWN[p].map(valueOf)); }
+
+  /* How a provider's last check answered, while its fields still hold what it checked; '' else. */
+  function mailAnswerOf(p) {
+    var now = mailValues(p, fieldValue);
+    var held = ['typed', 'saved'].map(function (k) { return (mailAnswers[p] || {})[k]; })
+      .filter(function (a) { return a && a.values === now; })[0];
+    return held ? held.tone : '';
+  }
+
+  /* What an SMTP server refuses is a login; any other provider, a key. */
+  function refusedWord(tone, p) { return tone === 'refused' && p === 'smtp' ? 'Login refused' : SHORT[tone]; }
+
+  /* The mail provider saved; until the save bar knows, `chosen`. */
+  function savedMail(chosen) {
+    var sb = MM.settings.savebar;
+    var kept = sb && sb.savedValue ? sb.savedValue('mail_provider') : undefined;
+    return MAIL_FIELDS.hasOwnProperty(kept) ? kept : kept === undefined ? chosen : 'mailgun';
+  }
+
+  /* A mail provider's card: how its last check answered, else whether it is the one in use or has
+     what it needs to send saved. */
+  function mailState(p, saved) {
+    var tone = mailAnswerOf(p);
+    if (tone === 'ok') return { text: 'Connected' };
+    if (tone === 'err' || tone === 'refused') return { text: refusedWord(tone, p), cls: 'is-err' };
+    var setUp = mailCheckOf(p).every(savedField);
+    if (!setUp) return { text: 'Not set up', cls: 'is-off' };
+    return p === saved ? { text: 'In use' } : { text: 'Not in use', cls: 'is-off' };
+  }
+
+  function drawMailCards(chosen, saved) {
+    var group = document.querySelector('#intg-email .ai2-provs');
+    if (group) MM.settings.providers.draw(group, chosen, function (p) { return mailState(p, saved); });
+  }
 
   /* The AI provider the settings choose: its key is the AI's to check. */
   function aiProvider(valueOf) { return valueOf('ai_provider') === 'anthropic' ? 'anthropic' : 'openai'; }
@@ -219,11 +271,11 @@
   // A throttled service is not a disconnected one, so a 429 gets the
   // warning tone, which the list's badge does not count. One that answered and
   // turned the credentials away is told apart from one not answering. Returns the label.
-  function setFailedStatus(service, err) {
+  function setFailedStatus(service, err, typed) {
     var limited = !!err && err.status === 429;
     var refused = !!err && typeof err.error === 'string' && /^auth_failed\b/.test(err.error);
     var label = limited ? 'Rate limited' : MM.api.messageOf(err, 'Connection failed');
-    MM.settings.integrations.setConnStatus(service, limited ? 'warn' : refused ? 'refused' : 'err', label);
+    MM.settings.integrations.setConnStatus(service, limited ? 'warn' : refused ? 'refused' : 'err', label, typed);
     return label;
   }
 
@@ -491,7 +543,15 @@
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
        and an optional service left unset shows nothing. */
     setConnStatus: function (service, tone, label, typed) {
-      var word = SHORT[tone] || label;
+      // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.
+      var mailOf = null;
+      if (service === 'email' && tone !== 'untested') {
+        mailOf = typed ? mailTested || shownMail : savedMail(mailProvider(fieldValue));
+        mailAnswers[mailOf] = mailAnswers[mailOf] || {};
+        mailAnswers[mailOf][typed ? 'typed' : 'saved'] = { tone: tone, values: mailValues(mailOf, typed ? fieldValue : savedField) };
+        mailPillTyped = typed ? mailOf : null;
+      }
+      var word = (mailOf && refusedWord(tone, mailOf)) || SHORT[tone] || label;
       var optional = AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
@@ -514,6 +574,7 @@
       if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word, optional);
       MM.settings.integrations.paintListCount();
       if (service === 'ai' && MM.settings.ai) MM.settings.ai.conn(tone, label);
+      if (mailOf && shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
       // The provider took the saved key, which the server has forgotten refusing.
       if (service === 'ai' && tone === 'ok' && aiRefused && !typed) {
         aiRefused = false;
@@ -586,23 +647,23 @@
     mailKeys: MAIL_KEYS,
     mailOwn: function (valueOf) { return ['mail_provider'].concat(MAIL_OWN[mailProvider(valueOf)]); },
 
-    /* Shows the Email card's fields for the provider its select holds. The card's mark follows the
+    /* Shows the Email card's fields for the provider its cards choose. The card's mark follows the
        choice; the overview's is the saved provider's, as is the status it sits beside. */
     showMailProvider: function () {
-      var select = document.getElementById('mail_provider');
-      if (!select) return;
+      var choice = document.getElementById('mail_provider');
+      if (!choice) return;
+      var anchor = document.querySelector('#intg-email .ai2-provs') || choice;
       var provider = mailProvider(fieldValue);
       var sb = MM.settings.savebar;
-      var kept = sb && sb.savedValue ? sb.savedValue('mail_provider') : undefined;
-      var saved = MAIL_FIELDS.hasOwnProperty(kept) ? kept : kept === undefined ? provider : 'mailgun';
-      var card = select.closest('.intg-card');
+      var saved = savedMail(provider);
+      var card = choice.closest('.intg-card');
       // Nothing saved to send with has no answer to hide: the pill goes on saying "Not set up".
       var setUp = !sb || !sb.savedValue || mailCheckOf(saved).every(function (id) { return sb.savedValue(id); });
       var swap = document.querySelector('.mail-swap');
       var moves = !!swap && shownMail !== null && shownMail !== provider;
       var scroller = moves && card ? card.closest('.stx__body') : null;
       var was = moves ? swap.offsetHeight : 0;
-      var from = scroller ? select.getBoundingClientRect().top : 0;
+      var from = scroller ? anchor.getBoundingClientRect().top : 0;
       document.querySelectorAll('[data-shown-by="mail_provider"]').forEach(function (row) {
         if (!row.closest('.mail-set')) row.hidden = row.getAttribute('data-shown-for') !== provider;
       });
@@ -617,8 +678,9 @@
       if (port) port.setAttribute('placeholder', fieldValue('smtp_security') === 'tls' ? '465' : '587');
       otherMail = provider !== saved;
       if (card) card.classList.toggle('is-other-provider', otherMail && setUp);
-      if (moves) easeMailSwap(swap, was, scroller, select, from);
+      if (moves) easeMailSwap(swap, was, scroller, anchor, from);
       shownMail = provider;
+      MM.settings.integrations.settleMailAnswer();
       document.querySelectorAll('[data-mark-of="email"]').forEach(function (tile) {
         var mark = (tile.closest('.intg-card') ? provider : saved) === 'mailgun' ? 'mailgun' : 'email';
         tile.className = tile.className.replace(/\bgy-[\w-]+/, 'gy-' + mark);
@@ -657,14 +719,32 @@
       if (sb) sb.markDirty();
     },
 
+    /* A mail field was edited or put back: an answer of other values than the fields hold is no longer
+       told, and the header's, of typed values gone, is asked of the saved settings again. */
+    settleMailAnswer: function () {
+      if (shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
+      if (!mailPillTyped || mailAnswers[mailPillTyped].typed.values === mailValues(mailPillTyped, fieldValue)) return;
+      mailPillTyped = null;
+      autoTest(AUTO_CHECKS.filter(function (c) { return c.service === 'email'; }), savedField);
+    },
+
+    /* The person chose a provider's card: as a field typed in, its choice is an edit. */
+    chooseMailProvider: function (provider, focus) {
+      var input = document.getElementById('mail_provider');
+      if (!input || input.value === provider) return;
+      input.value = provider;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (focus) document.querySelector('#intg-email .ai2-prov[data-prov="' + provider + '"]').focus();
+    },
+
     /* A field a save was refused for sits in a provider not shown: that provider is chosen, as if by
        the person. */
     showField: function (field) {
       if (MM.settings.ai) MM.settings.ai.showField(field);
       var set = field && field.closest && field.closest('.mail-set');
-      var select = document.getElementById('mail_provider');
-      if (!set || !select || !set.hidden) return;
-      select.value = set.getAttribute('data-shown-for');
+      var choice = document.getElementById('mail_provider');
+      if (!set || !choice || !set.hidden) return;
+      choice.value = set.getAttribute('data-shown-for');
       MM.settings.integrations.changeMailProvider();
     },
 
@@ -697,6 +777,7 @@
         var run = begin(service);
         // Values the card holds and the server has not are tested in place of the saved ones.
         var typed = !!btn && self.hasEdits(btn);
+        if (service === 'email') mailTested = shownMail;
         var card = btn && btn.closest('.intg-card');
         self.setConnStatus(service, 'untested', 'Testing…');
         if (btn) self.announce(service, '');
@@ -722,7 +803,7 @@
             if (!isNewest(service, run)) return;
             if (err && err.error === 'reauth_cancelled') { untested(service, btn); btn = null; return; }
             // MM.api rejects on ok:false too, so a failed test lands here.
-            var label = setFailedStatus(service, err);
+            var label = setFailedStatus(service, err, typed);
             // A throttled test did not fail; the button says to try again later.
             if (btn) { btn.textContent = (err && err.status === 429) ? 'Try later' : 'Failed'; self.announce(service, said(btn, label)); }
             // Over another mail provider's fields the card's own line is hidden: its answer is told here.
@@ -748,8 +829,14 @@
         });
       });
 
-      var mailSelect = document.getElementById('mail_provider');
-      if (mailSelect) mailSelect.addEventListener('change', self.changeMailProvider);
+      var mailChoice = document.getElementById('mail_provider');
+      if (mailChoice) mailChoice.addEventListener('input', self.changeMailProvider);
+      MAIL_KEYS.forEach(function (id) {
+        var el = id !== 'mail_provider' && document.getElementById(id);
+        if (el) el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', self.settleMailAnswer);
+      });
+      var mailCards = document.querySelector('#intg-email .ai2-provs');
+      if (mailCards) MM.settings.providers.bind(mailCards, self.chooseMailProvider);
       var mailSecurity = document.getElementById('smtp_security');
       if (mailSecurity) mailSecurity.addEventListener('change', self.showMailProvider);
       self.stackMailProviders();

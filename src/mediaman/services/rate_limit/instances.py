@@ -1,7 +1,7 @@
 """Shared rate-limiter instances used across multiple route modules.
 
 Centralising these here prevents the same limiter being declared twice
-(once in subscribers.py, once in settings.py) with potentially different
+(once in newsletter.py, once in settings.py) with potentially different
 parameters that silently diverge over time.
 
 Lives here rather than in ``infra`` so that ``infra`` does not import from
@@ -20,7 +20,7 @@ from mediaman.services.rate_limit.limiters import RateLimiter
 # module-scope lock is needed because every mutation path goes through that
 # instance lock, not through module-level state changes.
 
-# Newsletter send limiter — shared by subscribers.py (/api/newsletter/send).
+# Newsletter send limiter — shared by newsletter.py (/api/newsletter/send).
 # 3 sends per 5 minutes per admin, 10 per day.
 NEWSLETTER_LIMITER = RateLimiter(max_attempts=3, window_seconds=300, max_per_day=10, key="actor")
 
@@ -49,14 +49,6 @@ SETTINGS_AUTO_TEST_LIMITER = RateLimiter(
     max_attempts=40, window_seconds=60, max_per_day=400, key="actor"
 )
 
-# Subscriber add/remove limiter for the admin /api/subscribers endpoints.
-# Looser than the newsletter-send limiter (which spawns mail) but still
-# bounded so a compromised admin token cannot script thousands of
-# add/remove operations. 5 per minute, 50 per day per actor.
-SUBSCRIBER_WRITE_LIMITER = RateLimiter(
-    max_attempts=5, window_seconds=60, max_per_day=50, key="actor"
-)
-
 # Manual-scan trigger limiter for /api/scan/trigger and the related
 # admin-initiated scan operations. Manual scans are heavy (Plex
 # round-trips + Sonarr/Radarr fan-out), so a much tighter cap than the
@@ -80,5 +72,4 @@ __all__ = [
     "SETTINGS_TEST_LIMITER",
     "SETTINGS_UNTICKETED_LIMITER",
     "SETTINGS_WRITE_LIMITER",
-    "SUBSCRIBER_WRITE_LIMITER",
 ]

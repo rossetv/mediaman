@@ -11,7 +11,7 @@ submodules:
 * weekly      — new titles, coming titles, evicted titles, the storage line.
 * summary     — the shared suggestions and a person's own picks.
 * enrich      — per-card Arr download-state annotation.
-* subscribers — subscriber resolution, per-subscriber render/send loop.
+* recipients  — who gets it, per-recipient render/send loop.
 
 Callers keep importing ``send_newsletter`` and ``NewsletterConfigError``
 from mediaman.services.newsletter.
@@ -36,9 +36,9 @@ from mediaman.services.mail.provider import (
 
 from ._types import EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
 from .enrich import _annotate_rec_download_states
+from .recipients import _account_addresses, _load_recipients, _send_to_recipients
 from .render import _TEMPLATE_DIR, _build_subject, _get_jinja_env
 from .sent import WEEK, Sent, this_week, write_sent
-from .subscribers import _account_addresses, _load_subscribers, _send_to_subscribers
 from .summary import _load_recommendations, load_own_picks
 from .weekly import (
     count_evictions,
@@ -133,8 +133,7 @@ def send_newsletter(
 ) -> SendResult:
     """Send the newsletter to whoever gets the weekly email, or to specific recipients.
 
-    The weekly email goes to every user with an email who has it on, and to the guest
-    subscribers whose address is no user's (``weekly_recipients``).
+    The weekly email goes to every user with an email who has it on (``weekly_recipients``).
 
     Nothing is sent when there is nothing to say: no new title, no pick, no title coming and
     no eviction in the window. The evictions listed are those that really happened, whatever
@@ -142,7 +141,7 @@ def send_newsletter(
 
     With *mark_notified* this is the weekly mail: its window runs from when the last one went,
     and once this week's has gone a later one before the next slot goes only to those it
-    missed. Without it (an admin's send to chosen subscribers) it covers the last 7 days and
+    missed. Without it (an admin's send to chosen recipients) it covers the last 7 days and
     goes to everyone named, leaving the weekly record alone.
 
     Returns how many addresses were mailed out of how many were tried, and whether email
@@ -154,18 +153,18 @@ def send_newsletter(
         return SendResult(configured=False)
     base_url = mail_settings.base_url
 
-    subscriber_emails = _load_subscribers(conn, recipients)
-    if subscriber_emails is None:
+    recipient_emails = _load_recipients(conn, recipients)
+    if recipient_emails is None:
         return SendResult()
 
     # Compute now once so all sections share the same reference time
     # and cannot straddle midnight.
     now = now_utc()
     week = this_week(conn, now) if mark_notified else Sent(now - WEEK, now, frozenset())
-    # Capitals aside: an address once mailed from a guest row may now be a user's.
+    # Capitals aside: an address may have been mailed written another way.
     mailed = {address.lower() for address in week.to}
-    subscriber_emails = [e for e in subscriber_emails if e.lower() not in mailed]
-    if not subscriber_emails:
+    recipient_emails = [e for e in recipient_emails if e.lower() not in mailed]
+    if not recipient_emails:
         logger.debug("newsletter.skipped", extra={"reason": "sent_this_week"})
         return SendResult()
     since = week.since
@@ -179,7 +178,7 @@ def send_newsletter(
             conn, check_enabled=False, base_url=base_url, secret_key=secret_key
         )
         own_picks = load_own_picks(
-            conn, subscriber_emails, now, base_url=base_url, secret_key=secret_key
+            conn, recipient_emails, now, base_url=base_url, secret_key=secret_key
         )
     new_items, more_new = load_new_titles(conn, secret_key, base_url, now, since)
     coming_items = load_coming_up(conn, secret_key, base_url, now)
@@ -193,8 +192,8 @@ def send_newsletter(
     if rec_items:
         _annotate_rec_download_states(rec_items, conn, secret_key)
 
-    successfully_sent = _send_to_subscribers(
-        recipient_emails=subscriber_emails,
+    successfully_sent = _send_to_recipients(
+        recipient_emails=recipient_emails,
         new_items=new_items,
         more_new=more_new,
         coming_items=coming_items,
@@ -223,12 +222,12 @@ def send_newsletter(
         "newsletter.sent",
         extra={
             "sent": len(successfully_sent),
-            "total": len(subscriber_emails),
+            "total": len(recipient_emails),
             "new": len(new_items) + more_new,
             "evicted": len(evicted_items),
         },
     )
-    return SendResult(sent=len(successfully_sent), attempted=len(subscriber_emails))
+    return SendResult(sent=len(successfully_sent), attempted=len(recipient_emails))
 
 
 def _preheader(

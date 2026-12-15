@@ -2,7 +2,7 @@
 
 A person chooses three kinds: the weekly email, a note when something they asked for is
 ready, and updates while it is searched for. A person who never chose the weekly email gets
-it unless their address left the newsletter before (an inactive ``subscribers`` row).
+it.
 """
 
 from __future__ import annotations
@@ -18,18 +18,15 @@ class Choices(TypedDict):
 
 
 class Recipient(NamedTuple):
-    """One address the weekly email goes to; *username* is None for a guest subscriber."""
+    """One address the weekly email goes to, and the user it is."""
 
     address: str
-    username: str | None
+    username: str
     is_admin: bool
 
 
 #: Whether the ``admin_users`` row aliased ``u`` gets the weekly email.
-WEEKLY_SQL = (
-    "COALESCE(u.notify_weekly, NOT EXISTS (SELECT 1 FROM subscribers s"
-    " WHERE u.email IS NOT NULL AND s.email = u.email COLLATE NOCASE AND s.active = 0))"
-)
+WEEKLY_SQL = "COALESCE(u.notify_weekly, 1)"
 
 _COLUMNS = {"weekly": "notify_weekly", "ready": "notify_ready", "updates": "notify_updates"}
 
@@ -60,9 +57,7 @@ def apply_choices(
 ) -> bool:
     """Write the choices given (None leaves one as it is) inside the caller's transaction.
 
-    A guest subscriber at the user's address is left as it is: while a user holds the address
-    their choice decides, and once none does the guest gets the weekly email again. False when
-    there is no such user.
+    False when there is no such user.
     """
     given = {"weekly": weekly, "ready": ready, "updates": updates}
     changes = {_COLUMNS[name]: int(value) for name, value in given.items() if value is not None}
@@ -84,25 +79,17 @@ def set_choices(conn: sqlite3.Connection, username: str, **choices: bool | None)
 
 
 def weekly_recipients(conn: sqlite3.Connection) -> list[Recipient]:
-    """Users with an email who get the weekly email, then active guest subscribers whose
-    address is no user's; each address once, capitals aside."""
+    """Users with an email who get the weekly email; each address once, capitals aside."""
     users = conn.execute(
-        f"SELECT u.username, u.email, u.role, {WEEKLY_SQL} AS weekly FROM admin_users u"
-        " WHERE u.email IS NOT NULL AND u.email != '' ORDER BY u.id"
+        f"SELECT u.username, u.email, u.role FROM admin_users u"
+        f" WHERE u.email IS NOT NULL AND u.email != '' AND {WEEKLY_SQL} ORDER BY u.id"
     ).fetchall()
-    # A user who turned the weekly email off must not get it again through a subscriber row.
-    users_addresses = {row["email"].lower() for row in users}
     sent: set[str] = set()
     recipients: list[Recipient] = []
     for row in users:
-        if row["weekly"] and row["email"].lower() not in sent:
+        if row["email"].lower() not in sent:
             sent.add(row["email"].lower())
             recipients.append(Recipient(row["email"], row["username"], row["role"] == "admin"))
-    for row in conn.execute("SELECT email FROM subscribers WHERE active = 1 ORDER BY id"):
-        key = row["email"].lower()
-        if key not in users_addresses and key not in sent:
-            sent.add(key)
-            recipients.append(Recipient(row["email"], None, False))
     return recipients
 
 

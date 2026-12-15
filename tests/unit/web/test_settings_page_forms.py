@@ -105,8 +105,7 @@ def test_every_setting_on_the_page_is_sent_when_it_is_saved(settings_html):
         ["node", str(harness), "payloadKeys"], capture_output=True, text=True, check=True
     )
 
-    # the subscriber to add has its own button
-    on_page = _parse(settings_html).settings - {"new-subscriber-email"}
+    on_page = _parse(settings_html).settings
     assert "base_url" in on_page
     assert on_page - set(json.loads(sent.stdout)) == set()
 

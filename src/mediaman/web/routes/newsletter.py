@@ -1,5 +1,5 @@
-"""Subscriber management API endpoints (admin only). There is no separate page; subscribers are
-managed from the Settings page.
+"""The newsletter: who gets it and Send now for the Settings page (admin only), and the
+unsubscribe link in each copy.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from pydantic import BaseModel
 
 from mediaman.core.audit import security_event, security_event_or_raise
 from mediaman.core.format import mask_email
-from mediaman.core.time import now_iso
 from mediaman.crypto import validate_unsubscribe_token
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.infra import SafeHTTPError, get_string_setting
@@ -30,24 +29,10 @@ from mediaman.services.rate_limit import RateLimiter, get_client_ip
 from mediaman.services.rate_limit.instances import (
     NEWSLETTER_LIMITER as _NEWSLETTER_LIMITER,
 )
-from mediaman.services.rate_limit.instances import (
-    SUBSCRIBER_WRITE_LIMITER as _SUBSCRIBER_WRITE_LIMITER,
-)
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin
-from mediaman.web.repository.subscribers import (
-    AddSubscriberOutcome,
-    deactivate_subscriber,
-    delete_subscriber,
-    find_subscriber_by_id,
-    find_subscriber_status_by_email,
-    find_user_by_email,
-    list_subscribers,
-    list_turned_off_users,
-    try_add_subscriber,
-)
+from mediaman.web.repository.newsletter import find_user_by_email, list_turned_off_users
 from mediaman.web.responses import respond_err, respond_ok
-from mediaman.web.routes._ids import RowId
 from mediaman.web.routes.users.rate_limits import too_many
 
 
@@ -59,9 +44,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-#: Uniform confirmation message returned for both the "present and active",
-#: "already inactive", and "not found" cases, so the endpoint cannot be used
-#: as a subscriber-membership oracle.
+#: Uniform confirmation message returned for both the "getting it",
+#: "already off", and "not found" cases, so the endpoint cannot be used
+#: as a membership oracle.
 _UNSUB_CONFIRMATION_MSG = "If that address was subscribed, it has now been removed."
 _UNSUB_ALREADY_MSG = "This address is already unsubscribed."
 
@@ -82,7 +67,8 @@ def _resolve_newsletter_recipients(
     """Resolve the requested recipient list to deliverable addresses.
 
     The raw list is normalised, intersected with who gets the weekly email (users who have it
-    on, and guests) so the endpoint can only mail an opted-in address, then filtered for CRLF injection and email format.
+    on) so the endpoint can only mail an opted-in address, then filtered for CRLF injection and
+    email format.
     Returns (recipients, rejected); rejected counts candidates that passed the intersection
     but failed that check, and feeds the newsletter.sent audit detail.
     """
@@ -107,9 +93,8 @@ def _resolve_newsletter_recipients(
 
 @router.get("/api/subscribers")
 def api_list_subscribers(username: str = Depends(get_current_admin)) -> JSONResponse:
-    """The guest subscribers, with who the weekly email goes to and the users who turned it off."""
+    """Who the weekly email goes to, and the users who turned it off."""
     conn = get_db()
-    subs = list_subscribers(conn)
     return JSONResponse(
         {
             "recipients": [
@@ -119,103 +104,8 @@ def api_list_subscribers(username: str = Depends(get_current_admin)) -> JSONResp
                 {"username": name, "email": address}
                 for name, address in list_turned_off_users(conn)
             ],
-            "subscribers": [
-                {
-                    "id": s.id,
-                    "email": s.email,
-                    "active": s.active,
-                    "created_at": s.created_at,
-                }
-                for s in subs
-            ],
         }
     )
-
-
-@router.post("/api/subscribers")
-def api_add_subscriber(
-    request: Request,
-    email: str = Form(default=""),
-    username: str = Depends(get_current_admin),
-) -> JSONResponse:
-    """Add a new subscriber. The SELECT-then-INSERT race is closed in the repository's
-    try_add_subscriber (BEGIN IMMEDIATE plus unique-index fallback); the route only maps
-    outcomes to HTTP responses.
-    """
-    reserved = _SUBSCRIBER_WRITE_LIMITER.reserve(username)
-    if reserved is None:
-        logger.warning("subscriber.add_throttled user=%s", _sanitise_log_field(username))
-        return too_many(_SUBSCRIBER_WRITE_LIMITER, username)
-    email = email.strip().lower()
-    if not _validate_email(email):
-        _SUBSCRIBER_WRITE_LIMITER.release(username, reserved)
-        return respond_err("invalid_email", status=422, message="Invalid email address")
-
-    conn = get_db()
-    if find_user_by_email(conn, email) is not None:
-        _SUBSCRIBER_WRITE_LIMITER.release(username, reserved)
-        return respond_err(
-            "is_user",
-            status=409,
-            message="That address belongs to a user, who already gets it unless they turned it off.",
-        )
-    now = now_iso()
-    try:
-        outcome = try_add_subscriber(conn, email=email, now=now)
-    except sqlite3.Error:
-        logger.exception("subscriber.add failed user=%s", _sanitise_log_field(username))
-        return respond_err("internal_error", status=500, message="Couldn’t add subscriber.")
-
-    if outcome is not AddSubscriberOutcome.ADDED:
-        _SUBSCRIBER_WRITE_LIMITER.release(username, reserved)
-    if outcome is AddSubscriberOutcome.ALREADY_SUBSCRIBED:
-        return respond_err("already_subscribed", status=409, message="Email already subscribed")
-    if outcome is AddSubscriberOutcome.OPTED_OUT:
-        return respond_err(
-            "opted_out",
-            status=409,
-            message="This address has unsubscribed.",
-        )
-
-    logger.info("Subscriber added: %s by %s", mask_email(email), _sanitise_log_field(username))
-    security_event(
-        conn,
-        event="subscriber.added",
-        actor=username,
-        ip=get_client_ip(request),
-        detail={"email": email},
-    )
-    return respond_ok({"email": email}, status=201)
-
-
-@router.delete("/api/subscribers/{subscriber_id}")
-def api_remove_subscriber(
-    request: Request,
-    subscriber_id: RowId,
-    username: str = Depends(get_current_admin),
-) -> JSONResponse:
-    reserved = _SUBSCRIBER_WRITE_LIMITER.reserve(username)
-    if reserved is None:
-        logger.warning("subscriber.remove_throttled user=%s", _sanitise_log_field(username))
-        return too_many(_SUBSCRIBER_WRITE_LIMITER, username)
-    conn = get_db()
-    email = find_subscriber_by_id(conn, subscriber_id)
-    if email is None:
-        _SUBSCRIBER_WRITE_LIMITER.release(username, reserved)
-        return respond_err("not_found", status=404, message="Subscriber not found")
-
-    with conn:
-        delete_subscriber(conn, subscriber_id)
-        security_event_or_raise(
-            conn,
-            event="subscriber.removed",
-            actor=username,
-            ip=get_client_ip(request),
-            detail={"id": subscriber_id, "email": email},
-        )
-
-    logger.info("Subscriber removed: %s by %s", mask_email(email), _sanitise_log_field(username))
-    return respond_ok()
 
 
 def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
@@ -375,7 +265,9 @@ def api_send_newsletter(
             rejected,
         )
         return respond_err(
-            "no_valid_recipients", status=400, message="No matching active subscribers"
+            "no_valid_recipients",
+            status=400,
+            message="None of those addresses gets the weekly email",
         )
 
     with _send_lock:
@@ -487,13 +379,8 @@ def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
     conn = get_db()
     owner = find_user_by_email(conn, email_from_token)
     choices = user_choices(conn, owner) if owner is not None else None
-    sub_status = find_subscriber_status_by_email(conn, email_from_token)
-    # Anything still sending to this address counts, as the POST turns off both.
-    still_on = (choices is not None and choices["weekly"]) or (
-        sub_status is not None and sub_status[1]
-    )
     # An unknown address gets the same page, so the link is no oracle for who is listed.
-    if not still_on:
+    if choices is None or not choices["weekly"]:
         return _render_result(request, _UNSUB_ALREADY_MSG, success=True)
 
     templates = cast(Jinja2Templates, request.app.state.templates)
@@ -540,47 +427,19 @@ def unsubscribe_confirm(
 
     conn = get_db()
     owner = find_user_by_email(conn, email_from_token)
-    sub_status = find_subscriber_status_by_email(conn, email_from_token)
-
-    if owner is not None:
-        # A user's weekly email follows their own choice, so it is that which goes off.
-        with conn:
-            apply_choices(conn, owner, weekly=False)
-            if sub_status is not None and sub_status[1]:
-                deactivate_subscriber(conn, sub_status[0])
-            security_event_or_raise(
-                conn,
-                event="subscriber.opted_out",
-                actor=email_from_token,
-                ip=get_client_ip(request),
-                detail={"user": owner},
-            )
-        logger.info("Unsubscribed via link: %s", mask_email(email_from_token))
+    if owner is None:
+        # An address nobody holds, such as one from a list since removed: the same page.
+        logger.info("Unsubscribe link used for unknown email: %s", mask_email(email_from_token))
         return _render_result(request, _UNSUB_CONFIRMATION_MSG, success=True)
 
-    if sub_status is None:
-        logger.info("Unsubscribe link used for unknown email: %s", mask_email(email_from_token))
-        return _render_result(
-            request,
-            _UNSUB_CONFIRMATION_MSG,
-            success=True,
+    with conn:
+        apply_choices(conn, owner, weekly=False)
+        security_event_or_raise(
+            conn,
+            event="subscriber.opted_out",
+            actor=email_from_token,
+            ip=get_client_ip(request),
+            detail={"user": owner},
         )
-
-    sub_id, is_active = sub_status
-    if is_active:
-        with conn:
-            deactivate_subscriber(conn, sub_id)
-            security_event_or_raise(
-                conn,
-                event="subscriber.opted_out",
-                actor=email_from_token,
-                ip=get_client_ip(request),
-                detail={"id": sub_id},
-            )
-        logger.info("Unsubscribed via link: %s", mask_email(email_from_token))
-
-    return _render_result(
-        request,
-        _UNSUB_CONFIRMATION_MSG,
-        success=True,
-    )
+    logger.info("Unsubscribed via link: %s", mask_email(email_from_token))
+    return _render_result(request, _UNSUB_CONFIRMATION_MSG, success=True)

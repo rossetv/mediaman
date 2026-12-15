@@ -34,17 +34,10 @@
 
       <div class="ai2-sec">
         <div class="ai2-lbl" id="ai2-prov-lbl">Provider</div>
-        <div class="ai2-provs" role="radiogroup" aria-labelledby="ai2-prov-lbl">
-          {% for p in ["openai", "anthropic"] %}
-          <button type="button" class="ai2-prov" role="radio" data-prov="{{ p }}"
-                  aria-checked="{{ 'true' if p == chosen else 'false' }}"{% if p != chosen %} tabindex="-1"{% endif %}>
-            <span class="ai2-prov-logo{% if p == 'anthropic' %} is-claude{% endif %}" aria-hidden="true"><svg focusable="false"><use href="#logo-{{ 'claude' if p == 'anthropic' else 'openai' }}"/></svg></span>
-            <span class="ai2-prov-name">{{ names[p] }}{% if p == "anthropic" %}<small>Anthropic</small>{% endif %}</span>
-            <span class="ai2-prov-st"></span>
-            <span class="ai2-radio" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.4 5 8.8 9.6 3.4"/></svg></span>
-          </button>
-          {% endfor %}
-        </div>
+        {{ c.prov_cards([
+          {"value": "openai", "label": "OpenAI", "logo": "openai"},
+          {"value": "anthropic", "label": "Claude", "maker": "Anthropic", "logo": "claude", "tint": "is-claude"},
+        ], chosen, label_id="ai2-prov-lbl") }}
         <input type="hidden" id="ai_provider" value="{{ chosen }}" aria-label="AI provider">
       </div>
 

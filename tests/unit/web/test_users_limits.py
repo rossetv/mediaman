@@ -1,15 +1,15 @@
-"""The limits on changing users and subscribers: what counts, and how long a refusal says to wait."""
+"""The limits on changing users and sending the newsletter: what counts, and how long a refusal says to wait."""
 
 from __future__ import annotations
 
 import pytest
 
 from mediaman.services.rate_limit import RateLimiter, limiters
-from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER, SUBSCRIBER_WRITE_LIMITER
+from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
 from mediaman.web.auth.password_hash import LastAdminError
 from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.subscribers import router as subscribers_router
+from mediaman.web.routes.newsletter import router as newsletter_router
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
@@ -21,7 +21,7 @@ from mediaman.web.routes.users import (
     crud,
 )
 from mediaman.web.routes.users import router as users_router
-from tests.helpers.factories import insert_admin_user, insert_subscriber
+from tests.helpers.factories import insert_admin_user
 
 _GOOD = "Tr1cky-Enough-Pass"
 _VIC = "/api/users/{vic}"
@@ -40,13 +40,15 @@ def send(app_factory, authed_client, conn):
     """Sends a request as an admin with, or without, a recent password check."""
 
     def _build(*, reauth: bool = True):
-        app = app_factory(users_router, subscribers_router, conn=conn)
+        app = app_factory(users_router, newsletter_router, conn=conn)
         client = authed_client(app, conn, with_reauth=reauth)
         vic = insert_admin_user(conn, username="vic", role="viewer")
         insert_admin_user(conn, username="casey")
+        insert_admin_user(conn, username="reader", role="viewer")
         conn.execute("UPDATE admin_users SET email = 'casey@example.com' WHERE username = 'casey'")
-        insert_subscriber(conn, email="reader@example.com")
-        insert_subscriber(conn, email="left@example.com", active=0)
+        conn.execute(
+            "UPDATE admin_users SET email = 'reader@example.com' WHERE username = 'reader'"
+        )
         conn.commit()
         me = conn.execute("SELECT id FROM admin_users WHERE username = 'admin'").fetchone()["id"]
 
@@ -85,10 +87,6 @@ def _spend(limiter: RateLimiter, actor: str = "admin") -> None:
             "/api/users/change-password",
             {"json": {"old_password": _GOOD, "new_password": _GOOD}},
         ),
-        (422, "POST", "/api/subscribers", {"data": {"email": "nope"}}),
-        (409, "POST", "/api/subscribers", {"data": {"email": "reader@example.com"}}),
-        (409, "POST", "/api/subscribers", {"data": {"email": "left@example.com"}}),
-        (404, "DELETE", "/api/subscribers/999", {}),
         (400, "DELETE", "/api/users/999", {}),
         (400, "DELETE", _ME, {}),
         (404, "PATCH", "/api/users/999/role", {"json": {"role": "admin"}}),
@@ -271,13 +269,6 @@ def test_a_wrong_current_password_counts(send):
         ),
         (_REAUTH_LIMITER, "POST", "/api/auth/reauth", {"json": {"password": "x"}}),
         (_SESSIONS_REVOKE_LIMITER, "POST", "/api/users/sessions/revoke-others", {}),
-        (
-            SUBSCRIBER_WRITE_LIMITER,
-            "POST",
-            "/api/subscribers",
-            {"data": {"email": "a@example.com"}},
-        ),
-        (SUBSCRIBER_WRITE_LIMITER, "DELETE", "/api/subscribers/1", {}),
         (
             NEWSLETTER_LIMITER,
             "POST",

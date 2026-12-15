@@ -107,6 +107,7 @@ class El {
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
   dispatchEvent(e) {
+    if (!e.target) e.target = this;
     const top = this.doc.listeners[e.type] || [];
     top.filter((f) => this.doc.capturing.has(f)).forEach((f) => f(e));
     for (let n = this; n; n = n.parentNode) (n.listeners[e.type] || []).forEach((f) => f.call(n, e));
@@ -280,11 +281,10 @@ async function openLibraries(answer, opts) {
 }
 const plexLists = (...ids) => () => Promise.resolve({ libraries: ids.map((id) => ({ id, title: 'L' + id })) });
 
-// What GET /api/subscribers answers: the guests, and who gets the next weekly email.
-const people = (guests, users = [], turnedOff = []) => ({
-  subscribers: guests,
-  recipients: users.map(([username, email]) => ({ email, username }))
-    .concat(guests.filter((g) => g.active).map((g) => ({ email: g.email, username: null }))),
+// What GET /api/subscribers answers: who gets the next weekly email, each a user named after
+// their address, and who turned it off.
+const people = (addresses, turnedOff = []) => ({
+  recipients: addresses.map((email) => ({ email, username: email.split('@')[0] })),
   turned_off: turnedOff.map(([username, email]) => ({ username, email })),
 });
 const names = (list, cls) => list.children.filter((c) => c.classList.contains(cls));
@@ -350,11 +350,20 @@ async function mailPage(served, scrolls) {
   const bd = h.add('div', { className: 'intg-card-bd' }, card);
   const why = h.add('p', { className: 'intg-why' }, bd);
   const mail = served.mail_provider || 'mailgun';
-  const select = h.add('select', { id: 'mail_provider', value: mail }, bd);
-  ['mailgun', 'ses', 'smtp'].forEach((v) => {
-    const o = h.add('option', { value: v }, select);
-    if (v === mail) o.setAttribute('selected', '');
+  // As _components.html prov_cards draws them, over the hidden input a save sends.
+  const group = h.add('div', { className: 'ai2-provs ai2-provs--3' }, h.add('div', { className: 'ai2-pick' }, bd));
+  group.setAttribute('role', 'radiogroup');
+  const cards = {};
+  [['mailgun', 'Mailgun'], ['ses', 'Amazon SES'], ['smtp', 'SMTP']].forEach(([v, name]) => {
+    const b = h.add('button', { className: 'ai2-prov' }, group);
+    b.setAttribute('role', 'radio');
+    b.setAttribute('data-prov', v);
+    b.setAttribute('data-name', name);
+    b.setAttribute('aria-checked', String(v === mail));
+    h.add('span', { className: 'ai2-prov-st' }, b);
+    cards[v] = b;
   });
+  const choice = h.add('input', { id: 'mail_provider', type: 'hidden', value: mail, defaultValue: mail }, bd);
   const secure = {};
   const row = (provider, ...fields) => {
     const r = h.add('div', { className: 'fld-row' }, bd);
@@ -387,7 +396,7 @@ async function mailPage(served, scrolls) {
   const sent = [];
   const posts = [];
   const toasts = [];
-  const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, fail: null };
+  const m = { h, card, why, pill, cardUse, overviewUse, scroller, test, posts, toasts, group, cards, fail: null };
   const never = () => new Promise(() => {});
   h.ctx.MM.api = {
     get: never, post: (u) => { posts.push(u); return never(); }, messageOf: () => 'x',
@@ -398,7 +407,7 @@ async function mailPage(served, scrolls) {
   h.ctx.UIFeedback.toast = (t) => toasts.push(t);
   h.doc.documentElement.style = { setProperty() {} };
   h.ctx.ResizeObserver = function () { this.observe = () => {}; this.disconnect = () => {}; };
-  ['core/dom.js', 'settings/rows.js', 'settings/integrations.js', 'settings/savebar.js', 'settings/general.js'].forEach((f) => h.load(f));
+  ['core/dom.js', 'settings/rows.js', 'settings/providers.js', 'settings/integrations.js', 'settings/savebar.js', 'settings/general.js'].forEach((f) => h.load(f));
   h.ctx.MM.settings.integrations.init();
   h.ctx.MM.settings.savebar.init({ getPayload: h.ctx.MM.settings.general.collectSettings });
   const el = (id) => h.doc.getElementById(id);
@@ -408,7 +417,9 @@ async function mailPage(served, scrolls) {
     barOn: () => bar.classList.contains('on'),
     // the provider whose fields are on show
     shown: () => h.doc.querySelectorAll('[data-shown-for]').filter((r) => !r.hidden && !(r.parentNode && r.parentNode.hidden)).map((r) => r.getAttribute('data-shown-for')).filter((v, i, all) => all.indexOf(v) === i),
-    choose: (v) => { select.value = v; select.fire('change'); },
+    choose: (v) => cards[v].fire('click'),
+    // each card: chosen or not, in the tab order or not, and its name with its state
+    look: () => Object.keys(cards).map((v) => [v, cards[v].getAttribute('aria-checked'), cards[v].tabIndex, cards[v].getAttribute('aria-label')]),
     type: (id, v) => { el(id).value = v; el(id).fire('input'); },
     save: async () => { save.fire('click'); await h.flush(); h.drain(); await h.flush(); },
     discard: async () => { el('btn-discard').fire('click'); await h.flush(); },
@@ -936,42 +947,11 @@ const scenarios = {
     return out;
   },
 
-  // A subscriber is removed only after the dialog is confirmed.
-  async remove() {
-    const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    const list = h.add('div', { id: 'subscriber-list' });
-    const calls = { deletes: [], toasts: [] };
-    let answer = false;
-    h.ctx.MM.api = {
-      get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }, { id: 2, email: 'b@x', active: true }])),
-      delete: (u) => { calls.deletes.push(u); return Promise.resolve({}); },
-      messageOf: () => 'x',
-    };
-    h.ctx.UIFeedback.confirm = () => Promise.resolve(answer);
-    h.ctx.UIFeedback.success = (m) => calls.toasts.push(m);
-    h.ctx.MM.settings.newsletter.init();
-    await h.flush();
-    const rowsNow = () => names(list, 'sub-row').map((r) => r.dataset.id);
-    const btn = () => list.querySelector('.sub-row[data-id="1"]').querySelector('.link-danger');
-    btn().fire('click');
-    await h.flush();
-    const declined = { deletes: calls.deletes.length, rows: rowsNow(), label: btn().textContent, disabled: btn().disabled };
-    answer = true;
-    const b = btn();
-    b.fire('click');
-    await h.flush();
-    const working = { label: b.textContent, aria: b.getAttribute('aria-label') };
-    const row = list.children[0];
-    row.fire('transitionend', { propertyName: 'height' });
-    return { declined, working, deletes: calls.deletes, rows: rowsNow(), toasts: calls.toasts, idleAria: declined.label };
-  },
-
   // A list that could not load says so as an error, and loads again from its Try again.
   async listRetry() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    const lists = { users: h.add('div', { id: 'user-list' }), subs: h.add('div', { id: 'subscriber-list' }) };
+    const lists = { users: h.add('div', { id: 'user-list' }), summary: h.add('div', { id: 'newsletter-summary' }) };
     let down = true;
     const asked = [];
     h.ctx.MM.api = {
@@ -980,7 +960,7 @@ const scenarios = {
         if (down) return Promise.reject({ status: 500 });
         return Promise.resolve(u === '/api/users'
           ? { current: 'ann', users: [{ id: 1, username: 'ann', role: 'admin' }] }
-          : people([{ id: 1, email: 'a@x', active: true }]));
+          : people(['a@x']));
       },
     };
     h.ctx.MM.settings.users.init();
@@ -996,7 +976,7 @@ const scenarios = {
       retry.fire('click');
       await h.flush();
       out[name].asked = asked.slice();
-      out[name].rows = list.children.map((c) => c.className);
+      out[name].rows = name === 'summary' ? list.textContent : list.children.map((c) => c.className);
       out[name].focused = h.doc.activeElement === list;
       down = true;
     }
@@ -1029,17 +1009,6 @@ const scenarios = {
     await p.h.flush();
     out.retried = { asked, pills: p.pillsEl.querySelectorAll('[data-lib-id]').map((b) => b.dataset.libId) };
     return out;
-  },
-
-  // What the list says of someone who has unsubscribed.
-  async subscriberStates() {
-    const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    const list = h.add('div', { id: 'subscriber-list' });
-    h.ctx.MM.api = { get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }, { id: 2, email: 'b@x', active: false }])) };
-    h.ctx.MM.settings.newsletter.init();
-    await h.flush();
-    return list.querySelectorAll('.sub-stat').map((s) => s.textContent);
   },
 
   // The picture each person gets in the Team list.
@@ -1094,18 +1063,13 @@ const scenarios = {
   async insertOrder() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js'); h.load('settings/users.js');
-    const subList = h.add('div', { id: 'subscriber-list' });
-    const subInput = h.add('input', { id: 'new-subscriber-email', value: 'x@x' });
-    const subBtn = h.add('button', { id: 'btn-add-subscriber' });
     const userList = h.add('div', { id: 'user-list' });
     const adding = userForm(h);
-    let subs = [[1, 'a'], [3, 'c']];
     let users = [[1, 'ann'], [3, 'cat'], [5, 'eve']];
     h.ctx.MM.api = {
       get: (u) => Promise.resolve(u === '/api/users'
         ? { current: 'ann', users: users.map(([id, username]) => ({ id, username, role: 'viewer' })) }
-        : people(subs.map(([id, email]) => ({ id, email, active: true })))),
-      postForm: () => Promise.resolve({}),
+        : people([])),
       post: () => Promise.resolve({}),
       messageOf: () => 'x',
     };
@@ -1113,8 +1077,6 @@ const scenarios = {
     h.ctx.MM.settings.newsletter.init();
     h.ctx.MM.settings.users.init();
     await h.flush();
-    subs = [[1, 'a'], [2, 'b'], [3, 'c'], [4, 'd']];
-    subBtn.fire('click');
     users = [[1, 'ann'], [2, 'bob'], [3, 'cat'], [4, 'dan'], [5, 'eve']];
     adding.send('dan');
     await h.flush();
@@ -1127,7 +1089,7 @@ const scenarios = {
     const roleName = { text: role.textContent, aria: role.getAttribute('aria-label') };
     // the rows already there keep the notes in their forms
     const hints = names(userList, 'usr-row').filter((r) => r.querySelector('form')).map((r) => r.querySelectorAll('.fld-sub').length);
-    return { roleName, hints, subs: names(subList, 'sub-row').map((r) => r.dataset.id), userRows: names(userList, 'usr-row').map((r) => String(r.dataset.userId)) };
+    return { roleName, hints, userRows: names(userList, 'usr-row').map((r) => String(r.dataset.userId)) };
   },
 
   // The add user form that is sending ignores its own toggle and Cancel.
@@ -1193,7 +1155,6 @@ const scenarios = {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/users.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
     h.add('div', { id: 'user-list' });
-    h.add('div', { id: 'subscriber-list' });
     const adding = userForm(h);
     const { add: btnAdd, form, name } = adding;
     const msg = h.doc.getElementById('new-username-why');
@@ -1205,7 +1166,7 @@ const scenarios = {
     h.ctx.MM.api = {
       get: (u) => Promise.resolve(u === '/api/users'
         ? { current: 'ann', users: [] }
-        : people([{ id: 1, email: 'a@x', active: true }])),
+        : people(['a@x'])),
       messageOf: () => 'x',
     };
     h.ctx.MM.reauth = { run: (f) => f() };
@@ -1260,7 +1221,6 @@ const scenarios = {
   async newsletterBusy() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    h.add('div', { id: 'subscriber-list' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
     h.add('div', { id: 'newsletter-recipient-list' }, panel);
     const confirm = h.add('button', { id: 'btn-confirm-newsletter' }, panel);
@@ -1270,7 +1230,7 @@ const scenarios = {
     toggle.textContent = 'Send now';
     let finish;
     h.ctx.MM.api = {
-      get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }])),
+      get: () => Promise.resolve(people(['a@x'])),
       post: () => new Promise((r) => { finish = r; }),
       messageOf: () => 'x',
     };
@@ -1295,7 +1255,6 @@ const scenarios = {
   async newsletterToggle() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    h.add('div', { id: 'subscriber-list' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
     h.add('div', { id: 'newsletter-recipient-list' }, panel);
     h.add('button', { id: 'btn-confirm-newsletter' }, panel);
@@ -1303,7 +1262,7 @@ const scenarios = {
     h.add('span', { id: 'newsletter-send-status' }, panel);
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     toggle.textContent = 'Send now';
-    h.ctx.MM.api = { get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }])), messageOf: () => 'x' };
+    h.ctx.MM.api = { get: () => Promise.resolve(people(['a@x'])), messageOf: () => 'x' };
     h.ctx.MM.settings.newsletter.init();
     await h.flush();
     const said = () => [toggle.textContent, toggle.getAttribute('aria-expanded')];
@@ -1319,7 +1278,6 @@ const scenarios = {
   async newsletterConfirm() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    h.add('div', { id: 'subscriber-list' });
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
     const list = h.add('div', { id: 'newsletter-recipient-list' }, panel);
@@ -1329,7 +1287,7 @@ const scenarios = {
     const sent = [];
     let answer;
     h.ctx.MM.api = {
-      get: () => Promise.resolve(people(['a@x', 'b@x', 'c@x'].map((email, id) => ({ id, email, active: true })))),
+      get: () => Promise.resolve(people(['a@x', 'b@x', 'c@x'])),
       post: (u, b) => { sent.push(b.recipients); return Promise.resolve({ sent_to: b.recipients.length }); },
       messageOf: () => 'x',
     };
@@ -1361,8 +1319,7 @@ const scenarios = {
     const run = async (statuses, started = { ok: true, status: 'started' }) => {
       const h = build();
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-      h.add('div', { id: 'subscriber-list' });
-      const toggle = h.add('button', { id: 'btn-send-newsletter' });
+        const toggle = h.add('button', { id: 'btn-send-newsletter' });
       const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
       h.add('div', { id: 'newsletter-recipient-list' }, panel);
       const confirm = h.add('button', { id: 'btn-confirm-newsletter', textContent: 'Send weekly email' }, panel);
@@ -1371,7 +1328,7 @@ const scenarios = {
       const reads = [];
       h.ctx.MM.api = {
         get: (u) => {
-          if (u === '/api/subscribers') return Promise.resolve(people([{ id: 1, email: 'a@x', active: true }]));
+          if (u === '/api/subscribers') return Promise.resolve(people(['a@x']));
           reads.push(u);
           const next = statuses.shift();
           return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
@@ -1418,7 +1375,6 @@ const scenarios = {
   async panelToggles() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js'); h.load('settings/users.js');
-    h.add('div', { id: 'subscriber-list' });
     h.add('div', { id: 'user-list' });
     const main = h.add('main', { id: 'main' });
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
@@ -1430,7 +1386,7 @@ const scenarios = {
     const { add } = userForm(h);
     let finish;
     h.ctx.MM.api = {
-      get: () => Promise.resolve({ current: 'ann', users: [], ...people([{ id: 1, email: 'a@x', active: true }]) }),
+      get: () => Promise.resolve({ current: 'ann', users: [], ...people(['a@x']) }),
       post: () => new Promise((r) => { finish = r; }),
       messageOf: () => 'x',
     };
@@ -1470,65 +1426,17 @@ const scenarios = {
   async newsletterWithoutFocus() {
     const h = build();
     h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    const list = h.add('div', { id: 'subscriber-list' });
     const main = h.add('main', { id: 'main' });
-    const add = h.add('button', { id: 'btn-add-subscriber' });
-    const email = h.add('input', { id: 'new-subscriber-email', value: 'new@x' });
     const toggle = h.add('button', { id: 'btn-send-newsletter' });
     const panel = h.add('div', { id: 'newsletter-send-panel', hidden: true });
     h.add('div', { id: 'newsletter-recipient-list' }, panel);
     h.ctx.MM.api = {
-      get: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }, { id: 2, email: 'b@x', active: true }])),
-      postForm: () => Promise.resolve({}), delete: () => Promise.resolve({}), messageOf: () => 'x',
+      get: () => Promise.resolve(people(['a@x', 'b@x'])), messageOf: () => 'x',
     };
-    // the dialog gives the focus back to what had it
-    h.ctx.UIFeedback = { success() {}, confirm: () => { const had = h.doc.activeElement; h.body.focus(); return Promise.resolve(true).then((r) => { had.focus(); return r; }); } };
     h.ctx.MM.settings.newsletter.init();
     await h.flush();
     const click = async (b) => { main.focus(); b.fire('click'); const at = h.doc.activeElement; await h.flush(); return at === b; };
-    const out = { open: await click(toggle), close: await click(toggle), add: await click(add) };
-    h.drain();
-    const rm = (i) => names(list, 'sub-row')[i].querySelector('.link-danger');
-    const next = rm(1);
-    await click(rm(0));
-    h.drain();
-    out.next = h.doc.activeElement === next;
-    void email;
-    return out;
-  },
-
-  // A refused or empty Add is told under the field, which is marked invalid until it is edited.
-  async newsletterAddRefused() {
-    const h = build();
-    h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
-    h.add('div', { id: 'subscriber-list' });
-    const row = h.add('div', { className: 'sub-add' });
-    const add = h.add('button', { id: 'btn-add-subscriber' }, row);
-    const email = h.add('input', { id: 'new-subscriber-email', value: '' }, row);
-    h.add('div', { id: 'newsletter-send-panel', hidden: true });
-    let refuse = true;
-    const toasts = [];
-    h.ctx.MM.api = {
-      get: () => Promise.resolve(people([])),
-      postForm: () => (refuse ? Promise.reject({ status: 409 }) : Promise.resolve({})),
-      messageOf: () => 'That address is already on the list.',
-    };
-    h.ctx.UIFeedback = { error: (m) => toasts.push(m), success() {}, confirm: () => Promise.resolve(true) };
-    h.ctx.MM.settings.newsletter.init();
-    await h.flush();
-    const state = () => {
-      const note = h.body.querySelector('.fld-sub.is-err');
-      return { note: note && note.textContent, invalid: email.getAttribute('aria-invalid'), described: !!email.getAttribute('aria-describedby') };
-    };
-    add.fire('click');
-    const empty = state();
-    email.value = 'dup@x';
-    add.fire('click');
-    await h.flush();
-    const refused = state();
-    email.fire('input');
-    const edited = state();
-    return { empty, refused, edited, toasts };
+    return { open: await click(toggle), close: await click(toggle) };
   },
 
   // A field the server refuses is named by its label, in a plain sentence.
@@ -3238,14 +3146,14 @@ const scenarios = {
       if (calm) h.ctx.matchMedia = () => ({ matches: true });
       const page = {};
       const add = (tag, id, parent, more) => { page[id] = h.add(tag, Object.assign({ id }, more), parent); return page[id]; };
-      add('input', 'elsewhere'); add('div', 'user-list'); add('div', 'subscriber-list');
+      add('input', 'elsewhere'); add('div', 'user-list');
       const adding = userForm(h);
       ['add', 'form', 'name', 'submit', 'pw'].forEach((k) => { page[adding[k].id] = adding[k]; });
       adding.pw.value = adding.pw.defaultValue = GOOD;
       add('button', 'btn-send-newsletter');
       const panel = add('div', 'newsletter-send-panel', null, { hidden: true });
       add('div', 'newsletter-recipient-list', panel); add('button', 'btn-confirm-newsletter', panel); add('span', 'newsletter-send-status', panel);
-      const p = { h, page, answer: () => Promise.reject({ message: 'no', status: 400 }), subscribers: () => Promise.resolve(people([{ id: 1, email: 'a@x', active: true }])) };
+      const p = { h, page, answer: () => Promise.reject({ message: 'no', status: 400 }), subscribers: () => Promise.resolve(people(['a@x'])) };
       h.ctx.MM.api = {
         get: (u) => (u === '/api/users' ? Promise.resolve({ current: 'ann', users: [{ id: 2, username: 'bob', role: 'viewer' }] }) : p.subscribers()),
         patch: () => p.answer(), post: () => p.answer(), messageOf: (e) => e.message,
@@ -3316,7 +3224,7 @@ const scenarios = {
       m.open(m.page['btn-send-newsletter']); m.h.drain();
       m.taken();
       away(m, 'newsletter-send-panel');
-      give(people([{ id: 1, email: 'a@x', active: true }]));
+      give(people(['a@x']));
       await m.h.flush();
       out[name] = { created, sent: sent[1].length, listed: m.taken().length };
       if (name !== 'there') continue;
@@ -3622,7 +3530,7 @@ const scenarios = {
     Object.defineProperty(box, 'scrollTop', { get: () => Math.min(raw, room()), set: (v) => { raw = v; } });
     Object.defineProperty(box, 'scrollHeight', { get: () => room() + 500 });
     Object.defineProperty(box, 'clientHeight', { get: () => 500 });
-    m.el('mail_provider').getBoundingClientRect = () => ({ top: 800 - box.scrollTop, bottom: 830 - box.scrollTop });
+    m.group.getBoundingClientRect = () => ({ top: 800 - box.scrollTop, bottom: 830 - box.scrollTop });
     box.scrollTop = 1e6;
     m.choose('smtp');
     box.scrollTop = 1e6;
@@ -3665,6 +3573,95 @@ const scenarios = {
     m.type('ses_region', 'eu-west-1');
     await m.save();
     out.afterSave = look();
+    return out;
+  },
+
+  // The provider is chosen from its cards, by a click or the arrow keys, round at the ends; Discard puts the saved one back.
+  async mailCards() {
+    const m = await mailPage({ mail_provider: 'mailgun' });
+    const now = () => ({ look: m.look().map((c) => c.slice(0, 3)), value: m.value('mail_provider'), shown: m.shown(), bar: m.barOn() });
+    const out = { start: now() };
+    m.cards.mailgun.fire('keydown', { key: 'ArrowLeft' });
+    out.left = Object.assign(now(), { focus: m.h.doc.activeElement === m.cards.smtp });
+    m.cards.smtp.fire('keydown', { key: 'ArrowRight' });
+    out.right = m.value('mail_provider');
+    m.cards.mailgun.fire('keydown', { key: 'ArrowDown' });
+    out.down = m.value('mail_provider');
+    m.cards.ses.fire('keydown', { key: 'Tab' });
+    out.tab = m.value('mail_provider');
+    out.held = ['altKey', 'shiftKey', 'ctrlKey', 'metaKey'].map((k) => {
+      m.cards.ses.fire('keydown', { key: 'ArrowRight', [k]: true });
+      return m.value('mail_provider');
+    });
+    m.choose('smtp');
+    out.clicked = m.value('mail_provider');
+    await m.discard();
+    out.discarded = now();
+    return out;
+  },
+
+  // Each card says what is known of its provider: the answer of its last check, else whether it is in use or set up.
+  async mailStates() {
+    const m = await mailPage({
+      mail_provider: 'mailgun', mailgun_domain: 'mg.example.com', mailgun_api_key: '****',
+      smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com',
+    });
+    const said = () => m.look().map((c) => c[3]);
+    const integrations = m.h.ctx.MM.settings.integrations;
+    const out = { start: said() };
+    integrations.setConnStatus('email', 'err', 'Mailgun did not answer.');
+    out.down = said();
+    // a Test of SMTP's fields, typed over the saved Mailgun's, answers for SMTP
+    m.choose('smtp');
+    integrations.setConnStatus('email', 'untested', 'Testing…');
+    integrations.setConnStatus('email', 'ok', 'Connected', true);
+    out.typed = said();
+    // the answer of a Test is of the provider shown when it was pressed, though another is chosen before it comes
+    let answer = null;
+    m.h.ctx.MM.api.post = () => new Promise((resolve) => { answer = resolve; });
+    m.type('smtp_host', 'other.example.com');
+    m.test.fire('click');
+    m.choose('ses');
+    answer({});
+    await m.h.flush();
+    out.switched = said();
+    return out;
+  },
+
+  // An answer is of the values it tested: an edit of them, or a Discard of the typed ones, takes it off the card and the header.
+  async mailStale() {
+    const m = await mailPage({ mail_provider: 'smtp', smtp_host: 'mail.example.com', smtp_from_address: 'a@example.com' });
+    const said = () => m.look().map((c) => c[3]);
+    const pill = () => ['ok', 'err', 'untested'].filter((c) => m.pill.classList.contains(c)).join();
+    const integrations = m.h.ctx.MM.settings.integrations;
+    let fail = false;
+    m.h.ctx.MM.api.post = (u) => { m.posts.push(u); return u.indexOf('auto=1') !== -1 ? new Promise(() => {}) : fail ? Promise.reject({ status: 200, error: 'connection_refused' }) : Promise.resolve({}); };
+    const test = async () => { m.test.fire('click'); await m.h.flush(); m.h.drain(); await m.h.flush(); };
+    integrations.setConnStatus('email', 'ok', 'Connected');
+    const out = { saved: said() };
+    m.type('smtp_from_address', 'b@example.com');
+    out.edited = said();
+    m.type('smtp_from_address', 'a@example.com');
+    out.unedited = said();
+    m.type('smtp_host', 'other.test');
+    fail = true;
+    await test();
+    out.typedDown = [said(), pill()];
+    const auto = () => m.posts.filter((u) => u.indexOf('auto=1') !== -1).length;
+    const asked = auto();
+    await m.discard();
+    m.h.drain();
+    out.discarded = [said(), pill(), auto() - asked];
+    // a typed Test of Amazon SES leaves SMTP's answer alone, and is gone with the typing
+    fail = false;
+    m.choose('ses');
+    m.type('ses_region', 'eu-west-1');
+    await test();
+    out.sesTyped = said();
+    await m.discard();
+    out.sesDiscarded = said();
+    integrations.setConnStatus('email', 'refused', 'The server refused the login.');
+    out.refused = [said()[2], m.pill.getAttribute('title')];
     return out;
   },
 

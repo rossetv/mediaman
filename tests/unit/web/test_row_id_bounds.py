@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.web.routes import plex_link, subscribers
+from mediaman.web.routes import plex_link
 from mediaman.web.routes.search import assist
 from mediaman.web.routes.users import (
     _REAUTH_LIMITER,
@@ -21,7 +21,6 @@ _ROUTES = [
     ("patch", "/api/users/{}/email", {"email": "a@example.com"}),
     ("post", "/api/users/{}/unlock", None),
     ("delete", "/api/users/{}/plex-link", None),
-    ("delete", "/api/subscribers/{}", None),
     ("get", "/api/search/assist/runs/{}", None),
     ("delete", "/api/search/assist/runs/{}", None),
 ]
@@ -39,7 +38,7 @@ def _reset_limiters():
 
 @pytest.fixture
 def client(app_factory, authed_client, conn):
-    app = app_factory(users_router, plex_link.router, subscribers.router, assist.router, conn=conn)
+    app = app_factory(users_router, plex_link.router, assist.router, conn=conn)
     return authed_client(app, conn, with_reauth=True)
 
 
@@ -57,7 +56,7 @@ def test_an_id_past_the_largest_sqlite_takes_is_refused_as_malformed(client, met
 @pytest.mark.parametrize(
     ("method", "url", "body", "status"),
     # Deleting no such user keeps its own answer, shared with deleting yourself.
-    [(*_ROUTES[0], 400), *((*route, 404) for route in _ROUTES[1:6]), (*_ROUTES[7], 404)],
+    [(*_ROUTES[0], 400), *((*route, 404) for route in _ROUTES[1:5]), (*_ROUTES[6], 404)],
 )
 def test_the_largest_id_sqlite_takes_is_still_answered_as_no_such_row(
     client, method, url, body, status

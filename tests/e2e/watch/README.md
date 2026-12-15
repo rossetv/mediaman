@@ -32,7 +32,7 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `setup_partial` | Setup left half done: Plex and libraries saved, apps and email skipped, so Overview reads "3 of 6 done" |
 | `fresh` | A new install: no account, no settings; open `/setup` and type the code `K7QM-3XB9` |
 | `fresh_closed`, `fresh_spent` | The same, once its 30 minutes have run out; once ten wrong codes were typed |
-| `mail` | Mail set up, with the site address the stand-in's own (each mail sent goes to `mail.jsonl` in the data dir). amy (admin) and bob (viewer) have addresses and choices (amy: weekly and ready, not updates; bob: ready and updates, not weekly), two guest subscribers, and a request notification of bob's waiting |
+| `mail` | Mail set up, with the site address the stand-in's own (each mail sent goes to `mail.jsonl` in the data dir). amy (admin) and bob (viewer) have addresses and choices (amy: weekly and ready, not updates; bob: ready and updates, not weekly), and a request notification of bob's waiting |
 | `no_mail` | Mail set up, as in `mail`. amy has an address; bob has none, so the add-your-email prompt shows after he signs in |
 
 In every other state mail is not set up and nobody has an address.

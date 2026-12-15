@@ -505,8 +505,8 @@ def api_set_user_email(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Set or change another user's notification email; once set it cannot be removed.
-    Requires a recent reauth ticket, like a role change. A newsletter subscriber's address may
-    be given, another user's never.
+    Requires a recent reauth ticket, like a role change. Another user's address is never
+    taken.
     """
     reserved = _reserve(
         request,

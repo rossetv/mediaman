@@ -256,6 +256,27 @@ def _fill_session_ids(conn: sqlite3.Connection) -> None:
     )
 
 
+def _drop_guest_list(conn: sqlite3.Connection) -> None:
+    """Drop the old guest list, first turning the weekly email off for each user who never
+    chose it and whose address had left that list, since that was what kept it off.
+
+    At every start: an older version that runs again makes the table anew.
+    """
+    listed = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subscribers'"
+    ).fetchone()
+    if listed is None:
+        return
+    turned_off = conn.execute(
+        "UPDATE admin_users SET notify_weekly = 0"
+        " WHERE notify_weekly IS NULL AND email IS NOT NULL AND EXISTS (SELECT 1 FROM subscribers s"
+        " WHERE s.email = admin_users.email COLLATE NOCASE AND s.active = 0)"
+    ).rowcount
+    guests = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
+    conn.execute("DROP TABLE subscribers")
+    logger.info("db.guest_list_dropped guests=%d weekly_turned_off=%d", guests, turned_off)
+
+
 def _take_over_plays(conn: sqlite3.Connection) -> None:
     """Fill played_titles from the plays of a database made before it."""
     rows = conn.execute(
@@ -301,6 +322,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_tried_at(conn)
         _fill_session_ids(conn)
         _take_over_plays(conn)
+        _drop_guest_list(conn)
         conn.commit()
     except Exception:
         conn.close()

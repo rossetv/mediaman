@@ -1,17 +1,13 @@
 /**
- * settings/newsletter.js — the Weekly email card in Settings > Users: who gets it, guests, Send now.
+ * settings/newsletter.js — the Weekly email card in Settings > Users: who gets it, Send now.
  *
  * Responsibilities:
- *   - Subscriber list rendering, adds and confirmed removals applied to the
- *     rows in place (GET/POST/DELETE /api/subscribers)
- *   - Add subscriber form (#btn-add-subscriber, #new-subscriber-email)
- *   - Summary of who gets the next one, from the same read of /api/subscribers
-   - Send panel (#newsletter-send-panel): users who get it, users who turned it off (shown, not
-     pickable), then guests
+ *   - Summary of who gets the next one (GET /api/subscribers)
+ *   - Send panel (#newsletter-send-panel): users with an email by name, those who turned it
+ *     off shown but not pickable
  *     - Open/close toggle (#btn-send-newsletter, #btn-cancel-newsletter)
- *     - Recipient checkbox list with Select all / Select none, kept in step with
- *       the subscribers while the panel is open; a list that cannot be read again
- *       stays as it was, and says so (#newsletter-recipient-note)
+ *     - Recipient checkbox list with Select all / Select none, read again each time the
+ *       panel opens; a list that cannot be read says so, with Try again
  *     - Send (#btn-confirm-newsletter, a dialog naming how many people get it,
  *       then POST /api/newsletter/send, which sends in the background; the send is
  *       followed through GET /api/newsletter/send/status and its outcome toasted)
@@ -37,196 +33,22 @@
     init: function () {
 
       var rows = MM.settings.rows;
-      var subList = document.getElementById('subscriber-list');
-
-      function showEmpty() {
-        if (subList && !subList.querySelector('.sub-row')) {
-          subList.replaceChildren(rows.note('No guests yet. Users with an email already get it.'));
-        }
-      }
 
       var summary = document.getElementById('newsletter-summary');
-      function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
-      // Who gets the next weekly email: users with an address who haven't turned it off, and guests.
+      // Who gets the next weekly email: users with an address who haven't turned it off.
       function paintSummary(data) {
         if (!summary) return;
-        var who = data.recipients || [];
-        var users = who.filter(function (r) { return r.username; }).length;
-        var guests = who.length - users;
-        summary.textContent = !who.length
+        var n = (data.recipients || []).length;
+        summary.textContent = !n
           ? 'Nobody gets the weekly email yet.'
-          : (who.length === 1 ? '1 person gets' : who.length + ' people get') + ' the weekly email: ' +
-            (users ? users : 'none') + ' with an account, ' + (guests ? plural(guests, 'guest', 'guests') : 'no guests') + '.';
+          : (n === 1 ? '1 person gets' : n + ' people get') + ' the weekly email.';
       }
 
-      function loadSubscribers() {
-        return MM.api.get('/api/subscribers')
-          .then(function (data) { paintSummary(data); renderSubscribers(data.subscribers || []); })
-          .catch(function () {
-            if (subList) subList.replaceChildren(rows.note('Couldn’t load guests.', 'err', loadSubscribers));
-          });
-      }
-
-      function renderSubscribers(subs) {
-        if (!subList) return;
-        subList.replaceChildren();
-        subs.forEach(function (s) { subList.appendChild(buildRow(s)); });
-        showEmpty();
-      }
-
-      // A new subscriber joins the list as it stands, so nothing else moves.
-      function appendNewSubscribers() {
-        return MM.api.get('/api/subscribers').then(function (data) {
-          paintSummary(data);
-          if (!subList) return;
-          // Each new row goes right after the row the server lists before it.
-          var prev = null;
-          (data.subscribers || []).forEach(function (s) {
-            var existing = subList.querySelector('.sub-row[data-id="' + s.id + '"]');
-            if (existing) { prev = existing; return; }
-            Array.prototype.forEach.call(subList.querySelectorAll('.fld-sub'), function (m) { m.remove(); });
-            var row = buildRow(s);
-            subList.insertBefore(row, prev ? prev.nextSibling : subList.firstChild);
-            prev = row;
-            MM.settings.rows.enter(row);
-          });
+      function loadSummary() {
+        return MM.api.get('/api/subscribers').then(paintSummary, function () {
+          if (summary) summary.replaceChildren(rows.note('Couldn’t load who gets it.', 'err', loadSummary));
         });
       }
-
-      function buildRow(s) {
-        var row = document.createElement('div');
-        row.className = 'sub-row';
-        row.dataset.id = String(s.id);
-
-        var av = document.createElement('div');
-        av.className = 'av';
-        av.textContent = (s.email || '?').charAt(0).toUpperCase();
-        row.appendChild(av);
-
-        var em = document.createElement('div');
-        em.className = 'em';
-        em.textContent = s.email;
-        row.appendChild(em);
-
-        var stat = document.createElement('span');
-        stat.className = 'sub-stat' + (s.active ? ' active' : '');
-        stat.textContent = s.active ? 'Active' : 'Unsubscribed';
-        row.appendChild(stat);
-
-        var rm = document.createElement('button');
-        rm.type = 'button';
-        rm.className = 'link-danger';
-        rm.textContent = 'Remove';
-        rm.setAttribute('aria-label', 'Remove: ' + s.email);
-        rm.addEventListener('click', function () { removeSubscriber(s, row, rm); });
-        row.appendChild(rm);
-        return row;
-      }
-
-      function removeSubscriber(s, row, btn) {
-        rows.holdFocus(btn);
-        window.UIFeedback.confirm({
-          title: 'Remove ' + s.email + '?',
-          body: s.active
-            ? 'They stop getting the weekly email. You can add them again later.'
-            : 'They have unsubscribed. Removing them forgets that, so the address could be added again.',
-          confirmLabel: 'Remove',
-          confirmVariant: 'danger',
-        }).then(function (ok) {
-          if (!ok) return;
-          btn.disabled = true;
-          btn.textContent = 'Removing…';
-          btn.setAttribute('aria-label', 'Removing…: ' + s.email);
-          MM.api.delete('/api/subscribers/' + s.id)
-            .then(function () {
-              MM.settings.rows.leave(row, {
-                focusSelector: '.link-danger',
-                fallback: addSubInp,
-                done: showEmpty,
-              });
-              window.UIFeedback.success('Removed ' + s.email);
-              refreshPeople();
-            })
-            .catch(function (err) {
-              var keepFocus = MM.dom.focusStillIn(btn);
-              btn.disabled = false;
-              btn.textContent = 'Remove';
-              btn.setAttribute('aria-label', 'Remove: ' + s.email);
-              if (keepFocus) btn.focus({ preventScroll: true });
-              window.UIFeedback.error(MM.api.messageOf(err, "Couldn’t remove the guest."));
-            });
-        });
-      }
-
-      var addSubBtn = document.getElementById('btn-add-subscriber');
-      var addSubInp = document.getElementById('new-subscriber-email');
-
-      var addSubLabel = addSubBtn ? addSubBtn.textContent : '';
-      var addingSubscriber = false;
-
-      // A refusal stands under the field until it is edited or tried again, as in the Users form.
-      var addSubNote = null;
-      function clearAddSubError() {
-        if (addSubNote) addSubNote.remove();
-        addSubNote = null;
-        addSubInp.removeAttribute('aria-invalid');
-        addSubInp.removeAttribute('aria-describedby');
-      }
-      function addSubError(text) {
-        clearAddSubError();
-        addSubNote = rows.note(text, 'err');
-        addSubNote.id = 'new-subscriber-note';
-        addSubNote.setAttribute('role', 'alert');
-        var box = addSubInp.parentNode;
-        box.parentNode.insertBefore(addSubNote, box.nextSibling);
-        addSubInp.setAttribute('aria-invalid', 'true');
-        addSubInp.setAttribute('aria-describedby', addSubNote.id);
-      }
-
-      function submitSubscriber() {
-        if (!addSubInp || addingSubscriber) return;
-        var email = addSubInp.value.trim();
-        if (!email) {
-          addSubError('Type an email address to add.');
-          addSubInp.focus();
-          return;
-        }
-        clearAddSubError();
-        addingSubscriber = true;
-        if (addSubBtn) { addSubBtn.disabled = true; addSubBtn.textContent = 'Adding…'; }
-        // The endpoint takes form-urlencoded (FastAPI ``Form(...)``) so
-        // we use postForm rather than post (which sends JSON).
-        MM.api.postForm('/api/subscribers', { email: email })
-          .then(function () {
-            addSubInp.value = '';
-            refreshRecipients();
-            return appendNewSubscribers().catch(appendNewSubscribers).catch(function () {
-              window.UIFeedback.error('Added ' + email + ', but the list couldn’t be updated. Reload to see them.');
-            });
-          })
-          .catch(function (err) {
-            addSubError(err && err.error === 'is_user'
-              ? 'That address belongs to a user in the list above. They already get the weekly email unless they turned it off.'
-              : MM.api.messageOf(err, "Couldn’t add the guest."));
-          })
-          .then(function () {
-            addingSubscriber = false;
-            if (!addSubBtn) return;
-            // Disabling the focused button drops focus to the body; give it back unless the person moved on.
-            var keepFocus = MM.dom.focusStillIn(addSubBtn);
-            addSubBtn.disabled = false; addSubBtn.textContent = addSubLabel;
-            if (keepFocus) addSubBtn.focus({ preventScroll: true });
-          });
-      }
-
-      if (addSubBtn) addSubBtn.addEventListener('click', function () {
-        rows.holdFocus(addSubBtn);
-        submitSubscriber();
-      });
-      if (addSubInp) addSubInp.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); submitSubscriber(); }
-      });
-      if (addSubInp) addSubInp.addEventListener('input', clearAddSubError);
 
       var newsletterPanel   = document.getElementById('newsletter-send-panel');
       var btnSendNL         = document.getElementById('btn-send-newsletter');
@@ -337,18 +159,8 @@
       // Fetch-token guards against a race where the user closes and re-opens
       // the panel before the previous /api/subscribers response arrives.
       var _recipientFetchToken = 0;
-      var recipientNote = document.getElementById('newsletter-recipient-note');
-      var recipientsPainted = false;
 
-      function noteRecipients(text) {
-        if (!recipientNote) return;
-        recipientNote.replaceChildren();
-        if (!text) return;
-        var msg = rows.note(text, 'err');
-        recipientNote.appendChild(msg);
-      }
-
-      function loadRecipients(first) {
+      function loadRecipients() {
         var list = document.getElementById('newsletter-recipient-list');
         if (!list) return;
         var token = ++_recipientFetchToken;
@@ -357,7 +169,7 @@
             // Bail if the user has closed the panel or re-opened it (new fetch).
             if (token !== _recipientFetchToken) return;
             if (!newsletterPanel || !rows.isOpen(newsletterPanel)) return;
-            var there = first && rows.inView(newsletterPanel) &&
+            var there = rows.inView(newsletterPanel) &&
               (document.activeElement === btnSendNL || MM.dom.focusStillIn(newsletterPanel));
             paintSummary(data);
             paintRecipients(list, data);
@@ -365,27 +177,14 @@
           })
           .catch(function () {
             if (token !== _recipientFetchToken) return;
-            if (recipientsPainted) noteRecipients('Couldn’t update this list, so it may be out of date.');
-            else list.replaceChildren(rows.note('Couldn’t load recipients.', 'err', function () { return loadRecipients(true); }));
+            list.replaceChildren(rows.note('Couldn’t load recipients.', 'err', loadRecipients));
           });
       }
 
       function openRecipients() {
         var list = document.getElementById('newsletter-recipient-list');
         if (list) list.replaceChildren();
-        recipientsPainted = false;
-        noteRecipients('');
-        loadRecipients(true);
-      }
-
-      // The recipients follow the subscribers while the panel is open.
-      function refreshRecipients() {
-        if (newsletterPanel && rows.isOpen(newsletterPanel)) loadRecipients(false);
-      }
-      // Anything that changes who gets the email keeps the summary and an open panel in step.
-      function refreshPeople() {
-        if (newsletterPanel && rows.isOpen(newsletterPanel)) { loadRecipients(false); return; }
-        MM.api.get('/api/subscribers').then(paintSummary, function () {});
+        loadRecipients();
       }
 
       function buildToggles(list) {
@@ -406,16 +205,15 @@
         return toggleRow;
       }
 
-      // key: the row's id; name: the username under a user's address, empty for a guest.
-      function buildRecipient(r, checked) {
+      // key: the row's id; username: shown under the address.
+      function buildRecipient(r) {
         var item = document.createElement('div');
         item.className = 'recipient-item';
-        item.dataset.key = r.key;
         var cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.id = 'recipient-' + r.key.replace(/[^\w-]/g, '_');
         cb.value = r.email;
-        cb.checked = r.off ? false : checked;
+        cb.checked = !r.off;
         cb.disabled = !!r.off;
         var lbl = document.createElement('label');
         lbl.htmlFor = cb.id;
@@ -437,72 +235,24 @@
         return item;
       }
 
-      function heading(text) {
-        var h = document.createElement('div');
-        h.className = 'recipient-group';
-        h.textContent = text;
-        return h;
-      }
-
-      // Users first, then guests. Those already listed keep their place, their tick and the focus.
+      // By username, each ticked unless they turned it off.
       function paintRecipients(list, data) {
-        recipientsPainted = true;
-        noteRecipients('');
         var users = [];
-        var guests = [];
         (data.recipients || []).forEach(function (r) {
-          (r.username ? users : guests).push({ key: (r.username ? 'u-' : 'g-') + r.email.toLowerCase(), email: r.email, username: r.username });
+          users.push({ key: 'u-' + r.email.toLowerCase(), email: r.email, username: r.username });
         });
         (data.turned_off || []).forEach(function (r) {
           users.push({ key: 'u-' + r.email.toLowerCase(), email: r.email, username: r.username, off: true });
         });
         users.sort(function (x, y) { return x.username < y.username ? -1 : x.username > y.username ? 1 : 0; });
-        if (!users.length && !guests.length) {
+        if (!users.length) {
           var hadFocus = list.contains(document.activeElement);
           list.replaceChildren(rows.note('Nobody gets the weekly email yet.'));
           if (hadFocus) btnSendNL.focus({ preventScroll: true });
           return;
         }
-        if (!list.querySelector('.recipient-toggles')) list.replaceChildren(buildToggles(list));
-        var listed = {};
-        var leftOut = false;
-        Array.prototype.forEach.call(list.querySelectorAll('.recipient-item'), function (item) {
-          var cb = item.querySelector('input');
-          listed[item.dataset.key] = item;
-          if (!cb.checked && !cb.disabled) leftOut = true;
-        });
-        // Once someone is left out, nobody new is put in unasked.
-        var before = list.querySelector('.recipient-toggles');
-        function place(group, label) {
-          Array.prototype.forEach.call(list.querySelectorAll('.recipient-group[data-for="' + label + '"]'), function (h) { h.remove(); });
-          if (!group.length) return;
-          var head = heading(label);
-          head.dataset.for = label;
-          list.insertBefore(head, before.nextSibling);
-          before = head;
-          group.forEach(function (r) {
-            var item = listed[r.key];
-            delete listed[r.key];
-            if (item) {
-              var cb = item.querySelector('input');
-              if (!!r.off !== cb.disabled) { var fresh = buildRecipient(r, !leftOut); item.replaceWith(fresh); item = fresh; }
-              else if (item.previousElementSibling !== before) list.insertBefore(item, before.nextSibling);
-            } else {
-              item = buildRecipient(r, !leftOut);
-              list.insertBefore(item, before.nextSibling);
-            }
-            before = item;
-          });
-        }
-        place(users, 'Users');
-        place(guests, 'Guests');
-        Object.keys(listed).forEach(function (key) {
-          var item = listed[key];
-          var hadFocus = item.contains(document.activeElement);
-          var beside = item.nextElementSibling || item.previousElementSibling;
-          item.remove();
-          if (hadFocus && beside) (beside.querySelector('input, button') || btnSendNL).focus({ preventScroll: true });
-        });
+        list.replaceChildren(buildToggles(list));
+        users.forEach(function (r) { list.appendChild(buildRecipient(r)); });
         clearUnlessSending();
       }
 
@@ -622,7 +372,7 @@
           });
       }
 
-      loadSubscribers();
+      loadSummary();
     },
   };
 

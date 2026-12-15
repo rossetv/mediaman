@@ -12,15 +12,14 @@ from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
 from mediaman.services.mail.choices import set_choices, user_choices
 from mediaman.web.auth.password_hash import create_user, set_user_email
-from mediaman.web.routes.subscribers import _UNSUB_LIMITER
-from tests.helpers.factories import insert_subscriber
+from mediaman.web.routes.newsletter import _UNSUB_LIMITER
 
 # NOTE: this file deliberately keeps its own ``app`` / ``client`` fixtures
 # rather than adopting the shared ``app_factory`` / ``authed_client``
 # in tests/unit/web/conftest.py. The unsubscribe page renders via the
 # full Jinja2 templates set up in ``create_app()``; stubbing them out
 # would defeat the "no longer valid" markup assertion. Same trade-off
-# as test_subscribers_admin.py / test_search_api.py.
+# as test_newsletter_admin.py / test_search_api.py.
 
 
 @pytest.fixture
@@ -42,10 +41,6 @@ def client(app):
     return TestClient(app)
 
 
-def _insert_subscriber(conn, email: str) -> None:
-    insert_subscriber(conn, email=email)
-
-
 def _add_user(conn, username: str, email: str) -> None:
     create_user(conn, username, "TestPass!12345", enforce_policy=False)
     set_user_email(conn, username, email)
@@ -61,9 +56,7 @@ class TestUnsubscribeUrlFormat:
     def test_unsub_url_contains_token_not_email(self, secret_key):
         from unittest.mock import MagicMock as _MM
 
-        from mediaman.services.mail.newsletter.subscribers import (
-            _send_to_subscribers as _send_to_recipients,
-        )
+        from mediaman.services.mail.newsletter.recipients import _send_to_recipients
 
         captured_urls = []
 
@@ -114,30 +107,13 @@ class TestUnsubscribeRoute:
 
     def test_get_with_token_only_shows_confirmation(self, client, app, secret_key):
         conn = app.state.db
-        _insert_subscriber(conn, "user@example.com")
+        _add_user(conn, "reader", "user@example.com")
         token = generate_unsubscribe_token(email="user@example.com", secret_key=secret_key)
         resp = client.get(f"/unsubscribe?token={token}", follow_redirects=True)
         assert resp.status_code == 200
         assert "<title>Unsubscribe · mediaman</title>" in resp.text
         assert "already unsubscribed" not in resp.text
         assert 'name="token"' in resp.text
-
-    def test_get_with_a_used_link_says_already_unsubscribed(self, client, app, secret_key):
-        conn = app.state.db
-        _insert_subscriber(conn, "used@example.com")
-        conn.execute("UPDATE subscribers SET active = 0 WHERE email = 'used@example.com'")
-        conn.commit()
-        token = generate_unsubscribe_token(email="used@example.com", secret_key=secret_key)
-        resp = client.get(f"/unsubscribe?token={token}")
-        assert resp.status_code == 200
-        assert "already unsubscribed" in resp.text
-        assert 'name="token"' not in resp.text
-
-    def test_get_with_an_unknown_address_answers_like_a_used_link(self, client, secret_key):
-        token = generate_unsubscribe_token(email="nobody@example.com", secret_key=secret_key)
-        resp = client.get(f"/unsubscribe?token={token}")
-        assert resp.status_code == 200
-        assert "already unsubscribed" in resp.text
 
     def test_get_with_invalid_token_returns_invalid_response(self, client, secret_key):
         """GET with a bad token shows the invalid-link page."""
@@ -146,35 +122,9 @@ class TestUnsubscribeRoute:
         assert "no longer valid" in resp.text.lower()
         assert "Couldn’t unsubscribe" in resp.text
 
-    def test_post_with_token_only_unsubscribes(self, client, app, secret_key):
-        conn = app.state.db
-        _insert_subscriber(conn, "post@example.com")
-        token = generate_unsubscribe_token(email="post@example.com", secret_key=secret_key)
-        resp = client.post("/unsubscribe", data={"token": token})
-        assert resp.status_code == 200
-
-        row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'post@example.com'"
-        ).fetchone()
-        assert row is not None
-        assert row["active"] == 0
-
-    def test_a_guest_stored_in_mixed_case_is_unsubscribed(self, client, app, secret_key):
-        conn = app.state.db
-        _insert_subscriber(conn, "Guest@Example.com")
-        token = generate_unsubscribe_token(email="Guest@Example.com", secret_key=secret_key)
-
-        asked = client.get(f"/unsubscribe?token={token}")
-        client.post("/unsubscribe", data={"token": token})
-
-        assert "already" not in asked.text.lower()
-        row = conn.execute("SELECT active FROM subscribers").fetchone()
-        assert row["active"] == 0
-
     def test_a_users_unsubscribe_turns_their_weekly_choice_off(self, client, app, secret_key):
         conn = app.state.db
         _add_user(conn, "reader", "Reader@example.com")
-        _insert_subscriber(conn, "reader@example.com")
         token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
 
         resp = client.post("/unsubscribe", data={"token": token})
@@ -182,22 +132,6 @@ class TestUnsubscribeRoute:
         assert resp.status_code == 200
         assert user_choices(conn, "reader")["weekly"] is False
         assert conn.execute("SELECT notify_weekly FROM admin_users").fetchone()[0] == 0
-        row = conn.execute("SELECT active FROM subscribers").fetchone()
-        assert row["active"] == 0
-        assert conn.execute(
-            "SELECT 1 FROM audit_log WHERE action = 'sec:subscriber.opted_out'"
-        ).fetchone()
-
-    def test_a_users_unsubscribe_without_a_subscriber_row_still_turns_it_off(
-        self, client, app, secret_key
-    ):
-        conn = app.state.db
-        _add_user(conn, "reader", "reader@example.com")
-        token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
-
-        client.post("/unsubscribe", data={"token": token})
-
-        assert user_choices(conn, "reader")["weekly"] is False
 
     def test_get_for_a_user_whose_weekly_email_is_off_says_already_unsubscribed(
         self, client, app, secret_key
@@ -209,75 +143,55 @@ class TestUnsubscribeRoute:
 
         set_choices(conn, "reader", weekly=False)
 
-        assert "already unsubscribed" in client.get(f"/unsubscribe?token={token}").text
-
-    def test_get_for_a_user_with_weekly_off_but_an_active_guest_row_offers_the_unsubscribe(
-        self, client, app, secret_key
-    ):
-        conn = app.state.db
-        _add_user(conn, "reader", "reader@example.com")
-        set_choices(conn, "reader", weekly=False)
-        _insert_subscriber(conn, "reader@example.com")
-        token = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
-
         page = client.get(f"/unsubscribe?token={token}")
-        assert 'name="token"' in page.text
-        client.post("/unsubscribe", data={"token": token})
-
-        assert conn.execute("SELECT active FROM subscribers").fetchone()["active"] == 0
-        assert "already unsubscribed" in client.get(f"/unsubscribe?token={token}").text
+        assert page.status_code == 200
+        assert "already unsubscribed" in page.text
+        assert 'name="token"' not in page.text
 
     def test_one_click_post_reads_the_token_from_the_query(self, client, app, secret_key):
         conn = app.state.db
-        _insert_subscriber(conn, "oneclick@example.com")
+        _add_user(conn, "reader", "oneclick@example.com")
         token = generate_unsubscribe_token(email="oneclick@example.com", secret_key=secret_key)
 
         resp = client.post(f"/unsubscribe?token={token}", data={"List-Unsubscribe": "One-Click"})
 
         assert resp.status_code == 200
-        row = conn.execute("SELECT active FROM subscribers").fetchone()
-        assert row["active"] == 0
+        assert user_choices(conn, "reader")["weekly"] is False
 
     def test_a_query_token_alone_does_not_unsubscribe(self, client, app, secret_key):
         conn = app.state.db
-        _insert_subscriber(conn, "query@example.com")
+        _add_user(conn, "reader", "query@example.com")
         token = generate_unsubscribe_token(email="query@example.com", secret_key=secret_key)
 
         client.post(f"/unsubscribe?token={token}", data={})
 
-        assert conn.execute("SELECT active FROM subscribers").fetchone()["active"] == 1
+        assert user_choices(conn, "reader")["weekly"] is True
 
     def test_post_with_tampered_token_rejected(self, client, app, secret_key):
         conn = app.state.db
-        _insert_subscriber(conn, "safe@example.com")
+        _add_user(conn, "reader", "safe@example.com")
         resp = client.post("/unsubscribe", data={"token": "tampered.token.value"})
         assert resp.status_code == 200  # returns the invalid-link page
 
-        row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'safe@example.com'"
-        ).fetchone()
-        assert row is not None
-        assert row["active"] == 1, "Subscriber must not be unsubscribed via tampered token"
+        assert user_choices(conn, "reader")["weekly"] is True, (
+            "a tampered token must not unsubscribe anyone"
+        )
 
     def test_email_derived_from_token_not_form_input(self, client, app, secret_key):
         """Even if email= is posted, the email is taken from the token."""
         conn = app.state.db
-        _insert_subscriber(conn, "real@example.com")
-        _insert_subscriber(conn, "attacker@example.com")
+        _add_user(conn, "real", "real@example.com")
+        _add_user(conn, "attacker", "attacker@example.com")
 
         token = generate_unsubscribe_token(email="real@example.com", secret_key=secret_key)
         # Attacker posts token for real@example.com but also posts a different email.
         resp = client.post("/unsubscribe", data={"token": token, "email": "attacker@example.com"})
         assert resp.status_code == 200
 
-        real_row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'real@example.com'"
-        ).fetchone()
-        attacker_row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'attacker@example.com'"
-        ).fetchone()
-        assert real_row["active"] == 0, "real@example.com should be unsubscribed"
-        assert attacker_row["active"] == 1, "attacker@example.com must NOT be unsubscribed"
+        assert user_choices(conn, "real")["weekly"] is False, "real@example.com is unsubscribed"
+        assert user_choices(conn, "attacker")["weekly"] is True, (
+            "attacker@example.com must NOT be unsubscribed"
+        )
 
     @pytest.mark.parametrize(("method", "retries"), [("GET", True), ("POST", False)])
     def test_too_many_requests_offer_the_link_again_where_it_still_holds_the_token(
@@ -292,15 +206,51 @@ class TestUnsubscribeRoute:
         assert resp.headers["Retry-After"] == "60"
 
 
+class TestAnOldGuestLink:
+    """A link mailed to an address nobody holds any more answers as a used link does, so it
+    neither fails nor tells whether the address was ever listed."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_limiter(self):
+        _setup_limiter()
+
+    @pytest.fixture
+    def old_link(self, secret_key):
+        return generate_unsubscribe_token(email="old-guest@example.com", secret_key=secret_key)
+
+    def test_opening_it_says_already_unsubscribed(self, client, old_link):
+        resp = client.get(f"/unsubscribe?token={old_link}")
+
+        assert resp.status_code == 200
+        assert "already unsubscribed" in resp.text
+        assert 'name="token"' not in resp.text
+
+    def test_a_one_click_post_answers_as_it_does_for_a_user_already_unsubscribed(
+        self, client, app, secret_key, old_link
+    ):
+        conn = app.state.db
+        _add_user(conn, "reader", "reader@example.com")
+        set_choices(conn, "reader", weekly=False)
+        users_link = generate_unsubscribe_token(email="reader@example.com", secret_key=secret_key)
+        users = client.post(
+            f"/unsubscribe?token={users_link}", data={"List-Unsubscribe": "One-Click"}
+        )
+
+        resp = client.post(f"/unsubscribe?token={old_link}", data={"List-Unsubscribe": "One-Click"})
+
+        assert resp.status_code == 200
+        assert resp.text == users.text
+        assert "Couldn’t unsubscribe" not in resp.text
+
+
 class TestUnsubscribeAuditAtomicity:
-    """Deactivation and its audit row must land atomically.
+    """Turning the weekly email off and its audit row must land atomically.
 
     security_event_or_raise is used so a failed audit write rolls back the
-    deactivation.  These tests verify:
+    choice.  These tests verify:
     1. The success path: the audit row is written for every unsubscribe.
-    2. The failure path: an audit-write failure rolls back the deactivation
-       (subscriber remains active) and the route still returns 200 with the
-       uniform confirmation message.
+    2. The failure path: an audit-write failure rolls back the choice
+       (the weekly email stays on).
     """
 
     @pytest.fixture(autouse=True)
@@ -308,18 +258,15 @@ class TestUnsubscribeAuditAtomicity:
         _setup_limiter()
 
     def test_successful_unsubscribe_writes_audit_row(self, client, app, secret_key):
-        """A clean unsubscribe persists both the deactivation and the audit row."""
+        """A clean unsubscribe persists both the choice and the audit row."""
         conn = app.state.db
-        _insert_subscriber(conn, "audit@example.com")
+        _add_user(conn, "reader", "audit@example.com")
         token = generate_unsubscribe_token(email="audit@example.com", secret_key=secret_key)
 
         resp = client.post("/unsubscribe", data={"token": token})
         assert resp.status_code == 200
 
-        row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'audit@example.com'"
-        ).fetchone()
-        assert row["active"] == 0, "subscriber must be deactivated"
+        assert user_choices(conn, "reader")["weekly"] is False
 
         audit_row = conn.execute(
             "SELECT detail FROM audit_log WHERE action = 'sec:subscriber.opted_out'"
@@ -327,11 +274,11 @@ class TestUnsubscribeAuditAtomicity:
         assert audit_row is not None, "audit row must be written on successful unsubscribe"
 
     def test_audit_write_failure_rolls_back_deactivation(self, app, secret_key):
-        """If the audit INSERT fails the deactivation is rolled back.
+        """If the audit INSERT fails the choice is rolled back.
 
         Patches _insert_security_event to raise sqlite3.OperationalError so that
         security_event_or_raise propagates the exception, which aborts the
-        ``with conn:`` transaction and leaves the subscriber active.
+        ``with conn:`` transaction and leaves the weekly email on.
 
         The uncaught exception causes FastAPI to return a 500; we use
         raise_server_exceptions=False so the test can inspect the DB state.
@@ -339,7 +286,7 @@ class TestUnsubscribeAuditAtomicity:
         import sqlite3 as _sqlite3
 
         conn = app.state.db
-        _insert_subscriber(conn, "rollback@example.com")
+        _add_user(conn, "reader", "rollback@example.com")
         token = generate_unsubscribe_token(email="rollback@example.com", secret_key=secret_key)
 
         fault_client = TestClient(app, raise_server_exceptions=False)
@@ -349,23 +296,20 @@ class TestUnsubscribeAuditAtomicity:
         ):
             fault_client.post("/unsubscribe", data={"token": token})
 
-        row = conn.execute(
-            "SELECT active FROM subscribers WHERE email = 'rollback@example.com'"
-        ).fetchone()
-        assert row["active"] == 1, (
-            "subscriber must remain active when the audit write fails — "
-            "deactivation must be rolled back atomically"
+        assert user_choices(conn, "reader")["weekly"] is True, (
+            "the weekly email must stay on when the audit write fails — "
+            "the choice must be rolled back atomically"
         )
 
 
-@pytest.mark.parametrize("subscribed", [True, False])
-def test_an_unsubscribe_logs_the_address_masked(client, app, secret_key, caplog, subscribed):
+@pytest.mark.parametrize("a_user", [True, False])
+def test_an_unsubscribe_logs_the_address_masked(client, app, secret_key, caplog, a_user):
     _setup_limiter()
-    if subscribed:
-        _insert_subscriber(app.state.db, "clara@example.com")
+    if a_user:
+        _add_user(app.state.db, "clara", "clara@example.com")
     token = generate_unsubscribe_token(email="clara@example.com", secret_key=secret_key)
 
-    with caplog.at_level("INFO", logger="mediaman.web.routes.subscribers"):
+    with caplog.at_level("INFO", logger="mediaman.web.routes.newsletter"):
         client.post("/unsubscribe", data={"token": token})
 
     logged = " ".join(r.getMessage() for r in caplog.records)

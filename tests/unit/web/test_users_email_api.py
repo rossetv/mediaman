@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.mail.choices import user_choices, weekly_recipients
 from mediaman.web.auth.password_hash import get_user_email, set_user_email
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
@@ -227,10 +226,6 @@ class TestAnAddressOfSomeoneElse:
             "INSERT INTO admin_users (username, password_hash, role, created_at, email)"
             " VALUES ('casey', 'unused', 'admin', '2026', 'casey@example.com')"
         )
-        conn.execute(
-            "INSERT INTO subscribers (email, active, created_at)"
-            " VALUES ('reader@example.com', 1, '2026'), ('left@example.com', 0, '2026')"
-        )
         conn.commit()
         return client
 
@@ -244,38 +239,7 @@ class TestAnAddressOfSomeoneElse:
         assert "casey" not in resp.text.lower()
         assert get_user_email(conn, "admin") is None
 
-    def test_a_guest_subscribers_can_be_used_with_the_weekly_email_on(self, viewer, conn):
-        assert self._set(viewer, "READER@example.com").status_code == 200
-
-        assert get_user_email(conn, "admin") == "READER@example.com"
-        assert user_choices(conn, "admin")["weekly"] is True
-        assert [
-            r.username for r in weekly_recipients(conn) if r.address.lower() == "reader@example.com"
-        ] == ["admin"]
-
-    def test_a_guest_subscription_outlasts_a_user_who_used_its_address_then_left_it(
-        self, viewer, conn
-    ):
-        assert self._set(viewer, "reader@example.com").status_code == 200
-        assert (
-            viewer.patch("/api/users/me/notifications", json={"weekly": False}).status_code == 200
-        )
-        assert "reader@example.com" not in {r.address.lower() for r in weekly_recipients(conn)}
-
-        assert self._set(viewer, "mine@example.com").status_code == 200
-
-        assert ("reader@example.com", None) in {
-            (r.address.lower(), r.username) for r in weekly_recipients(conn)
-        }
-
-    def test_an_address_that_left_the_newsletter_is_free_with_the_weekly_email_off(
-        self, viewer, conn
-    ):
-        assert self._set(viewer, "Left@example.com").status_code == 200
-        assert get_user_email(conn, "admin") == "Left@example.com"
-        assert user_choices(conn, "admin")["weekly"] is False
-
-    def test_an_admin_may_take_their_own_newsletter_address_but_no_other_users(self, viewer, conn):
+    def test_an_admin_may_take_a_free_address_but_no_other_users(self, viewer, conn):
         conn.execute("UPDATE admin_users SET role = 'admin' WHERE username = 'admin'")
         conn.commit()
 
@@ -290,19 +254,6 @@ class TestAnAddressOfSomeoneElse:
         assert self._set(viewer, "Casey@example.com").status_code == 200
         assert self._set(viewer, "").status_code == 400
         assert get_user_email(conn, "admin") == "Casey@example.com"
-
-    def test_an_address_given_up_keeps_its_guest_subscription(self, viewer, conn):
-        conn.execute("UPDATE admin_users SET email = 'Old@example.com' WHERE username = 'admin'")
-        conn.execute(
-            "INSERT INTO subscribers (email, active, created_at) VALUES ('old@example.com', 1, '2026')"
-        )
-        conn.commit()
-
-        assert self._set(viewer, "new@example.com").status_code == 200
-
-        assert ("old@example.com", None) in {
-            (r.address.lower(), r.username) for r in weekly_recipients(conn)
-        }
 
     def test_the_record_says_which_address_was_set_and_which_it_replaced(self, viewer, conn):
         self._set(viewer, "one@example.com")
@@ -321,13 +272,7 @@ class TestAnAddressOfSomeoneElse:
 class TestAnAdminSetsSomeoneElses:
     @pytest.fixture
     def client(self, app_factory, authed_client, conn):
-        client = _ticketed_client(app_factory, authed_client, conn)
-        conn.execute(
-            "INSERT INTO subscribers (email, active, created_at)"
-            " VALUES ('reader@example.com', 1, '2026')"
-        )
-        conn.commit()
-        return client
+        return _ticketed_client(app_factory, authed_client, conn)
 
     @pytest.fixture
     def vic(self, client, conn):
@@ -345,7 +290,7 @@ class TestAnAdminSetsSomeoneElses:
         assert get_user_email(conn, "vic") == "VIC@example.com"
         assert self._set(client, vic, "new@example.com").status_code == 200
 
-    def test_a_newsletter_readers_address_can_be_given_but_not_taken_back(self, client, vic, conn):
+    def test_a_free_address_can_be_given_but_not_taken_back(self, client, vic, conn):
         assert self._set(client, vic, " reader@example.com ").status_code == 200
         assert get_user_email(conn, "vic") == "reader@example.com"
         assert get_user_email(conn, "admin") is None

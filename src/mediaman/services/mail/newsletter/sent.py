@@ -1,5 +1,5 @@
 """When the weekly mail last went, and to whom, so that each week's mail picks up where the last
-one ended and goes to each subscriber once."""
+one ended and goes to each recipient once."""
 
 from __future__ import annotations
 
