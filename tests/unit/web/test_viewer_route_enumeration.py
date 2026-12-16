@@ -77,6 +77,8 @@ _VIEWER_MAY_REACH = {
     ("PUT", "/api/account/taste/note"),
     ("GET", "/api/account/taste/styles"),
     ("PUT", "/api/account/taste/styles/{key}"),
+    ("GET", "/api/account/taste/chat"),
+    ("POST", "/api/account/taste/chat"),
     ("POST", "/api/watch/picks/{pick_id}/opened"),
     ("GET", "/tv"),
     ("GET", "/pair"),

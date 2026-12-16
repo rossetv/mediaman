@@ -1,0 +1,203 @@
+"""Profile › What you like: talking with mediaman of one's taste, one AI answer a message,
+counted with search's answers for the day, kept in the person's note and styles."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from mediaman.services.openai.client import OpenAIUnavailable
+from mediaman.services.openai.recommendations import taste_chat
+from mediaman.web.routes import taste as taste_route
+from tests.helpers.factories import insert_settings
+
+_PORTRAIT = {
+    "lanes": [
+        {
+            "key": "quiet-sea",
+            "name": "Quiet sea stories",
+            "share": 60,
+            "anchors": [],
+            "loves": "Long silences.",
+        }
+    ],
+    "offers": [{"key": "space-opera", "name": "Space opera", "anchors": []}],
+    "avoid": [],
+    "stretch": {"appetite": "some", "note": ""},
+    "summary": "You like quiet films about the sea.",
+}
+
+
+@pytest.fixture
+def app(app_factory, conn, tmp_path):
+    return app_factory(
+        taste_route.router, conn=conn, state_extras={"db_path": str(tmp_path / "unused.db")}
+    )
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The model answers with ``answer``, or raises it; ``sent`` holds each prompt."""
+
+    class Fake:
+        answer: object = {
+            "reply": "Got it: more space opera from now on.",
+            "note": "Less horror. More space opera.",
+            "choices": [
+                {"key": "space-opera", "name": "Space opera", "choice": 1},
+                {"key": "not-theirs", "name": "Someone else's", "choice": -1},
+            ],
+        }
+        sent: list[str]
+
+    fake = Fake()
+    fake.sent = []
+
+    def ask(job, instructions, prompt, conn, **_):
+        fake.sent.append(prompt)
+        if isinstance(fake.answer, Exception):
+            raise fake.answer
+        return [fake.answer]
+
+    monkeypatch.setattr(taste_chat, "ask", ask)
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    monkeypatch.setattr(taste_route, "ask_update", lambda *_a: False)
+    return fake
+
+
+def _give_portrait(conn, username, note="Less horror."):
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint, note)"
+        " SELECT id, ?, 's', '2026-12-03T10:00:00+00:00', 'f', ? FROM admin_users"
+        " WHERE username = ?",
+        (json.dumps(_PORTRAIT), note, username),
+    )
+    conn.commit()
+
+
+def _send(client, message="More space opera, please"):
+    return client.post("/api/account/taste/chat", json={"message": message})
+
+
+def test_a_message_is_answered_and_kept_in_the_note_the_styles_and_the_chat(
+    app, authed_client, conn, model
+):
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    left = client.get("/api/account/taste/chat").json()["left"]
+
+    body = _send(client).json()
+
+    assert body == {
+        "ok": True,
+        "status": "done",
+        "reply": "Got it: more space opera from now on.",
+        "note": "Less horror. More space opera.",
+        "choices": [{"key": "space-opera", "name": "Space opera", "choice": 1}],
+        "left": left - 1,
+    }
+    [prompt] = model.sent
+    assert "Quiet sea stories" in prompt and "space-opera: Space opera" in prompt
+    assert "Their own note: Less horror." in prompt
+    assert "Their message: More space opera, please" in prompt
+    chat = client.get("/api/account/taste/chat").json()
+    assert [(m["role"], m["text"]) for m in chat["messages"]] == [
+        ("person", "More space opera, please"),
+        ("mediaman", "Got it: more space opera from now on."),
+    ]
+    styles = client.get("/api/account/taste/styles").json()["styles"]
+    assert {s["key"]: s["choice"] for s in styles} == {"quiet-sea": 0, "space-opera": 1}
+
+
+def test_a_changed_note_asks_for_a_new_portrait_as_saving_it_does(
+    app, authed_client, conn, model, monkeypatch
+):
+    asked: list[str] = []
+    monkeypatch.setattr(taste_route, "ask_update", lambda _c, name, *_a: asked.append(name))
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+
+    _send(client)
+
+    note_at = conn.execute("SELECT note_at FROM taste_portraits").fetchone()[0]
+    assert asked == ["amy"] and note_at is not None
+
+
+def test_the_earlier_messages_are_sent_with_the_new_one(app, authed_client, conn, model):
+    client = authed_client(app, conn, username="amy")
+    _send(client, "First thing")
+
+    _send(client, "Second thing")
+
+    assert "- They: First thing" in model.sent[1]
+    assert "Their message: Second thing" in model.sent[1]
+
+
+def test_a_chat_counts_against_the_same_daily_answers_as_search(app, authed_client, conn, model):
+    insert_settings(conn, ai_questions_per_day="1")
+    client = authed_client(app, conn, username="amy")
+    _send(client)
+
+    body = _send(client).json()
+
+    assert body == {"ok": True, "status": "limit", "left": 0}
+    assert len(model.sent) == 1
+
+
+def test_with_the_ai_off_nothing_is_asked(app, authed_client, conn, model, monkeypatch):
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "no_key")
+    client = authed_client(app, conn, username="amy")
+
+    assert _send(client).json() == {"ok": True, "status": "off"}
+    assert client.get("/api/account/taste/chat").json()["available"] is False
+    assert model.sent == []
+
+
+def test_when_no_answer_comes_nothing_is_kept(app, authed_client, conn, model):
+    model.answer = OpenAIUnavailable()
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+
+    resp = _send(client)
+
+    assert resp.status_code == 502
+    assert client.get("/api/account/taste/chat").json()["messages"] == []
+    assert conn.execute("SELECT note FROM taste_portraits").fetchone()[0] == "Less horror."
+
+
+def test_no_one_sees_or_steers_another_persons_chat(app, authed_client, conn, model):
+    amy = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    _send(amy)
+    bob = authed_client(app, conn, username="bob")
+
+    assert bob.get("/api/account/taste/chat").json()["messages"] == []
+    # Bob has no styles: the model's choice of amy's is not his to make.
+    assert _send(bob).json()["choices"] == []
+    assert "space-opera" not in model.sent[1]
+    assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(("message", "status"), [("x" * 501, 422), ("   \n ", 400), ("", 422)])
+def test_a_message_that_is_not_one_is_refused(app, authed_client, conn, model, message, status):
+    client = authed_client(app, conn, username="amy")
+
+    assert _send(client, message).status_code == status
+    assert model.sent == []
+
+
+def test_only_the_last_forty_messages_are_kept(conn):
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('amy', 'h', '2020')"
+    )
+    user_id = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
+    at = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    for n in range(25):
+        taste_chat.add_exchange(conn, user_id, f"message {n}", f"reply {n}", at)
+
+    kept = taste_chat.read_chat(conn, user_id)
+
+    assert len(kept) == 40
+    assert (kept[0].text, kept[-1].text) == ("message 5", "reply 24")

@@ -22,11 +22,20 @@ from starlette.responses import Response
 from mediaman.core.format import format_day_month
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db, open_thread_connection
+from mediaman.services.ai.budget import resumes
+from mediaman.services.ai.call import key_state
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
 from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
 from mediaman.services.openai.recommendations.styles import KEY_MAX, KEY_PATTERN, set_choice
+from mediaman.services.openai.recommendations.taste_chat import (
+    MESSAGE_MAX,
+    add_exchange,
+    answer_message,
+    read_chat,
+    tidy_message,
+)
 from mediaman.services.openai.recommendations.taste_portrait import (
     ask_update,
     make_portrait,
@@ -37,6 +46,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.middleware.rate_limit import refusal
+from mediaman.web.repository import search_assist as assist
 from mediaman.web.repository.search_assist import user_id_of
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
 
@@ -193,3 +203,100 @@ def api_pick_opened(pick_id: int, username: str = Depends(get_current_user)) -> 
     if not record_open(get_db(), username, pick_id, now_utc()):
         return respond_err("not_found", status=404)
     return respond_ok({})
+
+
+# --- Talking with mediaman ---------------------------------------------------------
+
+
+def _ai_off(request: Request, conn: sqlite3.Connection) -> bool:
+    """Whether no AI answer may be asked for now: switched off, no key that works, or the
+    month's spending cap reached."""
+    secret_key = request.app.state.config.secret_key
+    return (
+        assist.switched_off(conn)
+        or key_state(conn, secret_key) != "ok"
+        or resumes(conn, now_utc()) is not None
+    )
+
+
+@router.get("/api/account/taste/chat")
+def api_taste_chat(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
+    """What the person and mediaman said of their taste, and the AI answers they have left
+    today."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    return respond_ok(
+        {
+            "messages": [
+                {"role": m.role, "text": m.text, "at": m.at} for m in read_chat(conn, user_id)
+            ],
+            "left": assist.questions_left(conn, user_id, now_utc()),
+            "available": not _ai_off(request, conn),
+        }
+    )
+
+
+class _ChatBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: Annotated[str, Field(min_length=1, max_length=MESSAGE_MAX)]
+
+
+@router.post("/api/account/taste/chat")
+def api_taste_chat_send(
+    body: _ChatBody, request: Request, username: str = Depends(get_current_user)
+) -> JSONResponse:
+    """Answer what the person said of their taste with one AI call, counted against their
+    AI answers for the day; keep it in their note and their styles, and both messages."""
+    message = tidy_message(body.message)
+    if not message:
+        return respond_err("empty", status=400)
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    if _ai_off(request, conn):
+        return respond_ok({"status": "off"})
+    run_id = assist.start_run(conn, user_id, "chat", now_utc())
+    if isinstance(run_id, assist.Refused):
+        if run_id.reason in ("limit", "limit_everyone"):
+            return respond_ok({"status": "limit", "left": 0})
+        return respond_err(run_id.reason, status=409)
+    try:
+        answer = answer_message(
+            conn,
+            username,
+            message,
+            note=read_portrait(conn, username).note,
+            styles=person_styles(conn, username),
+            recent=read_chat(conn, user_id),
+            secret_key=request.app.state.config.secret_key,
+        )
+        if answer is not None:
+            with conn:
+                assist._end(conn, user_id, run_id, "done", now_utc())
+    except OpenAIUnavailable:
+        answer = None
+    finally:
+        assist.call_ended(conn, run_id, now_utc())
+    left = assist.questions_left(conn, user_id, now_utc())
+    if answer is None:
+        return respond_err("no_answer", status=502, left=left)
+    now = now_utc()
+    add_exchange(conn, user_id, message, answer.reply, now)
+    for style, choice in answer.choices:
+        set_choice(conn, user_id, style.key, style.name, style.anchors, choice, now)
+    note, _updating = keep_note(request, conn, username, answer.note)
+    return respond_ok(
+        {
+            "status": "done",
+            "reply": answer.reply,
+            "note": note,
+            "choices": [
+                {"key": style.key, "name": style.name, "choice": choice}
+                for style, choice in answer.choices
+            ],
+            "left": left,
+        }
+    )
