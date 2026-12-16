@@ -210,3 +210,17 @@ def test_with_ai_recommendations_off_only_a_search_number_off_its_default_opens_
 
 def test_a_number_refused_by_a_save_opens_more_settings() -> None:
     assert _run("refused") == {"before": False, "picks": False, "number": True}
+
+
+def test_more_settings_reads_fewer_settings_where_it_is_served_open() -> None:
+    def words(settings: dict) -> str:
+        tag = _section(settings)
+        start = tag.index('id="aio-more-toggle"')
+        return (
+            re.sub(r"<[^>]+>", "", tag[start : tag.index("</summary>", start)])
+            .split(">")[-1]
+            .strip()
+        )
+
+    assert words({}) == "More settings"
+    assert words({"ai_phrases": 3}) == "Fewer settings"

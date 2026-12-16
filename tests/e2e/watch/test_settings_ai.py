@@ -279,6 +279,7 @@ def test_switching_choosing_and_folding_move_only_without_reduced_motion(
         capture.settle(page)
         assert bool(taken.properties & moving) is not reduced, taken.properties
         assert page.eval_on_selector("#aio-more", "d => d.open")
+        assert page.inner_text("#aio-more-toggle").strip() == "Fewer settings"
         assert page.errors == []
     finally:
         page.context.close()

@@ -189,7 +189,7 @@
         {% if (sugg_on or key in search_keys) and (settings.get(key, default) | int) != default %}{% set ns.changed = true %}{% endif %}
       {% endfor %}
       <details class="fold-more aio-more" id="aio-more"{% if ns.changed %} open{% endif %}>
-        <summary id="aio-more-toggle">More settings {{ c.icon("i-chevron-down") }}</summary>
+        <summary id="aio-more-toggle"><span data-shut-label="More settings" data-open-label="Fewer settings">{{ "Fewer settings" if ns.changed else "More settings" }}</span> {{ c.icon("i-chevron-down") }}</summary>
         <div>
           <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks-more"{% if not sugg_on %} inert{% endif %}><div>
             <div class="aio-hd"><h4 class="aio-lbl">Picks and refreshes</h4></div>
