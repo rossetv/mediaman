@@ -102,7 +102,8 @@ const scenarios = {
   },
   // The cost line as drawn on load.
   cost(spec) {
-    return { cost: load(spec, { picks: 1.2, search: 0.4, picksMost: 3, searchMost: 6 }).words('aio-cost') };
+    const words = (more) => load(spec, { picks: 1.2, search: 0.4, picksMost: 3, searchMost: 6, ...more }).words('aio-cost');
+    return { cost: words({}), claude: words({ web: true, provider: 'anthropic' }), openai: words({ web: true, provider: 'openai' }) };
   },
   // AI recommendations switched off shuts the picks, not search; on again opens them.
   off(spec) {

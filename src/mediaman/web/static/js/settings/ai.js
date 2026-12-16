@@ -143,6 +143,11 @@
     var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-picks-people'), 10);
     return n >= 0 ? n : people();
   }
+  // Who used mediaman lately; everyone who can sign in on a page that does not say.
+  function activePeople() {
+    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-active-people'), 10);
+    return n >= 0 ? n : people();
+  }
   function webOn() { return ($('openai_web_search_enabled') || {}).value === 'true'; }
   function scansAMonth() {
     var day = $('scan_day');
@@ -153,9 +158,10 @@
   /* An estimate in US dollars of a month of *job* on *m* at *effort*, with the settings on the page:
      as people usually use it, or with *most*, if everyone used every daily question and refresh.
      Picks: after each weekly email's scan, the new and popular ones, with the web searched if it
-     is on; each person's own, for those picks are made for, as often as
-     the page says, taking their watching to change in between, up to the people a day served; and
-     those people ask for. Search: each person's questions and the day's phrases. */
+     is on; each person's own, for those picks are made for, as often as the page says, taking
+     their watching to change in between, up to the people a day served; and those people ask for.
+     Search: the questions and the day's phrases of each person active lately, or at most of
+     everyone. */
   function monthly(m, job, effort, most) {
     var j = MONTH[job];
     var think = (EFFORT[effort] || EFFORT[j.base]).mult / EFFORT[j.base].mult;
@@ -176,10 +182,12 @@
     }
     var everyone = use('ai_everyone_per_day');
     if (!use('ai_questions_per_day') || !everyone) return 0;
-    var phrasesADay = use('ai_phrases') ? Math.min(people(), everyone) : 0;
+    // Someone who does not come by asks nothing; at most, everyone who can sign in does.
+    var who = most ? people() : activePeople();
+    var phrasesADay = use('ai_phrases') ? Math.min(who, everyone) : 0;
     var phrases = phrasesADay * month;
-    var answersMost = Math.min(people() * use('ai_questions_per_day'), everyone - phrasesADay) * month;
-    var answers = most ? answersMost : Math.min(answersMost, people() * QUESTIONS_A_MONTH);
+    var answersMost = Math.min(who * use('ai_questions_per_day'), everyone - phrasesADay) * month;
+    var answers = most ? answersMost : Math.min(answersMost, who * QUESTIONS_A_MONTH);
     return cost(answers, j.tokensIn, j.tokensOut * use('ai_answer_titles') / USE.ai_answer_titles) +
       cost(phrases, j.tokensIn, PHRASE_OUT * (use('ai_phrases') + 2));
   }
@@ -193,7 +201,8 @@
   function perMonth(job, m, effort) {
     var n = monthly(m, job, effort);
     if (job !== 'search') return aMonth(n);
-    return n ? aMonth(n) + ', at most ' + money(monthly(m, job, effort, true)) : 'off';
+    var top = monthly(m, job, effort, true);
+    return top ? aMonth(n) + ', at most ' + money(top) : 'off';
   }
   function per(n) { return '$' + (n % 1 ? n.toFixed(2) : String(n)); }
 
@@ -690,6 +699,8 @@
         search: monthly(search.model, 'search', search.effort),
         picksMost: monthly(picks.model, 'picks', picks.effort, true),
         searchMost: monthly(search.model, 'search', search.effort, true),
+        provider: shown,
+        web: webOn(),
       };
     },
 

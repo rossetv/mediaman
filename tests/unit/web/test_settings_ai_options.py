@@ -126,11 +126,19 @@ def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_co
     assert out["on"] == {"shut": False, "inert": False}
 
 
-def test_the_cost_says_whom_picks_count_only_when_fewer_than_everyone() -> None:
-    assert "Picks count" not in _run("cost")["cost"]
+def test_the_cost_says_whom_picks_are_priced_for_only_when_fewer_than_everyone() -> None:
+    assert "priced for" not in _run("cost")["cost"]
     some = _run("cost", picks_people=1)["cost"]
-    assert "Picks count 1 of the 2 people:" in some and "last 14 days" in some
+    assert "Picks are priced for 1 of the 2 people: those who used mediaman in the last 14" in some
+    assert "at least 5 titles" in some
     assert "No one gets picks yet" in _run("cost", picks_people=0)["cost"]
+
+
+def test_the_most_says_it_holds_the_web_searches_and_that_openai_sets_them_no_limit() -> None:
+    out = _run("cost")
+    assert "web searches" not in out["cost"]
+    assert out["claude"].endswith("At most $9.00 if everyone uses every daily question and refresh, web searches included.")
+    assert "At most about $9.00" in out["openai"] and "OpenAI sets no limit" in out["openai"]
 
 
 def test_how_often_picks_are_made_is_chosen_and_the_line_says_what_happens() -> None:

@@ -138,6 +138,16 @@ def test_picks_are_priced_for_those_they_are_made_for_and_search_for_everyone() 
     assert (one["search"], one["searchMost"]) == (all_["search"], all_["searchMost"])
 
 
+def test_search_as_usual_is_priced_for_the_active_people_and_at_most_for_everyone() -> None:
+    out = _run("active", OPENAI_IN_USE)
+    all_, one, none = out["all"], out["one"], out["none"]
+    assert round(one["search"] * 3, 6) == round(all_["search"], 6)
+    assert one["searchMost"] == all_["searchMost"] == none["searchMost"]
+    # No one active runs no searches, but search is still on, with its most.
+    assert none["search"] == 0
+    assert out["row"].startswith("under 1¢ a month, at most $")
+
+
 def test_web_search_adds_its_fee_and_the_pages_read_to_each_scan_s_shared_picks() -> None:
     out = _run("people", OPENAI_IN_USE)
     one, web = out["one"], out["web"]
