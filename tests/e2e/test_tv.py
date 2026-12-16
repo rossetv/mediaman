@@ -667,27 +667,41 @@ NO_HLS_OF_ITS_OWN = """(() => {
 # start (video-dev/hls.js#8177): from its first "playing" on, the playhead reads still, though the
 # video holds plenty past it, until the page itself moves it (hls.js's own seek, which may come
 # after that "playing", only moves where it stands still); *seeking*: the seek never ends, as
-# Linux WebKit's GStreamer media can leave one.
+# Linux WebKit's GStreamer media can leave one. The media itself is held too, while it reads as
+# playing: left to run on, the three-second film would end before a slow page looked at it.
 def _frozen_at_start(seeking: bool) -> str:
     return """(() => {
   const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
   const seek = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
-  let held = null, frozen = false;
+  const paused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'paused');
+  const {play, pause} = HTMLMediaElement.prototype;
+  let held = null, frozen = false, resumed = false;
   Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
     configurable: true,
     get() { return held === null ? own.get.call(this) : held; },
     set(t) {
       own.set.call(this, t);
-      held = held !== null && new Error().stack.includes('/vendor/hls/') ? t : null;
+      if (held === null) return;
+      if (new Error().stack.includes('/vendor/hls/')) { held = t; return; }
+      held = null;
+      resumed = true;
+      play.call(this);
     },
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
+    configurable: true,
+    get() { return held === null && paused.get.call(this); },
   });
   if (SEEKING) Object.defineProperty(HTMLMediaElement.prototype, 'seeking', {
     configurable: true,
     get() { return held !== null || seek.get.call(this); },
   });
   addEventListener('playing', (e) => {
-    if (!frozen) { frozen = true; held = own.get.call(e.target); }
+    if (!frozen) { frozen = true; held = own.get.call(e.target); pause.call(e.target); }
   }, true);
+  // The hold and its end are no pause and no play of the page's.
+  addEventListener('pause', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
+  addEventListener('play', (e) => { if (resumed) { resumed = false; e.stopImmediatePropagation(); } }, true);
 })()""".replace("SEEKING", "true" if seeking else "false")
 
 
