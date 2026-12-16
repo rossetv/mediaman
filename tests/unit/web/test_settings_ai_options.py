@@ -137,7 +137,9 @@ def test_the_cost_says_whom_picks_are_priced_for_only_when_fewer_than_everyone()
 def test_the_most_says_it_holds_the_web_searches_and_that_openai_sets_them_no_limit() -> None:
     out = _run("cost")
     assert "web searches" not in out["cost"]
-    assert out["claude"].endswith("At most $9.00 if everyone uses every daily question and refresh, web searches included.")
+    assert out["claude"].endswith(
+        "At most $9.00 if everyone uses every daily question and refresh, web searches included."
+    )
     assert "At most about $9.00" in out["openai"] and "OpenAI sets no limit" in out["openai"]
 
 

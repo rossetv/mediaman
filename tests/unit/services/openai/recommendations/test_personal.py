@@ -850,9 +850,7 @@ class TestEligible:
         self._done(conn, "bob", _ago(days=9))
         assert personal.eligible_people(conn, NOW) == ["bob", "amy"]
 
-    def test_picks_people_are_those_active_here_in_14_days_with_five_titles_due_or_not(
-        self, conn
-    ):
+    def test_picks_people_are_those_active_here_in_14_days_with_five_titles_due_or_not(self, conn):
         # amy has fresh picks, so is not due, but counts; bob played too few.
         _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=9))
         self._done(conn, "amy", _ago(days=2))
