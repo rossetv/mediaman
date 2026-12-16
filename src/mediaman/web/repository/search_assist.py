@@ -196,8 +196,8 @@ def phrases_due(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
 
 def taste_stamp(conn: sqlite3.Connection, user_id: int, username: str) -> str:
     """What changes when the person says what they think of a title (a rating or a mark) or
-    their taste portrait is made again or noted on. A play changes nothing of it, so an answer
-    is still there when they come back from playing."""
+    of a style, or their taste portrait is made again or noted on. A play changes nothing of
+    it, so an answer is still there when they come back from playing."""
     row = conn.execute(
         "SELECT (SELECT MAX(updated_at) FROM user_ratings WHERE user_id = :id),"
         " (SELECT COUNT(*) FROM user_ratings WHERE user_id = :id),"
@@ -205,6 +205,9 @@ def taste_stamp(conn: sqlite3.Connection, user_id: int, username: str) -> str:
         " (SELECT COUNT(*) FROM watch_progress WHERE username = :name AND marked_at IS NOT NULL),"
         " (SELECT COUNT(*) FROM user_seen_titles WHERE user_id = :id),"
         " (SELECT COALESCE(made_at, '') || '|' || COALESCE(note_at, '') FROM taste_portraits"
+        " WHERE user_id = :id),"
+        # A choice cleared is deleted: the count changes though the latest time may not.
+        " (SELECT COALESCE(MAX(chosen_at), '') || '|' || COUNT(*) FROM user_style_choices"
         " WHERE user_id = :id)",
         {"id": user_id, "name": username},
     ).fetchone()

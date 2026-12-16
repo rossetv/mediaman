@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import cache
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -85,6 +86,9 @@ _ELSEWHERE_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor"
 _AUTO_KEEPS = 3
 # The download states of a title Radarr or Sonarr has, as Watch's cards tell them.
 _HELD = frozenset({"in_library", "partial"})
+# Part of every answer's key, and changed with what an answer holds: an answer kept in
+# another shape is never found again.
+_ANSWER_SHAPE = "rows-1"
 
 
 @dataclass(slots=True)
@@ -653,7 +657,7 @@ def _answer(
     """With *fresh*, the answer kept is not given: others are asked for, and take its place."""
     base = None
     asked_key = key
-    key = base_key = _digest(request, kind, asked_key)
+    key = base_key = _digest(request, _ANSWER_SHAPE, kind, asked_key)
     if refine:
         # Only a chip that was offered: it is words of the server's own answer.
         base = _fetch(conn, user_id, kind, key)
@@ -663,7 +667,7 @@ def _answer(
             return _done(request, conn, client, user_id, username, base, base, owned_only=True)
         # The titles narrowed are part of the key: after other picks, a chip narrows those.
         picks = "|".join(f"{t['media_type']}-{t['tmdb_id']}" for t in base["titles"])
-        key = _digest(request, kind, asked_key, refine.casefold(), picks)
+        key = _digest(request, _ANSWER_SHAPE, kind, asked_key, refine.casefold(), picks)
         question = replace(
             question, refine=refine, narrowing=tuple(t["title"] for t in base["titles"])
         )
@@ -842,6 +846,10 @@ def _shown(
     own = person_marks(conn, username)
     marks = card_marks(own, client)
 
+    @cache
+    def anime_shows() -> frozenset[str]:
+        return frozenset(f"show-{s.key}" for s in lib.library_shows(conn, libraries) if s.anime)
+
     def cards(answer: dict[str, Any]) -> list[dict[str, object]]:
         catalog.hold_posters(
             client,
@@ -855,7 +863,10 @@ def _shown(
             for t in answer["titles"]
             if (level := own.levels.get((t["media_type"], t["tmdb_id"]), 0)) != -2
         ]
-        found = [_card(t, index, arr, held, marks) for _, t in sorted(kept, key=lambda k: k[0])]
+        found = [
+            _card(t, index, arr, held, marks, anime_shows)
+            for _, t in sorted(kept, key=lambda k: k[0])
+        ]
         return [c for c in found if c is not None]
 
     shown = scored(conn, cards(stored))
@@ -863,16 +874,42 @@ def _shown(
     chips = list(base["chips"])
     if len({c["in_library"] for c in before}) == 2:
         chips.append(_OWNED_CHIP)
+    owned = [c for c in shown if c["in_library"]]
+    others = [c for c in shown if not (c["in_library"] or owned_only)]
     return {
         "status": "done",
-        "owned": [c for c in shown if c["in_library"]],
-        "others": [c for c in shown if not (c["in_library"] or owned_only)],
+        "owned": owned,
+        "others": others,
         "chips": chips,
         "instead": stored["instead"],
         "heading": stored.get("heading"),
         # The group of the best fit stands first.
         "lead": "others" if shown and not shown[0]["in_library"] and not owned_only else "owned",
+        **_placed(stored, [*owned, *others]),
+        "thin": bool(stored.get("thin")),
+        # Of the wish as first asked, as the chips are.
+        "rewordings": list(base.get("rewordings") or []),
     }
+
+
+def _placed(stored: dict[str, Any], listed: list[dict[str, object]]) -> dict[str, list[Any]]:
+    """The rows and hero of *stored* by the place of each card in *listed*; a title no longer
+    shown is left out, and so is a row left empty. A title rated down is never a hero. An
+    answer kept from before rows has none."""
+    at = {c["tmdb_ref"]: n for n, c in enumerate(listed)}
+    rows = []
+    for row in stored.get("rows") or []:
+        refs = [at[r] for r in row["titles"] if r in at]
+        if refs:
+            rows.append(
+                {"title": row["title"], "sub": row["sub"], "fresh": row["fresh"], "refs": refs}
+            )
+    hero = [
+        at[r]
+        for r in stored.get("hero") or []
+        if r in at and cast(int, listed[at[r]].get("level") or 0) >= 0
+    ]
+    return {"rows": rows, "hero": hero}
 
 
 def _card(
@@ -881,6 +918,7 @@ def _card(
     arr: catalog.ArrView,
     held: Callable[[str | None], dict[str, object]],
     marks: CardMarks,
+    anime_shows: Callable[[], frozenset[str]],
 ) -> dict[str, object] | None:
     card = catalog.tmdb_card(
         {
@@ -907,7 +945,21 @@ def _card(
         # An answer kept from before the lead was given has none.
         "reason_lead": title.get("reason_lead"),
         "play_href": play_href(film) if film else None,
+        "media_kind": _media_kind(title, ref, anime_shows),
     }
+
+
+def _media_kind(
+    title: dict[str, Any], ref: str | None, anime_shows: Callable[[], frozenset[str]]
+) -> str:
+    """ "movie", "tv" or "anime": of a title the library holds, the kind of its library."""
+    if ref is not None:
+        if ref.startswith("movie-"):
+            return "movie"
+        return "anime" if ref in anime_shows() else "tv"
+    if title["media_type"] == "movie":
+        return "movie"
+    return "anime" if title.get("anime") else "tv"
 
 
 # --- Tonight -----------------------------------------------------------------------
