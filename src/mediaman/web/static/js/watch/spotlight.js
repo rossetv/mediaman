@@ -5,6 +5,8 @@
  * On MMWatch.spotlight:
  *
  *   node(items)  the hero of cards of /api/watch/recommended, the spotlight first, or null for none
+ *   node(items, {act})  the hero of other titles, in their own order: any title ref will do, and
+ *                act(item, title) may give the button that stands in Download's place
  *   stop(root)   the heroes in *root*, about to be taken off the page, stop listening
  *
  * Its titles and More info are links with the card's data-title-ref, so the detail opens them as
@@ -21,6 +23,7 @@
   var safePath = core.safePath;
 
   var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
+  var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
   var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var TMDB_RE = /^tmdb-(movie|tv)-[0-9]{1,10}$/;
   var PREVIEW_URL = '/api/watch/preview/';
@@ -267,7 +270,7 @@
   }
 
   /* One pick's words and actions: *place* its number among *count*. */
-  function slide(item, place, count, ids) {
+  function slide(item, place, count, ids, act) {
     var inner = el('div', 'rec-spot__inner');
     var tall = safePath(item.poster_url);
     var poster = null;
@@ -295,7 +298,7 @@
     if (item.reason) body.appendChild(el('p', 'rec-spot__reason', item.reason));
 
     var actions = el('div', 'rec-spot__actions');
-    var get = download(item, title);
+    var get = (act && act(item, title)) || download(item, title);
     [get, trailer(item, title), seen(item), more(item)].forEach(function (n) {
       if (n) actions.appendChild(n);
     });
@@ -307,7 +310,7 @@
     function dress() {
       if (poster && !poster.hasAttribute('src')) poster.setAttribute('src', tall);
     }
-    return { node: inner, heading: heading, wake: get.wake, dress: dress };
+    return { node: inner, heading: heading, wake: get.wake || function () {}, dress: dress };
   }
 
   /* A pick in the strip: its picture, small, or on a phone its poster, which carries its name
@@ -364,13 +367,14 @@
       !!document.querySelector('[aria-expanded="true"], [role="dialog"][aria-hidden="false"], dialog[open]');
   }
 
-  function node(items) {
+  function node(items, how) {
+    var refs = how ? REF_RE : PICK_RE;
     var list = (items || []).filter(function (item) {
-      return item && PICK_RE.test(item.pick_ref || '') && item.title;
+      return item && refs.test(item.pick_ref || '') && item.title;
     }).slice(0, MOST);
     if (!list.length) return null;
-    // A new order on each load, so the same pick does not always lead.
-    for (var k = list.length - 1; k > 0; k--) {
+    // A new order on each load, so the same pick does not always lead. Others come best first.
+    for (var k = how ? 0 : list.length - 1; k > 0; k--) {
       var j = Math.floor(Math.random() * (k + 1));
       var swap = list[k];
       list[k] = list[j];
@@ -385,7 +389,7 @@
     var parts = list.map(function (item, i) {
       var art = picture(item);
       arts.appendChild(art.node);
-      var s = slide(item, i, list.length, ids);
+      var s = slide(item, i, list.length, ids, how && how.act);
       s.node.id = ids + 'slide-' + i;
       slides.appendChild(s.node);
       return { item: item, art: art, slide: s };

@@ -1328,11 +1328,11 @@ def test_an_answer_shows_titles_owned_first_and_return_asks_once() -> None:
     assert out["sent"] == [["POST", "/ask", {"q": Q}]]
     assert out["search"] == 1  # beside the search itself
     assert (out["thinking"].endswith("Reading what you watch…"), out["busy"]) == (True, "true")
-    assert out["head"] == f"“{Q}” | 2 titles · 1 ready to watch, 1 to download"
+    assert out["head"] == f"“{Q}” | 2 titles"
     assert [t[0] for t in out["titles"]] == ["Nine Locks", "<b>Thunder</b>"]
     # Each is the poster card every row has, marked as the AI's pick.
     assert out["marked"] == [["AI pick"], ["AI pick"]]
-    assert out["said"] == "2 titles · 1 ready to watch, 1 to download"
+    assert out["said"] == "2 titles"
     assert out["recorded"] == [["POST", "/searches", {"q": Q}]]
     assert out["asksAgain"] == 1
 
@@ -1371,7 +1371,7 @@ def test_a_question_goes_on_while_the_bar_is_cleared_and_is_there_again() -> Non
     out = _run("askSurvives")
     assert out["closed"] == ["", None]
     assert out["still"] is None
-    assert out["again"] == [f"“{Q}” | 2 titles · 1 ready to watch, 1 to download", 1]
+    assert out["again"] == [f"“{Q}” | 2 titles", 1]
 
 
 def test_esc_stops_an_answer_being_thought_of_before_it_clears_the_field() -> None:
@@ -1411,7 +1411,7 @@ def test_a_question_asked_straight_after_stop_waits_till_the_server_was_told() -
     out = _run("askAfterStop")
     for waits, head, stopped in out["same"] + out["other"]:
         assert waits == [1, 1, 2]
-        assert head.endswith("2 titles · 1 ready to watch, 1 to download")
+        assert head.endswith("2 titles")
         assert stopped == ["/runs/7"]
 
 
@@ -1475,8 +1475,8 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
     assert out["sent"] == {"q": Q, "refine": "Funnier"}
     # What is there stays till the narrower answer is in.
     assert out["narrowing"] == ["Narrowing…", ["Nine Locks", "<b>Thunder</b>"], ["Funnier"]]
-    assert out["narrowed"] == ["1 title · 1 to download", ["<b>Thunder</b>"], ["Funnier"]]
-    whole = ["2 titles · 1 ready to watch, 1 to download", ["Nine Locks", "<b>Thunder</b>"], []]
+    assert out["narrowed"] == ["1 title", ["<b>Thunder</b>"], ["Funnier"]]
+    whole = ["2 titles", ["Nine Locks", "<b>Thunder</b>"], []]
     assert out["back"] == [whole, 2]
     assert out["refused"] == [whole, "That’s today’s 5 AI answers"]
     assert out["none"][1] == "Nothing here fits “Only in your library”"
@@ -1645,7 +1645,7 @@ def test_titles_like_one_have_a_page_that_back_leaves() -> None:
     assert out["none"] is False
     assert out["sent"] == [{"ref": "movie-1"}]
     assert out["page"][:2] == ["/?like=movie-1", "Like Nine Locks"]
-    assert out["answer"] == "More like Nine Locks | 2 titles · 1 ready to watch, 1 to download"
+    assert out["answer"] == "More like Nine Locks | 2 titles"
     assert out["back"] == ["/", "browse", True]
 
 
@@ -1717,7 +1717,7 @@ def test_a_page_back_brings_is_brought_up_to_date() -> None:
     assert out["head"].startswith("Ask AI")
     assert out["tries"] == ["popular action movies", "popular comedy movies", "top rated sci-fi"]
     assert out["other"] == [["/"], None]
-    assert out["first"].endswith("to download")
+    assert out["first"].endswith("| 2 titles")
 
 
 def test_titles_like_one_can_be_found_from_all_titles() -> None:
@@ -1821,10 +1821,10 @@ def test_titles_that_cannot_be_downloaded_are_not_called_available_to_download()
 
 def test_an_answer_offers_no_download_of_a_kind_that_cannot_be_downloaded() -> None:
     out = _run("askNoDownload")
-    assert out["films"] == [["Ready", ""], "2 titles · 1 ready to watch"]
+    assert out["films"] == [["Ready", ""], "2 titles"]
     assert out["shows"] == [
         ["Ready", "", ""],
-        "3 titles · 1 ready to watch, 1 to download",
+        "3 titles",
     ]
 
 
