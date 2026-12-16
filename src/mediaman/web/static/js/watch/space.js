@@ -108,7 +108,29 @@
     if (tb >= 1000) return fig(tb / 1024) + ' PB';
     if (gb >= 1000) return fig(tb) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
-    return (Math.round(gb * 10) / 10) + ' GB';
+    var r = Math.round(gb * 10) / 10;
+    return n > 0 && !r ? '<0.1 GB' : r + ' GB';
+  }
+
+  /* The bytes a written size stands for, so a part can be taken off the total as it reads. */
+  function shownBytes(t) {
+    var m = /^([\d.]+)\s(GB|TB|PB)/.exec(t);
+    return m ? parseFloat(m[1]) * { GB: GIB, TB: GIB * 1024, PB: GIB * 1048576 }[m[2]] : 0;
+  }
+
+  /* The line's parts. A part with a chip of its own reads as the chip does (size). A part with
+     none is written in the total's unit and precision (fit), so the line adds up as printed;
+     it is never below nothing, and one under 1 of that unit keeps its own. */
+  function frame(total) {
+    var u = unitOf(total);
+    var v = total / u.div;
+    var k = v >= 100 ? 1 : u.name === 'GB' || v >= 10 ? 10 : 100;
+    return { u: u, k: k, whole: Math.round(total / u.div * k) / k };
+  }
+
+  function fit(f, units, bytes) {
+    var n = Math.max(0, Math.round(units * f.k) / f.k);
+    return nb(n >= 1 || (n > 0 && f.u.name === 'GB') ? n + ' ' + f.u.name : size(bytes));
   }
 
   /* A size that never breaks across lines. */
@@ -305,7 +327,7 @@
       var k = Math.min(1, (now - t0) / ms);
       var v = from + (bytes - from) * (1 - Math.pow(1 - k, 3));
       // A figure that ends with two decimals keeps two while it runs, so it does not twitch.
-      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + ' ' + u.name : size(v);
+      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + ' ' + u.name : (v > 0 && !Math.round(v / GIB * 10) ? '0 GB' : size(v));
       node.__run = k < 1 ? requestAnimationFrame(step) : null;
     })(t0);
   }
@@ -1655,15 +1677,24 @@
     var keeps = s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes));
     // A part that is nothing is said in words, never as "0 GB".
     if (blind()) return 'Free space is known, but what is reclaimable is not: no disk could be read.';
-    var head = short
-      ? room
-        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') +
-          nb(size(room)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' + keeps + ' free'
-        : nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable'
-      : above && room ? nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(room)) + ' reclaimable'
-      : room ? nb(size(room)) + ' reclaimable; nothing is free above what each disk keeps free'
-      : above ? nb(size(above)) + ' free above what each disk keeps free; nothing is reclaimable'
-      : 'Nothing is free above what each disk keeps free, and nothing is reclaimable';
+    var total = above + room - short;
+    var f = frame(total);
+    var roomT = nb(size(room));
+    var per = function (t) { return shownBytes(t) / f.u.div; };
+    var head;
+    if (short && room) {
+      var shortT = above ? fit(f, short / f.u.div, short) : fit(f, per(roomT) - f.whole, short);
+      head = (above ? fit(f, f.whole + per(shortT) - per(roomT), above) + ' spare, plus ' : '') +
+        roomT + ' reclaimable, less ' + shortT + ' to reach ' + keeps + ' free';
+    } else if (short) {
+      head = nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable';
+    } else if (above && room) {
+      head = fit(f, f.whole - per(roomT), above) + ' spare, plus ' + roomT + ' reclaimable';
+    } else if (room) {
+      head = roomT + ' reclaimable; nothing is spare';
+    } else {
+      head = above ? nb(size(above)) + ' spare; nothing is reclaimable' : 'Nothing is spare, and nothing is reclaimable';
+    }
     var h = heldDisks();
     if (!h.length) return head + '.';
     var others = s.disks.length - h.length;
