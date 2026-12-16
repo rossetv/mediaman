@@ -2745,7 +2745,10 @@
   var seenS = -1, movedAt = 0;
   function frozen() {
     if (!hls || video !== local || nudges >= 2 || !wantPlaying || local.paused || local.ended || swapping ||
-        airplayed() || isAway() || dragging || aimS !== null || pendingStart !== null || personSeeks) return false;
+        airplayed() || isAway() || dragging || aimS !== null || personSeeks) return false;
+    /* A start seek that hangs brings no seeked or timeupdate to settle it. */
+    settleStart();
+    if (pendingStart !== null) return false;
     if (!local.seeking && local.readyState < 3) return false;
     var b = local.buffered, at = local.currentTime;
     for (var i = 0; i < b.length; i++) if (b.start(i) <= at + 1 && b.end(i) > at + 2) return true;

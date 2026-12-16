@@ -422,7 +422,9 @@
     function undo(why) {
       mine.remove();
       typing.remove();
-      if (!inp.value) { inp.value = text; grow(); }
+      // A value set from code skips maxlength; the server refuses more.
+      inp.value = (inp.value ? text + '\n' + inp.value : text).slice(0, inp.maxLength > 0 ? inp.maxLength : 500);
+      grow();
       waiting = false;
       if (why) close(why);
       ready();

@@ -200,6 +200,9 @@ def _fresh_memo(monkeypatch):
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
+    # A slow runner can outlast the 1 s default; a test that means a short wait sets it.
+    monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
+    monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 30)
     monkeypatch.setattr(_enrichment, "_paused_until", 0.0)
     monkeypatch.setattr(catalog_api, "_title_paused", {})
     monkeypatch.setattr(catalog_api, "_unanswered_streak", 0)
@@ -2004,6 +2007,7 @@ class TestSeasonStatus:
         self, viewer, library, tmdb, plex, arr, monkeypatch
     ):
         monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
+        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 30)
         tmdb.tvdb_to_tmdb = {5500: 77}
         tmdb.detail[77]["seasons"] += [
             {"season_number": 3, "episode_count": 8, "air_date": "2020-01-01"},
@@ -2029,6 +2033,7 @@ class TestSeasonStatus:
         self, viewer, library, tmdb, plex, arr, monkeypatch
     ):
         monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
+        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 30)
         library.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '501'")
         library.commit()
         monkeypatch.setattr(arr, "get_series", MagicMock(side_effect=SafeHTTPError(503, "", "")))
@@ -2054,6 +2059,7 @@ class TestSeasonStatus:
             return []
 
         monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 0.01)
+        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 0.01)
         monkeypatch.setattr(arr, "get_series", get_series)
         body = viewer.get("/api/watch/title/show-500").json()
         page_came.set()
@@ -2165,6 +2171,7 @@ class TestTitleDownload:
         real = arr.get_movies
         monkeypatch.setattr(arr, "get_movies", lambda: (released.wait(10), real())[1])
         monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 0.05)
+        monkeypatch.setattr(catalog_api, "ARR_WAIT_S", 0.05)
         try:
             started = time.monotonic()
             first = viewer.get("/api/watch/title/tmdb-movie-12").json()

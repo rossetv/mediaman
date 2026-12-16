@@ -147,6 +147,30 @@ def test_closing_what_you_like_after_a_change_offers_update_picks_which_asks_onc
         capture.close(page)
 
 
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_an_answer_with_titles_does_not_say_no_title_has_the_words(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=True
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.fill("#watch-search", _QUESTION)
+        page.press("#watch-search", "Enter")
+        page.wait_for_selector(".ask .ask__line:has-text('titles')")
+        page.locator(".ask__hero .rec-spot").wait_for()
+        capture.settle(page)
+        said = page.locator(".results-none", has_text="No title has these words")
+        assert not any(n.is_visible() for n in said.all()), (
+            "an empty note under an answer full of titles"
+        )
+    finally:
+        capture.close(page)
+
+
 def _ask(page: Any, url: str) -> None:
     page.goto(f"{url}/")
     capture.settle(page)

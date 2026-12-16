@@ -498,3 +498,43 @@ def test_a_message_sent_while_a_search_is_answered_keeps_its_words_and_says_why(
         assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "false"
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_failed_send_puts_its_words_back_ahead_of_what_was_typed_meanwhile(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, stub = _open(browser, watch_state, "1280", hold=True)
+    try:
+        page.fill("#taste-chat-inp", "hello")
+        page.press("#taste-chat-inp", "Enter")
+        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
+        page.fill("#taste-chat-inp", "second")
+        assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "true"
+        page.press("#taste-chat-inp", "Enter")
+        assert len(stub.posts) == 1
+        stub.held.pop().fulfill(status=429, json={"ok": False, "error": "chatting"})
+        page.wait_for_function("() => !document.querySelector('.tp-msg--typing')")
+        assert page.input_value("#taste-chat-inp") == "hello\nsecond"
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_failed_send_never_puts_back_more_than_the_box_may_hold(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, stub = _open(browser, watch_state, "1280", hold=True)
+    try:
+        failed = "a" * 450
+        page.fill("#taste-chat-inp", failed)
+        page.press("#taste-chat-inp", "Enter")
+        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
+        page.fill("#taste-chat-inp", "b" * 100)
+        stub.held.pop().fulfill(status=429, json={"ok": False, "error": "chatting"})
+        page.wait_for_function("() => !document.querySelector('.tp-msg--typing')")
+        value = page.input_value("#taste-chat-inp")
+        assert len(value) == 500
+        assert value.startswith(failed + "\n")
+    finally:
+        capture.close(page)
