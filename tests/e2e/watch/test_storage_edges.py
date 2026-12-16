@@ -130,6 +130,23 @@ def test_storage_a_thin_free_part_is_a_pill_and_no_free_part_is_drawn_at_zero(
 
 
 @pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_free_at_zero_lights_nothing_and_cannot_be_pinned(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport, stats=_no_free)
+    try:
+        _panel(page)
+        free = ".space-stat[data-part='free']"
+        assert "is-none" in page.get_attribute(free, "class")
+        page.hover(free)
+        assert page.get_attribute(".space-body", "data-show") is None
+        page.click(free)
+        assert page.get_attribute(".space-body", "data-show") is None
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_the_bar_s_ends_are_round_however_thin_the_part_at_either_end(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
