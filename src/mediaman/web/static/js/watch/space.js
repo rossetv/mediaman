@@ -109,7 +109,7 @@
     if (gb >= 1000) return fig(tb) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
     var r = Math.round(gb * 10) / 10;
-    return n > 0 && !r ? 'under 0.1 GB' : r + ' GB';
+    return n > 0 && !r ? '<0.1 GB' : r + ' GB';
   }
 
   /* The bytes a written size stands for, so a part can be taken off the total as it reads. */
@@ -327,7 +327,7 @@
       var k = Math.min(1, (now - t0) / ms);
       var v = from + (bytes - from) * (1 - Math.pow(1 - k, 3));
       // A figure that ends with two decimals keeps two while it runs, so it does not twitch.
-      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + ' ' + u.name : size(v);
+      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + ' ' + u.name : (v > 0 && !Math.round(v / GIB * 10) ? '0 GB' : size(v));
       node.__run = k < 1 ? requestAnimationFrame(step) : null;
     })(t0);
   }

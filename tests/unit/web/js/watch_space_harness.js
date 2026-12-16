@@ -806,7 +806,7 @@ scenarios.countUp = async () => {
   motion = true;
   const PB = 1024 ** 5;
   const out = {};
-  for (const [name, from, to] of [['gb', 300 * GB, 445 * GB], ['tb', 900 * GB, 2.34 * 1024 * GB], ['pb', 1.2 * PB, 1.35 * PB], ['edge', 999 * GB, 1.17 * 1024 * GB]]) {
+  for (const [name, from, to] of [['gb', 300 * GB, 445 * GB], ['tb', 900 * GB, 2.34 * 1024 * GB], ['pb', 1.2 * PB, 1.35 * PB], ['edge', 999 * GB, 1.17 * 1024 * GB], ['tiny', 0, 0.04 * GB]]) {
     const p = await page((srv) => { srv.stats.storage.available_bytes = from; });
     await p.open();
     p.server.stats.storage.available_bytes = to;

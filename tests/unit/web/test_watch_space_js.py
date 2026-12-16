@@ -405,6 +405,8 @@ def test_a_size_counting_up_ends_on_its_final_text_in_the_unit_it_is_in():
     ]
     # A petabyte figure keeps its two decimals while it runs, as a terabyte one does.
     assert out["pb"]["running"] == "1.30 PB"
+    # Counting up from nothing to a sliver never flashes the sliver's own form before the end.
+    assert out["tiny"] == {"running": "0 GB", "end": "<0.1 GB"}
 
 
 def test_the_figure_lines_chipless_part_makes_up_the_total_in_its_unit():
@@ -433,9 +435,9 @@ def test_the_short_of_keep_free_line_uses_the_same_word_and_adds_up():
     assert out["noAbove"] == "40 GB reclaimable, less 15 GB to reach 20 GB free."
     # Tiny sums under a gigabyte never print a negative part.
     assert out["tinyShort"] == (
-        "0.6 GB spare, plus under 0.1 GB reclaimable, less under 0.1 GB to reach 20 GB free."
+        "0.6 GB spare, plus <0.1 GB reclaimable, less <0.1 GB to reach 20 GB free."
     )
-    assert out["tinySpare"] == "under 0.1 GB spare, plus 40 GB reclaimable."
+    assert out["tinySpare"] == "<0.1 GB spare, plus 40 GB reclaimable."
 
 
 def test_the_figure_line_agrees_with_the_reclaimable_chip_and_never_prints_a_bad_part():
