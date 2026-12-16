@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from PIL import Image
+from playwright.sync_api import expect
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -237,13 +238,14 @@ def test_each_lane_is_listed_once_with_its_words_posters_and_minus_and_plus(
             assert view.get_by_text(name, exact=True).count() == 1
             row = _row(page, name)
             assert row.evaluate("li => li.matches('.tp-lanes > .tp-lane.has-say')")
-            assert row.get_by_role("group", name=name).is_visible()
+            # Drawn while the view slides in, a lane may take a frame to show.
+            expect(row.get_by_role("group", name=name)).to_be_visible(timeout=2000)
             assert row.locator(".tp-style__pic img").count() >= 2
-            assert row.locator(".tp-lane__loves").is_visible()
+            expect(row.locator(".tp-lane__loves")).to_be_visible(timeout=2000)
         # Below them only the styles beyond the lanes, folded away: none of the lanes again.
         assert view.locator("#taste-styles-list > li").count() == 0
         assert view.locator("#taste-styles-list").is_hidden()
-        assert view.locator("#taste-styles-more-toggle").is_visible()
+        expect(view.locator("#taste-styles-more-toggle")).to_be_visible(timeout=2000)
         # The words and the share keep clear of the minus and plus: on the name's line where
         # there is room, under the words on a phone.
         heists = _row(page, "Clever heists")
