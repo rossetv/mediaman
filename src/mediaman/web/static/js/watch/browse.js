@@ -689,13 +689,27 @@
         return { card: c, at: at };
       }).sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.card; });
     }
+    /* For newest first, a card put back from the row comes just after the one before it there. */
+    function rowOrder(card, all) {
+      var inRow = at.cards().map(titleOf);
+      var orders = new Map(all.filter(function (c) { return c.getAttribute('data-order') !== null; })
+        .map(function (c) { return [titleOf(c), Number(c.getAttribute('data-order'))]; }));
+      for (var i = inRow.indexOf(titleOf(card)) - 1; i >= 0; i--) {
+        if (orders.has(inRow[i])) return orders.get(inRow[i]) + 0.5;
+      }
+      return -0.5;
+    }
     function page(load) {
       if (!asked) asked = load().catch(function (err) { asked = null; throw err; });
       return asked;
     }
     function make(load, cards, next, top) {
       return { cards: cards, next: next, empty: empty, lead: top,
-        place: function (all, sort) { return sort === 'az' ? watch.expand.byTitle(all) : null; },
+        place: function (all, sort) {
+          if (sort !== 'az') return null;
+          all.forEach(function (c) { if (c.getAttribute('data-order') === null) c.setAttribute('data-order', rowOrder(c, all)); });
+          return watch.expand.byTitle(all);
+        },
         fetchPage: function () {
           return page(load).then(function (fresh) {
             took = true;

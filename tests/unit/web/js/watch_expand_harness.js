@@ -497,7 +497,8 @@ const scenarios = {
     return { before, after: p.grid().things };
   },
 
-  // Undo of a pick taken out of the row while its grid is A to Z puts it where A to Z has it.
+  // Undo of a pick taken out of the row while its grid is A to Z puts it where A to Z has it,
+  // and Latest then where the row has it.
   async pickBackSorted() {
     const p = await load({ routes: {
       '/api/watch/recommended': () => recommended('b3', [pick(1), { ...pick(2), title: 'Zebra' }], 'b2'),
@@ -512,7 +513,9 @@ const scenarios = {
     const before = p.grid().things;
     kept.undo();
     await p.settle();
-    return { before, after: p.grid().things };
+    const after = p.grid().things;
+    await p.choose('added');
+    return { before, after, latest: p.grid().things };
   },
 
   // A row that shows whole has a plain heading and opens by its address alone.
