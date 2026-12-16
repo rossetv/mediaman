@@ -26,7 +26,13 @@ from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.recommended import fetch_recommendations, group_into_batches
+from mediaman.web.repository.recommended import (
+    effective_fit,
+    fetch_recommendations,
+    group_into_batches,
+    rated_titles,
+    scored_median,
+)
 from mediaman.web.repository.search import card_scores
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
@@ -41,6 +47,9 @@ _FEW_RATINGS = 5
 # The picks shown large over Recommended, the spotlight first.
 _TOP_PICKS = 5
 _EVERY_PICK_MOST = 100  # the page of every pick shows the newest this many, and no older one
+
+# How well a pick fits the person now, from its row and its card (see effective_fit).
+Fit = Callable[[dict[str, object], dict[str, object]], float]
 
 
 def _attach_states(
@@ -148,23 +157,25 @@ def _freshen(
     *,
     visit: bool,
     seen: bool,
+    fit: Fit,
 ) -> tuple[list[dict[str, object]], list[str]]:
     """The latest picks' cards in the order of the day and the refs of those shown large at the
     top: none, or the spotlight and up to four more of the person's own that are still to be
-    rated or fetched. A *visit* puts another at the top; anything else reads the visit's. The top one
-    comes first, then those made since the visit before, then the rest by the day's draw;
-    one rated down stays last, and the person's own stay before the shared."""
+    rated or fetched, those that *fit* them best. A *visit* puts another of the best at the top;
+    anything else reads the visit's. The top one comes first, then those made since the visit
+    before, then the rest by the day's draw; one rated down stays last, and the person's own stay
+    before the shared."""
     keys = [
         visits.title_key(row.get("media_type"), row.get("tmdb_id"), str(card["pick_ref"]))
         for row, card in pairs
     ]
+    free = [i for i, (_row, card) in enumerate(pairs) if _untouched(card) and _can_fetch(card, arr)]
     if visit:
-        free = [
-            i for i, (_row, card) in enumerate(pairs) if _untouched(card) and _can_fetch(card, arr)
-        ]
-        # Newer batches first, and in a batch the order the picks were made in.
+        # The best fits, of those the newer batches first, and in a batch the order made in.
         free.sort(key=lambda i: str(pairs[i][0].get("created_at") or "")[:10], reverse=True)
-        going = visits.start_visit(conn, username, now_utc(), [keys[i] for i in free])
+        free.sort(key=lambda i: -fit(*pairs[i]))
+        best = free[:_TOP_PICKS]
+        going = visits.start_visit(conn, username, now_utc(), [keys[i] for i in best])
     elif seen:
         going = visits.continue_visit(conn, username, now_utc())
     else:
@@ -189,17 +200,14 @@ def _freshen(
     order = sorted(range(len(pairs)), key=place)
     tops: list[str] = []
     if spotlight is not None:
-        pairs[keys.index(spotlight)][1]["spotlight"] = True
-        # The person's own after it, in the page's order, while there is something to do with them.
-        chosen = [keys.index(spotlight)] + [
-            i
-            for i in order
-            if keys[i] != spotlight
-            and pairs[i][1]["own"]
-            and _untouched(pairs[i][1])
-            and _can_fetch(pairs[i][1], arr)
-        ]
-        for i in chosen[:_TOP_PICKS]:
+        top = keys.index(spotlight)
+        pairs[top][1]["spotlight"] = True
+        # The person's own that fit them best after it, in the page's order, while there is
+        # something to do with them.
+        mine = [i for i in order if i != top and i in free and pairs[i][1]["own"]]
+        fits_best = set(sorted(mine, key=lambda i: -fit(*pairs[i]))[: _TOP_PICKS - 1])
+        chosen = [top] + [i for i in mine if i in fits_best]
+        for i in chosen:
             row, card = pairs[i]
             backdrop = catalog.tmdb_image_url(row.get("backdrop_url"), "w1280")
             card.update(backdrop_url=backdrop, trailer_key=row.get("trailer_key"))
@@ -278,7 +286,9 @@ def api_watch_recommended(
 
     The latest picks come in the order of the day, those made since their visit before
     marked ``new``; ``spotlight`` is the ref of the one shown large, first of them, and
-    ``top_picks`` the refs of the up to five shown large in turn, it first. *visit*:
+    ``top_picks`` the refs of the up to five that fit the person best, shown large in turn, it
+    first. Each item's ``fit`` is its place among the items by how well it fits them, 1 the
+    best. *visit*:
     the person has come to their picks, so another is put there. *seen* False: a reader that
     shows no New marks, so what it reads stays new for the next visit. *flat*: every batch's picks
     at once, from the latest, in one list of the newest hundred titles, each once."""
@@ -353,12 +363,23 @@ def api_watch_recommended(
             break
     items = [card for pairs in parted for _row, card in pairs]
     scored(conn, items)
+    row_of = {id(card): row for pairs in parted for row, card in pairs}
+    median = scored_median([row for row in row_of.values() if row["own"]])
+    rated = rated_titles(conn, username)
+
+    def fit(row: dict[str, object], card: dict[str, object]) -> float:
+        return effective_fit(row, new=bool(card.get("new")), median=median, rated=rated)
+
     if chosen == latest and (start is None or places[start] == chosen):
-        fresh, tops = _freshen(conn, username, parted[0], arr, visit=visit, seen=seen)
+        fresh, tops = _freshen(conn, username, parted[0], arr, visit=visit, seen=seen, fit=fit)
         payload["spotlight"] = tops[0] if tops else None
         payload["top_picks"] = tops
         items = fresh + items[len(fresh) :]
     if flat:
         items = items[:_EVERY_PICK_MOST]
+    # Each card's place by how well it fits, 1 the best; the score itself is never sent.
+    ranked = sorted(items, key=lambda card: -fit(row_of[id(card)], card))
+    for place, card in enumerate(ranked, start=1):
+        card["fit"] = place
     payload["items"] = items
     return respond_ok(payload)

@@ -357,3 +357,82 @@ class TestOrderOfTheDay:
         assert _titles(older) == [f"Pick {i}" for i in range(6)]
         assert older["spotlight"] is None
         assert not any(i.get("new") or i.get("spotlight") for i in older["items"])
+
+
+def _fit_pick(conn, title, tmdb_id, fit_score=None, made=MADE, **fields):
+    return insert_user_pick(
+        conn,
+        "viewer",
+        title=title,
+        tmdb_id=tmdb_id,
+        batch_id="2026-12-14",
+        created_at=made,
+        fit_score=fit_score,
+        backdrop_url="https://image.tmdb.org/t/p/original/wide.jpg",
+        **fields,
+    )
+
+
+def _rate(conn, title, level, tmdb_id):
+    conn.execute(
+        "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, title, updated_at)"
+        " VALUES (?, 'movie', ?, ?, ?, '2026')",
+        (_user_id(conn), tmdb_id, level, title),
+    )
+    conn.commit()
+
+
+def _ranks(body) -> dict[str, int]:
+    return {i["title"]: i["fit"] for i in body["items"]}
+
+
+class TestBestFit:
+    def test_each_pick_is_ranked_by_its_fit_what_they_did_with_it_and_the_median(
+        self, viewer, conn, clock
+    ):
+        # Rated titles a pick was made because of, not picks themselves.
+        _rate(conn, "Loved Film", 2, 801)
+        _rate(conn, "Hated Film", -2, 802)
+        _fit_pick(conn, "Hated", 1, 5, because_of='["Hated Film"]')
+        _fit_pick(conn, "Unscored", 2)
+        opened = _fit_pick(conn, "Opened", 3, 4)
+        _fit_pick(conn, "Loved", 4, 4, because_of='["loved film"]')
+        _fit_pick(conn, "Other", 5, 5)
+        conn.execute(
+            "INSERT INTO user_pick_opens (pick_id, opened_at) VALUES (?, ?)", (opened, MADE)
+        )
+        conn.commit()
+
+        # Unscored stands at the median of 5, 4, 4 and 5: 4.5. Opened and Loved rise to 5
+        # above it, Hated falls to 4 below it.
+        for body in (_get(viewer), _get(viewer, flat="true")):
+            ranks = _ranks(body)
+            assert sorted(ranks.values()) == [1, 2, 3, 4, 5]
+            assert (ranks["Unscored"], ranks["Hated"]) == (4, 5)
+
+    def test_a_pick_new_to_them_ranks_above_a_slightly_better_fit(self, viewer, conn, clock):
+        _fit_pick(conn, "Older", 1, 5)
+        _visit(viewer)
+        clock.step(hours=3)
+        _fit_pick(conn, "Fresh", 2, 4, made=(clock.now - timedelta(hours=1)).isoformat())
+        clock.step(hours=3)
+
+        assert _ranks(_visit(viewer)) == {"Fresh": 1, "Older": 2}
+
+    def test_the_picks_shown_large_are_the_five_that_fit_best(self, viewer, conn, clock):
+        for n in range(8):
+            _fit_pick(conn, f"Fit {n}", 10 + n, n)
+
+        for _ in range(3):
+            body = _visit(viewer)
+            by_ref = {i["pick_ref"]: i["title"] for i in body["items"]}
+            assert {by_ref[r] for r in body["top_picks"]} == {f"Fit {n}" for n in range(3, 8)}
+            clock.step(hours=2)
+
+    def test_the_fit_score_and_its_evidence_never_reach_the_page(self, viewer, conn, clock):
+        _fit_pick(conn, "Scored", 1, 7, fit_parts='{"parts": {"lane": [2, "secret evidence"]}}')
+
+        for body in (_visit(viewer), _get(viewer, flat="true")):
+            [item] = body["items"]
+            assert not {"fit_score", "fit_parts", "because_of", "opened"} & set(item)
+            assert item["fit"] == 1 and "secret evidence" not in str(body)

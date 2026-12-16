@@ -34,7 +34,8 @@ _COLS = (
     "id, title, year, media_type, 'personal' AS category, tmdb_id, description, reason, "
     "poster_url, trailer_url, rating, rt_rating, tagline, runtime, genres, cast_json, "
     "director, trailer_key, imdb_rating, metascore, batch_id, downloaded_at, created_at, "
-    "backdrop_url"
+    "backdrop_url, fit_score, because_of, "
+    "EXISTS (SELECT 1 FROM user_pick_opens o WHERE o.pick_id = user_picks.id) AS opened"
 )
 
 
