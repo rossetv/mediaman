@@ -1512,7 +1512,7 @@
     }
     var s = stats.storage;
     var shape = JSON.stringify([stats.show_storage, s.readable, s.configured, ORDER.map(function (k) { return !!s.kinds[k]; }),
-      s.readable ? barKinds() : [], s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
+      s.readable ? barKinds() : [], s.disks.map(function (d) { return d.key; }), !!stats.last_evicted, s.free_bytes > 0]);
     if (shape !== storageShape) {
       storageShape = shape;
       redraw(pane, drawStorage);
@@ -1587,7 +1587,8 @@
     var track = el('div', 'space-bar__track');
     bar.append(track);
     bar.addEventListener('click', pressBar, true);
-    barKinds().concat(['free']).forEach(function (k, i, list) {
+    // Free is left out at 0, as an outline with nothing in it would read as a stub.
+    barKinds().concat(s.free_bytes > 0 ? ['free'] : []).forEach(function (k, i, list) {
       var cls = 'space-seg space-seg--' + k + ' space-c--' + (k === 'movie' ? 'movies' : k) + (i === 0 ? ' space-seg--first' : '') + (i === list.length - 1 ? ' space-seg--last' : '');
       var b;
       if (k === 'free') {
@@ -2343,17 +2344,23 @@
     toArray(Z.body.querySelectorAll('.space-stat')).forEach(function (st) { st.classList.toggle('is-shown', st.getAttribute('data-part') === part); });
   }
 
+  // Free lights nothing when the bar has no Free part: every other part would only dim.
+  function lights(st) { return st.getAttribute('data-part') !== 'free' || !!Z.bar.querySelector('.space-seg--free'); }
+
   panes.storage.addEventListener('pointerover', function (e) {
     if (e.pointerType === 'touch') return;
     var st = e.target.closest('.space-stat');
-    if (st) lightPart(st.getAttribute('data-part'));
+    if (st && lights(st)) lightPart(st.getAttribute('data-part'));
   });
   panes.storage.addEventListener('pointerout', function (e) {
     if (e.pointerType === 'touch') return;
     var st = e.target.closest('.space-stat');
     if (st && !st.contains(e.relatedTarget)) lightPart(pinned);
   });
-  panes.storage.addEventListener('focusin', function (e) { var st = e.target.closest('.space-stat'); if (st) lightPart(st.getAttribute('data-part')); });
+  panes.storage.addEventListener('focusin', function (e) {
+    var st = e.target.closest('.space-stat');
+    if (st && lights(st)) lightPart(st.getAttribute('data-part'));
+  });
   panes.storage.addEventListener('focusout', function (e) { if (e.target.closest('.space-stat')) lightPart(pinned); });
   panes.storage.addEventListener('click', function (e) {
     var st = e.target.closest('.space-stat');
@@ -2436,7 +2443,10 @@
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
       : !k && h.length && heldBytes ? size(heldBytes) + (h.every(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
       : 'evicted if needed');
-    st.free.box.classList.toggle('is-none', !!k);
+    // With no Free part in the bar there is nothing to light, so a pin on it ends with it.
+    var noFree = !(s.free_bytes > 0);
+    if (noFree && pinned === 'free') { pinned = ''; lightPart(''); }
+    st.free.box.classList.toggle('is-none', !!k || noFree);
     setStat(st.free, k ? null : s.free_bytes, swap);
     put(st.free.cap, k ? 'not part of it' : 'empty now', swap);
     // The bar: each kind's share, its hatched part what is reclaimable.
