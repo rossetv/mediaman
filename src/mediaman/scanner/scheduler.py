@@ -8,6 +8,7 @@ at import time — unconditional top-level imports of heavy dependencies are def
 
 from __future__ import annotations
 
+import functools
 import logging
 import sqlite3
 import threading
@@ -204,14 +205,34 @@ def bring_library_sync_forward() -> bool:
     return True
 
 
-def bring_daily_picks_forward() -> bool:
-    """Run the day's picks now rather than at their hour: someone idle is back, and theirs are
-    made again once it has run. False when no scheduler is running."""
+# The day's picks and those made soon for someone back take turns, so one waits for the other
+# rather than being dropped while it runs.
+_picks_lock = threading.Lock()
+# Makes picks for whoever is due; set once the scheduler starts, as it needs the secret key.
+_picks_soon: Callable[[], int] | None = None
+
+
+def _picks_in_turn(secret_key: str) -> int:
+    with _picks_lock:
+        return make_daily_picks(_open_db_for_job(), secret_key)
+
+
+def make_picks_soon() -> bool:
+    """Make picks for whoever is due now, rather than at the day's hour: someone idle is back.
+    Asks made before it starts are one run; one made while picks are being made runs after them.
+    False when no scheduler is running."""
     with _scheduler_lock:
-        job = _scheduler.get_job("daily_picks") if _scheduler is not None else None
-        if job is None:
+        if _scheduler is None or _picks_soon is None:
             return False
-        job.modify(next_run_time=datetime.now(UTC))
+        _scheduler.add_job(
+            _picks_soon,
+            id="picks_soon",
+            replace_existing=True,
+            # One running or waiting its turn, and one more asked for since.
+            max_instances=2,
+            coalesce=True,
+            misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+        )
     return True
 
 
@@ -408,9 +429,11 @@ def _register_maintenance_jobs(
         next_run_time=datetime.now(UTC) + _FIRST_SEARCHES_AFTER,
     )
     # Each day, not only at the weekly scan, so someone whose watching changed has new picks soon.
+    global _picks_soon
+    _picks_soon = functools.partial(_picks_in_turn, secret_key)
     hour, minute = _DAILY_PICKS_AT
     scheduler.add_job(
-        lambda: make_daily_picks(_open_db_for_job(), secret_key),
+        _picks_soon,
         CronTrigger(hour=hour, minute=minute, timezone=timezone),
         id="daily_picks",
         replace_existing=True,

@@ -23,8 +23,8 @@ def _iso(when: datetime) -> str:
 
 
 def mark_active(conn: sqlite3.Connection, username: str, now: datetime) -> None:
-    """Note that *username* used mediaman at *now*. Their first use after being idle brings the
-    day's picks forward, so theirs are made again soon. A note that cannot be written is logged
+    """Note that *username* used mediaman at *now*. Their first use after being idle has picks
+    made soon for whoever is due, theirs among them. A note that cannot be written is logged
     and let go: what they did has been done."""
     try:
         row = conn.execute(
@@ -47,9 +47,9 @@ def mark_active(conn: sqlite3.Connection, username: str, now: datetime) -> None:
         return
     if last is None or last < _iso(now - ACTIVE_WITHIN):
         # Lazy: the scheduler imports the picks, which import this.
-        from mediaman.scanner.scheduler import bring_daily_picks_forward
+        from mediaman.scanner.scheduler import make_picks_soon
 
-        bring_daily_picks_forward()
+        make_picks_soon()
 
 
 def last_active(conn: sqlite3.Connection, username: str) -> str:

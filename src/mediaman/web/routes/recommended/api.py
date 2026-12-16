@@ -422,7 +422,7 @@ def _download(
         if json.loads(bytes(answer.body)).get("ok") is True:
             media_type = "movie" if row.media_type == "movie" else "tv"
             try:
-                requested.record(conn, username, media_type, row.tmdb_id, now_utc())
+                requested.record_ask(conn, username, media_type, row.tmdb_id, now_utc())
             except sqlite3.Error:
                 logger.exception("Who asked for '%s' could not be recorded", row.title)
         return answer

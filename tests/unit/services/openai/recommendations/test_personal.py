@@ -871,7 +871,7 @@ class TestEligible:
         for name in ("cal", "dan", "fin"):
             _person(conn, name)
             _plays(conn, name, "A", "B", "C", "D", "E", when=_ago(days=20))
-        requested.record(conn, "dan", "movie", 1, NOW - timedelta(days=3))
+        requested.record_ask(conn, "dan", "movie", 1, NOW - timedelta(days=3))
         pick = insert_user_pick(conn, "fin", batch_id="2026-04-30")
         assert record_open(conn, "fin", pick, NOW - timedelta(days=3))
         # eve only played in Plex's own apps.

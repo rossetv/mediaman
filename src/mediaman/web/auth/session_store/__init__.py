@@ -189,11 +189,13 @@ def validate_session(
     client_ip: str | None = None,
     request_supplied: bool | None = None,
     extend: bool = True,
+    used: bool = True,
     on_fingerprint_drop: Callable[[], None] | None = None,
 ) -> str | None:
     """Return the username for a valid, non-expired session token.
 
     *extend* False leaves ``last_used_at`` as it is: nobody did anything.
+    *used* False keeps the session alive but is no use of mediaman: a page polling by itself.
     *on_fingerprint_drop* is called when the session is deleted because
     its client binding no longer holds, so the caller can say why.
 
@@ -270,7 +272,8 @@ def validate_session(
             on_fingerprint_drop()
         return None
 
-    if extend and _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso):
+    refreshed = extend and _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso)
+    if refreshed and used:
         mark_active(conn, row["username"], now_dt)
     _maybe_sweep_expired(conn, now_iso)
 

@@ -67,6 +67,20 @@ LANDING_PATH = "/"
 
 #: What an open page asks for by itself on every page, which is no sign of anyone there.
 _PASSIVE_PATHS = frozenset({"/api/downloads/strip"})
+#: What an open page reads again and again by itself while a panel is open: the TVs and what
+#: they play, the downloads, a copy being looked for. They keep the session alive, as a phone
+#: left on the remote through a film must stay signed in, but are no use of mediaman. Writes to
+#: them are someone pressing something.
+_POLLED_READS = frozenset({"/api/tvs", "/api/downloads"})
+_POLLED_READ_PREFIXES = ("/api/tvs/", "/api/watch/another-copy/")
+
+
+def _is_poll(request: Request) -> bool:
+    path = request.scope["path"]
+    return request.scope.get("method") == "GET" and (
+        path in _POLLED_READS or path.startswith(_POLLED_READ_PREFIXES)
+    )
+
 
 #: Attribute name under which the resolved-session cache is stashed on
 #: ``request.state``. Stored as a ``(token, username | None)`` tuple so a
@@ -117,6 +131,7 @@ def resolve_cached_session(
         client_ip=client_ip,
         request_supplied=request is not None,
         extend=request is None or request.scope["path"] not in _PASSIVE_PATHS,
+        used=request is None or not _is_poll(request),
         on_fingerprint_drop=(
             None
             if request is None

@@ -6,10 +6,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from starlette.requests import Request
 
 from mediaman.db import init_db
 from mediaman.scanner import scheduler
 from mediaman.services import last_active as la
+from mediaman.web.auth.middleware import resolve_cached_session
 from mediaman.web.auth.session_store import create_session, validate_session
 from mediaman.web.repository.watch_progress import save_progress
 
@@ -34,7 +36,7 @@ def conn(db_path, freezer):
 @pytest.fixture
 def brought_forward(monkeypatch):
     calls: list[None] = []
-    monkeypatch.setattr(scheduler, "bring_daily_picks_forward", lambda: calls.append(None))
+    monkeypatch.setattr(scheduler, "make_picks_soon", lambda: calls.append(None))
     return calls
 
 
@@ -85,7 +87,7 @@ def test_a_person_is_idle_once_14_days_pass_without_use(conn):
     assert la.active_people(conn, NOW - timedelta(days=1)) == ["amy"]
 
 
-def test_coming_back_after_being_idle_brings_the_days_picks_forward(conn, brought_forward):
+def test_coming_back_after_being_idle_has_picks_made_soon(conn, brought_forward):
     la.mark_active(conn, "amy", NOW - timedelta(days=20))
     brought_forward.clear()
     la.mark_active(conn, "amy", NOW)
@@ -112,3 +114,47 @@ def test_a_database_from_before_takes_each_persons_last_use_from_what_shows_it(d
         assert la.last_active(again, "amy") == "2026-05-18T12:00:00+00:00"
     finally:
         again.close()
+
+
+def _request(method: str, path: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": method,
+            "path": path,
+            "headers": [(b"user-agent", b"test")],
+            "client": ("127.0.0.1", 1),
+            "query_string": b"",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "counts"),
+    [
+        ("GET", "/api/tvs", False),
+        ("GET", "/api/tvs/3", False),
+        ("GET", "/api/downloads", False),
+        ("GET", "/api/watch/another-copy/401", False),
+        ("POST", "/api/tvs/3/commands", True),
+        ("GET", "/watch", True),
+    ],
+)
+def test_what_an_open_page_polls_by_itself_keeps_the_session_but_is_no_use_of_mediaman(
+    conn, freezer, method, path, counts
+):
+    token = create_session(conn, "amy", user_agent="test", client_ip="127.0.0.1")
+    later = NOW + timedelta(hours=1)
+    freezer.move_to(later)
+    assert resolve_cached_session(_request(method, path), conn, token) == "amy"
+    used = conn.execute("SELECT last_used_at FROM admin_sessions").fetchone()[0]
+    assert used == later.isoformat()
+    assert la.last_active(conn, "amy") == (later if counts else NOW).isoformat()
+
+
+def test_the_download_strip_neither_keeps_the_session_nor_counts(conn, freezer):
+    token = create_session(conn, "amy", user_agent="test", client_ip="127.0.0.1")
+    freezer.move_to(NOW + timedelta(hours=1))
+    assert resolve_cached_session(_request("GET", "/api/downloads/strip"), conn, token) == "amy"
+    used = conn.execute("SELECT last_used_at FROM admin_sessions").fetchone()[0]
+    assert (used, la.last_active(conn, "amy")) == (NOW.isoformat(), NOW.isoformat())

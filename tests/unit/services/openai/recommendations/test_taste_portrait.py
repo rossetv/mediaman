@@ -358,6 +358,15 @@ def test_a_scan_makes_only_the_portraits_that_are_due(conn, model):
     assert len(model.sent) == 1 and "Salt Harbour" in model.sent[0][2]
 
 
+def test_a_scan_makes_no_portrait_for_someone_idle_for_14_days(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=15))
+    _finished(conn, "bob", "Tessera Station", 22, _ago(days=13))
+
+    assert tp.refresh_portraits(conn, secret_key="k") == 1
+
+    assert len(model.sent) == 1 and "Tessera Station" in model.sent[0][2]
+
+
 # ── The prompt block ──
 
 

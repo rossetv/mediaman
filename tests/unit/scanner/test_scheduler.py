@@ -632,19 +632,48 @@ def test_nothing_is_brought_forward_where_no_sync_is_scheduled(monkeypatch):
     assert scheduler.bring_library_sync_forward() is False
 
 
-def test_the_days_picks_are_brought_forward_where_they_are_scheduled(monkeypatch):
-    from unittest.mock import MagicMock
+def test_picks_asked_for_while_picks_are_being_made_are_made_after_them(monkeypatch):
+    import functools
+    import threading
+
+    from apscheduler.schedulers.background import BackgroundScheduler
 
     from mediaman.scanner import scheduler
 
-    job = MagicMock()
-    running = MagicMock()
-    running.get_job.return_value = job
+    runs: list[int] = []
+    first_in, let_go, second_done = threading.Event(), threading.Event(), threading.Event()
+
+    def picks(conn, key):
+        runs.append(len(runs))
+        if len(runs) == 1:
+            first_in.set()
+            let_go.wait(5)
+        else:
+            second_done.set()
+        return 0
+
+    monkeypatch.setattr(scheduler, "make_daily_picks", picks)
+    monkeypatch.setattr(scheduler, "_open_db_for_job", lambda: None)
+    monkeypatch.setattr(scheduler, "_picks_soon", functools.partial(scheduler._picks_in_turn, "k"))
+    running = BackgroundScheduler()
+    running.start()
     monkeypatch.setattr(scheduler, "_scheduler", running)
+    try:
+        assert scheduler.make_picks_soon() is True
+        assert first_in.wait(5)
+        assert scheduler.make_picks_soon() is True
+        # Waits its turn behind the first.
+        assert not second_done.is_set()
+        let_go.set()
+        assert second_done.wait(5)
+        assert runs == [0, 1]
+    finally:
+        let_go.set()
+        running.shutdown(wait=False)
 
-    assert scheduler.bring_daily_picks_forward() is True
 
-    running.get_job.assert_called_with("daily_picks")
-    job.modify.assert_called_once()
+def test_no_picks_are_asked_for_where_no_scheduler_runs(monkeypatch):
+    from mediaman.scanner import scheduler
+
     monkeypatch.setattr(scheduler, "_scheduler", None)
-    assert scheduler.bring_daily_picks_forward() is False
+    assert scheduler.make_picks_soon() is False

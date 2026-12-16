@@ -37,6 +37,14 @@ def record(
         _record(conn, username, media_type, tmdb_id, now)
     except sqlite3.Error:
         logger.warning("Failed to note a download request as %s's", username, exc_info=True)
+
+
+def record_ask(
+    conn: sqlite3.Connection, username: str, media_type: str, tmdb_id: int, now: datetime
+) -> None:
+    """As record, for an ask *username* made themselves, which is their use of mediaman; not
+    for one made for them, such as a swap mediaman carries on by itself."""
+    record(conn, username, media_type, tmdb_id, now)
     mark_active(conn, username, now)
 
 
