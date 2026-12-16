@@ -535,6 +535,7 @@
     });
     pause.addEventListener('click', function () {
       running = !running;
+      held.touch = false;
       paint();
     });
 
@@ -544,7 +545,9 @@
       paint();
     }
     // A touch has no leaving: a mouse resting on it holds it, and a touch holds it until it leaves view or the page is hidden.
-    box.addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch' || e.pointerType === 'pen') hold('touch', true); });
+    box.addEventListener('pointerdown', function (e) {
+      if ((e.pointerType === 'touch' || e.pointerType === 'pen') && !pause.contains(e.target)) hold('touch', true);
+    });
     box.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') hold('over', true); });
     box.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') hold('over', false); });
     // The focus of keys holds it, and so does any focus in the pick shown, which would be lost as it turned.

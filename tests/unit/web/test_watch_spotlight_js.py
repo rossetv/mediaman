@@ -177,6 +177,8 @@ def test_a_touch_holds_it_until_it_leaves_view_or_the_page_is_hidden_and_focus_i
     assert out["backInView"]["held"] is False and out["backInView"]["live"] == "off"
     assert out["pen"] is True and out["afterHidden"] is False
     assert out["mouseDown"] is False
+    assert out["replayed"]["running"] is True and out["replayed"]["held"] is False
+    assert out["replayed"]["at"] == 1
     assert out["slideFocus"]["held"] is True and out["slideFocus"]["live"] == "polite"
     assert out["slideFocusGone"] is False
 

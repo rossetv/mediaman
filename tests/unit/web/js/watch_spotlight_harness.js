@@ -331,6 +331,16 @@ const scenarios = {
     fire(p.doc, p.box, 'pointerdown', { pointerType: 'mouse' });
     out.mouseDown = state(p).held;
 
+    // Tapping Pause then Play leaves nothing holding it.
+    p = load();
+    const pause = p.box.querySelector('.rec-spot__pause');
+    fire(p.doc, pause, 'pointerdown', { pointerType: 'touch' });
+    click(p.doc, pause);
+    fire(p.doc, pause, 'pointerdown', { pointerType: 'touch' });
+    click(p.doc, pause);
+    filled(p);
+    out.replayed = state(p);
+
     p = load();
     const btn = p.box.querySelector('.rec-spot__slide.is-on .rec-spot__trailer');
     btn.matches = (sel) => sel !== ':focus-visible' && Object.getPrototypeOf(btn).matches.call(btn, sel);
