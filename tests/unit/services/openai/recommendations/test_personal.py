@@ -14,6 +14,8 @@ import requests
 
 from mediaman.db import init_db
 from mediaman.scanner.repository.media_items import delete_media_items
+from mediaman.services.downloads import requested
+from mediaman.services.last_active import mark_active
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations import (
     candidates,
@@ -23,6 +25,7 @@ from mediaman.services.openai.recommendations import (
     user_picks,
 )
 from mediaman.services.openai.recommendations.persist import refresh_recommendations, store_batch
+from mediaman.services.openai.recommendations.pick_outcomes import record_open
 from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
 from mediaman.services.openai.recommendations.taste import Rating
 from mediaman.services.openai.recommendations.user_picks import RefreshState
@@ -130,6 +133,8 @@ def _play(conn, username, title, when=None, *, show=None, movie_key=None, **row)
         tuple(values.values()),
     )
     conn.commit()
+    # Playing here is use of mediaman.
+    mark_active(conn, username, datetime.fromisoformat(values["updated_at"]))
 
 
 def _plays(conn, username, *titles, **kwargs):
@@ -750,6 +755,16 @@ class TestEligible:
         self._done(conn, "bob", _ago(days=7))
         for name in ("amy", "bob"):
             insert_user_pick(conn, name, batch_id="2026-05-13")
+            mark_active(conn, name, NOW - timedelta(days=1))
+        assert personal.eligible_people(conn, NOW) == ["bob"]
+
+    def test_week_old_picks_are_made_again_only_for_someone_who_used_mediaman_since(self, conn):
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=10))
+        _plays(conn, "bob", "A", "B", "C", "D", "E", when=_ago(days=10))
+        for name in ("amy", "bob"):
+            self._done(conn, name, _ago(days=8))
+            insert_user_pick(conn, name, batch_id="2026-05-12")
+        mark_active(conn, "bob", NOW - timedelta(days=1))
         assert personal.eligible_people(conn, NOW) == ["bob"]
 
     def _at(self, local: str) -> str:
@@ -823,14 +838,10 @@ class TestEligible:
         self._done(conn, "amy", _ago(days=2))
         assert personal.eligible_people(conn, NOW) == ["amy"]
 
-    def test_a_person_away_for_30_days_has_none_made(self, conn):
-        _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=40))
-        _plays(conn, "bob", "A", "B", "C", "D", "E", when=_ago(days=40))
-        conn.execute(
-            "INSERT INTO admin_sessions (token, username, created_at, expires_at, last_used_at)"
-            " VALUES ('t', 'bob', ?, ?, ?)",
-            (_ago(days=40), _ago(days=-1), _ago(days=3)),
-        )
+    def test_a_person_idle_for_14_days_has_none_made(self, conn):
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=15))
+        _plays(conn, "bob", "A", "B", "C", "D", "E", when=_ago(days=15))
+        mark_active(conn, "bob", NOW - timedelta(days=13))
         assert personal.eligible_people(conn, NOW) == ["bob"]
 
     @pytest.mark.parametrize(
@@ -860,16 +871,9 @@ class TestEligible:
         for name in ("cal", "dan", "fin"):
             _person(conn, name)
             _plays(conn, name, "A", "B", "C", "D", "E", when=_ago(days=20))
-        dan = conn.execute("SELECT id FROM admin_users WHERE username = 'dan'").fetchone()[0]
-        conn.execute(
-            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
-            " VALUES (?, 'movie', 1, ?)",
-            (dan, _ago(days=3)),
-        )
+        requested.record(conn, "dan", "movie", 1, NOW - timedelta(days=3))
         pick = insert_user_pick(conn, "fin", batch_id="2026-04-30")
-        conn.execute(
-            "INSERT INTO user_pick_opens (pick_id, opened_at) VALUES (?, ?)", (pick, _ago(days=3))
-        )
+        assert record_open(conn, "fin", pick, NOW - timedelta(days=3))
         # eve only played in Plex's own apps.
         _person(conn, "eve")
         _link(conn, "eve")

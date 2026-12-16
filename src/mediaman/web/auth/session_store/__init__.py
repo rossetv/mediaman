@@ -50,6 +50,7 @@ from typing import Literal, TypedDict, cast
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.crypto import generate_session_token
 from mediaman.services.cast.tickets import get_ticket_store
+from mediaman.services.last_active import mark_active
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._session_fingerprint import (
     _bound_ip,
@@ -175,6 +176,7 @@ def create_session(
                 int(remember),
             ),
         )
+    mark_active(conn, username, now)
     logger.info("session.created user=%s ip=%s", _sanitise_log_field(username), client_ip or "-")
     return token
 
@@ -268,8 +270,8 @@ def validate_session(
             on_fingerprint_drop()
         return None
 
-    if extend:
-        _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso)
+    if extend and _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso):
+        mark_active(conn, row["username"], now_dt)
     _maybe_sweep_expired(conn, now_iso)
 
     return cast(str, row["username"])

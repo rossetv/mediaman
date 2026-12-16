@@ -204,6 +204,17 @@ def bring_library_sync_forward() -> bool:
     return True
 
 
+def bring_daily_picks_forward() -> bool:
+    """Run the day's picks now rather than at their hour: someone idle is back, and theirs are
+    made again once it has run. False when no scheduler is running."""
+    with _scheduler_lock:
+        job = _scheduler.get_job("daily_picks") if _scheduler is not None else None
+        if job is None:
+            return False
+        job.modify(next_run_time=datetime.now(UTC))
+    return True
+
+
 def reschedule_scan_jobs(
     read_schedule: Callable[[], ScanSchedule],
     *,

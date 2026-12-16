@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.db import init_db
+from mediaman.services.last_active import mark_active
 from mediaman.services.openai.recommendations import taste_portrait as tp
 from mediaman.services.openai.recommendations.history_digest import (
     DIGEST_MAX_BYTES,
@@ -62,6 +63,7 @@ def _finished(conn, name, title, tmdb_id, when):
         (name, item, item, when),
     )
     conn.commit()
+    mark_active(conn, name, datetime.fromisoformat(when))
 
 
 def _rate(conn, name, tmdb_id, title, level, when, kind="movie"):

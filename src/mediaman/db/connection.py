@@ -189,6 +189,7 @@ _ADDED_COLUMNS = (
     ("admin_users", "pending_email_at", "TEXT"),
     ("admin_users", "pending_email_nonce", "TEXT"),
     ("ai_budget_mails", "tries", "INTEGER NOT NULL DEFAULT 0"),
+    ("admin_users", "last_active_at", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
@@ -279,6 +280,23 @@ def _drop_guest_list(conn: sqlite3.Connection) -> None:
     logger.info("db.guest_list_dropped guests=%d weekly_turned_off=%d", guests, turned_off)
 
 
+def _fill_last_active(conn: sqlite3.Connection) -> None:
+    """Give each person stored without the time they last used mediaman the latest of what
+    shows it: a session used, a play here, a download asked for or a pick opened."""
+    conn.execute(
+        "UPDATE admin_users SET last_active_at = (SELECT MAX(t) FROM ("
+        " SELECT MAX(COALESCE(s.last_used_at, s.created_at)) AS t FROM admin_sessions s"
+        "  WHERE s.username = admin_users.username"
+        " UNION ALL SELECT MAX(w.updated_at) FROM watch_progress w"
+        "  WHERE w.username = admin_users.username"
+        " UNION ALL SELECT MAX(d.requested_at) FROM user_download_requests d"
+        "  WHERE d.user_id = admin_users.id"
+        " UNION ALL SELECT MAX(o.opened_at) FROM user_picks p"
+        "  JOIN user_pick_opens o ON o.pick_id = p.id WHERE p.username = admin_users.username))"
+        " WHERE last_active_at IS NULL"
+    )
+
+
 def _take_over_plays(conn: sqlite3.Connection) -> None:
     """Fill played_titles from the plays of a database made before it."""
     rows = conn.execute(
@@ -323,6 +341,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_marked_at(conn)
         _fill_tried_at(conn)
         _fill_session_ids(conn)
+        _fill_last_active(conn)
         _take_over_plays(conn)
         _drop_guest_list(conn)
         conn.commit()

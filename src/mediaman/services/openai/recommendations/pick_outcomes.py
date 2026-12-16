@@ -11,14 +11,15 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mediaman.core.time import parse_iso_strict_utc
+from mediaman.services.last_active import mark_active
 from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
 
 _LEVEL_WORDS = {-2: "strong no", -1: "not for me", 1: "likes it", 2: "loves it"}
 
 
 def record_open(conn: sqlite3.Connection, username: str, pick_id: int, now: datetime) -> bool:
-    """Note that *username* opened their pick *pick_id*, the first time only; False when the
-    pick is not theirs."""
+    """Note that *username* opened their pick *pick_id*, the first time only, which is use of
+    mediaman each time; False when the pick is not theirs."""
     with conn:
         conn.execute(
             "INSERT OR IGNORE INTO user_pick_opens (pick_id, opened_at)"
@@ -28,7 +29,10 @@ def record_open(conn: sqlite3.Connection, username: str, pick_id: int, now: date
     owned = conn.execute(
         "SELECT 1 FROM user_picks WHERE id = ? AND username = ?", (pick_id, username)
     ).fetchone()
-    return owned is not None
+    if owned is None:
+        return False
+    mark_active(conn, username, now)
+    return True
 
 
 @dataclass(frozen=True, slots=True)

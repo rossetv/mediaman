@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 from mediaman.core.time import parse_iso_utc
 from mediaman.services.downloads.strip import READY_S, StripItem
+from mediaman.services.last_active import mark_active
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ def record(
         _record(conn, username, media_type, tmdb_id, now)
     except sqlite3.Error:
         logger.warning("Failed to note a download request as %s's", username, exc_info=True)
+    mark_active(conn, username, now)
 
 
 def _record(

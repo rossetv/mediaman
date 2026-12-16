@@ -630,3 +630,21 @@ def test_nothing_is_brought_forward_where_no_sync_is_scheduled(monkeypatch):
     monkeypatch.setattr(scheduler, "_synced_ahead_at", None)
 
     assert scheduler.bring_library_sync_forward() is False
+
+
+def test_the_days_picks_are_brought_forward_where_they_are_scheduled(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mediaman.scanner import scheduler
+
+    job = MagicMock()
+    running = MagicMock()
+    running.get_job.return_value = job
+    monkeypatch.setattr(scheduler, "_scheduler", running)
+
+    assert scheduler.bring_daily_picks_forward() is True
+
+    running.get_job.assert_called_with("daily_picks")
+    job.modify.assert_called_once()
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    assert scheduler.bring_daily_picks_forward() is False
