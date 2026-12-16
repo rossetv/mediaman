@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.db import init_db
+from mediaman.services.last_active import mark_active
 from mediaman.services.openai.recommendations import taste_portrait as tp
 from mediaman.services.openai.recommendations.history_digest import (
     DIGEST_MAX_BYTES,
@@ -62,6 +63,7 @@ def _finished(conn, name, title, tmdb_id, when):
         (name, item, item, when),
     )
     conn.commit()
+    mark_active(conn, name, datetime.fromisoformat(when))
 
 
 def _rate(conn, name, tmdb_id, title, level, when, kind="movie"):
@@ -354,6 +356,15 @@ def test_a_scan_makes_only_the_portraits_that_are_due(conn, model):
     assert tp.refresh_portraits(conn, secret_key="k") == 1
 
     assert len(model.sent) == 1 and "Salt Harbour" in model.sent[0][2]
+
+
+def test_a_scan_makes_no_portrait_for_someone_idle_for_14_days(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=15))
+    _finished(conn, "bob", "Tessera Station", 22, _ago(days=13))
+
+    assert tp.refresh_portraits(conn, secret_key="k") == 1
+
+    assert len(model.sent) == 1 and "Tessera Station" in model.sent[0][2]
 
 
 # ── The prompt block ──

@@ -56,7 +56,10 @@ CREATE TABLE IF NOT EXISTS admin_users (
     -- the change is cancelled; when they asked, and the nonce the link must carry.
     pending_email TEXT,
     pending_email_at TEXT,
-    pending_email_nonce TEXT
+    pending_email_nonce TEXT,
+    -- When this person last used mediaman itself (not Plex's own apps), written at most every
+    -- few minutes; the AI makes nothing for someone idle for two weeks.
+    last_active_at TEXT
 );
 
 -- A person's audio and subtitles for a show or movie (title_key), kept until they go back to

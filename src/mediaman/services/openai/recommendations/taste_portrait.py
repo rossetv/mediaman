@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.services.ai.call import ask, key_state
 from mediaman.services.ai.options import option
+from mediaman.services.last_active import active_people
 from mediaman.services.openai.client import OpenAIUnavailable, holds_domain
 from mediaman.services.openai.recommendations.history_digest import (
     NOTE_MAX_LEN,
@@ -55,7 +56,6 @@ _TITLE_MAX = 200
 _SUMMARY_MAX = 700
 # A scan begins no one's portrait after this long.
 _SCAN_MOST_SECONDS = 600.0
-_PRESENT_WITHIN = timedelta(days=30)
 
 APPETITES = ("low", "some", "high")
 
@@ -420,26 +420,20 @@ def refresh_portraits(
     secret_key: str,
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """After a scan: make the portrait of each person here in the last 30 days whose is due,
-    up to as many as a scan makes picks for, none begun after ten minutes; returns how many."""
+    """After a scan: make the portrait of each person active now (see active_people) whose is
+    due, up to as many as a scan makes picks for, none begun after ten minutes; returns how
+    many."""
     if key_state(conn, secret_key) != "ok":
         return 0
     now = now_utc()
-    since = (now - _PRESENT_WITHIN).isoformat()
-    people = conn.execute(
-        "SELECT username FROM admin_users u WHERE EXISTS (SELECT 1 FROM admin_sessions s"
-        "  WHERE s.username = u.username AND COALESCE(s.last_used_at, s.created_at) >= ?)"
-        " OR EXISTS (SELECT 1 FROM watch_progress w"
-        "  WHERE w.username = u.username AND w.updated_at >= ?) ORDER BY u.id",
-        (since, since),
-    ).fetchall()
+    people = active_people(conn, now)
     started = clock()
     made = 0
-    for row in people:
+    for username in people:
         if made >= option(conn, "ai_people_per_scan") or clock() - started >= _SCAN_MOST_SECONDS:
             break
         try:
-            made += make_portrait(conn, row["username"], now, secret_key=secret_key)
+            made += make_portrait(conn, username, now, secret_key=secret_key)
         except OpenAIUnavailable:
             break  # the client has said why in one line
         except Exception:  # rationale: one person's portrait must not cost the others theirs
