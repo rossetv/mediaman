@@ -156,6 +156,7 @@ def test_a_removed_key_is_removed_by_its_button_and_the_note_says_so_on_save() -
     out = _run("removing", OPENAI_IN_USE)
     assert (out["removing"]["button"], out["removing"]["off"]) == ("Remove key", False)
     assert "removed when you save" in out["removing"]["note"]
+    assert out["removing"]["noteRole"] == "status"
     assert out["undone"]["button"] == "Test"
     assert out["saves"] == [False]
 

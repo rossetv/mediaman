@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -144,6 +145,10 @@ def test_a_removed_token_stands_as_removed_until_undone_or_saved(
         assert "Removed when you save" in page.inner_text(f"{CARD} .inp-removed")
         assert page.is_hidden(INPUT) and page.is_hidden(f"{CARD} .inp-saved")
         _focused(page, "inp-undo")
+        # Focus moved to Undo, so the field's new state is read out with it.
+        expect(page.locator(f"{CARD} .inp-undo")).to_have_accessible_description(
+            "Removed when you save"
+        )
         page.wait_for_selector("#setg-savebar.on")
 
         page.keyboard.press("Enter")

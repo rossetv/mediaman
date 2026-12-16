@@ -52,6 +52,7 @@ function load(spec) {
       button: btn.textContent,
       off: btn.getAttribute('aria-disabled') === 'true',
       note: box.querySelector('.ai2-note').textContent,
+      noteRole: box.querySelector('.ai2-note').getAttribute('role'),
     };
   };
   const rows = () => {

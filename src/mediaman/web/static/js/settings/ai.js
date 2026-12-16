@@ -250,7 +250,7 @@
 
     var note;
     if (removing) {
-      note = { cls: '', parts: [bold('The saved key is removed when you save.')] };
+      note = { cls: '', role: 'status', parts: [bold('The saved key is removed when you save.')] };
     } else if (has && !typed && refused[p]) {
       note = { cls: 'is-err', role: 'alert', parts: [NAMES[p] + ' refused this key. Paste a new one from ', link(p), '.'] };
     } else if (has && !typed && failed[p]) {

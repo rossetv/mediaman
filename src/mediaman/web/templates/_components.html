@@ -224,8 +224,9 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
     </span>
   </div>
   <div class="inp-removed">
-    <span class="inp-removed-st">Removed<span class="inp-removed-when"> when you save</span></span>
-    <button type="button" class="inp-undo" aria-label="Undo, keep the saved {{ name }}">Undo</button>
+    <span class="inp-removed-st" id="{{ id }}-removed">Removed<span class="inp-removed-when"> when you save</span></span>
+    <button type="button" class="inp-undo" aria-label="Undo, keep the saved {{ name }}"
+            aria-describedby="{{ id }}-removed">Undo</button>
   </div>
 </div>
 {%- endmacro %}

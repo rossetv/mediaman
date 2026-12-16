@@ -23,13 +23,14 @@ _SLOW_ASKING = """() => {
     : fetched(url, options);
 }"""
 
-# Every frame from the panel's opening for a second: each row's text and height, and each group's
-# name, read back with _FRAMES once it is done.
+# Every frame from the click on the pill for a second and a half: whether the panel is open, each
+# row's text and height, and each group's name, read back with _frames once it is done.
 _WATCH_OPEN = """() => {
   const pop = document.querySelector('.dl-pop');
   const list = pop.querySelector('.dl-pop__list');
   window.__frames = { seen: [], done: false };
   const look = () => ({
+    open: pop.hasAttribute('open'),
     groups: [...list.querySelectorAll('.dl-pop__label')].map((g) => g.textContent),
     rows: [...list.querySelectorAll('.dl-pop__row')].map((r) => ({
       text: r.textContent,
@@ -39,13 +40,17 @@ _WATCH_OPEN = """() => {
     })),
     note: [...list.querySelectorAll('.dl-pop__note')].map((n) => n.textContent),
   });
-  const started = performance.now();
+  let started = 0;
   const tick = () => {
-    if (pop.hasAttribute('open')) window.__frames.seen.push(look());
-    if (window.__frames.seen.length && performance.now() - started > 1500) window.__frames.done = true;
+    window.__frames.seen.push(look());
+    if (performance.now() - started > 1500) window.__frames.done = true;
     else requestAnimationFrame(tick);
   };
-  requestAnimationFrame(tick);
+  // Caught before the pill hears it, so the first frame is the one the click is drawn in.
+  document.querySelector('.dl-chip').addEventListener('click', () => {
+    started = performance.now();
+    requestAnimationFrame(tick);
+  }, { capture: true, once: true });
 }"""
 
 
@@ -79,7 +84,7 @@ def test_the_downloads_panel_first_draws_the_rows_it_settles_on(
         page.evaluate(_WATCH_OPEN)
         page.click(".dl-chip")
         seen = _frames(page)
-        assert seen[0]["rows"] and not seen[0]["note"]
+        assert seen[0]["open"] and seen[0]["rows"] and not seen[0]["note"]
         settled = seen[-1]
         assert [frame for frame in seen if frame != settled] == []
         searched = next(r for r in settled["rows"] if r["text"].startswith(SEARCHED[0]))
