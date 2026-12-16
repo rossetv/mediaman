@@ -32,6 +32,8 @@
   var LONGEST = 200; // of a question, as the server takes it
   var LOW = 3; // answers left at which a wish waits for Return
 
+  var tasteFromAnswer = false; // What you like was opened from an answer, and is to land at its styles
+
   function tidy(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, LONGEST).trim(); }
 
   function wordCount(text) {
@@ -272,6 +274,10 @@
       top: null, // the title the search found under its words, named as the one the person likes
       heading: '', // the AI's few words for its answer
       halted: false, // stopped by the person: not asked again on its own
+      thin: false, // a personal question while too little is known of the person
+      tries: [], // other ways to ask it that may do better
+      only: '', // the kind its titles are shown of, or '' for all
+      stale: false, // what the person likes changed since it was answered
       base: null, shown: null, chips: [], instead: []
     };
     if (name) item.name = name;
@@ -357,13 +363,14 @@
 
   /* Ask it, or for it narrowed by *chip*, which is words of its own answer. *over* is the run
      of another tab whose place it takes; *auto*: the page asks it, as the person paused;
-     *fresh*: other titles than its answer's, asked for by the person. A question that names a
-     title is asked once that title is found, with it. */
-  function start(item, chip, over, auto, fresh) {
+     *fresh*: other titles than its answer's, asked for by the person; *update*: asked anew
+     over its answer, which stays till the new one comes. A question that names a title is
+     asked once that title is found, with it. */
+  function start(item, chip, over, auto, fresh, update) {
     chip = chip || '';
     remember(item);
     leave();
-    var g = going = { item: item, chip: chip, auto: !!auto && !chip && !fresh, fresh: !!fresh, left: false, timer: null, slow: null, deadline: null, wake: null };
+    var g = going = { item: item, chip: chip, auto: !!auto && !chip && !fresh, fresh: !!fresh, update: !!update && !chip && !fresh, left: false, timer: null, slow: null, deadline: null, wake: null };
     g.posted = inTime(leaving).then(function () {
       return over && !g.left ? inTime(endRun(over)) : null;
     }).then(function () { return item.like && !g.left ? lookSimilar(item) : null; })
@@ -374,7 +381,7 @@
     item.refused = null;
     item.stage = '';
     // Other picks are looked for over the answer, which stays, dimmed, with its chips.
-    if (chip || fresh) item.narrowing = true;
+    if (chip || fresh || g.update) item.narrowing = true;
     else item.state = 'thinking';
     changed(item);
     g.slow = setTimeout(function () {
@@ -436,8 +443,8 @@
         else if (data.status === 'running') {
           var more = (data.owned || []).length + (data.others || []).length;
           // What is checked already shows, the rest outlined after it. A narrowing keeps the answer it narrows.
-          if (!g.chip && !g.fresh && more > titles(g.item).length) {
-            g.item.shown = { owned: data.owned || [], others: data.others || [], lead: data.lead };
+          if (!g.chip && !g.fresh && !g.update && more > titles(g.item).length) {
+            g.item.shown = answerOf(data);
             g.item.stage = data.stage || g.item.stage;
             changed(g.item);
           } else if (data.stage && data.stage !== g.item.stage) {
@@ -467,12 +474,15 @@
     var item = g.item;
     ended(g);
     item.chip = item.pressed = g.chip;
-    item.shown = { owned: data.owned || [], others: data.others || [], lead: data.lead };
+    item.shown = answerOf(data);
     item.chips = data.chips || [];
     if (!g.chip) {
       item.base = item.shown;
       item.instead = data.instead || [];
       item.heading = tidy(data.heading);
+      item.thin = data.thin === true;
+      item.tries = triesOf(data.rewordings, item.value);
+      item.stale = false;
     }
     item.state = g.chip || titles(item).length ? 'answer' : 'nothing';
     changed(item);
@@ -480,6 +490,34 @@
 
   /* Whether other picks than the answer's are being looked for. */
   function renewing(item) { return !!going && going.item === item && going.fresh; }
+
+  /* Whether it is being asked anew, over its answer, since what the person likes changed. */
+  function updating(item) { return !!going && going.item === item && going.update; }
+
+  /* Asked anew, once, for what the person likes now. */
+  function update(item) {
+    item.stale = false;
+    start(item, '', null, false, false, true);
+  }
+
+  var tasteNews = false; // what the person likes changed, and the pane they changed it in is still open
+
+  /* Each answer drawn before tells the person it may be out of date. Nothing is asked by itself. */
+  function tasteSeen() {
+    tasteNews = false;
+    items.forEach(function (item) {
+      if (item.state !== 'answer' || item.stale) return;
+      item.stale = true;
+      changed(item);
+    });
+  }
+
+  document.addEventListener('mm:taste-changed', function () {
+    tasteNews = true;
+    var you = window.MM.you;
+    if (!(you && you.shown && you.shown('profile'))) tasteSeen();
+  });
+  document.addEventListener('mm:you-hidden', function () { if (tasteNews) tasteSeen(); });
 
   /* Narrow the answer by *chip*; by the one it is narrowed by already, back to all of it. */
   function narrow(item, chip) {
@@ -533,6 +571,9 @@
         again: 'Stop it and ask this', run: data.run_id
       };
     }
+    if (code === 'chatting') {
+      return { title: 'AI is busy just now', text: 'It’s answering what you said in What you like. Ask again in a moment.', again: 'Try again' };
+    }
     if (code === 'busy' || code === 'stopping') {
       return { title: 'AI is busy just now', text: 'Your question is still here. Try again in a moment.', again: 'Try again' };
     }
@@ -548,8 +589,8 @@
     var code = err && err.error;
     ended(g);
     // Asked on its own, and switched off on another device since, too few answers left, or another
-    // tab's run going: it waits for Return, and says nothing of it.
-    if (g.auto && /^(auto_off|auto_low|running|paused)$/.test(code || '')) {
+    // tab's run or a word with mediaman going: it waits for Return, and says nothing of it.
+    if (g.auto && /^(auto_off|auto_low|running|chatting|paused)$/.test(code || '')) {
       if (code === 'auto_off' && state) state = Object.assign({}, state, { auto: false });
       if (code === 'auto_low' && state && !(state.left !== null && state.left <= LOW)) state = Object.assign({}, state, { left: LOW });
       item.halted = true;
@@ -562,7 +603,8 @@
       state = Object.assign({}, state, { available: false });
       sayAvailable();
     }
-    if (g.chip || g.fresh) {
+    if (g.update) item.stale = true;
+    if (g.chip || g.fresh || g.update) {
       item.note = err && err.error === 'not_found' ? 'This answer is too old to narrow. Ask again for a new one.'
         : why.title + '. ' + why.text;
     } else {
@@ -663,12 +705,103 @@
 
   /* ── The titles shown ── */
 
+  var styleIds = 0;
   var WAITING = 10; // poster outlines that hold the answer's place: one row of them shows
   var STAGGER_MS = 35;
   var LONG_Q = 48; // a question longer than this is said again under the AI's heading for it
   var STAGES = { taste: 'Reading what you watch…', choosing: 'Choosing titles…', checking: 'Checking each one is real…' };
 
   function titles(item) { return item.shown ? item.shown.owned.concat(item.shown.others) : []; }
+
+  /* An answer as the page keeps it: its titles, and the rows and top picks that name them by their
+     place among owned then others. An answer from before it had rows has none. */
+  function answerOf(data) {
+    return {
+      owned: data.owned || [], others: data.others || [], lead: data.lead,
+      rows: Array.isArray(data.rows) ? data.rows : null,
+      hero: Array.isArray(data.hero) ? data.hero : null
+    };
+  }
+
+  var SORTS = ['movie', 'tv', 'anime'];
+  var SORT_NAMES = { movie: 'Movies', tv: 'TV', anime: 'Anime' };
+
+  /* Movies, TV or Anime: the answer's media_kind, or from the card's own movie or show. */
+  function sortOf(t) {
+    if (SORTS.indexOf(t.media_kind) > -1) return t.media_kind;
+    return t.kind === 'movie' ? 'movie' : 'tv';
+  }
+
+  var TRIES = 3;
+  var TRY_LONGEST = 60;
+
+  /* The other ways to ask it: words, each once, never the question itself. */
+  function triesOf(list, asked) {
+    var seen = [tidy(asked).toLowerCase()];
+    return (Array.isArray(list) ? list : []).map(function (text) {
+      return typeof text === 'string' ? tidy(text).slice(0, TRY_LONGEST).trim() : '';
+    }).filter(function (text) {
+      var key = text.toLowerCase();
+      if (!text || seen.indexOf(key) > -1) return false;
+      seen.push(key);
+      return true;
+    }).slice(0, TRIES);
+  }
+
+  /* The answer as rows of a style each and the top picks over them, of the kind the person narrowed
+     it to: { rows: [{ title, sub, fresh, cards }], hero: [cards] }. null for an answer with no rows
+     to draw, which shows as one grid. Never the title the question names. */
+  function styled(item) {
+    var s = item.shown;
+    if (!s || !s.rows || !s.rows.length) return null;
+    var all = titles(item);
+    var like = named(item);
+    var only = kindShown(item);
+    function at(i) {
+      var t = typeof i === 'number' && i % 1 === 0 && i >= 0 && i < all.length ? all[i] : null;
+      if (!t || (like && (t.ref === like.ref || (!!like.library_ref && t.library_ref === like.library_ref)))) return null;
+      return !only || sortOf(t) === only ? t : null;
+    }
+    function cards(refs) {
+      var out = [];
+      (Array.isArray(refs) ? refs : []).forEach(function (i) {
+        var t = at(i);
+        if (t && out.indexOf(t) < 0) out.push(t);
+      });
+      return out;
+    }
+    var rows = s.rows.map(function (r) {
+      r = r || {};
+      return { title: tidy(r.title), sub: tidy(r.sub), fresh: r.fresh === true, cards: cards(r.refs) };
+    }).filter(function (r) { return r.title && r.cards.length; });
+    return rows.length ? { rows: rows, hero: cards(s.hero) } : null;
+  }
+
+  /* The kinds an answer with rows holds, in their order: chips to narrow it by come of them where
+     it holds more than one. */
+  function kindsOf(item) {
+    var s = item.shown;
+    if (!s || !s.rows || !s.rows.length) return [];
+    var all = titles(item);
+    return SORTS.filter(function (k) { return all.some(function (t) { return sortOf(t) === k; }); });
+  }
+
+  /* The kind the titles are shown of: none once the answer does not hold that and another. */
+  function kindShown(item) {
+    var kinds = kindsOf(item);
+    return kinds.length > 1 && kinds.indexOf(item.only) > -1 ? item.only : '';
+  }
+
+  /* The titles shown, each once. */
+  function shownCount(item) {
+    var look = styled(item);
+    if (!look) return picks(item).length;
+    var seen = [];
+    look.hero.concat.apply(look.hero, look.rows.map(function (r) { return r.cards; })).forEach(function (t) {
+      if (seen.indexOf(t) < 0) seen.push(t);
+    });
+    return seen.length;
+  }
 
   function refOf(t) { return (t.in_library && t.library_ref) || t.ref || ''; }
 
@@ -684,17 +817,8 @@
     return all.filter(isHeld).concat(all.filter(function (t) { return !isHeld(t); }));
   }
 
-  /* "8 titles · 4 ready to watch, 4 to download". *can* is the page's can_download. */
-  function count(item, can) {
-    var all = picks(item);
-    var n = all.length;
-    var ready = all.filter(isHeld).length;
-    var get = all.filter(function (t) { return !isHeld(t) && can[t.kind] !== false; }).length;
-    var parts = [];
-    if (ready) parts.push(ready === n && n > 1 ? 'all ready to watch' : ready.toLocaleString('en-GB') + ' ready to watch');
-    if (get) parts.push(get.toLocaleString('en-GB') + ' to download');
-    return core.plural(n, 'title') + (parts.length ? ' · ' + parts.join(', ') : '');
-  }
+  /* "8 titles": a download takes minutes, so what is held already is not counted apart. */
+  function count(item) { return core.plural(shownCount(item), 'title'); }
 
   /* Marks *node* as the AI's pick, once, with why in its preview and its page. */
   function markPick(node, t) {
@@ -710,15 +834,16 @@
     title.after(el('span', 'sr-only', 'AI pick'));
   }
 
-  /* A poster card as every row has, marked Ready where it is held. */
-  function card(t) {
+  /* A poster card as every row has, marked Ready where it is held. *bare*: why it was picked is in
+     its preview alone, as in a row of cards. */
+  function card(t, bare) {
     var search = window.MMWatch.search;
     var node = isHeld(t) ? search.heldCard(Object.assign({}, t, { ref: refOf(t) }), true) : search.tmdbCard(t);
     if (t.in_library && t.kind === 'show' && t.season_count) {
       core.caption(node.querySelector('.watch-card__sub'), 'TV · ' + core.plural(t.season_count, 'season'));
     }
     markPick(node, t);
-    addWhy(node, t);
+    if (!bare) addWhy(node, t);
     return node;
   }
 
@@ -790,9 +915,10 @@
       return Object.assign({}, t, { download_state: e.detail.download_state, download_pct: e.detail.download_pct });
     }
     items.forEach(function (item) {
+      // Its rows and top picks stay the same lists, so they are not drawn again: their cards follow by themselves.
       function set(s) {
         if (!s || !s.others.some(function (t) { return t.ref === e.detail.ref; })) return s;
-        return { owned: s.owned, others: s.others.map(now), lead: s.lead };
+        return Object.assign({}, s, { others: s.others.map(now) });
       }
       var before = item.shown;
       var all = item.shown === item.base;
@@ -806,8 +932,8 @@
 
   /* *host*, which stands on the page, shows a question. *opts*: ask(text) asks another, plain(text)
      searches for it as it is, stopped(item), acted() when a chip is pressed, drawn(item) after each
-     drawing, around(change) makes a change of height, can is the page's can_download and admin
-     whether the person may change the settings. */
+     drawing, around(change) makes a change of height, and admin whether the person may change the
+     settings. */
   function view(host, opts) {
     // Beside it: what is read out must not wait for what is busy.
     var status = el('p', 'sr-only');
@@ -815,7 +941,6 @@
     host.parentNode.insertBefore(status, host);
     var inside = host.appendChild(el('div', 'ask__in'));
     var v = { host: host, item: null, draw: draw, row: row, show: show, hide: hide };
-    var can = opts.can || {};
     // An empty row of the chips' height: the answer's own chips take its place when they come.
     var held = el('div', 'refine is-held');
     held.setAttribute('aria-hidden', 'true');
@@ -886,7 +1011,7 @@
       var phase = item.state;
       var here = drawn && drawn.item === item && drawn.shape === shapeOf(item) ? drawn : null;
       if (here && phase === 'new') { drawHead(item); }
-      else if (here && phase === 'answer') update(item);
+      else if (here && phase === 'answer') redraw(item);
       else if (here && phase === 'thinking') wait(item);
       else {
         opts.around(function () {
@@ -935,9 +1060,9 @@
     function lineOf(item, phase) {
       if (phase === 'new') return waitingLine(item);
       if (phase === 'thinking') return waitText(item);
-      if (item.narrowing) return renewing(item) ? 'Finding other picks…' : 'Narrowing…';
+      if (item.narrowing) return renewing(item) ? 'Finding other picks…' : updating(item) ? 'Updating your picks…' : 'Narrowing…';
       var left = !opts.admin && state && state.left !== null ? ' · ' + state.left + (state.left === 1 ? ' AI answer' : ' AI answers') + ' left today' : '';
-      return count(item, can) + left;
+      return count(item) + left;
     }
 
     var KICKERS = { new: 'AI', thinking: 'AI is looking', answer: 'AI picks' };
@@ -976,19 +1101,25 @@
       h.line = next;
     }
 
-    /* The grid of titles. Of the same question it is the one already drawn, cards and all. */
+    /* The titles: the top picks and a row for each style, or one grid. Of the same question it is
+       the one already drawn, cards and all. */
     function body(item) {
       if (drawn && drawn.item === item && drawn.part) return drawn.part;
       var node = el('div', 'ask__body');
+      var hero = node.appendChild(el('div', 'ask__hero'));
+      // The cards of the rows are the answer's, as the grid's are, for the keys that go through them.
+      var rows = node.appendChild(el('div', 'ask__grid ask__rows'));
       var grid = node.appendChild(el('div', 'watch-grid ask__grid'));
-      return { node: node, grid: grid };
+      return { node: node, grid: grid, hero: hero, rows: rows, look: null };
     }
 
     function drawGrid(item) {
       if (!drawn || !drawn.grid) return;
+      var look = drawn.phase === 'answer' ? styled(item) : null;
+      drawStyles(item, look);
       var grid = drawn.grid;
       var was = grid.offsetHeight;
-      window.MMWatch.search.glide(grid, gridRows(item, drawn.phase), null, STAGGER_MS);
+      window.MMWatch.search.glide(grid, look ? [] : gridRows(item, drawn.phase), null, STAGGER_MS);
       // The outlines left over go as the grid draws in to its height, so what is under it eases up.
       var now = grid.offsetHeight;
       if (now < was && grid.animate && !core.reduceMotion()) {
@@ -1060,6 +1191,84 @@
       say(waitText(item));
     }
 
+    /* The top picks and the rows of *look*, drawn anew only for another answer or kind. */
+    function drawStyles(item, look) {
+      var part = drawn.part;
+      var key = look ? [item.shown.rows, item.shown.hero, kindShown(item)] : null;
+      var had = part.look;
+      if (key && had && key.every(function (k, i) { return k === had[i]; })) return;
+      if (!key && !had) return;
+      part.look = key;
+      var spot = window.MMWatch.spotlight;
+      if (spot) spot.stop(part.hero);
+      part.hero.textContent = '';
+      part.rows.textContent = '';
+      if (!look) return;
+      var hero = spot && look.hero.length ? spot.node(look.hero.map(spotOf), { act: play }) : null;
+      if (hero) part.hero.appendChild(hero);
+      look.rows.forEach(function (r) { part.rows.appendChild(styleRow(r)); });
+      var rows = window.MMWatch.rows;
+      if (rows) core.toArray(part.rows.querySelectorAll('.watch-row__viewport')).forEach(rows.init);
+    }
+
+    /* A title of the top picks, as the spotlight takes it. */
+    function spotOf(t) { return Object.assign({}, t, { pick_ref: refOf(t) }); }
+
+    /* Play, for a title the library holds: a film plays at once, a show opens on its page. */
+    function play(t, title) {
+      if (!t.in_library) return null;
+      var href = safePath(t.play_href);
+      var b = el(href ? 'a' : 'button', 'btn btn--lg btn--primary rec-spot__get');
+      if (href) b.href = href;
+      else {
+        b.type = 'button';
+        b.addEventListener('click', function () { title.click(); });
+      }
+      // One face, as the spotlight's own buttons have, so its icon sits beside the word.
+      var face = b.appendChild(el('span', 'rec-spot__face'));
+      face.appendChild(MM.dom.icon('i-play'));
+      face.appendChild(el('span', '', 'Play'));
+      b.setAttribute('aria-label', 'Play ' + t.title);
+      return b;
+    }
+
+    /* A row of one style: its name, what of the person's it is like, and its titles. The one
+       outside what they usually watch says so. */
+    function styleRow(r) {
+      var section = el('section', 'watch-row ask__style' + (r.fresh ? ' is-fresh' : ''));
+      var head = section.appendChild(el('div', 'watch-row__head'));
+      var title = head.appendChild(el('h3', 'watch-row__title', r.title));
+      title.id = 'ask-style-' + (++styleIds);
+      section.setAttribute('aria-labelledby', title.id);
+      var sub = r.sub || (r.fresh ? 'Outside what you watch, and it might land' : '');
+      if (sub) {
+        var line = section.appendChild(el('p', 'ask__style-sub'));
+        if (r.fresh) line.appendChild(el('span', 'ask__usual', 'Not your usual'));
+        if (sub) line.appendChild(el('span', '', sub));
+      }
+      var viewport = section.appendChild(el('div', 'watch-row__viewport'));
+      var scroller = viewport.appendChild(el('div', 'watch-row__scroll'));
+      scroller.tabIndex = 0;
+      scroller.setAttribute('role', 'region');
+      scroller.setAttribute('aria-label', r.title);
+      r.cards.forEach(function (t) { scroller.appendChild(card(t, true)); });
+      return section;
+    }
+
+    /* What you like: the way to tell mediaman, from the answer. */
+    function tasteButton() {
+      var you = window.MM.you;
+      if (!you || !you.go) return null;
+      var b = button('fpill ask__taste', '');
+      b.appendChild(MM.dom.icon('i-sparkles'));
+      b.appendChild(el('span', '', 'What you like'));
+      b.addEventListener('click', function () {
+        tasteFromAnswer = true;
+        you.go('profile/taste');
+      });
+      return b;
+    }
+
     function foot() {
       var node = el('p', 'ask__foot');
       node.appendChild(MM.dom.icon('i-sparkles'));
@@ -1068,19 +1277,81 @@
     }
 
     function answer(item) {
-      var h = drawHead(item, null);
+      var h = drawHead(item, tasteButton());
       var part = body(item);
       var refine = el('div', 'refine');
       refine.setAttribute('role', 'group');
       refine.setAttribute('aria-label', 'Narrow it');
+      var news = newsBar(item);
+      var tries = el('div', 'ask__tries');
+      tries.setAttribute('role', 'group');
+      tries.setAttribute('aria-label', 'Try asking');
+      var thin = thinLine();
       var note = el('p', 'ask__note');
       note.hidden = true;
-      fill(item, 'answer', [h.node, refine, note, part.node, foot()], part, h);
+      fill(item, 'answer', [h.node, refine, news, tries, thin, note, part.node, foot()], part, h);
       drawn.refine = refine;
+      drawn.news = news;
+      drawn.tries = tries;
+      drawn.thin = thin;
       drawn.note = note;
       drawChips(item);
+      drawMore(item);
       drawGrid(item);
       sayCount(item);
+    }
+
+    /* After what the person likes changed: their picks may be asked for again, once, by them. */
+    function newsBar(item) {
+      var node = el('div', 'ask__news');
+      node.hidden = true;
+      node.appendChild(orb());
+      node.appendChild(el('span', 'ask__news-words', 'What you like changed'));
+      var b = node.appendChild(button('chip ask__update', ''));
+      b.appendChild(MM.dom.icon('i-rotate-right'));
+      b.appendChild(el('span', '', 'Update picks'));
+      b.addEventListener('click', function () {
+        if (opts.acted) opts.acted(item);
+        update(item);
+      });
+      return node;
+    }
+
+    function thinLine() {
+      var node = el('div', 'ask__thin');
+      node.hidden = true;
+      node.appendChild(orb());
+      var said = node.appendChild(el('div', 'ask__off-words'));
+      said.appendChild(el('b', '', 'These fit your question, not yet you'));
+      said.appendChild(el('span', '', 'Say what you like more or less of, and every answer follows it.'));
+      return node;
+    }
+
+    /* The bar, the other ways to ask it and the line for someone new, as the answer has them. */
+    function drawMore(item) {
+      var news = drawn.news;
+      var stale = item.stale && !item.narrowing;
+      if (news.hidden === stale) {
+        news.hidden = !stale;
+        if (stale) say('What you like changed. Update picks asks for them again.');
+      }
+      drawn.thin.hidden = !item.thin;
+      var tries = drawn.tries;
+      if (drawn.triesOf !== item.tries) {
+        drawn.triesOf = item.tries;
+        tries.textContent = '';
+        if (item.tries.length && opts.ask) {
+          tries.appendChild(el('small', '', 'Try asking'));
+          item.tries.forEach(function (text) {
+            var b = tries.appendChild(chip(''));
+            b.classList.add('ask__try');
+            b.appendChild(MM.dom.icon('i-magnifying-glass'));
+            b.appendChild(el('span', '', text));
+            b.addEventListener('click', function () { opts.ask(text); });
+          });
+        }
+      }
+      tries.hidden = !tries.children.length;
     }
 
     function sayCount(item) {
@@ -1089,9 +1360,10 @@
       say(item.note || lineOf(item, 'answer'));
     }
 
-    function update(item) {
+    function redraw(item) {
       drawHead(item);
       drawChips(item);
+      drawMore(item);
       opts.around(function () {
         drawGrid(item);
         sayCount(item);
@@ -1100,13 +1372,29 @@
 
     function chip(text) { return button('chip', text); }
 
-    /* The ways to narrow it, and to ask for others, over the titles. */
+    /* The ways to narrow it, and to ask for others, over the titles: by kind on the page itself,
+       where the answer holds more than one, and by its own words through the AI. */
     function drawChips(item) {
       var refine = drawn.refine;
-      if (drawn.chips !== item.chips) {
+      var kinds = kindsOf(item);
+      var sorts = kinds.length > 1 ? kinds.join() : '';
+      if (drawn.chips !== item.chips || drawn.sorts !== sorts) {
         drawn.chips = item.chips;
+        drawn.sorts = sorts;
         refine.textContent = '';
         refine.appendChild(el('small', '', 'Narrow it'));
+        if (sorts) {
+          kinds.forEach(function (k) {
+            var b = chip(SORT_NAMES[k]);
+            b.setAttribute('data-kind', k);
+            b.addEventListener('click', function () {
+              item.only = kindShown(item) === k ? '' : k;
+              changed(item);
+            });
+            refine.appendChild(b);
+          });
+          refine.appendChild(el('span', 'refine__gap')).setAttribute('aria-hidden', 'true');
+        }
         item.chips.forEach(function (text) {
           var b = chip(text);
           b.setAttribute('data-chip', text);
@@ -1124,13 +1412,14 @@
           start(item, '', null, false, true);
         });
       }
-      refine.firstChild.hidden = !item.chips.length;
+      refine.firstChild.hidden = !item.chips.length && !sorts;
       var other = refine.querySelector('.chip--again');
       var busy = renewing(item);
       other.setAttribute('aria-pressed', String(busy));
       other.disabled = busy;
-      core.toArray(refine.querySelectorAll('.chip[data-chip]')).forEach(function (b) {
-        var on = b.getAttribute('data-chip') === item.pressed;
+      var only = kindShown(item);
+      core.toArray(refine.querySelectorAll('.chip[data-chip], .chip[data-kind]')).forEach(function (b) {
+        var on = b.hasAttribute('data-kind') ? b.getAttribute('data-kind') === only : b.getAttribute('data-chip') === item.pressed;
         if (b.getAttribute('aria-pressed') === String(on)) return;
         b.setAttribute('aria-pressed', String(on));
         var tick = b.querySelector('.ico');
@@ -1205,6 +1494,12 @@
     asking: asking,
     view: view,
     similarOf: similarOf,
-    lookSimilar: lookSimilar
+    lookSimilar: lookSimilar,
+    /* Whether What you like was opened from an answer since this was last asked. */
+    tasteFromAnswer: function () {
+      var was = tasteFromAnswer;
+      tasteFromAnswer = false;
+      return was;
+    }
   };
 })();

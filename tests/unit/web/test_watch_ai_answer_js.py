@@ -34,7 +34,7 @@ def test_a_downloaded_answer_is_ready_and_one_not_in_the_library_has_no_badge() 
     out = _run("heldByDownload")
     assert out["cards"] == ["*Married at First Sight", "*Love Is Blind"]
     assert out["badges"] == ["Ready", ""]
-    assert out["line"] == "2 titles · 1 ready to watch, 1 to download"
+    assert out["line"] == "2 titles"
 
 
 def test_an_ai_pick_of_a_show_in_the_library_says_its_seasons() -> None:
@@ -118,4 +118,4 @@ def test_no_step_or_line_a_viewer_reads_names_tmdb() -> None:
 def test_only_the_ai_s_own_line_is_read_out_while_its_picks_stand_over_no_matches() -> None:
     out = _run("askStatusWithNoMatches")
     assert out["sent"] == ["", "Reading what you watch…"]
-    assert out["answered"] == ["", "2 titles · 1 ready to watch, 1 to download"]
+    assert out["answered"] == ["", "2 titles"]

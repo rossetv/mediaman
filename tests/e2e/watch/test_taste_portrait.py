@@ -47,7 +47,7 @@ def test_the_profile_row_opens_the_portrait_by_mouse_and_by_keyboard(
         assert page.url.endswith("/profile/taste")
         assert view.locator(".tp-summary").is_visible()
         for lane in ("Slow-burn coastal drama", "Gentle period comedy", "Clever heists"):
-            assert view.get_by_text(lane).is_visible()
+            assert view.locator("#taste-portrait").get_by_text(lane).is_visible()
         assert view.get_by_role("heading", name="Less your thing").is_visible()
         assert view.get_by_role("heading", name="Something new").is_visible()
         assert view.locator(".tp-when time").is_visible()
@@ -88,8 +88,14 @@ def test_its_address_opens_the_portrait_and_someone_without_one_is_told_what_to_
 def test_a_saved_note_keeps_the_focus_and_its_update_is_put_in_when_made(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
-    page = _page(browser, watch_state, viewport, "amy", "/profile/taste")
+    page = _page(browser, watch_state, viewport, "amy")
     try:
+        # The note has a form of its own only while mediaman cannot talk it through.
+        page.route(
+            "**/api/account/taste/chat",
+            lambda route: route.fulfill(json={"messages": [], "left": 0, "available": False}),
+        )
+        page.goto(f"{watch_state.url}/profile/taste")
         view = _shown(page)
         page.fill("#taste-note", "I have gone off horror, and I love anything set at sea.")
         page.focus("#taste-note-save")

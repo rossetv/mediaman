@@ -67,6 +67,8 @@ def test_a_person_sees_their_portrait_when_it_was_made_and_their_note(app, authe
     assert _SUMMARY in view
     assert "Quiet sea stories" in view and "About 60%" in view
     assert "Like Salt Harbour, Tessera Station" in view
+    # A lane kept from before lanes had keys is bound by one made of its name, as its style is.
+    assert '<li class="tp-lane" data-key="quiet-sea-stories">' in view
     assert 'datetime="2026-12-03T10:00:00+00:00"' in view
     assert ">More documentaries</textarea>" in view
 

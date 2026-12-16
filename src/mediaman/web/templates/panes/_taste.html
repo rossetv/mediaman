@@ -6,10 +6,13 @@
   <h2 class="yo-group__head" id="taste-lanes-head">What you watch most</h2>
   <ul class="yo-group tp-lanes" role="list" aria-labelledby="taste-lanes-head">
     {% for lane in taste.portrait.lanes %}
-    <li class="tp-lane">
-      <p class="tp-lane__top"><span class="tp-lane__name">{{ lane.name }}</span>{% if lane.share %}<span class="tp-lane__share">About {{ lane.share }}%</span>{% endif %}</p>
-      <p class="tp-lane__loves">{{ lane.loves }}</p>
-      {% if lane.anchors %}<p class="tp-lane__anchors">Like {{ lane.anchors | join(", ") }}</p>{% endif %}
+    {# A lane with a key is given its posters and its More and Less by profile-taste.js, once its styles are in. #}
+    <li class="tp-lane"{% if lane.key %} data-key="{{ lane.key }}"{% endif %}>
+      <div class="tp-lane__text">
+        <p class="tp-lane__top"><span class="tp-lane__name" id="tp-lane-{{ loop.index }}">{{ lane.name }}</span>{% if lane.share %}<span class="tp-lane__share">About {{ lane.share }}%</span>{% endif %}</p>
+        <p class="tp-lane__loves">{{ lane.loves }}</p>
+        {% if lane.anchors %}<p class="tp-lane__anchors">Like {{ lane.anchors | join(", ") }}</p>{% endif %}
+      </div>
     </li>
     {% endfor %}
   </ul>

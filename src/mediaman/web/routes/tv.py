@@ -2341,7 +2341,7 @@ def _run(
     try:
         sent = get_players().send(
             held.token_hash or "",
-            body.kind,  # type: ignore[arg-type]
+            body.kind,
             body.play_id,
             by=asker,
             **args,

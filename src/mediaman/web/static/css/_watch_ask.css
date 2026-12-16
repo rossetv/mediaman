@@ -187,6 +187,59 @@ a.chip { text-decoration: none; }
 }
 .ask__off > .chip { flex: none; }
 
+/* ── The answer as a page: What you like, the bar once that changed, other ways to ask it, the
+   top picks and a row for each style ── */
+
+/* A real control beside the heading, as the page's filter pills are, standing out from the page. */
+.ask__taste { position: relative; flex: none; gap: 7px; min-height: 36px; margin-top: 1px; padding: 0 14px 0 12px; background: var(--s3); box-shadow: inset 0 0 0 1px var(--hair); color: var(--t1); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.ask__taste > .ico { font-size: 13px; color: color-mix(in srgb, var(--purple) 45%, var(--t1)); }
+@media (hover: hover) {
+  .ask__taste:hover { background: var(--s4); color: var(--t1); }
+}
+.ask__taste:active { transform: scale(.97); }
+.ask__taste:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+/* 44px to press without making the heading taller. */
+.ask__taste::after { content: ""; position: absolute; inset: -4px 0; }
+
+.refine__gap { flex: none; width: 1px; height: 22px; margin: 0 4px; background: var(--hair-strong); }
+
+/* Under the chips: the other ways to ask, quieter than them. */
+.ask__tries { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 20px; }
+.ask__tries > small { margin-right: 4px; font-size: 13px; color: var(--t3); }
+/* Their names hang to the left of chips that wrap, which line up under each other. */
+.ask .refine:not(.is-wrap),
+.ask__tries { position: relative; padding-left: 72px; }
+.ask .refine:not(.is-wrap) > small,
+.ask__tries > small { position: absolute; top: 0; left: 0; height: 40px; display: flex; align-items: center; margin: 0; }
+.ask__tries > small { height: 36px; }
+.ask .refine:not(.is-wrap):not(:has(> small:not([hidden]))) { padding-left: 0; }
+.ask__try { min-height: 36px; padding: 0 14px 0 12px; border-color: var(--hair-strong); background: transparent; font-size: 13.5px; white-space: nowrap; }
+.ask__try > .ico { font-size: 11px; }
+
+.ask__news { display: flex; align-items: center; gap: 12px; margin: -4px 0 20px; padding: 8px 8px 8px 12px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--purple) 10%, var(--s1)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); animation: watch-ask-rise var(--dur) var(--ease-out) backwards; }
+.ask__news > .ask__orb { width: 28px; height: 28px; margin: 0; border-radius: 9px; font-size: 13px; }
+.ask__news-words { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.ask__update { flex: none; min-height: 40px; padding: 0 16px 0 14px; background: var(--accent-cta); color: var(--t1); font-weight: 600; }
+.ask__update > .ico { color: inherit; }
+@media (hover: hover) {
+  .ask__update:hover { background: var(--accent-cta-hover); color: var(--t1); }
+}
+
+/* Someone new: these fit the question, not yet the person. */
+.ask__thin { display: flex; align-items: center; gap: 12px; margin: -4px 0 22px; padding: 12px 16px; border: 1px dashed var(--hair-strong); border-radius: var(--r-lg); }
+.ask__thin > .ask__orb { margin: 0; background: var(--s3); box-shadow: none; color: var(--t2); }
+
+.ask__hero:empty { display: none; }
+/* As tall as its words and strip: it stands under the chips, not in a room of its own. */
+.ask__hero > .rec-spot { min-height: 0; margin-bottom: 28px; }
+.ask__hero { transition: opacity var(--dur) var(--ease-out); }
+.is-refining .ask__hero { opacity: .45; }
+/* The rows run to the screen's edges, as the page's own rows do. */
+.ask__rows { display: flex; flex-direction: column; gap: 30px; margin-inline: calc(-1 * var(--pad)); }
+.ask__style > .watch-row__head:has(+ .ask__style-sub) { margin-bottom: 2px; }
+.ask__style-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 12px; padding: 0 var(--pad); font-size: 13px; line-height: 1.35; color: var(--t3); }
+.ask__usual { flex: none; padding: 2px 8px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple-text); font-size: 11.5px; font-weight: 600; line-height: 1.35; }
+
 /* What parts the answer from the titles that only have the words. */
 .ordinary { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
 .ordinary__count { font-size: 13px; color: var(--t3); }
@@ -223,6 +276,23 @@ a.chip { text-decoration: none; }
   .ask__asked.is-held { display: none; }
   .refine.is-held { min-height: 38px; }
   .ask__off { flex-wrap: wrap; row-gap: 10px; }
+  .ask__tries { flex-wrap: nowrap; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
+  .ask__tries::-webkit-scrollbar { display: none; }
+  .ask__tries > * { flex: none; }
+  .ask__tries > small { display: none; }
+  .ask .refine:not(.is-wrap),
+  .ask__tries { padding-left: var(--pad); }
+  .ask .refine:not(.is-wrap) > small { display: none; }
+  /* What you like goes under the words, which keep the width to be read. */
+  .ask__row:has(> .ask__taste) { flex-wrap: wrap; row-gap: 10px; }
+  .ask__row:has(> .ask__taste) > .ask__words { flex-basis: calc(100% - 58px); }
+  .ask__row > .ask__taste { margin-left: 42px; }
+  .ask__news-words { font-size: 13.5px; }
+  .ask__thin { align-items: flex-start; padding: 12px 14px; }
+  .ask__hero > .rec-spot { margin-bottom: 24px; }
+  /* Its picture is the poster, blurred: a shorter band of it, so the words come up under the chips. */
+  .ask__hero .rec-spot__arts { aspect-ratio: 3 / 1; }
+  .ask__rows { gap: 26px; }
   .ask__off > .ask__off-words { flex-basis: calc(100% - 44px); }
   .ask__off > :is(.chip, .ask__link) { margin-left: 44px; }
   .ask-top > .ask-top__go { display: none; }
@@ -245,6 +315,12 @@ a.chip { text-decoration: none; }
   .refine > small { display: none; }
   .refine .chip { min-height: 36px; padding: 0 13px; font-size: 13.5px; }
   .refine.is-held { min-height: 36px; }
+  .ask .refine:not(.is-wrap) { padding-left: 0; }
+  .ask .refine:not(.is-wrap) > small { display: none; }
+  .ask__tries { flex-wrap: nowrap; padding-left: 0; overflow-x: auto; scrollbar-width: none; margin-bottom: 14px; }
+  .ask__tries::-webkit-scrollbar { display: none; }
+  .ask__tries > * { flex: none; }
+  .ask__tries > small { display: none; }
 }
 @media (max-width: 419.98px) { .tn__seg > button { padding: 0; font-size: 12.5px; } }
 /* Too narrow for "All evening" on one line: "Evening" shows, and the whole is still read out. */
@@ -275,14 +351,16 @@ a.chip { text-decoration: none; }
   .tn-box { transition: none; }
   .tn__card,
   .ask-top,
-  .ask__off { animation: none; }
+  .ask__off,
+  .ask__news { animation: none; }
   /* Fades alone: the step, the sparkle and the light over the outlines. */
   .ask__step { animation: watch-ask-fade var(--dur-fast) ease-out backwards; }
   .watch-card__spark { animation: watch-ask-fade var(--dur-fast) ease-out .12s backwards; }
   /* !important: the page's own stillness cuts every animation to one short run. */
   .is-thinking .ask__skel .skel--poster::after { background: color-mix(in srgb, var(--ai-a) 10%, transparent); animation: ai-twinkle-pulse 2.4s ease-in-out infinite !important; }
   .is-thinking .ask__orb > .ico { --ai-twinkle-lg: none; --ai-twinkle-sm: none; animation: ai-twinkle-pulse 2.4s ease-in-out infinite !important; }
-  .chip:active { transform: none; }
+  .chip:active,
+  .ask__taste:active { transform: none; }
 }
 @keyframes watch-ask-fade { from { opacity: 0; } }
 
@@ -297,7 +375,10 @@ a.chip { text-decoration: none; }
   .ask__orb > .ico,
   .watch-try--ai > .ico { color: CanvasText; }
   .ask__kicker { background: none; color: CanvasText; }
-  .ask__off { border-color: CanvasText; }
+  .ask__off,
+  .ask__thin { border-color: CanvasText; }
+  .ask__taste,
+  .ask__news { outline: 1px solid ButtonText; }
   /* Outside the title's backplate it would stand on the poster: it has one of its own. */
   .watch-card__spark { forced-color-adjust: none; padding: 1px 2px; border-radius: 3px; background: Canvas; color: CanvasText; }
 }

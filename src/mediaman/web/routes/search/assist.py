@@ -64,7 +64,6 @@ router = APIRouter()
 # Of a question asked on its own; one the person presses may be a single word.
 MIN_WORDS = 2
 _ACCOUNT_HEADER = "X-Assist-Account"
-_OWNED_CHIP = "Only in your library"
 # Plays worth making phrases from, when nothing was searched for.
 _MIN_PLAYS = 3
 _STOP_POLL_S = 0.25
@@ -661,10 +660,8 @@ def _answer(
     if refine:
         # Only a chip that was offered: it is words of the server's own answer.
         base = _fetch(conn, user_id, kind, key)
-        if base is None or refine not in [*base["chips"], _OWNED_CHIP]:
+        if base is None or refine not in base["chips"]:
             return not_found()
-        if refine == _OWNED_CHIP:
-            return _done(request, conn, client, user_id, username, base, base, owned_only=True)
         # The titles narrowed are part of the key: after other picks, a chip narrows those.
         picks = "|".join(f"{t['media_type']}-{t['tmdb_id']}" for t in base["titles"])
         key = _digest(request, _ANSWER_SHAPE, kind, asked_key, refine.casefold(), picks)
@@ -820,12 +817,10 @@ def _done(
     username: str,
     stored: dict[str, Any],
     base: dict[str, Any],
-    *,
-    owned_only: bool = False,
 ) -> JSONResponse:
     """The stored answer as it stands now: what the library holds may have changed since, and
     so may the person's ratings. The chips are those of *base*, the answer before narrowing."""
-    shown = _shown(request, conn, client, username, stored, base, owned_only=owned_only)
+    shown = _shown(request, conn, client, username, stored, base)
     return respond_ok({**shown, **_left(conn, user_id)})
 
 
@@ -836,8 +831,6 @@ def _shown(
     username: str,
     stored: dict[str, Any],
     base: dict[str, Any],
-    *,
-    owned_only: bool = False,
 ) -> dict[str, Any]:
     libraries = lib.scanned_library_ids(conn)
     index = _index(conn, client)
@@ -870,21 +863,17 @@ def _shown(
         return [c for c in found if c is not None]
 
     shown = scored(conn, cards(stored))
-    before = shown if stored is base else cards(base)
-    chips = list(base["chips"])
-    if len({c["in_library"] for c in before}) == 2:
-        chips.append(_OWNED_CHIP)
     owned = [c for c in shown if c["in_library"]]
-    others = [c for c in shown if not (c["in_library"] or owned_only)]
+    others = [c for c in shown if not c["in_library"]]
     return {
         "status": "done",
         "owned": owned,
         "others": others,
-        "chips": chips,
+        "chips": list(base["chips"]),
         "instead": stored["instead"],
         "heading": stored.get("heading"),
         # The group of the best fit stands first.
-        "lead": "others" if shown and not shown[0]["in_library"] and not owned_only else "owned",
+        "lead": "others" if shown and not shown[0]["in_library"] else "owned",
         **_placed(stored, [*owned, *others]),
         "thin": bool(stored.get("thin")),
         # Of the wish as first asked, as the chips are.
