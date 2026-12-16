@@ -200,6 +200,8 @@ def _fresh_memo(monkeypatch):
     monkeypatch.setattr(_library, "_tvdb", {})
     monkeypatch.setattr(_library, "_held", {})
     monkeypatch.setattr(_library, "sync", True)
+    # A slow runner can outlast the 1 s default; a test that means a short wait sets it.
+    monkeypatch.setattr(title_seasons, "ARR_WAIT_S", 30)
     monkeypatch.setattr(_enrichment, "_paused_until", 0.0)
     monkeypatch.setattr(catalog_api, "_title_paused", {})
     monkeypatch.setattr(catalog_api, "_unanswered_streak", 0)
