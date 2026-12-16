@@ -486,17 +486,12 @@ const scenarios = {
   async picksResortedWhileLoading() {
     let release = null;
     const later = new Promise((resolve) => { release = resolve; });
-    const all = recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null);
-    let asked = 0;
-    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => (asked++ ? later : all) } });
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => later } });
     await p.open('recommended');
-    await p.choose('added');
-    // Back to the rows and forward again: opened from the row newest first, it starts with the row's cards.
-    await p.step(-1);
-    await p.step(1);
+    await p.settle();
     const before = p.grid().things.filter((t) => t !== '(skel)');
     const chosen = p.choose('az');
-    release(all);
+    release(recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null));
     await chosen;
     await p.settle();
     return { before, after: p.grid().things };
@@ -557,6 +552,21 @@ const scenarios = {
     const latest = { things: p.grid().things, at: p.at() };
     await p.choose('best');
     return { best, latest, again: { things: p.grid().things, at: p.at() } };
+  },
+
+  // Opened from the row, Best for you shows the row's picks by rank at once, and the rest among them once here.
+  async picksBestFromRow() {
+    let release = null;
+    const later = new Promise((resolve) => { release = resolve; });
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [{ ...pick(1), fit: 3 }, { ...pick(2), fit: 1 }], 'b2'),
+      '/api/watch/recommended?flat=1': () => later,
+    } });
+    await p.open('recommended');
+    const first = p.grid().things;
+    release(recommended('b3', [{ ...pick(1), fit: 3 }, { ...pick(2), fit: 1 }, { ...pick(3), fit: 2 }, { ...pick(4), title: 'Apple' }], null));
+    await p.settle();
+    return { first, after: p.grid().things };
   },
 
   // A pick put back while the grid is Best for you goes where its rank has it.

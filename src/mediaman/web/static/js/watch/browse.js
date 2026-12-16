@@ -748,18 +748,32 @@
           });
         } } };
     }
-    if (at.row && rec && rec.payload.batch && at.sort === 'added') {
+    if (at.row && rec && rec.payload.batch && at.sort !== 'az') {
       var top = spotlit(rec.payload);
       var most = PICKS_MOST - top.length;
       var cards = number(without(at.cards(), top).slice(0, most));
       var had = new Set(cards.map(titleOf));
-      return make(function () {
+      var rest = function () {
         return every().then(function (p) {
           // What is back in the row since the grid opened is in the grid too.
           at.cards().forEach(function (c) { had.add(titleOf(c)); });
           return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
         });
-      }, cards, 'rest', top.length ? lead(top) : null);
+      };
+      if (at.sort !== 'best') return make(rest, cards, 'rest', top.length ? lead(top) : null);
+      // By rank the rest cannot follow the row's picks: it comes in among them, in one go.
+      return Object.assign(make(rest, ordered(cards, 'best'), null, top.length ? lead(top) : null), {
+        waiting: true,
+        later: function () {
+          return page(rest).then(function (fresh) {
+            // The row as it is now, less what was taken out meanwhile, plus what was put back.
+            var order = new Map(cards.map(function (c) { return [titleOf(c), c.getAttribute('data-order')]; }));
+            var row = without(at.cards(), top).slice(0, most);
+            row.forEach(function (c) { if (order.has(titleOf(c))) c.setAttribute('data-order', order.get(titleOf(c))); });
+            return { cards: ordered(row.concat(fresh), 'best'), next: null };
+          });
+        }
+      });
     }
     var room = lead([]);
     return make(function () {

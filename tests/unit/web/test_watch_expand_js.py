@@ -135,6 +135,13 @@ def test_best_for_you_goes_by_rank_with_unranked_picks_after_newest_first() -> N
     }
 
 
+def test_best_for_you_opened_from_the_row_shows_its_picks_by_rank_at_once_then_the_rest_among_them() -> None:
+    assert _run("picksBestFromRow") == {
+        "first": ["P2", "P1"],
+        "after": ["P2", "P3", "P1", "Apple"],
+    }
+
+
 def test_a_pick_put_back_while_the_grid_is_best_for_you_goes_where_its_rank_has_it() -> None:
     assert _run("pickBackBest") == {
         "before": ["P1", "P3", "Apple"],
