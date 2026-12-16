@@ -199,14 +199,35 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 {%- endmacro %}
 
 
-{# Input with show/hide reveal button. Used for secrets. #}
+{# A secret's field, with Show for what is typed. The page is never sent a stored secret, only
+   "****" for one: that stands as "Saved" with Replace and Remove, and never goes into the input
+   (settings/toggles.js). A removed one stands as removed until saved, with Undo. #}
 {% macro inp_secret(id, value="", placeholder="", aria_label="") -%}
-<div class="inp-wrap">
+{% set saved = value == "****" %}
+{% set name = aria_label or "secret" %}
+{% set noun = "password" if "password" in name|lower else "token" if "token" in name|lower else "key" %}
+<div class="inp-wrap inp-secret{% if saved %} is-saved{% endif %}">
   <input class="inp inp--lg" id="{{ id }}" name="{{ id }}" type="password"
-         value="{{ value }}" placeholder="{{ placeholder }}" autocomplete="off" spellcheck="false"
+         value="" placeholder="{{ 'New ' ~ noun if saved else placeholder }}" autocomplete="off" spellcheck="false"
+         data-placeholder="{{ placeholder }}" data-replace-placeholder="New {{ noun }}"
          {%- if aria_label %} aria-label="{{ aria_label }}"{% endif %}>
-  <button type="button" class="inp-reveal" data-reveal-target="{{ id }}"
-          {%- if aria_label %} aria-label="Show {{ aria_label }}"{% endif %}>Show</button>
+  <span class="inp-secret-acts">
+    <button type="button" class="inp-reveal" data-reveal-target="{{ id }}"
+            {%- if aria_label %} aria-label="Show {{ aria_label }}"{% endif %}>Show</button>
+    <button type="button" class="inp-cancel" aria-label="Keep the saved {{ name }}">Cancel</button>
+  </span>
+  <div class="inp-saved">
+    <span class="inp-saved-st">{{ icon("i-lock", "inp-saved-ico") }}Saved</span>
+    <span class="inp-secret-acts">
+      <button type="button" class="inp-replace" aria-label="Replace the saved {{ name }}">Replace</button>
+      <button type="button" class="inp-remove" aria-label="Remove the saved {{ name }}">Remove</button>
+    </span>
+  </div>
+  <div class="inp-removed">
+    <span class="inp-removed-st" id="{{ id }}-removed">Removed<span class="inp-removed-when"> when you save</span></span>
+    <button type="button" class="inp-undo" aria-label="Undo, keep the saved {{ name }}"
+            aria-describedby="{{ id }}-removed">Undo</button>
+  </div>
 </div>
 {%- endmacro %}
 

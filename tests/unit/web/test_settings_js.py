@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.web.bundles import BUNDLES
@@ -929,12 +930,117 @@ def test_a_mask_typed_where_no_secret_is_stored_is_refused_by_the_rule() -> None
         assert "Nothing new" not in after["says"], typed
 
 
-def test_the_mask_of_a_secret_is_selected_as_a_whole() -> None:
-    out = _run("secretMask")
-    assert out["focused"] == out["moved"] == [0, 4]
-    # it selects nothing that is selected already, and leaves what was typed alone
-    assert out["again"] == 0
-    assert out["typed"] == [3, 3]
+def _saved_secret_field() -> str:
+    """The Plex token's field as the server renders it for a stored token, as fake-DOM arrays."""
+    from tests.unit.web.test_settings_ai_card import _ENV, _Spec
+
+    html = _ENV.from_string(
+        '{% import "_components.html" as c %}'
+        '{{ c.inp_secret("plex_token", value="****", placeholder="Paste the token",'
+        ' aria_label="Plex token") }}'
+    ).render()
+    assert "****" not in html
+    parser = _Spec()
+    parser.feed(html)
+    return json.dumps(parser.root[2])
+
+
+def _secret_field() -> dict[str, Any]:
+    return _run("secretField", _saved_secret_field())
+
+
+def test_a_saved_secret_stands_as_saved_and_never_puts_the_mask_in_its_input() -> None:
+    out = _secret_field()
+    assert out["loaded"] == {
+        "value": "****",
+        "typed": "",
+        "type": "password",
+        "on": False,
+        "saved": True,
+        "replacing": False,
+    }
+    # Replace gives an empty input to type in, and changes nothing until something is typed
+    assert out["replacing"]["typed"] == "" and out["replacing"]["replacing"] is True
+    assert out["replacing"]["focused"] is True and out["replacing"]["on"] is False
+
+
+def test_show_reveals_what_is_typed_and_cancel_goes_back_to_saved() -> None:
+    out = _secret_field()
+    assert (out["shown"]["type"], out["shown"]["value"], out["shown"]["on"]) == (
+        "text",
+        "new-secret",
+        True,
+    )
+    assert out["cancelled"] == {
+        "value": "****",
+        "typed": "",
+        "type": "password",
+        "on": False,
+        "saved": True,
+        "replacing": False,
+        "focused": True,
+    }
+
+
+def test_an_untouched_saved_secret_is_not_sent_and_stays_stored() -> None:
+    out = _secret_field()
+    assert out["untouched"] == [{"base_url": "b"}]
+    # Replace with nothing typed is no change
+    assert not any("plex_token" in sent for sent in out["emptyReplace"]["sent"])
+    assert out["emptyReplace"]["state"]["on"] is False
+
+
+def test_a_replaced_secret_is_sent_and_then_stands_as_saved() -> None:
+    replaced = _secret_field()["replaced"]
+    assert replaced["sent"][-1] == {"plex_token": "fresh"}
+    # what was typed does not stay in the input once it is stored
+    assert (replaced["state"]["typed"], replaced["state"]["saved"]) == ("", True)
+    assert (replaced["state"]["replacing"], replaced["state"]["on"]) == (False, False)
+
+
+def test_discard_puts_a_replaced_secret_back_to_saved() -> None:
+    assert _secret_field()["discarded"]["typed"] == ""
+    assert _secret_field()["discarded"]["saved"] is True
+
+
+def test_remove_asks_the_server_to_delete_the_saved_secret() -> None:
+    out = _secret_field()
+    assert (out["removing"]["value"], out["removing"]["saved"], out["removing"]["on"]) == (
+        "",
+        False,
+        True,
+    )
+    assert out["removing"]["focused"] is True
+    assert out["removed"]["sent"] == [{"plex_token": "__CLEAR__"}]
+    assert out["removed"]["state"]["saved"] is False
+
+
+def test_remove_stands_as_removed_when_you_save_with_focus_on_undo() -> None:
+    out = _secret_field()
+    assert out["removing"]["removed"] is True and out["removing"]["typing"] is False
+
+
+def test_undo_of_a_remove_goes_back_to_saved_with_nothing_to_save() -> None:
+    undone = _secret_field()["undone"]
+    assert (undone["value"], undone["saved"], undone["removed"]) == ("****", True, False)
+    assert undone["on"] is False and undone["focused"] is True
+
+
+def test_a_saved_removal_gives_the_field_its_own_placeholder_back() -> None:
+    removed = _secret_field()["removed"]
+    assert removed["look"] == {"typing": False, "removed": False, "placeholder": "Paste the token"}
+
+
+def test_show_stands_only_beside_what_is_typed_and_hides_it_again_once_emptied() -> None:
+    showing = _secret_field()["showing"]
+    assert (showing["empty"], showing["typed"]) == (False, True)
+    assert showing["cleared"] == {"typing": False, "type": "password"}
+
+
+def test_autofill_over_a_saved_secret_shows_the_input_it_will_save() -> None:
+    filled = _secret_field()["autofilled"]
+    assert (filled["value"], filled["on"]) == ("autofilled", True)
+    assert (filled["saved"], filled["replacing"]) == (True, True)
 
 
 def test_a_secret_of_only_spaces_counts_as_emptied() -> None:

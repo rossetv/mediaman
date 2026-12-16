@@ -56,6 +56,9 @@ class El {
     this.value = ''; this.defaultValue = ''; this.checked = false; this.type = '';
     this.offsetHeight = 40;
   }
+  // On the prototype, as a browser has it, so a page script can stand in front of it.
+  get value() { return this._value; }
+  set value(v) { this._value = v; }
   get classList() {
     const el = this;
     const list = () => el.className.split(/\s+/).filter(Boolean);
@@ -232,9 +235,16 @@ async function openLibraries(answer, opts) {
   const field = h.add('input', { id: 'base_url', value: 'a', type: 'text' }, page);
   const days = {};
   ['keep_free_gb'].forEach((id) => { days[id] = h.add('input', { id, value: '14', type: 'number' }, page); });
-  h.add('input', { id: 'plex_token', value: opts.noSecret ? '' : '****', type: 'password' }, page);
+  if (opts.secret) {
+    // The secret's field as the server renders it.
+    plant(h, opts.secret, page);
+    const token = h.doc.getElementById('plex_token');
+    token.type = token.getAttribute('type');
+  } else {
+    h.add('input', { id: 'plex_token', value: opts.noSecret ? '' : '****', type: 'password' }, page);
+  }
   const plexUrl = h.add('input', { id: 'plex_url', value: 'http://plex', type: 'text' }, page);
-  h.add('button', { className: 'inp-reveal' }, page).setAttribute('data-reveal-target', 'plex_token');
+  if (!opts.secret) h.add('button', { className: 'inp-reveal' }, page).setAttribute('data-reveal-target', 'plex_token');
   const bar = h.add('div', { id: 'setg-savebar' });
   const msg = h.add('span', { className: 'sb-msg', textContent: 'Unsaved changes' }, bar);
   const status = h.add('span', { id: 'save-status' }, bar);
@@ -249,9 +259,10 @@ async function openLibraries(answer, opts) {
   h.ctx.MM.reauth = { run: (f) => f() };
   h.ctx.UIFeedback.confirm = () => Promise.resolve(true);
   h.ctx.UIFeedback.toast = (m) => p.toasts.push(m);
-  ['rows', 'disk_thresholds', 'savebar', 'general'].forEach((f) => h.load('settings/' + f + '.js'));
+  ['rows', 'disk_thresholds', 'savebar', 'general'].concat(opts.secret ? ['toggles'] : []).forEach((f) => h.load('settings/' + f + '.js'));
   const m = h.ctx.MM.settings;
   m.diskThresholds.init(opts);
+  if (opts.secret) m.toggles.init();
   m.savebar.init({ getPayload: m.general.collectSettings });
   await h.flush();
   const card = (id) => rows.querySelector('[data-lib-id="' + id + '"]');
@@ -3012,12 +3023,8 @@ const scenarios = {
       const p = await openLibraries(plexLists(1), Object.assign({ selectedLibs: ['1'], diskThresholds: {} }, opts));
       const token = p.page.querySelector('#plex_token');
       token.setAttribute('aria-label', 'Plex Token');
-      token.selected = 0;
-      token.select = () => { token.selected += 1; token.selectionStart = 0; token.selectionEnd = token.value.length; };
-      const caret = (from, to) => { token.selectionStart = from; token.selectionEnd = to; };
       const type = (v) => { token.value = v; token.fire('input'); };
-      caret(2, 2);
-      return Object.assign(p, { token, caret, type });
+      return Object.assign(p, { token, type });
     };
     const out = { sent: {} };
     let p;
@@ -3043,21 +3050,92 @@ const scenarios = {
     p.type('a*b*');
     await p.save();
     out.real = p.sent.slice();
+    return out;
+  },
+
+  // A saved secret's field as the server renders it (argv[3]): Saved, Replace, Show, Cancel and
+  // Remove, and what a save sends of it. `typed` is what the input itself holds.
+  async secretField() {
+    const spec = JSON.parse(process.argv[3]);
+    const open = () => openLibraries(plexLists(1), { selectedLibs: ['1'], diskThresholds: {}, secret: spec });
+    const parts = (p) => {
+      const q = (sel) => p.page.querySelector(sel);
+      const token = q('#plex_token');
+      return {
+        token, replace: q('.inp-replace'), cancel: q('.inp-cancel'), remove: q('.inp-remove'), reveal: q('.inp-reveal'), undo: q('.inp-undo'),
+        state: () => ({
+          value: token.value, typed: token._value, type: token.type, on: p.on(),
+          saved: q('.inp-secret').classList.contains('is-saved'),
+          replacing: q('.inp-secret').classList.contains('is-replacing'),
+        }),
+        type: (v) => { token._value = v; token.fire('input'); },
+        // What the stylesheet draws from: Show beside what is typed, the removed state, the placeholder.
+        look: () => ({
+          typing: q('.inp-secret').classList.contains('is-typed'),
+          removed: q('.inp-secret').classList.contains('is-removed'),
+          placeholder: token.getAttribute('placeholder'),
+        }),
+      };
+    };
+    const out = {};
+    let p = await open();
+    let f = parts(p);
+    out.loaded = f.state();
+    f.replace.fire('click');
+    out.replacing = Object.assign(f.state(), { focused: p.h.doc.activeElement === f.token });
+    f.type('new-secret');
+    f.reveal.fire('click');
+    out.shown = f.state();
+    f.cancel.fire('click');
+    out.cancelled = Object.assign(f.state(), { focused: p.h.doc.activeElement === f.replace });
+    p.edit('b');
+    await p.save();
+    out.untouched = p.sent.slice();
 
     p = await open();
-    p.token.focus();
-    p.token.fire('focusin');
-    out.focused = [p.token.selectionStart, p.token.selectionEnd];
-    p.caret(4, 4);
-    (p.h.doc.listeners.selectionchange || []).forEach((f) => f({}));
-    out.moved = [p.token.selectionStart, p.token.selectionEnd];
-    const selected = p.token.selected;
-    (p.h.doc.listeners.selectionchange || []).forEach((f) => f({}));
-    out.again = p.token.selected - selected;
-    p.type('secret');
-    p.caret(3, 3);
-    (p.h.doc.listeners.selectionchange || []).forEach((f) => f({}));
-    out.typed = [p.token.selectionStart, p.token.selectionEnd];
+    f = parts(p);
+    f.replace.fire('click');
+    await p.save();
+    out.emptyReplace = { sent: p.sent.slice(), state: f.state() };
+    f.type('fresh');
+    await p.save();
+    out.replaced = { sent: p.sent.slice(), state: f.state() };
+
+    p = await open();
+    f = parts(p);
+    f.replace.fire('click');
+    f.type('fresh');
+    await p.discard();
+    out.discarded = f.state();
+
+    p = await open();
+    f = parts(p);
+    f.remove.fire('click');
+    out.removing = Object.assign(f.state(), f.look(), { focused: p.h.doc.activeElement === f.undo });
+    await p.save();
+    out.removed = { sent: p.sent.slice(), state: f.state(), look: f.look() };
+
+    p = await open();
+    f = parts(p);
+    f.remove.fire('click');
+    f.undo.fire('click');
+    out.undone = Object.assign(f.state(), f.look(), { focused: p.h.doc.activeElement === f.replace });
+
+    p = await open();
+    f = parts(p);
+    f.replace.fire('click');
+    out.showing = { empty: f.look().typing };
+    f.type('abc');
+    f.reveal.fire('click');
+    out.showing.typed = f.look().typing;
+    f.type('');
+    out.showing.cleared = { typing: f.look().typing, type: f.token.type };
+
+    // A browser's autofill writes the input itself, past any script's setter.
+    p = await open();
+    f = parts(p);
+    f.type('autofilled');
+    out.autofilled = f.state();
     return out;
   },
 

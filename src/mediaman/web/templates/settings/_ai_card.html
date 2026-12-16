@@ -47,13 +47,8 @@
           <div class="ai2-key-in" data-key-of="{{ p }}"{% if p != chosen %} hidden{% endif %}>
             <label class="ai2-lbl" for="{{ p }}_api_key">{{ names[p] }} API key</label>
             <div class="ai2-key-row">
-              <div class="inp-wrap">
-                <input class="inp" id="{{ p }}_api_key" type="password" autocomplete="off" spellcheck="false"
-                       value="{{ settings.get(p ~ '_api_key') or '' }}" placeholder="{{ 'sk-ant-…' if p == 'anthropic' else 'sk-…' }}"
-                       aria-label="{{ names[p] }} API key">
-                <span class="ai2-saved" aria-hidden="true" hidden>saved</span>
-                <button type="button" class="inp-reveal" data-reveal-target="{{ p }}_api_key" aria-label="Show {{ names[p] }} API key" hidden>Show</button>
-              </div>
+              {{ c.inp_secret(p ~ '_api_key', value=settings.get(p ~ '_api_key') or '',
+                  placeholder='sk-ant-…' if p == 'anthropic' else 'sk-…', aria_label=names[p] ~ ' API key') }}
               <button type="button" class="btn-test" data-ai-key-btn>Test</button>
             </div>
             <p class="ai2-note"></p>

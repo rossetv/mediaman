@@ -16,7 +16,8 @@ function load(spec) {
   // As the page gives it: an input's value is what was saved until it is typed over.
   doc.body.querySelectorAll('[hidden]').forEach((el) => { el.hidden = true; });
   doc.body.querySelectorAll('input').forEach((el) => {
-    el.value = el.getAttribute('value') || '';
+    // A saved secret is read as '****', as settings/toggles.js has its field.
+    el.value = el.closest('.inp-secret.is-saved') ? '****' : el.getAttribute('value') || '';
     el.defaultValue = el.value;
   });
   const saved = {};
@@ -51,6 +52,7 @@ function load(spec) {
       button: btn.textContent,
       off: btn.getAttribute('aria-disabled') === 'true',
       note: box.querySelector('.ai2-note').textContent,
+      noteRole: box.querySelector('.ai2-note').getAttribute('role'),
     };
   };
   const rows = () => {
@@ -164,6 +166,17 @@ const scenarios = {
     const typed = p.key('openai');
     click(p.doc, p.doc.querySelector('[data-key-of="openai"] [data-ai-key-btn]'), { detail: 1 });
     return { typed, saving: p.key('openai'), saves: p.savebar.saves };
+  },
+  // The saved key is removed, as its field's Remove leaves it, put back by Undo, then removed and saved.
+  removing(spec) {
+    const p = load(spec);
+    p.type('openai_api_key', '');
+    const removing = p.key('openai');
+    p.type('openai_api_key', '****');
+    const undone = p.key('openai');
+    p.type('openai_api_key', '');
+    click(p.doc, p.doc.querySelector('[data-key-of="openai"] [data-ai-key-btn]'), { detail: 1 });
+    return { removing, undone, saves: p.savebar.saves };
   },
 };
 

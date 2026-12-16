@@ -32,6 +32,7 @@ STATES = (
     "making_room",
     "stopped",
     "waiting",
+    "searching",  # a film bob asked for, looked for 20 times, and two films on Radarr's calendar
     "limit",
     "limit_allowed",
     "untrusted",
@@ -101,6 +102,8 @@ _TABLES = (
     "user_pick_opens",
     "user_picks",
     "suggestions",
+    "arr_search_throttle",
+    "arr_searching_since",
 )
 
 
@@ -941,6 +944,48 @@ def _waiting(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+#: The film the ``searching`` state has Radarr look for, its TMDB id, and the two its calendar
+#: has coming: (title, TMDB id, the day it can be had at home).
+SEARCHED = ("Northern Reach", 5901)
+CALENDAR = (("Copper Kettle", 5902, "2026-12-15"), ("Winter Orchard", 5903, "2027-01-08"))
+
+
+def _searching(conn: sqlite3.Connection, world: World) -> None:
+    title, tmdb = SEARCHED
+    radarr = world.arr["radarr"]
+    assert radarr is not None
+    radarr["movie"].append(
+        {
+            "id": 290,
+            "title": title,
+            "year": 2026,
+            "tmdbId": tmdb,
+            "hasFile": False,
+            "monitored": True,
+            "isAvailable": True,
+            "titleSlug": "northern-reach",
+            "added": (world.now() - timedelta(days=3)).isoformat(),
+        }
+    )
+    radarr["calendar"] = [
+        {"title": name, "tmdbId": tmdb_id, "hasFile": False, "digitalRelease": f"{day}T00:00:00Z"}
+        for name, tmdb_id, day in CALENDAR
+    ]
+    from mediaman.services.downloads import requested
+
+    requested.record(conn, "bob", "movie", tmdb, world.now())
+    # Looked for two days, long enough for Abandon; last searched an hour ago by the wall clock,
+    # which the search's countdown reads.
+    conn.execute(
+        "INSERT INTO arr_searching_since (key, since, last_seen) VALUES (?, ?, ?)",
+        ("radarr:290", (world.now() - timedelta(days=2)).isoformat(), world.now().isoformat()),
+    )
+    conn.execute(
+        "INSERT INTO arr_search_throttle (key, last_triggered_at, search_count) VALUES (?, ?, ?)",
+        (f"radarr:{title}#{tmdb}", (datetime.now(UTC) - timedelta(hours=1)).isoformat(), 20),
+    )
+
+
 def _limit(conn: sqlite3.Connection, world: World) -> None:
     title, gb = lib.LIMIT
     landing = f"{title} · Season 1"
@@ -1266,6 +1311,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "making_room": _making_room,
     "stopped": _stopped,
     "waiting": _waiting,
+    "searching": _searching,
     "limit": _limit,
     "limit_allowed": _limit_allowed,
     "untrusted": _untrusted,

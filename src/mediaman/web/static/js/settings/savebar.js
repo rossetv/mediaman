@@ -318,10 +318,13 @@
     return true;
   }
 
-  // A caret inside the mask would add what is typed to it.
-  function selectMask(el) {
-    if (!el || el.value !== MASKED_SECRET || !isSecret(el.id)) return;
-    if (el.selectionStart !== 0 || el.selectionEnd !== el.value.length) el.select();
+  // A secret once stored is the server's alone: the page holds the mask for it.
+  function asStored(values) {
+    var out = Object.assign({}, values);
+    Object.keys(out).forEach(function (key) {
+      if (isSecret(key) && out[key] !== '') out[key] = MASKED_SECRET;
+    });
+    return out;
   }
 
   function clearedSecrets(sent) {
@@ -697,8 +700,6 @@
     document.addEventListener('input', edited, true);
     document.addEventListener('change', edited, true);
 
-    document.addEventListener('focusin', function (e) { if (shown()) selectMask(e.target); });
-    document.addEventListener('selectionchange', function () { if (shown()) selectMask(document.activeElement); });
 
     function setSaveError(msg) {
       if (savebar) savebar.classList.add('is-error');
@@ -921,7 +922,7 @@
           var stored = storable();
           // A save may store more than this page sent, such as another page's choices.
           var merged = sent.disk && 'plex_libraries' in data;
-          saved = { values: stored.values, disk: merged ? MM.settings.diskThresholds.fromServer(data) : sent.disk };
+          saved = { values: asStored(stored.values), disk: merged ? MM.settings.diskThresholds.fromServer(data) : sent.disk };
           show(saved, stored);
           recheck(Object.keys(payload));
           if (('plex_url' in payload || 'plex_token' in payload) && MM.settings.diskThresholds) MM.settings.diskThresholds.loadLibraries();
