@@ -244,7 +244,7 @@ def test_each_lane_is_listed_once_with_its_words_posters_and_minus_and_plus(
             expect(row.locator(".tp-lane__loves")).to_be_visible(timeout=2000)
         # Below them only the styles beyond the lanes, folded away: none of the lanes again.
         assert view.locator("#taste-styles-list > li").count() == 0
-        assert view.locator("#taste-styles-list").is_hidden()
+        expect(view.locator("#taste-styles-list")).to_be_hidden(timeout=2000)
         expect(view.locator("#taste-styles-more-toggle")).to_be_visible(timeout=2000)
         # The words and the share keep clear of the minus and plus: on the name's line where
         # there is room, under the words on a phone.
@@ -309,7 +309,7 @@ def test_a_lane_without_a_style_of_its_own_stays_a_card_of_words(
     )
     try:
         heists = page.locator(f'{_VIEW} .tp-lane[data-key="clever-heists"]')
-        assert heists.get_by_text("Clever heists").is_visible()
+        expect(heists.get_by_text("Clever heists")).to_be_visible(timeout=2000)
         assert heists.locator(".tp-style__say, .tp-style__pics").count() == 0
         assert "has-say" not in (heists.get_attribute("class") or "")
         assert _row(page, "Gentle period comedy").locator(".tp-style__btn").count() == 2
@@ -324,17 +324,18 @@ def test_more_styles_folds_out_the_offers_and_you_asked_for_lists_the_rest(
     page, _ = _open(browser, watch_state, "1280")
     try:
         view = page.locator(_VIEW)
-        assert _row(page, "Slow-burn coastal drama").is_visible()
-        assert not _row(page, "Survival in orbit").is_visible()
+        expect(_row(page, "Slow-burn coastal drama")).to_be_visible(timeout=2000)
+        expect(_row(page, "Survival in orbit")).not_to_be_visible(timeout=2000)
         view.get_by_text("More styles").click()
         _row(page, "Survival in orbit").wait_for()
-        assert _row(page, "Village mysteries").is_visible()
+        expect(_row(page, "Village mysteries")).to_be_visible(timeout=2000)
         assert "Tessera Station, Long Orbit" in _row(page, "Survival in orbit").inner_text()
 
         asked = view.locator("#taste-styles-asked")
-        assert asked.get_by_role("heading", name="You asked for").is_visible()
+        expect(asked.get_by_role("heading", name="You asked for")).to_be_visible(timeout=2000)
         loud = _row(page, "Loud action films")
-        assert asked.locator(".tp-style").count() == 1 and loud.is_visible()
+        assert asked.locator(".tp-style").count() == 1
+        expect(loud).to_be_visible(timeout=2000)
         assert (
             loud.get_by_role("button", name="Less of this").get_attribute("aria-pressed") == "true"
         )
@@ -362,7 +363,7 @@ def test_a_message_sent_with_enter_is_answered_and_its_changes_show_in_the_style
         box, field = mine.bounding_box(), log.bounding_box()
         assert box["x"] + box["width"] > field["x"] + field["width"] - 20  # it sits right
         dots = page.locator(".tp-msg--typing .tp-dots > i").first
-        assert dots.is_visible()
+        expect(dots).to_be_visible(timeout=2000)
         assert (
             page.evaluate("() => document.querySelector('.tp-dots > i').getAnimations().length") > 0
         )
@@ -416,13 +417,13 @@ def test_no_answers_left_shuts_the_chat_with_the_words_kept_and_ai_off_leaves_th
         assert len(stub.posts) == 1
         assert _changed(page) == 0
         if status == "limit":
-            assert page.locator("#taste-chat-inp").is_visible()
+            expect(page.locator("#taste-chat-inp")).to_be_visible(timeout=2000)
             assert page.input_value("#taste-chat-inp") == "More heists."
             assert page.locator("#taste-chat-log .tp-msg--me").count() == 1  # the one from before
-            assert not page.locator("#taste-note-form").is_visible()
+            expect(page.locator("#taste-note-form")).not_to_be_visible(timeout=2000)
         else:
-            assert not page.locator(".tp-chat__card").is_visible()
-            assert page.locator("#taste-note-form").is_visible()
+            expect(page.locator(".tp-chat__card")).not_to_be_visible(timeout=2000)
+            expect(page.locator("#taste-note-form")).to_be_visible(timeout=2000)
     finally:
         capture.close(page)
 
@@ -432,7 +433,7 @@ def test_with_none_left_today_the_chat_opens_shut(browser: Any, watch_state: Wat
     page, stub = _open(browser, watch_state, "1280", left=0, history=[])
     try:
         assert "No AI answers left today" in page.locator("#taste-chat-state").inner_text()
-        assert page.locator("#taste-chat-log .is-intro").is_visible()
+        expect(page.locator("#taste-chat-log .is-intro")).to_be_visible(timeout=2000)
         assert page.locator("#taste-chat-inp").get_attribute("aria-disabled") == "true"
         assert not page.locator("#taste-chat-inp").is_editable()
         page.locator("#taste-chat-send").click(force=True)
@@ -452,7 +453,9 @@ def test_with_less_motion_mediaman_writing_shows_and_stands_still(
         page.press("#taste-chat-inp", "Enter")
         dots = page.locator(".tp-msg--typing .tp-dots > i")
         dots.first.wait_for()
-        assert dots.count() == 3 and all(dots.nth(i).is_visible() for i in range(3))
+        assert dots.count() == 3
+        for i in range(3):
+            expect(dots.nth(i)).to_be_visible(timeout=2000)
         assert (
             page.evaluate(
                 "() => [...document.querySelectorAll('.tp-msg--typing *')]"
@@ -472,8 +475,8 @@ def test_with_ai_off_the_chat_opens_shut_and_the_note_has_its_own_form(
     page, stub = _open(browser, watch_state, "1280", chat="off")
     try:
         assert "AI is off" in page.locator("#taste-chat-state").inner_text()
-        assert page.locator("#taste-note-form").is_visible()
-        assert not page.locator(".tp-chat__card").is_visible()
+        expect(page.locator("#taste-note-form")).to_be_visible(timeout=2000)
+        expect(page.locator(".tp-chat__card")).not_to_be_visible(timeout=2000)
         assert stub.posts == []
     finally:
         capture.close(page)

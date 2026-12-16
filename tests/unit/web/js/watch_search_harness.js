@@ -4192,7 +4192,7 @@ scenarios.answerWays = async () => {
   p.calls.filter((c) => c.url.includes('/searches')).forEach((c) => { c.done = true; c.resolve({ recorded: true }); });
   await p.reply('POST', '/ask', ANSWER);
   const out = { line: p.head().split(' | ')[1], chips: p.doc.querySelectorAll('.ask .refine .chip').map((b) => b.textContent) };
-  const grid = p.doc.querySelector('.ask__grid');
+  const grid = p.doc.querySelector('.watch-grid.ask__grid');
   const other = () => p.doc.querySelectorAll('.ask .chip--again')[0];
   click(p.doc, other()); await settle();
   out.again = p.sent('/ask').map((c) => c[2]);
@@ -4200,7 +4200,7 @@ scenarios.answerWays = async () => {
   const now = () => ({
     chips: p.doc.querySelectorAll('.ask .refine .chip').length, pressed: other().getAttribute('aria-pressed'), disabled: !!other().disabled,
     dim: host.classList.contains('is-refining'), cards: p.cards().length, outlines: host.querySelectorAll('.watch-card--skel').length,
-    sameGrid: p.doc.querySelector('.ask__grid') === grid, kicker: p.kicker(),
+    sameGrid: p.doc.querySelector('.watch-grid.ask__grid') === grid, kicker: p.kicker(),
   });
   out.busy = now();
   await p.reply('POST', '/ask', { ...ANSWER, owned: [], others: [OTHER] });
@@ -4435,7 +4435,7 @@ scenarios.similarErrors = async () => {
 scenarios.answerKeeps = async () => {
   const p = await asking();
   await p.ask(Q);
-  const grid = () => p.doc.querySelector('.ask__grid').children.map((n) => (n.classList.contains('watch-card--skel') ? 'outline' : 'card'));
+  const grid = () => p.doc.querySelector('.watch-grid.ask__grid').children.map((n) => (n.classList.contains('watch-card--skel') ? 'outline' : 'card'));
   const out = { thinking: grid() };
   await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
   await p.poll({ status: 'running', run_id: 7, owned: [HELD], others: [] });
@@ -4443,7 +4443,7 @@ scenarios.answerKeeps = async () => {
   const before = p.card('movie-1');
   await p.poll({ ...ANSWER, others: [{ ...SIGHT, reason: 'The same leap of faith.' }, OTHER] });
   out.answered = grid();
-  out.kept = p.card('movie-1') === before && p.doc.querySelector('.ask__grid').children[0] === before.closest('.watch-card');
+  out.kept = p.card('movie-1') === before && p.doc.querySelector('.watch-grid.ask__grid').children[0] === before.closest('.watch-card');
   out.cards = aiPlace(p).cards;
   return out;
 };
