@@ -1,6 +1,5 @@
-"""A person's own pick is told opened however its title opens: a card pressed, or the spotlight
-and the preview, which open it themselves; and once, not once for the card and again for the title.
-"""
+"""A person's own pick is told opened however its title opens: a card pressed, the spotlight, or
+a preview carried open; and once a page, not once for the card and again for the title."""
 
 from __future__ import annotations
 
@@ -40,11 +39,20 @@ def test_a_pick_is_told_opened_once_whichever_way_its_title_opens(
         )
         page.evaluate(_SPY)
 
-        page.click(f"{_CARDS}[data-pick-ref='{refs[0]}']")
-        # As the spotlight's Trailer and a preview carried open do it.
+        # Carried open from its preview: drawn first, which is not yet opening it.
+        page.evaluate("(ref) => MMWatch.detail.draw(ref, {})", refs[0])
+        assert page.evaluate("() => window.__told") == []
+        page.evaluate("() => MMWatch.detail.openDrawn()")
+        # As the spotlight's Trailer does it.
         page.evaluate("(ref) => MMWatch.detail.open(ref)", refs[1])
+        # A card pressed, under the title now open.
+        page.evaluate(
+            "(sel) => document.querySelector(sel).click()", f"{_CARDS}[data-pick-ref='{refs[2]}']"
+        )
+        # The first again: told already.
+        page.evaluate("(ref) => MMWatch.detail.open(ref)", refs[0])
 
-        ids = [ref.removeprefix("pick-") for ref in refs[:2]]
+        ids = [ref.removeprefix("pick-") for ref in refs[:3]]
         assert page.evaluate("() => window.__told") == ids
     finally:
         context.close()
