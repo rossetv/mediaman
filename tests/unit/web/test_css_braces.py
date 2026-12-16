@@ -1,4 +1,4 @@
-"""A stylesheet's braces pair up: a stray one makes the browser drop the rule after it."""
+"""Every stylesheet's braces pair up: a stray one makes the browser drop the rule after it."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ def _unpaired(text: str) -> str | None:
     return f"line {opened[-1]}: a {{ never closed" if opened else None
 
 
-@pytest.mark.parametrize("sheet", ["_profile.css"])
-def test_its_braces_pair_up(sheet: str) -> None:
-    assert _unpaired((CSS / sheet).read_text(encoding="utf-8")) is None
+@pytest.mark.parametrize("sheet", sorted(CSS.rglob("*.css")), ids=lambda p: p.name)
+def test_its_braces_pair_up(sheet: Path) -> None:
+    assert _unpaired(sheet.read_text(encoding="utf-8")) is None
 
 
 def test_a_stray_closing_brace_is_found() -> None:

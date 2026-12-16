@@ -319,7 +319,6 @@
   .you:not(.is-open) .you__panel::before,
   .you:not(.is-open) .you__panel > * { opacity: 0; }
 }
-}
 
 /* A question over the pane, as the one before unsaved changes are lost: its answers side by side,
    Keep editing then a red Discard, one above the other only where they do not fit. */
