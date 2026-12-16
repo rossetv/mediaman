@@ -689,12 +689,30 @@
         return { card: c, at: at };
       }).sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.card; });
     }
+    /* For newest first, a card put back from the row stands between those around it there. */
+    function rowOrder(card, all) {
+      var inRow = at.cards().map(titleOf);
+      var orders = new Map(all.filter(function (c) { return c !== card && c.getAttribute('data-order') !== null; })
+        .map(function (c) { return [titleOf(c), Number(c.getAttribute('data-order'))]; }));
+      var i = inRow.indexOf(titleOf(card));
+      var before = null;
+      var after = null;
+      for (var b = i - 1; b >= 0 && before === null; b--) if (orders.has(inRow[b])) before = orders.get(inRow[b]);
+      for (var a = i + 1; i >= 0 && a < inRow.length && after === null; a++) if (orders.has(inRow[a])) after = orders.get(inRow[a]);
+      if (before === null) return after === null ? 0 : after - 1;
+      return after === null ? before + 1 : (before + after) / 2;
+    }
     function page(load) {
       if (!asked) asked = load().catch(function (err) { asked = null; throw err; });
       return asked;
     }
     function make(load, cards, next, top) {
-      return { cards: cards, next: next, empty: empty, lead: top, place: true,
+      return { cards: cards, next: next, empty: empty, lead: top,
+        place: function (all, sort, card) {
+          if (sort !== 'az') return null;
+          if (card && card.getAttribute('data-order') === null) card.setAttribute('data-order', rowOrder(card, all));
+          return watch.expand.byTitle(all);
+        },
         fetchPage: function () {
           return page(load).then(function (fresh) {
             took = true;

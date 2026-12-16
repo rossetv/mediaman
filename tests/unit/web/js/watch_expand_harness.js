@@ -497,6 +497,50 @@ const scenarios = {
     return { before, after: p.grid().things };
   },
 
+  // Undo of a pick taken out of the row while its grid is A to Z puts it where A to Z has it,
+  // and Latest then where the row has it.
+  async pickBackSorted() {
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [pick(1), { ...pick(2), title: 'Zebra' }], 'b2'),
+      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null),
+    } });
+    const row = p.row('recommended');
+    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'Zebra');
+    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
+    await p.open('recommended');
+    await p.settle();
+    await p.choose('az');
+    const before = p.grid().things;
+    kept.undo();
+    await p.settle();
+    const after = p.grid().things;
+    await p.choose('added');
+    return { before, after, latest: p.grid().things };
+  },
+
+  // Two picks put back one after the other while A to Z: Latest has them as the row does.
+  async picksBackSorted() {
+    const named = (n, title) => ({ ...pick(n), title });
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [pick(1), named(2, 'Mango'), named(3, 'Kiwi'), named(4, 'X')], 'b2'),
+      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), named(4, 'X')], null),
+    } });
+    const row = p.row('recommended');
+    const out = (title) => p.ctx.MMWatch.keep.fromRow(row.querySelectorAll('.watch-card')
+      .find((c) => c.querySelector('.watch-card__title').textContent === title), row, false, '.watch-card__link');
+    const mango = out('Mango');
+    const kiwi = out('Kiwi');
+    await p.open('recommended');
+    await p.settle();
+    await p.choose('az');
+    kiwi.undo();
+    mango.undo();
+    await p.settle();
+    const az = p.grid().things;
+    await p.choose('added');
+    return { az, latest: p.grid().things };
+  },
+
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();
